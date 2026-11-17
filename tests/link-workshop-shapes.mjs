@@ -8,6 +8,12 @@ const source=furnaceAssembly(),scene=new T.Group(),entries=[],edits=createSceneE
 const host={scene:{objects:()=>entries,async open(){return {async attach(root){scene.add(root);return {id:'mechanism',root};},redraw(){},readView(){return {};},onFrame(){return ()=>{};},async dispose(){}};}},controls:{document:{defaultView:{kaminosSceneEdits:edits,kaminosSelection:{set(){}}}},components:{register(id,a){adapter=a;return {changed(fn){edits.cancel();fn?.();},enter(){adapter.enter();},dispose(){}};}}}};
 let root=new T.Group();root.userData.linkMechanism=source.recipe;root.userData.linkGeometry=source.geometry;root.position.set(2,1,-3);root.rotation.y=.2;scene.add(root);entries.push({id:'mechanism',object:root});
 let runtime=await createMechanismController({host,inputs:{root}});
+class El{constructor(tag){this.tagName=tag;this.style={};this.children=[];this.hidden=false;this.attributes={};}setAttribute(k,v){this.attributes[k]=v;}append(...items){for(const x of items)if(typeof x==='object')this.children.push(x);}replaceChildren(...items){this.children=items.filter(x=>typeof x==='object');}}
+let mounted;const doc={activeElement:null,getElementById(){return null;},addEventListener(){},removeEventListener(){},createElement:tag=>new El(tag)};
+host.controls.installNumberDrag=()=>({dispose(){}});host.controls.mountObject=m=>{mounted=m;return {dispose(){}};};
+runtime.mount({root:new El('div'),document:doc,invoke:(op,args)=>Promise.resolve(runtime.operations[op](args))});runtime.operations.mode({value:'B'});
+const find=(el,label)=>el?.textContent===label?el:el?.children?.map(n=>find(n,label)).find(Boolean);const button=find(mounted.playback,'Shape parts');assert.ok(button);const path=(el,target)=>el===target?[el]:el.children?.map(c=>path(c,target)).filter(Boolean).map(p=>[el,...p])[0];assert.ok(path(mounted.playback,button).every(e=>!e.hidden&&e.style.display!=='none'),'Shape parts must be reachable in Pose B, where the fixture starts');
+
 assert.equal(typeof runtime.operations.selectShape,'function','Each body constituent needs native shape selection');
 const choices=runtime.operations.shapes();const wall=choices.find(s=>s.name==='Roof shell');assert.ok(wall);
 runtime.operations.selectShape(wall);let handle=adapter.target(),before=handle.read();
