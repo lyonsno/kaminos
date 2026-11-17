@@ -9,6 +9,7 @@ function vector(a,n,name,unsigned=false){
 }
 export function validateRun(r){
   require(r?.schema==='kaminos.q4-training.v1'&&r.backend==='webgpu','unsupported training route/schema');
+  require(['reference','packed-affine4'].includes(r.projection??'reference'),'unsupported projection implementation');
   require(integer(r.updates)&&r.updates>0&&integer(r.seed)&&r.seed>0&&r.seed<=0xffffffff,'invalid updates/seed');
   require(Array.isArray(r.fixtures)&&r.fixtures.length>0,'training data required');
   const d=r.fixtures[0].dims;
@@ -26,8 +27,8 @@ export function validateRun(r){
   require(['beta1','beta2'].every(k=>finite(o[k])&&o[k]>=0&&o[k]<1),'invalid AdamW decay');
   return r;
 }
-export async function makeTrainingRun({fixtures,updates,seed=17,optimizer={}}){
-  return validateRun({schema:'kaminos.q4-training.v1',backend:'webgpu',fixtures,updates,seed,
+export async function makeTrainingRun({fixtures,updates,seed=17,optimizer={},projection='reference'}){
+  return validateRun({schema:'kaminos.q4-training.v1',backend:'webgpu',fixtures,updates,seed,projection,
     optimizer:{name:'adamw',learningRate:0.001,beta1:0.9,beta2:0.999,epsilon:1e-8,weightDecay:0.01,...optimizer}});
 }
 export function stable(x){
@@ -59,12 +60,13 @@ export async function validateCheckpoint(run,s){
   return s;
 }
 
-// One actual differentiated projection per update. The small reference still
-// decodes the base internally; this is not a model-scale memory implementation.
+// One differentiated projection per update with an explicit reference or packed
+// implementation. This small trainer does not establish whole-model residency.
 export async function createQ4Trainer(jax,run,backend,resume){
   validateRun(run);require(['cpu','webgpu'].includes(backend),'unsupported effective backend');
   if(resume)await validateCheckpoint(run,resume);
   const np=jax.numpy,f=run.fixtures[0],d=f.dims,identity=await runIdentity(run);
+  const projection=createQ4LoraProjection(d,{implementation:run.projection??'reference',runtime:jax});
   const initial=resume??{schema:'kaminos.q4-training-state.v1',runIdentity:identity,update:0,epoch:0,cursor:0,
     ...shuffle(run.fixtures.length,run.seed),params:{a:f.params.a,b:f.params.b},
     m:{a:f.params.a.map(()=>0),b:f.params.b.map(()=>0)},v:{a:f.params.a.map(()=>0),b:f.params.b.map(()=>0)},lastLoss:null};
@@ -73,7 +75,6 @@ export async function createQ4Trainer(jax,run,backend,resume){
   const tensors=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,np.array(new Float32Array(v)).reshape(shapes[k])]));
   let params=tensors(state.params),m=tensors(state.m),v=tensors(state.v);
   const frozen=q4Arrays(jax,f);jax.tree.dispose(frozen.params);const base=frozen.base;
-  const projection=createQ4LoraProjection(d);
   const loss=(p,base,target)=>np.square(projection(p,base).sub(target)).sum().mul(0.5/(d.tokens*d.rows));
   const gradient=jax.valueAndGrad(loss),o=run.optimizer;
   const update=jax.jit((p,m,v,input,base,target,c1,c2)=>{

@@ -33,17 +33,21 @@ def sha(file):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--out',required=True);p.add_argument('--manifest',required=True)
+    p.add_argument('--jax-module')
     p.add_argument('--node',required=True);p.add_argument('--chrome',required=True)
     a=p.parse_args();out=Path(a.out).resolve();out.mkdir(parents=True,exist_ok=True)
     report={'status':'failed','phase':'preflight','manifest':str(Path(a.manifest).resolve()),'cases':[]}
     report_path=out/'report.json'
-    if report_path.resolve()==Path(a.manifest).resolve():
-        raise ValueError('witness report output aliases manifest')
+    inputs={Path(a.manifest).resolve()}
+    if a.jax_module:inputs.add(Path(a.jax_module).resolve())
+    if report_path.resolve() in inputs:
+        raise ValueError('witness report output aliases training input')
     atomic(report_path,report)
     root=Path(__file__).resolve().parent
     def node_run(name,resume=None,pause_at=None):
         target=out/name;target.mkdir();output=target/'report.json'
         cmd=[a.node,str(root/'training-runner.mjs'),'--manifest',a.manifest,'--out',str(output),'--chrome',a.chrome]
+        if a.jax_module:cmd+=['--jax-module',a.jax_module]
         if resume:cmd+=['--resume',resume]
         if pause_at is not None:cmd+=['--managed']
         with (target/'stderr.txt').open('w') as err,(target/'events.jsonl').open('w') as events:
@@ -65,6 +69,7 @@ def main():
         return r
     try:
         report['manifest_sha256']=sha(a.manifest)
+        if a.jax_module:report['runtime']={'path':str(Path(a.jax_module).resolve()),'sha256':sha(a.jax_module)}
         from gpu_queue.queue import GPUQueue
         from gpu_queue.models import JobRequest
         from gpu_queue.job_controls import perform
@@ -89,6 +94,7 @@ def main():
         output=out/'queued'/'report.json'
         command=[sys.executable,str(root/'training-greenroom.py'),'--manifest',a.manifest,'--out',str(output),
                  '--node',a.node,'--chrome',a.chrome,'--on-submitted',json.dumps([sys.executable,str(receiver),str(out/'registered.json')])]
+        if a.jax_module:command+=['--jax-module',a.jax_module]
         request=JobRequest(job_type='command',input_path='',agent_id='training-conformance',
                            repo_root=str(root.parents[2]),command_cwd=str(root),route_identity='training/q4-webgpu-conformance',
                            command_argv=command,output_dir=str(output.parent),cooperative_checkpoint=True)

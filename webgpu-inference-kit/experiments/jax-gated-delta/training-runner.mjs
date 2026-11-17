@@ -15,7 +15,7 @@ if(outIndex<0||!argv[outIndex+1])throw new Error('--out must name a durable repo
 const output=path.resolve(argv[outIndex+1]);
 // Reject destructive output/input aliases before the first report write.
 const canonical=async p=>fs.realpath(p).catch(()=>path.resolve(p));
-for(const flag of ['--manifest','--resume']){
+for(const flag of ['--manifest','--resume','--jax-module']){
   const i=argv.indexOf(flag);
   if(i>=0&&argv[i+1]&&await canonical(output)===await canonical(argv[i+1]))throw new Error('report output aliases '+flag);
 }
@@ -28,17 +28,20 @@ const persist=()=>atomic(output,report);
 const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
 try{
   await persist();
-  ({values:args}=parseArgs({options:{manifest:{type:'string'},out:{type:'string'},chrome:{type:'string'},resume:{type:'string'},'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},'expected-vendor':{type:'string',default:'apple'}}}));
+  ({values:args}=parseArgs({options:{manifest:{type:'string'},out:{type:'string'},chrome:{type:'string'},resume:{type:'string'},'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},'expected-vendor':{type:'string',default:'apple'},'jax-module':{type:'string'}}}));
   report.invocation=args['invocation-id']??randomUUID();
   checkpointFile=path.resolve(args['checkpoint-out']??path.join(path.dirname(output),path.parse(output).name+'-checkpoint.json'));
-  for(const file of [output,args.manifest,args.resume].filter(Boolean)){
+  for(const file of [output,args.manifest,args.resume,args['jax-module']].filter(Boolean)){
     if(await canonical(checkpointFile)===await canonical(file))throw new Error('checkpoint output aliases an input/report');
   }
   report.phase='manifest';await persist();
   const manifestBytes=await fs.readFile(args.manifest),run=validateRun(JSON.parse(manifestBytes));
   report.manifest={path:path.resolve(args.manifest),sha256:hash(manifestBytes),runIdentity:await runIdentity(run)};
+  report.requested={backend:'webgpu',vendor:args['expected-vendor'],projection:run.projection??'reference'};
+  report.phase='source';await persist();
+  const customJax=args['jax-module']?await fs.readFile(args['jax-module']):null;
   const names=['training.mjs','q4-lora.mjs','q4-checks.mjs','q4-reference.mjs','reference.mjs'];
-  report.source={commit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),files:{},jax:JSON.parse(await fs.readFile(path.join(root,'node_modules/@jax-js/jax/package.json'))).version};
+  report.source={commit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),files:{},jax:customJax?{kind:'bundle',sha256:hash(customJax)}:JSON.parse(await fs.readFile(path.join(root,'node_modules/@jax-js/jax/package.json'))).version};
   for(const name of [...names,'training-runner.mjs'])report.source.files[name]=hash(await fs.readFile(path.join(root,name)));
   let resume;
   if(args.resume){
@@ -52,11 +55,12 @@ try{
   report.phase='browser-launch';await persist();
   const executable=await fs.realpath(args.chrome);
   if(executable.includes('/Google Chrome.app/'))throw new Error('installed GUI Chrome is not an automation executable');
-  report.browserExecutable=executable;report.requested={backend:'webgpu',vendor:args['expected-vendor']};
+  report.browserExecutable=executable;
   const profile=await fs.mkdtemp(path.join(os.tmpdir(),'kaminos-training-'));report.profile=profile;
-  const html='<!doctype html><title>Training control conformance</title><script type="importmap">'+JSON.stringify({imports:{'@jax-js/jax':'/node_modules/@jax-js/jax/dist/index.js'}})+'</script><button id="pause">Pause training</button><p id="state">Initializing</p>';
+  const html='<!doctype html><title>Training control conformance</title><script type="importmap">'+JSON.stringify({imports:{'@jax-js/jax':customJax?'/_runtime/jax.mjs':'/node_modules/@jax-js/jax/dist/index.js'}})+'</script><button id="pause">Pause training</button><p id="state">Initializing</p>';
   server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');res.setHeader('Cross-Origin-Opener-Policy','same-origin');res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
+    if(req.url==='/_runtime/jax.mjs'&&customJax){res.setHeader('Content-Type','text/javascript');return res.end(customJax);}
     if(req.url==='/'){res.setHeader('Content-Type','text/html');return res.end(html);}
     const pathname=new URL(req.url,'http://localhost').pathname;
     if(!names.some(n=>pathname==='/'+n)&&!pathname.startsWith('/node_modules/@jax-js/jax/dist/'))return res.writeHead(403).end();
@@ -74,7 +78,12 @@ try{
   await trainerPage.goto(report.servedRoute,{timeout:0});
   if(trainerPage.url()!==report.servedRoute)throw new Error('browser route changed');
   report.phase='initialization';await persist();
-  report.backend=await trainerPage.evaluate(async({run,resume,expected,hashes})=>{
+  report.backend=await trainerPage.evaluate(async({run,resume,expected,hashes,runtimeHash})=>{
+    if(runtimeHash){
+      const response=await fetch('/_runtime/jax.mjs'),bytes=await response.arrayBuffer();
+      const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+      if(!response.ok||actual!==runtimeHash)throw new Error('served runtime changed');
+    }
     for(const [name,digest]of Object.entries(hashes)){
       if(name==='training-runner.mjs')continue;
       const response=await fetch('/'+name),bytes=await response.arrayBuffer();
@@ -97,8 +106,8 @@ try{
       snapshot:()=>trainer.snapshot(),
       async dispose(){await device.queue.onSubmittedWorkDone();await trainer.dispose();await device.queue.onSubmittedWorkDone();device.destroy();}
     };
-    return {effective:'webgpu',vendor,architecture:device.adapterInfo.architecture,features:[...device.features]};
-  },{run,resume,expected:args['expected-vendor'],hashes:report.source.files});
+    return {effective:'webgpu',projection:run.projection??'reference',vendor,architecture:device.adapterInfo.architecture,features:[...device.features]};
+  },{run,resume,expected:args['expected-vendor'],hashes:report.source.files,runtimeHash:customJax?hash(customJax):null});
   if(report.backend.effective!=='webgpu')throw new Error('wrong effective backend');
   if(args.managed){input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});lines=input[Symbol.asyncIterator]();}
   report.progress={update:resume?.update??0,total:run.updates};
@@ -118,7 +127,7 @@ try{
       const state=await trainerPage.evaluate(()=>window.training.snapshot());
       await validateCheckpoint(run,state);
       const file=checkpointFile;
-      for(const input of [output,args.manifest,args.resume].filter(Boolean)){
+      for(const input of [output,args.manifest,args.resume,args['jax-module']].filter(Boolean)){
         if(await canonical(file)===await canonical(input))throw new Error('checkpoint output aliases an input/report');
       }
       await atomic(file,{schema:'kaminos.training-checkpoint.v1',source:report.source,route:{backend:'webgpu',vendor:args['expected-vendor']},state});

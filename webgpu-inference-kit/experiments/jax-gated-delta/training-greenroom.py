@@ -37,6 +37,8 @@ def supervise(args):
     child_report = output.with_name(output.stem + '-browser.json')
     stderr_path = output.with_name(output.stem + '-browser.stderr.txt')
     inputs = {Path(args.manifest).resolve()}
+    if args.jax_module:
+        inputs.add(Path(args.jax_module).resolve())
     if args.resume:
         inputs.add(Path(args.resume).resolve())
     if any(file.resolve() in inputs for file in (output, child_report, stderr_path)):
@@ -108,6 +110,8 @@ def supervise(args):
                    '--manifest', str(Path(args.manifest).resolve()), '--out', str(child_report),
                    '--chrome', args.chrome, '--managed', '--expected-vendor', args.expected_vendor,
                    '--invocation-id', invocation]
+        if args.jax_module:
+            command += ['--jax-module', str(Path(args.jax_module).resolve())]
         if resume:
             command += ['--resume', str(Path(resume).resolve())]
         record(phase='browser-launch', command=command, managed=managed, manifest_sha256=manifest_hash,
@@ -198,6 +202,7 @@ def main():
     parser.add_argument('--node', required=True)
     parser.add_argument('--chrome', required=True)
     parser.add_argument('--resume')
+    parser.add_argument('--jax-module', help='Exact compiled runtime bundle; its hash is checkpoint identity')
     parser.add_argument('--expected-vendor', default='apple')
     parser.add_argument('--on-submitted', help='JSON argv; stdin future-job descriptor, stdout registration receipt')
     return supervise(parser.parse_args())
