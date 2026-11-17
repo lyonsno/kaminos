@@ -2874,6 +2874,8 @@ import {installRenderOutput} from './render-output-ui.mjs';
 import { settleStartupVeil } from './startup-veil.mjs';
 import {createSceneLoadingGeometry} from './scene-loading-geometry.mjs';
 import { createEnvironmentLoader } from './scene-environment-loader.mjs';
+import {loadEnvironmentTexture} from './scene-environment-texture.mjs';
+import {applySceneEnvironmentMap} from './scene-environment-map.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
 window.kaminosStartup?.phase('Preparing application');
 // Adopt the <head> guard's early runtime-config request (startup-veil-guard.js).
@@ -10724,10 +10726,18 @@ let neutralEnvironmentMap;
 const environmentLoader = createEnvironmentLoader({
   presets: HDR_ENVS,
   async load(url) {
-    const generator=pmremGenerator;
-    const texture = await new RGBELoader().loadAsync(url);
-    try { if(generator!==pmremGenerator||deviceRecoveryHeld())throw Error('Environment device retired');return generator.fromEquirectangular(texture).texture; }
-    finally { texture.dispose(); }
+    const owner=pmremGenerator;
+    const texture=await loadEnvironmentTexture(url);
+    const current=()=>owner===pmremGenerator&&!deviceRecoveryHeld();
+    const generator=new THREE.PMREMGenerator(renderer);
+    const prepare=()=>generator.fromEquirectangularProgressive(texture,{isCurrent:current,
+      withRenderer:operation=>sceneLightingPreparation?sceneLightingPreparation.withRenderer(operation):operation()});
+    try {
+      if(!current())throw Error('Environment device retired');
+      const target=await prepare();
+      // Cache eviction/recovery owns the entire target, including its GPU image.
+      const map=target.texture;map.dispose=()=>target.dispose();return map;
+    } finally {texture.dispose();generator.dispose();}
   },
   apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
   fallback: () => neutralEnvironmentMap ||= createProceduralEnv(),
@@ -12837,7 +12847,7 @@ async function loadEnvironment(name, { remember = true } = {}) {
 
 function applyEnvMap(envMap, intensity) {
   const effectiveIntensity = intensity * (typeof arrivalLightingState !== 'undefined' && arrivalLightingState?.materialTuningEnabled ? (arrivalLightingState.plan?.environmentDelta?.envIntensityScale ?? 1) : 1);
-  scene.environment = envMap;
+  applySceneEnvironmentMap(scene, envMap);
   scene.environmentIntensity = effectiveIntensity;
   currentEnvMap = envMap;
   updateBackground();
@@ -12856,7 +12866,7 @@ function applyEnvMap(envMap, intensity) {
     object.traverse(child => {
       for (const material of [].concat(child.material || [])) {
         if (!tunedMaterials) material.envMapIntensity = effectiveIntensity;
-        material.needsUpdate = true;
+        // Environment intensity and texture bindings are uniforms, not shader edits.
       }
     });
   });
