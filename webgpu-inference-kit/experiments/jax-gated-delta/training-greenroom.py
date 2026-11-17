@@ -71,6 +71,10 @@ def supervise(args):
                 or report.get('status') not in {'completed', 'checkpointed'}
                 or report.get('cleanup') != {'browserClosed': True, 'serverClosed': True}):
             raise RuntimeError('browser training/release failed: ' + str(report.get('error', value)))
+        if report.get('backend', {}).get('projection') != projection:
+            raise RuntimeError('effective projection does not match the manifest')
+        if runtime_hash and report.get('source', {}).get('jax') != {'kind': 'bundle', 'sha256': runtime_hash}:
+            raise RuntimeError('effective runtime bundle does not match the request')
         if report.get('backend', {}).get('effective') != 'webgpu':
             raise RuntimeError('effective route is not WebGPU')
         if (report.get('invocation') != invocation
@@ -89,6 +93,8 @@ def supervise(args):
     try:
         record()
         manifest_hash = digest(args.manifest)
+        projection = json.loads(Path(args.manifest).read_text()).get('projection', 'reference')
+        runtime_hash = digest(args.jax_module) if args.jax_module else None
         from gpu_queue import cooperative as sdk
         from gpu_queue.cancellation import cancellation
         managed = os.environ.get('GPU_GREENROOM_CONTEXT') is not None
