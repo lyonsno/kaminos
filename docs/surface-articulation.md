@@ -50,3 +50,22 @@ invalidate a candidate and should be judged through the diagnostic and viewport.
 
 The experiment is stacked on Hospital Prop Department's object-local mount and
 hinged-attachment work; it shares that model and ordinary mechanism service.
+
+## Shape the constituents of a body
+
+The **Shape parts** button is available in Build and either pose. It enters the
+same native component editor. Click an individual mesh (or choose its name under
+**Body shapes**) to get its own bounds and ordinary G/R/S gizmo and transform
+fields. Use local axes when a world-axis scale would introduce shear. Editing a
+constituent changes its geometry inside the rigid body; it does not move the
+hinge or resize the kinematic link. **Select / move** returns to joint posing.
+**Duplicate shape** adds a copy within that body; **Remove shape** and native
+Delete remove the constituent while retaining at least one mesh in the body.
+These edits use ordinary Undo/Redo and the saved assembly geometry. Moving a
+piece does not infer a fitted opening, a new attachment, or collision clearance.
+
+The `shapeable-kiln` experiment supplies an enclosure, refractory lining, mouth
+lips, a door and a cylinder as an editable starting composition. Shape details,
+return to posing, or divide its door using the existing seam tool. Agent calls
+use `shapes()`, `selectShape({body,path,name})`, `duplicateShape()` and
+`removeShape()`; native transforms address the selected `body-shape` target.

@@ -38,3 +38,11 @@ try{
  assert.throws(()=>runtime.operations.selectShape({body:'anchor:0',path:[999]}),/shape/i);
 }finally{T.ObjectLoader.prototype.parse=parse;edits.clear();await runtime.dispose();}
 console.log('Native constituent shape transforms retain body ownership, history and reconstruction');
+
+// An ordinary, unreturned body can be shaped without serializing its buffers
+// again on every inspector/frame read before the first edit.
+{
+ const bare=new T.Group();bare.userData.linkMechanism=source.recipe;scene.add(bare);entries.length=0;entries.push({id:'mechanism',object:bare});const c=await createMechanismController({host,inputs:{root:bare}});
+ let serializations=0;const original=T.Object3D.prototype.toJSON;T.Object3D.prototype.toJSON=function(...a){serializations++;return original.apply(this,a);};
+ try{const part=c.operations.shapes().find(s=>s.body==='link:1');c.operations.selectShape(part);const count=serializations;for(let i=0;i<4;i++)adapter.target().read();assert.equal(serializations,count,'Repeated native reads reuse the prepared geometry snapshot');}finally{T.Object3D.prototype.toJSON=original;edits.clear();await c.dispose();}
+}
