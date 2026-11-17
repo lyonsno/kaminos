@@ -71,6 +71,8 @@ class SupervisorTests(unittest.TestCase):
             root = Path(directory)
             manifest = root / 'manifest.json'
             manifest.write_text('{}')
+            runtime = root / 'jax.mjs'
+            runtime.write_text('export const marker = 1;')
             fake = root / 'fake-node'
             fake.write_text('#!' + sys.executable + '\n' + '''
 import json, pathlib, sys
@@ -83,21 +85,24 @@ r={'schema':'kaminos.training-report.v1','invocation':invocation,
    'status':'completed','progress':{'update':1,'total':1},
    'manifest':{'sha256':hashlib.sha256(pathlib.Path(args[args.index('--manifest')+1]).read_bytes()).hexdigest()},
    'checkpoint':{'path':str(checkpoint),'sha256':hashlib.sha256(checkpoint.read_bytes()).hexdigest(),'update':1},
-   'cleanup':{'browserClosed':True,'serverClosed':True},'backend':{'effective':'webgpu','vendor':'apple'}}
+   'cleanup':{'browserClosed':True,'serverClosed':True},'backend':{'effective':'webgpu','vendor':'apple','projection':'reference'},
+   'source':{'jax':{'kind':'bundle','sha256':hashlib.sha256(pathlib.Path(args[args.index('--jax-module')+1]).read_bytes()).hexdigest()}}}
 if case=='stale':r['invocation']='old-run'
 if case=='release':r['cleanup']['browserClosed']=False
 if case=='fallback':r['backend']['effective']='cpu'
 if case=='partial':r['progress']['update']=0
 if case=='checkpoint':r['checkpoint']['sha256']='wrong'
+if case=='projection':r['backend']['projection']='packed-affine4'
+if case=='runtime':r['source']['jax']['sha256']='wrong'
 output.write_text(json.dumps(r))
 print(json.dumps({'event':'terminal','report':str(output),'status':'completed'}),flush=True)
 ''')
             fake.chmod(0o700)
-            for case in ('stale', 'release', 'fallback', 'partial', 'checkpoint'):
+            for case in ('stale', 'release', 'fallback', 'partial', 'checkpoint', 'projection', 'runtime'):
                 with self.subTest(case=case):
                     (root / 'case').write_text(case)
                     out = root / (case + '.json')
-                    args = SimpleNamespace(out=str(out), manifest=str(manifest), resume=None, jax_module=None,
+                    args = SimpleNamespace(out=str(out), manifest=str(manifest), resume=None, jax_module=str(runtime),
                         node=str(fake), chrome='unused', expected_vendor='apple', on_submitted=None)
                     self.assertNotIn('GPU_GREENROOM_CONTEXT', os.environ)
                     fake_sdk = SimpleNamespace(cooperative=SimpleNamespace(__file__=__file__))
