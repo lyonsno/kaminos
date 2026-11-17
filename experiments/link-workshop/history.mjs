@@ -1,3 +1,4 @@
+import {transformPartPacket} from './shape-editor.mjs';
 import {capturePlacements,restorePlacements} from './placements.mjs';
 import {checkedMechanism} from './model.mjs';
 import {checkedBodyGeometry} from './bodies.mjs';
@@ -28,7 +29,13 @@ export function mechanismHistory(edits,objectId,objects){
  }
  function geometry(ref){const value=store.packets.get(ref);if(!value)throw Error('Geometry history snapshot is unavailable');return value;}
  const releases=[];
- return {rememberGeometry,geometry,register(kind,adapter){
+ return {rememberGeometry,geometry,rememberPartTransform(ref,body,path,matrix){
+  const packet=transformPartPacket(geometry(ref),body,path,matrix);
+  // All unchanged buffers originate in an owned immutable snapshot. Intern
+  // the copied matrix/tree without cloning those buffers for every pointer tick.
+  const item=packet.bodies.find(b=>b.id===body);store.bodies.set(item,item);
+  return rememberGeometry(packet);
+ },register(kind,adapter){
   if(closed)throw Error('Mechanism history client is disposed');
   const id=`@link-${kind}:${objectId}`;let slot=registry.get(id);
   if(!slot){slot={adapter:null};registry.set(id,slot);

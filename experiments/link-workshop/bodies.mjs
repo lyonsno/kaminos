@@ -146,5 +146,5 @@ export function createBodyView(root){
  function bodyMeshes(id=null,names=null){const out=[];for(const b of bodies.values())if(!id||b.id===id)b.object.traverse(o=>{if(o.isMesh&&(!names||names.includes(o.name)))out.push(o);});return out;}
  function pistonMeshes(){const out=[];for(const b of bodies.values())if(/^piston:\d+:/.test(b.id))b.object.traverse(o=>{if(o.isMesh)out.push(o);});return out;}
  function bodySelection(mesh){for(const b of bodies.values()){let o=mesh;while(o){if(o===b.object){const part=mesh.userData.copyPart;return part?{id:b.id,names:bodyMeshes(b.id).filter(m=>m.userData.copyPart===part).map(m=>m.name)}:{id:b.id};}o=o.parent;}}throw Error('Choose an assembly body');}
- return {update,manifest,exportBodies,importBodies,clearReplacements,bodyMeshes,pistonMeshes,bodySelection,replacementState(){return exportBodies(replacements);},dispose(){for(const b of bodies.values())release(b.object);bodies.clear();}};
+ return {update,manifest,exportBodies,importBodies,clearReplacements,bodyObject:id=>bodies.get(id)?.object,retainBody:id=>replacements.add(id),bodyMeshes,pistonMeshes,bodySelection,replacementState(){return exportBodies(replacements);},dispose(){for(const b of bodies.values())release(b.object);bodies.clear();}};
 }

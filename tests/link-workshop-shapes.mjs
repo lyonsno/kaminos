@@ -1,0 +1,34 @@
+// kaminos-test: node
+import assert from 'node:assert/strict';
+import * as T from '../lib/three.core.js';
+import {createMechanismController} from '../experiments/link-workshop.experiment.mjs';
+import {furnaceAssembly} from '../experiments/link-workshop/furnace.mjs';
+import {createSceneEdits,transformPose} from '../scene-edit-session.mjs';
+const source=furnaceAssembly(),scene=new T.Group(),entries=[],edits=createSceneEdits({read(){throw Error('ordinary object');},write(){}});let adapter;
+const host={scene:{objects:()=>entries,async open(){return {async attach(root){scene.add(root);return {id:'mechanism',root};},redraw(){},readView(){return {};},onFrame(){return ()=>{};},async dispose(){}};}},controls:{document:{defaultView:{kaminosSceneEdits:edits,kaminosSelection:{set(){}}}},components:{register(id,a){adapter=a;return {changed(fn){edits.cancel();fn?.();},enter(){adapter.enter();},dispose(){}};}}}};
+let root=new T.Group();root.userData.linkMechanism=source.recipe;root.userData.linkGeometry=source.geometry;root.position.set(2,1,-3);root.rotation.y=.2;scene.add(root);entries.push({id:'mechanism',object:root});
+let runtime=await createMechanismController({host,inputs:{root}});
+assert.equal(typeof runtime.operations.selectShape,'function','Each body constituent needs native shape selection');
+const choices=runtime.operations.shapes();const wall=choices.find(s=>s.name==='Roof shell');assert.ok(wall);
+runtime.operations.selectShape(wall);let handle=adapter.target(),before=handle.read();
+assert.equal(handle.type,'body-shape');assert.equal(handle.frameObjects.length,1,'Selected constituent supplies visible native bounds');
+let parses=0;const parse=T.ObjectLoader.prototype.parse;T.ObjectLoader.prototype.parse=function(...a){parses++;return parse.apply(this,a);};
+try{
+ edits.begin(handle.id);for(const amount of [.1,.2,.3])edits.preview({...before,...transformPose(before,{operation:'translate',axis:'y',amount})});edits.commit();
+ assert.equal(parses,0,'Shape dragging changes retained matrices without decoding meshes');
+ const after=adapter.target().read();assert.ok(Math.abs(after.position[1]-before.position[1]-.3)<1e-7);
+ assert.deepEqual(runtime.read().recipe,source.recipe,'Editing a shape never silently changes hinge spans or actuator endpoints');
+ edits.undo();assert.ok(Math.abs(adapter.target().read().position[1]-before.position[1])<1e-7);edits.redo();assert.ok(Math.abs(adapter.target().read().position[1]-after.position[1])<1e-7);
+ const count=runtime.operations.shapes().length;runtime.operations.duplicateShape();assert.equal(runtime.operations.shapes().length,count+1);runtime.operations.removeShape();assert.equal(runtime.operations.shapes().length,count);edits.undo();assert.equal(runtime.operations.shapes().length,count+1);edits.undo();assert.equal(runtime.operations.shapes().length,count);runtime.operations.selectShape(wall);
+ const roofPacket=runtime.operations.exportBodies();const untouched=roofPacket.bodies.find(b=>b.id==='link:1');assert.ok(untouched);
+ const door=runtime.operations.shapes().find(s=>s.name==='Door shell');runtime.operations.selectShape(door);handle=adapter.target();const initial=handle.read();
+ edits.begin(handle.id);edits.preview({...initial,...transformPose(initial,{operation:'scale',axis:'z',frame:'local',amount:1.2})});edits.cancel();assert.deepEqual(adapter.target().read().scale,initial.scale);
+ const packageBeforePose=runtime.operations.exportBodies();runtime.operations.selectBody({id:'link:1'});runtime.operations.mode({value:'B'});runtime.operations.move({joint:1,point:[.85,3.6],mode:'B'});
+ assert.equal(runtime.operations.exportBodies().bodies.find(b=>b.id==='anchor:0').object.object.children[0].children[1].matrix[13],roofPacket.bodies.find(b=>b.id==='anchor:0').object.object.children[0].children[1].matrix[13],'Detail edit survives articulation');
+ // Normal reconstruction retains edits without a feature-only state file.
+ const recipe=structuredClone(root.userData.linkMechanism),geometry=structuredClone(root.userData.linkGeometry);edits.clear();await runtime.dispose();root.removeFromParent();entries.length=0;
+ root=new T.Group();root.userData.linkMechanism=recipe;root.userData.linkGeometry=geometry;scene.add(root);entries.push({id:'mechanism',object:root});runtime=await createMechanismController({host,inputs:{root}});
+ const restored=runtime.operations.shapes().find(s=>s.name==='Roof shell');runtime.operations.selectShape(restored);const restoredRoof=adapter.target().read();assert.ok(restoredRoof.position.every(Number.isFinite));
+ assert.throws(()=>runtime.operations.selectShape({body:'anchor:0',path:[999]}),/shape/i);
+}finally{T.ObjectLoader.prototype.parse=parse;edits.clear();await runtime.dispose();}
+console.log('Native constituent shape transforms retain body ownership, history and reconstruction');
