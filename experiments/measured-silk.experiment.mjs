@@ -1,4 +1,4 @@
-import {Group,Mesh,PlaneGeometry,SphereGeometry,DirectionalLight,MeshPhysicalNodeMaterial,DoubleSide} from '../lib/three.webgpu.js';
+import {Group,Mesh,PlaneGeometry,SphereGeometry,DirectionalLight,MeshPhysicalNodeMaterial,DoubleSide,TSL} from '../lib/three.webgpu.js';
 import {loadRglMaterial} from '../rgl-measured-material.mjs';
 import {silkDefaults,silkSettings} from '../measured-silk-controls.mjs';
 
@@ -15,7 +15,8 @@ export default {
   const source=await loadRglMaterial(sourceInput.url,sourceInput.sha256);
   const pbr=new DirectPhysical();pbr.side=DoubleSide;pbr.name='Conventional anisotropic GGX + sheen + clearcoat';
   let session;try{session=await host.scene.open();}catch(error){source.dispose();pbr.dispose();throw error;}
-  const root=new Group();root.name='Measured silk comparison';
+  const groundY=host.scene.ground?.().height??0,centerY=groundY+1.25;
+  const root=new Group();root.name='Measured silk comparison';root.position.y=centerY;
   const fold=new PlaneGeometry(2.2,2.2,96,96),position=fold.getAttribute('position');
   for(let i=0;i<position.count;i++){
    const x=position.getX(i),y=position.getY(i);position.setZ(i,.17*Math.sin(x*7)+.045*Math.sin(y*4+x*2));
@@ -25,12 +26,14 @@ export default {
   const measured=new Mesh(fold,source.material),conventional=new Mesh(fold,pbr);
   measured.name='Measured sari silk';conventional.name='Conventional PBR control';root.add(measured,conventional);
   const rig=new Group(),light=new DirectionalLight(0xffffff,3);rig.name='White comparison light';rig.add(light,light.target);
+  light.target.position.y=centerY;
+  const fixtureLights=TSL.lights([light]);source.material.lightsNode=fixtureLights;pbr.lightsNode=fixtureLights;
   const studio=globalThis.kaminosArrivalLighting,priorStudio=studio?.read().studioLightsEnabled;
   const priorGI=host.rendering.readGI(),priorReflections=host.rendering.readReflections();
   let receipt,lightReceipt,stop=()=>{},sync=()=>{},closed=false;
   function setLight(){
    const az=settings.lightAzimuth*Math.PI/180,t=settings.lightPolar*Math.PI/180;
-   light.position.set(5*Math.sin(t)*Math.cos(az),5*Math.sin(t)*Math.sin(az),5*Math.cos(t));rig.updateMatrixWorld(true);
+   light.position.set(5*Math.sin(t)*Math.cos(az),centerY+5*Math.sin(t)*Math.sin(az),5*Math.cos(t));rig.updateMatrixWorld(true);
   }
   function apply(){
    const a=settings.angle*Math.PI/180;source.angle.value=a;
@@ -45,8 +48,8 @@ export default {
   }
   const read=()=>({effective:structuredClone(settings),source:{...sourceInput,response:'f_r*cos(theta_incoming)',description:source.description,evaluator:'RGL adaptive measured RGB evaluator; no neural network'},
    conventional:{model:'Three MeshPhysicalNodeMaterial; anisotropic GGX, colored sheen and optional clearcoat',status:'editable initial control, not a certified best fit'},
-   lighting:{type:'one white directional light',intensity:light.intensity,indirect:false,gi:host.rendering.readGI(),reflections:host.rendering.readReflections()},
-   registration:{carrier:receipt?.id,light:lightReceipt?.id},view:session.readView()});
+   lighting:{type:'one white directional light',scope:'comparison materials explicitly bind the fixture light',fixtureLightIds:fixtureLights.getLights().map(x=>x.uuid),intensity:light.intensity,indirect:false,gi:host.rendering.readGI(),reflections:host.rendering.readReflections()},
+   registration:{carrier:receipt?.id,light:lightReceipt?.id},placement:{groundY,centerY},view:session.readView()});
   const commit=patch=>{settings=silkSettings({...settings,...patch,pbr:{...settings.pbr,...patch.pbr}});apply();updateInputs({...settings,source:sourceInput});const state=read();record({kind:'measured-silk.settings',phase:'applied',effective:state});return state;};
   const dispose=async()=>{
    if(closed)return;closed=true;stop();
@@ -56,7 +59,7 @@ export default {
    receipt=await session.attach(root,{owned:true,metadata:{label:root.name,type:'experiment',source:sourceInput.url}});
    lightReceipt=await session.attach(rig,{owned:true,metadata:{label:rig.name,type:'experiment',source:'fixture:white-directional-light'}});
    host.rendering.gi({...priorGI,mode:'gtao'});host.rendering.reflections({...priorReflections,enabled:false});if(priorStudio!==undefined)studio.setStudioLights(false);
-   session.setView(inputs.view??{position:[0,.15,7.8],target:[0,0,0]});apply();
+   session.setView(inputs.view??{position:[0,centerY+.15,7.8],target:[0,centerY,0]});apply();
    stop=session.onFrame(({deltaSeconds})=>{if(!settings.playing)return;settings.lightAzimuth=(settings.lightAzimuth+deltaSeconds*18)%360;setLight();session.redraw();});
   }catch(error){await dispose();throw error;}
   return {read,operations:{setSettings:commit,setView:view=>session.setView(view)},dispose,

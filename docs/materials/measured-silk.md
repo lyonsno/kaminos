@@ -23,7 +23,9 @@ Compare the measured response to Three's actual `MeshPhysicalNodeMaterial` with
 anisotropic GGX, colored sheen, colored specular and optional clearcoat. Controls
 are an adjustable initial baseline, not a certified optimum. A mismatch with
 that initial baseline does not establish that conventional PBR cannot fit it.
-Both modes use one white directional light and omit indirect illumination.
+Both materials explicitly bind the same single white directional light through
+Three lightsNode; ordinary scene lights retain their state and cannot enter the
+comparison materials. Both modes omit indirect illumination.
 The experiment temporarily selects standalone GTAO and disables scene
 reflections/studio lights, restoring the borrowed settings on disposal. Source
 and conventional centered modes use the same camera and carrier position; the
