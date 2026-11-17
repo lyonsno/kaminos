@@ -7,6 +7,7 @@ export function silkSettings(input={}){
  for(const key of ['angle','lightAzimuth','lightPolar'])if(!Number.isFinite(v[key]))throw Error('Invalid '+key);
  if(v.lightPolar<0||v.lightPolar>=90)throw Error('Light polar angle must be in [0,90)');
  if(typeof v.playing!=='boolean')throw Error('Invalid sweep state');
+ for(const key of Object.keys(v.pbr))if(!Object.hasOwn(silkDefaults.pbr,key))throw Error('Unsupported PBR property '+key);
  for(const key of Object.keys(silkDefaults.pbr)){
   const x=v.pbr[key];if(typeof silkDefaults.pbr[key]==='string') {if(!/^#[a-f0-9]{6}$/i.test(x))throw Error('Invalid '+key);}
   else if(!Number.isFinite(x)||x<0||x>1)throw Error('Invalid '+key);

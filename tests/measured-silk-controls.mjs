@@ -5,6 +5,6 @@ import {silkSettings} from '../measured-silk-controls.mjs';
 test('silk controls preserve the conventional lobes and reject invalid edits atomically',()=>{
  const accepted=silkSettings({angle:45,pbr:{anisotropy:.95,sheenColor:'#ff1166',clearcoat:.3}});
  assert.equal(accepted.pbr.anisotropy,.95);assert.equal(accepted.pbr.clearcoat,.3);assert.equal(accepted.angle,45);
- for(const patch of [{lightPolar:90},{angle:NaN},{mode:'neural'},{playing:'yes'},{pbr:{roughness:-1}},{pbr:{sheenColor:'red'}}])assert.throws(()=>silkSettings({...accepted,...patch,pbr:{...accepted.pbr,...patch.pbr}}));
+ for(const patch of [{lightPolar:90},{angle:NaN},{mode:'neural'},{playing:'yes'},{pbr:{roughness:-1}},{pbr:{sheenColor:'red'}},{pbr:{unrecognizedLobe:1}}])assert.throws(()=>silkSettings({...accepted,...patch,pbr:{...accepted.pbr,...patch.pbr}}));
  assert.equal(accepted.pbr.roughness,.42);
 });

@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -11,7 +12,8 @@ test(process.env.RGL_SHADER_ROUTE==='compiler-only'?'production measured-respons
  const fixture=JSON.parse(await readFile(new URL('./fixtures/rgl/sari-author.json',import.meta.url)));
  const source=process.env.RGL_SILK_SOURCE??join(homedir(),'.local/state/kaminos/assets/images/inbox/artful-measured-silk-1117/sari.bsdf');
  try{await access(source);}catch{t.skip('External measured source unavailable; set RGL_SILK_SOURCE to hash-pinned sari BSDF');return;}
- const packed=packRgl(parseRgl(await readFile(source))),s=rglWgsl(packed);
+ const bytes=await readFile(source);assert.equal(createHash('sha256').update(bytes).digest('hex'),fixture.sourceSha256);
+ const packed=packRgl(parseRgl(bytes)),s=rglWgsl(packed);
  const rows=fixture.rows.filter(r=>!r.atanBranchCut),input=new Float32Array(rows.length*8);
  rows.forEach((r,i)=>{input.set(r.wi,i*8);input.set(r.wo,i*8+4);});
  const code=`${s.code}
