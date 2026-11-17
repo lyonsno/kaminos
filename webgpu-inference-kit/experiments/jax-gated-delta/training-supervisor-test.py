@@ -30,12 +30,23 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(report['phase'], 'preflight')
             self.assertIn('missing.json', report['error'])
 
+    def test_witness_report_cannot_overwrite_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'report.json'
+            runtime.write_text('export const intact = true;')
+            result = subprocess.run([sys.executable, str(Path(__file__).with_name('training-integration.py')),
+                '--out', str(root), '--manifest', str(root / 'missing.json'), '--node', 'unused',
+                '--chrome', 'unused', '--jax-module', str(runtime)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(runtime.read_text(), 'export const intact = true;')
+
     def test_derived_stderr_cannot_overwrite_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = root / 'report-browser.stderr.txt'
             manifest.write_text('private source data')
-            args = SimpleNamespace(out=str(root / 'report.json'), manifest=str(manifest), resume=None,
+            args = SimpleNamespace(out=str(root / 'report.json'), manifest=str(manifest), resume=None, jax_module=None,
                 node=sys.executable, chrome='unused', expected_vendor='apple', on_submitted=None)
             fake_sdk = SimpleNamespace(cooperative=SimpleNamespace(__file__=__file__))
             fake_cancel = SimpleNamespace(cancellation=lambda: nullcontext(SimpleNamespace(checkpoint=lambda: None)))
@@ -43,6 +54,17 @@ class SupervisorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'aliases'):
                     module.supervise(args)
             self.assertEqual(manifest.read_text(), 'private source data')
+
+    def test_runtime_bundle_cannot_be_overwritten_by_derived_stderr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'report-browser.stderr.txt'
+            runtime.write_text('export const intact = true;')
+            args = SimpleNamespace(out=str(root / 'report.json'), manifest=str(root / 'manifest.json'),
+                resume=None, jax_module=str(runtime))
+            with self.assertRaisesRegex(ValueError, 'aliases'):
+                module.supervise(args)
+            self.assertEqual(runtime.read_text(), 'export const intact = true;')
 
     def test_rejects_stale_or_unreleased_producer_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,7 +97,7 @@ print(json.dumps({'event':'terminal','report':str(output),'status':'completed'})
                 with self.subTest(case=case):
                     (root / 'case').write_text(case)
                     out = root / (case + '.json')
-                    args = SimpleNamespace(out=str(out), manifest=str(manifest), resume=None,
+                    args = SimpleNamespace(out=str(out), manifest=str(manifest), resume=None, jax_module=None,
                         node=str(fake), chrome='unused', expected_vendor='apple', on_submitted=None)
                     self.assertNotIn('GPU_GREENROOM_CONTEXT', os.environ)
                     fake_sdk = SimpleNamespace(cooperative=SimpleNamespace(__file__=__file__))

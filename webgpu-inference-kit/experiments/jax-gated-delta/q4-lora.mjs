@@ -1,10 +1,13 @@
-import {numpy as np} from '@jax-js/jax';
+import * as defaultRuntime from '@jax-js/jax';
 
 // Frozen packed weights are separate from the differentiated parameter tree.
-// This correctness baseline expresses dequantization then matmul in jax;
-// it makes no assertion about fusion or model-scale weight/activation memory.
+// The default reference decodes a dense matrix. The explicit packed path
+// calls the runtime primitive for both projection and its input derivative.
 // Both argument trees are consumed on success. Validation precedes consumption.
-export function createQ4LoraProjection(layout) {
+export function createQ4LoraProjection(layout,{implementation='reference',runtime=defaultRuntime}={}) {
+  const {numpy:np}=runtime;
+  if(!['reference','packed-affine4'].includes(implementation))throw new Error('unknown projection implementation');
+  if(implementation==='packed-affine4'&&typeof runtime.lax?.frozenAffine4!=='function')throw new Error('packed affine4 primitive unavailable');
   const {columns:C,rows:R,rank:K,groupSize:G=64,alpha=K}=layout;
   if(![C,R,K,G].every(x=>Number.isSafeInteger(x)&&x>0)||G!==64||C%G||!Number.isFinite(alpha))
     throw new Error('invalid affine4/group64 LoRA layout');
@@ -17,11 +20,16 @@ export function createQ4LoraProjection(layout) {
       if(!a||a.shape.length!==shape.length||a.shape.some((x,i)=>x!==shape[i]))throw new Error('invalid '+name+' shape');
       if(a.dtype!==(name==='packed'?np.uint32:np.float32))throw new Error('invalid '+name+' dtype');
     }
-    const shifts=np.array(new Uint32Array([0,4,8,12,16,20,24,28]));
-    const codes=np.bitwiseAnd(np.rightShift(base.packed.reshape([R,C/8,1]),shifts),np.array(new Uint32Array([15])))
-      .astype(np.float32).reshape([R,C/G,G]);
-    const weight=codes.mul(base.scales.reshape([R,C/G,1])).add(base.biases.reshape([R,C/G,1])).reshape([R,C]);
-    const y=np.matmul(p.input.ref,weight.transpose());
+    let y;
+    if(implementation==='packed-affine4'){
+      y=runtime.lax.frozenAffine4(p.input.ref,base.packed,base.scales,base.biases,{groupSize:G});
+    }else{
+      const shifts=np.array(new Uint32Array([0,4,8,12,16,20,24,28]));
+      const codes=np.bitwiseAnd(np.rightShift(base.packed.reshape([R,C/8,1]),shifts),np.array(new Uint32Array([15])))
+        .astype(np.float32).reshape([R,C/G,G]);
+      const weight=codes.mul(base.scales.reshape([R,C/G,1])).add(base.biases.reshape([R,C/G,1])).reshape([R,C]);
+      y=np.matmul(p.input.ref,weight.transpose());
+    }
     const hidden=np.matmul(p.input,p.a.transpose());
     return y.add(np.matmul(hidden,p.b.transpose()).mul(alpha/K));
   };

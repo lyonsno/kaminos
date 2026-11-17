@@ -4,6 +4,14 @@ import assert from 'node:assert/strict';
 import * as jax from '@jax-js/jax';
 import {q4Fixture,q4Reference} from './q4-reference.mjs';
 import {makeTrainingRun,validateRun,validateCheckpoint,runIdentity,createQ4Trainer} from './training.mjs';
+import {createQ4LoraProjection} from './q4-lora.mjs';
+
+test('packed training request is retained and cannot silently use the dense reference',async()=>{
+  const f=q4Fixture(),run=await makeTrainingRun({fixtures:[f],updates:1,projection:'packed-affine4'});
+  assert.equal(run.projection,'packed-affine4');
+  assert.throws(()=>createQ4LoraProjection(f.dims,{implementation:'packed-affine4'}),/primitive unavailable/);
+  assert.throws(()=>validateRun({...run,projection:'unknown'}),/projection/);
+});
 
 test('AdamW continuation preserves optimizer, RNG, sample order and values',async()=>{
   await jax.init('cpu');jax.defaultDevice('cpu');

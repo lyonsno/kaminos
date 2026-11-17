@@ -69,6 +69,34 @@ Preparation validates the original array layouts and complete-file digests befor
 
 The updated adapter factors and the frozen base used by the training step stay on the GPU while the Kit borrows their buffers. Loss re-evaluation and the consumer reuse that same retained base. Its consumer executes the existing Qwen affine shader, the Kit's two `split4` linear projections and a small scaled-add kernel. Kit disposal preserves the borrowed adapter/base buffers. This is projection-level composition; model adapter packaging, a whole-model training loop, foreground cooperation and representative efficiency remain open. Raw allocation events and generated WGSL are retained as diagnostics; allocation events are not a peak-residency measurement because jax can reuse pooled storage.
 
+## Packed projection differentiation (local runtime candidate)
+
+`createQ4LoraProjection(layout, {implementation: 'packed-affine4', runtime})`
+selects the candidate `lax.frozenAffine4` primitive from an explicitly supplied
+jax-js runtime. It evaluates the projection and its input derivative directly
+from unsigned packed words and affine metadata. Its differentiated residuals
+retain those three arrays instead of a decoded FP32 base matrix. The default
+`reference` implementation remains the numerical comparison. Selecting the
+packed implementation without the primitive throws; it cannot fall back.
+
+The candidate runtime lives in the separate jax-js feature checkout. Its shared
+`test/frozen-affine4-checks.ts` covers forward, transpose, JIT, JVP, VJP, vmap,
+frozen metadata and retained residuals on CPU/Wasm; actual WebGPU execution has
+a separate browser witness. This is a local implementation, not an upstream
+release or a model-scale memory/throughput result. `packed-training-checks.mjs`
+compares five AdamW updates and complete saved/resumed state with the reference
+using the same explicitly supplied runtime.
+
+A manifest can select `projection: "packed-affine4"`; omitted projection keeps
+the reference behavior. The browser runner and Greenroom supervisor accept
+`--jax-module /absolute/compiled-jax.mjs`. The runner serves that bundle,
+verifies its SHA-256 in the browser before import, and binds checkpoint source
+identity to its bytes. A changed runtime fails resume. Reports name requested
+and effective projection. The same optional argument on
+`training-integration.py` exercises pause, fresh-browser resume and the installed
+Greenroom checkpoint SDK with that runtime. Use tiny fixtures before any
+representative training run.
+
 ## Interruptible training harness (small projection reference)
 
 `training.mjs` adds repeated AdamW updates to the Q4 projection reference, with
@@ -76,7 +104,8 @@ explicit sample order, RNG, adapter values and both Adam moments in its saved
 state. `training-runner.mjs` runs that same trainer on actual browser WebGPU,
 accepts pause through a DOM event at a completed update boundary, writes the
 checkpoint and closes its owned browser. These are small numerical/control
-fixtures, not a whole Qwen trainer or an efficient packed-weight backward pass.
+fixtures; the optional packed projection above changes base-weight differentiation,
+while whole-model and sequence-state memory remain separate work.
 
 A JSON manifest has schema `kaminos.q4-training.v1`, backend `webgpu`, fixtures
 sharing one frozen base/initial adapter, positive `updates`, nonzero uint32 `seed`

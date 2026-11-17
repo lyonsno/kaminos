@@ -44,3 +44,18 @@ test('checkpoint symlink alias rejects before browser launch and preserves input
   assert.match(report.error.message,/checkpoint output aliases/);assert.equal(report.browserPid,undefined);
   assert.equal(await fs.readFile(file,'utf8'),bytes);
 });
+
+test('custom runtime is identified before launch and protected from output aliasing',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'training-runtime-'));
+  const manifest=path.join(dir,'run.json'),out=path.join(dir,'report.json'),runtime=path.join(dir,'jax.mjs');
+  await fs.writeFile(manifest,JSON.stringify(await makeTrainingRun({fixtures:[q4Fixture()],updates:1,projection:'packed-affine4'})));
+  const bytes='export const marker = 1;\n';await fs.writeFile(runtime,bytes);
+  const invoke=extra=>spawnSync(process.execPath,['training-runner.mjs','--manifest',manifest,'--out',out,'--chrome','/missing/browser','--jax-module',runtime,...extra],{cwd:import.meta.dirname,encoding:'utf8'});
+  assert.equal(invoke([]).status,1);
+  const report=JSON.parse(await fs.readFile(out));
+  assert.equal(report.phase,'browser-launch');assert.equal(report.source.jax.kind,'bundle');
+  const {createHash}=await import('node:crypto');assert.equal(report.source.jax.sha256,createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(report.requested.projection,'packed-affine4');
+  const alias=spawnSync(process.execPath,['training-runner.mjs','--manifest',manifest,'--out',runtime,'--jax-module',runtime],{cwd:import.meta.dirname,encoding:'utf8'});
+  assert.equal(alias.status,1);assert.match(alias.stderr,/output aliases/);assert.equal(await fs.readFile(runtime,'utf8'),bytes);
+});
