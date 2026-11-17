@@ -69,3 +69,16 @@ test('slow native filter pipelines release renderer admission so scene loading c
  await started;await new Promise(r=>setImmediate(r));assert.equal(admitted,false,'slow native compilation must not retain the scene-loading renderer queue');assert.equal(renderer.getRenderTarget(),renderer.display);
  releaseDriver([]);const result=await pending;result.dispose();g.dispose();
 });
+test('page HDR resource retains texture disposal notifications and releases its whole render target',async()=>{
+ let disposedTexture=0,disposedTarget=0,disposedInput=0,disposedGenerator=0;
+ const map=new THREE.Texture();map.addEventListener('dispose',()=>disposedTexture++);
+ const start=source.indexOf('  async load(url)',source.indexOf('const environmentLoader ='));
+ const end=source.indexOf('\n  apply:',start),owner={};
+ const c={pmremGenerator:owner,renderer:{},sceneLightingPreparation:{withRenderer:work=>work()},deviceRecoveryHeld:()=>false,
+  loadEnvironmentTexture:async()=>({dispose(){disposedInput++;}}),THREE:{PMREMGenerator:class{
+   async fromEquirectangularProgressive(){return {texture:map,dispose(){disposedTarget++;}};}dispose(){disposedGenerator++;}
+  }}};
+ const load=vm.runInNewContext('({'+source.slice(start,end)+'}).load',c);
+ assert.equal(await load('studio.hdr'),map);assert.equal(disposedInput,1);assert.equal(disposedGenerator,1);
+ map.dispose();assert.equal(disposedTarget,1);assert.equal(disposedTexture,1,'owned target disposal must preserve ordinary texture disposal listeners');
+});
