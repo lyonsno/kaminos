@@ -17,6 +17,7 @@ const find=(el,label)=>el?.textContent===label?el:el?.children?.map(n=>find(n,la
 assert.equal(typeof runtime.operations.selectShape,'function','Each body constituent needs native shape selection');
 const choices=runtime.operations.shapes();const wall=choices.find(s=>s.name==='Roof shell');assert.ok(wall);
 runtime.operations.selectShape(wall);let handle=adapter.target(),before=handle.read();
+const boundsHelper=scene.children.find(o=>o.userData.bodyShapeBounds);assert.ok(boundsHelper?.visible,'The selected constituent must have actual visible bounds, not just a framing target');
 assert.equal(handle.type,'body-shape');assert.equal(handle.frameObjects.length,1,'Selected constituent supplies visible native bounds');
 let parses=0;const parse=T.ObjectLoader.prototype.parse;T.ObjectLoader.prototype.parse=function(...a){parses++;return parse.apply(this,a);};
 try{
