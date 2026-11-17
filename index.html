@@ -10736,7 +10736,7 @@ const environmentLoader = createEnvironmentLoader({
       if(!current())throw Error('Environment device retired');
       const target=await prepare();
       // Cache eviction/recovery owns the entire target, including its GPU image.
-      const map=target.texture;map.dispose=()=>target.dispose();return map;
+      const map=target.texture;map.addEventListener('dispose',()=>target.dispose());return map;
     } finally {texture.dispose();generator.dispose();}
   },
   apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
