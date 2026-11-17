@@ -2,14 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
 import os from 'node:os';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {validateBrowserResult} from './validation.mjs';
 import {validateQ4Result} from './q4-validation.mjs';
+import {validatePackedResult} from './packed-validation.mjs';
 
-const {values:args}=parseArgs({options:{chrome:{type:'string'},out:{type:'string'},'expected-vendor':{type:'string',default:'apple'},experiment:{type:'string',default:'recurrence'},fixture:{type:'string'}}});
+const {values:args}=parseArgs({options:{chrome:{type:'string'},out:{type:'string'},'expected-vendor':{type:'string',default:'apple'},experiment:{type:'string',default:'recurrence'},fixture:{type:'string'},'jax-module':{type:'string'},'checks-module':{type:'string'},'jax-root':{type:'string'}}});
 if(!args.out)throw new Error('--out must name the caller-owned report');
 const root=path.resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const prefix='/experiments/jax-gated-delta/';
@@ -18,10 +19,11 @@ const report={status:'failed',phase:'preflight',nonce,requested:{backend:'webgpu
   workload:'tiny deterministic conformance; largest input 48 FP32 elements; no weights or performance comparison',cases:[],errors:[],cleanup:{}};
 let browser,server;
 let config={};
+const external=new Map();let packedExpected;
 const persist=async()=>{await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify(report,null,2)+'\n');};
 try{
   await persist();
-  if(!['recurrence','q4-lora'].includes(args.experiment))throw new Error('unknown experiment');
+  if(!['recurrence','q4-lora','packed-affine4'].includes(args.experiment))throw new Error('unknown experiment');
   report.requested.experiment=args.experiment;
   if(args.experiment==='q4-lora'){
     const bytes=await fs.readFile(args.fixture);config={fixture:JSON.parse(bytes),fixtureSha256:createHash('sha256').update(bytes).digest('hex')};
@@ -37,15 +39,30 @@ try{
     ['q4-lora.mjs','q4-reference.mjs','q4-checks.mjs','q4-browser-checks.mjs','reference.mjs'];
   const entry=args.experiment==='recurrence'?'browser-checks.mjs':'q4-browser-checks.mjs';
   report.sourceSha256={};
+  if(args.experiment==='packed-affine4'){
+    for(const [flag,url]of [['jax-module','/_packed/jax.mjs'],['checks-module','/_packed/checks.mjs']]){
+      const file=await fs.realpath(args[flag]),bytes=await fs.readFile(file);external.set(url,bytes);
+      report.sourceSha256[url]=createHash('sha256').update(bytes).digest('hex');
+    }
+    const sourceRoot=await fs.realpath(args['jax-root']);
+    report.packedSource={root:sourceRoot,commit:execFileSync('git',['rev-parse','HEAD'],{cwd:sourceRoot,encoding:'utf8'}).trim(),dirty:execFileSync('git',['status','--porcelain'],{cwd:sourceRoot,encoding:'utf8'}).trim(),files:{}};
+    const sources=execFileSync('git',['ls-files','src'],{cwd:sourceRoot,encoding:'utf8'}).trim().split('\n');
+    for(const name of sources)report.packedSource.files[name]=createHash('sha256').update(await fs.readFile(path.join(sourceRoot,name))).digest('hex');
+    const checks=await import(pathToFileURL(await fs.realpath(args['checks-module'])).href);
+    packedExpected={fixtures:[checks.affine4Fixture(),checks.affine4Fixture(32,8),checks.affine4Fixture(8,8,1)],oracle:checks.affine4Oracle};
+    report.workload='tiny frozen affine4 conformance; largest base5x128; no model-scale or performance comparison';
+    names.splice(0,names.length,'packed-browser-checks.mjs','packed-validation.mjs','reference.mjs');
+  }
   for(const name of names)report.sourceSha256[prefix+name]=createHash('sha256').update(await fs.readFile(new URL(name,import.meta.url))).digest('hex');
   report.packageVersions={};
   report.packageVersions.jax=JSON.parse(await fs.readFile(new URL('node_modules/@jax-js/jax/package.json',import.meta.url))).version;
   const html='<!doctype html><title>Gated DeltaNet computational check</title><script type="importmap">'+JSON.stringify({imports:{
-    '@jax-js/jax':prefix+'node_modules/@jax-js/jax/dist/index.js'}})+'</script><p>Computational conformance check.</p>';
+    '@jax-js/jax':args.experiment==='packed-affine4'?'/_packed/jax.mjs':prefix+'node_modules/@jax-js/jax/dist/index.js'}})+'</script><p>Computational conformance check.</p>';
   server=http.createServer(async(req,res)=>{
     const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
     res.setHeader('Cache-Control','no-store');res.setHeader('Cross-Origin-Opener-Policy','same-origin');res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
     if(pathname==='/'){res.setHeader('Content-Type','text/html');return res.end(html);}
+    if(external.has(pathname)){res.setHeader('Content-Type','text/javascript');return res.end(external.get(pathname));}
     if(!pathname.startsWith('/src/')&&!pathname.startsWith(prefix))return res.writeHead(403).end();
     const file=path.resolve(root,'.'+pathname);
     if(!file.startsWith(root+path.sep))return res.writeHead(403).end();
@@ -78,8 +95,8 @@ try{
     }
     const {runBrowserChecks}=await import(entry);
     return runBrowserChecks(nonce,window.recordGdnProgress,config);
-  },{nonce,hashes:report.sourceSha256,entry:prefix+entry,config});
-  (args.experiment==='recurrence'?validateBrowserResult:validateQ4Result)(result,{nonce,vendor:args['expected-vendor'],...config});
+  },{nonce,hashes:report.sourceSha256,entry:prefix+(args.experiment==='packed-affine4'?'packed-browser-checks.mjs':entry),config});
+  (args.experiment==='recurrence'?validateBrowserResult:args.experiment==='packed-affine4'?validatePackedResult:validateQ4Result)(result,{nonce,vendor:args['expected-vendor'],...config,...packedExpected});
   if(report.errors.length)throw new Error('browser page errors: '+report.errors.join('; '));
   report.result=result;report.status='succeeded';report.phase=null;
 }catch(error){report.error={message:error.message,stack:error.stack};process.exitCode=1;}
