@@ -1,4 +1,5 @@
 import {createOwnerSceneSession} from './owner-scene-session.mjs';
+import {bindWorkbenchSurfaceDrag} from './workbench-surface-drag.mjs';
 
 // This clock is driven by the application's existing frame loop. Each new
 // subscription starts at zero elapsed time, including a producer's resume.
@@ -51,7 +52,7 @@ function vector(value,name){
  return [...value];
 }
 
-export function createWorkbenchSceneHost({scene,camera,controls,loadAsset,registerObject,findObject,removeObject,redraw,onFrame,resourceConsumers=()=>[scene]}) {
+export function createWorkbenchSceneHost({scene,camera,controls,canvas,loadAsset,registerObject,findObject,removeObject,redraw,onFrame,resourceConsumers=()=>[scene]}) {
  const readView=()=>({schema:'kaminos.workbench-scene-view.v0',position:camera.position.toArray(),target:controls.target.toArray(),up:camera.up.toArray(),fov:camera.fov,zoom:camera.zoom,near:camera.near,far:camera.far});
  const setView=view=>{
   const next={...readView(),up:[0,1,0],...view};
@@ -89,5 +90,8 @@ export function createWorkbenchSceneHost({scene,camera,controls,loadAsset,regist
    catch(error){scene.remove(root);throw error;}
   },
   remove:handle=>{if(!handle.presentation)return removeObject(handle);handle.root.removeFromParent();disposeOwnedSceneTree(handle.root,resourceConsumers(),[scene.environment,scene.background]);redraw();},readView,setView,redraw,onFrame,
+  onSurfaceDrag:(callback, roots, {pick, rayDrag, onError}={}) => bindWorkbenchSurfaceDrag({
+    canvas, camera, controls, roots, sceneRoots:() => scene.children, callback, pick, rayDrag, onError,
+  }),
  })});
 }

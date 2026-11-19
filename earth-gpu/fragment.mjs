@@ -29,7 +29,7 @@ export function makeFragmentState({fragment,fragmentExtent=.007,density=6500,...
  state.dispatchSizes={formingContacts:1};return state;
 }
 
-export function fragmentContactShader(state){
+export function fragmentContactShader(state, {residentHand=false}={}){
  const f=state.fragment;if(!f)throw Error('Resident imported fragment required');
  const replace=(s,a,b)=>{if(!s.includes(a))throw Error('Grist contact stage changed: '+a);return s.replace(a,b);};
  let code=REGION_WGSL;
@@ -38,7 +38,33 @@ export function fragmentContactShader(state){
  code=replace(code,'let b=bodies[i];if(b.shape.z>1.5){return;}','let b=bodies[i];if(i==0u||b.shape.z>1.5){return;}');
  code=replace(code,'@compute @workgroup_size(64) fn formingContacts(@builtin(global_invocation_id) id:vec3u){','fn formingToolContacts(id:vec3u){');
  code=replace(code,'let lobes=select(1u,2u,i<p.counts.y);','let lobes=select(select(1u,2u,i<p.counts.y),0u,i==0u);');
- code=replace(code,'if(c.extra.y==2u){let delta=','if(c.extra.y==2u){if(a==0u&&regionControl.law.w<0.5){return;}let delta=');
+ const handControl = residentHand
+  ? 'if(a==0u){if(fragmentHand.anchor.w==1.0){applyFragmentHand(c.law.x);return;}if(fragmentHand.anchor.w==2.0||regionControl.law.w<0.5){return;}}'
+  : 'if(a==0u&&regionControl.law.w<0.5){return;}';
+ code=replace(code,'if(c.extra.y==2u){let delta=',`if(c.extra.y==2u){${handControl}let delta=`);
+ if(residentHand)code+=`
+ struct FragmentHand {
+  anchor:vec4f,
+  target:vec4f,
+  planePoint:vec4f,
+  planeNormal:vec4f,
+ }
+ @group(0) @binding(10) var<uniform> fragmentHand:FragmentHand;
+
+ fn applyFragmentHand(strength:f32) {
+  let body = bodies[0];
+  let arm = qrotate(body.q, fragmentHand.anchor.xyz);
+  let error = fragmentHand.target.xyz - body.p.xyz - arm;
+  let distance = length(error);
+  if (distance < 1e-12) { return; }
+  let direction = error / distance;
+  let gradient = cross(arm, direction);
+  let angular = invInertia(body, gradient);
+  let effective = body.p.w + dot(gradient, angular);
+  let correction = strength * distance / effective;
+  addDelta(0u, direction * (correction * body.p.w), angular * correction);
+ }
+ `;
  return code+`
 const FRAGMENT_VERTICES:u32=${f.vertices.length/3}u;
 const FRAGMENT_PLANES:u32=${f.planeCount}u;

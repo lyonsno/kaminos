@@ -1,8 +1,12 @@
 # Imported arm fragment in yielding material
 
 Open `/?workspace=workbench&experiment=grist-fragment`. Play advances the
-resident simulation. Move the selected **Fragment grip** down and sideways
-with the native gizmo. Uncheck **Hold fragment** to let it recoil or fall.
+resident simulation. Press directly on the silver fragment in the viewport,
+drag down or sideways, and release the pointer to let it go. The fragment
+starts suspended so it is available to grab after pressing Play. The surface
+hit uses the rendered triangles and current GPU pose. The material point
+follows the pointer in a plane through the hit, so you can grab the fragment
+again after it moves or rotates.
 The left material edge is held; the right material region can yield and its
 original connecting band can weaken. Connection edits apply live and do not
 heal existing damage. Start again reconstructs the initial specimen.
@@ -28,8 +32,11 @@ separate hard grit is not implemented. Floor contact
 uses the same full convex shape. Normal interaction and rendering use resident
 GPU buffers; `snapshot` explicitly reads them for diagnosis.
 
-Operations share the human path: `grip([dx,dy,dz])`, `hold(boolean)`,
-`pause(boolean)`, `connection(fraction)`, `advance({steps})`, `snapshot()`
+The viewport calls `grab(ray)`, `drag(ray)`, and `release()`. A ray carries
+the origin, direction, view normal, and nearest external occluder in scene
+coordinates. Exact scripted driving remains available through
+`grip([dx,dy,dz])` and `hold(boolean)`. The remaining operations are
+`pause(boolean)`, `connection(fraction)`, `advance({steps})`, `snapshot()`,
 and `frame()`. Inputs retain starting `fragment`, `fragmentExtent`, `density`,
 `samplesPerRegion` and `paused`. They do not restore evolved material.
 
