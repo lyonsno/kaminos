@@ -15,5 +15,5 @@ export function createPacketView(renderer,state){
   const noHit=()=>{};Object.defineProperty(mesh,'raycast',{configurable:true,get:()=>noHit,set:()=>{}});group.add(mesh);resources.push(geometry,material);return mesh;
  }
  const grit=phase(false),packets=phase(true);
- return {group,bodyBuffer,show(mode='mixture'){if(!['mixture','grit','matrix'].includes(mode))throw Error('Unknown material visibility');grit.visible=mode!=='matrix';packets.visible=mode!=='grit';},read:()=>({surface:'Exact analytical sphere hits from the physical GPU body buffer',matrix:'Distributed cohesive aggregate packets',poseReadbacksPerFrame:0,instances:{grit:state.grainCount*2,matrix:state.packetCount}}),dispose(){group.removeFromParent();for(const r of resources)r.dispose();renderer.backend.destroyAttribute(data);}};
+ return {group,bodyBuffer,bodyAttribute:data,show(mode='mixture'){if(!['mixture','grit','matrix'].includes(mode))throw Error('Unknown material visibility');grit.visible=mode!=='matrix';packets.visible=mode!=='grit';},read:()=>({surface:'Exact analytical sphere hits from the physical GPU body buffer',matrix:'Distributed cohesive aggregate packets',poseReadbacksPerFrame:0,instances:{grit:state.grainCount*2,matrix:state.packetCount}}),dispose(){group.removeFromParent();for(const r of resources)r.dispose();renderer.backend.destroyAttribute(data);}};
 }
