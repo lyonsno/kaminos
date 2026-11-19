@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {makeFragmentState,fragmentContactShader} from '../earth-gpu/fragment.mjs';
 import {REGION_WGSL} from '../earth-gpu/region-shader.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-const box={source:{asset:'numerical-closed-box',cell:0},vertices:[-1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,-1,1,1],faces:[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]};
+const box={source:{asset:'numerical-closed-box',cell:0},vertices:[-1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1],faces:[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]};
 const out=process.env.GRIST_FRAGMENT_TEST_OUT;
 async function retain(name,data){if(out){await fs.mkdir(out,{recursive:true});await fs.writeFile(path.join(out,name+'.json'),JSON.stringify(data)+'\n');}}
 
