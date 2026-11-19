@@ -1,7 +1,9 @@
 import {gatedDeltaSequence} from './recurrence.mjs';
 import {fixture,reference,cotangents,finiteDifference,chunk,compare} from './reference.mjs';
 export function arrays(jax,f) {
-  return Object.fromEntries(Object.entries(f.data).map(([name,v])=>[name,jax.numpy.array(new Float32Array(v)).reshape(f.shapes[name])]));
+  return Object.fromEntries(Object.entries(f.data).map(([name,v])=>[name,v.length
+    ? jax.numpy.array(new Float32Array(v)).reshape(f.shapes[name])
+    : jax.numpy.zeros(f.shapes[name])]));
 }
 export function lossFunction(jax,f) {
   const c=cotangents(f),np=jax.numpy;
