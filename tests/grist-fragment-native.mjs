@@ -10,7 +10,7 @@ async function retain(name,data){if(out){await fs.mkdir(out,{recursive:true});aw
 test('actual convex/triangle contact dents the support and reacts on the off-center rigid fragment',async()=>{
  const state=makeFragmentState({fragment:box,fragmentExtent:.004,samplesPerRegion:48,gritCount:4,density:2400});
  const ids=[state.grainCount,state.grainCount+1,state.grainCount+2];
- const triangle=[[-.004,.01,-.004],[0,.01,.006],[.006,.01,-.004]];
+ const triangle=[[-.004,.01,-.004],[-.004,.01,.006],[.0012,.01,-.004]];
  ids.forEach((id,k)=>state.floats.set(triangle[k],id*24));
  const before=state.floats.slice();before.set([.0007,.0115,0],0);state.floats.set(before);state.triangles.set(ids,0);
  const code=process.env.GRIST_FRAGMENT_BASELINE==='1'?REGION_WGSL:fragmentContactShader(state);

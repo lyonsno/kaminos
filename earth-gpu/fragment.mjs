@@ -24,7 +24,7 @@ export function makeFragmentState({fragment,fragmentExtent=.007,density=6500,...
  // The right patch is free; the new native grip holds only the fragment.
  for(const g of state.grips)if(g.region===1){const at=state.attachments.length+state.connections.length+state.grips.indexOf(g);state.linkWords[at*16+12]=0;}
  const old=state.linkWords,linkWords=new Float32Array(old.length+16);linkWords.set(old);const u=new Uint32Array(linkWords.buffer),at=old.length;u.set([body,0,0,0,0,2,1,0],at);linkWords.set(position,at+8);linkWords[at+12]=.55;state.linkWords=linkWords;
- const vertexOffset=state.triangles.length/4,planeOffset=vertexOffset+local.length,words=new Uint32Array((planeOffset+planes.length)*4),f=new Float32Array(words.buffer);words.set(state.triangles);local.forEach((v,i)=>f.set([...v,0],(vertexOffset+i)*4));planes.forEach((p,i)=>f.set([...p.slice(0,3),(p[3]-dot(p,center))*scale],(planeOffset+i)*4));state.triangles=words;
+ const vertexOffset=state.triangles.length/4,planeOffset=vertexOffset+local.length,words=new Uint32Array((planeOffset+planes.length)*4),f=new Float32Array(words.buffer);words.set(state.triangles);local.forEach((v,i)=>f.set([...v,0],(vertexOffset+i)*4));planes.forEach((p,i)=>f.set([...p.slice(0,3),(p[3]-dot(p.slice(0,3),center))*scale],(planeOffset+i)*4));state.triangles=words;
  state.fragment={source:{...fragment.source},body,vertices:local.flat(),faces:fragment.faces.map(f=>[...f]),position,mass,density,scale,center,halfExtents:half,vertexOffset,faceOffset:planeOffset,planeCount:planes.length,inertiaModel:'uniform hull mass with bounding-box diagonal inertia'};
  state.dispatchSizes={formingContacts:1};return state;
 }

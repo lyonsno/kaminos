@@ -11,6 +11,7 @@ test('an imported fragment keeps its complete hull, source identity and physical
  const o=s.fragment.body*24;assert.ok(Math.abs(s.floats[o+3]*s.fragment.mass-s.massScale)<1e-12,'the rigid body uses the same normalized inverse mass as the material');
  assert.equal(s.floats[o+11],0,'the old grit sphere must not add a second contact shape');
  assert.ok(s.fragment.faceOffset>=s.faceCount,'fragment shape data cannot replace deforming material faces');
+ const planes=new Float32Array(s.triangles.buffer,s.fragment.faceOffset*16,s.fragment.planeCount*4);assert.ok(planes.every(Number.isFinite),'resident hull planes must be finite so contact cannot silently vanish');
 });
 test('changing display scale preserves imported material mass and the represented matrix mass',()=>{
  const a=create({fragment:box,samplesPerRegion:48,gritCount:4,fragmentExtent:.006,density:2400}),b=create({fragment:box,samplesPerRegion:48,gritCount:4,fragmentExtent:.003,density:2400});
