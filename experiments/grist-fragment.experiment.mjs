@@ -11,9 +11,8 @@ export default {id:'grist-fragment',title:'Grist — fragment into yielding mate
  const session=await host.scene.open(),renderer=host.scene.renderer(),root=new THREE.Group();root.scale.setScalar(100);root.name='Yielding material and imported arm fragment';
  let solver,view,stop,paused=inputs.paused??true,held=true,disposed=false,failure=null,ui,style,status,playButton,heldInput,disposeNumber;
  const initial=new THREE.Vector3(...state.fragment.position),grip=new THREE.Group();grip.name='Fragment grip — move to press, release to let go';grip.position.copy(initial).multiplyScalar(100);
- const jawMaterial=new THREE.MeshStandardMaterial({color:0x7e9596,metalness:.65,roughness:.35}),half=state.fragment.halfExtents.map(x=>x*100);
- for(const x of [-1,1]){const jaw=new THREE.Mesh(new THREE.BoxGeometry(.035,half[1]*2+.08,half[2]*2+.08),jawMaterial);jaw.position.x=x*(half[0]+.035);grip.add(jaw);}
- const bridge=new THREE.Mesh(new THREE.BoxGeometry(half[0]*2+.1,.035,half[2]*2+.08),jawMaterial);bridge.position.y=half[1]+.04;grip.add(bridge);
+ const jawMaterial=new THREE.LineBasicMaterial({color:0x8db0b3,transparent:true,opacity:.55}),half=state.fragment.halfExtents.map(x=>x*100);
+ const frameBox=new THREE.BoxGeometry(half[0]*2+.08,half[1]*2+.08,half[2]*2+.08),frameGeometry=new THREE.EdgesGeometry(frameBox);frameBox.dispose();grip.add(new THREE.LineSegments(frameGeometry,jawMaterial));
  const tray=new THREE.Mesh(new THREE.BoxGeometry(state.width*100,.035,state.depth*100),new THREE.MeshStandardMaterial({color:0x4f4941,roughness:.95}));tray.name='Material tray';tray.position.y=-.025;
  const owned=[];let gripAsset;
  const delta=()=>grip.position.clone().multiplyScalar(.01).sub(initial).toArray();

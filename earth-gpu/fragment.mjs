@@ -25,7 +25,7 @@ export function makeFragmentState({fragment,fragmentExtent=.007,density=6500,...
  for(const g of state.grips)if(g.region===1){const at=state.attachments.length+state.connections.length+state.grips.indexOf(g);state.linkWords[at*16+12]=0;}
  const old=state.linkWords,linkWords=new Float32Array(old.length+16);linkWords.set(old);const u=new Uint32Array(linkWords.buffer),at=old.length;u.set([body,0,0,0,0,2,1,0],at);linkWords.set(position,at+8);linkWords[at+12]=.55;state.linkWords=linkWords;
  const vertexOffset=state.triangles.length/4,planeOffset=vertexOffset+local.length,words=new Uint32Array((planeOffset+planes.length)*4),f=new Float32Array(words.buffer);words.set(state.triangles);local.forEach((v,i)=>f.set([...v,0],(vertexOffset+i)*4));planes.forEach((p,i)=>f.set([...p.slice(0,3),(p[3]-dot(p.slice(0,3),center))*scale],(planeOffset+i)*4));state.triangles=words;
- state.fragment={source:{...fragment.source},body,vertices:local.flat(),faces:fragment.faces.map(f=>[...f]),position,mass,density,scale,center,halfExtents:half,vertexOffset,faceOffset:planeOffset,planeCount:planes.length,inertiaModel:'uniform hull mass with bounding-box diagonal inertia'};
+ state.fragment={source:{...fragment.source},body,vertices:local.flat(),faces:fragment.faces.map(f=>[...f]),position,mass,density,scale,center,halfExtents:half,vertexOffset,faceOffset:planeOffset,planeCount:planes.length,radius:Math.max(...local.map(v=>Math.hypot(...v))),inertiaModel:'uniform hull mass with bounding-box diagonal inertia'};
  state.dispatchSizes={formingContacts:1};return state;
 }
 
@@ -55,6 +55,7 @@ fn fragmentFloor(){
 @compute @workgroup_size(1) fn formingContacts(@builtin(global_invocation_id) id:vec3u){
  formingToolContacts(id);
  let fi=id.x;if(fi>=p.counts.w){return;}let ids=faces[fi].xyz;let b=bodies[0];let a=bodies[ids.x].p.xyz;let c=bodies[ids.y].p.xyz;let d=bodies[ids.z].p.xyz;
+ let reach=vec3f(${f.radius*1.00001});if(any(b.p.xyz<min(a,min(c,d))-reach)||any(b.p.xyz>max(a,max(c,d))+reach)){return;}
  let area=cross(c-a,d-a);let len=length(area);if(len<1e-20){return;}let n=area/len;
  let normalLocal=qrotate(qconj(b.q),n);var depth=1e30;
  for(var i=0u;i<FRAGMENT_VERTICES;i++){depth=min(depth,dot(b.p.xyz+qrotate(b.q,fragmentVertex(i))-a,n));}

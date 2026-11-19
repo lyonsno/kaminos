@@ -18,11 +18,13 @@ material, rather than running the whole-arm AVBD engine. It exercises the
 geometry/contact/material composition; it does not establish a two-solver
 adapter or change the accepted whole-arm simulation.
 
-A GPU workgroup clips each current material boundary triangle against the
+A conservative bound rejects distant triangles before a GPU workgroup clips each remaining material boundary triangle against the
 fragment's actual convex half-spaces. Its contact patch supplies barycentric
 weights and reciprocal position/angular corrections. Material samples follow
 the support through the existing reciprocal tethers. The fragment does not
-also collide with those samples as if they were a second matrix. Floor contact
+also collide with those samples as if they were a second matrix. This first
+join addresses the coarse support boundary; direct fragment contact with the
+separate hard grit is not implemented. Floor contact
 uses the same full convex shape. Normal interaction and rendering use resident
 GPU buffers; `snapshot` explicitly reads them for diagnosis.
 
