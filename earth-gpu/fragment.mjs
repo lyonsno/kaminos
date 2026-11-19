@@ -45,7 +45,7 @@ export function fragmentContactShader(state, {residentHand=false}={}){
  if(residentHand)code+=`
  struct FragmentHand {
   anchor:vec4f,
-  target:vec4f,
+  goal:vec4f,
   planePoint:vec4f,
   planeNormal:vec4f,
  }
@@ -54,7 +54,7 @@ export function fragmentContactShader(state, {residentHand=false}={}){
  fn applyFragmentHand(strength:f32) {
   let body = bodies[0];
   let arm = qrotate(body.q, fragmentHand.anchor.xyz);
-  let error = fragmentHand.target.xyz - body.p.xyz - arm;
+  let error = fragmentHand.goal.xyz - body.p.xyz - arm;
   let distance = length(error);
   if (distance < 1e-12) { return; }
   let direction = error / distance;

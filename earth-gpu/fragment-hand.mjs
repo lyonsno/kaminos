@@ -6,7 +6,7 @@ import {EARTH_GPU_MATH_WGSL} from './shader.mjs';
 const HAND_WGSL = EARTH_GPU_MATH_WGSL + `
 struct Hand {
   anchor:vec4f, // local surface point; w: 0 staged, 1 grabbed, 2 released
-  target:vec4f,
+  goal:vec4f,
   planePoint:vec4f,
   planeNormal:vec4f,
 }
@@ -51,8 +51,8 @@ fn vertex(i:u32) -> vec3f {
   }
   if (hit) {
     hand.anchor = vec4f(origin + nearest * direction, 1.0);
-    hand.target = vec4f(ray.origin.xyz + nearest * ray.direction.xyz, 0.0);
-    hand.planePoint = hand.target;
+    hand.goal = vec4f(ray.origin.xyz + nearest * ray.direction.xyz, 0.0);
+    hand.planePoint = hand.goal;
     hand.planeNormal = ray.normal;
   }
 }
@@ -63,7 +63,7 @@ fn vertex(i:u32) -> vec3f {
   if (abs(denominator) < 1e-8) { return; }
   let distance = dot(hand.planePoint.xyz - ray.origin.xyz, hand.planeNormal.xyz) / denominator;
   if (distance > 0.0) {
-    hand.target = vec4f(ray.origin.xyz + distance * ray.direction.xyz, 0.0);
+    hand.goal = vec4f(ray.origin.xyz + distance * ray.direction.xyz, 0.0);
   }
 }
 
@@ -98,6 +98,11 @@ export async function createFragmentHand({device, bodyBuffer, geometry}) {
     });
     const pipelineLayout = device.createPipelineLayout({bindGroupLayouts:[layout]});
     const module = device.createShaderModule({label:'Fragment surface drag', code:HAND_WGSL});
+    const {messages} = await module.getCompilationInfo();
+    const errors = messages.filter(message => message.type === 'error');
+    if (errors.length) {
+      throw Error(errors.map(message => `Fragment hand WGSL line ${message.lineNum}: ${message.message}`).join('\n'));
+    }
     const pipelines = {};
     for (const entryPoint of ['grab','drag','release']) {
       pipelines[entryPoint] = await device.createComputePipelineAsync({
