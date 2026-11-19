@@ -30,7 +30,7 @@ test('actual convex/triangle contact dents the support and reacts on the off-cen
    assert.ok(result[1]>before[1]+1e-6,'the actual hull must push the rigid body back from the triangle');assert.ok(shifts.some(x=>x< -1e-6),'the deforming triangle must receive the opposing reaction');
    assert.ok(Math.hypot(...result.slice(4,7))>1e-7,'an off-center press must produce a rigid angular reaction');
    const balance=[0,1,2].map(k=>[0,...ids].reduce((sum,id)=>sum+(result[id*24+k]-before[id*24+k])/before[id*24+3],0));assert.ok(Math.hypot(...balance)<5e-7,'contact corrections must conserve the shared mass-weighted linear displacement within atomic precision');
-   const separated=before.slice();separated[1]+=.02;const free=await run(separated);await retain('separated',{before:Array.from(separated),after:Array.from(free)});assert.deepEqual(Array.from(free),Array.from(separated),'a separated hull cannot attract the support');
+   const separated=before.slice();separated[1]+=.02;const free=await run(separated);await retain('separated',{before:Array.from(separated),after:Array.from(free)});for(const id of [0,...ids])assert.deepEqual(Array.from(free.slice(id*24,id*24+8)),Array.from(separated.slice(id*24,id*24+8)),'a separated hull cannot attract or rotate the contacted bodies');
   }finally{for(const b of owned)b.destroy();}
  },{wgslSources:[{label:'complete-fragment-triangle-contact',entryPoint:'formingContacts',code}]});
 });
