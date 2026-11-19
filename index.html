@@ -7368,8 +7368,9 @@ document.addEventListener('keydown', event => {
   }
 });
 
-function registerWorkbenchSceneObject(object, metadata) {
-  const record=registerSceneObject(object,metadata);
+function registerWorkbenchSceneObject(object, metadata, {activate = true} = {}) {
+  const record=registerSceneObject(object,metadata,{activate});
+  if (!activate) renderSceneObjectList();
   refreshArrivalLightingFromWorkingScene();
   autoCalibrateSceneGIFromScene();
   return record;

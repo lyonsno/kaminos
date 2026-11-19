@@ -228,8 +228,8 @@ export default {
         device, state, bodyBuffer:view.bodyBuffer, fragmentHandBuffer:hand.buffer,
         shaderCode:fragmentContactShader(state, {residentHand:true}), iterations:6, dt:1/480,
       });
-      await session.attach(root, {owned:true, metadata:{label:root.name, source:'kaminos:grist-fragment', type:'experiment'}});
-      await session.attach(tray, {owned:true, metadata:{label:tray.name, source:'kaminos:grist-fragment-tray', type:'experiment'}});
+      await session.attach(root, {owned:true, activate:false, metadata:{label:root.name, source:'kaminos:grist-fragment', type:'experiment'}});
+      await session.attach(tray, {owned:true, activate:false, metadata:{label:tray.name, source:'kaminos:grist-fragment-tray', type:'experiment'}});
       operations.frame();
       const onError = error => {
         failure = error.message;
