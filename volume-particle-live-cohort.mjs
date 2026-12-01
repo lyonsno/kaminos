@@ -1,7 +1,11 @@
 import {PARTICLE_LIGHT_MATERIAL_WGSL, PARTICLE_SEED_SELECTION_WGSL} from './volume-optical-particles.mjs';
 import {PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
 import {PARTICLE_COHORT_RECORD_WGSL, PARTICLE_COHORT_SAMPLE_WGSL} from './volume-particle-cohort-abi.mjs';
-import {createPacketCandidates, PACKET_BUNDLE_STRUCT_WGSL} from './volume-packet-candidates.mjs';
+import {createPacketCandidates, PACKET_BUNDLE_STRUCT_WGSL, packetCandidateProfilePasses} from './volume-packet-candidates.mjs';
+
+export const liveCohortProfilePasses=Object.freeze([
+ ...['closest','choose','center','markFresh','inspect',...packetCandidateProfilePasses].map(name=>'cohort-'+name),
+]);
 
 // Single-seed inspection of the native bundle support convention. The
 // neighborhood is a box in Fine coordinates with a finite axial interval.
@@ -13,7 +17,7 @@ function cohortShader() {
  struct Counts {
   slot:u32, generation:u32, seedAlive:u32, pad:u32,
   original:atomic<u32>, fresh:atomic<u32>, overlap:atomic<u32>, emittingOriginal:atomic<u32>,
-  emittingFresh:atomic<u32>, extinctiveOriginal:atomic<u32>, extinctiveFresh:atomic<u32>, pad2:u32,
+  emittingFresh:atomic<u32>, extinctiveOriginal:atomic<u32>, extinctiveFresh:atomic<u32>, candidates:u32,
   projectedSeed:vec4<f32>,
  }
  @group(0) @binding(0) var<storage,read> particles:array<Particle>;
@@ -68,6 +72,7 @@ function cohortShader() {
     vec4<f32>(0,0,1,r*2),vec4<f32>(1,0,0,r),vec4<f32>(0,1,0,r),vec4<f32>(1,0,0,0),vec4<u32>(0));
  }
  @compute @workgroup_size(64) fn markFresh(@builtin(global_invocation_id) id:vec3<u32>){
+  if(id.x==0u){counts.candidates=draw[5];}
   if(id.x>=draw[1]){return;}
   // One bundle has at most one candidate per slot. Domain outliers get
   // through the broad phase, so check every admitted slot against the box.
@@ -108,13 +113,13 @@ function cohortShader() {
 }
 
 const countKeys = ['seedSlot','seedGeneration','seedAlive',null,'original','fresh','overlap',
- 'emittingOriginal','emittingFresh','extinctiveOriginal','extinctiveFresh'];
+ 'emittingOriginal','emittingFresh','extinctiveOriginal','extinctiveFresh','candidates'];
 
 export function createLiveParticleCohort(device, retire) {
  const module=device.createShaderModule({label:'live source neighborhood comparison',code:cohortShader()});
  const bindings={
   closest:[0,1,2,3,4], choose:[0,1,2,3,4], center:[0,1,2,3,4,5,6,11],
-  markFresh:[0,2,3,6,7,8,9], inspect:[0,1,2,3,9,10,11],
+  markFresh:[0,2,3,6,7,8,9,11], inspect:[0,1,2,3,9,10,11],
  };
  const pipelines=new Map();
  const selector=createPacketCandidates(device,PACKET_BUNDLE_STRUCT_WGSL);
@@ -141,11 +146,11 @@ export function createLiveParticleCohort(device, retire) {
   }
   if(pick){
    revision++;
-   acquisitionStep=step;radiusAtPick=radiusCells*material.domain.pitch;status=null;
+   acquisitionStep=step;radiusAtPick=radiusCells;status=null;
    device.queue.writeBuffer(arena.pick,0,new Uint32Array([0xffffffff,0xffffffff]));
   }
   const params=new ArrayBuffer(32);
-  new Float32Array(params).set([...(pick?.point??[0,0]),...(pick?.pixelScale??[1,1]),radiusAtPick,pick?.radiusPixels??0]);
+  new Float32Array(params).set([...(pick?.point??[0,0]),...(pick?.pixelScale??[1,1]),radiusCells*material.domain.pitch,pick?.radiusPixels??0]);
   new Uint32Array(params)[6]=Number(!!pick);
   device.queue.writeBuffer(arena.control,0,params);
   encoder.clearBuffer(arena.mask);
@@ -157,7 +162,7 @@ export function createLiveParticleCohort(device, retire) {
    if(!pipelines.has(entryPoint))pipelines.set(entryPoint,device.createComputePipeline({
     label:'cohort '+entryPoint,layout:'auto',compute:{module,entryPoint}}));
    const pipeline=pipelines.get(entryPoint);
-   const pass=encoder.beginComputePass({label:pipeline.label});
+   const pass=encoder.beginComputePass({label:pipeline.label,...profileWrites('cohort-'+entryPoint)});
    pass.setPipeline(pipeline);
    pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
     entries:bindings[entryPoint].map(binding=>({binding,resource:{buffer:resources[binding]}}))}));
@@ -172,7 +177,7 @@ export function createLiveParticleCohort(device, retire) {
   run('markFresh');run('inspect');
 
   if(!pending&&afterSubmit){
-   const captured={step,acquisitionStep,reusedIndex:selection.reusedIndex};
+   const captured={step,acquisitionStep,radiusAtPick,radiusCells,slots,reusedIndex:selection.reusedIndex};
    const version=revision;
    const read=device.createBuffer({label:'cohort counts readback',size:64,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
    encoder.copyBufferToBuffer(arena.counts,0,read,0,64);

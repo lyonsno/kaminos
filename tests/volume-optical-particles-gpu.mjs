@@ -264,7 +264,7 @@ test('live source comparison isolates the picked neighborhood at native optical 
   const rows=new Float32Array(16*16);
   rows.set([1,.2,0,.2,0,0,0,1,-.1,.1,1,1,1,.2,0,0],16);
   seed(rows);
-  const settings={visiblePercent:5,seedRadiusCells:.1,radius:.04,stretch:1};
+  const settings={visiblePercent:5,cohortRadiusCells:.1,radius:.04,stretch:1};
   const isolated=await draw(0,settings);
   assert.ok(isolated.some(x=>x>0));
   rows.set([0,1,.2,.2,.75,0,0,1,-.1,.1,1,1,0,1,.2,0],16*2);
@@ -276,6 +276,11 @@ test('live source comparison isolates the picked neighborhood at native optical 
   assert.deepEqual(await draw(0,settings),isolated);
   owner.setLiveCohort({view:'fresh'});
   assert.deepEqual(await draw(0,settings),isolated);
+  const wider=await draw(0,{...settings,cohortFootprintScale:2});
+  assert.notDeepEqual(wider,isolated,'a display-only footprint setting reaches the native raster');
+  assert.deepEqual(await draw(0,settings),isolated,'footprint tuning restores the original draw without picking again');
+  owner.setLiveCohort({view:'off'});
+  assert.deepEqual(await draw(0,{...settings,cohortFootprintScale:2}),isolated,'normal rendering ignores the inspection footprint');
  }));
 });
 test('reaction-phase solo changes the held optical draw without changing its carrier records',async()=>{
