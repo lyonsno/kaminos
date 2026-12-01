@@ -21,18 +21,19 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
   const el=new Element('div');el.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});native.set('viewport',el);
  }
  let sourceControls={renderScale:1,raySteps:8};
- let liveCohort={view:'off',phase:'off'};
+ let liveCohort={view:'off',phase:'off',acquisition:null},serial=0,timing=null;
  const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking'};return liveCohort;},opticalParticleState:()=>({liveCohort,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({liveCohort,timings:timing,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
  document.defaultView={__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
- const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
+ let frame;
+ const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
  const all=el=>[el,...el.children.flatMap(all)];const nodes=()=>all(root);const field=key=>all(root).find(el=>el.dataset.particle===key);
  Object.values(trace).forEach(rows=>{rows.length=0;});
- return {owner,document,field,nodes,writes,trace,native,accepted:()=>accepted,dispose:()=>owner.dispose()};
+ return {owner,document,field,nodes,writes,trace,native,setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
@@ -99,6 +100,23 @@ test('abandoning an armed pick restores only the playback hold it acquired',asyn
   button().fire('click');
   await x.dispose();
   assert.equal(paused,false,'leaving the experiment releases its unconsumed hold');
+ }finally{await x.dispose();}
+});
+
+test('GPU timings distinguish two picks on the same held simulation step',async()=>{
+ const x=await mounted({cohort:true,inputs:{particles:{liveTimings:true}}});
+ x.document.defaultView.kaminosScenePlayback={read:()=>({paused:true}),setPaused(){}};
+ const timing=acquisition=>({ok:true,identity:{step:24,cohort:{view:'original',acquisition,radiusCells:.25,footprint:1,held:true}},passes:{'cohort-choose':.12,raster:.3}});
+ const status=()=>x.nodes().find(element=>'sourceCohortTiming' in element.dataset).textContent;
+ try{
+  const pick={point:[0,0],pixelScale:[400,300]};
+  x.owner.operations.pickLiveCohort(pick);
+  x.setTiming(timing(1));
+  assert.match(status(),/seed acquisition/);
+  x.owner.operations.pickLiveCohort({...pick,point:[.2,0]});
+  assert.match(status(),/Waiting/,'the old pick does not supply timing for this one');
+  x.setTiming(timing(2));
+  assert.match(status(),/Seed pick 0.120 ms/);
  }finally{await x.dispose();}
 });
 

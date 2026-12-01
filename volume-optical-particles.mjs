@@ -148,6 +148,7 @@ export function particleLightMaterialStamp(s,material={}){
  ].map(Math.fround));
 }
 let nextMaterialEpoch=0;
+let nextCohortAcquisition=0;
 export function createParticleMaterialHandoff(device){
  let active=null,epoch,sourceIsCurrent=null;
  let revision=0;
@@ -576,23 +577,23 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
  const retired=[];
  function retire(items){if(items.length)retired.push(...items);}
  const candidateIndex=createPacketCandidateIndex(device);
- let liveCohort=null, cohortView='off', cohortPick=null, cohortMask=null;
+ let liveCohort=null, cohortView='off', cohortPick=null, cohortMask=null, cohortAcquisition=null;
  function setLiveCohort({view=cohortView,pick}){
   if(!['off','original','fresh'].includes(view))throw Error('Unknown source cohort view');
   if(pick && (![...pick.point,...pick.pixelScale,pick.radiusPixels].every(Number.isFinite) ||
     pick.point.length!==2||pick.pixelScale.length!==2||pick.pixelScale.some(v=>v<=0)||pick.radiusPixels<=0))
    throw Error('Source cohort pick requires a viewport point');
   cohortView=view;
-  if(pick)cohortPick=pick;
-  if(view==='off'){liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortPick=null;}
+  if(pick){cohortPick=pick;cohortAcquisition=++nextCohortAcquisition;}
+  if(view==='off'){liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortPick=null;cohortAcquisition=null;}
  }
  function liveCohortState(){
-  return {view:cohortView,...(cohortView==='off'?{phase:'off'}:cohortPick?{phase:'pending'}:
+  return {view:cohortView,acquisition:cohortAcquisition,...(cohortView==='off'?{phase:'off'}:cohortPick?{phase:'pending'}:
     liveCohort?.read()??{phase:cohortMask?'pending':'expired'})};
  }
  let neighborhood=null;
  function clearNeighborhood(){neighborhood?.dispose();neighborhood=null;}
- function reset(){candidateIndex.dispose();liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortView='off';cohortPick=null;clearNeighborhood();clearVolume();materialHandoff.reset();exchange.reset();key=null;frame=0;lastRenewal=null;lastStretch=null;stagedAcquisition=null;followState=null;info={effective:'off',reason:'reset'};}
+ function reset(){candidateIndex.dispose();liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortView='off';cohortPick=null;cohortAcquisition=null;clearNeighborhood();clearVolume();materialHandoff.reset();exchange.reset();key=null;frame=0;lastRenewal=null;lastStretch=null;stagedAcquisition=null;followState=null;info={effective:'off',reason:'reset'};}
  function prepareAcquisition(encoder,{source,fine,dims,settings,identity,model=REACTANT_MODEL,staggered=false,profileWrites=()=>({})}){
   const s=opticalParticleSettings(settings),columns=s.populationWidth||Math.ceil(source.width/s.spacing),rows=s.populationHeight||Math.ceil(source.height/s.spacing),slots=s.capacity||columns*rows;
   const expected=particlePoolIdentity(s,source.width,source.height,identity);

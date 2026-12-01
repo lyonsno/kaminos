@@ -185,10 +185,11 @@ async function opticalFixture(d,run,view={}){
  const owner=createOpticalParticles(d,{transparent:view.transparent??true,indexedQuads:view.indexedQuads??true,fusedResolve:view.fusedResolve??true}),n=16,identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
  const births=d.createBuffer({size:n*64+128,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});const uniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});const grid=actualGrid(d,{state:view.state,velocity:view.velocity}),{fine,reactants}=grid;
  const sf=new Float32Array(60);sf.set(identity);sf.set([0,2,1,0],28);if(view.sourceUniform)sf.set(view.sourceUniform);d.queue.writeBuffer(uniform,0,sf);
- const target=d.createTexture({size:[4,4],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
- const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
+ const outputSize=view.outputSize??4;
+ const target=d.createTexture({size:[outputSize,outputSize],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+ const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,outputWidth:outputSize,outputHeight:outputSize,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
  const seed=rows=>{d.queue.writeBuffer(births,0,rows);owner.reset();};
- const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const pass=target.beginRenderPass(desc);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});const read=d.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[4,4]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
+ const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const pass=target.beginRenderPass(desc);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
  try{await run({owner,seed,draw,setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 test('optically negligible carriers cannot dilute an overlapping live carrier',async()=>{
@@ -273,15 +274,41 @@ test('live source comparison isolates the picked neighborhood at native optical 
   const picked={point:[0,0],pixelScale:[16,16],radiusPixels:2};
   assert.equal(typeof owner.setLiveCohort,'function','the optical renderer accepts an inspection pick');
   owner.setLiveCohort({view:'original',pick:picked});
+  const acquisition=owner.liveCohortState().acquisition;
+  assert.ok(Number.isSafeInteger(acquisition));
   assert.deepEqual(await draw(0,settings),isolated);
   owner.setLiveCohort({view:'fresh'});
   assert.deepEqual(await draw(0,settings),isolated);
   const wider=await draw(0,{...settings,cohortFootprintScale:2});
   assert.notDeepEqual(wider,isolated,'a display-only footprint setting reaches the native raster');
   assert.deepEqual(await draw(0,settings),isolated,'footprint tuning restores the original draw without picking again');
+  assert.equal(owner.liveCohortState().acquisition,acquisition);
+  owner.setLiveCohort({view:'fresh',pick:picked});
+  assert.ok(owner.liveCohortState().acquisition>acquisition,'same-step picks have distinct timing identities');
   owner.setLiveCohort({view:'off'});
+  assert.equal(owner.liveCohortState().acquisition,null);
   assert.deepEqual(await draw(0,{...settings,cohortFootprintScale:2}),isolated,'normal rendering ignores the inspection footprint');
  }));
+});
+test('cohort footprint widens the production splat and preserves optically thin extinction',async()=>{
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([.2,.1,0,.1,0,0,0,1,-.1,.1,1,1,.2,.1,0,0],16);
+  seed(rows);
+  const settings={visiblePercent:5,cohortRadiusCells:.1,radius:.18,stretch:1,gain:0,scatteredGain:0};
+  await draw(0,settings);
+  owner.setLiveCohort({view:'original',pick:{point:[0,0],pixelScale:[24,24],radiusPixels:2}});
+  function alpha(pixels){
+   const values=[];
+   for(let y=0;y<48;y++)for(let x=0;x<48;x++)values.push(pixels[y*256+x*4+3]);
+   return {peak:Math.max(...values),sum:values.reduce((sum,v)=>sum+v,0),pixels:values.filter(v=>v>0).length};
+  }
+  const native=alpha(await draw(0,settings));
+  const wide=alpha(await draw(0,{...settings,cohortFootprintScale:2}));
+  assert.ok(wide.pixels>native.pixels*2,'the same particle covers more pixels '+JSON.stringify({native,wide}));
+  assert.ok(wide.peak<native.peak*.6,'spreading extinction reduces the peak');
+  assert.ok(Math.abs(wide.sum/native.sum-1)<.16,JSON.stringify({native,wide}));
+ },{outputSize:48,state:[0,0,.15,1]}));
 });
 test('reaction-phase solo changes the held optical draw without changing its carrier records',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw,upload})=>{
