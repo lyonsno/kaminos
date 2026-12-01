@@ -38,6 +38,9 @@ function inactiveControls(settings,inspectingNeighbors){
     ...(!settings.maxFootprint?['largeSupportFade']:[]),
     ...(!settings.liveTimings?['timingEvery']:[]),
     ...(settings.exchangeSpacing>0?['exchangeCellSize']:[]),
+    ...(settings.debugView>0?['detailStrength','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
+    ...(settings.detailStrength<=0?['detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
+    ...(!settings.depthMode?['detailBurialFade']:[]),
    ]);
 }
 export default {
@@ -328,7 +331,7 @@ export default {
    const measure=document.createElement('button'),timing=document.createElement('pre');measure.textContent='Measure particle passes';measure.title='GPU timestamps for one native frame. Includes acquisition, update, births, raster, resolve and presentation. These are GPU intervals and may overlap or include waits for inputs; they are not additive exclusive costs. A running simulation advances one real step; a paused one stays paused.';timing.style.cssText='font-size:.75em;white-space:pre;overflow:auto;min-height:1.2em';measure.addEventListener('click',async()=>{measure.disabled=true;try{const r=await invoke('measure');timing.textContent=r.ok?Object.entries(r.passes).map(([name,ms])=>name.padEnd(12)+ms.toFixed(3)+' ms').join('\n')+'\n'+(r.paused?'Held draw (no simulation advance)':'Advancing draw')+'; intervals may include waits':r.reason;}catch(e){timing.textContent=e.message;}finally{measure.disabled=false;}});
    notice=document.createElement('p');notice.setAttribute('role','status');notice.style.cssText='font-size:.85em';root.append(notice);
    function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
-    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade'];
+    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.';grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
     const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:v});
@@ -456,6 +459,20 @@ export default {
    control('Emission edge softness','emissionEdgeSoftness','Fraction of the finite emission footprint tapered smoothly at its edge. 0 uses the hard support boundary; 1 tapers across the full support. Normalization preserves the integrated contribution.',{step:.05});
    control('Extinction profile falloff','extinctionFalloff','Shape of the soot extinction footprint, independently from emission. 1 is Gaussian. The same normalized profile is used by particle visibility deposition and optical transfer.',{step:.05});
    control('Extinction edge softness','extinctionEdgeSoftness','Fraction of the finite extinction footprint tapered smoothly to its boundary. Normalization preserves the integrated optical thickness while changing its spatial distribution.',{step:.05});
+   section('Volumetric detail (Play 2)');
+   control('Detail strength','detailStrength','Amplitude of 3D volumetric curl-billow sub-primitive modulation inside each carrier ellipsoid. 0 preserves the exact smooth Gaussian baseline with zero extra shader cost.',{step:.05});
+   const detailTapsRow=document.createElement('label'),detailTaps=document.createElement('select'),detailTapsLabel=document.createElement('span');
+   detailTapsLabel.textContent='Detail 3D taps';detailTaps.dataset.particle='detailTaps';detailTaps.setAttribute('aria-label','Detail 3D taps');
+   detailTaps.title='Auto skips tiny carriers (< ~5 px), uses 1 material-locked 3D slice tap on ordinary carriers and 2 front/back chord taps on large foreground carriers. 1-tap and 2-tap force those modes for A/B inspection.';
+   detailTapsLabel.title=detailTaps.title;
+   for(const [v,label] of [[0,'Auto (0 / 1 / 2)'],[1,'1-tap slice'],[2,'2-tap chord']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;detailTaps.append(o);}
+   fields.set('detailTaps',{input:detailTaps,digits:0});
+   detailTaps.addEventListener('change',()=>invoke('setOptions',{detailTaps:Number(detailTaps.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;detailTaps.value=String(settings.detailTaps);sync();}));
+   detailTapsRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';detailTaps.style.width='100%';detailTapsRow.append(detailTapsLabel,detailTaps);controlRoot.append(detailTapsRow);
+   control('Detail 3D scale','detailScale','Spatial frequency of the tileable 3D curl-billow volume inside each carrier ellipsoid. Higher values pack finer tongues and wisps inside large carriers.',{step:.1,min:.05});
+   control('Hot-core / cool-rim shift','detailCoreShift','Luminance-conserving chromatic temperature shift: dense cores shift hotter toward yellow-white while thin rims cool toward deep red-orange.',{step:.05});
+   control('Soot extinction carving','detailSmokeCarve','Contrast of wispy soot extinction carving, mirrored identically in Pass 2 depth deposition and Pass 4 shading so carved gaps transmit backlit flame.',{step:.05});
+   control('Burial contrast fade','detailBurialFade','Attenuated-contrast LOD fade: demotes dim smoke buried behind thick foreground extinction back to 0-tap smooth Gaussians while keeping bright HDR flame crisp.',{step:.05});
    section('Reaction and material history');
    control('Chemical burn time (reference steps)','burnTime','The simulation’s Reactant mixing time, shared with carried fuel and oxygen. Lower values consume available reactants faster when heat permits ignition. This is separate from spatial carrier exchange.',{step:1,min:.01,operation:'setReaction'});
    control('Cooling time (reference steps)','cooling','The simulation’s cooling e-folding time, shared with the particles. A parcel retains exp(-dt / time) of its heat. Editing changes the simulation control too.',{step:1,min:.001,operation:'setReaction'});

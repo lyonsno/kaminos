@@ -26,19 +26,26 @@ fn particleDepthTile(layer:u32)->vec2<u32>{return vec2<u32>(layer%particleDepth.
 fn particleDepthCumulative(xy:vec2<i32>,layer:i32)->f32{
  if(layer<0){return 0.0;}return textureLoad(particleDepthPrefix,xy+vec2<i32>(particleDepthTile(u32(layer))*particleDepth.size.xy),0).r;
 }
-fn particleDepthWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
+fn particleDepthPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
  // Nearest field cell is deliberate: this first route uses a piecewise-constant
  // XY profile. Filtering across opaque boundaries is not silently introduced.
  let at=clamp(vec2<i32>(xy/u.raster.xy*vec2<f32>(particleDepth.size.xy)),vec2<i32>(0),vec2<i32>(particleDepth.size.xy)-1);
  let layer=i32(depth.x);let before=particleDepthCumulative(at,layer-1);let tau=max(0.0,particleDepthCumulative(at,layer)-before);
+ return vec2<f32>(before,tau);
+}
+fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
  if(PARTICLE_DEPTH_MODE==2u){
   // A carrier's own finite slab transfer is independent of its bin phase.
   // The field approximates other carriers. At coarse XY, clamp subtraction
   // because that field contains the filtered rather than sample-local self.
   let own=select(1.0,(1.0-exp(-selfTau))/max(selfTau,1e-6),selfTau>1e-5);
-  return exp(-before-max(0.0,tau-selfTau)*depth.y)*own;
+  return exp(-before-max(0.0,tau-selfTau)*frac)*own;
  }
  let local=select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);return exp(-before)*local;
+}
+fn particleDepthWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
+ let p=particleDepthPrefixSample(xy,depth);
+ return particleDepthApply(p.x,p.y,depth.y,selfTau);
 }
 `;
 const PREFIX=`

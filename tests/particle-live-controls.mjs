@@ -326,3 +326,29 @@ test('typed reference steps remain visible even when the live viewport caps the 
   assert.equal(x.owner.read().effective.sourceRaySteps,12);
  }finally{await x.dispose();}
 });
+
+test('volumetric detail controls stay gated at zero, scrub live without pool reset and snapshot cleanly',async()=>{
+ const x=await mounted();
+ try{
+  const keys=['detailStrength','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade'];
+  for(const key of keys)assert.ok(x.field(key),'missing Play-2 volumetric detail control '+key);
+  assert.equal(x.field('detailStrength').disabled,false);
+  for(const key of ['detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade'])assert.equal(x.field(key).disabled,true,key+' starts inactive when detailStrength is 0');
+  x.owner.operations.setOptions({detailStrength:.75,depthMode:0});
+  assert.equal(x.field('detailTaps').disabled,false);
+  assert.equal(x.field('detailScale').disabled,false);
+  assert.equal(x.field('detailCoreShift').disabled,false);
+  assert.equal(x.field('detailSmokeCarve').disabled,false);
+  assert.equal(x.field('detailBurialFade').disabled,true,'burial fade requires depth slices');
+  x.owner.operations.setOptions({depthMode:1,detailBurialFade:.6,detailTaps:2,detailScale:2.2});
+  assert.equal(x.field('detailBurialFade').disabled,false);
+  assert.equal(x.accepted().detailTaps,2);
+  assert.equal(x.accepted().detailScale,2.2);
+  assert.equal(x.accepted().detailBurialFade,.6);
+  assert.equal(x.trace.reset.length,0,'live Play-2 detail edits must never clear retained carriers');
+  const saved=x.owner.snapshotInputs();
+  assert.equal(saved.particles.detailStrength,.75);
+  assert.equal(saved.particles.detailTaps,2);
+  assert.equal(saved.particles.detailScale,2.2);
+ }finally{await x.dispose();}
+});

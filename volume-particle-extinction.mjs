@@ -78,13 +78,16 @@ fn particleGridCumulative(xy:vec2<i32>,layer:i32)->f32{
  if(layer<0){return textureLoad(particleGridBase,xy,0).x;}return textureLoad(particleGridPrefix,xy+vec2<i32>(particleDepthTile(u32(layer))*particleDepth.size.xy),0).r;
 }
 fn particleEffectiveTau(particle:f32,grid:f32,strength:f32)->f32{return particle+strength*max(0.0,grid-particle-u.visibility.y);}
-fn particleAssistedWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
+fn particleAssistedPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
  let at=clamp(vec2<i32>(xy/u.raster.xy*vec2<f32>(particleDepth.size.xy)),vec2<i32>(0),vec2<i32>(particleDepth.size.xy)-1);let layer=i32(depth.x);
  let strength=select(u.visibility.x,1.0,u.visibility.z>0.0);
  let before=particleEffectiveTau(particleDepthCumulative(at,layer-1),particleGridCumulative(at,layer-1),strength);
- let after=particleEffectiveTau(particleDepthCumulative(at,layer),particleGridCumulative(at,layer),strength);let tau=max(0.0,after-before);
- if(PARTICLE_DEPTH_MODE==2u){let own=select(1.0,(1.0-exp(-selfTau))/max(selfTau,1e-6),selfTau>1e-5);return exp(-before-max(0.0,tau-selfTau)*depth.y)*own;}
- return exp(-before)*select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);
+ let after=particleEffectiveTau(particleDepthCumulative(at,layer),particleGridCumulative(at,layer),strength);
+ return vec2<f32>(before,max(0.0,after-before));
+}
+fn particleAssistedWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
+ let p=particleAssistedPrefixSample(xy,depth);
+ return particleDepthApply(p.x,p.y,depth.y,selfTau);
 }
 `;
 
