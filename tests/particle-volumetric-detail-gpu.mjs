@@ -65,23 +65,24 @@ function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  return {fine,reactants,dispose(){fine.destroy();reactants.destroy();}};
 }
 
-async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],eye=[0,0,2.5],transparent=false}={}){
+async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false}={}){
  const owner=createOpticalParticles(d,{transparent,indexedQuads:true,fusedResolve:true});
  const births=d.createBuffer({size:capacity*64+128,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
  const sourceUniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
- const grid=actualGrid(d,{state}),{fine,reactants}=grid;
+ const grid=actualGrid(d,{state,velocity}),{fine,reactants}=grid;
  const cam=perspectiveLookAt(eye);
  const sf=new Float32Array(60);sf.set(cam.vp);sf.set([0,2,1,0],28);d.queue.writeBuffer(sourceUniform,0,sf);
  const target=d.createTexture({size:[width,height],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
  const depth=d.createTexture({size:[width,height],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
  const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);
  const bytesPerRow=Math.ceil(width*4/256)*256;
- const source={buffer:births,uniform:sourceUniform,width,height,pixels:capacity,samples:capacity,step:0,backtrace:0,reactionStepScale:1,viewProj:cam.vp};
+ const source={buffer:births,uniform:sourceUniform,width,height,pixels:capacity,samples:capacity,step:0,backtrace:1,reactionStepScale:1,viewProj:cam.vp};
  let currentInverse=cam.inverse;
  const setCamera=(nextEye,targetPoint=[0,0,0])=>{
   const next=perspectiveLookAt(nextEye,targetPoint);
   source.viewProj=next.vp;currentInverse=next.inverse;
  };
+ const setViewProj=(vp,inverse)=>{source.viewProj=vp;currentInverse=inverse;};
  const seed=rows=>{
   const padded=new Float32Array(capacity*16);padded.set(rows);
   d.queue.writeBuffer(births,0,padded);owner.reset();
@@ -92,7 +93,7 @@ async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2
   const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
   owner.encode(e,{
    view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],
-   invViewProj:currentInverse,depthZeroToOne:false,
+   invViewProj:currentInverse,depthZeroToOne,
    settings:{enabled:true,acquisitionMode:1,capacity,acquisitionSamples:capacity,refresh:0,exchangeStrength:0,stateLife:0,stretch:1,radius:.5,gain:.4,opacity:1,scatteredGain:0,...settings},
    cameraValues:camera,depth,identity:'detail-fixture',material:{sharedIncidentEnabled:false},...extra,
   });
@@ -106,7 +107,7 @@ async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2
   read.unmap();read.destroy();
   return out;
  };
- try{await run({owner,seed,draw,setCamera,width,height});}
+ try{await run({owner,seed,draw,setCamera,setViewProj,width,height});}
  finally{owner.dispose();births.destroy();sourceUniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 
@@ -274,9 +275,9 @@ test('2-tap chord differs measurably from 1-tap and Pause+Orbit changes 3D carri
 });
 
 test('attenuated-contrast burial fade collapses dim buried smoke to smooth 0-tap while keeping bright HDR flame crisp',async()=>{
- await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
-  // Foreground uniform soot curtain (detailSmokeCarve = 0 so foreground tau ≈ 2.9 -> exp(-2.9) ≈ 0.055)
-  // Case A: dim buried carrier behind curtain (attenuated linear contrast ~0.012 < 0.02 -> collapses to smooth)
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,width,height})=>{
+  // Foreground uniform soot curtain (detailSmokeCarve = 0 so foreground center tau ≈ 2.9 -> exp(-2.9) ≈ 0.055)
+  // Case A: dim buried carrier behind curtain -> collapses to exact 0-tap inside buried overlap core
   const dimRows=new Float32Array(48);
   dimRows.set(makeBirthRow({pos:[0,0,.45],emission:[0,0,0],interval:.9}),0);
   dimRows.set(makeBirthRow({pos:[0,0,.35],emission:[0,0,0],interval:.9}),16);
@@ -286,13 +287,13 @@ test('attenuated-contrast burial fade collapses dim buried smoke to smooth 0-tap
   const dimSmooth=await draw(0,{...cfg,detailStrength:0,detailBurialFade:0});
   const dimNoFade=await draw(0,{...cfg,detailStrength:1,detailBurialFade:0});
   const dimFaded=await draw(0,{...cfg,detailStrength:1,detailBurialFade:1});
-  const diff=(a,b)=>{let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);return s;};
-  const dimDiffNoFade=diff(dimNoFade,dimSmooth);
-  const dimDiffFaded=diff(dimFaded,dimSmooth);
-  assert.ok(dimDiffNoFade>40,`un-faded dim carrier behind soot should still show detail variance (diff=${dimDiffNoFade})`);
-  assert.ok(dimDiffFaded<dimDiffNoFade*.25,`burial fade must collapse dim buried carrier back toward smooth baseline (fadedDiff=${dimDiffFaded} vs noFadeDiff=${dimDiffNoFade})`);
+  const coreDiff=(a,b)=>{const cx=(width-1)/2,cy=(height-1)/2;let s=0;for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(Math.hypot(x-cx,y-cy)<=6){const i=(y*width+x)*4;s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);}return s;};
+  const dimDiffNoFade=coreDiff(dimNoFade,dimSmooth);
+  const dimDiffFaded=coreDiff(dimFaded,dimSmooth);
+  assert.ok(dimDiffNoFade>40,`un-faded dim carrier behind soot should still show detail variance in overlap core (diff=${dimDiffNoFade})`);
+  assert.equal(dimDiffFaded,0,`burial fade must collapse dim buried carrier to exact 0-tap inside soot core (fadedDiff=${dimDiffFaded} vs noFadeDiff=${dimDiffNoFade})`);
 
-  // Case B: bright HDR flame behind the EXACT SAME foreground soot curtain -> attenuated contrast >> 0.16 -> retains crisp detail!
+  // Case B: bright HDR flame behind the EXACT SAME foreground soot curtain -> attenuated contrast >> 0.14 -> retains crisp detail!
   const hdrRows=new Float32Array(48);
   hdrRows.set(makeBirthRow({pos:[0,0,.45],emission:[0,0,0],interval:.9}),0);
   hdrRows.set(makeBirthRow({pos:[0,0,.35],emission:[0,0,0],interval:.9}),16);
@@ -301,10 +302,10 @@ test('attenuated-contrast burial fade collapses dim buried smoke to smooth 0-tap
   const hdrSmooth=await draw(0,{...cfg,detailStrength:0,detailBurialFade:0});
   const hdrNoFade=await draw(0,{...cfg,detailStrength:1,detailBurialFade:0});
   const hdrFaded=await draw(0,{...cfg,detailStrength:1,detailBurialFade:1});
-  const hdrDiffNoFade=diff(hdrNoFade,hdrSmooth);
-  const hdrDiffFaded=diff(hdrFaded,hdrSmooth);
+  const hdrDiffNoFade=coreDiff(hdrNoFade,hdrSmooth);
+  const hdrDiffFaded=coreDiff(hdrFaded,hdrSmooth);
   assert.ok(hdrDiffNoFade>200,`HDR flame behind soot shows crisp detail without fade (diff=${hdrDiffNoFade})`);
-  assert.ok(hdrDiffFaded>hdrDiffNoFade*.75,`attenuated-contrast burial fade must keep bright HDR flame crisp behind the same foreground smoke (fadedDiff=${hdrDiffFaded} vs noFadeDiff=${hdrDiffNoFade})`);
+  assert.ok(hdrDiffFaded>=hdrDiffNoFade*.95,`attenuated-contrast burial fade must keep bright HDR flame crisp behind the same foreground smoke (fadedDiff=${hdrDiffFaded} vs noFadeDiff=${hdrDiffNoFade})`);
  },{state:[0,0,.8,3]}));
 });
 
@@ -344,4 +345,132 @@ test('Play-2 volumetric detail composes cleanly with grid extinction assist (fil
    assert.ok(diff>150,`grid-assisted detail branch must visibly modulate output (diff=${diff})`);
   }finally{grid.destroy();}
  }));
+});
+
+test('material-locked default (detailSpace = 0) advects rigidly with moving carriers without wallpaper swimming',async()=>{
+ assert.equal(opticalParticleSettings().detailSpace,0);
+ assert.throws(()=>opticalParticleSettings({detailSpace:2}),/detailSpace/i);
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setCamera})=>{
+  seed(makeBirthRow({pos:[0,0,0],emission:[1.2,.45,.12]}));
+  const cfg={radius:.55,detailStrength:1,detailSpace:0,detailTaps:1,detailScale:1.6,detailCoreShift:.5,reactionEnabled:false,birthsEnabled:false};
+  const step0=await withGpuErrorScopes(device,'material-locked step 0',()=>draw(0,cfg));
+  // Advance 1 step with diagonal velocity [0.22, 0.14, 0] and translate camera by the exact same delta:
+  // a truly material-locked carrier must produce nearly identical pixels (no shower-door swimming)!
+  setCamera([.22,.14,2.5],[.22,.14,0]);
+  const step1=await withGpuErrorScopes(device,'material-locked step 1 tracked',()=>draw(1,cfg));
+  let maxDiff=0,sumDiff=0;
+  for(let i=0;i<step0.length;i+=4){
+   const d=Math.abs(step1[i]-step0[i])+Math.abs(step1[i+1]-step0[i+1])+Math.abs(step1[i+2]-step0[i+2]);
+   maxDiff=Math.max(maxDiff,d);sumDiff+=d;
+  }
+  assert.ok(maxDiff<=6&&sumDiff<350,`material-locked detail must ride rigidly with a moving carrier (maxDiff=${maxDiff}, sumDiff=${sumDiff})`);
+ },{width:64,height:64,state:[0,0,0,3],velocity:[.22,.14,0]}));
+});
+
+test('legacy scattered smoke stays neutral and respects detailSmokeCarve; clean blue flame avoids thermal corruption',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
+  // Pure scattered neutral gray smoke (emission = 0, scattered = [1.2, 1.2, 1.2], no packet lighting)
+  seed(makeBirthRow({pos:[0,0,0],emission:[0,0,0],scattered:[1.2,1.2,1.2]}));
+  const base=await draw(0,{radius:.55,scatteredGain:1,detailStrength:0});
+  const uncarved=await draw(0,{radius:.55,scatteredGain:1,detailStrength:1,detailTaps:1,detailCoreShift:1,detailSmokeCarve:0});
+  assert.deepEqual(uncarved,base,'scattered smoke with detailSmokeCarve = 0 must not be modulated or tinted by flame detail');
+  const carved=await draw(0,{radius:.55,scatteredGain:1,detailStrength:1,detailTaps:1,detailCoreShift:1,detailSmokeCarve:1});
+  let maxChroma=0,diff=0;
+  for(let i=0;i<carved.length;i+=4){
+   maxChroma=Math.max(maxChroma,Math.abs(carved[i]-carved[i+2]));
+   diff+=Math.abs(carved[i]-base[i]);
+  }
+  assert.ok(diff>400,'carved scattered smoke must modulate cleanly with detailSmokeCarve = 1');
+  assert.ok(maxChroma<=2,`neutral scattered smoke must never be tinted red/yellow by detailCoreShift (max |R-B|=${maxChroma})`);
+
+  // Clean blue reaction emission (B >> G > R): detailCoreShift = 1 must keep B strictly dominant (no magenta/olive shift)
+  seed(makeBirthRow({pos:[0,0,0],emission:[.15,.45,1.4]}));
+  const blue=await draw(0,{radius:.55,gain:.6,detailStrength:1,detailTaps:1,detailCoreShift:1,detailSmokeCarve:0});
+  let invertedPixels=0;
+  for(let i=0;i<blue.length;i+=4){
+   if(blue[i+2]>25&&blue[i]>blue[i+2]-10)invertedPixels++;
+  }
+  assert.equal(invertedPixels,0,'blue clean-burn reaction flame must not be corrupted into magenta/olive by warm core shift');
+ },{width:64,height:64,state:[0,0,0,3]}));
+});
+
+test('2-tap chord preserves mean emission on thick soot and matches Pass 2 at default depthScale = 0.25',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,width,height})=>{
+  // Thick self-attenuating carrier across 8 distinct 3D positions: 2-tap must stay unbiased vs baseline (no +24% front-weighting bias!)
+  let baseSum=0,twoTapSum=0;
+  for(let k=0;k<8;k++){
+   const rows=new Float32Array(16*16);
+   const ox=((k&1)-.5)*.32,oy=(((k>>1)&1)-.5)*.32,oz=(((k>>2)&1)-.5)*.35;
+   rows.set(makeBirthRow({pos:[ox,oy,oz],emission:[4.0,1.6,.4],interval:1.8}),k*16);
+   seed(rows);
+   const b=await draw(0,{depthMode:2,depthSlices:8,depthScale:1,radius:.45,opacity:1.4,gain:.5,detailStrength:0});
+   const t2=await draw(0,{depthMode:2,depthSlices:8,depthScale:1,radius:.45,opacity:1.4,gain:.5,detailStrength:1,detailTaps:2,detailCoreShift:0,detailSmokeCarve:1});
+   for(let i=0;i<b.length;i+=4){
+    baseSum+=.2126*b[i]+.7152*b[i+1]+.0722*b[i+2];
+    twoTapSum+=.2126*t2[i]+.7152*t2[i+1]+.0722*t2[i+2];
+   }
+  }
+  const bias=(twoTapSum-baseSum)/Math.max(1,baseSum);
+  assert.ok(Math.abs(bias)<.08,`2-tap thick-soot emission must stay unbiased relative to baseline (bias=${(bias*100).toFixed(2)}%)`);
+
+  // Pass 2 carving at real default depthScale = 0.25 on a 6 px radius carrier (radiusPx*0.25 = 1.5 px -> previously uncarved in Pass 2!)
+  const rows=new Float32Array(32);
+  rows.set(makeBirthRow({pos:[0,0,.35],emission:[0,0,0],interval:.9}),0);
+  rows.set(makeBirthRow({pos:[0,0,-.35],emission:[4.0,1.8,.5],interval:.4}),16);
+  seed(rows);
+  const cfg={depthMode:1,depthSlices:8,depthScale:.25,radius:.24,opacity:1.0,gain:.7};
+  const smooth=await draw(0,{...cfg,detailStrength:0});
+  const carved=await draw(0,{...cfg,detailStrength:1,detailTaps:2,detailSmokeCarve:1,detailCoreShift:0});
+  const sMax=Math.max(...ringStats(smooth,width,height,0,8).vals.map(v=>v.l));
+  const cMax=Math.max(...ringStats(carved,width,height,0,8).vals.map(v=>v.l));
+  assert.ok(cMax>sMax+6,`Pass 2 at default depthScale = 0.25 must still carve backlit openings on ~6px carriers (carvedMax=${cMax.toFixed(1)} vs smoothMax=${sMax.toFixed(1)})`);
+ },{width:64,height:64,state:[0,0,1.5,3]}));
+});
+
+test('partial detailBurialFade = 0.7 truly demotes buried dim carriers and stretched tongues keep detail',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,width,height})=>{
+  const dimRows=new Float32Array(48);
+  dimRows.set(makeBirthRow({pos:[0,0,.45],emission:[0,0,0],interval:.9}),0);
+  dimRows.set(makeBirthRow({pos:[0,0,.35],emission:[0,0,0],interval:.9}),16);
+  dimRows.set(makeBirthRow({pos:[0,0,-.35],emission:[.6,.35,.15],interval:.25}),32);
+  seed(dimRows);
+  const cfg={depthMode:1,depthSlices:8,depthScale:1,radius:.6,opacity:1.0,gain:1.0,detailTaps:1,detailScale:1.8,detailCoreShift:.5,detailSmokeCarve:0};
+  const smooth=await draw(0,{...cfg,detailStrength:0,detailBurialFade:0});
+  const noFade=await draw(0,{...cfg,detailStrength:1,detailBurialFade:0});
+  const partial=await draw(0,{...cfg,detailStrength:1,detailBurialFade:.7});
+  const diff=(a,b)=>{let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);return s;};
+  const centerDiff=(a,b,maxR)=>{const cx=(width-1)/2,cy=(height-1)/2;let s=0;for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(Math.hypot(x-cx,y-cy)<=maxR){const i=(y*width+x)*4;s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);}return s;};
+  const dNoCore=centerDiff(noFade,smooth,10),dPartCore=centerDiff(partial,smooth,10);
+  assert.ok(dNoCore>200,`expected un-faded dim detail diff in buried center (got ${dNoCore})`);
+  assert.equal(dPartCore,0,`partial detailBurialFade = 0.7 must hit exact 0-tap collapse inside buried soot core (got ${dPartCore} vs noFade=${dNoCore})`);
+
+  // Stretched flame tongue (minor < 3.5 px, major ~ 18 px, geometric mean > 7 px) must still receive visible detail
+  seed(makeBirthRow({pos:[0,0,0],emission:[1.5,.6,.15],interval:1.0}));
+  const tongueSmooth=await draw(0,{radius:.08,stretch:6,detailStrength:0});
+  const tongueDet=await draw(0,{radius:.08,stretch:6,detailStrength:1,detailTaps:0,detailScale:1.8,detailCoreShift:.6,detailSmokeCarve:0});
+  const tDiff=diff(tongueDet,tongueSmooth);
+  assert.ok(tDiff>120,`elongated flame tongue with minor < 3.5 px must still receive detail (diff=${tDiff})`);
+ },{width:64,height:64,state:[0,0,.8,3]}));
+});
+
+test('Play-2 volumetric detail works in WebGPU zero-to-one clip depth and under maxFootprint clamping',async()=>{
+ // Build a true WebGPU [0,1] perspective matrix matching volume-core.js
+ function perspectiveZeroToOne(eye){
+  const {vp}=perspectiveLookAt(eye);
+  // Remap OpenGL [-1,1] z row (row 2) to WebGPU [0,1]: z' = 0.5*z + 0.5*w
+  const m=vp.slice();
+  for(let c=0;c<4;c++)m[c*4+2]=.5*vp[c*4+2]+.5*vp[c*4+3];
+  return {vp:m,inverse:invert4x4(m)};
+ }
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setViewProj,width,height})=>{
+  const cam01=perspectiveZeroToOne([0,0,2.5]);
+  setViewProj(cam01.vp,cam01.inverse);
+  seed(makeBirthRow({pos:[0,0,0],emission:[1.5,.6,.15],interval:1.0}));
+  const smooth=await withGpuErrorScopes(device,'z01 smooth',()=>draw(0,{depthMode:1,depthSlices:8,depthScale:.25,radius:.7,maxFootprint:40,detailStrength:0}));
+  const det0=await withGpuErrorScopes(device,'z01 detailSpace=0',()=>draw(0,{depthMode:1,depthSlices:8,depthScale:.25,radius:.7,maxFootprint:40,detailStrength:1,detailSpace:0,detailTaps:0,detailScale:1.6,detailCoreShift:.6}));
+  const det1=await withGpuErrorScopes(device,'z01 detailSpace=1',()=>draw(0,{depthMode:1,depthSlices:8,depthScale:.25,radius:.7,maxFootprint:40,detailStrength:1,detailSpace:1,detailTaps:0,detailScale:1.6,detailCoreShift:.6}));
+  const sRing=ringStats(smooth,width,height,3,10),d0Ring=ringStats(det0,width,height,3,10),d1Ring=ringStats(det1,width,height,3,10);
+  assert.ok(d0Ring.std>sRing.std+6,`material-locked detail under maxFootprint + zero-to-one depth must retain crisp variance (${d0Ring.std.toFixed(2)} vs ${sRing.std.toFixed(2)})`);
+  assert.ok(d1Ring.std>sRing.std+6,`world-coherent detail under maxFootprint + zero-to-one depth must retain crisp variance (${d1Ring.std.toFixed(2)} vs ${sRing.std.toFixed(2)})`);
+ },{width:64,height:64,state:[0,0,.4,3],depthZeroToOne:true}));
 });

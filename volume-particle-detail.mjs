@@ -1,9 +1,12 @@
 // Volumetric sub-primitive detail inside existing 3D Gaussian carriers (Play 2, Stage 1).
 // Uses one shared tileable mipmapped 64^3 rgba8unorm 3D volume (mean-preserving across mips)
-// sampled in world-coherent flow-advected 3D coordinates with adaptive 0 / 1 / 2 hardware taps.
+// with adaptive 0 / 1 / 2 hardware taps. Supports both material-locked per-carrier coordinates
+// (Stage-1 default, aligned with flowAxis and (slot, birthGen) phase) and a world-coherent
+// buoyant-scroll comparison mode for A/B testing overlap coherence.
 
 export const PARTICLE_DETAIL_DEFAULTS=Object.freeze({
  detailStrength:0,
+ detailSpace:0,
  detailTaps:0,
  detailScale:1.5,
  detailCoreShift:.5,
@@ -17,14 +20,16 @@ export function validateParticleDetailSettings(s){
  }
  if(!(s.detailScale>0&&Math.fround(s.detailScale)>0))throw Error('Particle detailScale must be positive');
  if(!Number.isInteger(s.detailTaps)||![0,1,2].includes(s.detailTaps))throw Error('Particle detailTaps must be 0 (auto), 1 or 2');
+ if(!Number.isInteger(s.detailSpace)||![0,1].includes(s.detailSpace))throw Error('Particle detailSpace must be 0 (material-locked) or 1 (world-coherent)');
  return s;
 }
 
 export const PARTICLE_DETAIL_WGSL=/* wgsl */`
 struct ParticleDetailParams {
  controls:vec4<f32>, // x: strength, y: scale, z: coreShift, w: smokeCarve
- flags:vec4<f32>,    // x: burialFade, y: tapsMode (0=auto, 1=1-tap, 2=2-tap), z: size (64), w: advectY (world units, frozen when paused)
+ flags:vec4<f32>,    // x: burialFade, y: tapsMode (0=auto,1=1-tap,2=2-tap), z: spaceMode (0=carrier,1=world), w: advectY (world units, frozen when paused)
 }
+@group(0) @binding(15) var<storage,read> detailGenerations:array<u32>;
 @group(0) @binding(17) var<uniform> detailParams:ParticleDetailParams;
 @group(0) @binding(18) var detailVolume:texture_3d<f32>;
 @group(0) @binding(19) var detailSampler:sampler;
@@ -35,109 +40,145 @@ struct ParticleDetailVertex {
  state:vec4<f32>, // x: effStrengthBase, y: baseLod, z: spare, w: useTwoFlag (>0.5 => 2-tap chord)
 }
 
+fn particleDetailPhase(slot:u32,gen:u32)->vec3<f32>{
+ let seed=slot*747796405u+gen*2891336453u+1664525u;
+ let h0=hash32(seed);
+ let h1=hash32(seed^0x9e3779b9u);
+ let h2=hash32(seed^0x85ebca6bu);
+ return vec3<f32>(f32(h0>>8u),f32(h1>>8u),f32(h2>>8u))*(1.0/16777216.0);
+}
+
 fn particleDetailVertex(
+ slot:u32,
+ gen:u32,
  centerWorld:vec3<f32>,
  optClip:vec4<f32>,
  inverseVp:mat4x4<f32>,
  effRadius:vec3<f32>,
- flowAxis:vec3<f32>,
- radiusPx:f32,
- deposit:bool
+ axisY:vec3<f32>,
+ targetEffPx:f32,
+ lodRawMinorPx:f32
 )->ParticleDetailVertex{
- let screenFade=select(smoothstep(3.5,6.5,radiusPx),smoothstep(1.5,3.0,radiusPx),deposit);
+ // Unify screenFade and auto 2-tap decision on full target pixels across Pass 2 & Pass 4.
+ let screenFade=smoothstep(3.0,6.0,targetEffPx);
  let effStrengthBase=detailParams.controls.x*screenFade;
- let worldFreq=detailParams.controls.y*0.9;
- let minWorldR=min(effRadius.x,min(effRadius.y,effRadius.z));
- let worldPerPx=max(minWorldR,1e-5)/max(radiusPx,0.5);
- let texelsPerPx=detailParams.flags.z*worldFreq*worldPerPx;
- let baseLod=clamp(log2(max(texelsPerPx,1.0)),0.0,6.0);
+ let tapsMode=u32(detailParams.flags.y+0.5);
+ let useTwo=(tapsMode==2u)||(tapsMode==0u&&targetEffPx>=8.0);
+ let chordBlend=select(1.0,smoothstep(8.0,14.0,targetEffPx),tapsMode==0u);
 
  let wPointH=inverseVp*optClip;
  let wPoint=select(centerWorld,wPointH.xyz/wPointH.w,abs(wPointH.w)>1e-12);
- let freq3=vec3<f32>(1.0,0.65,1.0)*worldFreq;
- let uvwMid=(wPoint-vec3<f32>(0.0,detailParams.flags.w,0.0))*freq3;
+ let spaceMode=u32(detailParams.flags.z+0.5);
 
- let tapsMode=u32(detailParams.flags.y+0.5);
- let useTwo=!deposit&&(tapsMode==2u||(tapsMode==0u&&radiusPx>=18.0));
- var uvwStep=vec3<f32>(0.0);
- if(useTwo){
-  var ex=vec3<f32>(1.0,0.0,0.0);
-  var ey=vec3<f32>(0.0,1.0,0.0);
-  var ez=vec3<f32>(0.0,0.0,1.0);
-  if(any(flowAxis!=vec3<f32>(0.0,1.0,0.0))){
-   ex=normalize(cross(flowAxis,select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,0.0,0.0),abs(flowAxis.z)>.99)));
-   ey=flowAxis;
-   ez=cross(ex,ey);
-  }
-  let invR=1.0/max(effRadius,vec3<f32>(1e-5));
+ var ex=vec3<f32>(1.0,0.0,0.0);
+ var ey=vec3<f32>(0.0,1.0,0.0);
+ var ez=vec3<f32>(0.0,0.0,1.0);
+ if(any(axisY!=vec3<f32>(0.0,1.0,0.0))){
+  ex=normalize(cross(axisY,select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,0.0,0.0),abs(axisY.z)>.99)));
+  ey=axisY;
+  ez=cross(ex,ey);
+ }
+ let invR=1.0/max(effRadius,vec3<f32>(1e-5));
+
+ var rayDir=vec3<f32>(0.0,0.0,1.0);
+ if(spaceMode==0u||useTwo){
   let ndc=optClip.xy/max(abs(optClip.w),1e-12)*select(-1.0,1.0,optClip.w>=0.0);
   let pAh=inverseVp*vec4<f32>(ndc,0.1,1.0);
   let pBh=inverseVp*vec4<f32>(ndc,0.5,1.0);
   let pA=select(centerWorld,pAh.xyz/pAh.w,abs(pAh.w)>1e-12);
   let pB=select(centerWorld+vec3<f32>(0.0,0.0,1.0),pBh.xyz/pBh.w,abs(pBh.w)>1e-12);
   let rawDir=pB-pA;
-  let rayDir=select(vec3<f32>(0.0,0.0,1.0),normalize(rawDir),dot(rawDir,rawDir)>1e-20);
+  rayDir=select(vec3<f32>(0.0,0.0,1.0),normalize(rawDir),dot(rawDir,rawDir)>1e-20);
+ }
+
+ if(spaceMode==0u){
+  // Material-locked per-carrier 3D ellipsoid coordinates (attractor Stage-1 default).
+  let delta=wPoint-centerWorld;
+  let qPos=vec3<f32>(dot(delta,ex),dot(delta,ey),dot(delta,ez))*invR;
+  let qDirW=vec3<f32>(dot(rayDir,ex),dot(rayDir,ey),dot(rayDir,ez))*invR;
+  let d=select(vec3<f32>(0.0,0.0,1.0),normalize(qDirW),dot(qDirW,qDirW)>1e-20);
+  let qMid=qPos-dot(qPos,d)*d;
+  let freq=detailParams.controls.y*0.16;
+  let uvwMid=qMid*freq+particleDetailPhase(slot,gen);
+  let uvwStep=select(vec3<f32>(0.0),d*(chordBlend*freq),useTwo);
+  let texelsPerPx=64.0*freq/max(lodRawMinorPx,0.5);
+  let baseLod=clamp(log2(max(texelsPerPx,1.0)),0.0,6.0);
+  return ParticleDetailVertex(uvwMid,uvwStep,vec4<f32>(effStrengthBase,baseLod,0.0,select(0.0,1.0,useTwo)));
+ }
+
+ // World-coherent buoyant-scroll mode (A/B comparison for overlap coherence).
+ let worldFreq=detailParams.controls.y*0.9;
+ let freq3=vec3<f32>(1.0,0.65,1.0)*worldFreq;
+ let uvwMid=(wPoint-vec3<f32>(0.0,detailParams.flags.w,0.0))*freq3;
+ var uvwStep=vec3<f32>(0.0);
+ if(useTwo){
   let qDirW=vec3<f32>(dot(rayDir,ex),dot(rayDir,ey),dot(rayDir,ez))*invR;
   let sigmaWorldAlongRay=1.0/max(length(qDirW),1e-5);
-  let chordBlend=select(1.0,smoothstep(18.0,26.0,radiusPx),tapsMode==0u);
   uvwStep=rayDir*(sigmaWorldAlongRay*chordBlend)*freq3;
  }
+ let minWorldR=min(effRadius.x,min(effRadius.y,effRadius.z));
+ let worldPerPx=max(minWorldR,1e-5)/max(lodRawMinorPx,0.5);
+ let texelsPerPx=64.0*worldFreq*worldPerPx;
+ let baseLod=clamp(log2(max(texelsPerPx,1.0)),0.0,6.0);
  return ParticleDetailVertex(uvwMid,uvwStep,vec4<f32>(effStrengthBase,baseLod,0.0,select(0.0,1.0,useTwo)));
 }
 
-fn particleDetailBurialKeep(beforeTau:f32,baseLight:vec3<f32>,baseSelfTau:f32)->f32{
+// Attenuated-contrast burial demotion using carrier-peak optical signal (avoids skirt halos).
+// Scales cutoff thresholds with detailBurialFade so any positive setting reaches true 0-tap skip on buried dim smoke.
+fn particleDetailBurialKeep(beforeTau:f32,peakLight:vec3<f32>,peakTau:f32)->f32{
  let burialStrength=detailParams.flags.x;
- if(burialStrength<=0.0||beforeTau<=0.15){return 1.0;}
+ if(burialStrength<=0.0||beforeTau<=0.4){return 1.0;}
  let beforeVis=exp(-beforeTau);
- let visLight=max(baseLight.r,max(baseLight.g,baseLight.b))*beforeVis;
- let visSmoke=(1.0-exp(-baseSelfTau))*beforeVis*detailParams.controls.w;
+ let visLight=max(peakLight.r,max(peakLight.g,peakLight.b))*beforeVis;
+ let visSmoke=(1.0-exp(-peakTau))*beforeVis*detailParams.controls.w;
  let visContrast=max(visLight,visSmoke);
- let fade=smoothstep(0.15,0.6,beforeTau)*burialStrength;
- return mix(1.0,smoothstep(0.02,0.16,visContrast),fade);
+ let hiCut=0.14*burialStrength;
+ let loCut=0.025*burialStrength;
+ let depthGate=smoothstep(0.4,1.6-0.7*burialStrength,beforeTau);
+ let keep=smoothstep(loCut,max(hiCut,loCut+1e-4),visContrast);
+ return mix(1.0,keep,depthGate);
 }
 
-// Returns vec2(uEmit, uTau) where each is in [-effStrength, +effStrength] with mean 0.
+// Returns unbiased zero-mean modulation u in [-effStrength, +effStrength].
+// Symmetric 2-point Gauss-Hermite chord preserves E[u] = 0 and matches Pass 2 & Pass 4 exactly.
 fn particleDetailSample(
  uvwMid:vec3<f32>,
  uvwStep:vec3<f32>,
  state:vec4<f32>,
  local:vec2<f32>,
- burialKeep:f32,
- baseSelfTau:f32
-)->vec2<f32>{
+ burialKeep:f32
+)->f32{
  let effStrength=state.x*burialKeep;
- if(effStrength<=0.001){return vec2<f32>(0.0);}
+ if(effStrength<=0.001){return 0.0;}
  let lod=min(6.0,state.y+(1.0-burialKeep)*2.0);
  if(state.w<0.5){
   let n=textureSampleLevel(detailVolume,detailSampler,uvwMid,lod).w;
-  let u=(2.0*n-1.0)*effStrength;
-  return vec2<f32>(u,u);
+  return (2.0*n-1.0)*effStrength;
  }
  let halfChord=sqrt(max(0.0,6.25-dot(local,local)));
  let stepUvw=uvwStep*min(0.85,0.5*halfChord);
  let nFront=textureSampleLevel(detailVolume,detailSampler,uvwMid-stepUvw,lod).w;
  let nBack=textureSampleLevel(detailVolume,detailSampler,uvwMid+stepUvw,lod).w;
- let uFront=(2.0*nFront-1.0)*effStrength;
- let wispFront=max(0.0,1.0+uFront*detailParams.controls.w);
- let wBack=exp(-0.5*baseSelfTau*wispFront);
- let nEmit=(nFront+wBack*nBack)/(1.0+wBack);
- let nTau=0.5*(nFront+nBack);
- return vec2<f32>((2.0*nEmit-1.0)*effStrength,(2.0*nTau-1.0)*effStrength);
+ return (nFront+nBack-1.0)*effStrength;
 }
 
-// Luminance-conserving filled hot-core / cool-rim chromatic ramp + mean-preserving intensity modulation.
+// Luminance-conserving filled hot-core / cool-rim chromatic ramp for warm thermal emission.
+// Gated by emission warmth so clean blue reaction flames and neutral smoke are never corrupted.
 fn particleDetailEmission(light:vec3<f32>,uEmit:f32)->vec3<f32>{
  let amp=max(0.0,1.0+uEmit);
  let coreShift=detailParams.controls.z;
  if(coreShift<=0.0||abs(uEmit)<=1e-4){return light*amp;}
  let luma=dot(light,vec3<f32>(0.2126,0.7152,0.0722));
  if(luma<=1e-6){return light*amp;}
- let hot=max(uEmit,0.0)*coreShift;
- let cool=max(-uEmit,0.0)*coreShift;
- let coolColor=light*vec3<f32>(1.0+0.25*cool,max(0.05,1.0-0.55*cool),max(0.02,1.0-0.85*cool));
  let peak=max(light.r,max(light.g,light.b));
- let hotTarget=max(light,vec3<f32>(peak,peak*0.88,peak*0.62));
- var shifted=mix(coolColor,hotTarget,clamp(hot*0.85,0.0,1.0));
+ let warm=smoothstep(0.0,0.45,(light.r-light.b)/max(peak,1e-6));
+ let effCore=coreShift*warm;
+ if(effCore<=1e-4){return light*amp;}
+ let hot=max(uEmit,0.0)*effCore;
+ let cool=max(-uEmit,0.0)*effCore;
+ let coolColor=light*vec3<f32>(1.0+0.22*cool,max(0.06,1.0-0.52*cool),max(0.02,1.0-0.82*cool));
+ let hotTarget=max(light,vec3<f32>(peak,peak*0.85,peak*0.48));
+ var shifted=mix(coolColor,hotTarget,clamp(hot*0.58,0.0,0.75));
  let lumaShifted=dot(shifted,vec3<f32>(0.2126,0.7152,0.0722));
  if(lumaShifted>1e-6){shifted*=luma/lumaShifted;}
  return shifted*amp;
@@ -290,16 +331,13 @@ export function bakeParticleDetailMips(size=64){
   const u1=wrap(u+d1[0]),v1=wrap(v+d1[1]*.65),w1=wrap(w+d1[2]);
   sampleCurl(curlB,curlSize,wrap(u1*2),wrap(v1*2),wrap(w1*2),d2);
   const wu=wrap(u1+d2[0]*.45),wv=wrap(v1+d2[1]*.35),ww=wrap(w1+d2[2]*.45);
-  // Curl-warped inverted Worley billows (plump lobes + dark turbulent folds)
   const b1=worleyInverted(wu,wv,ww,4,pts4);
   const b2=worleyInverted(wu,wv,ww,8,pts8);
   const billow=.65*Math.pow(b1,.9)+.35*Math.pow(b2,.95);
-  // Multi-octave curl-advected filament fBM (wispy flame licks & soot ribbons)
   const n1=.5+.5*samplePeriodicSmooth(fbm4,4,wu,wv,ww);
   const n2=.5+.5*samplePeriodicSmooth(fbm8,8,wu,wv,ww);
   const n3=.5+.5*samplePeriodicSmooth(fbm16,16,wu,wv,ww);
   const fbm=.52*n1+.31*n2+.17*n3;
-  // Combine organic billowing pockets with streaky turbulent filaments
   const val=.48*billow+.52*fbm;
   const idx=(z*size+y)*size+x;
   raw[idx]=val;sum+=val;sumSq+=val*val;
@@ -374,13 +412,14 @@ export function createParticleDetailResources(device,{size=64}={}){
    uniformData[3]=s.detailSmokeCarve;
    uniformData[4]=s.detailBurialFade;
    uniformData[5]=s.detailTaps;
-   uniformData[6]=size;
+   uniformData[6]=s.detailSpace;
    uniformData[7]=advectY;
    device.queue.writeBuffer(params,0,uniformData);
   },
-  entries(){
+  entries(birthGenerations){
    ensure();
    return [
+    {binding:15,resource:{buffer:birthGenerations}},
     {binding:17,resource:{buffer:params}},
     {binding:18,resource:texture.createView({dimension:'3d'})},
     {binding:19,resource:sampler},

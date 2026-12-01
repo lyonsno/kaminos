@@ -38,8 +38,8 @@ function inactiveControls(settings,inspectingNeighbors){
     ...(!settings.maxFootprint?['largeSupportFade']:[]),
     ...(!settings.liveTimings?['timingEvery']:[]),
     ...(settings.exchangeSpacing>0?['exchangeCellSize']:[]),
-    ...(settings.debugView>0?['detailStrength','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
-    ...(settings.detailStrength<=0?['detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
+    ...(settings.debugView>0?['detailStrength','detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
+    ...(settings.detailStrength<=0?['detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
     ...(!settings.depthMode?['detailBurialFade']:[]),
    ]);
 }
@@ -461,18 +461,26 @@ export default {
    control('Extinction edge softness','extinctionEdgeSoftness','Fraction of the finite extinction footprint tapered smoothly to its boundary. Normalization preserves the integrated optical thickness while changing its spatial distribution.',{step:.05});
    section('Volumetric detail (Play 2)');
    control('Detail strength','detailStrength','Amplitude of 3D volumetric curl-billow sub-primitive modulation inside each carrier ellipsoid. 0 preserves the exact smooth Gaussian baseline with zero extra shader cost.',{step:.05});
+   const detailSpaceRow=document.createElement('label'),detailSpace=document.createElement('select'),detailSpaceLabel=document.createElement('span');
+   detailSpaceLabel.textContent='Detail coordinates';detailSpace.dataset.particle='detailSpace';detailSpace.setAttribute('aria-label','Detail coordinates');
+   detailSpace.title='Material-locked (Stage-1 default) rides rigidly in each carrier’s flow-oriented 3D ellipsoid with per-(slot, birthGen) phase (no scrolling in motion, may soften when many carriers overlap). World-coherent samples one shared world 3D field with approximate upward buoyant scroll for A/B testing overlap coherence (coherent in paused stills, can slip in shear/cross-flow).';
+   detailSpaceLabel.title=detailSpace.title;
+   for(const [v,label] of [[0,'Material-locked (per-carrier)'],[1,'World-coherent (buoyant scroll)']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;detailSpace.append(o);}
+   fields.set('detailSpace',{input:detailSpace,digits:0});
+   detailSpace.addEventListener('change',()=>invoke('setOptions',{detailSpace:Number(detailSpace.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;detailSpace.value=String(settings.detailSpace);sync();}));
+   detailSpaceRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';detailSpace.style.width='100%';detailSpaceRow.append(detailSpaceLabel,detailSpace);controlRoot.append(detailSpaceRow);
    const detailTapsRow=document.createElement('label'),detailTaps=document.createElement('select'),detailTapsLabel=document.createElement('span');
    detailTapsLabel.textContent='Detail 3D taps';detailTaps.dataset.particle='detailTaps';detailTaps.setAttribute('aria-label','Detail 3D taps');
-   detailTaps.title='Auto skips tiny carriers (< ~5 px), uses 1 material-locked 3D slice tap on ordinary carriers and 2 front/back chord taps on large foreground carriers. 1-tap and 2-tap force those modes for A/B inspection.';
+   detailTaps.title='Auto skips tiny carriers (< ~3 px 1σ), uses 1 3D slice tap on ordinary carriers and 2 symmetric front/back chord taps on large foreground carriers (>= 8 px 1σ). 1-tap and 2-tap force those modes for A/B inspection.';
    detailTapsLabel.title=detailTaps.title;
    for(const [v,label] of [[0,'Auto (0 / 1 / 2)'],[1,'1-tap slice'],[2,'2-tap chord']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;detailTaps.append(o);}
    fields.set('detailTaps',{input:detailTaps,digits:0});
    detailTaps.addEventListener('change',()=>invoke('setOptions',{detailTaps:Number(detailTaps.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;detailTaps.value=String(settings.detailTaps);sync();}));
    detailTapsRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';detailTaps.style.width='100%';detailTapsRow.append(detailTapsLabel,detailTaps);controlRoot.append(detailTapsRow);
-   control('Detail 3D scale','detailScale','Spatial frequency of the tileable 3D curl-billow volume inside each carrier ellipsoid. Higher values pack finer tongues and wisps inside large carriers.',{step:.1,min:.05});
-   control('Hot-core / cool-rim shift','detailCoreShift','Luminance-conserving chromatic temperature shift: dense cores shift hotter toward yellow-white while thin rims cool toward deep red-orange.',{step:.05});
-   control('Soot extinction carving','detailSmokeCarve','Contrast of wispy soot extinction carving, mirrored identically in Pass 2 depth deposition and Pass 4 shading so carved gaps transmit backlit flame.',{step:.05});
-   control('Burial contrast fade','detailBurialFade','Attenuated-contrast LOD fade: demotes dim smoke buried behind thick foreground extinction back to 0-tap smooth Gaussians while keeping bright HDR flame crisp.',{step:.05});
+   control('Detail 3D scale','detailScale','Spatial frequency of the tileable 3D curl-billow volume. Higher values pack finer tongues and wisps inside large carriers.',{step:.1,min:.05});
+   control('Hot-core / cool-rim shift','detailCoreShift','Luminance-conserving Planckian temperature shift on warm intrinsic flame emission: dense cores shift hotter toward yellow-white while thin rims cool toward red-orange. Leaves cool blue reaction flame and neutral scattered smoke untinted.',{step:.05});
+   control('Soot extinction carving','detailSmokeCarve','Contrast of wispy soot extinction and scattered-smoke carving, evaluated in both Pass 2 depth deposition (at depth-field mip) and Pass 4 shading so carved gaps transmit backlit flame.',{step:.05});
+   control('Burial contrast fade','detailBurialFade','Attenuated-contrast LOD fade: scales the contrast cutoff so dim smoke buried behind thick foreground extinction drops to 0-tap smooth Gaussians while bright HDR flame stays crisp.',{step:.05});
    section('Reaction and material history');
    control('Chemical burn time (reference steps)','burnTime','The simulation’s Reactant mixing time, shared with carried fuel and oxygen. Lower values consume available reactants faster when heat permits ignition. This is separate from spatial carrier exchange.',{step:1,min:.01,operation:'setReaction'});
    control('Cooling time (reference steps)','cooling','The simulation’s cooling e-folding time, shared with the particles. A parcel retains exp(-dt / time) of its heat. Editing changes the simulation control too.',{step:1,min:.001,operation:'setReaction'});
