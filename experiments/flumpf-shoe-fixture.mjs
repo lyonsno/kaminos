@@ -10,7 +10,7 @@ import {fillCrossedBeds} from './flumpf-crossed-bed.mjs';
 const library=[
   ['elbow','Open pipe elbow','b147356dd012e99d8570792932e2933a56588aaebb6580ecea32a14e3e5d2725'],
   ['timber','Weathered timber','bae07cafc5778b437bf5897a6c9ce583698655165e4954d081f3238b58fe56d6'],
-  ['bear','Bear · four paws','stunt-doubles/bear-trellis2-webgpu-r512-lod5k-remesh-tex512-86f8d2a6'],
+  ['bear','Bear figurine · flank','stunt-doubles/bear-trellis2-webgpu-r512-lod5k-remesh-tex512-86f8d2a6'],
   ['trough','Steel trough','8d353c0425f30a0a4763b5ee1245391c7111b9bfd1afe2c0fbabf69bc1aa7ffb'],
 ];
 const origin=new Vector3(), tilt=new Quaternion(), angles=new Euler(0,0,0,'YXZ');
@@ -20,7 +20,7 @@ const park=(index)=>[(index-2.5)*.43,.012,-.78];
 function fit(model,span) {
   const root=new Group();
   root.add(model);
-  const bounds=new Box3().setFromObject(root), size=bounds.getSize(new Vector3());
+  const bounds=new Box3().setFromObject(root,true), size=bounds.getSize(new Vector3());
   const factor=span/Math.max(size.x,size.y,size.z);
   model.position.sub(bounds.getCenter(new Vector3()).setY(bounds.min.y));
   model.position.multiplyScalar(factor);
@@ -59,6 +59,9 @@ export async function makeShoeFixture(fixture,base) {
     for (const [id,label,sha] of library) {
       const url='/api/read?'+new URLSearchParams({root:'generated-meshes',path:sha+'.glb'});
       const model=(await loader.loadAsync(url)).scene;
+      // The upright figurine stands on a circular plinth. Roll it far enough
+      // that its shoulder and flank take the load in the comparison.
+      if (id==='bear') model.rotateZ(Math.PI*.75);
       rows.push([id,label,fit(model,.40),sha]);
     }
     for (const [id,label,root,asset] of rows) {
@@ -108,7 +111,7 @@ export function moveShoe(field,tool,base) {
   return {shoe:tool.id,removed,raisedRemoved,packets};
 }
 
-export function prepareShoes(field,study,selected) {
+export function prepareShoes(field,study,selected,pressOnly=false) {
   fillCrossedBeds(field);
   const {tools,base,receiver}=study;
   for (const [i,t] of tools.entries()) {
@@ -122,7 +125,8 @@ export function prepareShoes(field,study,selected) {
     if (field.footprints[0].locate(x,z)) field.depositColumn(x,z,.012*receiver.pitch**2,study.bounds.max.y+.1);
   }
   for (const [x,t] of [[-.64,tools[0]],[.64,selected]]) {
-    const from=[x,.037,-.32],to=[x,.037,.32];
+    const from=pressOnly ? [x,.15,0] : [x,.037,-.32];
+    const to=[x,.037,pressOnly ? 0 : .32];
     field.sweep(from,to,t.map.radius,shoeSweep(t.map,from,to,0));
   }
 }

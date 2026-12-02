@@ -1,22 +1,41 @@
-// Four samples per side retain a cut narrower than one bulk ash cell.
-// Relief is relative to mean thickness; it carries no additional bulk mass.
+// The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
+// Their mean is carried by the bulk solver. Relief adds no mass.
 export const imprintSide = 4;
-const depths=new Float64Array(imprintSide**2), worked=new Uint8Array(imprintSide**2);
-export function pressCell(sweep,x,z,pitch,base,thickness,previous) {
+const depths = new Float64Array(imprintSide ** 2);
+const worked = new Uint8Array(depths.length);
+
+export function triangleHeight(corners,u,v) {
+  return u+v<=1
+    ? (1-u-v)*corners[0]+u*corners[1]+v*corners[2]
+    : (u+v-1)*corners[3]+(1-v)*corners[1]+(1-u)*corners[2];
+}
+
+export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
+  const low=quad ? Math.min(...quad.bare) : base;
+  const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
+  if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, removed=0;
-  if (sweep.maxY<base || sweep.minY>base+thickness+(old?.peak ?? 0)+1e-8) return null;
   const exposure=previous?.strength ?? 0;
-  // If a later erosion thinned this cell, keep the reconstructed floor nonnegative.
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
+  // A raised receiver shares its four vertices with neighboring cells. Keep
+  // each touched sample's cut elevation until more ash covers the mark.
+  const ceilings=quad ? new Float64Array(count).fill(Infinity) : null;
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
-    const k=j*n+i;
-    const depth=thickness+(old ? old.relief[k]*gain : 0);
-    const bottom=sweep.height(x+((i+.5)/n-.5)*pitch,z+((j+.5)/n-.5)*pitch)-base;
-    const touches=bottom<=depth+1e-8;
+    const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
+    const depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
+    const localBase=quad ? triangleHeight(quad.bare,u,v) : base;
+    let top=quad ? triangleHeight(quad.top,u,v) : localBase+depth;
+    if (ceilings && exposure>0 && old?.ceilings) {
+      ceilings[k]=old.ceilings[k]+thickness-old.referenceThickness;
+      top=Math.min(top,ceilings[k]);
+    }
+    const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch);
+    const touches=bottom<=top+1e-8;
     contact ||= touches;
-    const excess=depth-Math.max(0,bottom);
-    const cut=excess>1e-8 ? excess : 0;
+    const excess=top-Math.max(localBase,bottom);
+    const cut=excess>1e-8 ? Math.min(depth,excess) : 0;
+    if (ceilings && touches) ceilings[k]=Math.min(ceilings[k],Math.max(localBase,bottom));
     removed+=cut;
     depths[k]=depth-cut;
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
@@ -24,6 +43,12 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous) {
   if (!contact) return null;
   const mean=Math.max(0,thickness-removed/count);
   let depression=0,peak=0;
-  for (let k=0;k<count;k++) {depths[k]-=mean; depression=Math.max(depression,-depths[k]); peak=Math.max(peak,depths[k]);}
-  return {mean,removed:removed/count,imprint:{relief:Float32Array.from(depths),worked:worked.slice(),depression,peak}};
+  for (let k=0;k<count;k++) {
+    depths[k]-=mean;
+    depression=Math.max(depression,-depths[k]);
+    peak=Math.max(peak,depths[k]);
+  }
+  const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
+  if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
+  return {mean,removed:removed/count,imprint};
 }

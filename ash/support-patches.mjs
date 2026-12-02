@@ -70,7 +70,7 @@ export function createFlumpf({
     return support === 'rail' ? node.volume / railArea(u, v, size) : thickness(node, size);
   };
   const pitch = tileSize / 2 ** depth;
-  const history = floorHistory ? createFloorHistory(tileSize,pitch,height) : null;
+  let history = floorHistory ? createFloorHistory(tileSize,pitch,height) : null;
   const supports = {floor: new Map(), rail: new Map()};
   const totals = {floor: 0, rail: 0};
   const dirty = new Map();
@@ -202,6 +202,13 @@ export function createFlumpf({
     if (shoe) radius = shoe.radius;
     if (![from, to].every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) ||
         !(radius > 0 && Number.isFinite(radius))) throw Error('Invalid ash scrape');
+    if (shoe && !history) {
+      history=createFloorHistory(tileSize,pitch,height);
+      for (const id of supports.floor.keys()) {
+        const [i,j]=id.split(',').map(Number);
+        dirty.set('floor/'+id,{support:'floor',i,j});
+      }
+    }
     const loX = Math.floor((Math.min(from[0], to[0]) - radius) / tileSize);
     const hiX = Math.floor((Math.max(from[0], to[0]) + radius) / tileSize);
     const loZ = Math.floor((Math.min(from[2], to[2]) - radius) / tileSize);
@@ -520,7 +527,7 @@ export function createFlumpf({
   }
 
   return {
-    tileSize, pitch, rail, footprints, floorHistory:history, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
+    tileSize, pitch, rail, footprints, get floorHistory() {return history;}, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
     active,
     settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume, footprintShedVolume};},
     patchCount(support) {map(support);return totals[support];},

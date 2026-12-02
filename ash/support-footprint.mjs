@@ -1,4 +1,4 @@
-import {pressCell} from './mesh-imprint.mjs';
+import {pressCell,triangleHeight} from './mesh-imprint.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -115,7 +115,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         Math.fround(minZ+(cell.j+(dv+1)/2)*pitch),
       );
     }
-    cell.quad = {positions,bare};
+    cell.quad = {positions,bare,top:[positions[1],positions[4],positions[7],positions[10]]};
     return cell.quad;
   }
 
@@ -132,16 +132,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     for (const v of jj) for (const u of ii) {
       const candidate = neighbors(u,v);
       if (!candidate) continue;
-      const {positions:p,bare} = geometry(candidate);
+      const {positions:p,bare,top} = geometry(candidate);
       if (x < p[0] || x > p[3] || z < p[2] || z > p[8]) continue;
       const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
       // Both surfaces share the triangulation. A center-height sample is
       // unable to represent either half of a sloped cell.
-      const height = (a,b,c,d) => dx+dz<=1
-        ? (1-dx-dz)*a + dx*b + dz*c
-        : (dx+dz-1)*d + (1-dz)*b + (1-dx)*c;
-      const baseY = height(...bare);
-      const ashY = candidate.thickness ? height(p[1],p[4],p[7],p[10]) : Infinity;
+      const baseY = triangleHeight(bare,dx,dz);
+      const ashY = candidate.thickness ? triangleHeight(top,dx,dz) : Infinity;
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
     }
@@ -186,11 +183,15 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
       const x0=lo(from[0],to[0],minX),x1=hi(from[0],to[0],minX,width);
       const z0=lo(from[2],to[2],minZ),z1=hi(from[2],to[2],minZ,depth);
+      const touched=[];
       for (let j=z0;j<=z1;j++) for (let i=x0;i<=x1;i++) {
         const cell=neighbors(i,j);
         if (!cell || !cell.thickness) continue;
-        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell));
-        if (!result) continue;
+        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),geometry(cell));
+        if (result) touched.push({cell,result});
+      }
+      // Every collision in the stroke samples the same pre-contact surface.
+      for (const {cell,result} of touched) {
         change(cell,-result.removed);
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         dirty=true;

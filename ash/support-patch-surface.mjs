@@ -4,10 +4,16 @@ import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
 const cornersUV=[[0,0],[1,0],[0,1],[1,1]];
-function makeFootprintSurface(surface) {
+function makeFootprintSurface(surface,showHistory) {
   const positions = [], indices = [], colors=[];
   for (const cell of surface.occupied()) {
     const corners=surface.quad(cell);
+    if (!showHistory) {
+      const offset=positions.length/3;
+      positions.push(...corners);
+      indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
+      continue;
+    }
     const mark=surface.exposedMark(cell);
     const imprint=mark?.strength>0 ? mark.imprint : null;
     const n=imprint ? Math.sqrt(imprint.relief.length) : 1;
@@ -28,7 +34,7 @@ function makeFootprintSurface(surface) {
   }
   if (!indices.length) return null;
   const geometry=geometryFor({positions,indices});
-  geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
+  if (showHistory) geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
   return geometry;
 }
 
@@ -82,14 +88,15 @@ export function createSupportPatchSurface() {
         if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;
         const previous = tiles.get(key);
-        const geometry = makeFootprintSurface(surface);
+        const geometry = makeFootprintSurface(surface,Boolean(field.floorHistory));
         if (!geometry) {
           if (previous) {root.remove(previous);previous.geometry.dispose();tiles.delete(key);}
         } else if (previous) {
           previous.geometry.dispose();
           previous.geometry = geometry;
+          previous.material = field.floorHistory ? footprintMaterial : material;
         } else {
-          const mesh = new Mesh(geometry, footprintMaterial);
+          const mesh = new Mesh(geometry, field.floorHistory ? footprintMaterial : material);
           mesh.receiveShadow = true;
           root.add(mesh);
           tiles.set(key,mesh);

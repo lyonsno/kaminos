@@ -85,3 +85,49 @@ test('oblique descending sweeps agree with exhaustive ray intervals',()=>{
     assert.ok(actual===expected || Math.abs(actual-expected)<1e-7);
   }
 });
+
+test('a mesh clears a displayed sloped coating and removes mass once lowered into it',()=>{
+  const f=createFlumpf({rail:null,floorHistory:true,receivers:[{
+    id:'slope',pitch:.02,minX:0,minZ:0,width:8,depth:8,sample:x=>.3+.7*x,
+  }]});
+  const surface=f.footprints[0];
+  for(let j=0;j<8;j++) for(let i=0;i<8;i++) f.depositColumn((i+.5)*.02,(j+.5)*.02,.006*.02**2,.5);
+  const x=.1425,z=.0925;
+  const box=new Mesh(new BoxGeometry(.004,.01,.004).translate(0,.005,0));
+  const map=bakeUnderside(box);
+  const press=height=>{
+    const point=[x,height,z];
+    return f.sweep(point,point,map.radius,shoeSweep(map,point,point,0));
+  };
+  const displayed=surface.contact(x,z,.5).y;
+  assert.ok(displayed<.407);
+  const before=f.volume();
+  assert.equal(press(.4095).raisedRemoved,0);
+  assert.ok(press(displayed-.0006).raisedRemoved>0);
+  assert.ok(press(displayed-.0006).raisedRemoved<1e-12);
+  assert.ok(Math.abs(f.volume()-before)<1e-9);
+});
+
+test('scraping a sloped coating cuts its uphill half before its downhill half',()=>{
+  const f=createFlumpf({rail:null,receivers:[{
+    id:'slope',pitch:.04,minX:0,minZ:0,width:5,depth:5,sample:x=>.3+.65*x,
+  }]});
+  const surface=f.footprints[0],cell=surface.neighbors(2,2),volume=.012*surface.area;
+  for(let j=0;j<5;j++) for(let i=0;i<5;i++) f.depositColumn((i+.5)*.04,(j+.5)*.04,volume,.8);
+  const top=cell.y+.012;
+  const shape={radius:.03,minY:top,maxY:top+.03,height:()=>top};
+  const position=[cell.x,top,cell.z];
+  f.sweep(position,position,shape.radius,shape);
+  const m=surface.exposedMark(cell)?.imprint;
+  assert.ok(m && m.worked[0]===0 && m.worked[3]===255);
+  assert.ok(cell.thickness<.011);
+});
+
+test('enabling sampled contact on a plain field preserves a partial-cell imprint on a second pass',()=>{
+  const f=createFlumpf({rail:null});
+  f.add('floor',.32,.32,.06*.64**2,0);
+  const map=bakeUnderside(brokenComb()),a=[.323,.041,.20],b=[.323,.041,.45];
+  const sweep=shoeSweep(map,a,b,0);
+  f.sweep(a,b,map.radius,sweep);
+  assert.ok(f.sweep(a,b,map.radius,sweep).removed<1e-8);
+});

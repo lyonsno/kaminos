@@ -38,7 +38,7 @@ export default {
     const kilnField = inputs.fixture === 'kilns';
     const shoes=inputs.fixture==='shoes';
     const crossings = inputs.fixture === 'crossings' || shoes;
-    let study, shoeAPI, selected, compared;
+    let study, shoeAPI, selected, compared, pressOnly=false;
     if (shoes) {
       try {
         shoeAPI=await import('./flumpf-shoe-fixture.mjs');
@@ -100,7 +100,7 @@ export default {
     else if (crossings) prepareCrossings(field,toolRadius);
     else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
-    let status, falloutButton;
+    let status, falloutButton, undersideView, lastMap;
     let intensity = 1, falloutPattern = 'field';
     let roofs = [];
     function chooseRoofs() {
@@ -119,7 +119,7 @@ export default {
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
-      ...(shoes && {selected:selected.id,compared:compared.id,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
+      ...(shoes && {selected:selected.id,compared:compared.id,pressOnly,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
         timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].area,0)}),
       ...(crossings && !shoes && {crossings:readCrossings(field)}),
@@ -134,6 +134,16 @@ export default {
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     const sync = () => {
+      if (undersideView && lastMap!==selected.map) {
+        lastMap=selected.map;
+        const context=undersideView.getContext('2d');
+        const pixels=context.createImageData(lastMap.n,lastMap.n);
+        lastMap.values.forEach((q,i)=>{
+          const shade=30+Math.round(.85*q);
+          pixels.data.set([shade,shade,shade,q===255 ? 0 : 255],i*4);
+        });
+        context.putImageData(pixels,0,0);
+      }
       if (status && shoes) {
         status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.removed*1e6).toFixed(1)+' × 10⁻⁶ volume displaced on last contact' : 'Smooth shoe on left · '+compared.label+' on right';
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
@@ -313,14 +323,15 @@ export default {
         redraw();
         return read();
       },
-      reset() {
+      reset(mode) {
+        pressOnly=mode==='press';
         fallout = false;
         emissionTick = elapsed = 0;
         last = [...start];
         lastScrape = null;
         field = makeField();
         chooseRoofs();
-        if (shoes) {shoeAPI.prepareShoes(field,study,selected);compared=selected;}
+        if (shoes) {shoeAPI.prepareShoes(field,study,selected,pressOnly);compared=selected;}
         else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
@@ -360,7 +371,14 @@ export default {
           }
           select.value=selected.id;label.append(select);
           select.addEventListener('change',()=>invoke('selectShoe',select.value).catch(e=>{status.textContent=e.message;}));
-          root.append(label,button('Compare on fresh beds',()=>invoke('reset')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
+          const preview=document.createElement('figure');
+          undersideView=document.createElement('canvas');
+          undersideView.width=undersideView.height=selected.map.n;
+          undersideView.style.cssText='width:64px;height:64px;image-rendering:pixelated;background:#684946';
+          const caption=document.createElement('figcaption');caption.textContent='Underside · dark touches first';
+          preview.style.cssText='display:flex;gap:8px;align-items:center;margin:6px 0';
+          preview.append(undersideView,caption);
+          root.append(label,preview,button('Compare on fresh beds',()=>invoke('reset')),button('Compare presses',()=>invoke('reset','press')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
         }
         if (crossings) {
           const label = document.createElement('label');
