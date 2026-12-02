@@ -1,18 +1,68 @@
+import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
+import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mjs';
+import {createParticleIntegralDirection} from './particle-integral-direction.mjs';
 import {opticalParticleSettings} from '../volume-optical-particles.mjs';
 import {particleProposalShares} from '../volume-particle-acquisition.mjs';
 import {PARTICLE_WORK_FLAGS} from '../volume-particle-work.mjs';
 import {bindParticleNumber} from '../particle-number-control.mjs';
+import {mountParticleLivePopups} from './particle-live-popups.mjs';
+import {Group} from '../lib/three.core.js';
+import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
+import {createPacketSupportView,summarizePacketInspection} from '../particle-packet-support-view.mjs';
+import {RESIDENT_VOLUME_ROUTE} from '../particle-resident-volume.mjs';
+import {packetNetworkSettings} from '../volume-packet-network.mjs';
+const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
+const BOUNDARY_FIELDS={ambientWidthWorld:'widthWorld',ambientExchangeTime:'exchangeTime',ambientVelocityDamping:'velocityDamping'};
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
+function inactiveControls(settings,inspectingNeighbors){
+   const mode=settings.acquisitionMode,emitter=mode===2,focused=mode===1,ray=mode!==2;
+   const acquiring=ray&&settings.acquisitionEnabled,following=focused&&acquiring&&settings.groupingEnabled;
+   return new Set([
+    ...(!ray?['acquisitionEnabled','scatteredLife','depthSupport']:[]),
+    ...(!acquiring?['acquisitionEvery','acquisitionSamples','refresh','fineAcquisition','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
+    ...(!focused?['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
+    ...(mode!==0?['fineAcquisition']:[]),
+    ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
+    ...(!emitter?['emitterBirthsPerStep']:[]),
+    ...(settings.capacity?['populationWidth','populationHeight']:[]),
+    ...(settings.capacity||settings.populationWidth&&settings.populationHeight?['spacing']:[]),
+    ...(!settings.updateEnabled?['transportEnabled','reactionEnabled']:[]),
+    ...(!settings.depthMode?['depthSlices','depthScale','fillExtinction','extinctionView']:[]),
+    ...(!settings.depthMode||!settings.fillExtinction&&!settings.extinctionView?['extinctionSlack']:[]),
+    ...(settings.enabled&&!settings.showRaymarch?['sourceRaySteps']:[]),
+    ...(!settings.showRaymarch||!settings.showParticles?['referenceEmission']:[]),
+    ...(inspectingNeighbors||settings.visiblePercent<100||settings.phaseFilter||settings.debugView===9||settings.lockIntegrationView?['showRaymarch','referenceEmission','fillExtinction','extinctionView','extinctionSlack']:[]),
+    ...(!settings.phaseFilter?['phaseBurnThreshold','phaseGlowThreshold']:[]),
+    ...(!settings.projection?['flowAlignment']:[]),
+    ...(!settings.profileMode?['emissionFalloff','extinctionFalloff']:[]),
+    ...(!settings.maxFootprint?['largeSupportFade']:[]),
+    ...(!settings.liveTimings?['timingEvery']:[]),
+    ...(settings.exchangeSpacing>0?['exchangeCellSize']:[]),
+   ]);
+}
 export default {
  id:'optical-particles',title:'A Reactive Lagrangian Optical Integrator for Subgrid Flame Super-Resolution',
  async create({host,inputs={},record,updateInputs}){
   let settings=opticalParticleSettings({enabled:true,...inputs.particles});
-  let sourceSettings={...inputs.source};
+  // Beaming's worker settings travel with its scene address, but are not a
+  // recipe for the shared field. Preserve them for a round trip to that branch.
+  const {particles:_particles,simulationReaction:_reaction,source:_source,ambientBoundary,sharedLighting,lighting,integralView:_integralView,packetLighting:_packetLighting,lightSlice:_lightSlice,...forwarded}=inputs;
+  let packetSettings={enabled:false,...packetNetworkSettings(),...inputs.packetLighting},packetOwner=null,packetHelper=null,packetStatus=null,packetInspection=null,packetSupportView=null,packetInspecting=null;const packetFields=[];
+  const legacyShared=lighting&&['intervalMs','environmentBlur','lightSurfaces','volumeGrid','sourceGrid'].some(key=>Object.hasOwn(lighting,key))
+   &&!['width','transportWidth','filterLength','padding','supportSigmas','albedo','mode'].some(key=>Object.hasOwn(lighting,key));
+  if(lighting&&!legacyShared)forwarded.lighting=lighting;
+  let boundaryOverrides={...ambientBoundary};
+  let sourceSettings={...inputs.source},lightingSettings=sharedLighting??(legacyShared?lighting:null),lightingOwner=null,lightingRestoreError=null,popups=null;
   let reactionOverrides={...Object.fromEntries(Object.entries(inputs.particles??{}).filter(([key])=>(inputs.particles?.materialStateVersion===1?REACTION_KEYS:["burnTime","cooling","heatRelease"]).includes(key))),...inputs.simulationReaction};
   await host.volume?.ready;const session=await host.scene.open(),win=host.controls.document.defaultView;
-  let current=null,previous=null,panel,notice,error=null,measurement=null,proposalLabel,renewalLabel,population=null,reading=false,lastPopulationRead=0,disposed=false,workPopulation=null,workReading=false,lastWorkRead=0,hud=null,hudTop=null,hudBottom=null,lastHud=0,frameMs=null,hadTiming=false;const drags=[],fields=new Map(),stats=new Map();
+  let current=null,previous=null,panel,notice,error=null,measurement=null,proposalLabel,renewalLabel,population=null,reading=false,lastPopulationRead=0,disposed=false,workPopulation=null,workReading=false,lastWorkRead=0,hud=null,hudTop=null,hudBottom=null,lastHud=0,frameMs=null,hadTiming=false,pauseButton=null,direction=null,directionView=inputs.integralView??null,directionButton=null;const drags=[],fields=new Map(),stats=new Map();
+  let residentOverride=null;
+  function releaseResidentVolume(){
+   const owner=residentOverride;residentOverride=null;
+   if(owner)owner.runtime.setOpticalParticleResidentVolume(owner.previous);
+  }
   function source(){const next=win.__kaminosVolumePrototype;if(!next?.opticalParticleState)throw Error('This revision does not supply the particle controls');
-   if(next!==current){if(current)try{current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);}catch{}current=next;previous={particles:next.opticalParticleSettings(),split:next.splitIntegralSettings()};next.setOpticalParticles(settings);if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);if(Object.keys(reactionOverrides).length&&next.opticalParticleState().simulationReaction)next.setParticleSimulationReaction(reactionOverrides);const shared=next.opticalParticleState().simulationReaction;if(shared){settings=opticalParticleSettings({...settings,...shared});next.setOpticalParticles(settings);}projectReaction(shared);}return current;
+   if(next!==current){if(current)try{releaseResidentVolume();current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}catch{}current=next;previous={particles:next.opticalParticleSettings(),split:next.splitIntegralSettings(),integralView:next.opticalParticleView?.()??null};next.setOpticalParticles(settings);if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);if(Object.keys(reactionOverrides).length&&next.opticalParticleState().simulationReaction)next.setParticleSimulationReaction(reactionOverrides);const shared=next.opticalParticleState().simulationReaction;if(shared){settings=opticalParticleSettings({...settings,...shared});next.setOpticalParticles(settings);}projectReaction(shared);if(Object.keys(boundaryOverrides).length)applyBoundary(next,boundaryOverrides);}return current;
   }
   function projectReaction(reaction){
    if(!reaction)return;const document=host.controls.document;
@@ -21,6 +71,14 @@ export default {
     if(input&&document.activeElement!==input&&!input.classList?.contains('scrubbing')){if(input.min!==''&&v<Number(input.min))input.min=String(v);if(input.max!==''&&v>Number(input.max))input.max=String(v);input.value=String(v);}
     if(label)label.textContent=v.toFixed(digits);
    }
+  }
+  function applyBoundary(runtime,patch){
+   const boundary=runtime.setAmbientBoundary(patch);
+   for(const [key,id] of [['widthWorld','volume-ambient-boundary-width'],['exchangeTime','volume-ambient-exchange-time'],['velocityDamping','volume-boundary-velocity-damping']]){
+    const input=host.controls.document.getElementById(id);
+    if(input)input.value=boundary.settings[key]===null?'':String(boundary.settings[key]);
+   }
+   return boundary;
   }
   function applySource(runtime,patch){
    runtime.validateOpticalParticleBudget?.(settings,patch);
@@ -31,27 +89,133 @@ export default {
    runtime.setControls(patch);
   }
   try{source();}catch(error){await session.dispose();throw error;}
-  const read=()=>({settings,effective:source().opticalParticleState(),proposal:{...particleProposalShares(settings),conditionalOn:'no-accepted-tracking',trackingAttemptFraction:settings.followFraction,acceptedTrackingFraction:null},population,workPopulation,error,measurement});
-  const value=(key,e)=>key==='sourceRenderScale'?e.sourceRenderScale:key==='sourceRaySteps'?e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
+  let lightSliceSettings={...inputs.lightSlice};
+  if(['held','advected'].includes(lightSliceSettings.view))lightSliceSettings.view='fine';
+  const lightSlice=createParticleLightSliceCockpit({runtime:source,session,host,inputs:lightSliceSettings,
+   select:id=>win.kaminosSelection?.set([id],id),refresh:asset=>win.kaminosWorkbenchRefreshPresentation?.(asset),record,onSettings:next=>{lightSliceSettings=next;persist();}});
+  const edits=win.kaminosSceneEdits,coverageTarget=edits?'@particle-coverage:'+win.crypto.randomUUID():null;
+  const coverageSlice=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFootprint});
+  let ownCoverageGesture=false;
+  if(edits)edits.register(coverageTarget,{
+   read:()=>coverageSlice(settings),
+   check:value=>coverageSlice(opticalParticleSettings({...settings,...value})),
+   write:value=>applyCoverageSettings(value,{preview:ownCoverageGesture}),
+  });
+  const coverageHistory={
+   begin(label){const before=coverageSlice(settings);edits?.begin(coverageTarget,label);ownCoverageGesture=true;return before;},
+   preview(patch){
+    if(edits){if(edits.state().active?.id!==coverageTarget)throw Error('The scene cancelled this coverage edit');edits.preview(patch);}
+    else applyCoverageSettings(patch,{preview:true});
+   },
+   finish(accept,before){
+    try{
+     if(edits){if(edits.state().active?.id!==coverageTarget)return false;accept?edits.commit():edits.cancel();}
+     else if(!accept)applyCoverageSettings(before,{preview:true});
+     if(accept&&JSON.stringify(before)!==JSON.stringify(coverageSlice(settings)))saveCoverage();
+     return true;
+    }finally{ownCoverageGesture=false;}
+   },
+  };
+  const playback=()=>win.kaminosScenePlayback?.read?.()??{paused:source().debugState?.().simulationPaused===true};
+  const read=()=>({settings,lightSlice:lightSlice.read(),packetInspection,packetLighting:packetOwner?.read()??{enabled:packetSettings.enabled,settings:packetSettings,phase:'off'},integralView:directionView,integralDirectionObject:direction?.asset.id??null,playback:playback(),ambientBoundary:source().ambientBoundaryState?.()??null,effective:source().opticalParticleState(),proposal:{...particleProposalShares(settings),conditionalOn:settings.acquisitionMode===2?null:'no-accepted-tracking',trackingAttemptFraction:settings.acquisitionMode===2?null:settings.followFraction,acceptedTrackingFraction:null},population,workPopulation,error,measurement});
+  function authoredSourceValue(key){
+   const node=host.controls.document.getElementById(SOURCE_FIELDS[key]),value=Number(node?.value);
+   return Number.isFinite(value)&&value>0?value:sourceSettings[key];
+  }
+  const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
+  let controlPolicy,manualPolicy,neighborhoodPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
+   if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
+   for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode!=='fine-reference';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
    projectReaction(e.simulationReaction);
+   if(pauseButton){const held=playback().paused;pauseButton.textContent=held?'Resume simulation and particles':'Pause simulation and particles';pauseButton.setAttribute('aria-pressed',String(held));}
+   if(directionButton)directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';
    syncHud(e,force);
-   text(notice,error??(settings.debugView===8&&!e.exchange?.field?.valid?'Exchange field has not been built. Advance with connected exchange enabled to inspect its neighborhood heat.':e.gridAssist?.effective==='unavailable'?'Extinction assist unavailable: '+e.gridAssist.reason:e.effective==='world-optical-particles'?(e.simulationReaction?'':'This basin’s Reactant law is inactive; carried material uses the authored particle reaction values.'):e.reason??'Waiting for the fire volume.'));
+   if(stretchLegend){
+    stretchLegend.hidden=settings.debugView!==9;
+    const m=e.stretch;
+    const source=m?.fieldStep==null?'No Fine field offered for this view. Advance carriers with flow enabled.':
+     `${m.status==='held'?'Held · ':''}Fine field at step ${m.fieldStep} offered to carriers at step ${m.fromStep}. Only non-gray carriers were measured. Flow ${m.flow}, backtrace ${m.backtrace}, reference time scale ${m.referenceStepScale}.`;
+    text(stretchLegend,`Gray: unmeasured · Blue: no widening · Warm: widening. ${source}`);
+   }
+   text(notice,error??(e.opticalView?.manual?'Manual integral direction: use the selected arrow’s native Rotate or Move tool. The viewing camera is independent; reference march and grid extinction assist are suspended.':settings.lockIntegrationView?'Optical view locked: orbit to inspect the fixed splat planes and attenuation direction. Scene solids clip the viewing camera; the reference march and extinction assist are suspended.':settings.debugView===8&&!e.exchange?.field?.valid?'Exchange field has not been built. Advance with connected exchange enabled to inspect its neighborhood heat.':e.gridAssist?.effective==='unavailable'?'Extinction assist unavailable: '+e.gridAssist.reason:e.effective==='world-optical-particles'?(e.simulationReaction?'':'This basin’s Reactant law is inactive; carried material uses the authored particle reaction values.'):e.reason??'Waiting for the fire volume.'));
    const rows={particleTarget:e.targetSize?e.targetSize.map(x=>x.toFixed(0)).join(' × '):'—',population:e.populationSize?e.populationSize.map(x=>x.toFixed(0)).join(' × '):'—',target:e.width?`${e.width.toFixed(0)} × ${e.height.toFixed(0)}`:'—',slots:e.slots?.toFixed(0)??'—',memory:e.totalBytes?`${(e.totalBytes/1048576).toFixed(1)} MiB`:'—',step:e.step?.toFixed(0)??'—',fresh:e.freshSamples?.toFixed(0)??'—',output:e.outputSize?e.outputSize.map(x=>x.toFixed(0)).join(' × '):'—',depth:e.depthField?[e.depthField.width,e.depthField.height,e.depthField.slices].map(x=>x.toFixed(0)).join(' × '):'Off'};
    for(const [key,el] of stats)text(el,rows[key]);
-   if(proposalLabel){const p=particleProposalShares(settings),follow=`Tracking attempts ${(100*settings.followFraction).toFixed(1)}% of fresh rays; accepted tracking depends on material activity, camera view and scene depth. `;text(proposalLabel,follow+(p.source===null?'Otherwise use camera-stratified placement.':`When tracking is not accepted, camera proposals: Source ${(100*p.source).toFixed(1)}% · Fine ${(100*p.fine).toFixed(1)}% · Broad ${(100*p.broad).toFixed(1)}% · Unassigned ${(100*p.unassigned).toFixed(1)}%. Domains overlap; these are conditional proposal shares, not birth counts.`));}
-   if(renewalLabel){const r=population;const count=v=>Number.isFinite(v)?v.toLocaleString():'—';text(renewalLabel,r?.available?`Read at step ${r.state.step}; renewal at step ${r.renewal?.step??"—"}: ${count(r.active)} active / ${count(r.state.slots)} slots · ${count(r.evaluated)} current anchored evaluations · ${count(r.valid)} valid · ${count(r.placed)} placed · ${count(r.overwritten)} overwritten · ${count(r.expired)} expired · ${count(r.escaped)} outside. Age ${r.age.min.toFixed(2)}–${r.age.max.toFixed(2)}, mean ${r.age.mean.toFixed(2)} reaction steps. Last population update Δsim ${r.renewal?.stepDelta??"—"}, Δreaction ${r.reactionDelta.toFixed(3)}. ${r.renewal?.tracked?"":"Renewal detail was not tracked at that update."} Pool turnover ${r.overwriteUpdates===null?'—':r.overwriteUpdates.toFixed(1)+' updates at this placed-birth rate'}.`:r?.reason??'Population has not been read. Read once or enable live renewal readouts.');}
+   if(proposalLabel){if(settings.acquisitionMode===2){
+    const m=e.emitter,l=m?.light;
+    text(proposalLabel,m?.effective==='admitted-immersed-source'? `From current emitter supply · ${m.birthsRequested} births requested on this draw · Incident light: ${l?.effective??'unavailable'}${l?.lastStep==null?'':' (last sampled at step '+l.lastStep+')'}`:
+     'Advance one Fine grid with one admitted immersed emitter to emit carriers. Existing carriers can continue when the source is off.');
+   }else{if(!settings.acquisitionEnabled){text(proposalLabel,'Fresh ray evaluations are off. Enable Evaluate fresh observations to resume new ray births.');}else{const p=particleProposalShares(settings),follow=`Tracking attempts ${(100*settings.followFraction).toFixed(1)}% of fresh rays; accepted tracking depends on material activity, camera view and scene depth. `;text(proposalLabel,follow+(p.source===null?'Otherwise use camera-stratified placement.':`When tracking is not accepted, camera proposals: Source ${(100*p.source).toFixed(1)}% · Fine ${(100*p.fine).toFixed(1)}% · Broad ${(100*p.broad).toFixed(1)}% · Unassigned ${(100*p.unassigned).toFixed(1)}%. Domains overlap; these are conditional proposal shares, not birth counts.`));}}}
+   if(renewalLabel){const r=population;const count=v=>Number.isFinite(v)?v.toLocaleString():'—';text(renewalLabel,r?.available?`Read at step ${r.state.step}; renewal at step ${r.renewal?.step??"—"}: ${count(r.active)} active / ${count(r.state.slots)} slots · ${count(r.evaluated)} current anchored evaluations · ${count(r.valid)} valid · ${count(r.placed)} placed · ${r.droppedBirths==null?count(r.overwritten)+' overwritten':count(r.droppedBirths)+' dropped at capacity'} · ${count(r.expired)} expired · ${count(r.escaped)} outside. Age ${r.age.min.toFixed(2)}–${r.age.max.toFixed(2)}, mean ${r.age.mean.toFixed(2)} reaction steps. Last population update Δsim ${r.renewal?.stepDelta??"—"}, Δreaction ${r.reactionDelta.toFixed(3)}. ${r.renewal?.tracked?"":"Renewal detail was not tracked at that update."} Pool turnover ${r.overwriteUpdates===null?'—':r.overwriteUpdates.toFixed(1)+' updates at this placed-birth rate'}.`:r?.reason??'Population has not been read. Read once or enable live renewal readouts.');}
 
-   for(const [key,{input,digits}] of fields){const focused=!!settings.acquisitionMode;input.disabled=(!settings.profileMode&&['emissionFalloff','extinctionFalloff'].includes(key))||(settings.exchangeSpacing>0&&key==='exchangeCellSize')||(focused&&['populationWidth','populationHeight','spacing','fineAcquisition'].includes(key))||(!focused&&['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin'].includes(key));input.style.opacity=input.disabled?'.4':'1';if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?v.toFixed(digits):'';if(input.value!==next)input.value=next;}
+   const boundary=current?.ambientBoundaryState?.();
+   if(controlPolicy!==settings||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy){neighborhoodPolicy=e.seedNeighborhood;controlPolicy=settings;manualPolicy=!!e.opticalView?.manual;unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||!!e.opticalView?.manual},neighborhoodPolicy==='paused-gather');}
+   for(const [key,{input,digits}] of fields){const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);if(input.disabled!==disabled){input.disabled=disabled;input.style.opacity=disabled?'.4':'1';}if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e,boundary);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?(key==='fillExtinction'&&v>0&&v<10**-digits?String(v):v.toFixed(digits)):'';if(input.value!==next)input.value=next;}
   }
+  function snapshotInputs(){
+   const runtime=source(),effective=runtime.opticalParticleState(),reaction=effective.simulationReaction??reactionOverrides;
+   const sourceControls={...sourceSettings};
+   for(const key of Object.keys(SOURCE_FIELDS)){const value=authoredSourceValue(key);if(value!==undefined)sourceControls[key]=value;}
+   const boundary=runtime.ambientBoundaryState?.()?.settings??boundaryOverrides;
+   return structuredClone({...forwarded,lightSlice:{...lightSliceSettings,view:['held','advected'].includes(lightSliceSettings.view)?'fine':lightSliceSettings.view},packetLighting:packetSettings,integralView:directionView,particles:opticalParticleSettings({...runtime.opticalParticleSettings(),...reaction}),simulationReaction:reaction,source:sourceControls,
+    ...(Object.keys(boundary).length?{ambientBoundary:boundary}:{}),...(lightingSettings?{sharedLighting:lightingSettings}:{})});
+  }
+  const persist=()=>updateInputs({...forwarded,lightSlice:{...lightSliceSettings,view:['held','advected'].includes(lightSliceSettings.view)?'fine':lightSliceSettings.view},packetLighting:packetSettings,integralView:directionView,particles:settings,simulationReaction:reactionOverrides,source:sourceSettings,...(Object.keys(boundaryOverrides).length?{ambientBoundary:boundaryOverrides}:{}),...(lightingSettings?{sharedLighting:lightingSettings}:{})});
+  async function setPacketLighting(patch){
+   const {enabled=packetSettings.enabled,...quality}={...packetSettings,...patch};if(typeof enabled!=='boolean')throw Error('Packet lighting enabled must be boolean');
+   const next={enabled,...packetNetworkSettings(quality)};
+   if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createParticlePacketLighting({runtime:source,scene:()=>packetHelper.parent,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
+   if(Object.keys(patch).some(k=>k!=='view')){packetInspection=null;packetSupportView?.set(null,'off');}packetSettings=next;if(next.view==='off')packetSupportView?.set(null,'off');packetOwner?.configure(next);persist();record({kind:'particle.packet-lighting',settings:next});session.redraw();sync(true);return read();
+  }
+  function inspectPackets(){
+   if(packetInspecting)return packetInspecting;packetInspecting=(async()=>{
+   try{const owner=packetOwner,snapshot=await owner?.inspect();if(disposed||owner!==packetOwner)return {available:false,reason:'Packet owner changed'};
+    packetInspection=snapshot?summarizePacketInspection(snapshot):{available:false,reason:'Packet lighting is off'};
+    if(snapshot?.available&&packetSettings.mode==='material-packets'&&Object.entries(snapshot.settings).every(([k,v])=>k==='view'||packetSettings[k]===v))packetSupportView?.set(snapshot,packetSettings.view);
+    session.redraw();sync();return snapshot?.available?{...packetInspection,view:packetSupportView?.read(),packets:Array.from(snapshot.packets),kernels:Array.from(snapshot.kernels),stats:Array.from(snapshot.stats),bounds:Array.from(snapshot.bounds),transform:snapshot.transform}:packetInspection;
+   }finally{packetInspecting=null;}})();return packetInspecting;
+  }
+  function lightingRoute(){
+   const owner=win.__kaminosSceneRadiance;
+   if(!owner?.configureLiveLighting)return null;
+   if(owner!==lightingOwner){
+    lightingOwner=owner;lightingRestoreError=null;
+    if(lightingSettings)try{owner.configureLiveLighting(lightingSettings);}catch(error){lightingRestoreError=error.message;}
+   }
+   return owner;
+  }
+  function setLighting(patch){
+   const owner=lightingRoute();if(!owner)throw Error('No active shared hybrid lighting route');
+   lightingSettings=owner.configureLiveLighting(patch);lightingRestoreError=null;
+   persist();record({kind:'particle.distributed-lighting',settings:lightingSettings});session.redraw();
+   return owner.liveLightingState();
+  }
+  function applyCoverageSettings(patch,{preview=false}={}){
+   const next=opticalParticleSettings({...settings,...patch});
+   source().setOpticalParticles(next);settings=next;
+   if(!preview)saveCoverage();session.redraw();
+   return settings.coverage;
+  }
+  function setCoverage(coverage){
+   if(!edits)return applyCoverageSettings({coverage});
+   const before=coverageHistory.begin('Edit particle coverage');
+   try{coverageHistory.preview({coverage});coverageHistory.finish(true,before);}
+   catch(e){coverageHistory.finish(false,before);throw e;}
+   return settings.coverage;
+  }
+  function saveCoverage(){persist();record({kind:'particle.coverage',coverage:settings.coverage});}
   function commitOptions(patch,reactionOnly=false){
    const next=opticalParticleSettings({...settings,...patch}),reaction=Object.fromEntries(Object.entries(patch).filter(([key])=>REACTION_KEYS.includes(key)));
+   const coverageEdit=edits&&['coverage','pixelFloor','maxFootprint'].some(key=>Object.hasOwn(patch,key)),before=coverageEdit?coverageSlice(settings):null;
+   if(coverageEdit)edits.assertCanRecordApplied(coverageTarget);
    const runtime=source(),shared=!!runtime.opticalParticleState().simulationReaction;
    runtime.validateOpticalParticleBudget?.(next);runtime.setOpticalParticles(next);
+   if(patch.showSeedNeighbors===true)setPaused(true);
    if(shared&&Object.keys(reaction).length)runtime.setParticleSimulationReaction(reaction);
    settings=next;reactionOverrides={...reactionOverrides,...reaction};
-   updateInputs({particles:settings,simulationReaction:reactionOverrides,source:sourceSettings});
+   if(coverageEdit)edits.recordApplied(coverageTarget,before,coverageSlice(settings),'Edit particle coverage');
+   persist();
    record(reactionOnly?{kind:shared?'simulation.reaction':'particle.reaction-fallback',values:reaction}:{kind:'optical-particles.settings',settings,simulationReaction:reactionOverrides});session.redraw();sync(true);return read();
   }
   function setReaction(patch){for(const key of Object.keys(patch))if(!REACTION_KEYS.includes(key))throw Error('Unknown particle reaction control '+key);return commitOptions(patch,true);}
@@ -60,70 +224,190 @@ export default {
    for(const [key,v] of Object.entries(patch))if(!['renderScale','raySteps'].includes(key)||!Number.isFinite(v)||v<=0)throw Error('Invalid source control '+key);
    const runtime=source();
    runtime.validateOpticalParticleBudget?.(settings,patch);
-   applySource(runtime,patch);sourceSettings={...sourceSettings,...patch};updateInputs({particles:settings,simulationReaction:reactionOverrides,source:sourceSettings});record({kind:'particle.source-controls',values:patch});session.redraw();sync(true);return read();
+   applySource(runtime,patch);sourceSettings={...sourceSettings,...patch};persist();record({kind:'particle.source-controls',values:patch});session.redraw();sync(true);return read();
   }
   async function samplePopulation(){if(reading)return population;reading=true;lastPopulationRead=Date.now();try{const next=await source().sampleOpticalParticleStatistics();if(!disposed){population=next;sync();}return next;}finally{reading=false;}}
-  const operations={setOptions,setReaction,setSource,samplePopulation,async measure(options={}){measurement=await source().measureOpticalParticleFrame(options);sync();return measurement;},reset(){source().resetOpticalParticles();session.redraw();sync(true);return read();},
+  function setAmbientBoundary(patch){
+   applyBoundary(source(),patch);boundaryOverrides={...boundaryOverrides,...patch};
+   persist();record({kind:'simulation.ambient-boundary',values:patch});session.redraw();sync(true);return read();
+  }
+  function setPaused(paused){
+   if(typeof paused!=='boolean')throw Error('Particle playback pause must be boolean');
+   const runtime=source();
+   if(win.kaminosScenePlayback?.setPaused)win.kaminosScenePlayback.setPaused(paused);
+   else if(runtime.setSimulationPaused)runtime.setSimulationPaused(paused);
+   else throw Error('This renderer does not expose simulation playback');
+   record({kind:'particle.playback',paused});session.redraw();sync(true);return read();
+  }
+  async function setIntegralDirection(enabled){
+   if(typeof enabled!=='boolean')throw Error('Integral direction mode must be boolean');
+   if(!enabled){direction?.disable();directionView=null;source().setOpticalParticleView(null);persist();sync(true);return read();}
+   if(!source().setOpticalParticleView)throw Error('This renderer does not expose an independent integral view');
+   if(!direction)direction=await createParticleIntegralDirection({session,runtime:source,view:directionView??session.readView(),select:id=>win.kaminosSelection?.set([id],id),onChange:view=>{directionView=view;persist();}});
+   direction.enable();directionView=direction.view();persist();sync(true);return read();
+  }
+  function setResidentVolume(patch){
+   const runtime=source();
+   if(!runtime.setOpticalParticleResidentVolume)throw Error('Whole-volume light is unavailable on this renderer');
+   const previous=runtime.opticalParticleResidentVolume();
+   runtime.setOpticalParticleResidentVolume(patch);
+   residentOverride??={runtime,previous};
+   session.redraw();return read();
+  }
+  function reseedResidentVolume(){
+   source().reseedOpticalParticleResidentVolume();session.redraw();return read();
+  }
+  let residentStatus=null;
+  const residentFields=[];
+  function syncResident(e){
+   if(!residentStatus)return;
+   const v=e.residentVolume??{},s=source().opticalParticleResidentVolume?.()??{};
+   for(const [key,input] of residentFields)if(input!==input.ownerDocument.activeElement&&!input.classList.contains('scrubbing')&&s[key]!==undefined)input.value=String(s[key]);
+   const w=v.work;
+   text(residentStatus,s.mode==='off'?'Off':v.effective===RESIDENT_VOLUME_ROUTE&&v.requested===s.mode&&w?
+    'Step '+v.identity.step+' · '+w.retainedSections+' retained sections · '+(w.seedRays?'seed '+w.seedRays+' rays':w.freshRays?w.freshRays+' fresh rays / one batch':'reuse only')+' · '+(v.coverage.kind==='emitter-born'?'Emitter-born':'Camera-acquired')+' material; unsampled unknown · solids excluded' : v.reason??'Waiting for a current native material frame');
+  }
+  const cohortCockpit=createLiveCohortCockpit({runtime:source,session,document:host.controls.document,record,playback,setPaused});
+  const operations={...cohortCockpit.operations,setResidentVolume,reseedResidentVolume,setLightSlice:lightSlice.configure,pickLightSliceHandle:lightSlice.pick,holdLightSlice:lightSlice.hold,trackLightSliceSource:lightSlice.trackSource,inspectLightSlice:lightSlice.inspect,setPacketLighting,inspectPackets,setIntegralDirection,setPaused,setAmbientBoundary,setOptions,setReaction,setSource,setCoverage,setLighting,samplePopulation,async measure(options={}){measurement=await source().measureOpticalParticleFrame(options);sync();return measurement;},reset(){source().resetOpticalParticles();session.redraw();sync(true);return read();},
    setRadius({axis,value:v}){if(!['horizontal','vertical'].includes(axis))throw Error('Unknown radius axis');if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');const vertical=settings.radius*settings.stretch;return axis==='vertical'?setOptions({stretch:v/settings.radius}):setOptions({radius:v,stretch:vertical/v});}
   };
   function syncHud(e,force=false){if(!hud)return;hud.style.display=settings.hud?'block':'none';if(!settings.hud)return;const firstTiming=e.timings?.ok&&!hadTiming;hadTiming=!!e.timings?.ok;if(!force&&!firstTiming&&Date.now()-lastHud<250)return;lastHud=Date.now();const rect=current?.opticalParticleViewport?.()?.getBoundingClientRect?.();if(rect){hud.style.left=rect.left+'px';hud.style.top=rect.top+'px';hud.style.width=rect.width+'px';hud.style.height=rect.height+'px';const bars=['authoring-viewport-tools','experiment-toolbar','transform-bar','info-bar'].map(id=>host.controls.document.getElementById(id)).map(el=>el?.getBoundingClientRect?.()).filter(b=>b&&b.width>0&&b.height>0&&b.left<rect.right&&b.right>rect.left);const top=bars.filter(b=>b.top<rect.top+rect.height/2).reduce((v,b)=>Math.max(v,b.bottom),rect.top),bottom=bars.filter(b=>b.top>=rect.top+rect.height/2).reduce((v,b)=>Math.min(v,b.top),rect.bottom);hudTop.style.top=Math.max(2,top-rect.top+4)+'px';hudBottom.style.bottom=Math.max(2,rect.bottom-bottom+4)+'px';}
    const w=e.work??{},count=n=>Number.isFinite(n)?Math.round(n).toLocaleString():'—',r=workPopulation;const live=r?.available?`~${count(r.active)} in-domain @step ${r.step}`:'live count awaits grouping';
    text(hudTop,`${frameMs?frameMs.toFixed(1)+' ms presentation · ':''}step ${count(e.step)} · ${live} / ${count(e.slots)} slots · fresh ${count(w.freshEvaluationBudget)} / ${count(w.configuredFreshBudget)}`);
-   const ex=e.exchange?.work,t=e.timings;const timingNames={acquisition:'acq',exchangeField:'field',exchangeGather:'gather',follow:'follow',update:'update',births:'birth',depthDeposit:'depth',raster:'draw',present:'present'};const timings=t?.ok?Object.entries(t.passes).filter(([name])=>name in timingNames).map(([name,ms])=>`${timingNames[name]} ${ms.toFixed(2)}`).join(' · ')+` ms @frame ${t.identity.frame}`:t?.reason??'GPU intervals pending';
+   const ex=e.exchange?.work,t=e.timings;const timingNames={acquisition:'acq',exchangeField:'field',exchangeGather:'gather',follow:'follow',update:'update',births:'birth',depthDeposit:'depth',gridExtinction:'fill',raster:'draw',resolve:'resolve',present:'present',referenceMarch:'march'};const timings=t?.ok?Object.entries(t.passes).filter(([name])=>name in timingNames).map(([name,ms])=>`${timingNames[name]} ${ms.toFixed(2)}`).join(' · ')+` ms @frame ${t.identity.frame}`:t?.reason??'GPU intervals pending';
    const field=e.exchange?.field,planned=e.exchange?.planned,fieldText=field?`${field.nodeDims.join('×')} @step ${field.step}`:'off',planText=planned&&field&&planned.nodeDims.join('×')!==field.nodeDims.join('×')?` → ${planned.nodeDims.join('×')} next`:'';text(hudBottom,`field ${fieldText}${planText} · grouping ${ex?.grouping?'on':'held/off'} · exchange ${ex?.fieldGather?'on':'held/off'} · target ${e.targetSize?.join('×')??'—'} · depth ${e.depthField?[e.depthField.width,e.depthField.height,e.depthField.slices].join('×'):'off'} · ${(e.totalBytes/1048576||0).toFixed(1)} MiB\n${timings} · particle GPU intervals exclude shared simulation/lighting`);
   }
   const stop=session.onFrame(({deltaSeconds}={})=>{if(Number.isFinite(deltaSeconds)&&deltaSeconds>0)frameMs=frameMs===null?deltaSeconds*1000:frameMs*.9+deltaSeconds*100;
-   sync();if(settings.hud&&current?.sampleOpticalParticleWork&&!workReading&&Date.now()-lastWorkRead>=1000){lastWorkRead=Date.now();workReading=true;void current.sampleOpticalParticleWork().then(r=>{if(!disposed){workPopulation=r;sync(true);}}).catch(e=>{error=e.message;}).finally(()=>{workReading=false;});}if(settings.renewalDiagnostics&&!reading&&Date.now()-lastPopulationRead>=1000)void samplePopulation().catch(e=>{error=e.message;sync();});});
-  return {read,operations,mount({root,document,invoke}){panel=root;let controlRoot=root;
+   cohortCockpit.update();lightSlice.tick();const runtime=source(),v=runtime.opticalParticleState().residentVolume,s=runtime.opticalParticleResidentVolume?.();
+   if(v?.effective!==RESIDENT_VOLUME_ROUTE||v.requested!==s?.mode)packetOwner?.tick();if(packetSettings.view!=='off'&&!packetInspecting&&packetOwner?.read().receipt?.available)void inspectPackets().catch(e=>{error=e.message;sync();});
+   if(lightingSettings&&win.__kaminosSceneRadiance!==lightingOwner)lightingRoute();popups?.sync();
+   direction?.sync();sync();syncResident(source().opticalParticleState());if(settings.hud&&current?.sampleOpticalParticleWork&&!workReading&&Date.now()-lastWorkRead>=1000){lastWorkRead=Date.now();workReading=true;void current.sampleOpticalParticleWork().then(r=>{if(!disposed){workPopulation=r;sync(true);}}).catch(e=>{error=e.message;}).finally(()=>{workReading=false;});}if(settings.renewalDiagnostics&&!reading&&Date.now()-lastPopulationRead>=1000)void samplePopulation().catch(e=>{error=e.message;sync();});});
+  if(directionView)try{await setIntegralDirection(true);}catch(error){stop();await session.dispose();throw error;}
+  if(lightSliceSettings.enabled)try{await lightSlice.configure(lightSliceSettings);}catch(error){stop();lightSlice.dispose();await session.dispose();throw error;}
+  if(packetSettings.enabled)try{await setPacketLighting(packetSettings);}catch(error){stop();packetOwner?.dispose();await session.dispose();throw error;}
+  return {read,operations,snapshotInputs,mount({root,document,invoke}){panel=root;let controlRoot=root;
    function section(label){const fieldset=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;fieldset.style.cssText='min-width:0;border:1px solid #555;border-radius:6px;padding:8px;margin:12px 0';fieldset.append(legend);root.append(fieldset);controlRoot=fieldset;}
+   section('Live source cohort');cohortCockpit.mount(controlRoot,invoke,()=>{
+    control('Neighborhood radius (Fine cells)','cohortRadiusCells','Half-width of the fresh gather box and of the next seed acquisition, in Fine-grid cell widths. Original membership keeps the radius it was acquired with. Supports can overlap this box from outside it.',{step:.05,digits:3,min:.001});
+    control('Cohort footprint scale','cohortFootprintScale','Scale the displayed footprints of cohort members about their centers. Spreads the same projected emission and extinction over a different area. Gather support and membership are unchanged.',{step:.1,digits:2,min:.01});
+    control('Live GPU timings','liveTimings','Sample GPU pass intervals from ordinary presented frames. Read the sampled step, settings and whether the scene was held. Individual intervals include waits.');
+   });
+   lightSlice.mount(root,document,invoke);
+   section('Whole-volume light history');
+   for(const [key,label,choices] of [['mode','History',[['off','Off'],['held','Held light'],['advected','Carried light']]],['presentation','Show',[['smoke','Lit smoke only'],['flame','Flame and lit smoke']]],['attenuation','Extinction',[['seed','Hold seed'],['fine','Culled particles'],['fixed-grid','Fixed particle grid']]]]){
+    const row=document.createElement('label'),input=document.createElement('select');input.setAttribute('aria-label',label);
+    for(const [value,name] of choices){const op=document.createElement('option');op.value=value;op.textContent=name;input.append(op);}
+    row.append(label+' ',input);controlRoot.append(row);residentFields.push([key,input]);
+    input.addEventListener('change',()=>void invoke('setResidentVolume',{[key]:input.value}).catch(e=>text(residentStatus,e.message)));
+   }
+   for(const [key,label,delta] of [['refreshEvery','Refresh every N updates (0 holds)',1],['width','Receiver samples per axis',3],['extinctionGridWidth','Extinction grid width (cells)',1],['gain','Volume light gain',.05]]){
+    const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');
+    row.style.cssText='display:grid;grid-template-columns:1fr 6em;gap:8px;margin:5px 0';grip.textContent=label;input.type='number';input.step=delta;input.setAttribute('aria-label',label);
+    input.value=String(source().opticalParticleResidentVolume?.()?.[key]??'');
+    row.append(grip,input);controlRoot.append(row);residentFields.push([key,input]);
+    drags.push(host.controls.installNumberDrag({input,grip,step:delta,...(delta>=1?{snap:Math.round}:{})}));
+    drags.push(bindParticleNumber({input,read:()=>source().opticalParticleResidentVolume?.()?.[key],apply:value=>invoke('setResidentVolume',{[key]:value}),onAccepted:()=>syncResident(source().opticalParticleState()),onError:e=>text(residentStatus,e.message)}));
+   }
+   const seedVolume=document.createElement('button');seedVolume.textContent='Reseed history';seedVolume.addEventListener('click',()=>void invoke('reseedResidentVolume',{}));
+   residentStatus=document.createElement('p');residentStatus.style.cssText='font:12px monospace';
+   controlRoot.append(seedVolume,residentStatus);syncResident(source().opticalParticleState());
+   section('Packet illumination');
+   const explanation=document.createElement('p');explanation.textContent='Current material packets have both source and receiver roles. Their separate emission/extinction supports are fitted from the primary material. Every emitting packet is evaluated; intervening smoke remains in the integral. Packet advection and light history are deferred. Fine-material transport is retained as a comparison.';controlRoot.append(explanation);
+   for(const [key,label,choices] of [['mode','Lighting representation',[['material-packets','Current material packets'],['fine-reference','Fine material reference']]],['view','Packet support view',[['off','Off'],['packets','Packet bounds'],['emission','Emission shapes'],['extinction','Extinction shapes']]]]){
+    const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('select');name.textContent=label;input.dataset.packetSetting=key;input.setAttribute('aria-label',label);for(const [value,label]of choices){const option=document.createElement('option');option.value=value;option.textContent=label;input.append(option);}row.style.cssText='display:grid;grid-template-columns:1fr 1.2fr;gap:12px;margin:8px 0';row.append(name,input);controlRoot.append(row);packetFields.push({key,input,row,role:key==='view'?'common':null});input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.value}).catch(e=>{error=e.message;sync();}));
+   }
+   for(const [key,label,step,min,role] of [['enabled','Use packet illumination',null],['packetWidth','Packets across volume width',1,1,'common'],['materialSubdivisions','Material strata per packet axis',1,1,'common'],['packetSmoothing','Material shape scale',.05,.001,'common'],['receiverBlend','Receiving blend scale',.05,.001,'common'],['receiverPatch','Near receiving patch scale',.05,.001,'common'],['supportSigmas','Material support cutoff (σ)',.1,.001,'common'],['receivers','Material receivers',1,1,'reference'],['sources','Source groups',1,1,'reference'],['width','Transverse samples per axis',1,1],['sections','Depth sections',1,1],['nearDirections','Near directions',1,1],['receiverRadius','Receiver support (Fine units)',.05,.001,'reference'],['nearRatio','Near angular split threshold',.05,.001],['gain','Incident light gain',.05,0]]){
+    const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.type=step===null?'checkbox':'number';input.setAttribute('aria-label',label);input.dataset.packetSetting=key;row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(7em,10em);gap:12px;align-items:center;margin:8px 0';row.append(grip,input);controlRoot.append(row);packetFields.push({key,input,row,role});
+    if(step===null)input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.checked}).catch(e=>{error=e.message;sync(true);}));
+    else{input.min=String(min);input.step=step===1?'1':'any';drags.push(host.controls.installNumberDrag({input,grip,step,...(step===1?{snap:value=>Math.max(1,Math.round(value))}:{})}));drags.push(bindParticleNumber({input,read:()=>packetSettings[key],apply:value=>invoke('setPacketLighting',{[key]:value}),onAccepted:()=>{error=null;sync(true);},onError:e=>{error=e.message;sync(true);}}));}
+   }
+   const inspect=document.createElement('button');inspect.textContent='Read actual packet supports';inspect.addEventListener('click',()=>void invoke('inspectPackets').catch(e=>{error=e.message;sync();}));controlRoot.append(inspect);
+   packetStatus=document.createElement('p');packetStatus.setAttribute('role','status');packetStatus.dataset.packetLightingStatus='';controlRoot.append(packetStatus);controlRoot=root;
 
    if(document.body&&current?.opticalParticleViewport){hud=document.createElement('div');hud.setAttribute('aria-label','Live particle work');hud.style.cssText='position:fixed;pointer-events:none;z-index:90;color:#fff;font:11px ui-monospace,monospace;text-shadow:0 1px 2px #000;overflow:hidden';hudTop=document.createElement('div');hudBottom=document.createElement('div');hudTop.style.cssText='position:absolute;top:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px';hudBottom.style.cssText='position:absolute;bottom:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px;white-space:pre-wrap';hud.append(hudTop,hudBottom);document.body.append(hud);}
-   const intro=document.createElement('p');intro.textContent='Particles carry fuel, heat, soot and oxygen from the grid. They travel with the flow, exchange composition with nearby carriers, burn available reactants and fade according to their remaining material. Tune that journey below.';root.append(intro);
+   if(document.body&&document.createElementNS)popups=mountParticleLivePopups({document,root,controls:host.controls,readCoverage:()=>settings.coverage,coverageHistory,readSupport:()=>({pixelFloor:settings.pixelFloor,maxFootprint:settings.maxFootprint}),readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>{const state=lightingRoute()?.liveLightingState();return state&&{...state,restoreError:lightingRestoreError};},setLighting});
+   const diagnostics=document.createElement('details'),diagnosticsTitle=document.createElement('summary');diagnosticsTitle.textContent='Allocation and GPU diagnostics';diagnostics.append(diagnosticsTitle);
    const status=document.createElement('div');status.setAttribute('aria-label','Particle allocation');status.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:4px 12px;font-variant-numeric:tabular-nums;margin:12px 0';
-   for(const [key,label] of [['target','Acquisition batch (px)'],['fresh','Fresh sample budget'],['output','Fire output (px)'],['particleTarget','Particle target (px)'],['depth','Depth field (px × slices)'],['population','Population grid'],['slots','Particle slots'],['memory','Optical buffers'],['step','Simulation step']]){const name=document.createElement('span'),v=document.createElement('span');name.textContent=label;v.dataset.particleStat=key;v.style.cssText='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;font-family:monospace;min-width:0';status.append(name,v);stats.set(key,v);}root.append(status);
-   const measure=document.createElement('button'),timing=document.createElement('pre');measure.textContent='Measure particle passes';measure.title='GPU timestamps for one native frame. Includes acquisition, update, births, raster, resolve and presentation. These are GPU intervals and may overlap or include waits for inputs; they are not additive exclusive costs. A running simulation advances one real step; a paused one stays paused.';timing.style.cssText='font-size:.75em;white-space:pre;overflow:auto;min-height:1.2em';measure.addEventListener('click',async()=>{measure.disabled=true;try{const r=await invoke('measure');timing.textContent=r.ok?Object.entries(r.passes).map(([name,ms])=>name.padEnd(12)+ms.toFixed(3)+' ms').join('\n')+'\n'+(r.paused?'Paused update':'Live update')+'; intervals may include waits':r.reason;}catch(e){timing.textContent=e.message;}finally{measure.disabled=false;}});root.append(measure,timing);
-   notice=document.createElement('p');notice.setAttribute('role','status');notice.style.cssText='min-height:1.4em;font-size:.85em';root.append(notice);
-   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
-    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade'];
+   for(const [key,label] of [['target','Acquisition batch (px)'],['fresh','Fresh sample budget'],['output','Fire output (px)'],['particleTarget','Particle target (px)'],['depth','Depth field (px × slices)'],['population','Population grid'],['slots','Particle slots'],['memory','Optical buffers'],['step','Simulation step']]){const name=document.createElement('span'),v=document.createElement('span');name.textContent=label;v.dataset.particleStat=key;v.style.cssText='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;font-family:monospace;min-width:0';status.append(name,v);stats.set(key,v);}diagnostics.append(status);
+   const measure=document.createElement('button'),timing=document.createElement('pre');measure.textContent='Measure particle passes';measure.title='GPU timestamps for one native frame. Includes acquisition, update, births, raster, resolve and presentation. These are GPU intervals and may overlap or include waits for inputs; they are not additive exclusive costs. A running simulation advances one real step; a paused one stays paused.';timing.style.cssText='font-size:.75em;white-space:pre;overflow:auto;min-height:1.2em';measure.addEventListener('click',async()=>{measure.disabled=true;try{const r=await invoke('measure');timing.textContent=r.ok?Object.entries(r.passes).map(([name,ms])=>name.padEnd(12)+ms.toFixed(3)+' ms').join('\n')+'\n'+(r.paused?'Held draw (no simulation advance)':'Advancing draw')+'; intervals may include waits':r.reason;}catch(e){timing.textContent=e.message;}finally{measure.disabled=false;}});
+   notice=document.createElement('p');notice.setAttribute('role','status');notice.style.cssText='font-size:.85em';root.append(notice);
+   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
+    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.';grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
-    const apply=v=>invoke(operation,operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:v});
+    const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:v});
     const accepted=()=>{error=null;sync();},failed=e=>{error=e.message;sync();};
     if(input.type==='number')drags.push(bindParticleNumber({input,read:()=>value(key,read().effective),apply,onAccepted:accepted,onError:failed}));
     else input.addEventListener('change',()=>apply(input.checked).then(accepted).catch(e=>{input.checked=!!value(key,read().effective);failed(e);}));
     row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';input.style.cssText='width:100%;min-width:0;font-variant-numeric:tabular-nums';row.append(grip,input);controlRoot.append(row);}
-   section('Display and output');
-   control('Enable particle collection','enabled','Run observation acquisition and the particle pool. Turning this off clears the population and restores the ordinary marcher. Use the display toggles to compare while keeping the pool.');
-   control('Display particles','showParticles','Draw the retained population. Turning display off keeps collection, reaction and motion running so the same population can be compared again. This removes particle draw/resolve/presentation work, not update work.');
-   control('Display reference march','showRaymarch','Draw a separate ordinary ray-marched image using Reference ray steps, under the particles when both displays are on. It uses Adaptive when the authored mode is count-guided, otherwise the authored Adaptive/Fixed mode. This is an extra march for comparison. Normal particles-only display does not show the acquisition march underneath. Both displays together count material twice.');
-   const viewRow=document.createElement('label'),materialView=document.createElement('select'),viewLabel=document.createElement('span');viewLabel.textContent='Carried material view';materialView.dataset.particle='debugView';materialView.setAttribute('aria-label','Carried material view');materialView.title='Inspect the carried state and representation clock through the particle display. Grouping bins show the ID organization; Exchange-neighborhood heat samples the last actual overlapping field before carrier advance/reaction. Switching views preserves material and simulation time.';
-   for(const [v,label] of [[0,'Normal optical'],[1,'Fuel'],[2,'Heat'],[3,'Oxygen'],[4,'Soot'],[5,'Age'],[6,'Survival'],[7,'Grouping bins'],[8,'Exchange-neighborhood heat']]){const item=document.createElement('option');item.value=String(v);item.textContent=label;materialView.append(item);}fields.set('debugView',{input:materialView,digits:0});materialView.addEventListener('change',()=>invoke('setOptions',{debugView:Number(materialView.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;materialView.value=String(settings.debugView);sync();}));viewRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';viewRow.append(viewLabel,materialView);controlRoot.append(viewRow);
-   control('Fire output scale','sourceRenderScale','Final fire canvas resolution relative to the viewport. Source-focused acquisition has a separate Fresh samples budget and preserves its retained pool when this changes. Legacy acquisition also uses this resolution for its source image. Uses the native Render scale control.',{step:.01,min:.1,operation:'setSource'});
-   section('Work gates and cadence');
+   section('Hold and inspect');
+   pauseButton=document.createElement('button');pauseButton.type='button';pauseButton.setAttribute('aria-label','Pause or resume simulation and particles');pauseButton.title='Hold simulation, carried composition, motion, births, survival and light refresh while keeping camera navigation and rendering live.';pauseButton.addEventListener('click',()=>invoke('setPaused',!playback().paused).catch(e=>{error=e.message;sync();}));controlRoot.append(pauseButton);
+   control('Lock optical view','lockIntegrationView','Pin the current splat planes and particle attenuation direction in world space while the viewing camera moves. Unlock to integrate from the viewing camera again. This inspection mode suspends the reference march and grid extinction assist.');
+   directionButton=document.createElement('button');directionButton.type='button';directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';directionButton.setAttribute('aria-label','Edit integral direction');directionButton.title='Select the common optical-frame arrow. Use native Rotate (R) or Move (G); every particle follows it while the viewing camera remains independent.';directionButton.addEventListener('click',()=>invoke('setIntegralDirection',true).catch(e=>{error=e.message;sync();}));controlRoot.append(directionButton);
+   const follow=document.createElement('button');follow.type='button';follow.textContent='Use viewing camera';follow.title='Leave the manual optical frame and restore the viewing camera or the separate optical-view lock.';follow.addEventListener('click',()=>invoke('setIntegralDirection',false).catch(e=>{error=e.message;sync();}));controlRoot.append(follow);
+   const directionHelp=document.createElement('p');directionHelp.textContent='Integral direction uses one shared perspective frame. Rotate or move its arrow with the native editor; pause and viewing navigation stay independent.';directionHelp.style.fontSize='.8em';controlRoot.append(directionHelp);
+   section('Particle and ray budget');
+   const modeRow=document.createElement('label'),mode=document.createElement('select'),modeLabel=document.createElement('span');modeLabel.textContent='Particle births';mode.dataset.particle='acquisitionMode';mode.setAttribute('aria-label','Particle births');mode.title='Legacy image preserves the earlier camera-stratified collector. Source-focused uses an independent fresh sample batch, moving film-plane samples and a rotating world-space pool. From emitter uses the simulator’s admitted supply and refreshes incident light separately. Changing mode clears retained observations.';modeLabel.title=mode.title;for(const [v,label] of [[0,'Legacy image'],[1,'Source-focused rays'],[2,'From emitter']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;mode.append(o);}fields.set('acquisitionMode',{input:mode,digits:0});mode.addEventListener('change',()=>{
+    const next=Number(mode.value);
+    return invoke('setOptions',{acquisitionMode:next,...(settings.acquisitionMode===2&&next!==2?{acquisitionEnabled:true}:{}),...(next&&!settings.capacity?{capacity:100000}:{})}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;mode.value=String(settings.acquisitionMode);sync();});
+   });modeRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';modeRow.append(modeLabel,mode);controlRoot.append(modeRow);
+   control('Total particle slots','capacity','Number of retained world-space observations. Independent from the fresh sample batch and draw target. In source-focused mode, accepted births fill a rotating pool; each slot receives at most one birth per update. 0 follows the legacy dimension controls. Changing capacity clears the pool.',{step:1000,digits:0});
+   control('Ray evaluations / update','acquisitionSamples','Maximum new material evaluations in a source-focused acquisition update, independent from retained capacity and fire output resolution. Padding pixels issue no observations; rays missing the selected region or scene-depth interval issue none. All source observations remain available in the batch.',{step:256,digits:0,min:1});
+   control('Particle replacement fraction','refresh','Source-focused: chance to accept each fresh material observation as a birth; the first update accepts all valid observations, then 0 accepts none and 1 accepts all. Accepted births rotate through the pool. Legacy: occupied-slot replacement chance; empty slots can fill at any value. This affects subsequent simulation updates and persistence, not the fresh evaluation budget.',{step:.01});
+   control('Emitter births / step','emitterBirthsPerStep','New carriers from the current admitted emitter supply. A larger count divides the same supply more finely. 0 stops births; a full pool drops births rather than replacing live carriers.',{step:16,digits:0});
    control('Evaluate fresh observations','acquisitionEnabled','Hard acquisition gate. Off skips the source observation render and tracking proposals while retained carriers continue. It preserves the configured sample budget and does not reset the pool.');
    control('Acquire every N simulation steps','acquisitionEvery','Space fresh evaluations over simulation steps. A disabled interval is not caught up later. Carrier reaction and motion continue on their own schedule.',{step:1,digits:0,min:1});
    control('Accept new particles','birthsEnabled','Hard birth gate independent of fresh evaluations. Off prevents both source-focused and legacy births while keeping the retained material and configured birth acceptance.');
-   control('Advance retained carriers','updateEnabled','Hard population update gate. Off skips carried reaction, motion, age and survival. Exchange and new births have independent gates.');
+   control('Fire output scale','sourceRenderScale','Final fire canvas resolution relative to the viewport. Source-focused acquisition has a separate Ray evaluations budget and preserves its retained pool when this changes. Legacy acquisition also uses this resolution for its source image. Uses the native Render scale control. Viewport Preview may render below the requested scale.',{step:.01,min:.1,operation:'setSource'});
+   control('Particle target scale','targetScale','Resolution of particle optical accumulation relative to Fire output. 0.5 gives one quarter as many accumulation pixels while keeping the particle population. The result is linearly upsampled. A paused target-size edit preserves the retained records.',{step:.05,min:.01});
+   control('Reference ray steps','sourceRaySteps','Authored ray budget for the separate reference image. Particle acquisition still uses one fresh local material evaluation per source pixel. Increasing this affects reference cost when Display reference march is enabled. The value here is the authored request; Viewport Preview may use fewer steps.',{step:1,digits:0,min:1,operation:'setSource'});
+   control('Population width (slots)','populationWidth','Allocated particle-grid width. 0 follows source width divided by Particle spacing. A positive value is independent of source and particle render resolution. Changing either population dimension clears the pool. More slots reuse observations; they do not add material evaluations.',{step:1,digits:0});
+   control('Population height (slots)','populationHeight','Allocated particle-grid height. 0 follows source height divided by Particle spacing. Together width × height is the retained record count. Actual device storage capacity is enforced; no hidden population cap.',{step:1,digits:0});
+   control('Particle spacing (source px)','spacing','1 keeps one particle slot per fire-target pixel. 2 keeps one per 2 × 2 block: about one quarter of the particle storage/update/draw work. Each update selects a source within its block. The one-evaluation source image stays full size. This affects automatic population dimensions; changing their size clears the pool. Explicit dimensions override spacing. Lower density can change brightness.',{step:1,digits:0,min:1});
+   diagnostics.append(measure,timing);root.append(diagnostics);
+   section('Display and output');
+   control('Carriers shown (%)','visiblePercent','Display a stable fraction of live carriers at their original optical weights and footprints. The full population continues to evolve. Set to 100 to see all carriers.',{step:1,digits:2,min:0,max:100});
+   control('Gather neighbors while paused','showSeedNeighbors','Enabling this pauses the flame to show all live carrier centers within the radius of any seed. Overlapping neighborhoods draw each carrier once. Resume to see the seeds again.');
+   control('Gather radius (fine cells)','seedRadiusCells','3D distance from the seed center in fine-grid cell widths. Reaction phase selects seeds. Gathered neighbors include all phases.',{min:.001,step:.25});
+   const phaseRow=document.createElement('label'),phase=document.createElement('select'),phaseLabel=document.createElement('span');
+   phaseLabel.textContent='Reaction phase';phase.dataset.particle='phaseFilter';phase.setAttribute('aria-label','Reaction phase');
+   phase.title='Solo particles by their last measured burn rate and their own emission. Changes display only; the grid underlay and grid extinction fill are suspended during a solo.';
+   phaseLabel.title=phase.title;
+   for(const [v,label] of [[0,'All phases'],[1,'Actively burning'],[2,'Afterglow'],[3,'Quiet soot'],[4,'Burn not measured']]){const option=document.createElement('option');option.value=String(v);option.textContent=label;phase.append(option);}
+   fields.set('phaseFilter',{input:phase,digits:0});
+   phase.addEventListener('change',()=>invoke('setOptions',{phaseFilter:Number(phase.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;phase.value=String(settings.phaseFilter);sync();}));
+   phaseRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';phase.style.width='100%';phaseRow.append(phaseLabel,phase);controlRoot.append(phaseRow);
+   control('Active burn threshold','phaseBurnThreshold','Measured fuel burned per reference step, as a multiple of the reaction’s reference burn rate. Below this cutoff, intrinsic emission distinguishes Afterglow from Quiet soot.',{step:.01,digits:3});
+   control('Afterglow threshold','phaseGlowThreshold','Intrinsic emission luminance before Exposure and Emission gain. Excludes captured and distributed illumination. Raise it to put more weakly glowing particles into Quiet soot.',{step:.01,digits:3});
+   control('Enable particle collection','enabled','Run observation acquisition and the particle pool. Turning this off clears the population and restores the ordinary marcher. Use the display toggles to compare while keeping the pool.');
+   control('Display particles','showParticles','Draw the retained population. Turning display off keeps collection, reaction and motion running so the same population can be compared again. This removes particle draw/resolve/presentation work, not update work.');
+   control('Display grid march','showRaymarch','With particles visible, the grid march is an underlay with independent intrinsic emission. With particles hidden it becomes the full reference. Uses Reference ray steps.');
+   control('Grid underlay emission','referenceEmission','0 shows grid scattering and extinction while leaving direct flame light to particles. Raise it to let the grid emit under the particles. The full grid-only comparison always uses full emission.',{step:.05});
+   const viewRow=document.createElement('label'),materialView=document.createElement('select'),viewLabel=document.createElement('span');viewLabel.textContent='Carried material view';materialView.dataset.particle='debugView';materialView.setAttribute('aria-label','Carried material view');materialView.title='Inspect the carried state and representation clock through the particle display. Grouping bins show the ID organization; Exchange-neighborhood heat samples the last actual overlapping field before carrier advance/reaction. Fine-flow stretch shows the maximum local widening rate in Fine flow, sampled at the start of the last carrier update, per reference step: gray unmeasured (including clamped boundaries), blue no widening, warmer for greater widening. Advance with transport enabled to collect measurements. Use Reaction phase to isolate quiet soot or active flame. The grid underlay is hidden while you inspect stretch. Switching views preserves material and simulation time.';
+   for(const [v,label] of [[0,'Normal optical'],[1,'Fuel'],[2,'Heat'],[3,'Oxygen'],[4,'Soot'],[5,'Age'],[6,'Survival'],[7,'Grouping bins'],[8,'Exchange-neighborhood heat'],[9,'Fine-flow stretch']]){const item=document.createElement('option');item.value=String(v);item.textContent=label;materialView.append(item);}fields.set('debugView',{input:materialView,digits:0});materialView.addEventListener('change',()=>invoke('setOptions',{debugView:Number(materialView.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;materialView.value=String(settings.debugView);sync();}));viewRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';viewRow.append(viewLabel,materialView);controlRoot.append(viewRow);
+   stretchLegend=document.createElement('div');stretchLegend.hidden=settings.debugView!==9;stretchLegend.style.cssText='font-size:.8rem;margin:4px 0 10px;';
+   controlRoot.append(stretchLegend);
+   section('Retained state and telemetry');
+   control('Advance retained state','updateEnabled','Master retained update: move, react, age, and retire existing carriers. Off holds those updates; exchange and new births remain independent.');
    control('Burn and cool carried state','reactionEnabled','Run carried combustion and cooling inside population updates. Off preserves those updates’ incoming composition and intrinsic emission. Exchange can still change composition independently.');
-   control('Transport retained carriers','transportEnabled','Run grid velocity interpolation, residual motion and flow alignment inside population updates. Off holds centers; age and survival can still advance.');
+   control('Move centers with flow','transportEnabled','With retained updates enabled, move centers by grid flow and additional rise. Off holds centers while age, reaction and survival still advance.');
    control('Spatial grouping','groupingEnabled','Hard count/prefix/scatter gate. Both connected exchange and tracking proposals need grouped IDs. Off suppresses both dependencies; analytic acquisition, reaction and drawing remain available.');
    control('Viewport telemetry','hud','Thin top and bottom viewport readouts. Live count comes from compact grouping counters and names its sample step; turning grouping off leaves that count visibly aged.');
-   control('Passive GPU intervals','liveTimings','Sample timestamps on ordinary presented frames without requesting another simulation update. Includes particle passes only; shared lighting, simulation and preparation are outside this timing scope.');
    control('Time every N presented frames','timingEvery','Cadence of passive GPU timestamp readback. Only one readback is in flight. Timing does not cause another frame or advance simulation.',{step:1,digits:0,min:1});
-   section('Acquisition and coverage');
+   section('Ambient boundary');
+   control('Contact width (world units)','ambientWidthWorld','Side and floor air contact distance. Zero removes it; the top remains passive outflow.',{step:.01,digits:4,operation:'setAmbientBoundary'});
+   control('Air exchange time','ambientExchangeTime','E-folding time in reference steps at full air contact. Zero exchanges immediately.',{step:.05,digits:4,operation:'setAmbientBoundary'});
+   control('Boundary velocity damping','ambientVelocityDamping','Multiplier on side and floor braking. Zero removes braking without disabling ambient exchange.',{step:.05,digits:3,operation:'setAmbientBoundary'});
+   const placement=document.createElement('details'),placementTitle=document.createElement('summary');placementTitle.textContent='Advanced ray placement and tracking';placement.append(placementTitle);root.append(placement);controlRoot=placement;
    proposalLabel=document.createElement('p');proposalLabel.dataset.particleStat='proposal';controlRoot.append(proposalLabel);
-   const modeRow=document.createElement('label'),mode=document.createElement('select'),modeLabel=document.createElement('span');modeLabel.textContent='Acquisition';mode.dataset.particle='acquisitionMode';mode.setAttribute('aria-label','Acquisition');mode.title='Legacy image preserves the earlier camera-stratified collector. Source-focused uses an independent fresh sample batch, moving film-plane samples and a rotating world-space pool. Changing mode clears retained observations.';modeLabel.title=mode.title;for(const [v,label] of [[0,'Legacy image'],[1,'Source-focused']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;mode.append(o);}fields.set('acquisitionMode',{input:mode,digits:0});mode.addEventListener('change',()=>invoke('setOptions',{acquisitionMode:Number(mode.value),...(Number(mode.value)&&!settings.capacity?{capacity:100000}:{})}).catch(e=>{error=e.message;mode.value=String(settings.acquisitionMode);sync();}));modeRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';modeRow.append(modeLabel,mode);controlRoot.append(modeRow);
-   control('Fresh samples / update','acquisitionSamples','Maximum new material evaluations in a source-focused acquisition update, independent from retained capacity and fire output resolution. Padding pixels issue no observations; rays missing the selected region or scene-depth interval issue none. All source observations remain available in the batch.',{step:256,digits:0,min:1});
+   control('Fine acquisition fraction','fineAcquisition','For rays crossing Fine, propose this fraction of fresh observations inside the Fine box rather than across the whole joined interval. 0 keeps the original placement; 1 prioritizes Fine on every such ray. This spends the same one-evaluation budget and reduces new outer observations on those rays; older outer particles can continue.',{step:.05});
    control('Film coverage jitter','filmJitter','Source-focused mode only: 0 fixes each projected stratum at its center; 1 moves the film sample throughout its footprint each simulation step. This changes actual camera rays as well as the separately jittered depth, without moving the camera.',{step:.05});
    control('Fine coverage','fineCoverage','Relative acquisition weight for projected Fine-volume coverage when samples are not assigned to the source region. Independent from coarse coverage. This is placement within the fresh sample budget, not additional evaluations or a promise of integration convergence.',{step:.05});
    control('Coarse coverage','coarseCoverage','Relative acquisition weight for the projected outer-volume envelope. 0 allocates no broad coarse component; 1 has equal weight to Fine coverage at 1. The outer envelope can include Fine. Source-region bias overrides this allocation; retained outer particles can continue.',{step:.05});
    control('Source-region bias','sourceBias','Fraction of fresh samples directed at the projected recent-source envelope and clipped to its ray interval. At 1 every acquisition targets that envelope; no broad fallback occurs for missing/offscreen sources. Existing particles keep evolving outside it.',{step:.05});
    control('Source history (steps)','sourceHistory','Travel window used to expand admitted emitter support along its inlet velocity, in simulation reference steps. This is an inexpensive inlet-momentum estimate, not measured turbulent support. Source margin adds an explicit allowance for ignition and lateral flow.',{step:.5});
    control('Source margin (cells)','sourceMargin','Additional Fine-cell margin around admitted source support and estimated inlet travel. Larger margins include early reaction and uncertain flow, while spending samples over a broader projected region. Multiple admitted emitters currently share a conservative union box.',{step:.1});
-   control('Reference ray steps','sourceRaySteps','Authored ray budget for the separate reference image. Particle acquisition still uses one fresh local material evaluation per source pixel. Increasing this affects reference cost when Display reference march is enabled.',{step:1,digits:0,min:1,operation:'setSource'});
-   control('Population width (slots)','populationWidth','Allocated particle-grid width. 0 follows source width divided by Particle spacing. A positive value is independent of source and particle render resolution. Changing either population dimension clears the pool. More slots reuse observations; they do not add material evaluations.',{step:1,digits:0});
-   control('Population height (slots)','populationHeight','Allocated particle-grid height. 0 follows source height divided by Particle spacing. Together width × height is the retained record count. Actual device storage capacity is enforced; no hidden population cap.',{step:1,digits:0});
-   section('Follow the carried material');
+
    control('Tracking attempt fraction','followFraction','Fraction of fresh rays that attempt to follow a live carrier at its current grid-advected position. A uniformly selected carrier is accepted by weighted fuel/heat/soot activity, camera view and scene depth. Failed attempts use the existing source/Fine/broad sampler. This is an attempt share, not a measured birth fraction.',{step:.05});
    control('Tracking jitter (Fine cells)','followJitter','Spatial jitter around the selected live carrier, measured in Fine-cell widths. 0 samples its center; larger values explore the neighboring material without enlarging the exchange cells.',{step:.05});
    control('Follow fuel weight','followFuel','Relative contribution of carried fuel activity to accepting a tracking proposal. Combined with the heat and soot weights; 0 removes fuel preference.',{step:.1});
@@ -134,18 +418,13 @@ export default {
    for(const [v,label] of [[0,'Previous mixture'],[1,'Sliced mixture'],[2,'Source depth']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;depthMode.append(o);}fields.set('depthMode',{input:depthMode,digits:0});depthMode.addEventListener('change',()=>invoke('setOptions',{depthMode:Number(depthMode.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;depthMode.value=String(settings.depthMode);sync();}));depthRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';depthRow.append(depthLabel,depthMode);controlRoot.append(depthRow);
    control('Depth slices','depthSlices','Number of camera-depth bins over the retained population’s positive depth range. Compare 8, 16 and 32. More bins preserve more occlusion ordering; they do not add source evaluations. Changing this while paused preserves the population.',{step:1,digits:0,min:1});
    control('Depth field scale','depthScale','Visibility field width/height relative to Particle target. 0.25 gives one sixteenth as many XY cells. Coarse deposition filters tiny footprints while preserving their integral; nearest-cell queries can still show visible blocks. Atlas storage includes all depth slices. Device texture limits reject an oversized draft and preserve accepted settings.',{step:.05,min:.01});
-   control('Fill missing extinction','fillExtinction','Add only the positive gap between current single-grid foreground extinction and the particle prefix. 0 preserves particle visibility. This changes visibility without changing births, reaction, support or age. Requires depth slices and a current single-grid extinction field.',{step:.05});
+   control('Fill missing extinction','fillExtinction','Add only the positive gap between current single-grid foreground extinction and the particle prefix. At 0 in Normal view the fill pass is off. Missing extinction and Suppressed light still evaluate the grid for diagnosis. This changes visibility without changing births, reaction, support or age. Requires depth slices and a current single-grid extinction field.',{step:.05});
    control('Extinction slack','extinctionSlack','Allowed cumulative optical-depth difference before the grid assist intervenes. Larger slack permits more independent fine optical history.',{step:.05});
    const assistRow=document.createElement('label'),assistView=document.createElement('select');assistView.dataset.particle='extinctionView';assistView.setAttribute('aria-label','Extinction view');for(const [v,label] of [[0,'Normal'],[1,'Missing extinction'],[2,'Suppressed light']]){const item=document.createElement('option');item.value=String(v);item.textContent=label;assistView.append(item);}fields.set('extinctionView',{input:assistView,digits:0});assistView.addEventListener('change',()=>invoke('setOptions',{extinctionView:Number(assistView.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;assistView.value=String(settings.extinctionView);sync();}));assistRow.append('Extinction view ',assistView);controlRoot.append(assistRow);
-   control('Particle target scale','targetScale','Resolution of particle optical accumulation relative to Fire output. 0.5 gives one quarter as many accumulation pixels while keeping the particle population. The result is linearly upsampled. A paused target-size edit preserves the retained records.',{step:.05,min:.01});
-   control('Particle spacing (source px)','spacing','1 keeps one particle slot per fire-target pixel. 2 keeps one per 2 × 2 block: about one quarter of the particle storage/update/draw work. Each update selects a source within its block. The one-evaluation source image stays full size. This affects automatic population dimensions; changing their size clears the pool. Explicit dimensions override spacing. Lower density can change brightness.',{step:1,digits:0,min:1});
    section('Population and renewal');
-   control('Particle capacity','capacity','Number of retained world-space observations. Independent from the fresh sample batch and draw target. In source-focused mode, accepted births fill a rotating pool; each slot receives at most one birth per update. 0 follows the legacy dimension controls. Changing capacity clears the pool.',{step:1000,digits:0});
    control('Advanced maximum age (reference steps)','maxAge','Separate hard retirement cap in simulation reference time. 0 leaves retirement to the material-dependent representation clock below. This cap does not change the fuel, heat or soot reaction lifetimes or allocated memory.',{step:1});
-   control('Birth acceptance fraction','refresh','Source-focused: chance to accept each fresh material observation as a birth; the first update accepts all valid observations, then 0 accepts none and 1 accepts all. Accepted births rotate through the pool. Legacy: occupied-slot replacement chance; empty slots can fill at any value. This affects subsequent simulation updates and persistence, not the fresh evaluation budget.',{step:.01});
    control('Live renewal readouts','renewalDiagnostics','Track overwritten and retired carriers, and read compact population statistics once per second. This diagnostic adds counter/readback work; turn it off when judging rendering cost.');
    const readPopulation=document.createElement('button');readPopulation.textContent='Read population now';readPopulation.addEventListener('click',()=>invoke('samplePopulation').catch(e=>{error=e.message;sync();}));renewalLabel=document.createElement('p');renewalLabel.dataset.particleStat='renewal';controlRoot.append(readPopulation,renewalLabel);
-   control('Fine acquisition fraction','fineAcquisition','For rays crossing Fine, propose this fraction of fresh observations inside the Fine box rather than across the whole joined interval. 0 keeps the original placement; 1 prioritizes Fine on every such ray. This spends the same one-evaluation budget and reduces new outer observations on those rays; older outer particles can continue.',{step:.05});
    section('Connected material exchange');
    control('Connected exchange','exchangeEnabled','Hard exchange-field gate. Off removes field reduction and gather. Grouping still runs when tracking needs it; set Tracking attempt fraction to 0 to remove that dependency.');
    control('Exchange strength','exchangeStrength','Strength of the overlapping weighted field. All local contributors participate; matching trilinear deposit/gather preserves declared weighted composition totals. 0 removes field passes.',{step:.05});
@@ -169,13 +448,11 @@ export default {
    control('Horizontal radius (source cells)','radius','World X/Z Gaussian radius in the material-cell units recorded at birth. Fine and coarse observations use their own cell size. One radius is one standard deviation; the drawn footprint extends to 2.5 radii. Editing this preserves the vertical radius.',{step:.01,min:.00001,operation:'setRadius'});
    control('Vertical radius (source cells)','verticalRadius','World Y Gaussian radius in the same source-cell units as Horizontal radius. This is the old radius × vertical stretch, exposed in matching units. Editing it preserves the horizontal radius.',{step:.01,min:.00001,operation:'setRadius'});
    control('Flow alignment','flowAlignment','0 keeps the vertical axis; 1 points it along the current sampled grid velocity. Reuses the velocity already fetched for particle advection, with no extra grid queries or neighbor kernel. Direction updates with simulation steps. Use Vertical radius to elongate along it.',{step:.05});
-   control('Minimum screen radius','pixelFloor','Minimum projected Gaussian standard deviation. Source-focused mode uses viewport display pixels, independent of acquisition and output resolution. Legacy mode uses source target pixels. 0 removes this distance-dependent floor; drawn support extends to 2.5 radii.',{step:.05});
    control('Minimum support width (domain units)','supportFloor','Floor on the birth-cell width used for spatial radius, in the Fine-normalized domain coordinate where the Fine width is 2. 0 keeps source-cell scaling. This can enlarge Fine particles toward coarse support without changing their represented ray length.',{step:.01});
    const projectionRow=document.createElement('label'),projection=document.createElement('select'),projectionLabel=document.createElement('span');projectionLabel.textContent='Footprint projection';projection.title='Local perspective uses the analytic perspective derivative. Previous offset projection preserves the earlier finite-offset appearance and ignores flow orientation. Neither changes the population.';projectionLabel.title=projection.title;projection.dataset.particle='projection';projection.setAttribute('aria-label','Footprint projection');for(const [v,label] of [[1,'Local perspective'],[0,'Previous offset']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;projection.append(o);}fields.set('projection',{input:projection,digits:0});projection.addEventListener('change',()=>invoke('setOptions',{projection:Number(projection.value)}));projectionRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';projectionRow.append(projectionLabel,projection);controlRoot.append(projectionRow);
    control('Emission gain','gain','Multiplier on particle self-emission. It does not add heat or alter the grid simulation.');
    control('Extinction gain','opacity','Multiplier on the optical thickness of all carried soot, including soot sampled from the grid and produced by later burning. This changes visibility without changing soot amount.');
    const profileRow=document.createElement('label'),profile=document.createElement('select');profileRow.textContent='Footprint evaluation ';profile.dataset.particle='profileMode';profile.setAttribute('aria-label','Footprint evaluation');for(const [v,label] of [[0,'Fast Gaussian + soft edge'],[1,'Generalized falloff + soft edge']]){const option=document.createElement('option');option.value=String(v);option.textContent=label;profile.append(option);}fields.set('profileMode',{input:profile,digits:0});profile.addEventListener('change',()=>invoke('setOptions',{profileMode:Number(profile.value)}));profileRow.append(profile);controlRoot.append(profileRow);
-   control('Drawn footprint ceiling (display px)','maxFootprint','Maximum drawn billboard diameter. 0 removes the ceiling. Clipping a support changes its represented amount; this is an authored budget/appearance control. Depth deposition can additionally filter to its coarser pixel grid.',{step:.25});
    control('Large support weakening','largeSupportFade','Weakens optical contribution as unclamped projected diameter grows from half the ceiling to the ceiling. Requires a positive footprint ceiling. 1 can cull oversized supports completely; 0 leaves their strength alone.',{step:.05});
    control('Optical cutoff','opticalCutoff','Skip a billboard before projection when all of its local optical contribution is at or below this threshold. 0 skips only empty carriers. This preserves carried state and exchange; it changes drawing coverage.',{step:.0001,digits:5});
    control('Emission profile falloff','emissionFalloff','Shape of the finite emission footprint. 1 is Gaussian; larger values flatten the center and steepen the outer decay. The profile is normalized to preserve its integrated optical contribution.',{step:.05});
@@ -187,6 +464,7 @@ export default {
    control('Cooling time (reference steps)','cooling','The simulation’s cooling e-folding time, shared with the particles. A parcel retains exp(-dt / time) of its heat. Editing changes the simulation control too.',{step:1,min:.001,operation:'setReaction'});
    control('Reaction heat (simulation units)','heatRelease','The shared simulation heat of combustion per consumed fuel unit. Carried composition uses the same heat release. This edits the thermal reaction, separately from pressure/divergence expansion.',{step:.1,operation:'setReaction'});
    control('Soot yield','sootYield','Shared soot production per consumed fuel unit. It affects future burning in the simulation and carried composition. Existing soot visibility uses Extinction gain.',{operation:'setReaction'});
+   control('Refresh light every N steps','lightRefreshEvery','Look up the shared incident light at existing carrier positions. 0 holds existing cached light. New emitter births still get initial illumination. Does not change carrier age, motion, reaction, or births.',{step:1,digits:0});
    control('Captured light gain','scatteredGain','Multiplier on scattered illumination captured at particle birth, independently from intrinsic emission and smoke extinction. 0 removes captured light while preserving the material. Older settings inherit their former carried-smoke gain when this value is absent.');
    control('Captured light lifetime (reference steps)','scatteredLife','E-folding lifetime of captured scattered illumination, using particle age in simulation reference steps. 0 follows Soot retirement time. Short values quench stale lighting without shortening reaction or soot persistence. It does not recompute current illumination.',{step:1});
    control('Soot retirement time (reference steps)','smokeLife','Shared e-folding retirement time for actual soot in the simulation and carried composition. Captured light follows this time only when its own lifetime is 0. Material-dependent Smoky lifetime controls representation survival separately.',{step:1,min:.001,operation:'setReaction'});
@@ -197,6 +475,6 @@ export default {
    control('Reaction support expansion','expansion','Fractional growth of both radii as a carrier consumes its initial fuel. 0 holds size; 1 permits doubling after that fuel is spent. It changes the footprint without pushing the grid.');
    const reset=document.createElement('button');reset.textContent='Clear particle observations';reset.title='Clear the retained particle pool and begin collecting fresh observations. The simulation is preserved.';reset.addEventListener('click',()=>invoke('reset'));root.append(reset);
    const note=document.createElement('p');note.textContent='Carried reaction, exchange, transport and survival use simulation reference time and hold while paused. Radius, normalized profile and visibility edits can be compared on that held material. Camera movement preserves particles. Source-focused collection also preserves them through output and batch resizing; capacity and acquisition-mode changes clear the pool. Tracking and sampling edits affect subsequent updates. Soot follows its carried composition; captured illumination retains its birth lighting and fades separately. Internal depth ordering remains approximate.';root.append(note);sync();
-  },async dispose(){disposed=true;stop();hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);}}finally{await session.dispose();}}};
+  },async dispose(){disposed=true;stop();try{cohortCockpit.dispose();releaseResidentVolume();lightSlice.dispose();packetSupportView?.dispose();packetOwner?.dispose();popups?.dispose();if(edits){await edits.waitForReplay();if(edits.hasHistoryEntry(coverageTarget))edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});edits.unregister(coverageTarget);}}finally{if(lightingOwner===win.__kaminosSceneRadiance)lightingOwner?.configureLiveLighting(null);hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}}finally{await session.dispose();}}}};
  }
 };

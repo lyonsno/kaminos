@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
+import {withKaminosGpu,evalWgslBatch,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 import {PARTICLE_STATE_WGSL} from '../volume-particle-state.mjs';
 test('actual reactants burn stoichiometrically, release heat, make soot and freeze at zero simulation time',async()=>{
  await withKaminosGpu(async ctx=>{
@@ -15,12 +15,30 @@ test('actual reactants burn stoichiometrically, release heat, make soot and free
  });
 });
 
-import {createOpticalParticles} from '../volume-optical-particles.mjs';
+import {createOpticalParticles,opticalParticleSettings,PARTICLE_LIGHT_MATERIAL_WGSL} from '../volume-optical-particles.mjs';
+test('reaction visibility defaults to all particles and rejects unknown modes',()=>{
+ assert.equal(opticalParticleSettings().phaseFilter,0);
+ assert.throws(()=>opticalParticleSettings({phaseFilter:8}),/reaction phase/i);
+});
 function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  const fine=d.createBuffer({size:8*64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
  const reactants=d.createTexture({size:[2,2,2],dimension:'3d',format:'rg32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
- function upload(next=state){const material=new Float32Array(8*16),oxygen=new Float32Array(8*2);for(let i=0;i<8;i++){const s=typeof next==='function'?next([i%2,Math.floor(i/2)%2,Math.floor(i/4)].map(v=>v-.5)):next;material.set([...velocity,0],i*16);material.set([s[2],s[1],s[0],0],i*16+4);oxygen.set([s[3],.01],i*2);}d.queue.writeBuffer(fine,0,material);d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);}
+ function upload(next=state){const material=new Float32Array(8*16),oxygen=new Float32Array(8*2);for(let i=0;i<8;i++){const s=typeof next==='function'?next([i%2,Math.floor(i/2)%2,Math.floor(i/4)].map(v=>v-.5)):next;material.set([...(typeof velocity==='function'?velocity([i%2,Math.floor(i/2)%2,Math.floor(i/4)].map(v=>v-.5)):velocity),0],i*16);material.set([s[2],s[1],s[0],0],i*16+4);oxygen.set([s[3],.01],i*2);}d.queue.writeBuffer(fine,0,material);d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);}
  upload();return {fine,reactants,upload,dispose(){fine.destroy();reactants.destroy();}};
+}
+async function readBirthGenerations(device,owner,step){
+ let read;
+ try{
+  const receipt=owner.submitMaterialQuery(step,(encoder,frame)=>{
+   assert.ok(frame.birthGenerations,'current material exposes the GPU birth-generation buffer');
+   assert.equal(frame.birthGenerations.size,frame.slots*4);
+   read=device.createBuffer({size:frame.slots*4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+   encoder.copyBufferToBuffer(frame.birthGenerations,0,read,0,read.size);
+  });
+  assert.equal(receipt.available,true);
+  await read.mapAsync(GPUMapMode.READ);
+  return {epoch:receipt.identity.epoch,values:Array.from(new Uint32Array(read.getMappedRange()))};
+ }finally{if(read){read.unmap();read.destroy();}}
 }
 test('production particle update transports actual fine flow, preserves paused state and renders supported material',async()=>{
  await withKaminosGpu(async({device:d})=>{
@@ -28,25 +46,124 @@ test('production particle update transports actual fine flow, preserves paused s
   const births=d.createBuffer({size:n*64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
   const sourceUniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const grid=actualGrid(d,{velocity:[.1,.2,.3]}),{fine,reactants}=grid;
-  const rows=new Float32Array(n*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);d.queue.writeBuffer(births,0,rows);
+  const rows=new Float32Array(n*16);rows.set([5,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);d.queue.writeBuffer(births,0,rows);
   const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];const sf=new Float32Array(60);sf.set(identity);sf.set([0,2,1,0],28);d.queue.writeBuffer(sourceUniform,0,sf);
   const target=d.createTexture({size:[4,4],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
   const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
   const camera=new Float32Array(20);camera.set([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);
   const source={buffer:births,uniform:sourceUniform,width:4,height:4,pixels:n,step:0,backtrace:1,viewProj:identity};
-  async function draw(step,settings={}){source.step=step;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
-   owner.encode(e,{view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:identity,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture'});d.queue.submit([e.finish()]);await d.queue.onSubmittedWorkDone();return owner.sample();}
+  async function draw(step,settings={}){source.step=step;let publish;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
+   owner.encode(e,{view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:identity,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',material:{sharedIncidentEnabled:false},materialTransform:{scale:1.5,translate:[2,3,4]},afterMaterialSubmit:cb=>{publish=cb;}});assert.equal(owner.submitMaterialQuery(step,()=>assert.fail('not submitted')).available,false);d.queue.submit([e.finish()]);publish();await d.queue.onSubmittedWorkDone();return owner.sample();}
   try{
    const first=await draw(0);assert.equal(first.records[3],1);assert.equal(first.records[12],0);
+   const code=PARTICLE_LIGHT_MATERIAL_WGSL+`
+@group(0) @binding(0) var<storage,read> material:array<Particle>;
+@group(0) @binding(1) var<uniform> params:Options;
+@group(0) @binding(2) var<storage,read_write> out:array<vec4<f32>>;
+@compute @workgroup_size(1) fn probe(){
+ let p=material[0];
+ out[0]=vec4<f32>(particleLightIntrinsic(p),particleLightExtinction(p,params));
+ out[1]=vec4<f32>(particleLightBaseRadius(p,params),p.shape.w);
+ out[2]=p.source;
+ var retired=p;retired.anchor.w=0.0;out[3]=vec4<f32>(particleLightIntrinsic(retired),particleLightExtinction(retired,params));
+}`;
+   const pipeline=d.createComputePipeline({layout:'auto',compute:{module:d.createShaderModule({code}),entryPoint:'probe'}});
+   const terms=d.createBuffer({size:64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+   const copy=d.createBuffer({size:64,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+   try{
+    const receipt=owner.submitMaterialQuery(0,(e,f,device)=>{
+     assert.equal(device,d);assert.equal(f.coverage.kind,'camera-acquired');assert.equal(f.fine,fine);
+     const pass=e.beginComputePass();pass.setPipeline(pipeline);
+     pass.setBindGroup(0,d.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:f.particles}},{binding:1,resource:{buffer:f.options}},{binding:2,resource:{buffer:terms}}]}));
+     pass.dispatchWorkgroups(1);pass.end();e.copyBufferToBuffer(terms,0,copy,0,64);
+    });
+    assert.equal(receipt.available,true);assert.equal(receipt.identity.step,0);
+    await copy.mapAsync(GPUMapMode.READ);
+    const actual=new Float32Array(copy.getMappedRange());
+    assert.deepEqual(Array.from(actual.slice(0,3)),Array.from(first.records.slice(8,11)),'intrinsic is the live carried value, without captured light');
+    assert.ok(Math.abs(actual[3]-2*first.records[22])<1e-6,'extinction follows carried soot');
+    assert.equal(actual[7],first.records[19],'the acquired interval is preserved independently of the support');
+    assert.ok(actual[8]>0,'fixture has captured light to distinguish from intrinsic emission');
+    assert.ok(actual[4]>0&&actual[5]>0&&actual[6]>0);
+    assert.deepEqual(Array.from(actual.slice(12,16)),[0,0,0,0],'retired row does not emit or extinguish light');
+   }finally{copy.unmap();copy.destroy();terms.destroy();}
+
    const moved=await draw(1);assert.ok(Math.abs(moved.records[0]-.1)<1e-5);assert.ok(Math.abs(moved.records[1]-.2)<1e-5);assert.ok(Math.abs(moved.records[2]-.3)<1e-5);assert.ok(moved.records[20]<1,'potential consumed');
    const paused=await draw(1,{refresh:1});assert.deepEqual(paused.records,moved.records,'paused material and flow do not evolve with presentation draws');
-   const b=d.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});const e=d.createCommandEncoder();e.copyTextureToBuffer({texture:target},{buffer:b,bytesPerRow:256},[4,4]);d.queue.submit([e.finish()]);await b.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(b.getMappedRange());assert.ok(pixels.some((x,i)=>i%4!==3&&x>8),'actual particle rendering contributes light');b.unmap();b.destroy();owner.reset();assert.equal((await owner.sample()).available,false,'reset invalidates old readback immediately');
+   let stamp;
+   const center=d.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   const radiance=d.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   d.queue.writeBuffer(center,0,new Float32Array([.1,.2,.3,1]));
+   async function pixels(){
+    const b=d.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    try{const e=d.createCommandEncoder();e.copyTextureToBuffer({texture:target},{buffer:b,bytesPerRow:256},[4,4]);d.queue.submit([e.finish()]);await b.mapAsync(GPUMapMode.READ);
+     const raw=new Uint8Array(b.getMappedRange());return Uint8Array.from({length:64},(_,i)=>raw[Math.floor(i/16)*256+i%16]);
+    }finally{b.unmap();b.destroy();}
+   }
+   try{
+    const field={centers:center,radiance,receiverCount:1,grid:{origin:[-1,-1,-1],dims:[2,2,2],pitch:1}};
+    for(const depthMode of [0,1]){
+     const settings={depthMode,gain:0,profileMode:1,emissionFalloff:1,emissionEdgeSoftness:.1};
+     async function snapshot(green,overrides={}){
+      const current={...settings,...overrides};
+      const before=stamp;
+      const held=await draw(1,current);
+      owner.submitMaterialQuery(1,(_,frame)=>{stamp=frame.identity;});
+      if(before&&before.materialStamp!==stamp.materialStamp)assert.equal(held.state.packetIncident.effective,'legacy-light','same-step coefficient edit invalidates an older result');
+      d.queue.writeBuffer(radiance,0,new Float32Array([0,green,0,1]));owner.setPacketIncident({...field,identity:stamp});
+      const lit=await withGpuErrorScopes(d,'native packet raster depth mode '+depthMode,()=>draw(1,current));
+      assert.equal(lit.state.packetIncident.effective,'packet-incident-only');
+      assert.deepEqual(lit.records,paused.records,'incident feedback does not modify carried material or captured light');
+      return pixels();
+     }
+     const dark=await snapshot(0),lit=await snapshot(8);
+     assert.ok(lit.some((x,i)=>i%4===1&&x>dark[i]+5),'packet light remains visible with no compatible legacy field');
+     assert.deepEqual(await snapshot(8,{emissionFalloff:4,emissionEdgeSoftness:.9}),lit,'packet scatter is independent of intrinsic emission footprint');
+    }
+   }finally{owner.setPacketIncident(null);center.destroy();radiance.destroy();}
+   owner.reset();assert.equal((await owner.sample()).available,false,'reset invalidates old readback immediately');
   }finally{owner.dispose();births.destroy();sourceUniform.destroy();grid.dispose();target.destroy();depth.destroy();}
  });
 });
 
 import {createSplitIntegral,SPLIT_OPTICAL_WGSL} from '../volume-split-integral.mjs';
 import {particleAcquisitionData} from '../volume-particle-acquisition.mjs';
+test('native birth-generation distinguishes legacy and ring replacement from held updates and reset',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw,upload})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([5,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);
+  for(const acquisitionMode of [0,1]){
+   const cfg={capacity:1,acquisitionMode,refresh:1};
+   seed(rows);
+   await draw(0,cfg);
+   const first=await readBirthGenerations(d,owner,0);
+   assert.deepEqual(first.values,[1]);
+   assert.equal((await owner.sample()).records[3],1);
+   await draw(0,cfg);
+   assert.deepEqual(await readBirthGenerations(d,owner,0),first,'held draw does not replace a carrier');
+   await draw(1,{...cfg,birthsEnabled:false});
+   assert.deepEqual(await readBirthGenerations(d,owner,1),first,'advection and reaction preserve birth identity');
+   assert.ok((await owner.sample()).records[3]>1,'carrier really advanced');
+   upload(new Float32Array(rows.length));
+   await draw(2,cfg);
+   assert.deepEqual(await readBirthGenerations(d,owner,2),first,'rejected acquisition cannot change identity');
+   upload(rows);
+   await draw(3,cfg);
+   assert.deepEqual(await readBirthGenerations(d,owner,3),{epoch:first.epoch,values:[2]});
+   assert.equal((await owner.sample()).records[3],1,'replacement really wrote the same live slot');
+   await draw(4,{...cfg,birthsEnabled:false,maxAge:1});
+   assert.equal((await owner.sample()).records[3],0,'slot is retired');
+   assert.deepEqual(await readBirthGenerations(d,owner,4),{epoch:first.epoch,values:[2]},'retirement retains the counter, live flag controls admission');
+   owner.reset();
+   assert.equal(owner.submitMaterialQuery(4,()=>assert.fail('old frame after reset')).available,false);
+   await draw(4,{...cfg,birthsEnabled:false});
+   const cleared=await readBirthGenerations(d,owner,4);
+   assert.notEqual(cleared.epoch,first.epoch);
+   assert.deepEqual(cleared.values,[0],'same allocation is cleared under a new epoch');
+  }
+ },{materialQuery:true}));
+});
+
 test('native source-only producer retains intrinsic emission separately and clears uncovered pixels',async()=>{
  await withKaminosGpu(async({device:d})=>{
   const owner=createSplitIntegral(d),arenaLayout=d.createBindGroupLayout({entries:[{binding:39,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'storage'}}]});
@@ -68,10 +185,11 @@ async function opticalFixture(d,run,view={}){
  const owner=createOpticalParticles(d,{transparent:view.transparent??true,indexedQuads:view.indexedQuads??true,fusedResolve:view.fusedResolve??true}),n=16,identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
  const births=d.createBuffer({size:n*64+128,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});const uniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});const grid=actualGrid(d,{state:view.state,velocity:view.velocity}),{fine,reactants}=grid;
  const sf=new Float32Array(60);sf.set(identity);sf.set([0,2,1,0],28);if(view.sourceUniform)sf.set(view.sourceUniform);d.queue.writeBuffer(uniform,0,sf);
- const target=d.createTexture({size:[4,4],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
- const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
+ const outputSize=view.outputSize??4;
+ const target=d.createTexture({size:[outputSize,outputSize],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+ const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,outputWidth:outputSize,outputHeight:outputSize,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
  const seed=rows=>{d.queue.writeBuffer(births,0,rows);owner.reset();};
- const draw=async(step=0,settings={})=>{source.step=step;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const pass=target.beginRenderPass(desc);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction});const read=d.createBuffer({size:1024,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[4,4]);d.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
+ const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const pass=target.beginRenderPass(desc);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
  try{await run({owner,seed,draw,setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 test('optically negligible carriers cannot dilute an overlapping live carrier',async()=>{
@@ -80,6 +198,190 @@ test('optically negligible carriers cannot dilute an overlapping live carrier',a
   rows.set([0,0,0,1e-12,0,0,0,1,-.5,.5,1,1,0,0,0,0],16);seed(rows);const together=await draw();
   for(let y=0;y<4;y++)for(let x=0;x<16;x++)assert.ok(Math.abs(together[256*y+x]-alone[256*y+x])<=1,'near-empty optical state must not erase existing light or extinction');
  },{state:[1,1,0,3]}));
+});
+test('sparse carrier display restores the same held population and draws a repeatable subset',async()=>{
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({owner,seed,draw})=>{
+  const rows=new Float32Array(16*16);
+  for(let slot=0;slot<16;slot++){
+   const x=(slot%4-1.5)/2,y=(Math.floor(slot/4)-1.5)/2;
+   rows.set([1,.5,.25,.1,x,y,0,1,-.5,.5,1,1,1,.5,.25,0],slot*16);
+  }
+  seed(rows);
+  for(const depthMode of [0,2]){
+   const show=visiblePercent=>draw(0,{depthMode,visiblePercent,depthScale:1,depthSlices:4});
+   const full=await show(100),records=(await owner.sample()).records;
+   assert.ok(full.some(v=>v>0));
+   assert.ok((await show(0)).every(v=>v===0),'zero percent removes all optical contributions');
+   const half=await show(50);
+   assert.ok(half.some(v=>v>0));assert.notDeepEqual(half,full);
+   assert.deepEqual(await show(100),full);
+   assert.deepEqual(await show(50),half);
+   assert.deepEqual((await owner.sample()).records,records);
+  }
+  let kept=0,omitted=0;
+  for(let slot=0;slot<16;slot++){
+   const isolated=new Float32Array(rows.length);
+   isolated.set(rows.subarray(slot*16,slot*16+16),slot*16);
+   seed(isolated);
+   const full=await draw(0,{visiblePercent:100}),half=await draw(0,{visiblePercent:50});
+   assert.ok(full.some(v=>v>0));
+   if(half.every(v=>v===0))omitted++;
+   else {assert.deepEqual(half,full,'a selected carrier keeps its full optical contribution');kept++;}
+  }
+  assert.ok(kept>0&&omitted>0,'thinning keeps whole carriers and drops others');
+ }));
+});
+test('paused seed neighborhoods recover nearby original material and exclude an equally bright remote carrier',async()=>{
+ const view={inspectionPaused:true};
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({seed,draw,owner})=>{
+  // At 5%, generation one selects slot 1. Slot 2 is across the seed cell boundary.
+  const rows=new Float32Array(16*16);
+  const put=(slot,x,light)=>rows.set([...light,.2,x,0,0,1,-.2,.2,1,1,...light,0],slot*16);
+  put(1,-.02,[1,0,0]);put(2,.02,[0,1,0]);
+  for(const depthMode of [0,2]){
+   rows.fill(0,3*16);seed(rows);
+   const settings={depthMode,depthScale:1,depthSlices:4};
+   const expected=await draw(0,settings);
+   put(3,.75,[0,0,1]);seed(rows);
+   const dense=await draw(0,settings);assert.notDeepEqual(dense,expected);
+   const sparse={...settings,visiblePercent:5},gather={...sparse,showSeedNeighbors:true,seedRadiusCells:.1};
+   const seeds=await draw(0,sparse),records=(await owner.sample()).records;
+   assert.notDeepEqual(seeds,expected);
+   assert.deepEqual(await draw(0,gather),expected,'gather the near green carrier at its original optical weight');
+   assert.equal(owner.read().neighborhoodBytes,16*12+4);
+   assert.deepEqual(await draw(0,{...gather,seedRadiusCells:1}),dense);
+   assert.deepEqual(await draw(0,{...gather,visiblePercent:0}),new Uint8Array(dense.length));
+   view.inspectionPaused=false;
+   assert.deepEqual(await draw(0,gather),seeds,'playing shows only the live seeds');
+   assert.equal(owner.read().neighborhoodBytes,0);
+   view.inspectionPaused=true;
+   assert.deepEqual(await draw(0,gather),expected);
+   assert.deepEqual((await owner.sample()).records,records);
+  }
+ },view));
+});
+test('live source comparison isolates the picked neighborhood at native optical weight',async()=>{
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([1,.2,0,.2,0,0,0,1,-.1,.1,1,1,1,.2,0,0],16);
+  seed(rows);
+  const settings={visiblePercent:5,cohortRadiusCells:.1,radius:.04,stretch:1};
+  const isolated=await draw(0,settings);
+  assert.ok(isolated.some(x=>x>0));
+  rows.set([0,1,.2,.2,.75,0,0,1,-.1,.1,1,1,0,1,.2,0],16*2);
+  seed(rows);
+  assert.notDeepEqual(await draw(0,{...settings,visiblePercent:100}),isolated);
+  const picked={point:[0,0],pixelScale:[16,16],radiusPixels:2};
+  assert.equal(typeof owner.setLiveCohort,'function','the optical renderer accepts an inspection pick');
+  owner.setLiveCohort({view:'original',pick:picked});
+  const acquisition=owner.liveCohortState().acquisition;
+  assert.ok(Number.isSafeInteger(acquisition));
+  assert.deepEqual(await draw(0,settings),isolated);
+  owner.setLiveCohort({view:'fresh'});
+  assert.deepEqual(await draw(0,settings),isolated);
+  const wider=await draw(0,{...settings,cohortFootprintScale:2});
+  assert.notDeepEqual(wider,isolated,'a display-only footprint setting reaches the native raster');
+  assert.deepEqual(await draw(0,settings),isolated,'footprint tuning restores the original draw without picking again');
+  assert.equal(owner.liveCohortState().acquisition,acquisition);
+  owner.setLiveCohort({view:'fresh',pick:picked});
+  assert.ok(owner.liveCohortState().acquisition>acquisition,'same-step picks have distinct timing identities');
+  owner.setLiveCohort({view:'off'});
+  assert.equal(owner.liveCohortState().acquisition,null);
+  assert.deepEqual(await draw(0,{...settings,cohortFootprintScale:2}),isolated,'normal rendering ignores the inspection footprint');
+ }));
+});
+test('cohort footprint widens the production splat and preserves optically thin extinction',async()=>{
+ await withKaminosGpu(async({device})=>opticalFixture(device,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([.2,.1,0,.1,0,0,0,1,-.1,.1,1,1,.2,.1,0,0],16);
+  seed(rows);
+  const settings={visiblePercent:5,cohortRadiusCells:.1,radius:.18,stretch:1,gain:0,scatteredGain:0};
+  await draw(0,settings);
+  owner.setLiveCohort({view:'original',pick:{point:[0,0],pixelScale:[24,24],radiusPixels:2}});
+  function alpha(pixels){
+   const values=[];
+   for(let y=0;y<48;y++)for(let x=0;x<48;x++)values.push(pixels[y*256+x*4+3]);
+   return {peak:Math.max(...values),sum:values.reduce((sum,v)=>sum+v,0),pixels:values.filter(v=>v>0).length};
+  }
+  const native=alpha(await draw(0,settings));
+  const wide=alpha(await draw(0,{...settings,cohortFootprintScale:2}));
+  assert.ok(wide.pixels>native.pixels*2,'the same particle covers more pixels '+JSON.stringify({native,wide}));
+  assert.ok(wide.peak<native.peak*.6,'spreading extinction reduces the peak');
+  assert.ok(Math.abs(wide.sum/native.sum-1)<.16,JSON.stringify({native,wide}));
+ },{outputSize:48,state:[0,0,.15,1]}));
+});
+test('reaction-phase solo changes the held optical draw without changing its carrier records',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw,upload})=>{
+  const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);
+  const settings={depthMode:2,depthScale:1,depthSlices:4,burnTime:1,cooling:4,heatRelease:0,smokeLife:10000,phaseBurnThreshold:.5,phaseGlowThreshold:.05};
+  const blank=await draw(0,{...settings,phaseFilter:1});
+  assert.ok(blank.every(v=>v===0),'a fresh optical birth has no measured burn yet');
+  upload(new Float32Array(16*16));
+  const all=await draw(1,settings);const active=await draw(1,{...settings,phaseFilter:1});const held=(await owner.sample()).records;
+  assert.ok(all.some(v=>v>0));assert.deepEqual(active,all);
+  assert.deepEqual(await draw(1,{...settings,phaseFilter:2}),blank);
+  assert.deepEqual(await draw(1,{...settings,phaseFilter:3}),blank);
+  assert.deepEqual((await owner.sample()).records,held);
+  const cold=await draw(120,settings);
+  assert.ok(cold.some(v=>v>0),'the cooled carrier still blocks light');
+  assert.deepEqual(await draw(120,{...settings,phaseFilter:3}),cold);
+  assert.deepEqual(await draw(120,{...settings,phaseFilter:1}),blank);
+  assert.deepEqual(await draw(120,settings),cold,'clearing solo restores the same held optical result');
+ },{state:[1,1,1,3]}));
+});
+test('material stretch view is an opt-in diagnostic',()=>{
+ assert.equal(opticalParticleSettings({debugView:9}).debugView,9);
+ assert.throws(()=>opticalParticleSettings({debugView:10}),/Unknown particle material view/);
+});
+test('native carriers measure directional stretch from transport, distinguishing expansion, shear and rigid flow',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  for(const [velocity,expected] of [
+   [()=>[.03,.05,.02],-1],
+   [([x,y])=>[-.2*y,.2*x,0],-1],
+   [([x,y])=>[.2*x,-.2*y,0],.2],
+   [([,y])=>[.4*y,0,0],.2],
+   [([x,y,z])=>[.2*x,.2*y,.2*z],.2],
+   [([x,y,z])=>[-.2*x,-.2*y,-.2*z],-1],
+  ])await opticalFixture(d,async({owner,seed,draw})=>{
+   const rows=new Float32Array(16*16);rows.set([1,0,0,1,0,0,0,1,-.2,.2,0,.1,0,0,0,0]);seed(rows);
+   const settings={reactionEnabled:false,transportEnabled:true,flow:.5,opticalCutoff:0};
+   await draw(0,settings);await draw(1,settings);
+   assert.equal((await owner.sample()).records[14],0,'normal rendering collects no extra velocity samples');
+   await draw(2,{...settings,debugView:9});const sample=await owner.sample(),record=sample.records;
+   assert.deepEqual(sample.state.stretch,{status:'latest-update',fieldStep:2,fromStep:1,flow:.5,backtrace:2,referenceStepScale:1});
+   assert.ok(Math.abs(record[14]-expected)<1e-5,`expected ${expected}, got ${record[14]}`);
+   await draw(2,{...settings,debugView:9,flow:.25});const held=await owner.sample();
+   assert.deepEqual(held.records,record,'a paused view does not measure or advance transport');
+   assert.deepEqual(held.state.stretch,{...sample.state.stretch,status:'held'},'the measurement retains its own flow and step after an edit');
+   await draw(3,{...settings,debugView:9,transportEnabled:false});
+   const unavailable=await owner.sample();
+   assert.equal(unavailable.records[14],0,'no measurement when transport is off');
+   assert.deepEqual(unavailable.state.stretch,{status:'unmeasured'});
+  },{state:[0,0,1,0],velocity,backtrace:2,stepScale:1});
+ });
+});
+test('Fine-flow stretch is a rate in reference time, not a finite displacement',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  for(const dtScale of [.5,.8])await opticalFixture(d,async({owner,seed,draw})=>{
+   const rows=new Float32Array(16*16);rows.set([1,0,0,1,.125,0,0,1,-.2,.2,0,.1,0,0,0,0]);seed(rows);
+   const settings={debugView:9,reactionEnabled:false,flow:.4};
+   await draw(0,settings);
+   await draw(2,settings);
+   const state=(await owner.sample()).records;
+   assert.ok(Math.abs(state[14]-.24/dtScale)<1e-5,`rate per reference step at scale ${dtScale}`);
+   assert.ok(Math.abs(state[0]-.185)<1e-5,'native center motion spans both elapsed steps, independently of reference scale');
+  },{state:[0,0,1,0],velocity:([x,y])=>[.2*x,-.2*y,0],backtrace:3,stepScale:dtScale});
+ });
+});
+test('Fine-flow stretch leaves a clamped velocity stencil unmeasured',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
+  const rows=new Float32Array(16*16);rows.set([1,0,0,1,0,.75,0,1,-.2,.2,0,.1,0,0,0,0]);seed(rows);
+  const settings={debugView:9,reactionEnabled:false,flow:1};
+  await draw(0,settings);await draw(1,settings);
+  const state=(await owner.sample()).records;
+  assert.equal(state[3],2,'carrier remains live beside the wall');
+  assert.equal(state[14],0,'rigid spin at a clamped face is not a material stretch observation');
+ },{state:[0,0,1,0],velocity:([x,y])=>[-.2*y,.2*x,0],backtrace:1}));
 });
 test('reaction creates soot extinction from actual fuel and oxygen when the initial grid has no soot',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
@@ -303,7 +605,7 @@ async function withExtinctionFixture(d,run,options={}){
  d.queue.writeTexture({texture:grid},voxels,{bytesPerRow:64,rowsPerImage:4},[4,4,4]);
  const field={status:'encoded',texture:grid,frame:0,expectedFrame:0,generation:1,coefficientLengthSpace:'volume-local',dimensions:[4,4,4],localMin:[-1,-1,-1],localMax:[1,1,1]};
  const camera=new PerspectiveCamera(45,1,.1,20);camera.coordinateSystem=WebGPUCoordinateSystem;camera.position.z=4;camera.updateProjectionMatrix();camera.updateMatrixWorld();const vp=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
- try{await opticalFixture(d,x=>run({...x,field}),{vp:vp.toArray(),inverse:vp.clone().invert().toArray(),depthZeroToOne:true,transparent:options.transparent??false,gridExtinction:field,allowUnavailableGridExtinction:options.allowUnavailableGridExtinction});}finally{grid.destroy();}
+ try{await opticalFixture(d,x=>run({...x,field}),{vp:vp.toArray(),inverse:vp.clone().invert().toArray(),depthZeroToOne:true,transparent:options.transparent??false,gridExtinction:field,allowUnavailableGridExtinction:options.allowUnavailableGridExtinction,profiles:options.profiles});}finally{grid.destroy();}
 }
 const centerLight=image=>image[256+4]+image[256+8]+image[512+4]+image[512+8];
 test('independent grid extinction hides a rear particle without changing retained state and off remains exact',async()=>{
@@ -314,6 +616,40 @@ test('independent grid extinction hides a rear particle without changing retaine
   const suppressed=await draw(0,{...cfg,extinctionView:2});assert.ok(centerLight(suppressed)>0,'suppressed-light view exposes the consequential missing opacity');
   assert.deepEqual(await draw(0,{...cfg,fillExtinction:0}),plain,'turning assist off restores exact baseline pixels');
  }));
+});
+test('same-size assist uses one presentation pass and exact off restores the unassisted pass set',async()=>{
+ const profiles=[];
+ await withKaminosGpu(async({device:d})=>withExtinctionFixture(d,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);rows.set([1,.4,.1,.1,0,0,-.5,1,0,.25,1,.3,1,.4,.1,0]);seed(rows);
+  const cfg={depthMode:2,depthSlices:8,depthScale:1,radius:1};
+  const drawPasses=async patch=>{profiles.length=0;const pixels=await draw(0,{...cfg,...patch});return {pixels,passes:[...profiles],state:owner.read()};};
+  await draw(0,cfg);const initial=await drawPasses({}),on=await drawPasses({fillExtinction:1}),off=await drawPasses({fillExtinction:0});
+  assert.equal(on.state.gridAssist.effective,'current-single-grid-extinction');
+  assert.ok(on.passes.includes('gridExtinction'));
+  assert.ok(centerLight(on.pixels)<centerLight(initial.pixels)*.8);
+  assert.equal(off.state.gridAssist.effective,'off');
+  assert.deepEqual(off.passes,initial.passes);
+  assert.deepEqual(off.pixels,initial.pixels);
+  assert.ok(!on.passes.includes('resolve'),'the assist must apply transmission directly in same-size presentation');
+ },{profiles}));
+});
+test('Fill toggles do not reallocate the ordinary particle depth textures',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  const allocations=[];const device=new Proxy(d,{get(target,key){
+   if(key==='createTexture')return desc=>{allocations.push(desc.label);return target.createTexture(desc);};
+   const value=target[key];return typeof value==='function'?value.bind(target):value;
+  }});
+  await withExtinctionFixture(device,async({seed,draw,owner})=>{
+   const rows=new Float32Array(16*16);rows.set([1,.4,.1,.1,0,0,-.5,1,0,.25,1,.3,1,.4,.1,0]);seed(rows);
+   const cfg={depthMode:1,depthSlices:8,depthScale:1,radius:1};
+   await draw(0,cfg);const off=owner.read().depthField;
+   await draw(0,{...cfg,fillExtinction:1});const on=owner.read().depthField;
+   await draw(0,cfg);assert.equal(owner.read().depthField.bytes,off.bytes);
+   assert.ok(on.bytes>off.bytes,'active grid memory still appears in the budget');
+   assert.equal(allocations.filter(label=>label==='particle per-slice optical depth').length,1);
+   assert.equal(allocations.filter(label=>label==='particle cumulative optical depth').length,1);
+  });
+ });
 });
 test('zero independent extinction cannot add opacity already represented by particles',async()=>{
  await withKaminosGpu(async({device:d})=>withExtinctionFixture(d,async({seed,draw})=>{
@@ -364,3 +700,147 @@ test('paused lifetime edits defer retirement and preserve renewal provenance unt
 });
 
 test('birth-only source-focused updates clear renewal counters even with carrier advance disabled',async()=>withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{const rows=new Float32Array(16*16);for(let i=0;i<16;i++)rows.set([4,2,1,0,0,0,0,1,-.5,.5,1,1,4,2,1,0],16*i);seed(rows);const settings={acquisitionMode:1,capacity:4,refresh:1,updateEnabled:false,birthsEnabled:true};await draw(0,settings);const a=await owner.statistics();await draw(1,settings);const b=await owner.statistics();assert.equal(a.accepted,16);assert.equal(b.accepted,16,'birth count describes this draw rather than accumulating across held updates');assert.equal(b.placed,4);})));
+
+test('emitter births use admitted supply without a ray batch, and light refresh preserves existing carriers',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  const owner=createOpticalParticles(d,{transparent:true}),grid=actualGrid(d,{state:[.8,1,.3,.6]});
+  const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+  const emitterVP=[1,0,0,0,0,1,0,0,0,0,1,0,.5,.5,0,1];
+  const buf=(size,usage)=>d.createBuffer({size,usage:usage|GPUBufferUsage.COPY_DST});
+  const tex=(size,format,dimension='3d')=>d.createTexture({size,format,dimension,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+  const sourceUniform=buf(240,GPUBufferUsage.UNIFORM),dummy=buf(64,GPUBufferUsage.STORAGE);
+  const sf=new Float32Array(60);sf.set(identity);sf.set([0,2,1,0],28);d.queue.writeBuffer(sourceUniform,0,sf);
+  const aperture=tex([2,2,1],'r32float','2d'),noise=tex([2,2,1],'r32float','2d');
+  const collection=tex([6,3,1],'rgba32float','2d'),solid=tex([2,2,2],'r8uint');
+  const target=d.createTexture({size:[32,32],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+  const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+  const mask=buf(4,GPUBufferUsage.STORAGE),planes=buf(16,GPUBufferUsage.STORAGE);
+  d.queue.writeBuffer(mask,0,new Uint32Array([0x3fffffff]));
+  const light=tex([1,1,1],'rgba32float');
+  const illuminate=v=>d.queue.writeTexture({texture:light},new Float32Array([v,0,0,0]),{},[1,1,1]);
+  const camera=new Float32Array(20);camera.set([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);
+  const uniformValues=[1,.5,.5,.5,0,1,0,.5,1,.1,1,1,1,.25,.25,0,1,0,0,0,0,1,0,0];
+  const emitter={lo:[0,0,0],span:[1,1,1],uniformValues,aperture,noise,collection,solid,sourceStep:0};
+  const source={buffer:dummy,uniform:sourceUniform,width:1,height:1,pixels:0,samples:0,outputWidth:32,outputHeight:32,backtrace:1,viewProj:emitterVP};
+  async function draw(step,settings={},appearanceEdit=null,material={},capture=false){
+   let publish;const e=d.createCommandEncoder(),dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
+   owner.encode(e,{view:target.createView(),format:'rgba8unorm',source:{...source,step},fine:grid.fine,reactants:grid.reactants,dims:[2,2,2],invViewProj:identity,
+     settings:{enabled:true,acquisitionMode:2,capacity:4,emitterBirthsPerStep:4,lightRefreshEvery:3,acquisitionEnabled:false,exchangeEnabled:false,groupingEnabled:false,transportEnabled:false,reactionEnabled:false,stateLife:0,...settings},
+     material,emitter:{...emitter,sourceStep:step-1},incident:{texture:light,masks:mask,planes,generation:step,frame:step,appearanceEdit},cameraValues:camera,depth,identity:'emitter-fixture',materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}});
+   const read=capture?d.createBuffer({size:8192,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}):null;
+   if(read)e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[32,32]);
+   d.queue.submit([e.finish()]);publish();
+   if(read){await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.destroy();return pixels;}
+   await d.queue.onSubmittedWorkDone();return owner.sample();
+  }
+  const cohort=(r)=>Array.from({length:4},(_,i)=>Array.from(r.records.slice(i*24,(i+1)*24)));
+  try{
+   illuminate(2);
+   const initial=await draw(0);assert.ok(initial.records.every(x=>x===0),'presentation alone cannot emit');
+   assert.deepEqual((await readBirthGenerations(d,owner,0)).values,[0,0,0,0]);
+   const born=await draw(1);const first=cohort(born),birthKeys=await readBirthGenerations(d,owner,1);
+   assert.deepEqual(birthKeys.values,[1,1,1,1]);
+   assert.equal(born.state.freshSamples,0);
+   assert.equal(first.filter(p=>p[3]===1).length,4);
+   assert.ok(first.every(p=>p.slice(0,3).every(x=>x>=-1&&x<0)&&p[20]>.79));
+   assert.ok(Math.abs(first.reduce((q,p)=>q+p[16]**2*p[19],0)-.25)<1e-6,'sum of parcel weights is supplied volume');
+   illuminate(7);
+   const held=await draw(2);assert.deepEqual(cohort(held).map(p=>p.slice(0,3)),first.map(p=>p.slice(0,3)),'a full pool cannot overwrite existing carriers');
+   assert.equal((await owner.statistics()).droppedBirths,4);
+   assert.deepEqual(await readBirthGenerations(d,owner,2),birthKeys,'dropped emitter births do not change identities');
+   assert.ok(cohort(held).every(p=>p[3]===2&&p[4]===2));
+   const paused=await draw(2,{lightRefreshEvery:1,emitterBirthsPerStep:2});assert.deepEqual(paused.records,held.records);
+   assert.deepEqual(await readBirthGenerations(d,owner,2),birthKeys);
+   // Hold the parcels and remove all light so readback isolates optical
+   // coverage. A ceiling may move extinction inward but must not erase the
+   // represented column weight. Use an unclipped emitter and low optical
+   // depth so the image sum approximates integrated tau.
+   const extinctionImage=(settings,extinction=1)=>draw(2,{gain:0,scatteredGain:0,radius:.15,stretch:1,pixelFloor:0,...settings},null,{extinction},true);
+   const measure=p=>{let tau=0,pixels=0;
+    for(let y=0;y<32;y++)for(let x=0;x<32;x++){const a=p[y*256+x*4+3]/255;if(a){tau-=Math.log1p(-a);pixels++;}}
+    return {tau,pixels};
+   };
+   for(const depthMode of [0,1,2]){
+    const options={depthMode,depthSlices:4,depthScale:1};
+    const wide=measure(await extinctionImage({...options,maxFootprint:0}));
+    const limited=measure(await extinctionImage({...options,maxFootprint:8}));
+    assert.ok(wide.tau>1&&limited.pixels<wide.pixels,'the ceiling actually narrows visible support');
+    assert.ok(Math.abs(limited.tau/wide.tau-1)<.1,`bounded emitter support must keep optical weight: ${JSON.stringify({depthMode,wide,limited})}`);
+    const stronger=measure(await extinctionImage({...options,maxFootprint:8},2));
+    assert.ok(Math.abs(stronger.tau/limited.tau-2)<.15,'the native material extinction knob increases held dark smoke optical depth');
+
+   }
+   const darkMaterial={extinction:3};
+   const smokeImage=(cfg={},step=2,material=darkMaterial,gain=0)=>draw(step,{radius:.12,stretch:1,pixelFloor:0,maxFootprint:5,scatteredGain:0,gain,...cfg},null,material,true);
+   // Hold a dark emitter cohort. Widen without relying on light, remapping
+   // birth volume, or changing the general footprint ceiling.
+   const selectSmoke={radius:2,minExtinction:0.05,maxEmission:1e6,ageStart:.25,ageRamp:.5,maxFootprint:14};
+   for(const depthMode of [0,1,2]){
+    const opts={depthMode,depthSlices:4,depthScale:1};
+    const compact=await smokeImage(opts),baseline=measure(compact);
+    const widened=measure(await smokeImage({...opts,coverage:{smoke:selectSmoke}}));
+    assert.ok(widened.pixels>baseline.pixels*1.5,'selected smoke covers a larger area through its own footprint ceiling');
+    assert.ok(Math.abs(widened.tau/baseline.tau-1)<.18,`spreading must retain optical weight ${JSON.stringify({baseline,widened})}`);
+    for(const excluded of [{ageStart:2},{minExtinction:100},{maxEmission:1e-8}]){
+     const probe={...opts,coverage:{smoke:{...selectSmoke,...excluded}}};
+     // Initial carried heat emits with the ordinary material at birth. An
+     // emission threshold must ignore the presentation gain of zero.
+     const material='maxEmission' in excluded?{extinction:3}:darkMaterial;
+     assert.deepEqual(await smokeImage(probe,2,material),await smokeImage(opts,2,material));
+    }
+   }
+   assert.deepEqual((await draw(2)).records,held.records,'redistributing draw support leaves the original parcels and reaction state unchanged');
+   const refreshed=await draw(3,{lightRefreshEvery:1,emitterBirthsPerStep:2});
+   assert.ok(cohort(refreshed).every(p=>p[3]===3&&Math.abs(p[4]-7)<1e-5),JSON.stringify(cohort(refreshed).map(p=>p.slice(3,8))));
+   assert.deepEqual(cohort(refreshed).map(p=>p.slice(8)),first.map(p=>p.slice(8)),'refresh cannot change material, support or survival');
+   illuminate(9);
+   const editedLight=await draw(3,{lightRefreshEvery:0},11);
+   assert.ok(cohort(editedLight).every(p=>p[3]===3&&Math.abs(p[4]-9)<1e-5),'authored lighting edits relight already-held carriers even with periodic refresh off');
+   assert.deepEqual(cohort(editedLight).map(p=>[...p.slice(0,4),...p.slice(8)]),cohort(refreshed).map(p=>[...p.slice(0,4),...p.slice(8)]));
+   illuminate(12);
+   assert.deepEqual((await draw(3,{lightRefreshEvery:0},11)).records,editedLight.records,'the same edit does not resample on subsequent draws');
+   const expired=await draw(4,{birthsEnabled:false,maxAge:1});
+   assert.ok(cohort(expired).every(p=>p[3]===0));
+   assert.deepEqual(await readBirthGenerations(d,owner,4),birthKeys);
+   const reborn=await draw(5);
+   assert.ok(cohort(reborn).every(p=>p[3]===1));
+   assert.deepEqual(await readBirthGenerations(d,owner,5),{epoch:birthKeys.epoch,values:[2,2,2,2]});
+   illuminate(7);owner.reset();
+   await draw(3,{emitterBirthsPerStep:2});
+   const lowerRate=cohort(await draw(4,{emitterBirthsPerStep:2,lightRefreshEvery:0})).filter(p=>p[3]>0);
+   assert.equal(lowerRate.length,2);
+   assert.ok(lowerRate.every(p=>Math.abs(p[4]-7)<1e-5),'new carriers receive initial illumination even with refresh disabled');
+   assert.ok(Math.abs(lowerRate.reduce((q,p)=>q+p[16]**2*p[19],0)-.25)<1e-6,'lower birth rate keeps the supplied volume');
+   illuminate(11);
+   const secondCohort=cohort(await draw(5,{emitterBirthsPerStep:2,lightRefreshEvery:0}));
+   assert.ok(secondCohort.every(p=>Math.abs(p[4]-(p[3]===1?11:7))<1e-5),'newborn lighting leaves earlier cached samples alone');
+   // The ray-born comparison can opt in to the same refresh; old presets
+   // keep their captured scattering until it is explicitly requested.
+   owner.reset();
+   d.queue.writeBuffer(dummy,0,new Float32Array([8,0,0,1,-.5,-.5,-.5,1,-.5,.5,1,1,3,0,0,0]));
+   source.samples=1;source.pixels=1;
+   const ray=(await draw(6,{acquisitionMode:1,acquisitionEnabled:true,refresh:1,lightRefreshEvery:0})).records.slice(0,24);
+   assert.equal(ray[4],5);assert.ok(ray[7]>0);
+   const relit=(await draw(7,{acquisitionMode:1,acquisitionEnabled:false,lightRefreshEvery:1})).records.slice(0,24);
+   assert.ok(Math.abs(relit[4]-11)<1e-5);assert.ok(relit[7]<0);
+   assert.equal(relit[3],ray[3]+1);
+   assert.deepEqual(relit.slice(8),ray.slice(8));
+  }finally{owner.dispose();grid.dispose();for(const resource of [sourceUniform,dummy,aperture,noise,collection,solid,target,depth,mask,planes,light])resource.destroy();}
+ });
+});
+
+test('production coverage curves change footprint and depth opacity on held carriers',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner})=>{
+  const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);
+  const settings={depthMode:2,depthSlices:4,depthScale:1,gain:0,scatteredGain:0};
+  const normal=await draw(0,settings), original=await owner.sample();
+  const centerAlpha=(pixels)=>Math.max(...[0,1,2,3].flatMap(y=>[0,1,2,3].map(x=>pixels[y*256+x*4+3])));
+  assert.ok(centerAlpha(normal)>10,'fixture has a visible opaque contribution');
+  const noExtinction=await draw(0,{...settings,coverage:{opacity:[[0,0],[1,1]]}});
+  assert.equal(centerAlpha(noExtinction),0,'opacity is sampled at birth and removes optical depth');
+  const hidden=await draw(0,{...settings,coverage:{footprint:[[0,0],[1,1]]}});
+  assert.ok(hidden.every(x=>x===0),'a zero footprint removes the carrier despite the pixel floor');
+  assert.deepEqual((await owner.sample()).records,original.records,'curve edits must not reset or evolve the retained records');
+  assert.deepEqual(await draw(0,settings),normal,'flat curves restore the image');
+ }));
+});

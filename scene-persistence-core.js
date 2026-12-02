@@ -24,6 +24,16 @@ function cloneJson(value) {
   return value === null ? null : JSON.parse(JSON.stringify(value));
 }
 
+function checkedOpticalParticleSetup(value){
+  if(value==null)return null;
+  if(typeof value!=='object'||Array.isArray(value)||!value.particles||
+    typeof value.particles!=='object'||Array.isArray(value.particles))throw Error('Invalid saved optical particle setup');
+  for(const name of ['source','simulationReaction','ambientBoundary','sharedLighting']){
+    if(value[name]!=null&&(typeof value[name]!=='object'||Array.isArray(value[name])))throw Error('Invalid saved optical particle '+name);
+  }
+  return cloneJson(value);
+}
+
 function normalizeSceneGroupRecord(record) {
   if (!record || typeof record !== 'object') throw new Error('Scene group record must be an object');
   const id = String(record.id || record.label || 'group');
@@ -153,6 +163,7 @@ export function planSceneRestore(data, { allowEmpty = false } = {}) {
   const activeObjectId = requestedActiveId || (Array.isArray(data.selectionIds)?null:objects.at(-1)?.id || null);
   return {
     schema: data.schema || null,
+    ...(data.opticalParticleSetup==null?{}:{opticalParticleSetup:checkedOpticalParticleSetup(data.opticalParticleSetup)}),
     materialLibrary,
     reflections:data.postprocessing?.reflections==null?null:resolveReflectionSettings(data.postprocessing.reflections),
     cameraViews: normalizeCameraViews(data.cameraViews),
@@ -178,6 +189,7 @@ export function planSceneRestore(data, { allowEmpty = false } = {}) {
 export function buildSceneDocument({
   timestamp = new Date().toISOString(),
   objects = [],
+  transientObjectIds = [],
   groups = [],
   materialLibrary = undefined,
   activeObjectId = null,
@@ -187,6 +199,7 @@ export function buildSceneDocument({
   provenance = null,
   composition = null,
   fireSettings = null,
+  opticalParticleSetup = null,
   flameDomainTranslation = undefined,
   flameDomainScale = 1,
   flameDomainFollowSource = true,
@@ -203,7 +216,10 @@ export function buildSceneDocument({
   backdrop = false,
   backdropBrightness = undefined,
 } = {}) {
-  const sceneObjects = objects.map(normalizeSceneObjectRecord);
+  const transient=new Set(transientObjectIds);
+  const sceneObjects = objects.filter(record=>!transient.has(record.id)).map(normalizeSceneObjectRecord);
+  if(transient.has(activeObjectId))activeObjectId=null;
+  if(Array.isArray(selectionIds))selectionIds=selectionIds.filter(id=>!transient.has(id));
   const liquidSetup = normalizeLocalLiquidSetup(localLiquid);
   if (sceneObjects.some(record => record.type === LOCAL_LIQUID_EMITTER_TYPE) && !liquidSetup) {
     throw new Error('Authored water emitters require a saved local liquid domain');
@@ -226,6 +242,7 @@ export function buildSceneDocument({
     schema: SCENE_SCHEMA,
     version: materialLibrary?12:sceneObjects.some(o=>o.repetition)||sceneGroups.some(g=>g.repetition)?SCENE_VERSION:fireSettings?10:8,
     timestamp,
+    ...(opticalParticleSetup==null?{}:{opticalParticleSetup:checkedOpticalParticleSetup(opticalParticleSetup)}),
     ...(materialLibrary?{materialLibrary:checkedMaterialDocument(materialLibrary)}:{}),
     objects: fireSettings ? authorFireObjects(sceneObjects,fireSettings,{translation:authoredFlameDomain,scale:flameDomainScale,followSource:flameDomainFollowSource,worldFrame:flameWorldFrame,collision:composition?.route?.volume_collision==='kiln'}) : sceneObjects,
     ...(fireSettings?{fireRendering:fireRenderingSettings(fireSettings)}:{}),

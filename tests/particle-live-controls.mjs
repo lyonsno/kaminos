@@ -2,12 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import definition from '../experiments/optical-particles.experiment.mjs';
+import {bindParticleNumber} from "../particle-number-control.mjs";
 import {opticalParticleSettings} from '../volume-optical-particles.mjs';
+import {createSceneEdits} from '../scene-edit-session.mjs';
 
-async function mounted({shared=false,inputs={},viewport=false}={}){
+async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
-  constructor(tag){super();this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
+  constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
   setAttribute(){}
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
@@ -15,19 +17,109 @@ async function mounted({shared=false,inputs={},viewport=false}={}){
  }
  document.createElement=t=>new Element(t);if(viewport)document.body=new Element('body');const native=new Map();document.getElementById=id=>native.get(id)??null;
  let accepted=opticalParticleSettings(),reaction=shared?{burnTime:3,cooling:50,heatRelease:6,sootYield:.1,smokeLife:90}:null,writes=[];
- const trace={settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},opticalParticleState:()=>({effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:1,sourceRaySteps:8}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ if(cohort){
+  const el=new Element('div');el.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});native.set('viewport',el);
+ }
+ let sourceControls={renderScale:1,raySteps:8};
+ let liveCohort={view:'off',phase:'off',acquisition:null},serial=0,timing=null;
+ const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({liveCohort,timings:timing,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
- document.defaultView={__kaminosVolumePrototype:runtime,Event};
- const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:()=>()=>{},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
+ document.defaultView={__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
+ let frame;
+ const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
- const all=el=>[el,...el.children.flatMap(all)];const field=key=>all(root).find(el=>el.dataset.particle===key);
+ const all=el=>[el,...el.children.flatMap(all)];const nodes=()=>all(root);const field=key=>all(root).find(el=>el.dataset.particle===key);
  Object.values(trace).forEach(rows=>{rows.length=0;});
- return {owner,document,field,writes,trace,native,accepted:()=>accepted,dispose:()=>owner.dispose()};
+ return {owner,document,field,nodes,writes,trace,native,setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
+ const x=await mounted();
+ const calls=[];
+ x.document.defaultView.kaminosScenePlayback={read:()=>({paused:true}),setPaused:value=>calls.push(value)};
+ try{
+  const toggle=x.field('showSeedNeighbors');toggle.checked=true;toggle.fire('change');await Promise.resolve();
+  assert.deepEqual(calls,[true]);assert.equal(x.accepted().showSeedNeighbors,true);
+  toggle.checked=false;toggle.fire('change');await Promise.resolve();
+  assert.deepEqual(calls,[true]);assert.equal(x.accepted().showSeedNeighbors,false);
+ }finally{await x.dispose();}
+});
+test('the seed tool holds on pick, consumes the complete gesture, and can reseed the same spot',async()=>{
+ const x=await mounted({cohort:true});
+ let paused=false;
+ const holds=[];
+ x.document.defaultView.kaminosScenePlayback={read:()=>({paused}),setPaused:value=>{paused=value;holds.push(value);}};
+ const viewport=x.native.get('viewport');
+ function pointer(type,pointerId=1){
+  const e=new Event(type,{cancelable:true});
+  Object.assign(e,{button:0,pointerId,clientX:300,clientY:240,isPrimary:true});
+  viewport.dispatchEvent(e);
+  return e;
+ }
+ try{
+  x.nodes().find(el=>el.textContent==='Pick a seed').fire('click');
+  assert.equal(paused,true,'arming holds the visible target before the pointer arrives');
+  assert.equal(pointer('pointerdown').defaultPrevented,true,'camera does not acquire the pick pointer');
+  assert.equal(pointer('pointerup').defaultPrevented,true,'camera does not receive an unmatched release');
+  assert.equal(paused,true);
+  assert.equal(x.trace.cohort.length,1);
+  const first=x.trace.cohort[0];
+  assert.deepEqual(first.pick.point,[-.25,1-480/600]);
+  assert.equal(pointer('pointerdown',2).defaultPrevented,false,'next pointer can navigate normally');
+  assert.equal(pointer('pointerup',2).defaultPrevented,false);
+  x.owner.operations.setPaused(false);
+  x.owner.operations.setLiveCohortView({view:'fresh'});
+  x.owner.operations.reseedLiveCohort();
+  assert.deepEqual(holds,[true,false,true]);
+  assert.deepEqual(x.trace.cohort.at(-1),{...first,view:'fresh'});
+ }finally{await x.dispose();}
+});
+
+test('abandoning an armed pick restores only the playback hold it acquired',async()=>{
+ const x=await mounted({cohort:true});
+ let paused=false;
+ const calls=[];
+ x.document.defaultView.kaminosScenePlayback={read:()=>({paused}),setPaused:value=>{paused=value;calls.push(value);}};
+ const button=()=>x.nodes().find(el=>['Pick a seed','Cancel seed pick'].includes(el.textContent));
+ try{
+  button().fire('click');
+  x.owner.operations.setLiveCohortView({view:'off'});
+  assert.deepEqual(calls,[true,false]);
+  button().fire('click');
+  button().fire('click');
+  assert.deepEqual(calls,[true,false,true,false]);
+  paused=true;
+  button().fire('click');
+  button().fire('click');
+  assert.equal(paused,true,'cancellation preserves an existing pause');
+  assert.deepEqual(calls,[true,false,true,false]);
+  paused=false;
+  button().fire('click');
+  await x.dispose();
+  assert.equal(paused,false,'leaving the experiment releases its unconsumed hold');
+ }finally{await x.dispose();}
+});
+
+test('GPU timings distinguish two picks on the same held simulation step',async()=>{
+ const x=await mounted({cohort:true,inputs:{particles:{liveTimings:true}}});
+ x.document.defaultView.kaminosScenePlayback={read:()=>({paused:true}),setPaused(){}};
+ const timing=acquisition=>({ok:true,identity:{step:24,cohort:{view:'original',acquisition,radiusCells:.25,footprint:1,held:true}},passes:{'cohort-choose':.12,raster:.3}});
+ const status=()=>x.nodes().find(element=>'sourceCohortTiming' in element.dataset).textContent;
+ try{
+  const pick={point:[0,0],pixelScale:[400,300]};
+  x.owner.operations.pickLiveCohort(pick);
+  x.setTiming(timing(1));
+  assert.match(status(),/seed acquisition/);
+  x.owner.operations.pickLiveCohort({...pick,point:[.2,0]});
+  assert.match(status(),/Waiting/,'the old pick does not supply timing for this one');
+  x.setTiming(timing(2));
+  assert.match(status(),/Seed pick 0.120 ms/);
+ }finally{await x.dispose();}
+});
+
 test('legacy proxy soot settings cannot silently rewrite the shared simulation on reopening',async()=>{
  const old=await mounted({shared:true,inputs:{particles:{sootYield:5,smokeLife:7}}});try{assert.equal(old.owner.read().effective.simulationReaction.sootYield,.1);assert.equal(old.owner.read().effective.simulationReaction.smokeLife,90);assert.equal(old.owner.read().settings.sootYield,.1,'versioned persistence captures the effective shared law');assert.equal(old.owner.read().settings.smokeLife,90);old.owner.operations.setReaction({sootYield:.3,smokeLife:70});assert.equal(old.owner.read().effective.simulationReaction.sootYield,.3);}finally{await old.dispose();}
  const current=await mounted({shared:true,inputs:{particles:{materialStateVersion:1,sootYield:.6,smokeLife:80}}});try{assert.equal(current.owner.read().effective.simulationReaction.sootYield,.6);assert.equal(current.owner.read().effective.simulationReaction.smokeLife,80);}finally{await current.dispose();}
@@ -68,7 +160,7 @@ test('material controls expose exchange, survival, follow acquisition and normal
   for(const key of ['reactionSeedLength','reactionSupportCoupling','carriedSmokeGain','generatedSmokeGain'])assert.equal(x.field(key),undefined,'obsolete proxy/split control must not be exposed');
   for(const key of ['exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness'])assert.equal(x.field(key).max,'1');
   for(const [key,value] of [['exchangeStrength',.25],['stateLife',.5],['followFraction',.8],['emissionFalloff',1.4]]){const input=x.field(key);input.classList.add('scrubbing');input.value=String(value);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],value);input.classList.remove('scrubbing');}
-  const view=x.field('debugView');assert.equal(view.children.length,9);view.value='7';view.fire('change');await Promise.resolve();assert.equal(x.accepted().debugView,7);assert.equal(x.trace.reset.length,0);
+  const view=x.field('debugView');assert.ok(view.children.some(option=>option.value==='7'),'keep the grouping view available');assert.ok(view.children.some(option=>option.value==='9'&&option.textContent==='Fine-flow stretch'));view.value='9';view.fire('change');await Promise.resolve();assert.equal(x.accepted().debugView,9);assert.equal(x.field('showRaymarch').disabled,true);assert.equal(x.field('phaseFilter').disabled,false);assert.equal(x.trace.reset.length,0);
  }finally{await x.dispose();}
 });
 test('effective proposal shares expose normalized weights and an unassigned remainder',async()=>{
@@ -95,6 +187,160 @@ test('untouched numeric controls preserve accepted precision and one edit publis
  }finally{await x.dispose();}
 });
 
-test('connected-field and cost gates share the live authoring path and preserve the population',async()=>{const x=await mounted();try{for(const key of ['exchangeEnabled','groupingEnabled','acquisitionEnabled','birthsEnabled','updateEnabled','reactionEnabled','transportEnabled','liveTimings','hud']){const input=x.field(key);assert.ok(input,key);assert.equal(input.type,'checkbox');input.checked=false;input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],false,key);}for(const [key,v] of [['exchangeHeat',20],['exchangeRate',100],['exchangeEvery',4],['acquisitionEvery',3],['exchangeSpacing',.125],['maxFootprint',1],['opticalCutoff',.001]]){const input=x.field(key);assert.ok(input,key);input.classList.add('scrubbing');input.value=String(v);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],v,key);}assert.equal(x.trace.reset.length,0,'live work controls cannot clear material');}finally{await x.dispose();}});
+test('connected-field and cost gates share the live authoring path and preserve the population',async()=>{const x=await mounted();try{for(const key of ['exchangeEnabled','groupingEnabled','acquisitionEnabled','birthsEnabled','updateEnabled','reactionEnabled','transportEnabled','liveTimings','hud']){const input=x.field(key);assert.ok(input,key);assert.equal(input.type,'checkbox');input.checked=false;input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],false,key);}for(const [key,v] of [['exchangeHeat',20],['exchangeRate',100],['exchangeEvery',4],['acquisitionEvery',3],['exchangeSpacing',.125],['opticalCutoff',.001]]){const input=x.field(key);assert.ok(input,key);input.classList.add('scrubbing');input.value=String(v);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],v,key);}assert.equal(x.trace.reset.length,0,'live work controls cannot clear material');}finally{await x.dispose();}});
 
 test('HUD visibility responds immediately to explicit controls inside the frame throttle window',async t=>{let clock=1000;t.mock.method(Date,'now',()=>clock);const x=await mounted({viewport:true});try{const hud=x.document.body.children[0];assert.equal(hud.style.display,'block');clock++;x.owner.operations.setOptions({hud:false});assert.equal(hud.style.display,'none');clock++;x.owner.operations.setOptions({hud:true});assert.equal(hud.style.display,'block');}finally{await x.dispose();}});
+
+test('Fill exposes a small active strength and accepts an exact typed zero',async()=>{
+ const x=await mounted({inputs:{particles:{depthMode:1,fillExtinction:.0001}}});
+ try{
+  const fill=x.field('fillExtinction');assert.equal(Number(fill.value),.0001,'a positive strength must never display as off');
+  x.document.activeElement=fill;fill.value='0';fill.fire('input');fill.fire('keydown',{key:'Enter'});await Promise.resolve();
+  assert.equal(x.accepted().fillExtinction,0);
+  assert.equal(x.trace.reset.length,0);
+ }finally{await x.dispose();}
+});
+
+test('hybrid march emission is independently editable and full reference ignores it',async()=>{
+ const x=await mounted({inputs:{particles:{showRaymarch:true,showParticles:true}}});
+ try{
+  const input=x.field('referenceEmission');assert.ok(input,'hybrid march emission control is missing');
+  assert.equal(Number(input.value),0);assert.equal(input.disabled,false);
+  input.classList.add('scrubbing');input.value='0.25';input.fire('input');await Promise.resolve();
+  assert.equal(x.accepted().referenceEmission,.25);
+  x.owner.operations.setOptions({showParticles:false});
+  assert.equal(input.disabled,true);assert.equal(x.accepted().referenceEmission,.25);
+ }finally{await x.dispose();}
+});
+
+test('the transport toggle is unavailable when the entire retained update is held',async()=>{
+ const x=await mounted();try{
+  assert.equal(x.field('transportEnabled').disabled,false);
+  x.owner.operations.setOptions({updateEnabled:false});
+  assert.equal(x.field('transportEnabled').disabled,true);
+  assert.equal(x.field('reactionEnabled').disabled,true);
+  assert.equal(x.accepted().transportEnabled,true,'holding the parent preserves the authored motion setting');
+  x.owner.operations.setOptions({updateEnabled:true});
+  assert.equal(x.field('transportEnabled').disabled,false);
+ }finally{await x.dispose();}
+});
+
+test('budget controls are adjacent and distinguish legacy, focused and emitter acquisition',async()=>{
+ const x=await mounted();try{
+  const fresh=x.field('acquisitionSamples'),slots=x.field('capacity'),replacement=x.field('refresh');
+  const rows=slots.parentNode.parentNode.children;
+  const position=input=>rows.indexOf(input.parentNode);
+  assert.equal(position(fresh),position(slots)+1);
+  assert.equal(position(replacement),position(fresh)+1);
+  assert.equal(fresh.disabled,false);assert.equal(replacement.disabled,false);
+  assert.equal(x.field('fineAcquisition').disabled,true);
+  x.owner.operations.setOptions({acquisitionMode:0,capacity:0});
+  assert.equal(fresh.disabled,true);assert.equal(replacement.disabled,false);
+  assert.equal(x.field('fineAcquisition').disabled,false);
+  assert.equal(x.field('followFraction').disabled,true,'legacy does not dispatch tracking');
+  x.owner.operations.setOptions({acquisitionMode:2,capacity:1024});
+  assert.equal(replacement.disabled,true);assert.equal(x.field('depthSupport').disabled,true);
+  assert.equal(x.field('emitterBirthsPerStep').disabled,false);
+  x.owner.operations.setOptions({projection:0,depthMode:0});
+  assert.equal(x.field('flowAlignment').disabled,true);assert.equal(x.field('depthSlices').disabled,true);
+ }finally{await x.dispose();}
+});
+
+test('programmatic coverage, pixel support and scene edits share chronological undo',async()=>{
+ const edits=createSceneEdits({read:()=>null,write:()=>{}});
+ const x=await mounted({edits});
+ let sceneValue=0;
+ edits.register('@other',{read:()=>({v:sceneValue}),check:v=>v,write:v=>{sceneValue=v.v;}});
+ try{
+  const first=x.accepted().coverage;
+  x.owner.operations.setCoverage({...first,footprint:[[0,1],[1,2]]});
+  const curve=x.accepted().coverage;
+  edits.apply('@other',{v:1},'Scene edit');
+  x.owner.operations.setOptions({coverage:{...curve,smoke:{...curve.smoke,radius:3}},pixelFloor:.25,gain:3});
+  assert.equal(edits.state().undoCount,3);
+  edits.undo();
+  assert.deepEqual(x.accepted().coverage,curve);assert.equal(x.accepted().pixelFloor,.5);assert.equal(x.accepted().gain,3);
+  assert.deepEqual(x.writes.at(-1).particles.coverage,curve,'undo persists the accepted settings');
+  edits.undo();assert.equal(sceneValue,0);
+  edits.undo();assert.deepEqual(x.accepted().coverage,first);
+  edits.redo();assert.deepEqual(x.accepted().coverage,curve);
+  edits.begin('@other','In-progress scene edit');edits.preview({v:2});
+ }finally{await x.dispose();}
+ assert.equal(edits.state().active?.id,'@other','closing Workbench cannot cancel an unrelated scene gesture');
+ assert.equal(sceneValue,2);edits.cancel();
+});
+
+test('keeps Beaming lighting settings opaque across shared lighting edits and scene restoration',async()=>{
+ const foreign={enabled:false,width:20,transportWidth:32,directions:12,gain:2};
+ const x=await mounted({inputs:{lighting:foreign}});
+ const win=x.document.defaultView, calls=[];
+ const makeOwner=()=>({configureLiveLighting(patch){calls.push(patch);if(patch&&('width' in patch||'transportWidth' in patch))throw Error('foreign lighting options');return patch&&{enabled:true,intervalMs:250,...patch};},liveLightingState:()=>({})});
+ try{
+  win.__kaminosSceneRadiance=makeOwner();
+  x.owner.operations.setLighting({gain:3});
+  assert.deepEqual(calls,[{gain:3}]);
+  assert.deepEqual(x.writes.at(-1).lighting,foreign);
+  assert.equal(x.writes.at(-1).sharedLighting.gain,3);
+  x.owner.operations.setLighting(null);
+  assert.deepEqual(x.writes.at(-1).lighting,foreign);
+  assert.equal(Object.hasOwn(x.writes.at(-1),'sharedLighting'),false);
+ }finally{await x.dispose();}
+});
+
+test('keeps the rejection visible after committing an invalid lighting edit',async()=>{
+ const input=new EventTarget();input.value='3';input.classList={contains:()=>false};
+ let failure;
+ const binding=bindParticleNumber({input,read:()=>4,apply:()=>{throw Error('even widths only');},onError:e=>{failure=e.message;},onAccepted:()=>{failure=null;}});
+ try{
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new Event('change'));
+  await Promise.resolve();
+  assert.equal(input.value,'4');
+  assert.equal(failure,'even widths only');
+ }finally{binding.dispose();}
+});
+
+test('transactional numeric entry keeps typed drafts out of history until committed',async()=>{
+ const input=new EventTarget();input.value='4';input.classList={contains:()=>false};
+ let value=4;const commits=[];
+ const binding=bindParticleNumber({input,read:()=>value,apply:v=>{value=v;commits.push(v);},onError:assert.fail,onAccepted:()=>{},typedCommit:'finish',delay:1});
+ try{
+  input.value='2';input.dispatchEvent(new Event('input'));await new Promise(resolve=>setTimeout(resolve,15));
+  assert.deepEqual(commits,[]);
+  input.value='2.5';input.dispatchEvent(new Event('input'));
+  assert.equal(binding.discardPending(),true);assert.equal(input.value,'4');assert.equal(binding.discardPending(),false);
+  input.value='2.5';input.dispatchEvent(new Event('input'));input.dispatchEvent(new Event('change'));
+  assert.deepEqual(commits,[2.5]);assert.equal(binding.discardPending(),false);
+ }finally{binding.dispose();}
+});
+
+test('scene snapshot includes accepted optical settings and the shared reaction even without another edit',async()=>{
+ const x=await mounted({shared:true,preview:true,inputs:{particles:{capacity:62000,expansion:1.7,phaseFilter:3,lightRefreshEvery:7},source:{renderScale:.6,raySteps:11},sharedLighting:{mode:'paced',intervalMs:90}}});
+ try {
+  x.owner.operations.setOptions({maxFootprint:44,coverage:{basis:'mixing',footprint:[[0,1],[.61,.75],[1,1.3]]}});
+  x.native.get('volume-reactant-cooling-time').value='17.25';
+  x.native.get('volume-reactant-cooling-time').fire('input');
+  const saved=JSON.parse(JSON.stringify(x.owner.snapshotInputs()));
+  assert.equal(saved.simulationReaction.cooling,17.25);
+  assert.equal(saved.particles.expansion,1.7);assert.equal(saved.particles.lightRefreshEvery,7);
+  assert.equal(saved.particles.maxFootprint,44);assert.equal(saved.particles.phaseFilter,3);
+  assert.deepEqual(saved.particles.coverage.footprint,x.accepted().coverage.footprint,'save the accepted curve points at their actual precision');
+  assert.deepEqual(saved.source,{renderScale:.6,raySteps:11},'do not save temporary viewport Preview limits over authored source controls');
+  assert.deepEqual(saved.sharedLighting,{mode:'paced',intervalMs:90},'unavailable lighting still preserves authored choices');
+  const y=await mounted({shared:true,inputs:saved});
+  try{assert.deepEqual(y.accepted().coverage,saved.particles.coverage);assert.equal(y.owner.read().effective.simulationReaction.cooling,17.25);assert.equal(y.accepted().capacity,62000);}
+  finally{await y.dispose();}
+ }finally{await x.dispose();}
+});
+
+test('typed reference steps remain visible even when the live viewport caps the march',async()=>{
+ const x=await mounted({preview:true,inputs:{particles:{showRaymarch:true},source:{raySteps:60}}});try{
+  const input=x.field('sourceRaySteps');
+  assert.equal(Number(input.value),60);
+  input.value='42';input.fire('input');input.fire('change');
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(x.owner.snapshotInputs().source.raySteps,42);
+  assert.equal(Number(input.value),42);
+  assert.equal(x.owner.read().effective.sourceRaySteps,12);
+ }finally{await x.dispose();}
+});

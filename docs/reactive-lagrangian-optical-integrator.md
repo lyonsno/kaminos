@@ -76,6 +76,12 @@ For stronger reaction-driven motion, begin by distinguishing the existing heat-d
 
 ## Source map
 
+### Held material support handoff reference
+
+`volume-particle-support-quadrature.mjs` integrates a finite ellipsoidal Gaussian along a world-space ray segment using its endpoints in the support's local sigma frame. The held binary split clips the same coefficient field at a plane in that frame. It composes emission and transmission in receiver-to-far order with the existing optical step functions. The two restricted fields partition the original support. They are a reference for replacement, not two independently resized billboards.
+
+The reference keeps support and path length separate from the camera footprint. It does not add fresh observations, deform the live particle pool, or treat the current billboard raster as a full three-dimensional Gaussian integral. To promote a split into the live sampler, the eventual child representation must pass the held parent/child transfer comparison and then preserve coverage as the material moves.
+
 - [Carrier state, reaction, motion and rendering](../volume-optical-particles.mjs)
 - [Acquisition and source-region proposal](../volume-particle-acquisition.mjs)
 - [Cell grouping and composition exchange](../volume-particle-exchange.mjs)
@@ -112,3 +118,46 @@ Viewport telemetry reports configured versus actual fresh budgets, update/draw s
 The material menu distinguishes **Grouping bins** (the count/scatter indexing) from **Exchange-neighborhood heat** (a trilinear gather from the actual last reduced field buffer). Field heat reports its sampled simulation step and remains explicitly unavailable before a field build. A held field can differ from current carried heat after reaction, transport or a spacing edit; the view retains the field’s own spacing and dimensions.
 
 Paused draws skip population update and birth passes. A paused acquisition-policy edit does not evaluate or mark a batch until simulation advances; explicit pool reset/structural bootstrap can still seed a new pool while paused. Birth-only updates remain possible with carrier advance disabled and reset their own renewal counters each advancing draw. Exchange telemetry separates `planned` allocation from `residentGrouping` and the last reduced `field`; the HUD keeps the field’s sample step and shows a different next plan explicitly. Visibility changes and explicit control edits bypass the HUD’s ordinary frame throttle.
+
+### Hold material and inspect the optical view
+
+The cockpit's **Pause simulation and particles** action uses shared scene playback. It holds the simulator and all retained-carrier evolution, births, exchange and incident-light refresh while camera navigation and rendering continue. Viewport Pause/Play preserves the current particle source identity; changing playback no longer clears the pool. Resume advances from the held state without replaying paused time.
+
+**Lock optical view** is independent from playback. It pins the last evaluated optical projection, splat planes and particle attenuation frame. The viewing camera can then orbit those world-space planes. Unlocking resumes integration aligned to the viewing camera. The control changes observation only; it does not resample or change carried composition. The locked projection is session state and is recaptured after a source reset.
+
+This is an inspection of the existing directional representation, not a new 3D optical-material model. While locked, the ordinary reference march and camera-grid extinction assist are visibly suspended. Particle attenuation uses the pinned frame; opaque scene geometry clips the current viewing camera only. Use the ordinary unlocked view for the normal combined scene. The effective state reports `materialHeld` and `opticalView`, including its matrix and solid-clipping scope.
+
+### A common integral direction
+
+**Edit integral direction**, beside the hold controls, selects an orange arrow
+in the native scene editor. Use Rotate (`R`) or Move (`G`) to change its pose.
+The arrow controls one common perspective optical frame for all retained
+particles. The ordinary viewing camera remains independent, during both held
+and live material evolution. **Use viewing camera** leaves this manual frame
+and returns to the viewing camera or the separate optical-view lock.
+
+The control changes the projection and depth integration of the existing
+retained material. Acquiring new material continues through the existing
+collector. It does not reacquire the simulated medium from the arrow view.
+Reference marching and the camera-grid extinction assist are suspended while
+the manual frame is active. Opaque scene clipping remains viewing-camera-only.
+The current optical pose is included in the experiment inputs and scene recipe;
+its arrow is an experiment-owned editor object.
+
+### Borrow the current material for packet lighting
+
+The native volume runtime exposes `submitOpticalParticleMaterial((encoder, frame, device) => …)`. A call queues a synchronously encoded consumer pass on the same device, after the material frame's renderer commands have been submitted. It returns the submitted source identity or an explicit unavailable reason. Bind the borrowed buffers read-only inside the callback; do not retain them or submit the callback's encoder yourself. The frame is the latest submitted Fine particle material for the current simulation step, including births from that draw. It is not a GPU completion receipt. The API performs no automatic lighting work, particle copy, or CPU readback.
+
+The shader preamble `PARTICLE_LIGHT_MATERIAL_WGSL` declares the production carrier/options layout and optical accessors. `particleLightIntrinsic` reads carried intrinsic emission; `particleLightExtinction` reads the unmasked soot extinction coefficient before display opacity and interval weighting. Use `particleLightIsActive` before using a carrier. `slots` is capacity, inactive rows can retain old coefficients, and the optical accessors return zero for those rows. Captured or already received light is not an intrinsic source. `particleLightBaseRadius` provides the authored three-axis support proposal before camera coverage, floor, ceiling and fade. The carrier's `shape.w` remains the acquisition/assignment interval. This API supplies neither a world-volume weight nor a normalized 3D transfer model; the bundle consumer must declare its support and weighting approximation.
+
+The frame identifies the pool epoch, simulation step, particle frame and `materialStamp`, and describes Fine-local coordinates and their world transform. `fine` and `sourceOptions` are the current Fine storage and its production sampling parameters; the consumer can use them to derive coherent packet motion. The stamp follows the view-independent coefficients, projection support, kernel profiles and lifetime fade used by the bundle solve. Cache against epoch, step and stamp; presentation frame numbers advance on a camera-only redraw. Coverage distinguishes emitter-born from camera-acquired material; in either mode unobserved material is unknown. Packet membership, temporal observation identity and light reconstruction belong to the bundle consumer.
+
+`frame.birthGenerations` is one borrowed GPU `u32` per slot, in the same order as `frame.particles`. A carrier key is `(identity.epoch, slot, birthGenerations[slot])` when the carrier is live and the counter is between 1 and `0xfffffffe`. Zero is an unwritten slot; `0xffffffff` marks saturation and cannot be used as a key. An accepted birth changes only its slot's counter. Retirement turns off the live bit but leaves the counter for the next birth. Advancement and held draws preserve the counter; pool reset clears it under a new epoch. History consumers must copy the selected keys and observations in their callback, not retain the borrowed buffers. A matching key identifies a surviving carrier; it does not establish packet membership, deformation, or unchanged path transmission.
+
+### Return packet incident light to the fine particles
+
+`setOpticalParticleIncident({identity, centers, radiance, receiverCount, grid, maxAgeSteps})` borrows same-device storage buffers: `centers[i]` is a Fine-local `vec4(center.xyz, supportRadius)`; `radiance[i]` is a `vec4(sphericalMeanIncident.rgb, valid)` already normalized by `4π`. A supported zero is valid and participates in interpolation; unsupported receivers do not. Supply the material identity returned by the material query. An older epoch, obsolete material stamp or future source is rejected; only the current or immediately previous simulation step may be admitted (`maxAgeSteps` can be 0 or 1, default 1). Individual historical observations within the solver may be older; their reconstructed field is stamped with the material actually used to evaluate it. Call with `null` to restore the legacy light route. The producer must keep the buffers live and their contents coherent through consumption. The effective render receipt includes source, age, receiver count, and route.
+
+The renderer indexes receiver centers on the GPU using `grid = {origin, dims, pitch}` in Fine-local coordinates. It gathers all overlapping supports at the carrier's current position and normalizes their compact weights; the grid contains no light values. Choose the grid to enclose the receiver centers. A center outside that grid triggers an exact all-receiver fallback rather than dropping that receiver. The indexed stencil expands with the actual maximum receiver radius. Both the grid resolution and its cost are separate from the receiver supports.
+
+This first route uses **packet incident only** in place of legacy captured/field scatter while its input is admitted, including zero in an uncovered region. The receipt distinguishes it from legacy fallback; this slice does not yet separate the legacy external/world term from pre-combined lighting. The packet term uses its own data and the authored scattered-light gain; it does not require a legacy light field. Current soot, extinction factor, and albedo convert mean incident radiance to scattered source once. Intrinsic emission is unchanged; packet scatter uses the extinction profile in the final raster, and the depth/extinction resolve stays shared.
