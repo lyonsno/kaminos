@@ -114,3 +114,16 @@ test('inspection progress records actual relaxation steps and completed geometry
     stage:'geometry',completed:state.grainCount,total:state.grainCount,triangles:source.triangles.length,
   });
 });
+
+test('a packed integral rejects mismatched material references before GPU upload',async()=>{
+  const {SurfaceTeacher}=await import('../surface-teacher.mjs');
+  const {packSurfaceTriangles}=await import('../scene-light-visibility.mjs');
+  const triangles=[{a:[0,0,0],b:[1,0,0],c:[0,1,0],materialIndex:1}];
+  const packed=packSurfaceTriangles(triangles,2);
+  const materials=[{color:[.5,.5,.5],roughness:.9,metalness:0}];
+  const teacher={buffer(){assert.fail('invalid material reached GPU upload');}};
+  for(const source of [{triangles},{packed}]){
+    assert.throws(()=>SurfaceTeacher.prototype.setScene.call(teacher,{...source,materials}),
+      /each triangle must address an existing material/);
+  }
+});

@@ -24,11 +24,19 @@ export class SurfaceTeacher {
  setScene({triangles,packed,materials,lights=[]}){
   if(!Array.isArray(materials)||!materials.length||materials.some(m=>!finite3(m.color)||m.color.some(v=>v<0||v>1)||!Number.isFinite(m.roughness)||m.roughness<0||m.roughness>1||!Number.isFinite(m.metalness)||m.metalness<0||m.metalness>1))throw Error('physical material colors, roughness and metalness required');
   if(lights.some(l=>!finite3(l.position)||!finite3(l.color)||l.color.some(v=>v<0)||!['directional','point','spot'].includes(l.type)||l.type==='directional'&&Math.hypot(...l.position)===0||l.type==='spot'&&(!finite3(l.direction)||Math.hypot(...l.direction)===0||!Number.isFinite(l.angle)||l.angle<=0||l.angle>=Math.PI/2||!Number.isFinite(l.penumbra)||l.penumbra<0||l.penumbra>1)))throw Error('finite directional, inverse-square point or nonzero spot direction required');
+  const prepacked=packed!=null;
   packed??=packSurfaceTriangles(triangles,materials.length);
   if(!(packed.nodes instanceof Float32Array)||!packed.nodes.length||packed.nodes.length%12||
     !(packed.triangles instanceof Float32Array)||!Number.isSafeInteger(packed.triangleCount)||packed.triangleCount<0||
     packed.triangles.length!==Math.max(1,packed.triangleCount)*12)
    throw Error('packed surface geometry requires complete BVH and triangle buffers');
+  if(prepacked){
+   for(let i=0;i<packed.triangleCount;i++){
+    const materialIndex=packed.triangles[i*12+3];
+    if(!Number.isSafeInteger(materialIndex)||materialIndex<0||materialIndex>=materials.length)
+     throw Error('each triangle must address an existing material');
+   }
+  }
   const materialData=new Float32Array(materials.length*8);materials.forEach((m,i)=>materialData.set([...m.color,1,m.roughness,m.metalness,0,0],i*8));
   const lightData=new Float32Array(Math.max(1,lights.length)*16);lights.forEach((l,i)=>{const direction=l.type==='spot'?l.direction.map(v=>v/Math.hypot(...l.direction)):[0,0,-1];lightData.set([...l.position,l.type==='spot'?2:l.type==='point'?1:0,...l.color,0,...direction,Math.cos(l.angle??0),Math.cos((l.angle??0)*(1-(l.penumbra??0))),0,0,0],i*16);});
   const next=[this.buffer('surface teacher BVH nodes',packed.nodes),this.buffer('surface teacher triangles',packed.triangles),this.buffer('surface teacher materials',materialData),this.buffer('surface teacher lights',lightData)];
