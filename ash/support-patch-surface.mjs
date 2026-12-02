@@ -46,16 +46,20 @@ export function createSupportPatchSurface() {
   const tiles = new Map();
   const floorMaterials = createFloorHistoryMaterials(material);
   let rebuilds = 0;
+  let displayedField = null;
   return {
     root,
     clear() {
       for (const mesh of tiles.values()) {root.remove(mesh);mesh.geometry.dispose();}
       tiles.clear();
       floorMaterials.clear();
+      displayedField = null;
     },
     update(field) {
+      const reconstruct = displayedField !== field;
+      if (reconstruct && displayedField) this.clear();
       for (const surface of field.footprints) {
-        if (!surface.changed) continue;
+        if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;
         const previous = tiles.get(key);
         const geometry = makeFootprintSurface(surface);
@@ -72,7 +76,7 @@ export function createSupportPatchSurface() {
         rebuilds++;
       }
       const work = new Map();
-      for (const {support, i, j} of field.takeDirty()) {
+      for (const {support, i, j} of field.takeDirty(reconstruct)) {
         // The surface stencil shares border samples between neighboring tiles.
         for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
           work.set(`${support}/${i + dx},${j + dz}`, [support, i + dx, j + dz]);
@@ -91,7 +95,8 @@ export function createSupportPatchSurface() {
         tiles.set(key, mesh);
         rebuilds++;
       }
-      floorMaterials.update(field,tiles);
+      floorMaterials.update(field,tiles,reconstruct);
+      displayedField = field;
       return work.size;
     },
     read() {return {surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},

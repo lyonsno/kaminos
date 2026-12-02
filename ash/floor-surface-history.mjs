@@ -78,7 +78,10 @@ export function createFloorHistory(tileSize, pitch, height) {
       }
     }
   }
-  return {cells,record,erode,materialChanged,sample,takeChanged() {
+  return {cells,record,erode,materialChanged,sample,takeChanged(includeRetained = false) {
+    if (includeRetained) {
+      for (const [key,tile] of tiles) for (const index of tile.keys()) dirty(key,index);
+    }
     const work = new Map(changed);
     changed.clear();
     return work;

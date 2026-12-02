@@ -32,11 +32,11 @@ export function createFloorHistoryMaterials(baseMaterial) {
     tiles.set(id,tile);
     return tile;
   }
-  function update(field,meshes) {
+  function update(field,meshes,includeRetained) {
     const history = field.floorHistory;
     if (!history) return;
     const cells = history.cells, side = cells*grainSamples;
-    for (const [id,indices] of history.takeChanged()) {
+    for (const [id,indices] of history.takeChanged(includeRetained)) {
       const [i,j] = id.split(',').map(Number);
       let tile = tiles.get(id);
       for (const index of indices) {
