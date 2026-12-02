@@ -257,3 +257,31 @@ test('fallout on a mesh footprint meets the rendered ash triangle at the interio
   }
  }finally{surface.dispose();}
 });
+
+test('on a sloped receiver a falling packet crosses the rendered coating before landing',async()=>{
+ const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+ const {Raycaster,Vector3}=await import('../lib/three.core.js');
+ const field=createFlumpf({rail:null,receivers:[{
+  id:'slope',pitch:.04,minX:0,minZ:0,width:11,depth:11,sample:x=>.6+.5*x,
+ }]});
+ const deposit=.0000032, incoming=.0000003;
+ field.depositColumn(.22,.22,deposit);
+ const x=.205,z=.22;
+ const surface=createSupportPatchSurface();
+ try {
+  surface.update(field);
+  surface.root.updateMatrixWorld(true);
+  const visible=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(surface.root,true)[0];
+  assert.ok(visible);
+  assert.ok(Math.abs(field.column(x,z,1).y-visible.point.y)<1e-6,'contact must meet the displayed slope');
+  const below=visible.point.y-.001;
+  assert.ok(field.column(x,z,below).y<=below,'fallout below the coat still sees the bare roof');
+  field.emit({x,z,y:.7105,volume:incoming});
+  field.advance(.01);
+  assert.equal(field.parcels.length,1,'the flake is still above the coating');
+  for(let i=0;i<30&&field.active();i++)field.advance(.01);
+  assert.equal(field.active(),false);
+  assert.equal(field.patchCount('floor'),0);
+  close(field.volume(),deposit+incoming);
+ }finally{surface.dispose();}
+});

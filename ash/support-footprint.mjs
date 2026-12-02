@@ -87,32 +87,33 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     dirty = true;
   }
 
-  function quad(cell) {
+  function geometry(cell) {
     if (cell.quad) return cell.quad;
-    const positions = [];
+    const positions = [], bare = [];
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
-      let height = 0, samples = 0;
+      let base = 0, thickness = 0, samples = 0;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
         const neighbor = neighbors(cell.i+dx,cell.j+dz);
         if (neighbor && Math.abs(neighbor.y-cell.y) <= .8 * pitch) {
-          height += neighbor.y + neighbor.thickness;
+          base += neighbor.y;
+          thickness += neighbor.thickness;
           samples++;
         }
       }
+      bare.push(Math.fround(base/samples));
       positions.push(
-        Math.fround(minX+(cell.i+(du+1)/2)*pitch), Math.fround(height/samples+.001),
+        Math.fround(minX+(cell.i+(du+1)/2)*pitch), Math.fround((base+thickness)/samples+.001),
         Math.fround(minZ+(cell.j+(dv+1)/2)*pitch),
       );
     }
-    cell.quad = positions;
-    return positions;
+    cell.quad = {positions,bare};
+    return cell.quad;
   }
 
   function contact(x,z,ceiling) {
     if (x < left || x > right || z < front || z > back) return null;
     const i = Math.floor((x-minX)/pitch), j = Math.floor((z-minZ)/pitch);
-    const cell = neighbors(i,j);
-    let hit = cell && cell.y <= ceiling ? {cell,y:cell.y} : null;
+    let hit = null;
     const ii = [i], jj = [j];
     // Float32 corners in the displayed mesh can straddle the analytic grid.
     if (x <= Math.fround(minX + i*pitch)) ii.push(i-1);
@@ -121,13 +122,18 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if (z >= Math.fround(minZ + (j+1)*pitch)) jj.push(j+1);
     for (const v of jj) for (const u of ii) {
       const candidate = neighbors(u,v);
-      if (!candidate?.thickness || candidate.y > ceiling) continue;
-      const p = quad(candidate);
+      if (!candidate) continue;
+      const {positions:p,bare} = geometry(candidate);
       if (x < p[0] || x > p[3] || z < p[2] || z > p[8]) continue;
       const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
-      const y = dx+dz<=1
-        ? (1-dx-dz)*p[1] + dx*p[4] + dz*p[7]
-        : (dx+dz-1)*p[10] + (1-dz)*p[4] + (1-dx)*p[7];
+      // Both surfaces share the triangulation. A center-height sample is
+      // unable to represent either half of a sloped cell.
+      const height = (a,b,c,d) => dx+dz<=1
+        ? (1-dx-dz)*a + dx*b + dz*c
+        : (dx+dz-1)*d + (1-dz)*b + (1-dx)*c;
+      const baseY = height(...bare);
+      const ashY = candidate.thickness ? height(p[1],p[4],p[7],p[10]) : Infinity;
+      const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
     }
     return hit;
@@ -165,7 +171,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, area, neighbors, land, quad, contact, relax,
+    id, pitch, area, neighbors, land, contact, relax,
+    quad(cell) {return geometry(cell).positions;},
     get pending() {return unstable.size;},
     locate(x,z) {return neighbors(Math.floor((x - minX) / pitch), Math.floor((z - minZ) / pitch));},
     crown(minY) {
