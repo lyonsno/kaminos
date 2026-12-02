@@ -10722,7 +10722,7 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
-let neutralEnvironmentMap;
+let pendingEnvironmentMap, neutralEnvironmentMap;
 const environmentLoader = createEnvironmentLoader({
   presets: HDR_ENVS,
   async load(url) {
@@ -10741,7 +10741,7 @@ const environmentLoader = createEnvironmentLoader({
   },
   apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
   fallback: () => neutralEnvironmentMap ||= createProceduralEnv(),
-  placeholder: createPendingEnvironment,
+  placeholder: () => pendingEnvironmentMap ||= createPendingEnvironment(),
   changed(state) {
     const label = HDR_ENVS[state.name]?.label || 'Environment';
     const el = document.getElementById('env-loading');
@@ -12504,6 +12504,7 @@ async function initScene() {
       for(const graph of giOutputGraphs.values())graph.fireLightFieldPass?.dispose();
       giOutputGraphs.clear();fireLightFieldPass=null;
       sceneFlameHDR?.dispose();sceneFlameHDR=null;sceneBloom.dispose();
+      pendingEnvironmentMap?.dispose();pendingEnvironmentMap=null;
       neutralEnvironmentMap?.dispose();neutralEnvironmentMap=null;
       scene.environment=null;scene.background=null;pmremGenerator.dispose();
       const old=renderer,canvas=old.domElement,size=old.getSize(new THREE.Vector2());
@@ -12801,15 +12802,21 @@ function applyEnvironmentParameters(value=sceneEnvironment.read()) {
 }
 
 function createPendingEnvironment() {
-  // PMREM needs at least 16px cube faces: a 64x32 equirectangular source.
-  // Generate neutral radiance locally so even the preview download can wait.
-  const pixels = new Float32Array(64 * 32 * 4);
-  for (let i = 0; i < pixels.length; i += 4) pixels.set([.18, .18, .18, 1], i);
-  const texture = new THREE.DataTexture(pixels, 64, 32, THREE.RGBAFormat, THREE.FloatType);
-  texture.mapping = THREE.EquirectangularReflectionMapping;
+  // Filtering constant radiance leaves it constant at every roughness. Fill
+  // Three's minimum CubeUV atlas directly instead of compiling PMREM at boot.
+  const faceSize = 16;
+  const width = 3 * faceSize * 7, height = 4 * faceSize;
+  const pixels = new Uint16Array(width * height * 4);
+  const gray = THREE.DataUtils.toHalfFloat(.18), opaque = THREE.DataUtils.toHalfFloat(1);
+  pixels.fill(gray);
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = opaque;
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  texture.mapping = THREE.CubeUVReflectionMapping;
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
-  try { return pmremGenerator.fromEquirectangular(texture).texture; }
-  finally { texture.dispose(); }
+  return texture;
 }
 
 function createProceduralEnv() {
@@ -13538,12 +13545,15 @@ async function prepareSavedSceneAssets(records,requestId,setup){
   await stageSceneLowLodStandIns(records,requestId,setup?.startupGroups??[]);
   if(!current())throw Error('Scene load superseded');
   sceneArrivalState.coarseObjects=[...activeSceneStandIns.values()].filter(row=>row.root).length;
-  // Let the complete small scene paint before source decoding competes for the main thread.
-  await sceneLightingPreparation?.whenIdle();window._kaminosDirty?.();
-  let presented=await presentSceneCoarseFrame?.(requestId);
-  await new Promise(requestAnimationFrame);
-  if(presented)presented=await presentSceneCoarseFrame(requestId);
-  await new Promise(requestAnimationFrame);
+  let presented = false;
+  if (sceneArrivalState.coarseObjects) {
+    // Let the complete small scene paint before source decoding competes for the main thread.
+    await sceneLightingPreparation?.whenIdle();window._kaminosDirty?.();
+    presented=await presentSceneCoarseFrame?.(requestId);
+    await new Promise(requestAnimationFrame);
+    if(presented)presented=await presentSceneCoarseFrame(requestId);
+    await new Promise(requestAnimationFrame);
+  }
   if(!current())throw Error('Scene load superseded');
   sceneArrivalState.coarsePresented=presented===true;
   if(presented)window.dispatchEvent(new CustomEvent('kaminos-scene-coarse-ready',{detail:{...sceneArrivalState}}));
@@ -28173,7 +28183,7 @@ sceneInitialization.then(async () => {
   environmentLoaded.then(()=>{preferencesStartupSettled=true;},()=>{preferencesStartupSettled=true;startupDefaultsSkipReason='startup-failed';});
   const volumeLoaded = startupSceneAdmission.then(admission => {
     if (admission === startupSceneRedirect) return null;
-    const fireBoot = fireAtBoot(new URLSearchParams(location.search), startupSceneHash);
+    const fireBoot = fireAtBoot(new URLSearchParams(location.search), startupSceneHash, admission.plan);
     window.__kaminosFireBoot = fireBoot;
     if (!fireBoot.boot) return null;
     return initKaminosVolumeRoute().catch(error => {
@@ -28240,7 +28250,7 @@ sceneInitialization.then(async () => {
   initKaminosFingerFluidBenchRoute();
   initKaminosFingerJuiceHostRoute();
   initKaminosFingerJuiceTabRoute();
-}).catch(err => {
+}).catch(async err => {
   startupSceneText = null;
   rejectWorkbenchViewerReady(err);
   console.error('initScene failed:', err);
@@ -28254,7 +28264,8 @@ sceneInitialization.then(async () => {
   initEnvButtons();
   loadDemoButtons();
   restoreSettings();
-  if (fireAtBoot(new URLSearchParams(location.search), new URLSearchParams(location.hash.slice(1))).boot) initKaminosVolumeRoute().catch(reportKaminosVolumeRouteInitFailure);
+  const {plan} = await startupSceneAdmission;
+  if (fireAtBoot(new URLSearchParams(location.search), startupSceneHash, plan).boot) initKaminosVolumeRoute().catch(reportKaminosVolumeRouteInitFailure);
   initWorldChambersRoute();
   initKaminosFingerFluidBenchRoute();
   initKaminosFingerJuiceHostRoute();

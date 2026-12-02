@@ -2,8 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import * as THREE from 'three';
-import PMREMGenerator from 'three/src/renderers/common/extras/PMREMGenerator.js';
+import * as THREE from '../lib/three.core.js';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX || new URL('../index.html',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('async function loadEnvironment('),source.indexOf('\nfunction applyEnvMap('));
@@ -27,14 +26,22 @@ test('ordinary scene restore holds full-detail work until restoration settles an
  frames.shift()();assert.equal(held,0);
 });
 
-test('pending environment supports the renderer minimum PMREM mip resolution',()=>{
+test('the initial environment supplies a neutral cubeUV atlas without a render',()=>{
  const start=source.indexOf('function createPendingEnvironment('),end=source.indexOf('\nfunction createProceduralEnv(',start);
- const sizing={_setSize:PMREMGenerator.prototype._setSize};
- const c={THREE,pmremGenerator:{fromEquirectangular(texture){
-  PMREMGenerator.prototype._setSizeFromTexture.call(sizing,texture);return {texture:{}};
- }}};
- vm.runInNewContext(source.slice(start,end),c);c.createPendingEnvironment();
- // The installed PMREMGenerator has LOD_MIN=4 (16px faces); smaller inputs
- // produce an undersized atlas, even though its texture object exists.
- assert.ok(sizing._cubeSize>=16,'placeholder must populate the PMREM minimum 16px cube faces');
+ const c={THREE,pmremGenerator:{fromEquirectangular(){assert.fail('constant radiance must not run PMREM');}}};
+ vm.runInNewContext(source.slice(start,end),c);const texture=c.createPendingEnvironment();
+ // A valid atlas has room for 16 px faces and CubeUV's seven extra roughness levels.
+ assert.equal(texture.mapping,THREE.CubeUVReflectionMapping);
+ assert.equal(texture.colorSpace,THREE.LinearSRGBColorSpace);
+ assert.equal(texture.type,THREE.HalfFloatType);
+ assert.equal(texture.image.width,3*16*7);
+ assert.equal(texture.image.height,4*16);
+ assert.equal(texture.minFilter,THREE.LinearFilter);
+ assert.equal(texture.magFilter,THREE.LinearFilter);
+ assert.equal(texture.generateMipmaps,false);
+ assert.ok(texture.version>0,'the first draw must upload the atlas');
+ assert.equal(texture.image.data.length,texture.image.width*texture.image.height*4);
+ const gray=THREE.DataUtils.toHalfFloat(.18),one=THREE.DataUtils.toHalfFloat(1);
+ assert.ok(texture.image.data.every((value,index)=>value===(index%4===3?one:gray)));
+ texture.dispose();
 });
