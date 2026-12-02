@@ -109,7 +109,7 @@ test('a native transform suspends and rebases an unheld domain edit',()=>{
 for(const independent of [null,.49])test(`failed create restores only its own GI change (${independent??'unchanged'})`,async()=>{
  let scale=.73,disposed=false;
  const session={async attach(root){return {id:'fixture',root};},async dispose(){disposed=true;}};
- const host={controls:{document:{defaultView:{}}},scene:{async open(){return session;},renderer:()=>({domElement:{parentElement:{}}}),camera:()=>({}),navigation(){if(independent!==null)scale=independent;return {};}},rendering:{readGI:()=>({resolutionScale:scale}),gi(value){scale=value.resolutionScale;}}};
- await assert.rejects(definition.create({host,inputs:{place:{schema:'invalid'}},record(){}}),/place allocation/);
+ const host={controls:{document:{defaultView:{}}},scene:{async open(){return session;},renderer:()=>({domElement:{parentElement:{}}}),camera:()=>({}),navigation(){if(independent!==null)scale=independent;throw Error('controller construction failed');}},rendering:{readGI:()=>({resolutionScale:scale}),gi(value){scale=value.resolutionScale;}}};
+ await assert.rejects(definition.create({host,inputs:{},record(){}}),/controller construction failed/);
  assert.equal(disposed,true);assert.equal(scale,independent??.73);
 });

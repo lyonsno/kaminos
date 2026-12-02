@@ -1,3 +1,4 @@
+import {stockroomPlaceRecordDomain} from './stockroom-place-record.mjs';
 import {ashSourceRecordDomain} from './ash/source-object.mjs';
 import {ashRecordDomain} from './ash/scene-record.mjs';
 import {brazierRoomRecordDomain} from './brazier-room-record.mjs';
@@ -13,7 +14,7 @@ import {neumipCarrierRecordDomain} from './neumip-carrier.mjs';
 import {fireUnitRecordDomain} from './fire-unit-record.mjs';
 
 export const sceneRecordDomains=Object.freeze([
-  ...sceneAssetRecordDomains,cameraRecordDomain,spotLightRecordDomain,proceduralMeshRecordDomain,
+  ...sceneAssetRecordDomains,stockroomPlaceRecordDomain,cameraRecordDomain,spotLightRecordDomain,proceduralMeshRecordDomain,
   {...proceduralMeshRecordDomain,type:'burner-bed'},fireSourceRecordDomain,fireDomainRecordDomain,
   localLiquidRecordDomain,promptReliefRecordDomain,neumipCarrierRecordDomain,brazierRoomRecordDomain,ashRecordDomain,ashSourceRecordDomain,fireUnitRecordDomain,
 ]);

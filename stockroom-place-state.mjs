@@ -1,3 +1,4 @@
+import {checkedHatches,cutDeck,hatchEdges,hatchStock} from './stockroom-hatch.mjs';
 const copy=x=>structuredClone(x);
 const finite=(x,n)=>{if(!Number.isFinite(x))throw Error(`Finite ${n} required`);return x;};
 const pair=(x,n)=>{if(!Array.isArray(x)||x.length!==2)throw Error(`Two ${n} coordinates required`);return x.map(v=>finite(v,n));};
@@ -23,7 +24,7 @@ export function checkedPlace(value){
  const height=finite(value.height,'deck height'),pitch=finite(value.pitch,'member pitch');if(height<=.4||pitch<=.06)throw Error('Deck height and member pitch must accommodate construction');
  const insert=copy(value.insert);insert.center=pair(insert.center,'insert center');insert.half=pair(insert.half,'insert size');
  if(insert.half.some(v=>v<=.04)||typeof insert.fitted!=='boolean'||finite(insert.clearance,'clearance')<0||finite(insert.angle,'angle')<0||insert.angle>Math.PI*.92)throw Error('A finite prepared insert and articulation are required');
- return {schema:value.schema,mode:value.mode,realization:value.realization,height,pitch,regions,selected:ids.has(value.selected)?value.selected:null,insert,stage:'idle'};
+ return {schema:value.schema,mode:value.mode,realization:value.realization,height,pitch,regions,hatches:checkedHatches(value.hatches),selected:ids.has(value.selected)?value.selected:null,insert,stage:'idle'};
 }
 function profileAt(knots,t){
  if(t<=knots[0][0])return knots[0][1];
@@ -63,7 +64,7 @@ export function planPlace(model){
  }
  const insert={present:true,...copy(p.insert),height:h+.025,hostSupported:false};
  if(p.insert.fitted){const r=receiverRegion(p);insert.hostSupported=[[-1,-1],[-1,1],[1,-1],[1,1]].every(([x,z])=>samplePlace(p,r.center[0]+x*(r.half[0]+.08),r.center[1]+z*(r.half[1]+.08))<=0);}
- return {bounds,boards,frame,edges,insert};
+ return cutDeck({bounds,boards,frame,edges,insert},p.hatches);
 }
 export function westSpan(r,z,reach){
  const c=r.center[1],h=r.half[1];
@@ -96,14 +97,32 @@ export function createPlaceAuthoring(input=initialPlace()){
  const read=()=>({...copy(model),stage:gesture?.kind==='fit'?'fitting':gesture?'shaping':'idle',depth:history.length});
  const id=()=>{let n=1;while(model.regions.some(r=>r.id===`region:${n}`))n++;return `region:${n}`;};
  return {read,model:()=>copy(model),
+  cutHatch(rect){
+   const p=model; if(p.realization!=='deck')throw Error('Resolve the deck before cutting');
+   const stock=hatchStock(planPlace({...p,hatches:[]}).boards,rect,p.hatches);
+   let n=1;while(p.hatches.some(h=>h.id==='hatch:'+n))n++;
+   const id='hatch:'+n;apply(next=>next.hatches.push({id,rect:[...rect],edge:null,angle:0,stock}));return id;
+  },
   mode(value){return apply(p=>p.mode=value);},realize(value){return apply(p=>p.realization=value);},height(value){return apply(p=>p.height=value);},
   select(value){idle();if(value!==null&&!model.regions.some(r=>r.id===value))throw Error('Unknown region');model.selected=value;return read();},
   add(role,{center,half,shape='ellipse'}){const name=id();return apply(p=>{p.regions.push(region({id:name,role,center,half,shape}));p.selected=name;});},
   remove(value=model.selected){return apply(p=>{if(!p.regions.some(r=>r.id===value))throw Error('Unknown region');p.regions=p.regions.filter(r=>r.id!==value);p.selected=null;});},
   begin(spec){idle();if(['boundary','move'].includes(spec.kind)&&!model.regions.some(r=>r.id===spec.id))throw Error('Unknown region');if(['boundary','create'].includes(spec.kind)&&(![0,1].includes(spec.axis)||![-1,1].includes(spec.sign)))throw Error('An explicit region boundary is required');if(spec.kind==='create'){if(model.mode!=='establish')throw Error('Enter Establish to allocate a region');region({id:'preview',role:spec.role,shape:'ellipse',center:spec.center,half:[spec.radius,spec.radius]});}if(['fit','fold'].includes(spec.kind)&&model.mode!=='work')throw Error('Enter Work for fitting or articulation');if(spec.kind==='fold'&&!model.insert.fitted)throw Error('Fit the insert before articulating it');
    if(spec.kind==='span'){const r=model.regions.find(r=>r.id===spec.id);if(!r?.west)throw Error('A prepared boundary is required');if(finite(spec.reach,'span reach')<=0)throw Error('Positive span reach required');if(Math.abs(finite(spec.z,'span center')-r.center[1])>=r.half[1])throw Error('Span center must be inside the prepared boundary');}
-   if(!['boundary','move','fit','fold','create','span'].includes(spec.kind))throw Error('Unknown intervention');gesture={...copy(spec),id:spec.kind==='create'?id():spec.id,before:copy(model)};return read();},
+   if(['moveHatch','swingHatch'].includes(spec.kind)){
+    if(model.realization!=='deck'||!model.hatches.some(h=>h.id===spec.id))throw Error('Select an opening on the deck');
+    if(spec.kind==='swingHatch'&&!hatchEdges.includes(spec.edge))throw Error('Pick a hatch edge');
+   }
+   if(!['moveHatch','swingHatch','boundary','move','fit','fold','create','span'].includes(spec.kind))throw Error('Unknown intervention');gesture={...copy(spec),id:spec.kind==='create'?id():spec.id,before:copy(model)};return read();},
   preview(value){if(!gesture)throw Error('Take up an intervention first');const p=copy(gesture.before),g=gesture;
+   if(g.kind==='moveHatch'){
+    const offset=pair(value,'hatch offset'),h=p.hatches.find(h=>h.id===g.id);
+    h.rect=h.rect.map((v,i)=>v+offset[i%2]);
+    hatchStock(planPlace({...p,hatches:[]}).boards,h.rect,p.hatches.filter(other=>other!==h));
+   }
+   if(g.kind==='swingHatch'){
+    const h=p.hatches.find(h=>h.id===g.id);h.edge=g.edge;h.angle=Math.min(Math.PI/2,Math.max(0,finite(value,'hatch angle')));
+   }
    if(g.kind==='create'){finite(value,'allocation displacement');const center=[...g.center],half=[g.radius,g.radius];center[g.axis]+=g.sign*value/2;half[g.axis]+=value/2;p.regions.push(region({id:g.id,role:g.role,shape:'ellipse',center,half}));p.selected=g.id;}
    if(g.kind==='boundary'){finite(value,'boundary displacement');const r=p.regions.find(r=>r.id===g.id);r.half[g.axis]+=value/2;r.center[g.axis]+=g.sign*value/2;p.selected=r.id;}
    if(g.kind==='move'){const offset=pair(value,'move displacement'),r=p.regions.find(r=>r.id===g.id);r.center=r.center.map((v,i)=>v+offset[i]);p.selected=r.id;}

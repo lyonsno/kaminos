@@ -62,3 +62,52 @@ view.update(fresh.model());fresh.back();assert.deepEqual(fresh.model().regions,c
 fresh.mode('work');fresh.begin({kind:'fit'});const beforeInvalid=fresh.model();assert.throws(()=>fresh.preview([20,20]),/host material/);assert.deepEqual(fresh.model(),beforeInvalid);fresh.cancel();
 view.dispose();
 console.log('Place resolution, active-space, fitting, return and state invariants pass');
+
+// A physical deck cut is independent of framing. Translate the held aperture
+// across z=0 while the same pieces and hinge are still half open.
+{
+ const p=createPlaceAuthoring({...initialPlace(),realization:'deck',mode:'work'});
+ const original=planPlace(p.model()), r=[-1.5,.17,-.45,.71];
+ const covers=(b,x,z)=>Math.abs(x-b.position[0])<b.size[0]/2 && Math.abs(z-b.position[2])<b.size[2]/2;
+ const id=p.cutHatch(r);
+ let plan=planPlace(p.model());
+ assert.ok(!plan.boards.some(b=>covers(b,-1,.42)));
+ assert.ok(plan.hatches[0].pieces.length>=3);
+ for(const edge of ['west','east','north','south']){
+  p.begin({kind:'swingHatch',id,edge});p.preview(Math.PI/4);p.commit();
+  assert.equal(p.model().hatches[0].edge,edge);
+ }
+ const before=p.model();
+ p.begin({kind:'moveHatch',id});p.preview([0,-.55]);p.commit();
+ plan=planPlace(p.model());
+ assert.ok(plan.boards.some(b=>covers(b,-1,.42)));
+ assert.ok(!plan.boards.some(b=>covers(b,-1,0)));
+ assert.deepEqual(plan.frame,original.frame);
+ assert.deepEqual(p.model().hatches[0].stock,before.hatches[0].stock);
+ assert.equal(p.model().hatches[0].angle,Math.PI/4);
+ assert.deepEqual(createPlaceAuthoring(JSON.parse(JSON.stringify(p.model()))).model(),p.model());
+ p.back();assert.deepEqual(p.model(),before);
+}
+
+// Each of the four picked edges is a fixed world-space axis. The rigid leaf
+// rotates upward and each retained plank has exactly the same closed pose.
+{
+ const p=createPlaceAuthoring({...initialPlace(),realization:'deck',mode:'work'});
+ const rect=[-1.72,-.47,-.36,.51], id=p.cutHatch(rect);
+ const view=createPlaceView();
+ for(const edge of ['west','east','north','south']){
+  p.begin({kind:'swingHatch',id,edge});p.preview(0);p.commit();view.update(p.model());
+  const pieces=view.hatches.targets().filter(m=>m.userData.hatchPick.kind==='leaf');
+  const positions=()=>pieces.map(m=>m.getWorldPosition(m.position.clone()));
+  const closed=positions(),stock=p.model().hatches[0].stock;
+  closed.forEach(({x,y,z},i)=>{
+   const [a,b,c,d]=stock[i].rect;
+   assert.ok(Math.abs(x-rect[0]-(a+c)/2)<1e-6&&Math.abs(z-rect[1]-(b+d)/2)<1e-6);
+   assert.ok(Math.abs(y-1.1625)<1e-6);
+  });
+  p.begin({kind:'swingHatch',id,edge});p.preview(Math.PI/4);p.commit();view.update(p.model());
+  const raised=positions();
+  raised.forEach((pos,i)=>{assert.ok(pos.y>closed[i].y);assert.ok(Math.abs(pos.distanceTo(raised[0])-closed[i].distanceTo(closed[0]))<1e-6);});
+ }
+ view.dispose();
+}
