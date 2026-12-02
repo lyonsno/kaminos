@@ -2,6 +2,7 @@ import {
   BoxGeometry, Group, InstancedMesh, Matrix4, MeshBasicMaterial, Plane, Ray,
   Raycaster, Vector2, Vector3,
 } from '../lib/three.core.js';
+import {visibleSceneIntersections} from '../scene-visible-picking.mjs';
 import {createDockOpening, openingRect} from '../dock-opening.mjs';
 import {checkedPlace, initialPlace} from '../stockroom-place-state.mjs';
 import {createPlaceView} from '../stockroom-place-view.mjs';
@@ -89,7 +90,9 @@ function installOpening({host, session, asset, place, guides, view, record, seed
   let rect = seed ? [...seed] : null;
   let depth = 'frame';
   let current = null;
-  let active = true;
+  let active = false;
+  let toolbar;
+  let toolLayout;
   let pointer = null;
   let consumeClick = false;
   let syncPanel = () => {};
@@ -155,11 +158,21 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     const hit = localRay.copy(raycaster.ray).applyMatrix4(inverse).intersectPlane(plane, new Vector3());
     return hit && [hit.x, hit.z];
   }
-  function onBoard() {
-    const boards = view.hostTargets().find(mesh => mesh.userData.members?.[0]?.startsWith('board:'));
-    const hit = boards && raycaster.intersectObject(boards, false)[0];
-    if (!hit) return false;
-    return Math.abs(asset.root.worldToLocal(hit.point).y - place.height) < .001;
+  function canTakePoint(point, moving) {
+    const roots = host.scene.objects().map(entry => entry.object).filter(Boolean);
+    for (const root of roots) root.updateWorldMatrix(true, true);
+    const hits = visibleSceneIntersections({
+      roots, raycaster, camera: host.scene.camera(), viewport: canvas.getBoundingClientRect(),
+    });
+    // A presented surface with deferred picking retains the native press.
+    if (!Array.isArray(hits)) { hits.catch(() => {}); return false; }
+    const first = hits[0];
+    const deckPoint = asset.root.localToWorld(new Vector3(point[0], place.height, point[1]));
+    if (first && first.distance < raycaster.ray.origin.distanceTo(deckPoint) - .001) return false;
+    if (moving) return true; // The existing outline can span a gap between boards.
+    return first?.object.userData.members?.[first.instanceId]?.startsWith('board:') &&
+      view.hostTargets().includes(first.object) &&
+      Math.abs(asset.root.worldToLocal(first.point.clone()).y - place.height) < .001;
   }
   function consume(event) {
     event.preventDefault();
@@ -170,7 +183,7 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     release();
     refresh();
   }
-  viewport.addEventListener('pointerdown', event => {
+  canvas.addEventListener('pointerdown', event => {
     if (event.button === 0 && !pointer) consumeClick = false;
     if (!active || pointer || event.target !== canvas || event.button !== 0 ||
         event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
@@ -179,12 +192,12 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     const point = pointerPlane(event);
     if (!point) return;
     const moving = rect && inside(rect, point);
-    if (!moving && !onBoard()) return;
+    if (!canTakePoint(point, moving)) return;
     pointer = {id: event.pointerId, start: point, before: rect, moving};
     consumeClick = true;
     canvas.setPointerCapture(event.pointerId);
     consume(event);
-  }, options);
+  }, {signal: listeners.signal});
   function track(event) {
     if (!mounted() || !shown()) {
       cancel();
@@ -210,7 +223,12 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     if (pointer?.id !== event.pointerId) return;
     consume(event);
     track(event);
-    if (pointer) release();
+    if (!pointer) return;
+    if (!pointer.moving && !current) {
+      cancel();
+      return;
+    }
+    release();
     emit('outline');
   }, options);
   for (const type of ['pointercancel', 'lostpointercapture']) {
@@ -224,11 +242,21 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     consume(event);
   }, options);
   window.addEventListener('keydown', event => {
-    if (!active || event.key !== 'Escape' || (!pointer && !rect) ||
-        event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
-    consume(event);
-    if (pointer) cancel();
-    else operations.clear();
+    if (event.key !== 'Escape' && event.key.toLowerCase() !== 'o') return;
+    if (event.defaultPrevented || event.isComposing || event.repeat ||
+        event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        event.target?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog') ||
+        [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(node => node.getClientRects().length) ||
+        window.kaminosSceneEdits?.state().active || navigation.state().gesture) return;
+    const overTool = canvas.matches(':hover') || toolbar?.matches(':hover, :focus-within') || document.activeElement === canvas;
+    if (event.key.toLowerCase() === 'o' && overTool && !pointer && mounted() && shown()) {
+      consume(event);
+      operations.setActive(!active);
+    } else if (event.key === 'Escape' && active && (pointer || overTool)) {
+      consume(event);
+      if (pointer) cancel();
+      else operations.setActive(false);
+    }
   }, options);
 
   const operations = {
@@ -259,14 +287,30 @@ function installOpening({host, session, asset, place, guides, view, record, seed
       return emit('clear');
     },
   };
-  canvas.style.cursor = 'crosshair';
   refresh();
   return {
     read, operations,
     mount({root, invoke}) {
-      const toolbar = document.createElement('div');
-      toolbar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
-      const notes = document.createElement('p');
+      toolbar = document.createElement('div');
+      toolbar.dataset.sceneOwnerOverlay = '';
+      toolbar.setAttribute('role', 'toolbar');
+      toolbar.setAttribute('aria-label', 'Dock opening tools');
+      toolbar.style.cssText = 'position:absolute;left:8px;right:auto;max-width:calc(100% - 16px);z-index:6;padding:5px 7px;background:#202629f5;border:1px solid #56605e;border-radius:6px;color:#edf1ee;font:12px system-ui;';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap';
+      const notes = document.createElement('div');
+      notes.style.cssText = 'margin:4px 3px 1px;color:#c4d0cb';
+      toolbar.append(row, notes);
+      viewport.append(toolbar);
+      const header = document.getElementById('authoring-viewport-tools');
+      const layout = () => {
+        const top = viewport.getBoundingClientRect().top;
+        toolbar.style.top = Math.max(8, (header?.getBoundingClientRect().bottom ?? top) - top + 7) + 'px';
+      };
+      toolLayout = new ResizeObserver(layout);
+      if (header) toolLayout.observe(header);
+      toolLayout.observe(viewport);
+      layout();
       const status = document.createElement('p');
       status.setAttribute('role', 'status');
       function button(label, action, value) {
@@ -275,20 +319,32 @@ function installOpening({host, session, asset, place, guides, view, record, seed
         node.className = 'btn';
         node.textContent = label;
         node.onclick = () => invoke(action, value()).catch(error => {status.textContent = error.message;});
-        toolbar.append(node);
+        row.append(node);
         return node;
       }
-      const tool = button('Draw opening', 'setActive', () => !active);
+      const select = button('Select', 'setActive', () => false);
+      const tool = button('Draw opening', 'setActive', () => true);
+      tool.title = 'Draw or move an opening (O)';
+      tool.setAttribute('aria-keyshortcuts', 'O');
+      const shortcut = document.createElement('kbd');
+      shortcut.textContent = 'O';
+      shortcut.setAttribute('aria-hidden', 'true');
+      shortcut.style.cssText = 'margin-left:5px;opacity:.68';
+      tool.append(shortcut);
       const boards = button('Deck boards', 'setDepth', () => 'boards');
       const frame = button('Through frame', 'setDepth', () => 'frame');
-      root.append(toolbar, notes, status);
+      const clear = button('Clear outline', 'clear', () => undefined);
+      root.append(status);
       syncPanel = () => {
-        for (const [node, on] of [[tool, active], [boards, depth === 'boards'], [frame, depth === 'frame']]) {
+        for (const [node, on] of [[select, !active], [tool, active], [boards, depth === 'boards'], [frame, depth === 'frame']]) {
           node.classList.toggle('active', on);
           node.setAttribute('aria-pressed', String(on));
         }
+        for (const node of [boards, frame, clear]) node.hidden = !active;
+        clear.disabled = !rect;
+        notes.hidden = !active;
         notes.textContent = active
-          ? 'Drag on the deck. Drag inside the outline to move it. Esc clears it.'
+          ? 'Drag on deck to draw · Drag inside to move · Esc to Select'
           : 'Use the ordinary viewport tools to inspect or place the dock.';
         if (!mounted()) {
           status.textContent = 'Dock removed.';
@@ -307,6 +363,8 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     },
     dispose() {
       if (pointer) release();
+      toolLayout?.disconnect();
+      toolbar?.remove();
       listeners.abort();
       unsubscribe();
       guides.root.visible = false;
