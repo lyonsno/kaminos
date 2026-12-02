@@ -5,7 +5,7 @@ import {makeParts, buildHandles, paintPlate} from './mothergrammar/drawing.mjs';
 import {mountStudio} from './mothergrammar/studio.mjs';
 
 const identity=()=>({position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]});
-const defaultView={position:[3.35,3.25,4.95],target:[0,.98,0],fov:32,zoom:1};
+const defaultView={position:[4.1,3.8,5.85],target:[.16,1.04,0],fov:32,zoom:1,projection:{orthographic:false,auto:false}};
 const poseOf=o=>({position:o.position.toArray(),rotation:[o.rotation.x,o.rotation.y,o.rotation.z],scale:o.scale.toArray()});
 function put(o,p){o.position.fromArray(p.position);o.rotation.set(...p.rotation);o.scale.fromArray(p.scale);o.updateMatrixWorld();}
 const matrix=p=>new Matrix4().compose(new Vector3(...p.position),new Quaternion().setFromEuler(new Euler(...p.rotation)),new Vector3(...p.scale));
@@ -62,16 +62,28 @@ export default {
       const p=snapshot();put(proxy,p);
     }
     function applyPose(value) {
-      const local=asPose(new Matrix4().fromArray(value.frame).invert().multiply(matrix(value)));
-      const id=value.feature;
-      let next=moveFeature(value.source,id,local.position);
-      if(id==='opening')next.opening=local;
-      else if(id.startsWith('section-')){
-        const s=next.sections.find(s=>s.id===id);
-        const previous=s.radius;
-        // A uniform gizmo resize is exact. A single-axis resize changes the circular radius by that factor.
-        const factor=local.scale.map(k=>k/previous).sort((a,b)=>Math.abs(b-1)-Math.abs(a-1))[0];
-        s.radius=previous*factor;
+      const id=value.feature,source=value.source,frame=new Matrix4().fromArray(value.frame);
+      const original=localPose(source,id),world=frame.clone().multiply(matrix(original));
+      const start=asPose(world);
+      const differs=field=>value[field].some((v,i)=>v!==start[field][i]);
+      const moved=differs('position'),rotated=differs('rotation'),resized=differs('scale');
+      if(!moved&&!rotated&&!resized)return checkedGrammar(source);
+      if(frame.determinant()===0)throw Error('Give the study a nonzero scale to edit its features.');
+      const inverse=frame.clone().invert();
+      const position=new Vector3(...value.position).applyMatrix4(inverse).toArray();
+      const next=moved?moveFeature(source,id,position):checkedGrammar(source);
+      if(id==='opening'&&(rotated||resized)){
+        // Carry the original world basis through the requested delta. A rotated opening can
+        // already have world shear when its parent has unequal scales.
+        const local=inverse.multiply(matrix(value)).multiply(matrix(start).invert()).multiply(world);
+        const pose=asPose(local),represented=matrix(pose);
+        if(local.elements.some((n,i)=>Math.abs(n-represented.elements[i])>1e-7*Math.max(1,Math.abs(n))))
+          throw Error('This edit would shear the opening. Give the study uniform scale before rotating or resizing it.');
+        next.opening.rotation=pose.rotation;next.opening.scale=pose.scale;
+      }else if(id.startsWith('section-')&&resized){
+        const section=next.sections.find(s=>s.id===id);
+        const factors=value.scale.map((n,i)=>n/start.scale[i]);
+        section.radius*=factors.sort((a,b)=>Math.abs(b-1)-Math.abs(a-1))[0];
       }
       return checkedGrammar(next);
     }

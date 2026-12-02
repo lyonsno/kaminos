@@ -51,19 +51,22 @@ function vector(value,name){
  return [...value];
 }
 
-export function createWorkbenchSceneHost({scene,camera,controls,loadAsset,registerObject,findObject,removeObject,redraw,onFrame,resourceConsumers=()=>[scene]}) {
- const readView=()=>({schema:'kaminos.workbench-scene-view.v0',position:camera.position.toArray(),target:controls.target.toArray(),up:camera.up.toArray(),fov:camera.fov,zoom:camera.zoom,near:camera.near,far:camera.far});
+export function createWorkbenchSceneHost({scene,camera,controls,viewProjection,loadAsset,registerObject,findObject,removeObject,redraw,onFrame,resourceConsumers=()=>[scene]}) {
+ const readView=()=>({schema:'kaminos.workbench-scene-view.v0',position:camera.position.toArray(),target:controls.target.toArray(),up:camera.up.toArray(),fov:camera.fov,zoom:camera.zoom,near:camera.near,far:camera.far,...(viewProjection?{projection:viewProjection.state()}:{})});
  const setView=view=>{
   const next={...readView(),up:[0,1,0],...view};
   for(const name of ['position','target','up'])next[name]=vector(next[name],name);
   if(Math.hypot(...next.up)===0||next.position.every((x,i)=>x===next.target[i])||!Number.isFinite(next.fov)||next.fov<=0||next.fov>=180||!Number.isFinite(next.zoom)||next.zoom<=0||!Number.isFinite(next.near)||next.near<=0||!Number.isFinite(next.far)||next.far<=next.near)throw Error('Invalid scene view projection or orientation');
+  if(next.projection&&(!viewProjection||typeof next.projection.orthographic!=='boolean'||typeof next.projection.auto!=='boolean'))throw Error('Invalid scene view projection mode');
   // Clear pending orbit/pan damping before restoring a retained view. Otherwise
   // the next update can move a correctly restored camera using an old gesture.
   const damping=controls.enableDamping;controls.enableDamping=false;
   try{
    controls.update();camera.position.fromArray(next.position);controls.target.fromArray(next.target);camera.up.fromArray(next.up);
    for(const name of ['fov','zoom','near','far'])camera[name]=next[name];
-   camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld(true);redraw();
+   camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld(true);
+   if(next.projection)viewProjection.setOrthographic(next.projection.orthographic,{auto:next.projection.auto});
+   redraw();
   }finally{controls.enableDamping=damping;}
   return readView();
  };

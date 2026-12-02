@@ -20,3 +20,33 @@ assert.deepEqual(checkedGrammar(JSON.parse(JSON.stringify(slid))),slid);
 assert.throws(()=>checkedGrammar({...source,occupancy:NaN}));
 assert.throws(()=>checkedGrammar({...source,mounts:[start,start]}));
 assert.throws(()=>checkedGrammar({...source,sections:[source.sections[0],source.sections[0]]}));
+
+import study from '../experiments/mothergrammar.experiment.mjs';
+import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createSceneComponentEdit} from '../scene-component-edit.mjs';
+import {Group} from '../lib/three.core.js';
+
+const edits=createSceneEdits({});
+const parent=new Group();
+let owner;
+const components=createSceneComponentEdit({selected:()=>owner,cancel:()=>edits.cancel(),refresh(){}});
+const canvasContext=new Proxy({}, {get:()=>()=>{}});
+const doc={defaultView:{kaminosSceneEdits:edits,setGizmoMode(){}},
+  createElement:()=>({setAttribute(){},getContext:()=>canvasContext})};
+const session={attach:async root=>{parent.add(root);return {id:'study'};},dispose(){},redraw(){},onFrame:()=>()=>{},setView(){},
+  readView:()=>({fov:35,zoom:1,near:.1,far:200,position:[3,4,5],target:[0,1,0],up:[0,1,0]})};
+const grammar=initialGrammar();
+grammar.opening.rotation[1]=.7;
+const input={grammar,feature:'opening',placement:{position:[0,0,0],rotation:[0,0,0],scale:[2,1,1]}};
+const instance=await study.create({host:{controls:{document:doc,components},scene:{open:async()=>session,select:id=>{owner=id;}}},inputs:input});
+const before=edits.begin(components.target().id).active.before;
+edits.preview(before);
+assert.deepEqual(instance.read().grammar,grammar,'Starting a gesture must preserve the authored opening');
+edits.preview({position:before.position.map((x,i)=>x+(i===0?.5:0))});
+const translated=instance.read().grammar.opening;
+assert.ok(Math.abs(translated.position[0]-(grammar.opening.position[0]+.25))<1e-9);
+assert.deepEqual(translated.rotation,grammar.opening.rotation);
+assert.deepEqual(translated.scale,grammar.opening.scale);
+edits.cancel();
+assert.deepEqual(instance.read().grammar,grammar,'Cancel must restore the exact authored geometry');
+await instance.dispose();

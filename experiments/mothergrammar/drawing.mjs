@@ -1,4 +1,5 @@
 import {Vector3, Euler, PerspectiveCamera, Group, Mesh, BufferGeometry, Float32BufferAttribute, MeshStandardMaterial, DoubleSide, Color} from '../../lib/three.core.js';
+import {createViewProjection} from '../../view-projection.mjs';
 import {featureCenter} from './grammar.mjs';
 
 const v=a=>new Vector3(...a);
@@ -87,7 +88,10 @@ export function buildHandles(parts) {
 export function paintPlate(canvas,layer,parts,view,world) {
   const camera=new PerspectiveCamera(view.fov,1,view.near,view.far);
   camera.position.fromArray(view.position);camera.up.fromArray(view.up);camera.lookAt(v(view.target));
-  camera.zoom=view.zoom;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  camera.zoom=view.zoom;
+  if(view.projection?.orthographic)createViewProjection({camera,target:()=>v(view.target)}).setOrthographic(true);
+  else camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
   const size=canvas.width,ctx=canvas.getContext('2d'),buf=layer.getContext('2d');
   ctx.fillStyle='#b7b7b7';ctx.fillRect(0,0,size,size);
   const point=p=>{

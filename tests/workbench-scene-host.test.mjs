@@ -7,6 +7,7 @@ const {createWorkbenchFrameService=unavailable,createWorkbenchSceneHost=unavaila
  if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url?.endsWith('/workbench-scene-host.mjs'))return {};
  throw error;
 });
+import {createViewProjection} from '../view-projection.mjs';
 function harness(){
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,1,.1,100);
  camera.position.set(0,1,5);
@@ -14,13 +15,14 @@ function harness(){
  const rows=new Map(),loads=[],removed=[];let id=0;
  const register=(root,metadata)=>{const row={...metadata,id:'mesh-'+(++id),object:root};rows.set(row.id,row);return row;};
  const frameService=createWorkbenchFrameService({onError(){}});
- const host=createWorkbenchSceneHost({scene,camera,controls,
+ const viewProjection=createViewProjection({camera,target:()=>controls.target});
+ const host=createWorkbenchSceneHost({scene,camera,controls,viewProjection,
   loadAsset:async(url,options)=>{loads.push({url,options});const root=new THREE.Group();scene.add(root);const row=register(root,{source:url});return {id:row.id,root,clips:[],source:url};},
   registerObject:register,findObject:root=>[...rows.values()].find(row=>row.object===root),
   removeObject:handle=>{const row=rows.get(handle.id);if(row?.object!==handle.root)return false;rows.delete(handle.id);scene.remove(handle.root);removed.push(handle.id);return true;},
   redraw(){},onFrame:frameService.onFrame,
  });
- return {host,scene,camera,controls,rows,loads,removed,register,frameService};
+ return {host,scene,camera,controls,viewProjection,rows,loads,removed,register,frameService};
 }
 test('host frame clock uses seconds, excludes unsubscribe time and isolates a failed producer',()=>{
  const failures=[],frames=[],service=createWorkbenchFrameService({onError:error=>failures.push(error.message)});
@@ -59,4 +61,15 @@ test('owned tree cleanup preserves shared geometry, materials and textures',()=>
  for(const [resource,name]of [[geometry,'geometry'],[material,'material'],[texture,'texture']])resource.addEventListener('dispose',()=>events.push(name));
  disposeOwnedSceneTree(a,[b]);assert.deepEqual(events,[]);assert.equal(material.map,texture);
  disposeOwnedSceneTree(a,[]);assert.deepEqual(events.sort(),['geometry','material','texture']);
+});
+
+test('a native axis view retains its orthographic projection and auto-perspective behavior',()=>{
+ const h=harness(),session=h.host.open(),perspective=session.readView();
+ h.viewProjection.setOrthographic(true,{auto:true});
+ const axis=session.readView();
+ assert.deepEqual(axis.projection,{orthographic:true,auto:true});
+ session.setView(perspective);
+ assert.equal(h.viewProjection.state().orthographic,false);
+ session.setView(axis);
+ assert.deepEqual(h.viewProjection.state(),axis.projection);
 });
