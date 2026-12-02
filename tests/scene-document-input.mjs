@@ -51,7 +51,7 @@ test('the production startup-to-document adapter parses saved bytes once while k
  const restore=section('  const startupSceneRestore = startupSceneAdmission.then(', '  startupSceneRestore.then(');
  const load=section('async function loadSceneFile(', 'async function applySceneDocument(');
  let parses=0;const json={parse(value){if(value===text)parses++;return JSON.parse(value);}};
- const c=vm.createContext({JSON:json,window:{},startupSceneText:Promise.resolve(text),startupSceneFile:'saved.kaminos.json',
+ const c=vm.createContext({JSON:json,window:{},location:new URL("http://localhost/"),startupSceneText:Promise.resolve(text),startupSceneFile:'saved.kaminos.json',
   startupSceneHash:new URLSearchParams('scene=saved.kaminos.json'),startupSceneRedirect:Symbol('redirect'),sceneDocument:f.session,planSceneRestore:f.plan,
   environmentLoaded:Promise.resolve(),volumeLoaded:Promise.resolve(),authoringBusy:false,vantageCaptureHeld:false,scenePlacementTools:null,
   environmentLoader:{holdFull:()=>()=>{}},requestAnimationFrame:callback=>callback(),setTimeout:callback=>callback(),setInfo(){},URLSearchParams});

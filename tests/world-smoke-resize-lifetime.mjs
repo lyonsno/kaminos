@@ -14,7 +14,7 @@ test('world resize never destroys a texture referenced by the pending fine frame
   const textures=[],bound=[],anchor={translate:[0,0,0],scale:1};
   const createWorldSmoke=(_device,plan)=>{const optical={destroyed:false};textures.push(optical);return {optical,anchor,encode(){return {flowDims:plan.flowDims,materialDims:plan.materialDims};},destroy(){optical.destroyed=true;}};};
   const oldPlan=worldSmokePlan({flow:16,material:32,extent:3,fineHeightRatio:2});
-  const ctx={worldFrameRestore:undefined,worldReferenceDims:null,pendingWorldSeed:false,immersedCollectionPrepared:null,adaptiveMaterialOptions:null,adaptiveMaterialError:null,intermediateFlow:null,intermediateSolidProducer:null,intermediateKey:null,worldSmoke:createWorldSmoke(null,oldPlan),worldSmokeKey:JSON.stringify(oldPlan),worldSolidProducer:{destroy(){}},worldRenderUniform:{},
+  const ctx={captureParticleEmitterStep(){},worldFrameRestore:undefined,worldReferenceDims:null,pendingWorldSeed:false,immersedCollectionPrepared:null,adaptiveMaterialOptions:null,adaptiveMaterialError:null,intermediateFlow:null,intermediateSolidProducer:null,intermediateKey:null,worldSmoke:createWorldSmoke(null,oldPlan),worldSmokeKey:JSON.stringify(oldPlan),worldSolidProducer:{destroy(){}},worldRenderUniform:{},
     controlsSnapshot:{worldSmoke:'on',worldSmokeFlow:16,worldSmokeMaterial:32,worldSmokeExtent:4},uniforms:new Float32Array(512),uniformBuffer:{},OPEN_WORLD_UNIFORM_OFFSET:472,
     resolvePressureSolverConfig:()=>({effective:{solver:'converged'}}),PRESSURE_SOLVER_CONVERGED:'converged',IMMERSED_SOURCE_LAW:'immersed-source',
     refreshWorldRenderMapping(){},encodeDomainRemap(){},encodeFollowingDomain(){},encodeGpuThermalConsumer(){},gpuThermalConsumer:null,prepareFineVelocity(){return null;},
