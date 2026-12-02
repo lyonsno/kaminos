@@ -63,27 +63,29 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
     const palmMoved = held.palm && !held.palm.equals(held.base.point);
     if (!held.turn && !palmMoved) return;
     const current = new Quaternion().fromArray(pose.rotation);
-    let next = current;
-    if (held.turn) {
-      if (current.angleTo(held.turn) < .001) {
-        next = held.turn;
-        held.turn = null;
-      } else {
-        next = current.clone().slerp(held.turn, 1 - Math.exp(-dt / TURN_TIME_MS));
-      }
-    }
+    const settled = held.turn && current.angleTo(held.turn) < .001;
+    const next = !held.turn ? current : settled ? held.turn
+      : current.clone().slerp(held.turn, 1 - Math.exp(-dt / TURN_TIME_MS));
     const rotation = next.toArray();
     let position = pose.position;
     if (held.palm) {
-      const turn = next.clone().multiply(current.invert());
-      const moved = new Vector3().fromArray(position).sub(held.base.point)
-        .applyQuaternion(turn).add(held.palm);
+      // Palm motion carries the grip, while yaw pivots around the point on
+      // the wood. A distant projected palm must not become a long lever.
+      const grip = held.gripLocal;
+      const turnInPlace = new Vector3().fromArray(position)
+        .add(grip.clone().applyQuaternion(current))
+        .sub(grip.clone().applyQuaternion(next));
+      const moved = turnInPlace.clone().add(held.palm).sub(held.base.point);
       moved.y = position[1];
-      const candidate = {...pose, position: moved.toArray(), rotation};
-      if (canPark(candidate)) position = candidate.position;
-      // Consume the palm sample even at the boundary, so moving back responds at once.
+      turnInPlace.y = position[1];
       held.base.point.copy(held.palm);
+      const proposed = moved.toArray();
+      const turned = turnInPlace.toArray();
+      if (canPark({...pose, position: proposed, rotation})) position = proposed;
+      else if (canPark({...pose, position: turned, rotation})) position = turned;
+      else return;
     }
+    if (settled) held.turn = null;
     pose = {...pose, position, rotation};
   }
 

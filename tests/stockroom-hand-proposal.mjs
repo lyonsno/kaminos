@@ -230,10 +230,12 @@ test('the latched fingertip grip moves with the palm and rotates with the board'
   p.advance(250);
   const turn = p.read().pose.rotation;
   assert.ok(turn[1] > .5);
-  const {position} = p.read().pose;
-  const rotated = new Vector3(.75, 0, 0).applyQuaternion(new Quaternion().fromArray(turn)).add(new Vector3(.5, 1, 0));
-  assert.ok(new Vector3().fromArray(p.read().grip).distanceTo(rotated) < 1e-9);
-  assert.ok(Math.abs(position[0] - 1) > .2, 'the board rotates around the palm attachment');
+  assert.ok(new Vector3().fromArray(p.read().grip).distanceTo(new Vector3(1.25, 1, 0)) < 1e-9);
+  p.observe([fist({reach: .3, x: .5, yaw: Math.PI})], 270);
+  p.advance(350);
+  assert.ok(p.read().pose.rotation[1] > turn[1]);
+  assert.ok(new Vector3().fromArray(p.read().grip).distanceTo(new Vector3(1.25, 1, 0)) < 1e-9,
+    'a stationary wrist turn must leave the grabbed spot in place');
 });
 
 test('crop landmarks target the five digits, and rigid camera retreat cannot contract the mesh', () => {
