@@ -96,8 +96,8 @@ function surfaceNormal(sample,x,z) {
   return normal(subtract(sample(x,z+e),sample(x,z-e)),subtract(sample(x+e,z),sample(x-e,z)));
 }
 const base=(x,z)=>[x,ground(x,z),z];
-function flakeState(t,cycle) {
-  const load=cycle<=1?cycle:2-cycle, peak=Math.min(cycle,1);
+function flakeState(t,cycle,peakLoad) {
+  const load=peakLoad*(cycle<=1?cycle:2-cycle), peak=peakLoad*Math.min(cycle,1);
   const starter=.026+.015*hash(t.id,2);
   const frontAt=m=>Math.min(.76*t.span,arrestLength(m,t.rigidity,starter,.035,1.00+.66*hash(t.id,4)));
   const peelLength=frontAt(peak*t.moment);
@@ -132,8 +132,8 @@ function tri(out,id,surface,vertices,material,wall=false) {
   out.push({identity:id,surface,materialIndex:vertices[0][material],a,b,c,
     rest:vertices.map(v=>v.rest),finish:vertices.map(v=>({normal:face??v.n,uv:v.uv,color:palette[v[material]].color}))});
 }
-function layerPatch(out,t,cycle) {
-  const state=flakeState(t,cycle), [cx,cz]=t.center, count=t.edge.length;
+function layerPatch(out,t,cycle,peakLoad) {
+  const state=flakeState(t,cycle,peakLoad), [cx,cz]=t.center, count=t.edge.length;
   let last=[sheetVertex(t,state,cx,cz,0)];
   for(const [ri,r] of rings.entries()){
     const next=t.edge.map(([x,z])=>sheetVertex(t,state,mix(cx,x,r),mix(cz,z,r),r));
@@ -177,11 +177,12 @@ function bedMesh(out) {
     tri(out,id+'/0','oxide',[a,b,c],'oxide');tri(out,id+'/1','oxide',[a,c,d],'oxide');
   }
 }
-export function createCoatingField({cycle=1,repeat=true}={}) {
+export function createCoatingField({cycle=1,repeat=true,peakLoad=1}={}) {
   if(!Number.isFinite(cycle)||cycle<0||cycle>2)throw Error('Load cycle must be in [0, 2]');
+  if(!Number.isFinite(peakLoad)||peakLoad<0||peakLoad>1)throw Error('Peak load must be in [0, 1]');
   if(typeof repeat!=='boolean')throw Error('Repeated field must be true or false');
   const tile=[];bedMesh(tile);
-  const flakes=templates.map(t=>layerPatch(tile,t,cycle));
+  const flakes=templates.map(t=>layerPatch(tile,t,cycle,peakLoad));
   tile.sort((a,b)=>a.materialIndex-b.materialIndex);
   const offsets=repeat?[-1,0,1]:[0],triangles=[];
   for(const tx of offsets)for(const tz of offsets){
@@ -189,6 +190,6 @@ export function createCoatingField({cycle=1,repeat=true}={}) {
     for(const t of tile)triangles.push({...t,identity:tx+','+tz+'/'+t.identity,
       a:shift(t.a),b:shift(t.b),c:shift(t.c),rest:t.rest.map(shift)});
   }
-  return {schema:'kaminos.periodic-coating-field.v1',period,config:{cycle,repeat},triangles,materials:palette,
+  return {schema:'kaminos.periodic-coating-field.v1',period,config:peakLoad===1?{cycle,repeat}:{cycle,repeat,peakLoad},triangles,materials:palette,
     mechanics:{flakes,period,physicalTiles:offsets.length**2}};
 }

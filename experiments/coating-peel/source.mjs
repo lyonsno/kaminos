@@ -41,11 +41,12 @@ function applyMoment(state,moment) {
   }
   state.moment=moment;
 }
-export function peelHistory(cycle){
+export function peelHistory(cycle,peakLoad=1){
+  if(!Number.isFinite(peakLoad)||peakLoad<0||peakLoad>1)throw Error('Peak load must be in [0, 1]');
   if(!Number.isFinite(cycle)||cycle<0||cycle>2)throw Error('Load cycle must be in [0, 2]');
   const state={fronts:new Float64Array(rows+1),curvatures:new Float64Array(rows+1),moment:0};
-  applyMoment(state,peakMoment*Math.min(1,cycle));
-  if(cycle>1)applyMoment(state,peakMoment*(2-cycle));
+  applyMoment(state,peakLoad*peakMoment*Math.min(1,cycle));
+  if(cycle>1)applyMoment(state,peakLoad*peakMoment*(2-cycle));
   return state;
 }
 
@@ -83,8 +84,8 @@ const primer=finish([.26,.112,.047],[.56,.32,.16],.73,.14,205,.60);
 const oxide=finish([.019,.010,.009],[.65,.275,.062],.79,.18,125,.90);
 const chalk=(x,z)=>clamp(.58*noise(x*6,z*5)+.32*noise(x*29,z*19)+.10*noise(x*63,z*47));
 
-export function createCoatingPeel({cycle=1}={}) {
-  const state=peelHistory(cycle),triangles=[];
+export function createCoatingPeel({cycle=1,peakLoad=1}={}) {
+  const state=peelHistory(cycle,peakLoad),triangles=[];
   const skin=[],bed=[];
   function transform(x,z,h,j){
     const root=edgeX(z)-state.fronts[j],s=x-root,k=state.curvatures[j];
@@ -180,7 +181,7 @@ export function createCoatingPeel({cycle=1}={}) {
   // Contiguous optical groups keep the native editing mesh inexpensive. The
   // material addresses survive this order and the tracer's independent BVH sort.
   triangles.sort((a,b)=>a.materialIndex-b.materialIndex);
-  return {schema:'kaminos.tracked-coating-peel.v1',config:{cycle},triangles,materials:palette,
+  return {schema:'kaminos.tracked-coating-peel.v1',config:peakLoad===1?{cycle}:{cycle,peakLoad},triangles,materials:palette,
     mechanics:{moment:state.moment,fronts:Array.from(state.fronts),curvatures:Array.from(state.curvatures)}};
 }
 
