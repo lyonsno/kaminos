@@ -107,3 +107,18 @@ irreversible constitutive history and prepared-band independent motion. None of
 these alone establishes emergent columnar fracture, geological fidelity or a
 performance result. The first longer cooling probe showed widespread damage
 without split motion nodes; inspect the actual scene before interpreting it.
+
+## Matched-front loading from Cooling Section
+
+A Workbench link prepared in Cooling Section opens a fresh 3D solve with settings
+derived from the source recipe. Heat is prescribed on the reference material
+lattice using the source front speed and thickness. The volume still runs the
+MPM mechanics, phase-field damage and contact passes. At each step the thermal
+driver evaluates the profile at particle-center depth from the original top.
+The diffusion controls are inactive under this driver. Standard thermal-jointing
+links use surface cooling and diffusion by default.
+
+The transferred reference time is available as a playback checkpoint. Current
+settings can be edited in the 3D bench and the link preserves the source recipe
+and any target overrides. See the Cooling Section README for the transfer
+assumptions and the comparison it supports.

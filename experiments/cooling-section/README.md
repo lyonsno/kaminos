@@ -58,3 +58,31 @@ junction claim.
 Run `SHADER_HERDER_STRICT_METAL=1 npm test -- --only tests/cooling-section-projection.mjs,tests/cooling-section-native.mjs`
 to check geometric refinement, temperature and force response, and irreversible
 fracture against an unloaded control.
+
+## Transfer settings to the 3D thermal solve
+
+Tune and advance the section, then use **Prepare 3D solve** and **Open 3D
+solve**. The second tab opens a fresh volumetric phase-field MPM specimen with
+the transferred recipe. **Run to section checkpoint** advances to the closest
+3D step to the selected section time. Later 3D edits are saved as overrides to
+the transferred recipe.
+
+The 3D thermal driver evaluates the section's prescribed temperature profile
+at each material point's initial depth. The same front speed and transition
+thickness apply at the same normalized model time. The transferred thickness
+is the section's thermal diffusivity divided by its front speed. Contraction is identical
+over the normalized temperature interval. Width and depth are rounded to the
+nearest supported half-unit increment. The transverse extent uses the width.
+
+An intact lattice with unit axial spring stiffness and half-unit diagonal
+stiffness has small-strain Lamé coefficients lambda = mu = .5. The transfer
+uses that linear plane-strain interpretation to pick the 3D bulk-to-shear
+ratio. It multiplies nominal fracture energy and gravity by 40 to preserve
+their ratios to shear stiffness when moving from mu = .5 to mu = 20.
+The fracture-energy conversion is an initial calibration hypothesis. The 3D
+damage length, threshold, and numerical resolution are independent settings.
+
+The 3D run begins intact, with open side faces and its pinned support. Starter
+cuts and lateral periodic restraint belong to the 2D specimen. Matching the
+thermal profile and material scales gives a controlled comparison of the
+two solves while their boundary conditions and fracture laws remain different.

@@ -1,5 +1,6 @@
 import {THERMAL_MPM_WGSL} from './mpm-kernels.mjs';
 export const PARTICLE_WORDS=44;
+export const THERMAL_POINT_SPACING=.5;
 function leanRotation(degrees){
  const angle=degrees*Math.PI/180;
  return [Math.fround(Math.cos(angle)),Math.fround(Math.sin(angle))];
@@ -30,7 +31,7 @@ function requireLeanSupport(c){
 export function thermalConfig(input={}) {
  const defaults={particlesPerAxis:16,thicknessPoints:0,gridPadding:0,boxWalls:true,floor:false,
   dt:.003,mu:20,bulk:50,contraction:.06,diffusivity:.6,cooling:5,coolingVariation:0,
-  ambient:0,fixedBase:true,length:.6,toughness:.025,damageOnset:0,residual:.00001,variation:.1,
+  frontSpeed:0,frontThickness:0,ambient:0,fixedBase:true,length:.6,toughness:.025,damageOnset:0,residual:.00001,variation:.1,
   gravity:0,damping:.05,friction:.4,floorFriction:0,separation:.65,phaseIterations:8,
   prestrain:0,initialLeanDegrees:0,preparedSplit:false,splitVelocity:.2,damage:true,separationEnabled:true};
  const c={...defaults,...input};
@@ -45,7 +46,10 @@ export function thermalConfig(input={}) {
  for(const k of ['diffusivity','cooling','damageOnset','damping','friction','floorFriction','splitVelocity'])if(c[k]<0)throw Error('Nonnegative thermal option required: '+k);
  if(Math.abs(c.initialLeanDegrees)>90)throw Error('Initial lean must be within 90 degrees of upright');
  for(const k of ['ambient','residual','variation','separation','coolingVariation'])if(c[k]<0||c[k]>1)throw Error('Unit interval thermal option required: '+k);
- if(c.dt*(24*c.diffusivity+c.cooling*(1+c.coolingVariation))>.8)throw Error('Thermal explicit diffusion step is too large');
+ const front=[c.frontSpeed,c.frontThickness];
+ const prescribed=front.every(value=>Math.fround(value)>0&&Number.isFinite(Math.fround(value)));
+ if(!prescribed&&front.some(value=>value!==0))throw Error('A prescribed cooling front requires positive representable speed and thickness');
+ if(!prescribed&&c.dt*(24*c.diffusivity+c.cooling*(1+c.coolingVariation))>.8)throw Error('Thermal explicit diffusion step is too large');
  if(c.dt*Math.sqrt(c.bulk+4*c.mu/3)>.35)throw Error('Thermal mechanical step exceeds initial elastic CFL');
  for(const key of ['thicknessPoints','gridPadding']){
   if(!Number.isSafeInteger(c[key])||c[key]<0)throw Error('Nonnegative integral thermal option required: '+key);
@@ -76,7 +80,7 @@ export function validateThermalAllocation(device,config) {
 const DIAGNOSTIC_BYTES=15*4;
 const WALL_FACES=['xLow','xHigh','yLow','yHigh','zLow','zHigh'];
 function uniforms(c) {
- const bytes=new ArrayBuffer(144),u=new Uint32Array(bytes),f=new Float32Array(bytes);
+ const bytes=new ArrayBuffer(160),u=new Uint32Array(bytes),f=new Float32Array(bytes);
  u.set([c.gridSize,c.particlesPerAxis,c.count,c.heightPoints]);
  f.set([c.dt,c.mu,c.bulk,c.contraction],4);
  f.set([c.diffusivity,c.cooling,c.ambient,c.fixedBase?1:0],8);
@@ -86,6 +90,7 @@ function uniforms(c) {
  u.set([c.gridHeight,c.gridPadding,Number(c.boxWalls),Number(c.floor)],24);
  f.set([...leanRotation(c.initialLeanDegrees),c.floorFriction,c.coolingVariation],28);
  f[32]=c.damageOnset;
+ f.set([c.frontSpeed,c.frontThickness],36);
  return bytes;
 }
 
@@ -97,7 +102,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  const storage=(size,label)=>make(size,U.STORAGE|U.COPY_SRC|U.COPY_DST,label);
  const particles=particleBuffer??storage(config.count*PARTICLE_WORDS*4,'Persistent thermal material points');
  if(particles.size!==config.count*PARTICLE_WORDS*4)throw Error('Thermal particle buffer size differs from effective resolution');
- const params=make(144,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
+ const params=make(160,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
  const resources={0:particles,1:storage(N*64,'Transfer atomics'),2:storage(N*64,'Two motion fields'),
   3:params,4:storage(config.gridNodes*8,'Damage gradient orientation'),5:storage(N*16,'Phase PCG'),
   6:storage(N*4,'Phase stiffness atomics'),7:storage(config.count*16,'Phase gradient'),
@@ -110,7 +115,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  if(errors.length){for(const b of owned)b.destroy();throw Error(errors.map(m=>m.lineNum+': '+m.message).join('; '));}
  const specs={
  initialize:[0,3,13],updateStrength:[0,3],binParticles:[0,3,11,12,13],damageGradients:[0,3,4,11,12,13],gradientSeeds:[0,3,4,13],
- deposit:[0,1,3,4,13],reconcile:[1,2,3,13],heatStep:[0,3,10,13],
+ deposit:[0,1,3,4,13],reconcile:[1,2,3,13],heatStep:[0,3,9,10,13],
  phaseSeed:[2,5],matrixGather:[0,2,3,4,5,7,13],matrixScatter:[0,2,3,4,6,7,13],
  phaseStart:[2,5,6],dotPA:[2,5,6,8],reducePA:[8,9],
  phaseUpdate:[2,5,8,9],reduceR:[8,9],phaseDirection:[2,5,9],
@@ -170,7 +175,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   const e=commands();
   e.clearBuffer(resources[9]);e.clearBuffer(resources[13]);e.dispatch('initialize',config.count);device.queue.submit([e.finish()]);step=0;completed={step:0,time:0};fault=null;
  };
- const read=()=>({route:'thermal-reference-heat-phase-field-mpm.webgpu.v1',count:config.count,thermalRoute:'reference-material-six-neighbor-diffusion',materialPointSpacing:.5,mechanicalGridSpacing:1,blockWidth:config.particlesPerAxis*.5,blockHeight:config.heightPoints*.5,submittedSteps:step,completedSteps:completed.step,time:completed.time,fault,config:{...config}});
+ const read=()=>({route:'thermal-reference-heat-phase-field-mpm.webgpu.v1',count:config.count,thermalRoute:config.frontSpeed>0?'reference-material-prescribed-front':'reference-material-six-neighbor-diffusion',materialPointSpacing:THERMAL_POINT_SPACING,mechanicalGridSpacing:1,blockWidth:config.particlesPerAxis*THERMAL_POINT_SPACING,blockHeight:config.heightPoints*THERMAL_POINT_SPACING,submittedSteps:step,completedSteps:completed.step,time:completed.time,fault,config:{...config}});
  async function readBuffers(entries){
   const e=device.createCommandEncoder();const staging=entries.map(([buffer,bytes])=>{const b=device.createBuffer({size:bytes,usage:U.COPY_DST|U.MAP_READ});e.copyBufferToBuffer(buffer,0,b,0,bytes);return b;});
   try{device.queue.submit([e.finish()]);await Promise.all(staging.map(b=>b.mapAsync(GPUMapMode.READ)));return staging.map(b=>b.getMappedRange().slice(0));}

@@ -410,3 +410,34 @@ test('damage onset leaves a uniformly strained sample intact below its material 
   }finally{reference.dispose();thresholded?.dispose();}
  });
 });
+
+test('matched section loading applies the prescribed front on the 3D reference lattice and resets hot', async () => {
+  await withKaminosGpu(async ({ device }) => {
+    const options = { particlesPerAxis: 4, thicknessPoints: 4, frontSpeed: 96, frontThickness: .75,
+      dt: .003, contraction: 0, gravity: 0, damage: false, fixedBase: false };
+    const solver = await createThermalMpm({ device, options });
+    try {
+      assert.equal(solver.read().thermalRoute, 'reference-material-prescribed-front');
+      solver.advance(3);
+      const { state, particles } = await solver.snapshot();
+      assert.equal(state.fault, null);
+      assert.equal(state.completedSteps, 3);
+      for (let i = 0; i < state.count; i++) {
+        const y = Math.floor(i / options.particlesPerAxis) % options.thicknessPoints;
+        const depth = (options.thicknessPoints - y - .5) * .5;
+        const blend = Math.max(0, Math.min(1, 1 + (depth - state.time * options.frontSpeed) / options.frontThickness));
+        const expected = blend * blend * (3 - 2 * blend);
+        const actual = particles[i * PARTICLE_WORDS + 7];
+        assert.ok(Math.abs(actual - expected) < 1e-5, `Depth ${depth} received ${actual}, expected ${expected}`);
+      }
+      assert.ok(particles[3 * options.particlesPerAxis * PARTICLE_WORDS + 7] < .5);
+      assert.equal(particles[7], 1);
+      solver.reset();
+      const initial = await solver.snapshot();
+      assert.equal(initial.state.completedSteps, 0);
+      assert.equal(initial.particles[3 * options.particlesPerAxis * PARTICLE_WORDS + 7], 1);
+    } finally {
+      solver.dispose();
+    }
+  });
+});

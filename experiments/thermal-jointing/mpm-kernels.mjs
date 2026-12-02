@@ -8,7 +8,7 @@ struct Particle {
 }
 struct Node {v:vec4f, damage:vec4f, normal:vec4f, phase:vec4f}
 struct Choice {norm:atomic<u32>, seed:atomic<u32>}
-struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f}
+struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f, front:vec4f}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read_write> acc:array<atomic<i32>>;
 @group(0) @binding(2) var<storage,read_write> nodes:array<Node>;
@@ -230,9 +230,19 @@ fn surfaceExposure(rest:vec2f)->f32 {
 }
 @compute @workgroup_size(128) fn heatStep(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}let n=params.dims.y;let height=params.dims.w;
- let coordinates=materialIndex(i);let strides=vec3u(1u,n,n*height);
+ let coordinates=materialIndex(i);
+ let T=particles[i].v.w;
+ if(params.front.x>0.){
+  // Evaluate at the next material time and at the center of the reference cell.
+  let front=(control[1].x+params.time.x)*params.front.x;
+  let depth=(f32(height-coordinates.y)-.5)*.5;
+  let nextT=smoothstep(0.,1.,1.+(depth-front)/params.front.y);
+  thermalDelta[i]=nextT-T;
+  return;
+ }
+ let strides=vec3u(1u,n,n*height);
  let extent=vec3u(n,height,n);
- let T=particles[i].v.w;var rate=0.;
+ var rate=0.;
  for(var axis=0;axis<3;axis++){
   if(coordinates[axis]>0){rate+=4.*params.heat.x*(particles[i-strides[axis]].v.w-T);}
   if(coordinates[axis]+1u<extent[axis]){rate+=4.*params.heat.x*(particles[i+strides[axis]].v.w-T);}

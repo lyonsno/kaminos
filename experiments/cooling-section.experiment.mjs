@@ -1,7 +1,9 @@
+import { writeOwnerExperimentAddress } from '../owner-experiment-entry.mjs';
 import { Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, StorageBufferAttribute, Vector3 } from '../lib/three.webgpu.js';
 import { uniform } from '../lib/three.tsl.js';
 import { createCoolingSection, sectionConfig, SECTION_STEP } from './cooling-section/section-solver.mjs';
 import { sectionMaterial } from './cooling-section/section-display.mjs';
+import { sectionThermalHandoff } from './cooling-section/thermal-handoff.mjs';
 import { SECTION_PROJECTIONS, createSectionProjectionGeometry, sectionProjection } from './cooling-section/section-projection.mjs';
 
 const DISPLAY_WIDTH = 8;
@@ -38,6 +40,8 @@ export default {
     let options = initialOptions;
     let state, object, pending, error, gpuError, stop, button, status, display, debounce;
     let projectionSelect, projectionNote, thicknessControl, thicknessLabel;
+    let handoff, handoffLink, handoffInfo;
+    let handoffGeneration = 0;
     let playing = false;
     let disposed = false;
     let draft = {};
@@ -48,6 +52,21 @@ export default {
       display: temperature.value ? 'temperature' : 'stone',
       projection: { ...projection },
     });
+    function clearHandoff() {
+      handoffGeneration++;
+      handoff = null;
+      if (handoffLink) {
+        handoffLink.hidden = true;
+        handoffLink.removeAttribute('href');
+        handoffInfo.textContent = '';
+      }
+    }
+    function takeDraft() {
+      clearTimeout(debounce);
+      const patch = draft;
+      draft = {};
+      return patch;
+    }
     function sync() {
       if (button) button.textContent = playing ? 'Pause' : 'Run';
       if (display) display.value = read().display;
@@ -208,6 +227,7 @@ export default {
         return read();
       },
       async reset() {
+        clearHandoff();
         playing = false;
         await exclusive(async () => {
           await state.solver.reset();
@@ -218,10 +238,12 @@ export default {
       },
       async setOptions(patch) {
         requireOptions(patch);
+        clearHandoff();
         playing = false;
         await exclusive(async () => {
           const recipe = { ...options, ...patch };
           const config = sectionConfig(recipe);
+          if (Object.keys(patch).every(key => config[key] === state.solver.config[key])) return;
           const reshape = config.width !== state.solver.config.width || config.depth !== state.solver.config.depth;
           await build(config, recipe);
           gpuError = null;
@@ -231,6 +253,25 @@ export default {
           record({ kind: 'cooling-section.configure', effective: state.solver.read() });
         });
         return read();
+      },
+      async prepare3D() {
+        clearHandoff();
+        playing = false;
+        sync();
+        const patch = takeDraft();
+        const apply = Object.keys(patch).length ? operations.setOptions(patch) : null;
+        const generation = handoffGeneration;
+        await apply;
+        while (pending) await pending;
+        if (disposed || playing || generation !== handoffGeneration) {
+          throw Error('Section changed while preparing the 3D solve. Prepare again.');
+        }
+        const current = read();
+        if (current.error || current.fault) throw Error(current.error ?? current.fault);
+        handoff = sectionThermalHandoff({ version: 1, material: options, steps: current.steps });
+        record({ kind: 'cooling-section.prepare-3d', handoff });
+        sync();
+        return handoff;
       },
       display(value) {
         if (value !== 'temperature' && value !== 'stone') throw Error('Unknown cooling section view');
@@ -290,6 +331,27 @@ export default {
         addButton('Advance 10 steps', 'advance', { steps: 10 });
         addButton('Reset', 'reset');
         addButton('Frame view', 'frame');
+        const prepare = document.createElement('button');
+        prepare.textContent = 'Prepare 3D solve';
+        handoffLink = document.createElement('a');
+        handoffLink.textContent = 'Open 3D solve';
+        handoffLink.target = '_blank';
+        handoffLink.rel = 'noopener';
+        handoffLink.hidden = true;
+        handoffInfo = document.createElement('p');
+        prepare.onclick = () => {
+          prepare.disabled = true;
+          invoke('prepare3D').then(plan => {
+            if (plan !== handoff) return;
+            handoffLink.href = writeOwnerExperimentAddress(document.URL, {
+              id: 'thermal-jointing', inputs: { sectionHandoff: plan.input, viewMode: 1 },
+            });
+            handoffLink.hidden = false;
+            handoffInfo.textContent = `Starts a ${plan.width} × ${plan.depth} × ${plan.width} solid with the same cooling front. Reference t ${plan.sourceTime.toFixed(3)}. The 3D specimen starts intact with open sides.`;
+          }).catch(cause => { handoffInfo.textContent = cause.message; })
+            .finally(() => { prepare.disabled = false; });
+        };
+        panel.append(prepare, handoffLink, handoffInfo);
         display = document.createElement('select');
         display.setAttribute('aria-label', 'Section view');
         for (const [value, name] of [['temperature', 'Temperature and cracks'], ['stone', 'Stone and cracks']]) {
@@ -354,12 +416,11 @@ export default {
           fields.push([input, key]);
           input.oninput = () => {
             if (!input.validity.valid || !input.value.trim()) return;
+            clearHandoff();
             draft[key] = input.valueAsNumber;
             clearTimeout(debounce);
             debounce = setTimeout(() => {
-              const patch = draft;
-              draft = {};
-              invoke('setOptions', patch).catch(() => {});
+              invoke('setOptions', takeDraft()).catch(() => {});
             }, 160);
           };
         };
@@ -367,7 +428,7 @@ export default {
         field('Thermal diffusivity', 'thermalDiffusivity', .04, .0001, 'Sets the thickness of the controlled cooling transition together with front speed.');
         field('Fracture energy', 'toughness', .0001, .000001, 'Energy per unit length assigned to breaking bonds across the section.');
         field('Contraction', 'contraction', .002, 0, 'Fractional shortening of freely cooled rock.', .99);
-        field('Starter spacing', 'starterSpacing', .1, .0001, 'Nominal distance between the short initial surface cuts.');
+        field('Starter spacing', 'starterSpacing', .1, .0001, 'Nominal distance between the initial cuts in the 2D specimen. A prepared 3D solid starts intact.');
         field('Section width', 'width', 1, 1, 'Physical width of the repeating section.');
         field('Section depth', 'depth', .5, .5, 'Physical depth from the cooled surface to the supported base.');
         field('Cells per unit', 'cellsPerUnit', 1, 1, 'Changes cell size while retaining the physical section and starter geometry.');

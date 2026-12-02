@@ -1,3 +1,4 @@
+import {sectionThermalHandoff} from './cooling-section/thermal-handoff.mjs';
 import {Group,InstancedMesh,BoxGeometry,Matrix4,StorageBufferAttribute,MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
 import {storage,wgslFn,instanceIndex,positionLocal,normalLocal,uniform,uint,transformNormalToView} from '../lib/three.tsl.js';
 import {createThermalMpm,sameThermalAllocation,thermalConfig,thermalOptions,validateThermalAllocation,PARTICLE_WORDS} from './thermal-jointing/mpm-solver.mjs';
@@ -8,15 +9,19 @@ const pointColor=wgslFn('fn thermal_color(i:u32,mode:u32,data:ptr<storage,array<
 export default {
  id:'thermal-jointing',title:'Cooling stone — thermal fracture',
  async create({host,inputs={},record,updateInputs}){
-  let config=thermalConfig(inputs.material??{}),playing=false,batch=inputs.batch??2,viewMode=inputs.viewMode??1,disposed=false,pending=null,error=null,last=null;
+  const reference=inputs.sectionHandoff===undefined?null:sectionThermalHandoff(inputs.sectionHandoff);
+  let config=thermalConfig({...reference?.target,...inputs.material}),playing=false,batch=inputs.batch??2,viewMode=inputs.viewMode??1,disposed=false,pending=null,error=null,last=null;
   if(!Number.isSafeInteger(batch)||batch<1)throw Error('Positive integral batch required');
   if(!Number.isInteger(viewMode)||viewMode<0||viewMode>3)throw Error('Unknown thermal display');
   const session=await host.scene.open(),renderer=host.scene.renderer(),device=renderer?.backend?.device;
   if(!device){await session.dispose();throw Error('Thermal stone requires the shared WebGPU renderer');}
   const root=new Group();root.name='Cooling stone — persistent material';root.position.y=host.scene.ground().height;
   let solver,attribute,mesh,asset,status,playButton,viewControl,boxControl,baseControl,debounce,draft={},controls=[],fields=[],stop;
+  let toCheckpoint=false,checkpointButton;
+  const remaining=()=>reference?Math.round((reference.sourceTime-(last?.time??0))/config.dt):0;
+  const checkpoint=()=>(last?.completedSteps??0)+remaining();
   const mode=uniform(viewMode,'uint');
-  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode});
+  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode,...(reference?{sectionHandoff:reference.input}:{})});
   const release=()=>{
    solver?.dispose();
    if(attribute)renderer._attributes.delete(attribute);
@@ -56,16 +61,20 @@ export default {
   const read=()=>({...last,...solver?.read(),objectId:asset?.id,playing,pending:!!pending,error,batch,viewMode,
    representation:'GPU-deformed material-point cells; experimental normalized solid, uncalibrated for basalt',
    continuation:'Inputs retain the starting recipe. Downloaded snapshots retain evolved material points; reloading a snapshot is not implemented.',
-   view:session.readView()});
+   view:session.readView(),sectionHandoff:reference?.input??null,sectionCheckpoint:reference?checkpoint():null});
   const sync=()=>{
    const wallStops=Object.values(last?.wallStops??{}).reduce((total,count)=>total+count,0);
    const floorStops=config.floor&&!config.fixedBase?` · ${last?.floorStops??0} floor stops since reset`:'';
    if(status)status.textContent=error??((pending?'Advancing · ':playing?'Live · ':'Paused · ')+(last?.completedSteps??0)+' material steps · t '+(last?.time??0).toFixed(3)+' normalized · Δt '+config.dt+' per step · '+(last?.splitNodes??0)+' split grid nodes · '+wallStops+' wall stops since reset'+floorStops);
    if(playButton)playButton.textContent=playing?'Pause':'Run';
+   if(checkpointButton)checkpointButton.disabled=remaining()<=0;
    if(viewControl)viewControl.value=String(viewMode);
    if(boxControl)boxControl.checked=config.boxWalls;
    if(baseControl)baseControl.value=config.fixedBase?'pinned':config.floor?'floor':'free';
-   for(const [field,key,factor] of fields)if(field.ownerDocument.activeElement!==field&&!(key in draft))field.value=String(key==='batch'?batch:config[key]*factor);
+   for(const [field,key,factor,loading] of fields){
+    if(loading)field.closest('label').style.display=(loading==='front')===(config.frontSpeed>0)?'':'none';
+    if(field.ownerDocument.activeElement!==field&&!(key in draft))field.value=String(key==='batch'?batch:config[key]*factor);
+   }
   };
   async function advance(steps){
    if(disposed)throw Error('Thermal scene disposed');if(pending)throw Error('Thermal advancement already in progress');if(error)throw Error(error);
@@ -76,7 +85,7 @@ export default {
    finally{pending=null;session.redraw();sync();}
   }
   async function restart(patch){
-   playing=false;
+   playing=false;toCheckpoint=false;
    while(pending)await pending.catch(()=>{});
    if(disposed)throw Error('Thermal scene disposed');
    solver.reset(patch);config=solver.config;
@@ -92,7 +101,15 @@ export default {
     const x=Math.sign(config.initialLeanDegrees)*height*.4;
     return session.setView({position:[x+span*2,span*1.3+height*.5+root.position.y,span*2.4],target:[x,height*.5+root.position.y,0]});
    },
-   play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);playing=value;sync();session.redraw();return read();},
+   play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);toCheckpoint=false;playing=value;sync();session.redraw();return read();},
+   async runToSection(){
+    while(pending)await pending;
+    if(error)throw Error(error);
+    const steps=remaining();
+    if(!Number.isSafeInteger(steps))throw Error('Section checkpoint exceeds representable 3D steps.');
+    if(steps<=0)return read();
+    toCheckpoint=true;playing=true;sync();session.redraw();return read();
+   },
    advance:({steps=1}={})=>advance(steps),
    async reset(){
     await restart();
@@ -118,21 +135,33 @@ export default {
   const gpuFault=e=>{error=e.error.message;playing=false;sync();};device.addEventListener('uncapturederror',gpuFault);
   try{
    await create(config);asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:'thermal:phase-field-mpm.v0',type:'experiment'}});operations.frame();
-   stop=session.onFrame(()=>{if(playing&&!pending&&!error&&!disposed)advance(batch).catch(e=>{record({kind:'thermal.fault',error:e.message});});sync();});
+   if(reference)record({kind:'thermal.section-handoff',source:reference.input,effective:thermalOptions(config)});
+   stop=session.onFrame(()=>{
+    if(!playing||pending||error||disposed)return;
+    const steps=toCheckpoint?Math.min(batch,remaining()):batch;
+    if(steps>0)advance(steps).catch(e=>record({kind:'thermal.fault',error:e.message}));
+    else operations.play(false);
+   });
   }catch(e){release();device.removeEventListener('uncapturederror',gpuFault);await session.dispose();throw e;}
   return {read,operations,mount({root:panel,document,invoke}){
-   const intro=document.createElement('p');intro.textContent='Cool the top of a hot solid. Temperature changes its stress-free size. Switch between Temperature, Damage and Stone to follow the cooling front and see which damage bands open.';panel.append(intro);
+   const intro=document.createElement('p');intro.textContent='Cool the top of a hot solid. Temperature changes its stress-free size. Use Temperature and Damage to compare the cooling front with the damage bands.';panel.append(intro);
    const failed=e=>{error=e.message;playing=false;sync();};
    const button=(title,operation,arg)=>{const b=document.createElement('button');b.textContent=title;b.onclick=()=>invoke(operation,typeof arg==='function'?arg():arg).catch(failed);panel.append(b);return b;};
    playButton=button('Run','play',()=>!playing);button('Advance 20 steps','advance',{steps:20});button('Reset hot solid','reset');button('Frame stone','frame');
+   if(reference){
+    const note=document.createElement('p');
+    note.textContent=`From Cooling Section · Reference t ${reference.sourceTime.toFixed(3)} · The transferred recipe starts intact with open sides.`;
+    panel.append(note);
+    if(reference.input.steps>0)checkpointButton=button('Run to section checkpoint','runToSection');
+   }
    viewControl=document.createElement('select');viewControl.setAttribute('aria-label','Material view');
    for(const [i,name] of ['Stone','Temperature','Damage','Tensile history'].entries()){
     const option=document.createElement('option');option.value=i;option.textContent=name;viewControl.append(option);
    }
    viewControl.onchange=()=>invoke('display',Number(viewControl.value)).catch(failed);panel.append(viewControl);
-   const field=(title,key,step,min,help,factor=1,max)=>{
+   const field=(title,key,step,min,help,factor=1,max,loading)=>{
     const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=title;
-    input.type='number';input.min=String(min);input.step='any';input.className='transform-input';input.setAttribute('aria-label',title);label.append(grip,input);panel.append(label);fields.push([input,key,factor]);
+    input.type='number';input.min=String(min);input.step='any';input.className='transform-input';input.setAttribute('aria-label',title);label.append(grip,input);panel.append(label);fields.push([input,key,factor,loading]);
     if(max!==undefined)input.max=String(max);
     controls.push(host.controls.installNumberDrag({input,grip,step}));
     grip.title=help;
@@ -146,9 +175,11 @@ export default {
     };
    };
    field('Contraction (%)','contraction',.2,0,'Free shortening over the full hot-to-cold temperature range, before restraint.',100);
-   field('Surface cooling','cooling',.2,0,'Rate at which the original top layer exchanges heat with the cold environment.');
-   field('Surface cooling variation (%)','coolingVariation',1,0,'Spread of cooling rates across the exposed top. Zero exposes every point equally.',100,100);
-   field('Heat diffusivity','diffusivity',.05,0,'Rate at which heat spreads between neighboring material points. Very high values exceed the stable timestep.');
+   field('Surface cooling','cooling',.2,0,'Rate at which the original top layer exchanges heat with the cold environment.',1,undefined,'diffusion');
+   field('Surface cooling variation (%)','coolingVariation',1,0,'Spread of cooling rates across the exposed top. Zero exposes every point equally.',100,100,'diffusion');
+   field('Heat diffusivity','diffusivity',.05,0,'Rate at which heat spreads between neighboring material points. Very high values exceed the stable timestep.',1,undefined,'diffusion');
+   field('Matched front speed','frontSpeed',.04,.0001,'Depth advanced per normalized time unit by the prescribed cooling front.',1,undefined,'front');
+   field('Matched front thickness','frontThickness',.04,.0001,'Thickness of the prescribed transition from cold to hot, in model lengths.',1,undefined,'front');
    field('Fracture toughness','toughness',.001,.000001,'Resistance to damage from tension. Lower values let damage grow under smaller loads.');
    field('Damage onset','damageOnset',.01,0,'Peak tensile energy required before local damage starts. Strength variation shifts this threshold.');
    field('Damage length','length',.025,.000001,'Length over which damage spreads, in mechanical grid cell widths. This sets the width of the damage band.');
