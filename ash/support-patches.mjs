@@ -1,0 +1,253 @@
+const tileId = (i, j) => `${i},${j}`;
+const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+const thickness = (node, size) => (node?.volume ?? 0) / (size * size);
+
+function quadrant(u, v, x, z, half) {
+  const right = u >= x + half;
+  const far = v >= z + half;
+  return {index: Number(right) + 2 * Number(far), x: x + (right ? half : 0), z: z + (far ? half : 0)};
+}
+
+function replace(children, merge = true) {
+  const volume = children.reduce((sum, child) => sum + (child?.volume ?? 0), 0);
+  if (volume === 0) return undefined;
+  if (merge && children.every(child => child && !child.children && Math.abs(child.volume - volume / 4) <= volume * 1e-12)) {
+    return {volume};
+  }
+  return {volume, leaves: children.reduce((sum, child) => sum + (child?.leaves ?? Number(Boolean(child))), 0), children};
+}
+
+function branch(node) {
+  return node?.children?.slice() ?? Array.from({length: 4}, () => node && {volume: node.volume / 4});
+}
+
+function addMass(node, x, z, size, depth, u, v, volume, area) {
+  if (depth === 0) return uniformAdd(node, volume);
+  const half = size / 2;
+  const hit = quadrant(u, v, x, z, half);
+  const children = branch(node);
+  children[hit.index] = addMass(children[hit.index], hit.x, hit.z, half, depth - 1, u, v, volume, area);
+  return replace(children, !area || area(x, z, size) >= size * size * (1 - 1e-12));
+}
+
+function uniformAdd(node, volume) {
+  if (!node?.children) return {volume: (node?.volume ?? 0) + volume};
+  return replace(node.children.map(child => uniformAdd(child, volume / 4)));
+}
+
+function pathContact(x, z, from, to) {
+  const dx = to[0] - from[0], dz = to[2] - from[2];
+  const square = dx * dx + dz * dz;
+  const along = square > 0 ? clamp(((x - from[0]) * dx + (z - from[2]) * dz) / square, 0, 1)
+    : Number(to[1] < from[1]);
+  const cx = from[0] + dx * along, cz = from[2] + dz * along;
+  return {cx, cz, distance: Math.hypot(x - cx, z - cz), bottom: Math.max(0, from[1] + along * (to[1] - from[1]))};
+}
+
+export function createFlumpf({
+  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55},
+} = {}) {
+  if (!(tileSize > 0 && Number.isFinite(tileSize)) || !Number.isSafeInteger(depth) || depth < 0 || depth > 16 ||
+      !rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
+      rail.radius <= 0 || rail.length <= 0 || rail.y < 0) throw Error('Invalid Flumpf supports');
+  rail = Object.freeze({...rail});
+  const railU = rail.length / 2, railV = rail.radius * Math.PI / 2;
+  const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
+    Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
+  const measuredHeight = (support, node, u, v, size) => {
+    if (!node) return 0;
+    return support === 'rail' ? node.volume / railArea(u, v, size) : thickness(node, size);
+  };
+  const pitch = tileSize / 2 ** depth;
+  const supports = {floor: new Map(), rail: new Map()};
+  const totals = {floor: 0, rail: 0};
+  const dirty = new Map();
+  let airborne = [];
+  let settledVolume = 0;
+
+  function map(support) {
+    if (!Object.hasOwn(supports, support)) throw Error('Unknown ash support');
+    return supports[support];
+  }
+
+  function write(support, i, j, node) {
+    const id = tileId(i, j);
+    const tiles = map(support);
+    const old = tiles.get(id);
+    if (old === node) return false;
+    if (node) tiles.set(id, node);
+    else tiles.delete(id);
+    totals[support] += (node?.leaves ?? Number(Boolean(node))) - (old?.leaves ?? Number(Boolean(old)));
+    settledVolume += (node?.volume ?? 0) - (old?.volume ?? 0);
+    dirty.set(`${support}/${id}`, {support, i, j});
+    return true;
+  }
+
+  function add(support, u, v, volume, level = depth) {
+    const tiles = map(support);
+    if (![u, v, volume].every(Number.isFinite) || volume <= 0 ||
+        !Number.isInteger(level) || level < 0 || level > depth) throw Error('Invalid ash deposit');
+    if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV || level !== depth)) {
+      throw Error('Ash contact lies outside the pipe support');
+    }
+    const i = Math.floor(u / tileSize);
+    const j = Math.floor(v / tileSize);
+    write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
+      support === 'rail' ? railArea : null));
+  }
+
+  function height(support, u, v) {
+    if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV)) return 0;
+    const i = Math.floor(u / tileSize);
+    const j = Math.floor(v / tileSize);
+    let x = i * tileSize;
+    let z = j * tileSize;
+    let size = tileSize;
+    let node = map(support).get(tileId(i, j));
+    while (node?.children) {
+      size /= 2;
+      const next = quadrant(u, v, x, z, size);
+      x = next.x;
+      z = next.z;
+      node = node.children[next.index];
+    }
+    return measuredHeight(support, node, x, z, size);
+  }
+
+  function column(x, z, ceiling = Infinity) {
+    const floor = height('floor', x, z);
+    const across = (z - rail.z) / rail.radius;
+    const u = x - rail.x;
+    if (Math.abs(u) < rail.length / 2 && Math.abs(across) < 1) {
+      const angle = Math.asin(across);
+      const v = angle * rail.radius;
+      const y = rail.y + (rail.radius + height('rail', u, v)) * Math.cos(angle);
+      if (ceiling >= y && y >= floor) return {support: 'rail', u, v, y};
+    }
+    return {support: 'floor', u: x, v: z, y: floor};
+  }
+
+  function depositColumn(x, z, volume, ceiling = Infinity, floorLevel = depth) {
+    const hit = column(x, z, ceiling);
+    add(hit.support, hit.u, hit.v, volume, hit.support === 'rail' ? depth : floorLevel);
+    return hit;
+  }
+
+  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth}) {
+    if (![x, y, z, volume, vx, vy, vz].every(Number.isFinite) || y < 0 || volume <= 0 ||
+        !Number.isInteger(floorLevel) || floorLevel < 0 || floorLevel > depth) throw Error('Invalid airborne ash');
+    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel});
+  }
+
+  function sweep(from, to, radius) {
+    if (![from, to].every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) ||
+        !(radius > 0 && Number.isFinite(radius))) throw Error('Invalid ash scrape');
+    const loX = Math.floor((Math.min(from[0], to[0]) - radius) / tileSize);
+    const hiX = Math.floor((Math.max(from[0], to[0]) + radius) / tileSize);
+    const loZ = Math.floor((Math.min(from[2], to[2]) - radius) / tileSize);
+    const hiZ = Math.floor((Math.max(from[2], to[2]) + radius) / tileSize);
+    const tiles = [];
+    const displaced = new Map();
+    const landingLevel = Math.max(depth - 1, 0);
+    const landingPitch = tileSize / 2 ** landingLevel;
+    let removed = 0;
+    let visited = 0;
+
+    function cut(node, x, z, size, level) {
+      if (!node) return node;
+      visited++;
+      const u = x + size / 2, v = z + size / 2;
+      const contact = pathContact(u, v, from, to);
+      if (contact.distance > radius + size * Math.SQRT1_2) return node;
+      if (!node.children && thickness(node, size) <= Math.max(0, Math.min(from[1], to[1]))) return node;
+      if (level > 0) {
+        const half = size / 2;
+        const children = branch(node);
+        const next = children.map((child, n) => cut(child, x + (n % 2) * half, z + Math.floor(n / 2) * half, half, level - 1));
+        if (next.every((child, n) => child === children[n])) return node;
+        return replace(next);
+      }
+      if (contact.distance >= radius) return node;
+      const retained = Math.min(node.volume, contact.bottom * size * size);
+      const volume = node.volume - retained;
+      if (volume <= 0) return node;
+      const dx = to[0] - from[0], dz = to[2] - from[2];
+      const span = Math.hypot(dx, dz);
+      const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
+      const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
+      // The tool pushes the removed layer to the lip. Aggregate packets by
+      // landing footprint so subdivision does not dictate the moving count.
+      const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
+      const px = contact.cx + nx * reach, pz = contact.cz + nz * reach;
+      const key = tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
+      const previous = displaced.get(key);
+      if (previous) previous.volume += volume;
+      else displaced.set(key, {x: px, z: pz, y: 0, volume, vx: nx * .09, vz: nz * .09});
+      removed += volume;
+      return retained > 0 ? {volume: retained} : undefined;
+    }
+
+    function process(i, j, node) {
+      if (i < loX || i > hiX || j < loZ || j > hiZ || !node) return;
+      const next = cut(node, i * tileSize, j * tileSize, tileSize, depth);
+      if (write('floor', i, j, next)) tiles.push(tileId(i, j));
+    }
+    if ((hiX - loX + 1) * (hiZ - loZ + 1) <= supports.floor.size) {
+      for (let j = loZ; j <= hiZ; j++) for (let i = loX; i <= hiX; i++) {
+        process(i, j, supports.floor.get(tileId(i, j)));
+      }
+    } else {
+      for (const [id, node] of supports.floor) process(...id.split(',').map(Number), node);
+    }
+    for (const parcel of displaced.values()) {
+      parcel.y = height('floor', parcel.x, parcel.z) + .045;
+      emit({...parcel, vy: .2, floorLevel: landingLevel});
+    }
+    return {removed, tiles, visited, packets: displaced.size};
+  }
+
+  function advance(dt) {
+    if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
+    if (!airborne.length) return 0;
+    const pending = [];
+    let landed = 0;
+    for (const parcel of airborne) {
+      const x = parcel.x + parcel.vx * dt, z = parcel.z + parcel.vz * dt;
+      const vy = Math.max(-1.2, parcel.vy - 2.4 * dt);
+      const y = parcel.y + (parcel.vy + vy) * .5 * dt;
+      const hit = column(x, z, parcel.y);
+      if (vy < 0 && y <= hit.y) {
+        add(hit.support, hit.u, hit.v, parcel.volume, hit.support === 'rail' ? depth : parcel.floorLevel);
+        landed += parcel.volume;
+      } else {
+        pending.push({...parcel, x, y, z, vy});
+      }
+    }
+    airborne = pending;
+    return landed;
+  }
+
+  function patches(support) {
+    const out = [];
+    function visit(node, u, v, size) {
+      if (!node) return;
+      if (!node.children) {out.push({u, v, size, volume: node.volume, height: measuredHeight(support, node, u, v, size)});return;}
+      const half = size / 2;
+      node.children.forEach((child, n) => visit(child, u + (n % 2) * half, v + Math.floor(n / 2) * half, half));
+    }
+    for (const [key, node] of map(support)) {
+      const [i,j] = key.split(',').map(Number);
+      visit(node, i * tileSize, j * tileSize, tileSize);
+    }
+    return out;
+  }
+
+  return {
+    tileSize, pitch, rail, add, column, depositColumn, height, patches, emit, sweep, advance,
+    patchCount(support) {map(support);return totals[support];},
+    hasTile(support, i, j) {return map(support).has(tileId(i, j));},
+    get parcels() {return airborne;},
+    volume: () => settledVolume + airborne.reduce((sum, p) => sum + p.volume, 0),
+    takeDirty() {const work = [...dirty.values()];dirty.clear();return work;},
+  };
+}

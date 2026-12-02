@@ -1,0 +1,206 @@
+import {
+  BoxGeometry, CylinderGeometry, DodecahedronGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
+} from '../lib/three.core.js';
+import {createFlumpf} from '../ash/support-patches.mjs';
+import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
+
+const rail = {x: 0, y: .44, z: -.62, radius: .063, length: 1.6};
+const toolRadius = .16;
+const start = [-1.28, .045, .25];
+const dt = 1 / 30;
+const makeField = () => createFlumpf({rail});
+
+function prime(field) {
+  const stride = 2 * field.pitch;
+  for (let ix = -31; ix < 31; ix++) for (let iz = -29; iz < 28; iz++) {
+    const x = (ix + .5) * stride, z = (iz + .5) * stride;
+    const r = (x / 1.1) ** 2 + ((z - .19) / .86) ** 2;
+    if (r >= 1) continue;
+    const h = Math.round((.014 + .157 * (1 - r) ** 1.8) / .008) * .008;
+    field.depositColumn(x, z, h * stride * stride, .2, 4);
+  }
+  for (let i = -38; i < 38; i++) for (const z of [-.04, -.02, 0, .02, .04]) {
+    const x = (i + .5) * field.pitch;
+    const h = .006 + .006 * (1 - (x / .8) ** 2) * (1 - (z / .05) ** 2);
+    field.depositColumn(x, rail.z + z, h * field.pitch ** 2, .84);
+  }
+}
+
+export default {
+  id: 'flumpf-support-patches',
+  title: 'Flumpf — pipe and scrape',
+  async create({host, inputs, record}) {
+    const session = await host.scene.open();
+    const base = host.scene.ground().height + .018;
+    const fixture = new Group();
+    fixture.name = 'Pipe and ash bed';
+    fixture.position.y = base;
+    const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
+    const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
+    const toolMaterial = new MeshStandardMaterial({color: 0xaa6940, roughness: .44});
+    const flakeMaterial = new MeshStandardMaterial({color: 0xd4bfa2, roughness: 1});
+    const supportMesh = (geometry, material, x, y, z) => {
+      const mesh = new Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.receiveShadow = true;
+      fixture.add(mesh);
+      return mesh;
+    };
+    supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
+    const pipe = supportMesh(new CylinderGeometry(rail.radius, rail.radius, rail.length, 32), supportMaterial, rail.x, rail.y, rail.z);
+    pipe.rotation.z = Math.PI / 2;
+    for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
+    const surface = createSupportPatchSurface();
+    fixture.add(surface.root);
+    const flakeGeometry = new DodecahedronGeometry(1, 0);
+    let flakes = null, flakeCapacity = 0;
+    const transform = new Matrix4();
+
+    const tool = new Mesh(new CylinderGeometry(toolRadius, toolRadius, .19, 32).translate(0, .095, 0), toolMaterial);
+    tool.name = 'Scraper · drag across the ash';
+    tool.position.set(start[0], base + start[1], start[2]);
+    let field = makeField();
+    if (inputs.seeded !== false) prime(field);
+    let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
+    let status, falloutButton;
+    const read = () => ({
+      route: 'support-local thickness and ballistic packets',
+      fixtureId: fixtureAsset.id, toolId: toolAsset.id, tool: last.slice(), fallout,
+      floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
+      volume: field.volume(), airborne: field.parcels.length, lastScrape,
+      ...surface.read(), view: session.readView(),
+    });
+    const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
+    const sync = () => {
+      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${field.patchCount('rail')} pipe patches · ${field.parcels.length} packets moving`;
+      if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
+    };
+    const redraw = () => {
+      surface.update(field);
+      if (field.parcels.length > flakeCapacity) {
+        if (flakes) {fixture.remove(flakes);flakes.dispose();}
+        flakeCapacity = Math.max(64, flakeCapacity * 2, field.parcels.length);
+        flakes = new InstancedMesh(flakeGeometry, flakeMaterial, flakeCapacity);
+        flakes.frustumCulled = false;
+        fixture.add(flakes);
+      }
+      if (flakes) flakes.count = field.parcels.length;
+      for (let i = 0; i < field.parcels.length; i++) {
+        const p = field.parcels[i];
+        const size = Math.max(.002, Math.min(.009, Math.cbrt(p.volume) * .25));
+        transform.makeScale(size, size, size).setPosition(p.x, p.y, p.z);
+        flakes.setMatrixAt(i, transform);
+      }
+      if (flakes) flakes.instanceMatrix.needsUpdate = true;
+      sync();
+      session.redraw();
+    };
+    const applyMove = (to) => {
+      if (to.every((value, i) => Math.abs(value - last[i]) < 1e-8)) return false;
+      const from = last;
+      last = to;
+      const change = field.sweep(from, to, toolRadius);
+      if (change.removed > 0) {
+        lastScrape = change;
+        record({kind:'flumpf.scrape', phase:'applied', requested:{from, to, radius:toolRadius}, effective:change});
+      }
+      return true;
+    };
+    const sample = (n) => {
+      const k = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return k - Math.floor(k);
+    };
+    const step = () => {
+      if (fallout) {
+        for (let i = 0; i < 18; i++) {
+          const n = emissionTick++;
+          const x = (sample(n * 3) - .5) * 1.76;
+          const z = i < 6 ? rail.z + (sample(n * 3 + 1) - .5) * .106 : .18 + (sample(n * 3 + 1) - .5) * 1.26;
+          field.emit({x, z, y: .89 + sample(n * 3 + 2) * .07, volume: .000016, floorLevel: 4});
+        }
+      }
+      field.advance(dt);
+    };
+
+    let fixtureAsset, toolAsset;
+    try {
+      fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
+      toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
+      session.setView({position:[2.45,base+2.05,3.35], target:[0,base+.16,-.06]});
+      redraw();
+      session.onFrame(({deltaSeconds}) => {
+        const moved = applyMove(position());
+        if (!fallout && field.parcels.length === 0) {
+          if (moved) redraw();
+          elapsed = 0;
+          return;
+        }
+        elapsed += Math.min(deltaSeconds, .1);
+        const due = elapsed >= dt;
+        while (elapsed >= dt) {step();elapsed -= dt;}
+        if (due || moved) redraw();
+      });
+    } catch (error) {
+      surface.dispose();
+      await session.dispose();
+      throw error;
+    }
+
+    const operations = {
+      setFallout(value) {
+        if (typeof value !== 'boolean') throw Error('Expected a fallout switch');
+        fallout = value;
+        sync();
+        session.redraw();
+        record({kind:'flumpf.fallout', phase:'applied', effective:value});
+        return read();
+      },
+      moveTool(to) {
+        if (!Array.isArray(to) || to.length !== 3 || !to.every(Number.isFinite)) throw Error('Invalid scraper position');
+        tool.position.set(to[0], base + to[1], to[2]);
+        host.scene.refreshPresentation(toolAsset);
+        applyMove(to.slice());
+        redraw();
+        return read();
+      },
+      reset() {
+        fallout = false;
+        emissionTick = elapsed = 0;
+        last = [...start];
+        lastScrape = null;
+        field = makeField();
+        if (inputs.seeded !== false) prime(field);
+        surface.clear();
+        tool.position.set(start[0], base + start[1], start[2]);
+        host.scene.refreshPresentation(toolAsset);
+        redraw();
+        record({kind:'flumpf.reset', phase:'applied', effective:read()});
+        return read();
+      },
+    };
+    return {
+      read, operations,
+      mount({root, document, invoke}) {
+        const intro = document.createElement('p');
+        intro.textContent = 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
+        status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        const button = (label, run) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = label;
+          b.addEventListener('click', () => run().catch(error => {status.textContent = error.message;}));
+          return b;
+        };
+        falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
+        root.append(intro, falloutButton, button('Reset fixture', () => invoke('reset')), status);
+        sync();
+      },
+      async dispose() {
+        surface.dispose();
+        if (!flakes) {flakeGeometry.dispose();flakeMaterial.dispose();}
+        await session.dispose();
+      },
+    };
+  },
+};
