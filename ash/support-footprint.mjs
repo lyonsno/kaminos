@@ -1,4 +1,4 @@
-import {pressCell,triangleHeight} from './mesh-imprint.mjs';
+import {coatingFraction,coatingHeight,imprintSide,pressCell,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -132,13 +132,20 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     for (const v of jj) for (const u of ii) {
       const candidate = neighbors(u,v);
       if (!candidate) continue;
-      const {positions:p,bare,top} = geometry(candidate);
+      const quad = geometry(candidate);
+      const {positions:p,bare} = quad;
       if (x < p[0] || x > p[3] || z < p[2] || z > p[8]) continue;
       const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
       // Both surfaces share the triangulation. A center-height sample is
       // unable to represent either half of a sloped cell.
       const baseY = triangleHeight(bare,dx,dz);
-      const ashY = candidate.thickness ? triangleHeight(top,dx,dz) : Infinity;
+      let ashY=Infinity;
+      if (candidate.thickness) {
+        const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
+        const k=sub(dz)*imprintSide+sub(dx);
+        const mark=candidate.mark ? exposedMark(candidate) : null;
+        ashY=coatingHeight(quad,dx,dz,coatingFraction(quad,k,remainingCeiling(mark,candidate.thickness,k)));
+      }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
     }
@@ -176,6 +183,12 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
+  function exposedMark(cell) {
+    const m=cell.mark;
+    if (!m) return null;
+    return {...m,strength:m.strength*Math.max(0,1-Math.max(0,cell.thickness-m.elevation)/.012)};
+  }
+
   return {
     id, pitch, area, neighbors, land, contact, relax,
     press(sweep,from,to,displace) {
@@ -198,11 +211,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         if (result.removed>0) displace(cell,result.removed*area);
       }
     },
-    exposedMark(cell) {
-      const m=cell.mark;
-      if (!m) return null;
-      return {...m,strength:m.strength*Math.max(0,1-Math.max(0,cell.thickness-m.elevation)/.012)};
-    },
+    exposedMark, coating:geometry,
     quad(cell) {return geometry(cell).positions;},
     get pending() {return unstable.size;},
     locate(x,z) {return neighbors(Math.floor((x - minX) / pitch), Math.floor((z - minZ) / pitch));},

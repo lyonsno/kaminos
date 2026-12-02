@@ -1,5 +1,6 @@
 import {BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial} from '../lib/three.core.js';
 
+import {coatingFraction,coatingHeight,remainingCeiling} from './mesh-imprint.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
@@ -7,7 +8,7 @@ const cornersUV=[[0,0],[1,0],[0,1],[1,1]];
 function makeFootprintSurface(surface,showHistory) {
   const positions = [], indices = [], colors=[];
   for (const cell of surface.occupied()) {
-    const corners=surface.quad(cell);
+    const quad=surface.coating(cell),corners=quad.positions;
     if (!showHistory) {
       const offset=positions.length/3;
       positions.push(...corners);
@@ -20,13 +21,12 @@ function makeFootprintSurface(surface,showHistory) {
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
       const offset=positions.length/3;
       const k=j*n+i;
+      const fraction=coatingFraction(quad,k,remainingCeiling(mark,cell.thickness,k));
       const value=imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
       for (const [du,dv] of cornersUV) {
         const u=(i+du)/n,v=(j+dv)/n;
-        for (let axis=0;axis<3;axis++) {
-          const a=corners[axis],b=corners[axis+3],c=corners[axis+6],d=corners[axis+9];
-          positions.push(u+v<=1 ? (1-u-v)*a+u*b+v*c : (u+v-1)*d+(1-v)*b+(1-u)*c);
-        }
+        positions.push(corners[0]+u*(corners[3]-corners[0]),coatingHeight(quad,u,v,fraction),
+          corners[2]+v*(corners[8]-corners[2]));
         colors.push(value,value,value);
       }
       indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);

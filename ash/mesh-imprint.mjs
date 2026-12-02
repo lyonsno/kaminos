@@ -10,6 +10,28 @@ export function triangleHeight(corners,u,v) {
     : (u+v-1)*corners[3]+(1-v)*corners[1]+(1-u)*corners[2];
 }
 
+export function remainingCeiling(mark,thickness,k) {
+  const imprint=mark?.imprint;
+  return mark?.strength>0 && imprint?.ceilings
+    ? imprint.ceilings[k]+thickness-imprint.referenceThickness : Infinity;
+}
+
+// Apply one retained thickness fraction to both triangles of a marked
+// subsample. The cut follows the support slope, including between probes.
+export function coatingFraction(quad,k,ceiling) {
+  if (ceiling===Infinity) return 1;
+  const u=(k%imprintSide+.5)/imprintSide, v=(Math.floor(k/imprintSide)+.5)/imprintSide;
+  const base=triangleHeight(quad.bare,u,v), top=triangleHeight(quad.top,u,v);
+  return top>base ? Math.max(0,Math.min(1,(ceiling-base)/(top-base))) : 0;
+}
+
+export function coatingHeight(quad,u,v,fraction) {
+  const top=triangleHeight(quad.top,u,v);
+  if (fraction===1) return top;
+  const base=triangleHeight(quad.bare,u,v);
+  return base+(top-base)*fraction;
+}
+
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad ? Math.min(...quad.bare) : base;
@@ -25,10 +47,10 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
     const depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
     const localBase=quad ? triangleHeight(quad.bare,u,v) : base;
-    let top=quad ? triangleHeight(quad.top,u,v) : localBase+depth;
-    if (ceilings && exposure>0 && old?.ceilings) {
-      ceilings[k]=old.ceilings[k]+thickness-old.referenceThickness;
-      top=Math.min(top,ceilings[k]);
+    let top=localBase+depth;
+    if (quad) {
+      ceilings[k]=remainingCeiling(previous,thickness,k);
+      top=coatingHeight(quad,u,v,coatingFraction(quad,k,ceilings[k]));
     }
     const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch);
     const touches=bottom<=top+1e-8;

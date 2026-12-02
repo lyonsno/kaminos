@@ -1,8 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry, Group, Mesh} from '../lib/three.core.js';
+import {BoxGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 
 function brokenComb() {
@@ -99,13 +100,27 @@ test('a mesh clears a displayed sloped coating and removes mass once lowered int
     const point=[x,height,z];
     return f.sweep(point,point,map.radius,shoeSweep(map,point,point,0));
   };
-  const displayed=surface.contact(x,z,.5).y;
-  assert.ok(displayed<.407);
-  const before=f.volume();
-  assert.equal(press(.4095).raisedRemoved,0);
-  assert.ok(press(displayed-.0006).raisedRemoved>0);
-  assert.ok(press(displayed-.0006).raisedRemoved<1e-12);
-  assert.ok(Math.abs(f.volume()-before)<1e-9);
+  const display=createSupportPatchSurface();
+  const rendered=(dx=0,dz=0)=>{
+    display.update(f);
+    display.root.updateMatrixWorld(true);
+    const ray=new Raycaster(new Vector3(x+dx,1,z+dz),new Vector3(0,-1,0));
+    return ray.intersectObject(display.root,true)[0].point.y;
+  };
+  try {
+    const displayed=rendered(),before=f.volume();
+    assert.ok(displayed<.407);
+    assert.equal(press(.4095).raisedRemoved,0);
+    assert.ok(press(displayed-.004).raisedRemoved>0);
+    assert.ok(Math.abs(rendered()-(displayed-.004))<1e-6,'the visible cut must reach the tool');
+    for (const [dx,dz] of [[0,0],[.001,.001],[-.001,-.001],[.005,0]]) {
+      assert.ok(Math.abs(rendered(dx,dz)-surface.contact(x+dx,z+dz,.5).y)<1e-6);
+    }
+    assert.equal(press(displayed-.002).raisedRemoved,0);
+    assert.ok(press(displayed-.004).raisedRemoved<1e-12);
+    assert.ok(press(displayed-.005).raisedRemoved>0);
+    assert.ok(Math.abs(f.volume()-before)<1e-9);
+  } finally {display.dispose();}
 });
 
 test('scraping a sloped coating cuts its uphill half before its downhill half',()=>{
