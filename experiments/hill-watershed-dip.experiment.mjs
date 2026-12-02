@@ -21,7 +21,7 @@ function column({account,ground:g},x,z){
   bed:rock<bottom?'removed':rock>top?'buried':'intersected'};
 }
 
-function mount({panel,document,invoke,section,root,redraw}){
+function mount({panel,document,invoke,section,map,root,redraw}){
  const select=document.createElement('select'),label=document.createElement('label');
  label.textContent='Bed dip ';select.setAttribute('aria-label','Bed dip');
  for(const [value,name] of [[12,'12° east'],[-12,'12° west']]){
@@ -30,6 +30,10 @@ function mount({panel,document,invoke,section,root,redraw}){
  label.append(select);panel.append(label);
  const summary=document.createElement('p'),status=document.createElement('p');
  summary.setAttribute('role','status');panel.append(summary);
+ const mapLabel=document.createElement('label'),mapInput=document.createElement('input'),legend=document.createElement('small');
+ mapInput.type='checkbox';mapLabel.append(mapInput,document.createTextNode(' Map formed surface'));panel.append(mapLabel,legend);
+ legend.textContent='Amber · exposed bed　 Blue · deposited fines　 Rust · rock debris　 Green · soil';
+ mapInput.addEventListener('change',()=>invoke('setFormationMap',mapInput.checked).catch(e=>{summary.textContent=e.message;}));
  const frame=document.createElement('button'),basin=document.createElement('button'),playButton=document.createElement('button');
  frame.textContent='Frame loose blocks';basin.textContent='Frame watershed';
  for(const [button,op] of [[frame,'frameDeposit'],[basin,'frameWatershed'],[playButton,'setPlaying']]){
@@ -75,7 +79,7 @@ function mount({panel,document,invoke,section,root,redraw}){
  traceInput.addEventListener('change',drawTrace);
  const sync=()=>{
   const s=section(),a=s.account,g=s.ground;
-  select.value=String(a.dipDegrees);
+  select.value=String(a.dipDegrees);mapInput.checked=map();legend.hidden=!map();
   if(!range.hasAttribute('max')){range.min=0;range.max=g.n-1;range.step=1;range.value=Math.round(.57*(g.n-1));}
   summary.textContent=a.releaseCount+' released blocks · '+a.bodyIds.length+' live at this deposit · '+(a.valleyFineMass/1000).toFixed(1)+' t of fines on the valley apron';
   draw();drawTrace();
@@ -89,7 +93,23 @@ function mount({panel,document,invoke,section,root,redraw}){
  return {sync,status,playButton,dispose:()=>{root.remove(line,trace);for(const obj of [trace,line]){obj.geometry.dispose();obj.material.dispose();}}};
 }
 
+function drawSurface(g,isMap){
+ if(!isMap)return geometry(g);
+ const heights=Float32Array.from(g.bedrock,(h,i)=>h+g.cover[i]+g.coarseDepth[i]);
+ const geo=geometry({...g,heights}),colors=geo.getAttribute('color'),color=new THREE.Color();
+ const weak=new THREE.Color(0x766d63),cap=new THREE.Color(0xf5a33c),soil=new THREE.Color(0x728461);
+ const fine=new THREE.Color(0x4288aa),coarse=new THREE.Color(0xae533b),coarseDepth=g.coarseDepth.slice();
+ // Restore the material of local explicit rocks into this formation-time map.
+ for(const l of g.lots)if(l.live)coarseDepth[l.rest]+=l.mass/(2400*g.dx*g.dz);
+ for(let i=0;i<heights.length;i++){
+  color.copy(g.exposed[i]?cap:weak).lerp(soil,1-Math.exp(-Math.max(0,g.cover[i]-g.fineDeposit[i])/.07))
+   .lerp(fine,1-Math.exp(-g.fineDeposit[i]/.07)).lerp(coarse,1-Math.exp(-coarseDepth[i]/.04));
+  colors.setXYZ(i,color.r,color.g,color.b);
+ }
+ return geo;
+}
+
 export default {id,title,create:options=>volume.create({...options,watershed:{
- id,title,geometry,prepare:config=>prepare({dipDegrees:12,...config}),recipe:s=>({dipDegrees:s.account.dipDegrees}),
+ id,title,geometry:drawSurface,map:true,prepare:config=>prepare({dipDegrees:12,...config}),recipe:s=>({dipDegrees:s.account.dipDegrees}),
  settings:['dipDegrees'],basinView,focusView,column,mount
 }})};

@@ -62,3 +62,20 @@ test('every retained lot and fine deposit can be traced to its source across the
   }
  }
 });
+test('a deposited rigid block carries the source footprint and dip of its connected release',()=>{
+ for(const {account:a,ground:g,model} of cases){
+  for(const b of model.bodies){
+   const lot=a.liveLots.find(l=>l.id===b.id);
+   const slope=Math.tan(a.dipDegrees*Math.PI/180);
+   assert.ok(b.solid.faces.some(f=>f.normal[1]>.85&&Math.abs(f.normal[0]/f.normal[1]-slope)<1e-7),'top face must follow source dip');
+   const xs=lot.sourceCells.map(([i])=>g.x0+(i%g.n)*g.dx);
+   const span=Math.max(...xs)-Math.min(...xs)+g.dx;
+   const verts=b.solid.faces.flatMap(f=>f.vertices.map(v=>v[0]));
+   assert.ok(Math.abs(Math.max(...verts)-Math.min(...verts)-span)<1e-6);
+   const remaining=new Set(lot.sourceCells.map(([i])=>i)),stack=[lot.release];
+   remaining.delete(lot.release);
+   while(stack.length){const i=stack.pop();for(const j of [i-1,i+1,i-g.n,i+g.n])if(remaining.delete(j))stack.push(j);}
+   assert.equal(remaining.size,0);
+  }
+ }
+});

@@ -67,11 +67,57 @@ function spreadFines(g,depths,repose){
  }while(largest>tolerance);
 }
 
+// Disconnected remnants of the same joint never become a single rock.
+function connectedLots(joints,n){
+ const lots=[];
+ for(const [key,cells] of joints){
+  const remaining=new Map(cells.map(cell=>[cell.i,cell]));
+  while(remaining.size){
+   const first=remaining.values().next().value,stack=[first];remaining.delete(first.i);
+   let largest=first,mass=0;const sourceCells=[];
+   while(stack.length){
+    const cell=stack.pop();sourceCells.push([cell.i,cell.mass]);mass+=cell.mass;
+    if(cell.mass>largest.mass)largest=cell;
+    for(const j of [cell.i-1,cell.i+1,cell.i-n,cell.i+n]){
+     if(!remaining.has(j)||Math.abs(j%n-cell.i%n)>1)continue;
+     stack.push(remaining.get(j));remaining.delete(j);
+    }
+   }
+   lots.push({id:'cap-'+key+'-'+first.i,source:'cap',release:largest.i,toe:largest.toe,mass,sourceCells});
+  }
+ }
+ return lots;
+}
+
+// Convex horizontal footprint of the failed columns. The basal face follows
+// their geological contact. Its parallel upper face preserves the volume
+// remaining after incision, including where the footprint envelops a recess.
+function sourcePlanes(lot,g,dipDegrees){
+ const cells=lot.sourceCells.map(([i])=>[i%g.n,Math.floor(i/g.n)]);
+ const points=new Map();
+ for(const [x,z] of cells)for(const u of [x,x+1])for(const v of [z,z+1])points.set(u+','+v,[u,v]);
+ const ordered=[...points.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ const cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ function half(points){
+  const out=[];for(const p of points){
+   while(out.length>1&&cross(out.at(-2),out.at(-1),p)<=0)out.pop();
+   out.push(p);
+  }out.pop();return out;
+ }
+ const hull=[...half(ordered),...half([...ordered].reverse())].map(([x,z])=>[(x-cells[0][0])*g.dx,(z-cells[0][1])*g.dz]);
+ let area=0;const planes=[];
+ for(let i=0;i<hull.length;i++){
+  const [x,z]=hull[i],[u,v]=hull[(i+1)%hull.length];
+  planes.push([v-z,0,x-u,(v-z)*x+(x-u)*z]);area+=(x*v-z*u)/2;
+ }
+ const slope=Math.tan(dipDegrees*Math.PI/180);
+ planes.push([-slope,-1,0,0],[slope,1,0,lot.mass/(stoneDensity*area)]);
+ return planes;
+}
+
 function looseBlock(lot,x,y,z){
- // Clipped joint block. Scale all dimensions together to the source debit.
- const unit=buildConvexRock([[1,0,.10,.50],[-1,0,-.10,.50],[0,1,.06,.24],[0,-1,-.06,.24],[.06,0,1,.37],[-.06,0,-1,.37],[.6,.7,1,.66],[-.7,.45,-1,.68]]);
- const reference=rockMoments(unit,stoneDensity),size=Math.cbrt(lot.mass/reference.mass);
- const planes=unit.planes.map(([a,b,c,d])=>[a,b,c,size*(d-a*reference.center[0]-b*reference.center[1]-c*reference.center[2])]);
+ const shape=buildConvexRock(lot.planes),reference=rockMoments(shape,stoneDensity);
+ const planes=shape.planes.map(([a,b,c,d])=>[a,b,c,d-a*reference.center[0]-b*reference.center[1]-c*reference.center[2]]);
  const solid=buildConvexRock(planes),moments=rockMoments(solid,stoneDensity);
  const bottom=Math.min(...solid.positions.filter((_,i)=>i%3===1));
  return {id:lot.id,source:lot.source,bed:1,solid,mass:moments.mass,volume:moments.volume,inertia:moments.inertia,
@@ -91,7 +137,7 @@ export function formDippingWatershed(formation,{dipDegrees}){
  const accounts=Object.fromEntries(layers.map(unit=>[unit,freshAccount()]));
  const deposits=Object.fromEntries(layers.map(unit=>[unit,new Float64Array(N)]));
  const fines=Object.fromEntries(layers.map(unit=>[unit,new Float64Array(N)]));
- const undercut=new Float64Array(N),lots=new Map();
+ const undercut=new Float64Array(N),joints=new Map();
  for(let i=0;i<N;i++){
   g.bedrock[i]=formation.state[4*i]*scale;g.cover[i]=formation.state[4*i+1]*scale;
   g.initial[i]=g.bedrock[i]+g.cover[i];
@@ -128,10 +174,8 @@ export function formDippingWatershed(formation,{dipDegrees}){
    fines.weak[i]+=weakMass;accounts.weak.eroded+=weakMass;
    g.bedrock[i]=base-scour;accounts.cap.eroded+=capMass;accounts.cap.coarse+=capMass;
    const key=Math.floor((xAt(i)-x0)/jointSpacing)+'.'+Math.floor((zAt(i)-z0)/jointSpacing);
-   const lot=lots.get(key)??{id:'cap-'+key,source:'cap',release:i,toe,mass:0,largest:0,sourceCells:[]};
-   lot.sourceCells.push([i,capMass]);
-   if(capMass>lot.largest){lot.release=i;lot.toe=toe;lot.largest=capMass;}
-   lot.mass+=capMass;lots.set(key,lot);
+   if(!joints.has(key))joints.set(key,[]);
+   joints.get(key).push({i,toe,mass:capMass});
   }
  }
  const route=flow(g,c);
@@ -156,7 +200,9 @@ export function formDippingWatershed(formation,{dipDegrees}){
  for(let i=0;i<N;i++){g.cover[i]+=g.fineDeposit[i];g.heights[i]=g.bedrock[i]+g.cover[i];}
  // Coarse runout spends gravitational head against sliding friction. It
  // stops when it cannot cross the next reach. Every parcel keeps its ID.
- for(const lot of lots.values()){
+ const lots=connectedLots(joints,n);
+ for(const lot of lots){
+  lot.planes=sourcePlanes(lot,g,dipDegrees);
   let i=lot.toe,head=Math.max(0,g.heights[lot.release]-g.heights[i]);
   lot.path=[lot.release,i];
   while(route.receiver[i]>=0){
@@ -166,7 +212,7 @@ export function formDippingWatershed(formation,{dipDegrees}){
   }
   lot.rest=i;
  }
- const landed=[...lots.values()].filter(l=>route.receiver[l.rest]>=0);
+ const landed=lots.filter(l=>route.receiver[l.rest]>=0);
  const focus=landed.reduce((best,lot)=>!best||lot.mass>best.mass?lot:best,null);
  if(!focus)throw Error('No deposited block for the live watershed comparison');
  const fx=xAt(focus.rest),fz=zAt(focus.rest);
@@ -174,9 +220,9 @@ export function formDippingWatershed(formation,{dipDegrees}){
  const liveLots=[];
  // Away from the local soil volume each parcel occupies its footprint as
  // coarse deposit. In the window those same masses become individual bodies.
- for(const lot of lots.values()){
+ for(const lot of lots){
   if(route.receiver[lot.rest]<0){accounts.cap.exported+=lot.mass;continue;}
-  if(inPatch(lot.rest)<1.45){liveLots.push(lot);accounts.cap.localBodies+=lot.mass;continue;}
+  if(inPatch(lot.rest)<1.45){lot.live=true;liveLots.push(lot);accounts.cap.localBodies+=lot.mass;continue;}
   const r=Math.max(Math.hypot(dx,dz),Math.cbrt(lot.mass/stoneDensity)),cells=[];
   const ix=lot.rest%n,iz=Math.floor(lot.rest/n);
   let weights=0;
@@ -216,9 +262,9 @@ export function formDippingWatershed(formation,{dipDegrees}){
  const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
  const particles=materializeSoil(g,localDepth,config);
  const account={dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
-  sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,releaseCount:lots.size,storedLots:landed.length-liveLots.length,
+  sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,releaseCount:lots.length,storedLots:landed.length-liveLots.length,
   exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
  for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;
- g.lots=[...lots.values()];
+ g.lots=lots;
  return {ground:g,account,model:{config,bodies,particles,ground:g,weatheredMass:0,history:[],conditioning:{kind:'erosion and gravitational deposition'},source:'pastoral-dipping-watershed'}};
 }
