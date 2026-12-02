@@ -88,6 +88,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   return {
     id, pitch, area, neighbors, land,
     locate(x,z) {return neighbors(Math.floor((x - minX) / pitch), Math.floor((z - minZ) / pitch));},
+    crown(minY) {
+      let best;
+      for (const cell of cells) {
+        if (!cell || cell.y < minY || cell.spillY !== undefined) continue;
+        if (!best || cell.distance > best.distance || (cell.distance === best.distance && cell.y > best.y)) best = cell;
+      }
+      return best;
+    },
     occupied: () => [...occupied],
     get count() {return occupied.size;},
     get changed() {return dirty;},

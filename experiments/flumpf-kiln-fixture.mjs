@@ -88,6 +88,7 @@ export async function makeKilnFixture(group) {
       receivers.push(receivingSurface(root,id,bounds,.035,trees));
       emission.push({
         minX:bounds.min.x, minZ:bounds.min.z, y:bounds.max.y+.35,
+        minRoofHeight:bounds.min.y+.65*(bounds.max.y-bounds.min.y),
         width:bounds.max.x-bounds.min.x, depth:bounds.max.z-bounds.min.z,
       });
       group.add(root);

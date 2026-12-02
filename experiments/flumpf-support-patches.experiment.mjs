@@ -81,7 +81,18 @@ export default {
     if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
     let status, falloutButton;
-    let intensity = 1;
+    let intensity = 1, falloutPattern = 'field';
+    let roofs = [];
+    function chooseRoofs() {
+      if (!kilnField) return;
+      roofs = [0, kilnScene.kilnCount-1].map(index => {
+        const support = field.footprints[index];
+        const cell = support.crown(kilnScene.emission[index].minRoofHeight);
+        if (!cell) throw Error(`No receiving roof on ${support.id}`);
+        return {support,cell};
+      });
+    }
+    chooseRoofs();
     const read = () => ({
       route: 'support-local thickness and ballistic packets',
       fixtureId: fixtureAsset.id, toolId: toolAsset.id, tool: last.slice(), fallout,
@@ -90,7 +101,10 @@ export default {
       settling: field.active(), ...field.settlement(),
       ...(kilnField && {
         kilnCount:kilnScene.kilnCount, partCount:kilnScene.partCount, kilnAsset:kilnScene.kilnAsset,
-        footprintPatches:field.footprints.reduce((sum,support)=>sum+support.count,0), intensity,
+        footprintPatches:field.footprints.reduce((sum,support)=>sum+support.count,0), intensity, falloutPattern,
+        roofs:roofs.map(({support,cell})=>({
+          id:support.id,x:cell.x,y:base+cell.y,z:cell.z,radius:cell.distance,depth:cell.thickness,
+        })),
       }),
       ...surface.read(), view: session.readView(),
     });
@@ -135,7 +149,17 @@ export default {
       return k - Math.floor(k);
     };
     const step = () => {
-      if (fallout && kilnField) {
+      if (fallout && kilnField && falloutPattern === 'roofs') {
+        const spread = Math.min(.085, ...roofs.map(({cell})=>.75*cell.distance));
+        for (let i = 0; i < intensity*4; i++) {
+          const n = emissionTick++;
+          const radius = spread*Math.sqrt(sample(n*2)), angle = 2*Math.PI*sample(n*2+1);
+          const dx = radius*Math.cos(angle), dz = radius*Math.sin(angle);
+          for (const {cell} of roofs) field.emit({
+            x:cell.x+dx,z:cell.z+dz,y:cell.y+.45,volume:.00011,floorLevel:4,
+          });
+        }
+      } else if (fallout && kilnField) {
         for (const region of kilnScene.emission) for (let i = 0; i < intensity; i++) {
           const n = emissionTick++;
           field.emit({
@@ -181,12 +205,20 @@ export default {
     }
 
     const operations = {
-      ...(kilnField && {setIntensity(value) {
-        if (!Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive number of parcels per object per step');
-        intensity = value;
-        record({kind:'flumpf.falloutIntensity',phase:'applied',effective:value});
-        return read();
-      }}),
+      ...(kilnField && {
+        setIntensity(value) {
+          if (!Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive fallout intensity');
+          intensity = value;
+          record({kind:'flumpf.falloutIntensity',phase:'applied',effective:value});
+          return read();
+        },
+        setFalloutPattern(value) {
+          if (value !== 'field' && value !== 'roofs') throw Error('Unknown fallout pattern');
+          falloutPattern = value;
+          record({kind:'flumpf.falloutPattern',phase:'applied',effective:value});
+          return read();
+        },
+      }),
       setFallout(value) {
         if (typeof value !== 'boolean') throw Error('Expected a fallout switch');
         fallout = value;
@@ -209,6 +241,7 @@ export default {
         last = [...start];
         lastScrape = null;
         field = makeField();
+        chooseRoofs();
         if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
         tool.position.set(start[0], base + start[1], start[2]);
@@ -223,7 +256,7 @@ export default {
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
         intro.textContent = kilnField
-          ? 'Start fallout and compare what gathers on the small and large kilns, timber, trough and elbow. Increase fallout intensity to put more parcels in flight.'
+          ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
         status.setAttribute('role', 'status');
@@ -237,6 +270,19 @@ export default {
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
         root.append(intro, falloutButton, button('Reset fixture', () => invoke('reset')));
         if (kilnField) {
+          const patternLabel = document.createElement('label');
+          patternLabel.textContent = 'Fallout pattern ';
+          const select = document.createElement('select');
+          for (const [value,text] of [['field','Whole field'],['roofs','Compare two roofs']]) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            select.append(option);
+          }
+          select.value = falloutPattern;
+          select.addEventListener('change', () => invoke('setFalloutPattern',select.value));
+          patternLabel.append(select);
+          root.append(patternLabel);
           const label = document.createElement('label');
           label.textContent = 'Fallout intensity ';
           const input = document.createElement('input');
