@@ -408,8 +408,11 @@ export function sectionCap(arrays,sourceArrays,mask,plane,{side,material=1,budge
   const span=Math.max(hi[0]-lo[0],hi[1]-lo[1])||1,cells=Math.max(48,Math.min(1024,Math.floor(Math.sqrt(budget/segments.length)))),h=span/cells;
   const nx=Math.ceil((hi[0]-lo[0])/h)+4,ny=Math.ceil((hi[1]-lo[1])/h)+4,ox=lo[0]-2*h,oy=lo[1]-2*h;
   const w=new Float32Array((nx+1)*(ny+1)),winding=createSectionWinding(segments);
-  for(let j=0;j<=ny;j++)for(let i=0;i<=nx;i++){
-    const value=winding(ox+i*h,oy+j*h);w[j*(nx+1)+i]=absoluteWinding?Math.abs(value):value;
+  for(let j=0;j<=ny;j++){
+    const atX=winding.atY(oy+j*h);
+    for(let i=0;i<=nx;i++){
+      const value=atX(ox+i*h);w[j*(nx+1)+i]=absoluteWinding?Math.abs(value):value;
+    }
   }
   // Marching squares at w = 1/2 over grid nodes, linking edge crossings into closed outlines.
   const at=(i,j)=>w[j*(nx+1)+i],iso=.5,cross=new Map(),links=new Map();
