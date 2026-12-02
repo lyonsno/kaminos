@@ -23,7 +23,7 @@ export async function loadPilot(manifestURL){
   async function model(type,load){
     const name=type+'-'+load;
     if(!modelCache.has(name)){
-      const promise=block(m.model[name]).then(rows=>openModel(rows));modelCache.set(name,promise);promise.catch(()=>modelCache.delete(name));
+      const promise=block(m.model[name]).then(rows=>openModel(rows,m.chartResolution));modelCache.set(name,promise);promise.catch(()=>modelCache.delete(name));
     }
     return modelCache.get(name);
   }
