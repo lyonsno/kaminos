@@ -1,6 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { actualGrid, withEmitterParticleFixture } from './helpers/particle-emitter-fixture.mjs';
 import {withKaminosGpu,evalWgslBatch,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 import {PARTICLE_STATE_WGSL} from '../volume-particle-state.mjs';
 test('actual reactants burn stoichiometrically, release heat, make soot and freeze at zero simulation time',async()=>{
@@ -20,12 +21,6 @@ test('reaction visibility defaults to all particles and rejects unknown modes',(
  assert.equal(opticalParticleSettings().phaseFilter,0);
  assert.throws(()=>opticalParticleSettings({phaseFilter:8}),/reaction phase/i);
 });
-function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
- const fine=d.createBuffer({size:8*64,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
- const reactants=d.createTexture({size:[2,2,2],dimension:'3d',format:'rg32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
- function upload(next=state){const material=new Float32Array(8*16),oxygen=new Float32Array(8*2);for(let i=0;i<8;i++){const s=typeof next==='function'?next([i%2,Math.floor(i/2)%2,Math.floor(i/4)].map(v=>v-.5)):next;material.set([...(typeof velocity==='function'?velocity([i%2,Math.floor(i/2)%2,Math.floor(i/4)].map(v=>v-.5)):velocity),0],i*16);material.set([s[2],s[1],s[0],0],i*16+4);oxygen.set([s[3],.01],i*2);}d.queue.writeBuffer(fine,0,material);d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);}
- upload();return {fine,reactants,upload,dispose(){fine.destroy();reactants.destroy();}};
-}
 async function readBirthGenerations(device,owner,step){
  let read;
  try{
@@ -671,38 +666,8 @@ test('birth-only source-focused updates clear renewal counters even with carrier
 
 test('emitter births use admitted supply without a ray batch, and light refresh preserves existing carriers',async()=>{
  await withKaminosGpu(async({device:d})=>{
-  const owner=createOpticalParticles(d,{transparent:true}),grid=actualGrid(d,{state:[.8,1,.3,.6]});
-  const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
-  const emitterVP=[1,0,0,0,0,1,0,0,0,0,1,0,.5,.5,0,1];
-  const buf=(size,usage)=>d.createBuffer({size,usage:usage|GPUBufferUsage.COPY_DST});
-  const tex=(size,format,dimension='3d')=>d.createTexture({size,format,dimension,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
-  const sourceUniform=buf(240,GPUBufferUsage.UNIFORM),dummy=buf(64,GPUBufferUsage.STORAGE);
-  const sf=new Float32Array(60);sf.set(identity);sf.set([0,2,1,0],28);d.queue.writeBuffer(sourceUniform,0,sf);
-  const aperture=tex([2,2,1],'r32float','2d'),noise=tex([2,2,1],'r32float','2d');
-  const collection=tex([6,3,1],'rgba32float','2d'),solid=tex([2,2,2],'r8uint');
-  const target=d.createTexture({size:[32,32],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
-  const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-  const mask=buf(4,GPUBufferUsage.STORAGE),planes=buf(16,GPUBufferUsage.STORAGE);
-  d.queue.writeBuffer(mask,0,new Uint32Array([0x3fffffff]));
-  const light=tex([1,1,1],'rgba32float');
-  const illuminate=v=>d.queue.writeTexture({texture:light},new Float32Array([v,0,0,0]),{},[1,1,1]);
-  const camera=new Float32Array(20);camera.set([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);
-  const uniformValues=[1,.5,.5,.5,0,1,0,.5,1,.1,1,1,1,.25,.25,0,1,0,0,0,0,1,0,0];
-  const emitter={lo:[0,0,0],span:[1,1,1],uniformValues,aperture,noise,collection,solid,sourceStep:0};
-  const source={buffer:dummy,uniform:sourceUniform,width:1,height:1,pixels:0,samples:0,outputWidth:32,outputHeight:32,backtrace:1,viewProj:emitterVP};
-  async function draw(step,settings={},appearanceEdit=null,material={},capture=false){
-   let publish;const e=d.createCommandEncoder(),dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
-   owner.encode(e,{view:target.createView(),format:'rgba8unorm',source:{...source,step},fine:grid.fine,reactants:grid.reactants,dims:[2,2,2],invViewProj:identity,
-     settings:{enabled:true,acquisitionMode:2,capacity:4,emitterBirthsPerStep:4,lightRefreshEvery:3,acquisitionEnabled:false,exchangeEnabled:false,groupingEnabled:false,transportEnabled:false,reactionEnabled:false,stateLife:0,...settings},
-     material,emitter:{...emitter,sourceStep:step-1},incident:{texture:light,masks:mask,planes,generation:step,frame:step,appearanceEdit},cameraValues:camera,depth,identity:'emitter-fixture',materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}});
-   const read=capture?d.createBuffer({size:8192,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}):null;
-   if(read)e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[32,32]);
-   d.queue.submit([e.finish()]);publish();
-   if(read){await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.destroy();return pixels;}
-   await d.queue.onSubmittedWorkDone();return owner.sample();
-  }
+  return withEmitterParticleFixture(d,async({owner,draw,illuminate,source,dummy})=>{
   const cohort=(r)=>Array.from({length:4},(_,i)=>Array.from(r.records.slice(i*24,(i+1)*24)));
-  try{
    illuminate(2);
    const initial=await draw(0);assert.ok(initial.records.every(x=>x===0),'presentation alone cannot emit');
    assert.deepEqual((await readBirthGenerations(d,owner,0)).values,[0,0,0,0]);
@@ -793,7 +758,7 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    assert.ok(Math.abs(relit[4]-11)<1e-5);assert.ok(relit[7]<0);
    assert.equal(relit[3],ray[3]+1);
    assert.deepEqual(relit.slice(8),ray.slice(8));
-  }finally{owner.dispose();grid.dispose();for(const resource of [sourceUniform,dummy,aperture,noise,collection,solid,target,depth,mask,planes,light])resource.destroy();}
+  });
  });
 });
 

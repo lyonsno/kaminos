@@ -88,6 +88,23 @@ Files that existed when the runner was introduced are classified in `tests/suite
 
 Prefer behavior tests that import a module and exercise it. Avoid new assertions that match the text of `index.html` with regular expressions: they break when code moves and hide whether the behavior still works.
 
+## Flame birth lighting in Dawn and Chrome
+
+Run `npm run test:flame-birth-light` from a Kaminos checkout on Apple Silicon
+with the lockfile dependencies and an independent Chrome for Testing installed.
+The command discovers Playwright's Chromium on macOS. Set `KAMINOS_BROWSER` to
+choose a specific independent Chrome executable.
+
+The same four-slot fixture runs the production particle update in native Metal
+and Chromium. With periodic refresh disabled, the first two newborns must sample
+red light at 7. Two more newborns must sample 11 at the next step while the first
+two keep 7 in their original slots. A failure identifies the route, step, cohort
+and measured value. Both routes must pass for the command to exit successfully.
+
+The command prints a JSON report path with the source revision, effective GPU
+routes and carrier readbacks. Use `-- --report path/to/report.json` to choose an
+output path.
+
 ## Browser tests
 
 A browser-kind test runs when `KAMINOS_BROWSER` names an executable file and the test opts in to that route, with the `route` token on its declaration line or `"route": true` in its `tests/suite.json` entry:
