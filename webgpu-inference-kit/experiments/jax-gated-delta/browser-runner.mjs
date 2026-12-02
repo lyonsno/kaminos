@@ -12,6 +12,7 @@ import {validateQ4Result} from './q4-validation.mjs';
 import {validatePackedResult} from './packed-validation.mjs';
 import {validateCheckpointedResult} from './checkpointed-checks.mjs';
 import {validateAttentionResult} from './attention-checks.mjs';
+import {validateLayerBrowserResult} from './qwen-layer-checks.mjs';
 
 const {values:args}=parseArgs({options:{chrome:{type:'string'},out:{type:'string'},'expected-vendor':{type:'string',default:'apple'},experiment:{type:'string',default:'recurrence'},fixture:{type:'string'},'jax-module':{type:'string'},'checks-module':{type:'string'},'jax-root':{type:'string'}}});
 if(!args.out)throw new Error('--out must name the caller-owned report');
@@ -46,7 +47,7 @@ const persist=async()=>{
 };
 try{
   await persist();
-  if(!['recurrence','q4-lora','packed-affine4','gdn-checkpoint','blockwise-attention'].includes(args.experiment))throw new Error('unknown experiment');
+  if(!['recurrence','q4-lora','packed-affine4','gdn-checkpoint','blockwise-attention','qwen-attention-layer'].includes(args.experiment))throw new Error('unknown experiment');
   report.requested.experiment=args.experiment;
   if(args.experiment==='q4-lora'){
     const bytes=await fs.readFile(args.fixture);config={fixture:JSON.parse(bytes),fixtureSha256:createHash('sha256').update(bytes).digest('hex')};
@@ -60,6 +61,7 @@ try{
   report.sourceDirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim();
   const checkpointed=args.experiment==='gdn-checkpoint';
   const attention=args.experiment==='blockwise-attention';
+  const layer=args.experiment==='qwen-attention-layer';
   const names=args.experiment==='recurrence'?['recurrence.mjs','reference.mjs','checks.mjs','browser-checks.mjs']:
     ['q4-lora.mjs','q4-reference.mjs','q4-checks.mjs','q4-browser-checks.mjs','reference.mjs'];
   let entry=args.experiment==='recurrence'?'browser-checks.mjs':'q4-browser-checks.mjs';
@@ -73,6 +75,17 @@ try{
     entry='attention-browser-checks.mjs';
     names.splice(0,names.length,entry,'attention-checks.mjs','blockwise-attention.mjs');
     report.workload='tiny grouped-query attention conformance; longest sequence five tokens; no model weights or performance comparison';
+  }
+  if(layer){
+    entry='qwen-layer-browser-checks.mjs';
+    names.splice(0,names.length,entry,'qwen-layer-checks.mjs','qwen-full-attention-layer.mjs','blockwise-attention.mjs',
+      'q4-lora.mjs','q4-checks.mjs','q4-reference.mjs','reference.mjs');
+    if(!args['jax-module'])throw new Error('Qwen layer witness requires a packed jax-js bundle');
+    const route='/_packed/jax.mjs';
+    const bytes=await fs.readFile(args['jax-module']);
+    external.set(route,bytes);
+    report.sourceSha256[route]=createHash('sha256').update(bytes).digest('hex');
+    report.workload='tiny five-token Qwen-shaped full attention block; seven packed projections with rank-3 adapters; no full weights or performance comparison';
   }
   report.sourceSha256={};
   if(args.experiment==='packed-affine4'){
@@ -93,7 +106,7 @@ try{
   report.packageVersions={};
   report.packageVersions.jax=JSON.parse(await fs.readFile(new URL('node_modules/@jax-js/jax/package.json',import.meta.url))).version;
   const html='<!doctype html><title>Gated DeltaNet computational check</title><script type="importmap">'+JSON.stringify({imports:{
-    '@jax-js/jax':args.experiment==='packed-affine4'?'/_packed/jax.mjs':prefix+'node_modules/@jax-js/jax/dist/index.js'}})+'</script><p>Computational conformance check.</p>';
+    '@jax-js/jax':external.has('/_packed/jax.mjs')?'/_packed/jax.mjs':prefix+'node_modules/@jax-js/jax/dist/index.js'}})+'</script><p>Computational conformance check.</p>';
   server=http.createServer(async(req,res)=>{
     const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
     res.setHeader('Cache-Control','no-store');res.setHeader('Cross-Origin-Opener-Policy','same-origin');res.setHeader('Cross-Origin-Embedder-Policy','require-corp');
@@ -139,6 +152,7 @@ try{
     'packed-affine4':validatePackedResult,
     'gdn-checkpoint':validateCheckpointedResult,
     'blockwise-attention':validateAttentionResult,
+    'qwen-attention-layer':validateLayerBrowserResult,
   };
   validators[args.experiment](result,{nonce,vendor:args['expected-vendor'],...config,...packedExpected});
   if(report.errors.length)throw new Error('browser page errors: '+report.errors.join('; '));
