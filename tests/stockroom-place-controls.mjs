@@ -122,13 +122,17 @@ test('hatch history interleaves with the dock and another scene object',()=>{
  const edits=createSceneEdits({read:id=>poses.get(id),write:(id,pose)=>poses.set(id,pose)});
  const f=fixture({edits});
  try{
+  const button=node=>node.dataset.placeAction==='back'?node:node.children.map(button).find(Boolean);
+  const back=button(f.viewport);
   f.ctl.operations.cutHatch({rect:[-1.9,.16,-1.3,.72]});
   assert.equal(edits.state().undoCount,1,'The cut enters native history');
   for(const id of ['fixture','cube'])edits.apply(id,{position:[1,0,0]});
   edits.undo();assert.deepEqual(poses.get('cube'),origin);assert.equal(f.ctl.read().place.hatches.length,1);
   edits.undo();assert.deepEqual(poses.get('fixture'),origin);assert.equal(f.ctl.read().place.hatches.length,1);
   edits.undo();assert.equal(f.ctl.read().place.hatches.length,0);
-  for(let i=0;i<3;i++)edits.redo();
+  assert.equal(back.disabled,true,'Back disables after undoing the oldest edit');
+  edits.redo();assert.equal(back.disabled,false,'Back enables after redoing a cut');
+  edits.redo();edits.redo();
   assert.equal(f.ctl.read().place.hatches.length,1);assert.deepEqual(poses.get('cube').position,[1,0,0]);
   assert.deepEqual(poses.get('fixture').position,[1,0,0]);
  }finally{f.dispose();}

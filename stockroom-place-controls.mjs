@@ -34,9 +34,10 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
  function hit(event){return ray(event).intersectObjects(view.targets(),false)[0]?.object;}
  function previewAt(event){const at=point(event);if(!at)return null;const m=author.read(),r=m.regions.find(r=>r.id===m.selected),weights=r?at.map((v,i)=>(v-r.center[i])/r.half[i]):[1,0],axis=Math.abs(weights[0])>=Math.abs(weights[1])?0:1,sign=Math.sign(weights[axis])||1;gizmo.position.set(at[0],m.height+.15,at[1]);gizmo.scale.setScalar(reach/.48);arrow.setDirection(new T.Vector3(axis===0?sign:0,0,axis===1?sign:0));gizmo.visible=m.mode==='establish';return {center:at,axis,sign};}
  function layout(){const r=rect(),p=viewport.getBoundingClientRect();Object.assign(overlay.style,{left:`${r.left-p.left}px`,top:`${r.top-p.top}px`,width:`${r.width}px`,height:`${r.height}px`});let y=12;for(const node of document.querySelectorAll('#authoring-viewport-tools,.scene-top-menu,#experiment-toolbar')){const b=node.getBoundingClientRect();if(b.height>0&&b.height<r.height/2&&b.top<r.top+120)y=Math.max(y,b.bottom-r.top+9);}bar.style.top=`${y}px`;}
+ function refreshBack(depth){buttons.get('back').disabled=!hatch.busy()&&!drag&&author.read().stage==='idle'&&!depth;}
  function sync(){const m=author.model();asset.root.userData.stockroomPlace=structuredClone(m);view.update(m);layout();const state=author.read(),active=state.stage!=='idle';
   for(const [key,b]of buttons){const selected=key===m.mode||key===m.realization||key===tool;b.setAttribute('aria-pressed',String(selected));b.style.background=selected?'#59685f':'transparent';b.style.borderColor=selected?'#c7c1ac':'transparent';b.disabled=(active||hatch.busy())&&key!=='back';if(['material','space','fit','fold'].includes(key))b.hidden=m.mode==='establish'?!['material','space'].includes(key):!['fit','fold'].includes(key);}
-  buttons.get('erase').hidden=m.mode!=='establish';buttons.get('erase').disabled=active||!m.selected;buttons.get('fold').disabled=active||hatch.busy()||!m.insert.fitted;buttons.get('back').disabled=!hatch.busy()&&!active&&!state.depth;
+  buttons.get('erase').hidden=m.mode!=='establish';buttons.get('erase').disabled=active||!m.selected;buttons.get('fold').disabled=active||hatch.busy()||!m.insert.fitted;refreshBack(state.depth);
   buttons.get('workHatch').hidden=!m.hatches.length;
   for(const b of buttons.values())b.style.display=b.hidden?'none':'';
   if(m.mode==='work'&&!['fit','fold','cutHatch','workHatch'].includes(tool))tool='fit';if(m.mode==='establish'&&!['material','space'].includes(tool))tool='material';
@@ -95,9 +96,10 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
   else if(!hadHatch&&value.hatches.length&&tool==='cutHatch')tool='workHatch';
   sync();
  }});
+ const unsubscribeHistory=shared?edits.subscribe(state=>refreshBack(state.undoCount)):null;
  sync();return {operations,read,
   mount(panel){const title=document.createElement('h3');title.textContent='Place';panel.append(title);const make=(label,value,fn)=>{const row=document.createElement('label');row.textContent=label+' ';const input=document.createElement('input');input.type='number';input.value=String(value);input.step='any';input.style.width='90px';row.append(input);panel.append(row);listen(input,'change',()=>act(()=>fn(Number(input.value))));return host.controls.installNumberDrag({input,grip:row,step:.02});};const controls=[make('Deck height',author.model().height,value=>operations.height({value})),make('Reach',reach,value=>{if(!Number.isFinite(value)||value<=.04)throw Error('Reach must exceed four centimetres');reach=value;})];return ()=>controls.forEach(c=>c.dispose());},
-  dispose(){hatch.cancel();if(shared){
+  dispose(){unsubscribeHistory?.();hatch.cancel();if(shared){
    if(edits.hasHistoryEntry(historyId))edits.discard(entry=>entry.id===historyId);
    edits.unregister(historyId);
   }if(raf!==null)window.cancelAnimationFrame(raf);unsubscribe();listeners.forEach(fn=>fn());overlay.remove();gizmo.removeFromParent();gizmo.traverse(m=>{m.geometry?.dispose();if(m.material)m.material.dispose();});canvas.style.cursor='';canvas.title='';},
