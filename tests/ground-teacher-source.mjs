@@ -22,3 +22,14 @@ test('ground source contains a continuous matrix and partly buried closed grains
 test('invalid source controls fail explicitly',()=>{
  for(const values of [{cells:0},{grains:-1},{relief:NaN},{seed:1.5},{tileSize:0}])assert.throws(()=>createGroundTeacherSource(values),/Invalid/);
 });
+
+test('an explicit worked capture keeps its geometry and rejects a mismatched shape',()=>{
+ const captured={
+  schema:'kaminos.captured-ground-source.v1',config:{tileSize:.8},referenceHeight:.5,
+  boundary:'finite specimen',capture:{step:44},
+  triangles:[{a:[0,0,0],b:[1,0,0],c:[0,0,1],materialIndex:0}],
+  materials:[{color:[.3,.2,.1],roughness:.9,metalness:0}],
+ };
+ assert.equal(createGroundTeacherSource(undefined,captured),captured);
+ assert.throws(()=>createGroundTeacherSource(undefined,{...captured,triangles:[]}),/Invalid captured ground source/);
+});

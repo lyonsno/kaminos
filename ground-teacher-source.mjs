@@ -1,6 +1,15 @@
 // Authored frozen microgeometry, not a soil-evolution simulation. X/Z are U/V;
 // Y is the outward normal. A finite halo repeats the source around the unit tile.
-export function createGroundTeacherSource(options={}){
+export function createGroundTeacherSource(options={},captured){
+ if(captured!==undefined){
+  if(Object.keys(options).length||captured?.schema!=='kaminos.captured-ground-source.v1'||
+     !Number.isFinite(captured.config?.tileSize)||captured.config.tileSize<=0||
+     !Number.isFinite(captured.referenceHeight)||
+     !Array.isArray(captured.triangles)||!captured.triangles.length||
+     !Array.isArray(captured.materials)||!captured.materials.length)
+   throw Error('Invalid captured ground source');
+  return captured;
+ }
  const config={seed:41,cells:24,grains:64,tileSize:1,relief:.028,halo:1,...options};
  const {seed,cells,grains,tileSize,relief,halo}=config;
  if(!Number.isSafeInteger(seed)||!Number.isSafeInteger(cells)||cells<2||!Number.isSafeInteger(grains)||grains<0||!Number.isSafeInteger(halo)||halo<0||!Number.isFinite(tileSize)||tileSize<=0||!Number.isFinite(relief)||relief<0)throw Error('Invalid ground source controls');

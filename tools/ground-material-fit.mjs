@@ -25,7 +25,19 @@ try{
  for(const [k,v]of Object.entries(options))if(k==='fresh'?typeof v!=='boolean':!Number.isSafeInteger(v)||v<1)throw Error(`Invalid fit option ${k}`);
  report.sourceRevision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();report.sourceStatus=execFileSync('git',['status','--porcelain'],{encoding:'utf8'});
  report.sourceFiles={};for(const name of ['ground-teacher-source.mjs','surface-teacher-wgsl.mjs','surface-teacher.mjs','surface-material-teacher.mjs','neumip-training.mjs','neumip-model.mjs','tools/ground-material-fit.mjs']){const b=await fs.readFile(name);report.sourceFiles[name]=digest(b);await fs.writeFile(path.join(out,path.basename(name)),b);}
- const source=createGroundTeacherSource(config.source);report.ground={config:source.config,triangles:source.triangles.length,materials:source.materials,boundary:source.boundary,referenceHeight:source.referenceHeight,sha256:digest(JSON.stringify(source))};
+ let captured;
+ if(Object.hasOwn(config,'capturedSource')){
+  if(typeof config.capturedSource!=='string'||!config.capturedSource||
+     typeof config.capturedSourceSha256!=='string'||config.source!==undefined)
+   throw Error('Supply one captured source with its SHA-256 or authored source controls');
+  const bytes=await fs.readFile(path.resolve(path.dirname(configPath),config.capturedSource));
+  if(digest(bytes)!==config.capturedSourceSha256)throw Error('Captured source SHA-256 mismatch');
+  captured=JSON.parse(bytes);
+  if(!captured||typeof captured!=='object')throw Error('Invalid captured ground source');
+  report.claim='Finite patch from a worked Grist capture, explicit multibounce directional transport and box-filtered labels. Preliminary fit.';
+ }
+ const source=createGroundTeacherSource(config.source,captured);
+ report.ground={schema:source.schema,config:source.config,triangles:source.triangles.length,materials:source.materials,boundary:source.boundary,referenceHeight:source.referenceHeight,sha256:digest(JSON.stringify(source)),...(source.capture?{capture:source.capture}:{})};
  await fs.writeFile(path.join(out,'config.json'),JSON.stringify(config,null,2));await fs.writeFile(path.join(out,'source.json'),JSON.stringify(source));
  let state=options.seed>>>0;const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return (state+.5)/4294967296;};
  const queries=n=>{const data=new Float32Array(n*8);for(let i=0;i<n;i++){const q=i*8;data[q]=random();data[q+1]=random();for(const d of [2,4]){const r=Math.sqrt(random()*.99),t=random()*Math.PI*2;data[q+d]=r*Math.cos(t);data[q+d+1]=r*Math.sin(t);}data[q+6]=random()<.6?0:random()*Math.log2(options.resolution/2);}return data;};
