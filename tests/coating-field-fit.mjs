@@ -43,3 +43,30 @@ test('rejects a manifest claiming a different capture route, spatial extent or s
     assert.throws(()=>checkedStudy({...m,...wrong}));
   }
 });
+
+test('capture setup errors produce an external receipt without modifying prior evidence', async t=>{
+  const {mkdtemp,mkdir,writeFile,readFile,readdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const path=await import('node:path');
+  const {spawnSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  const root=await mkdtemp(path.join(tmpdir(),'coating-field-setup-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const script=fileURLToPath(new URL('../tools/capture-coating-field-fit.mjs',import.meta.url));
+  const previous=path.join(root,'previous');await mkdir(previous);
+  await writeFile(path.join(previous,'capture.json'),'earlier successful record');
+  const report=path.join(root,'failures','setup.json');
+  function execute(args){
+    const child=spawnSync(process.execPath,[script,...args],{encoding:'utf8'});
+    assert.equal(child.status,1,child.stderr);
+  }
+  execute(['a'.repeat(40),previous,path.join(root,'assets'),'--report',report]);
+  const failed=JSON.parse(await readFile(report,'utf8'));
+  assert.equal(failed.outcome,'failed');assert.equal(failed.phase,'claim-evidence');
+  assert.equal(failed.evidence,previous);assert.match(failed.error,/EEXIST/);
+  assert.equal(await readFile(path.join(previous,'capture.json'),'utf8'),'earlier successful record');
+  assert.deepEqual(await readdir(previous),['capture.json']);
+  const incomplete=path.join(root,'failures','arguments.json');
+  execute(['--report',incomplete,'a'.repeat(40)]);
+  const invalid=JSON.parse(await readFile(incomplete,'utf8'));
+  assert.equal(invalid.phase,'arguments');assert.equal(invalid.outcome,'failed');
+});

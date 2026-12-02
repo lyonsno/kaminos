@@ -1,22 +1,27 @@
-// Run through Greenroom. Arguments: full source revision, fresh evidence directory, product asset directory.
+// Greenroom: revision, fresh evidence directory, product asset directory, optionally --report NEW_EXTERNAL_FILE.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {trainAngles,heldAngles,cycles,fitAngular,compareCrop,checkedStudy} from '../experiments/coating-field/fit.mjs';
 
-const [revision,evidenceArg,assetsArg]=process.argv.slice(2);
-if(!evidenceArg||!assetsArg)throw Error('Expected source revision, fresh evidence directory, product asset directory');
-const root=fileURLToPath(new URL('../',import.meta.url)),evidence=path.resolve(evidenceArg),assets=path.resolve(assetsArg);
-await fs.mkdir(path.dirname(evidence),{recursive:true});await fs.mkdir(evidence);
+const args=process.argv.slice(2);
+const reportIndex=args.indexOf('--report');
+const reportArg=reportIndex===-1?null:args.splice(reportIndex,2)[1];
+const [revision,evidenceArg,assetsArg]=args;
+const root=fileURLToPath(new URL('../',import.meta.url));
+const evidence=evidenceArg?path.resolve(evidenceArg):null, assets=assetsArg?path.resolve(assetsArg):null;
+const report=reportArg?path.resolve(reportArg):null;
+let ownsEvidence=false,ownsReport=false;
 const n=96;
 const study={schema:'kaminos.coating-field-fit.v1',resolution:n,period:2,world:[-2,2,-2,2],
   sourceRevision:revision,repeat:true,cycles,trainCycles:[0,1],heldAngles,trainAngles,samples:16,bounces:4,
   environment:.18,keyColor:[2,1.96,1.88],keyZ:.34,view:[0,-1,0],blocks:{},
   fit:'Per central-tile overhead RGB site: least squares intercept, sin(angle), cos(angle) at each fitted cycle; linear interpolation across this prescribed loading path.'};
-const receipt={requestedRevision:revision,root,evidence,assets,phase:'source',effectiveRoute:null,raw:{},geometry:{},scores:[]};
+const receipt={runId:randomUUID(),requestedRevision:revision,root,evidence,assets,report,phase:'report-destination',outcome:'running',effectiveRoute:null,raw:{},geometry:{},scores:[]};
 async function atomic(file,bytes){
   const tmp=file+'.'+process.pid+'.part';await fs.writeFile(tmp,bytes);await fs.rename(tmp,file);
 }
@@ -59,7 +64,16 @@ async function raw(name,values,metadata){
 }
 function mse(a,b){let sum=0;for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;return sum/a.length;}
 try {
-  await save();sourceCheck();
+  if(report){
+    if(evidence&&(report===evidence||report.startsWith(evidence+path.sep)))throw Error('--report must be outside the evidence directory');
+    await fs.mkdir(path.dirname(report),{recursive:true});
+    await fs.writeFile(report,JSON.stringify(receipt,null,2),{flag:'wx'});ownsReport=true;
+  }
+  receipt.phase='arguments';
+  if(args.length!==3||!evidence||!assets||!revision||reportIndex!==-1&&!reportArg)throw Error('Expected revision, fresh evidence directory, product asset directory, and optional --report FILE');
+  receipt.phase='claim-evidence';
+  await fs.mkdir(path.dirname(evidence),{recursive:true});await fs.mkdir(evidence);ownsEvidence=true;
+  receipt.phase='source';await save();sourceCheck();
   const {createCoatingField}=await import('../experiments/coating-field/source.mjs');
   const {SurfaceTeacher}=await import('../surface-teacher.mjs');
   const {withKaminosGpu}=await import('./shader-herder.mjs');
@@ -109,7 +123,20 @@ try {
   study.scores=receipt.scores;study.replicateMSE=receipt.replicateMSE;
   const manifest=JSON.stringify(study,null,2);
   await atomic(path.join(evidence,'manifest.json'),manifest);await atomic(path.join(assets,'manifest.json'),manifest);
-  receipt.phase='complete';receipt.manifestSHA256=digest(manifest);await save();
+  receipt.phase='complete';receipt.outcome='passed';receipt.manifestSHA256=digest(manifest);await save();
+  if(ownsReport)await atomic(report,JSON.stringify(receipt,null,2));
 }catch(error){
-  receipt.error=String(error.stack??error);await save();console.error(receipt.error);process.exitCode=1;
+  process.exitCode=1;receipt.outcome='failed';receipt.error=String(error.stack??error);
+  const failedReports=[];
+  if(ownsEvidence)try{await save();}catch(problem){failedReports.push(String(problem));}
+  if(ownsReport)try{await atomic(report,JSON.stringify(receipt,null,2));}catch(problem){failedReports.push(String(problem));}
+  if(!ownsEvidence&&!ownsReport||failedReports.length){
+    // Legacy invocations also need a durable result when their output cannot be claimed.
+    const failureDir=path.join(homedir(),'.local','state','kaminos','capture-failures');
+    const fallback=path.join(failureDir,receipt.runId+'.json');
+    await fs.mkdir(failureDir,{recursive:true});
+    await fs.writeFile(fallback,JSON.stringify({...receipt,failedReports},null,2),{flag:'wx'});
+    console.error('Setup failure receipt:',fallback);
+  }
+  console.error(receipt.error);
 }
