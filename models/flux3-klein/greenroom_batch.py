@@ -207,27 +207,39 @@ def run(batch, plan_sha):
     from gpu_queue.cooperative import load_checkpoint, yield_if_requested
     from gpu_queue.models import JobRequest
 
-    checkpoint = load_checkpoint()
-    context = json.loads(Path(os.environ['GPU_GREENROOM_CONTEXT']).read_text())
-    request_file = Path(context['queue_dir']) / 'running' / context['job_id'] / 'request.json'
-    request = JobRequest.from_json(request_file.read_text())
-    if request.route_identity != ROUTE:
-        raise ValueError(f'Submit this producer using the route {ROUTE}')
-    units = expand_units(batch.plan)
-    results = resume_prefix(checkpoint, units, plan_sha)
     report_path = batch.output / 'greenroom-batch.json'
-    previous = json.loads(report_path.read_text()) if report_path.exists() else None
-    if ((checkpoint is None and previous is not None) or
-            (checkpoint is not None and (not previous or previous['results'] != results or previous['nextJob'] != request.job_id))):
-        raise ValueError('Output directory already belongs to another batch or continuation')
-
     report = {'schema': 'kaminos.flux3-greenroom-batch.v1', 'route': ROUTE,
-              'jobId': request.job_id, 'owner': request.agent_id, 'planSha256': plan_sha,
-              'origin': batch.origin, 'experiment': batch.plan['experiment']['id'],
-              'phase': 'preflight', 'results': results}
+              'planSha256': plan_sha, 'origin': batch.origin,
+              'experiment': batch.plan['experiment']['id'], 'phase': 'admission', 'results': []}
+    owns_report = not report_path.exists()
     save = lambda: write_report(report_path, report)
-    save()
     try:
+        context = json.loads(Path(os.environ['GPU_GREENROOM_CONTEXT']).read_text())
+        job_id = context['job_id']
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', job_id):
+            raise ValueError('Invalid managed job identity')
+        report['jobId'] = job_id
+        previous = json.loads(report_path.read_text()) if not owns_report else None
+        if previous is not None:
+            report['lastTrustworthy'] = {key: previous.get(key) for key in ('jobId', 'phase', 'results')}
+        checkpoint = load_checkpoint()
+        request_file = Path(context['queue_dir']) / 'running' / job_id / 'request.json'
+        request = JobRequest.from_json(request_file.read_text())
+        if request.route_identity != ROUTE:
+            raise ValueError(f'Submit this producer using the route {ROUTE}')
+        units = expand_units(batch.plan)
+        results = resume_prefix(checkpoint, units, plan_sha)
+        if ((checkpoint is None and previous is not None) or
+                (checkpoint is not None and (not previous or previous['results'] != results or previous['nextJob'] != job_id))):
+            raise ValueError('Output directory already belongs to another batch or continuation')
+
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=RENDERER.parent, text=True).strip()
+        if checkpoint is not None and checkpoint['producerRevision'] != revision:
+            raise ValueError('Producer source revision changed since the checkpoint')
+        owns_report = True
+        report.update(owner=request.agent_id, phase='preflight', results=results, producerRevision=revision)
+        report.pop('lastTrustworthy', None)
+        save()
         mount = batch.preflight()
         if checkpoint is not None and checkpoint.get('mount') != mount:
             raise ValueError('The mounted source or model manifests changed since the checkpoint')
@@ -257,6 +269,7 @@ def run(batch, plan_sha):
 
                     yield_if_requested(
                         save_checkpoint=lambda _: {'planSha256': plan_sha, 'mount': mount,
+                                                   'producerRevision': revision,
                                                    'results': results, 'nextUnit': units[index + 1]},
                         quiesce=batch.quiesce,
                         continuation=lambda _: replace(request, job_id=uuid4().hex[:12], submitted_at=time.time()),
@@ -268,7 +281,15 @@ def run(batch, plan_sha):
     except (Exception, KeyboardInterrupt, Cancelled) as error:
         status = 'cancelled' if isinstance(error, Cancelled) else 'failed'
         report.update(failurePhase=report['phase'], phase=status, error=str(error))
-        save()
+        failure_path = report_path
+        if not owns_report:
+            failure_path = batch.output / f'greenroom-batch.{report.get("jobId", "unidentified")}.failure.json'
+        write_report(failure_path, report)
+        try:
+            batch.quiesce()
+        except Exception as cleanup_error:
+            report['cleanupError'] = str(cleanup_error)
+            write_report(failure_path, report)
         raise
     finally:
         batch.quiesce()

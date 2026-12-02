@@ -52,54 +52,90 @@ export async function launchChrome(chrome, extraFlags = [], report = {}, { profi
   const flags = ['--headless=new', '--remote-debugging-port=0', '--use-mock-keychain', '--password-store=basic', '--no-first-run', ...extraFlags];
   const child = spawn(chrome, [...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   report.chromeFlags = flags; report.ownedBrowserPid = child.pid;
-  child.once('exit', (c, s) => { report.browserExit = { code: c, signal: s }; });
-  // A cold browser on a busy machine can take well over 20 s to open its debugging port.
-  const launchStarted = Date.now();
-  const wsUrl = await new Promise((resolve, reject) => {
-    let stderr = '';
-    child.stderr.on('data', b => { stderr += b; const m = stderr.match(/DevTools listening on (ws:\/\/\S+)/); if (m) resolve(m[1]); });
-    child.once('exit', (c, s) => reject(new Error(`browser exited before CDP: ${c}/${s}`)));
-    setTimeout(() => reject(new Error(`CDP timeout: no debugging port after 120 s; stderr: ${stderr.slice(-500)}`)), 120000);
+  let ws;
+  const exited = new Promise(resolve => {
+    child.once('exit', (code, signal) => { report.browserExit = { code, signal }; resolve(); });
+    child.once('error', () => { if (!child.pid) resolve(); });
   });
-  report.browserLaunchMs = Date.now() - launchStarted;
-  const base = wsUrl.replace('ws://', 'http://').replace(/\/devtools\/browser\/.*/, '');
-  report.effectiveBrowser = (await (await fetch(`${base}/json/version`)).json()).Browser;
-  let page;
-  for (let i = 0; i < 50 && !page; i++) {
-    page = (await (await fetch(`${base}/json/list`)).json()).find(t => t.type === 'page');
-    if (!page) await new Promise(r => setTimeout(r, 100));
-  }
-  if (!page) throw new Error('no page target after 5 s');
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  let id = 0; const pending = new Map(); const consoleLines = []; report.console = consoleLines;
-  ws.onmessage = ev => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
-    if (msg.method === 'Runtime.consoleAPICalled') consoleLines.push(msg.params.args.map(a => a.value ?? a.description).join(' '));
-    if (msg.method === 'Runtime.exceptionThrown') consoleLines.push(`exception: ${msg.params.exceptionDetails?.exception?.description}`);
-  };
-  const send = (method, params = {}) => new Promise(r => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-  await send('Runtime.enable'); await send('Page.enable');
-  const evaluate = async (expression, awaitPromise = true) => {
-    const res = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
-    if (res.result?.exceptionDetails) throw new Error(res.result.exceptionDetails.exception?.description ?? JSON.stringify(res.result.exceptionDetails));
-    return res.result?.result?.value;
-  };
-  const navigate = async (url, readyExpr) => {
-    await send('Page.navigate', { url });
-    for (let i = 0; i < 200; i++) { if (await evaluate(readyExpr, false).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); }
-    throw new Error(`page not ready: ${readyExpr}`);
-  };
-  // Resolves once the browser has exited and a temporary profile is removed.
   const close = async () => {
-    try { ws.close(); } catch {}
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise(resolve => child.once('exit', resolve));
+    try { ws?.close(); } catch {}
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      let grace;
       child.kill('SIGTERM');
-      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 10000))]);
+      await Promise.race([exited, new Promise(resolve => { grace = setTimeout(resolve, 10000); })]);
+      clearTimeout(grace);
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
     }
     if (!profileDir) await fsp.rm(profile, { recursive: true, force: true }).catch(e => { report.profileCleanupError = String(e); });
   };
-  return { send, evaluate, navigate, close, child };
+
+  try {
+    // A cold browser on a busy machine can take well over 20 s to open its debugging port.
+    const launchStarted = Date.now();
+    let timer, readStderr;
+    let stderr = '';
+    const wsUrl = await new Promise((resolve, reject) => {
+      readStderr = bytes => {
+        stderr += bytes;
+        const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (match) resolve(match[1]);
+      };
+      child.stderr.on('data', readStderr);
+      child.once('error', reject);
+      child.once('exit', (c, s) => reject(new Error(`browser exited before CDP: ${c}/${s}`)));
+      timer = setTimeout(() => reject(new Error(`CDP timeout: no debugging port after 120 s; stderr: ${stderr.slice(-500)}`)), 120000);
+    }).finally(() => {
+      clearTimeout(timer);
+      child.stderr.off('data', readStderr);
+      child.stderr.resume();
+    });
+    report.browserLaunchMs = Date.now() - launchStarted;
+    const base = wsUrl.replace('ws://', 'http://').replace(/\/devtools\/browser\/.*/, '');
+    report.effectiveBrowser = (await (await fetch(`${base}/json/version`)).json()).Browser;
+    let page;
+    for (let i = 0; i < 50 && !page; i++) {
+      page = (await (await fetch(`${base}/json/list`)).json()).find(t => t.type === 'page');
+      if (!page) await new Promise(r => setTimeout(r, 100));
+    }
+    if (!page) throw new Error('no page target after 5 s');
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = reject;
+      ws.onclose = () => reject(new Error('CDP socket closed before opening'));
+    });
+    let id = 0; const pending = new Map(); const consoleLines = []; report.console = consoleLines;
+    ws.onclose = () => {
+      for (const { reject } of pending.values()) reject(new Error('CDP socket closed before a response'));
+      pending.clear();
+    };
+    ws.onmessage = ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) { pending.get(msg.id).resolve(msg); pending.delete(msg.id); }
+      if (msg.method === 'Runtime.consoleAPICalled') consoleLines.push(msg.params.args.map(a => a.value ?? a.description).join(' '));
+      if (msg.method === 'Runtime.exceptionThrown') consoleLines.push(`exception: ${msg.params.exceptionDetails?.exception?.description}`);
+    };
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) throw new Error('CDP socket is closed');
+      const messageID = ++id;
+      ws.send(JSON.stringify({ id: messageID, method, params }));
+      pending.set(messageID, { resolve, reject });
+    });
+    await send('Runtime.enable'); await send('Page.enable');
+    const evaluate = async (expression, awaitPromise = true) => {
+      const res = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
+      if (res.result?.exceptionDetails) throw new Error(res.result.exceptionDetails.exception?.description ?? JSON.stringify(res.result.exceptionDetails));
+      return res.result?.result?.value;
+    };
+    const navigate = async (url, readyExpr) => {
+      await send('Page.navigate', { url });
+      for (let i = 0; i < 200; i++) { if (await evaluate(readyExpr, false).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); }
+      throw new Error(`page not ready: ${readyExpr}`);
+    };
+    return { send, evaluate, navigate, close, child };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }
