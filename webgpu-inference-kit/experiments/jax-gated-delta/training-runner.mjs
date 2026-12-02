@@ -11,29 +11,48 @@ import {parseArgs} from 'node:util';
 import readline from 'node:readline';
 import {validateRun,validateCheckpoint,runIdentity} from './training.mjs';
 
-const argv=process.argv.slice(2),outIndex=argv.indexOf('--out');
-if(outIndex<0||!argv[outIndex+1])throw new Error('--out must name a durable report');
-const output=path.resolve(argv[outIndex+1]);
-// Reject destructive output/input aliases before the first report write.
-const canonical=async p=>fs.realpath(p).catch(()=>path.resolve(p));
-for(const flag of ['--manifest','--resume','--jax-module']){
-  const i=argv.indexOf(flag);
-  if(i>=0&&argv[i+1]&&await canonical(output)===await canonical(argv[i+1]))throw new Error('report output aliases '+flag);
+const options={manifest:{type:'string'},out:{type:'string'},chrome:{type:'string'},resume:{type:'string'},
+  'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},
+  'expected-vendor':{type:'string',default:'apple'},'jax-module':{type:'string'}};
+let parsed,argumentError;
+try {
+  parsed=parseArgs({options,tokens:true});
+} catch (error) {
+  argumentError=error;
+  // Find the report and protect any named inputs even for a malformed invocation.
+  parsed=parseArgs({options,tokens:true,strict:false});
+}
+const args=parsed.values;
+if(typeof args.out!=='string'||!args.out)throw new Error('--out must name a durable report');
+const output=path.resolve(args.out);
+const inputFlags=new Set(['manifest','resume','jax-module','chrome']);
+const inputs=parsed.tokens.filter(token=>token.kind==='option'&&inputFlags.has(token.name)&&typeof token.value==='string');
+async function statIfPresent(file) {
+  try { return await fs.stat(file,{bigint:true}); }
+  catch (error) { if(error.code==='ENOENT')return null;throw error; }
+}
+async function sameFile(a,b) {
+  if(path.resolve(a)===path.resolve(b))return true;
+  const [left,right]=await Promise.all([statIfPresent(a),statIfPresent(b)]);
+  return left&&right&&left.dev===right.dev&&left.ino===right.ino;
+}
+for(const {name,value} of inputs){
+  if(await sameFile(output,value))throw new Error('report output aliases --'+name);
 }
 const root=path.resolve(fileURLToPath(new URL('.',import.meta.url)));
 const report={schema:'kaminos.training-report.v1',status:'failed',phase:'arguments',progress:null,cleanup:{browserClosed:false,serverClosed:false},events:[]};
-let args,browser,server,trainerPage,lines,input,checkpointFile;
+let browser,server,trainerPage,lines,input,checkpointFile;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function atomic(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+process.pid+'.tmp';await fs.writeFile(temp,JSON.stringify(value,null,2)+'\n');await fs.rename(temp,file);}
+async function atomic(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});await fs.rename(temp,file);}
 const persist=()=>atomic(output,report);
 const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
 try{
   await persist();
-  ({values:args}=parseArgs({options:{manifest:{type:'string'},out:{type:'string'},chrome:{type:'string'},resume:{type:'string'},'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},'expected-vendor':{type:'string',default:'apple'},'jax-module':{type:'string'}}}));
+  if(argumentError)throw argumentError;
   report.invocation=args['invocation-id']??randomUUID();
   checkpointFile=path.resolve(args['checkpoint-out']??path.join(path.dirname(output),path.parse(output).name+'-checkpoint.json'));
-  for(const file of [output,args.manifest,args.resume,args['jax-module']].filter(Boolean)){
-    if(await canonical(checkpointFile)===await canonical(file))throw new Error('checkpoint output aliases an input/report');
+  for(const file of [output,...inputs.map(({value})=>value)]){
+    if(await sameFile(checkpointFile,file))throw new Error('checkpoint output aliases an input/report');
   }
   report.phase='manifest';await persist();
   const manifestBytes=await fs.readFile(args.manifest),run=validateRun(JSON.parse(manifestBytes));
