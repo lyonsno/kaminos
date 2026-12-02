@@ -343,3 +343,39 @@ test('the scraper lip receives a lateral mark from displaced packets when they l
   }
   assert.ok(samples.some(mark=>mark?.strength>0 && Math.abs(mark.direction[1])>.9),'a transferred lip should record transverse motion');
 });
+
+test('cutting under a scored layer exposes fresh material before applying the new stroke', () => {
+  function deepCut(earlier) {
+    const f = createFlumpf({floorHistory:true,rail:null});
+    const x=.31, z=.31;
+    f.add('floor',x,z,.09*.64**2,0);
+    if (earlier) f.sweep([x-.2,.065,z],[x+.2,.065,z],.13);
+    f.sweep([x,.008,z],[x,.008,z+.001],.13);
+    return f.floorHistory.sample(x,z);
+  }
+  const marked = deepCut(true), fresh = deepCut(false);
+  assert.deepEqual(marked.direction,fresh.direction,'an excavated layer must not leave its old axis in the cut');
+  close(marked.strength,fresh.strength);
+});
+
+test('rebuilding the display restores exposed floor marks from an idle field', async () => {
+  const {createSupportPatchSurface} = await import('../ash/support-patch-surface.mjs');
+  const field = createFlumpf({rail:null, depth:4, floorHistory:true});
+  field.add('floor',.32,.32,.08*.64**2,0);
+  field.sweep([.08,.05,.30],[.54,.05,.30],.105);
+  const surface = createSupportPatchSurface();
+  const markedTexture = () => surface.root.children.find(mesh => mesh.material.map)?.material.map;
+  try {
+    surface.update(field);
+    const original = markedTexture();
+    assert.ok(original);
+    const pixels = original.image.data.slice();
+    surface.clear();
+    surface.update(field);
+    const restored = markedTexture();
+    assert.ok(restored,'rebuilding an unchanged field must restore its geometry and history map');
+    assert.notEqual(restored,original);
+    assert.deepEqual(restored.image.data,pixels);
+    assert.equal(surface.update(field),0);
+  } finally {surface.dispose();}
+});

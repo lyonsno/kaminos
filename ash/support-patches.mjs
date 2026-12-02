@@ -233,14 +233,13 @@ export function createFlumpf({
       const volume = node.volume - retained;
       if (history && contact.bottom <= thickness(node,size) + 1e-8) {
         const h = retained / (size*size);
+        if (volume > 0) history.erode(u,v,h);
         if (span > 0) {
           const along = ((u-from[0])*dx+(v-from[2])*dz)/span;
           const perpendicular = ((v-from[2])*dx-(u-from[0])*dz)/span;
           const chord = Math.sqrt(Math.max(0,radius*radius-perpendicular*perpendicular));
           const travel = Math.max(0,Math.min(span,along+chord)-Math.max(0,along-chord));
           history.record(u,v,h,dx/span,dz/span,travel / .025);
-        } else if (volume > 0) {
-          history.erode(u,v,h);
         }
       }
       if (volume <= 0) return node;
@@ -505,6 +504,18 @@ export function createFlumpf({
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
     get parcels() {return airborne;},
     volume: () => settledVolume + airborne.reduce((sum, p) => sum + p.volume, 0),
-    takeDirty() {const work = [...dirty.values()];dirty.clear();return work;},
+    takeDirty(includeRetained = false) {
+      if (includeRetained) {
+        for (const [support, tiles] of Object.entries(supports)) {
+          for (const id of tiles.keys()) {
+            const [i,j] = id.split(',').map(Number);
+            dirty.set(support+'/'+id,{support,i,j});
+          }
+        }
+      }
+      const work = [...dirty.values()];
+      dirty.clear();
+      return work;
+    },
   };
 }
