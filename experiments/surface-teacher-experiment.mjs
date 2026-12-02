@@ -44,12 +44,14 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const syncScene=()=>{
    root.updateWorldMatrix(true,false);
    const lights=sweepLight && !configuration.studioLights?sweepLight(configuration.keyAngle):nativeLights();
-   const materials=sourceMaterials.map(m=>({color:m.color.toArray(),roughness:m.roughness,metalness:m.metalness}));
+   const materials=sourceMaterials.map((m,i)=>({color:m.color.toArray(),roughness:m.roughness,metalness:m.metalness,...(source.materials?.[i]?.grain?{grain:source.materials[i].grain}:{})}));
    const geometry=JSON.stringify([root.matrixWorld.elements,materials,root.visible]);
    const next=JSON.stringify([root.matrixWorld.elements,materials,lights,root.visible]);
    if(geometry!==geometryKey){
     const v=p=>new THREE.Vector3(...p).applyMatrix4(root.matrixWorld).toArray();
-    const triangles=source.triangles.map(t=>({...t,a:v(t.a),b:v(t.b),c:v(t.c)}));
+    const normalMatrix=new THREE.Matrix3().getNormalMatrix(root.matrixWorld);
+    const worldCorner=corner=>({...corner,normal:new THREE.Vector3(...corner.normal).applyNormalMatrix(normalMatrix).toArray()});
+    const triangles=source.triangles.map(t=>({...t,a:v(t.a),b:v(t.b),c:v(t.c),...(t.finish?{finish:t.finish.map(worldCorner)}:{})}));
     if(!root.visible||!host.scene.isVisible(asset.id))throw Error('Teacher source is hidden; restore its visibility to capture');
     if(engine)engine.setScene({triangles,materials,lights});else engine=new SurfaceTeacher(renderer.backend.device,{triangles,materials,lights,...configuration});geometryKey=geometry;
    }else if(next!==sceneKey){engine.setLights(lights);}
@@ -57,7 +59,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    engine.setTransport(configuration);
   };
   const teacherScene=()=>{if(!sceneKey)return null;const [matrixWorld,materials,lights,visible]=JSON.parse(sceneKey);return {matrixWorld,materials,lights,visible};};
-  const read=()=>({schema:readSchema,sourceSchema:source.schema,objectId:asset?.id,source:source.config,teacherScene:teacherScene(),...(describeSource?{sourceSummary:describeSource(source.config)}:{}),configuration:{...configuration},effective:engine?.state()??null,view:session.readView(),cameraFrame:cameraFrame(),failure,capturing,display:'shared Kaminos scene and camera; native selection/gizmos',displaySourceVisible:!!root.parent&&host.scene.isVisible(asset?.id),presentationLighting:screenMaterial?.lights===false?'lighting bypassed':'unverified',navigationIndexReady:!!root.geometry.boundsTree,supportedLights:'native directional, inverse-square point and spot; constant environment',boundary,deviceOwnership:'borrowed'});
+  const read=()=>({schema:readSchema,sourceSchema:source.schema,objectId:asset?.id,source:source.config,teacherScene:teacherScene(),...(describeSource?{sourceSummary:describeSource(source.config,source)}:{}),configuration:{...configuration},effective:engine?.state()??null,view:session.readView(),cameraFrame:cameraFrame(),failure,capturing,display:'shared Kaminos scene and camera; native selection/gizmos',displaySourceVisible:!!root.parent&&host.scene.isVisible(asset?.id),presentationLighting:screenMaterial?.lights===false?'lighting bypassed':'unverified',navigationIndexReady:!!root.geometry.boundsTree,supportedLights:'native directional, inverse-square point and spot; constant environment',boundary,deviceOwnership:'borrowed'});
   const showStatus=()=>{if(status)status.textContent=failure?`Stopped: ${failure}`:capturing?'Capturing raw reference…':!configuration.tracing?'Native surface preview · path tracing off':`${configuration.paused?'Paused · ':''}${engine?.samples??0} samples · ${engine?.width??0} × ${engine?.height??0} · ${configuration.bounces} bounces`;};
   const render=({width,height,filter=configuration.reconstruction}={})=>{
    if(disposed)return;
@@ -107,6 +109,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
       const pixels=await engine.readLinear();result={...read(),width,height,samples,pixels:Array.from(pixels)};return result;
      }finally{capturing=false;if(configuration.tracing&&!disposed&&!failure&&root.parent&&host.scene.isVisible(asset.id)){try{render();}catch(error){failure=error.message;}}showStatus();session.redraw();}
     },
+    async firstHits({rays}){syncScene();return engine.firstHits(rays);},
     async query({rays,sample=0}){syncScene();return engine.evaluate(rays,{sample});},
    };
    return {read,operations,mount({root:panel,document,invoke}){fieldDocument=document;

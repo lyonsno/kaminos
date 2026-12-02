@@ -63,26 +63,54 @@ fn bsdfSample(n:vec3<f32>,v:vec3<f32>,m:Material,s:ptr<function,u32>)->vec3<f32>
  let h=tangentDirection(n,vec3<f32>(sqrt(1.0-c*c)*cos(phi),sqrt(1.0-c*c)*sin(phi),c));return reflect(-v,h);
 }
 fn powerWeight(a:f32,b:f32)->f32{return a*a/max(a*a+b*b,1e-20);}
+struct Finish {normal:vec3<f32>,material:Material}
+fn grainHash(cell:vec2<i32>)->f32{
+ var h=bitcast<u32>(cell.x)*2246822519u+bitcast<u32>(cell.y)*3266489917u;
+ h=(h^(h>>16u))*2246822519u;return f32(h^(h>>13u))/4294967296.0;
+}
+fn grainNoise(p:vec2<f32>)->f32{
+ let i=vec2<i32>(floor(p));let t=smoothstep(vec2<f32>(0.0),vec2<f32>(1.0),fract(p));
+ return mix(mix(grainHash(i),grainHash(i+vec2<i32>(1,0)),t.x),
+            mix(grainHash(i+vec2<i32>(0,1)),grainHash(i+vec2<i32>(1,1)),t.x),t.y);
+}
+fn surfaceFinish(h:Hit,toEye:vec3<f32>)->Finish{
+ let tri=triangles[h.id];var m=materials[u32(tri.a.w)];let first=bitcast<u32>(tri.e1.w);
+ if(first==0u){return Finish(h.normal,m);}
+ let a=materials[first];let b=materials[first+1u];let c=materials[first+2u];
+ let w=vec3<f32>(1.0-h.uv.x-h.uv.y,h.uv);
+ let nColor=a.color*w.x+b.color*w.y+c.color*w.z;
+ let uvColor=a.optics*w.x+b.optics*w.y+c.optics*w.z;
+ var n=normalize(nColor.xyz);if(dot(n,h.normal)<0.0){n=-n;}
+ if(dot(n,toEye)<=0.0){n=h.normal;}
+ var albedo=vec3<f32>(nColor.w,uvColor.zw);
+ if(m.optics.w>0.0){
+  let p=uvColor.xy*m.optics.z;
+  let pigment=.52*grainNoise(p)+.33*grainNoise(p*2.87)+.15*grainNoise(p*6.71);
+  albedo*=1.0+(pigment-.5)*2.0*m.optics.w;
+ }
+ m.color=vec4<f32>(clamp(albedo,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);
+ return Finish(n,m);
+}
 fn pathTraceIncident(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool)->vec3<f32>{
  var o=origin;var d=direction;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previousPdf=0.0;var previousNormal=vec3<f32>(0.0);
  for(var bounce=0u;bounce<params.extent.w;bounce++){
   let hit=trace(o,d,1e20);
   if(hit.id==0xffffffffu){var weight=1.0;if(bounce>0u){weight=powerWeight(previousPdf,max(dot(previousNormal,d),0.0)/PI);}radiance+=throughput*params.knobs.z*weight;break;}
-  let point=o+d*hit.t;let n=hit.normal;let v=-d;let m=materials[u32(triangles[hit.id].a.w)];let offset=point+n*0.0001;
+  let point=o+d*hit.t;let v=-d;let finish=surfaceFinish(hit,v);let n=finish.normal;let m=finish.material;let offset=point+hit.normal*0.0001;
   for(var i=0u;i<select(u32(params.knobs.w),1u,materialQuery);i++){
    var light=lights[i];if(materialQuery){light=Light(vec4<f32>(incident,0.0),vec4<f32>(1.0),vec4<f32>(0.0),vec4<f32>(0.0));}
    var l=normalize(light.positionType.xyz);var distance=1e20;var intensity=light.color.rgb;
    if(light.positionType.w>0.5){let delta=light.positionType.xyz-point;distance=length(delta);l=delta/max(distance,1e-8);intensity/=max(distance*distance,1e-8);}
    if(light.positionType.w>1.5){let angle=dot(-l,light.directionCone.xyz);var cone=select(0.0,1.0,angle>=light.directionCone.w);if(light.innerCone.x>light.directionCone.w+1e-7){cone=smoothstep(light.directionCone.w,light.innerCone.x,angle);}intensity*=cone;}
-   if(dot(n,l)>0.0&&trace(offset,l,distance-.0002).id==0xffffffffu){radiance+=throughput*bsdf(n,v,l,m)*dot(n,l)*intensity;}
+   if(dot(hit.normal,l)>0.0&&dot(n,l)>0.0&&trace(offset,l,distance-.0002).id==0xffffffffu){radiance+=throughput*bsdf(n,v,l,m)*dot(n,l)*intensity;}
   }
   let envDirection=cosineSample(n,state);let envPdf=max(dot(n,envDirection),0.0)/PI;let otherPdf=bsdfPdf(n,v,envDirection,m);
-  if(trace(offset,envDirection,1e20).id==0xffffffffu){
+  if(dot(hit.normal,envDirection)>0.0&&trace(offset,envDirection,1e20).id==0xffffffffu){
    // At the terminal vertex only NEE samples this environment contribution.
    let weight=select(powerWeight(envPdf,otherPdf),1.0,bounce+1u==params.extent.w);
    radiance+=throughput*bsdf(n,v,envDirection,m)*max(dot(n,envDirection),0.0)*params.knobs.z*weight/max(envPdf,1e-8);
   }
-  let next=bsdfSample(n,v,m,state);let pdf=bsdfPdf(n,v,next,m);if(pdf<=0.0||dot(n,next)<=0.0){break;}
+  let next=bsdfSample(n,v,m,state);let pdf=bsdfPdf(n,v,next,m);if(pdf<=0.0||dot(hit.normal,next)<=0.0||dot(n,next)<=0.0){break;}
   throughput*=bsdf(n,v,next,m)*max(dot(n,next),0.0)/pdf;previousPdf=pdf;previousNormal=n;o=offset;d=next;
   if(bounce>=2u){let survive=clamp(max(throughput.x,max(throughput.y,throughput.z)),.05,.95);if(random(state)>survive){break;}throughput/=survive;}
  }
@@ -114,6 +142,19 @@ struct Query {origin:vec4<f32>,direction:vec4<f32>}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3<u32>){
  if(id.x>=arrayLength(&queries)){return;}var state=id.x*747796405u+(params.extent.z+1u)*2891336453u;
  answers[id.x]=vec4<f32>(pathTrace(queries[id.x].origin.xyz,normalize(queries[id.x].direction.xyz),&state),1.0);
+}
+`;
+
+// Uses exactly the traversal and triangle barycentrics used by pathTrace.
+export const SURFACE_TEACHER_FIRST_HIT_WGSL=SURFACE_TEACHER_COMMON_WGSL+`
+struct Query {origin:vec4<f32>,direction:vec4<f32>}
+@group(0) @binding(5) var<storage,read> queries:array<Query>;
+@group(0) @binding(6) var<storage,read_write> answers:array<vec4<u32>>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3<u32>){
+ if(id.x>=arrayLength(&queries)){return;}
+ let q=queries[id.x];
+ let h=trace(q.origin.xyz,normalize(q.direction.xyz),1e20);
+ answers[id.x]=vec4<u32>(h.id,bitcast<u32>(h.t),bitcast<vec2<u32>>(h.uv));
 }
 `;
 

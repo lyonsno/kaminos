@@ -1,6 +1,6 @@
 import {PerspectiveCamera,WebGPUCoordinateSystem,Matrix4} from './lib/three.core.js';
 import {buildTriangleVisibility} from './scene-light-visibility.mjs';
-import {SURFACE_TEACHER_IMAGE_WGSL,SURFACE_TEACHER_QUERY_WGSL,SURFACE_TEACHER_HISTORY_WGSL,SURFACE_TEACHER_FILTER_WGSL} from './surface-teacher-wgsl.mjs';
+import {SURFACE_TEACHER_IMAGE_WGSL,SURFACE_TEACHER_QUERY_WGSL,SURFACE_TEACHER_FIRST_HIT_WGSL,SURFACE_TEACHER_HISTORY_WGSL,SURFACE_TEACHER_FILTER_WGSL} from './surface-teacher-wgsl.mjs';
 
 const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
 function packLights(lights){
@@ -31,10 +31,31 @@ export class SurfaceTeacher {
   const lightData=packLights(lights);
   if(triangles.some(t=>!Number.isSafeInteger(t.materialIndex)||t.materialIndex<0||t.materialIndex>=materials.length))throw Error('each triangle must address an existing material');
   const packed=buildTriangleVisibility(triangles).packGpu();
-  for(let i=0;i<packed.triangleCount;i++)packed.triangles[i*12+3]=triangles[packed.triangleIndices[i]].materialIndex;
-  const materialData=new Float32Array(materials.length*8);materials.forEach((m,i)=>materialData.set([...m.color,1,m.roughness,m.metalness,0,0],i*8));
+  // The existing optical buffer has an optional tail of three finish records per
+  // authored face. Traversal still reads the compact, unchanged 3-vec4 triangles.
+  const finishCount=triangles.reduce((count,t)=>count+(t.finish?3:0),0);
+  const materialData=new Float32Array((materials.length+finishCount)*8);
+  materials.forEach((m,i)=>{
+   const {frequency=0,contrast=0}=m.grain??{};
+   if(!Number.isFinite(frequency)||frequency<0||!Number.isFinite(contrast)||contrast<0||contrast>1)throw Error('Invalid material grain');
+   materialData.set([...m.color,1,m.roughness,m.metalness,frequency,contrast],i*8);
+  });
+  let cursor=materials.length;
+  const indices=new Uint32Array(packed.triangles.buffer,packed.triangles.byteOffset,packed.triangles.length);
+  for(let i=0;i<packed.triangleCount;i++){
+   const t=triangles[packed.triangleIndices[i]];
+   packed.triangles[i*12+3]=t.materialIndex;
+   if(!t.finish)continue;
+   if(t.finish.length!==3)throw Error('Surface finish needs three corners');
+   indices[i*12+7]=cursor;
+   for(const v of t.finish){
+    if(!finite3(v.normal)||!Math.hypot(...v.normal)||!finite3(v.color)||v.color.some(c=>c<0||c>1)||
+       !Array.isArray(v.uv)||v.uv.length!==2||!v.uv.every(Number.isFinite))throw Error('Invalid surface finish corner');
+    materialData.set([...v.normal,v.color[0],...v.uv,v.color[1],v.color[2]],cursor++*8);
+   }
+  }
   const next=[this.buffer('surface teacher BVH nodes',packed.nodes),this.buffer('surface teacher triangles',packed.triangles),this.buffer('surface teacher materials',materialData),this.buffer('surface teacher lights',lightData)];
-  for(const buffer of this.sceneBuffers||[]){buffer.destroy();this.resources.splice(this.resources.indexOf(buffer),1);}this.sceneBuffers=next;this.lightCount=lights.length;this.triangleCount=packed.triangleCount;this.reset('source or lighting changed');
+  for(const buffer of this.sceneBuffers||[]){buffer.destroy();this.resources.splice(this.resources.indexOf(buffer),1);}this.sceneBuffers=next;this.sourceTriangles=triangles;this.packedIndices=packed.triangleIndices;this.lightCount=lights.length;this.triangleCount=packed.triangleCount;this.reset('source or lighting changed');
  }
  setLights(lights){
   const data=packLights(lights);
@@ -70,14 +91,41 @@ export class SurfaceTeacher {
   words.set([width,height,frame,this.bounces],36);data.set([0,0,this.environment,this.lightCount],40);this.device.queue.writeBuffer(this.params,0,data);return vp;
  }
  async evaluate(queries,{sample=0}={}){
+  return this.rayQueries(queries,sample,false);
+ }
+ async firstHits(queries){
+  return this.rayQueries(queries,0,true);
+ }
+ async rayQueries(queries,sample,firstHit){
   if(this.disposed)throw Error('surface teacher is disposed');
   if(!Array.isArray(queries)||!queries.length||queries.some(q=>!finite3(q.origin)||!finite3(q.direction)||Math.hypot(...q.direction)===0))throw Error('nonempty finite ray queries required');
   const data=new Float32Array(queries.length*8);queries.forEach((q,i)=>data.set([...q.origin,0,...q.direction,0],i*8));
   const input=this.buffer('surface teacher ray queries',data);const output=this.buffer('surface teacher raw linear answers',new Float32Array(queries.length*4),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
   const read=this.device.createBuffer({size:queries.length*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   try{
-   this.writeParams({frame:sample});const encoder=this.device.createCommandEncoder();const pass=encoder.beginComputePass();pass.setPipeline(this.pipelines.query);pass.setBindGroup(0,this.group(this.pipelines.query,[...this.common(),input,output]));pass.dispatchWorkgroups(Math.ceil(queries.length/64));pass.end();encoder.copyBufferToBuffer(output,0,read,0,queries.length*16);this.device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);
-   const values=new Float32Array(read.getMappedRange()).slice();return Array.from({length:queries.length},(_,i)=>Array.from(values.subarray(i*4,i*4+4)));
+   if(firstHit&&!this.pipelines.firstHit){
+    this.pipelines.firstHit=this.device.createComputePipeline({label:'surface teacher first hit',layout:'auto',
+     compute:{module:this.device.createShaderModule({code:SURFACE_TEACHER_FIRST_HIT_WGSL}),entryPoint:'main'}});
+   }
+   const pipeline=firstHit?this.pipelines.firstHit:this.pipelines.query;
+   const sourceTriangles=this.sourceTriangles,packedIndices=this.packedIndices;
+   const group=firstHit?this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:
+    [[0,this.sceneBuffers[0]],[1,this.sceneBuffers[1]],[5,input],[6,output]].map(([binding,buffer])=>({binding,resource:{buffer}}))}):this.group(pipeline,[...this.common(),input,output]);
+   this.writeParams({frame:sample});
+   const encoder=this.device.createCommandEncoder(),pass=encoder.beginComputePass();
+   pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.dispatchWorkgroups(Math.ceil(queries.length/64));pass.end();
+   encoder.copyBufferToBuffer(output,0,read,0,queries.length*16);this.device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);
+   const values=new Float32Array(read.getMappedRange()),words=new Uint32Array(values.buffer);
+   return queries.map((query,i)=>{
+    const j=i*4;
+    if(!firstHit)return Array.from(values.subarray(j,j+4));
+    const id=words[j];if(id===0xffffffff)return null;
+    const triangleIndex=packedIndices[id],triangle=sourceTriangles[triangleIndex],distance=values[j+1];
+    const u=values[j+2],v=values[j+3],barycentric=[1-u-v,u,v];
+    const interpolate=vertices=>vertices[0].map((_,k)=>vertices.reduce((sum,p,i)=>sum+barycentric[i]*p[k],0));
+    return {triangleIndex,identity:triangle.identity??null,surface:triangle.surface??null,
+     rest:triangle.rest?interpolate(triangle.rest):null,position:interpolate([triangle.a,triangle.b,triangle.c]),distance,barycentric,materialIndex:triangle.materialIndex};
+   });
   }finally{read.destroy();for(const b of [input,output]){b.destroy();this.resources.splice(this.resources.indexOf(b),1);}}
  }
  resize(width,height){
