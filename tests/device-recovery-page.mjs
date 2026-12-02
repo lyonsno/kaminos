@@ -14,6 +14,7 @@ function fixture({loading=false,fail=false,present=true}={}){
  environmentLoader:{invalidateResources:no},transportPrototype:null,authoredWaterFlameTransportActive:false,authoredFlameHDRActive:false,frameComposition:{setForegroundServiceActive:no},
  authoredAsh:new Map(),workingScene:{objects:[]},compositionModule:null,fingerFluidPyroCompositionRequested:()=>false,
  samHostContext:{inferenceSession:{close:async()=>events.push('sam-close')}},samHostConfig:{mounted:true},samHostDeviceRequirements:()=>{},samImageToolsPromise:null,
+ pendingEnvironmentTarget:{dispose:()=>events.push('pending-atlas-dispose')},
  sceneLightingPreparation:null,sceneRadianceRouteTask:Promise.resolve(),releaseSceneRadianceRoute:async()=>{},volumeBridge:null,
  giOutputGraphs:new Map(),fireLightFieldPass:null,sceneFlameHDR:null,sceneBloom:{dispose:no},neutralEnvironmentMap:null,scene:{remove:()=>events.push('voxel-remove')},
  collisionVoxelMesh:{userData:{disposeGpuSolid:()=>events.push('voxel-dispose')},geometry:{dispose:no},material:{dispose:no}},collisionVoxelRevision:'old',
@@ -29,6 +30,8 @@ function fixture({loading=false,fail=false,present=true}={}){
 {
  const f=fixture({loading:true});await f.hooks.stop();await f.run();
  assert(f.ctx.waterFeature.host,'water mounting during loss must restart');
+ assert.equal(f.ctx.pendingEnvironmentTarget,null,'recovery clears the old device’s temporary HDR atlas');
+ assert.equal(f.events.filter(event=>event==='pending-atlas-dispose').length,1);
  assert.equal(f.ctx.collisionVoxelMesh,null);assert.equal(f.ctx.collisionVoxelRevision,undefined);
  assert(f.events.includes('voxel-dispose'));assert(f.events.some(e=>e[0]==='requirements'&&e[1].hostRequirements.sam));
  assert.deepEqual(f.routes,[[['volume_light_field','1'],['live','7']]]);
