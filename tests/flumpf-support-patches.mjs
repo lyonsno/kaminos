@@ -213,3 +213,47 @@ test('ash in a pocket with a high lip drains after the lip is reached',()=>{
  assert.ok(field.patchCount('floor')>0);
  close(field.volume(),count*volume);
 });
+
+test('local repose is respected beside the outlet of a partially filled pocket',()=>{
+ const pitch=.035, start=3*pitch, end=6*pitch, center=(start+end)/2;
+ const field=createFlumpf({rail:null,receivers:[{
+  id:'partial-pocket',pitch,minX:0,minZ:0,width:9,depth:9,
+  sample:(x,z)=>x>start&&x<end&&z>start&&z<end ? .55 : .61,
+ }]});
+ for(let i=0;i<8;i++)field.emit({x:center,z:center,y:.8,volume:.000054});
+ for(let i=0;i<420&&field.active();i++)field.advance(1/30);
+ assert.equal(field.active(),false);
+ const support=field.footprints[0];
+ for(let j=3;j<6;j++)for(let i=3;i<6;i++){
+  const cell=support.neighbors(i,j);
+  for(const [di,dj] of [[1,0],[0,1]]){
+   const other=support.neighbors(i+di,j+dj);
+   if(other.y!==cell.y)continue;
+   assert.ok(Math.abs(cell.thickness-other.thickness)<=.85*pitch+.00100001,'settled heights respect repose beside empty cells');
+  }
+ }
+ close(field.volume(),8*.000054);
+});
+
+test('fallout on a mesh footprint meets the rendered ash triangle at the interior and cell seam',async()=>{
+ const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+ const {Raycaster,Vector3}=await import('../lib/three.core.js');
+ const field=createFlumpf({rail:null,receivers:[{
+  id:'flat',pitch:.04,minX:0,minZ:0,width:11,depth:11,sample:()=>.6,
+ }]});
+ field.depositColumn(.22,.22,.00004);
+ const surface=createSupportPatchSurface();
+ try{
+  surface.update(field);
+  surface.root.updateMatrixWorld(true);
+  for(const x of [.22,.23,Math.fround(.24)-1e-9,Math.fround(.24)]){
+   const z=.22;
+   const visible=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(surface.root,true)[0];
+   assert.ok(visible,'the occupied quad covers the witness');
+   const contact=field.column(x,z,1);
+   assert.equal(contact.support,'footprint');
+   assert.ok(Math.abs(contact.y-visible.point.y)<1e-6,'contact meets the triangle that draws the ash');
+   assert.ok(field.column(x,z,visible.point.y-.001).y<visible.point.y,'a packet below the coating cannot jump back up');
+  }
+ }finally{surface.dispose();}
+});

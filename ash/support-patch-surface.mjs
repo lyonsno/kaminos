@@ -6,20 +6,7 @@ function makeFootprintSurface(surface) {
   const positions = [], indices = [];
   for (const cell of surface.occupied()) {
     const offset = positions.length / 3;
-    for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
-      let thickness = 0, base = 0, samples = 0;
-      for (const dx of [0,du]) for (const dz of [0,dv]) {
-        const neighbor = surface.neighbors(cell.i+dx,cell.j+dz);
-        if (neighbor && Math.abs(neighbor.y-cell.y) <= .8 * surface.pitch) {
-          thickness += neighbor.thickness;
-          base += neighbor.y;
-          samples++;
-        }
-      }
-      positions.push(
-        cell.x + du * surface.pitch/2, (base+thickness)/samples+.001, cell.z + dv*surface.pitch/2,
-      );
-    }
+    positions.push(...surface.quad(cell));
     indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
   }
   if (!indices.length) return null;

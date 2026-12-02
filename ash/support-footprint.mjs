@@ -15,8 +15,12 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   const occupied = new Set();
   const neighbors = (i, j) => i >= 0 && i < width && j >= 0 && j < depth ? cells[i + j * width] : undefined;
   const area = pitch * pitch;
+  const maxX = minX + width*pitch, maxZ = minZ + depth*pitch;
+  const left = Math.min(minX,Math.fround(minX)), right = Math.max(maxX,Math.fround(maxX));
+  const front = Math.min(minZ,Math.fround(minZ)), back = Math.max(maxZ,Math.fround(maxZ));
   const queues = [];
   let dirty = false;
+  let unstable = new Set();
 
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
@@ -68,6 +72,67 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
+  function change(cell, delta) {
+    if (!delta) return;
+    cell.thickness += delta;
+    if (cell.thickness > 0) occupied.add(cell);
+    else occupied.delete(cell);
+    unstable.add(cell);
+    for (let dj=-1; dj<=1; dj++) for (let di=-1; di<=1; di++) {
+      const neighbor = neighbors(cell.i+di,cell.j+dj);
+      if (!neighbor) continue;
+      neighbor.quad = null;
+      if ((!di || !dj) && neighbor.thickness > 0) unstable.add(neighbor);
+    }
+    dirty = true;
+  }
+
+  function quad(cell) {
+    if (cell.quad) return cell.quad;
+    const positions = [];
+    for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
+      let height = 0, samples = 0;
+      for (const dx of [0,du]) for (const dz of [0,dv]) {
+        const neighbor = neighbors(cell.i+dx,cell.j+dz);
+        if (neighbor && Math.abs(neighbor.y-cell.y) <= .8 * pitch) {
+          height += neighbor.y + neighbor.thickness;
+          samples++;
+        }
+      }
+      positions.push(
+        Math.fround(minX+(cell.i+(du+1)/2)*pitch), Math.fround(height/samples+.001),
+        Math.fround(minZ+(cell.j+(dv+1)/2)*pitch),
+      );
+    }
+    cell.quad = positions;
+    return positions;
+  }
+
+  function contact(x,z,ceiling) {
+    if (x < left || x > right || z < front || z > back) return null;
+    const i = Math.floor((x-minX)/pitch), j = Math.floor((z-minZ)/pitch);
+    const cell = neighbors(i,j);
+    let hit = cell && cell.y <= ceiling ? {cell,y:cell.y} : null;
+    const ii = [i], jj = [j];
+    // Float32 corners in the displayed mesh can straddle the analytic grid.
+    if (x <= Math.fround(minX + i*pitch)) ii.push(i-1);
+    if (x >= Math.fround(minX + (i+1)*pitch)) ii.push(i+1);
+    if (z <= Math.fround(minZ + j*pitch)) jj.push(j-1);
+    if (z >= Math.fround(minZ + (j+1)*pitch)) jj.push(j+1);
+    for (const v of jj) for (const u of ii) {
+      const candidate = neighbors(u,v);
+      if (!candidate?.thickness || candidate.y > ceiling) continue;
+      const p = quad(candidate);
+      if (x < p[0] || x > p[3] || z < p[2] || z > p[8]) continue;
+      const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
+      const y = dx+dz<=1
+        ? (1-dx-dz)*p[1] + dx*p[4] + dz*p[7]
+        : (dx+dz-1)*p[10] + (1-dz)*p[4] + (1-dx)*p[7];
+      if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
+    }
+    return hit;
+  }
+
   function land(cell, volume) {
     let limit = ashRepose * cell.distance;
     if (cell.next.i !== undefined && !cell.drop) {
@@ -77,16 +142,31 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
     const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
-    if (retained > 0) {
-      cell.thickness += retained / area;
-      occupied.add(cell);
-      dirty = true;
-    }
+    change(cell,retained / area);
     return retained;
   }
 
+  function relax(spill) {
+    const work = unstable;
+    unstable = new Set();
+    for (const cell of work) {
+      for (const [di,dj] of cardinal) {
+        const neighbor = neighbors(cell.i+di,cell.j+dj);
+        if (!neighbor || Math.abs(neighbor.y-cell.y) > ashRepose*pitch) continue;
+        const excess = cell.y+cell.thickness-neighbor.y-neighbor.thickness-ashRepose*pitch;
+        if (excess <= .001) continue;
+        const depth = Math.min(cell.thickness,excess*.5);
+        change(cell,-depth);
+        const volume = depth*area;
+        const retained = land(neighbor,volume);
+        if (volume > retained) spill(neighbor,volume-retained);
+      }
+    }
+  }
+
   return {
-    id, pitch, area, neighbors, land,
+    id, pitch, area, neighbors, land, quad, contact, relax,
+    get pending() {return unstable.size;},
     locate(x,z) {return neighbors(Math.floor((x - minX) / pitch), Math.floor((z - minZ) / pitch));},
     crown(minY) {
       let best;

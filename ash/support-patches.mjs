@@ -149,13 +149,8 @@ export function createFlumpf({
     const floor = height('floor', x, z);
     let result = {support:'floor', u:x, v:z, y:floor};
     for (const surface of footprints) {
-      const cell = surface.locate(x,z);
-      if (!cell || cell.y > ceiling) continue;
-      const top = cell.y + cell.thickness;
-      // A packet beginning inside its cell's coat lands at the bare support
-      // below it, rather than tunneling straight through a raised roof.
-      const y = top <= ceiling ? top : cell.y;
-      if (y >= result.y) result = {support:'footprint', surface, cell, y, x, z};
+      const hit = surface.contact(x,z,ceiling);
+      if (hit && hit.y >= result.y) result = {support:'footprint', surface, ...hit, x, z};
     }
     const u = x - (rail?.x ?? 0);
     if (rail && Math.abs(u) < railU && ceiling >= rail.y) {
@@ -318,12 +313,13 @@ export function createFlumpf({
     settledVolume += retained;
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      airborne.push({
-        x, z, y:cell.y + cell.thickness, volume:excess, floorLevel:parcel.floorLevel,
-        glide:{surface, cell},
-      });
+      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel);
     }
     return retained;
+  }
+
+  function startFootprintGlide(surface,cell,x,z,volume,floorLevel) {
+    airborne.push({x,z,y:cell.y+cell.thickness,volume,floorLevel,glide:{surface,cell}});
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {
@@ -377,7 +373,7 @@ export function createFlumpf({
 
   function advance(dt) {
     if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
-    if (!airborne.length && !slopeWork.size) return 0;
+    if (!active()) return 0;
     const pending = [];
     const landings = [];
     let landed = 0;
@@ -412,6 +408,10 @@ export function createFlumpf({
         landed += parcel.volume;
       }
     }
+    for (const surface of footprints) surface.relax((cell,volume)=>{
+      settledVolume -= volume;
+      startFootprintGlide(surface,cell,cell.x,cell.z,volume,depth);
+    });
     relaxSlopes();
     return landed;
   }
@@ -456,9 +456,13 @@ export function createFlumpf({
     return out;
   }
 
+  function active() {
+    return airborne.length > 0 || slopeWork.size > 0 || footprints.some(surface=>surface.pending > 0);
+  }
+
   return {
     tileSize, pitch, rail, footprints, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
-    active() {return airborne.length > 0 || slopeWork.size > 0;},
+    active,
     settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume, footprintShedVolume};},
     patchCount(support) {map(support);return totals[support];},
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
