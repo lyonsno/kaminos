@@ -23,7 +23,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  let sourceControls={renderScale:1,raySteps:8};
  let liveCohort={view:'off',phase:'off'};
  const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking'};return liveCohort;},opticalParticleState:()=>({liveCohort,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking'};return liveCohort;},opticalParticleState:()=>({liveCohort,seedNeighborhood:accepted.showSeedNeighbors&&document.defaultView?.kaminosScenePlayback?.read?.()?.paused?'paused-gather':'off',effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
@@ -388,10 +388,13 @@ test('overdraw thinning and tight support controls stay gated when off, during d
   assert.equal(x.field('tightSupportCutoff').disabled,false);
   x.owner.operations.setLiveCohortView({view:'off'});
   for(const key of thinKeys)assert.equal(x.field(key).disabled,false,key+' re-enables when leaving live source cohort');
-  // Paused seed-neighborhood gather also gates thinning controls
+  // Paused seed-neighborhood gather also gates thinning controls while keeping tightSupportCutoff active
   x.owner.operations.setOptions({showSeedNeighbors:true});
   assert.equal(x.accepted().showSeedNeighbors,true);
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,true,key+' disables during paused seed-neighborhood gather');
+  assert.equal(x.field('tightSupportCutoff').disabled,false);
   x.owner.operations.setOptions({showSeedNeighbors:false});
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,false,key+' re-enables when leaving seed-neighborhood gather');
   const saved=x.owner.snapshotInputs();
   assert.equal(saved.particles.overdrawTargetPx,16);
   assert.equal(saved.particles.overdrawThinStrength,.85);

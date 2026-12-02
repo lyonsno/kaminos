@@ -16,7 +16,7 @@ export function validateParticleOverdrawSettings(s){
  if(!(Number.isFinite(s.tightSupportCutoff)&&s.tightSupportCutoff>=0&&s.tightSupportCutoff<=.5&&Number.isFinite(Math.fround(s.tightSupportCutoff))))throw Error('Particle tightSupportCutoff must be between 0 and 0.5');
  if(!(Number.isFinite(s.overdrawTargetPx)&&s.overdrawTargetPx>=0&&Number.isFinite(Math.fround(s.overdrawTargetPx))))throw Error('Invalid particle overdrawTargetPx');
  if(!(s.overdrawThinStrength>=0&&s.overdrawThinStrength<=1))throw Error('Particle overdrawThinStrength must be between zero and one');
- if(!(s.overdrawMinKeep>=1e-4&&s.overdrawMinKeep<=1&&Math.fround(s.overdrawMinKeep)>=1e-4))throw Error('Particle overdrawMinKeep must be in [0.0001, 1]');
+ if(!(s.overdrawMinKeep>=1e-4&&s.overdrawMinKeep<=1&&Math.fround(s.overdrawMinKeep)>=Math.fround(1e-4)))throw Error('Particle overdrawMinKeep must be in [0.0001, 1]');
  if(!(s.overdrawMaxTau>0&&Math.fround(s.overdrawMaxTau)>0))throw Error('Particle overdrawMaxTau must be positive');
  return s;
 }
@@ -97,7 +97,7 @@ fn particleTightSupportRadius(
 export const PARTICLE_OVERDRAW_BINDINGS_WGSL=/* wgsl */`
 struct ParticleOverdrawParams {
  thin:vec4<f32>,   // x: targetSigmaPx, y: thinStrength, z: minKeep, w: maxTau
- bounds:vec4<f32>, // x: tightSupportCutoff (relative), y: detailBoostE, z: detailBoostT, w: exposureScale (exp2(ev))
+ bounds:vec4<f32>, // x: tightSupportCutoff (relative), y: spare, z: detailBoostT, w: exposureScale (exp2(ev))
 }
 @group(0) @binding(14) var<uniform> overdrawParams:ParticleOverdrawParams;
 `;
@@ -126,7 +126,7 @@ export function createParticleOverdrawResources(device){
    uniformData[2]=s.overdrawMinKeep;
    uniformData[3]=s.overdrawMaxTau;
    uniformData[4]=s.tightSupportCutoff;
-   uniformData[5]=detailActive?1+s.detailStrength*(1+.25*s.detailCoreShift):1;
+   uniformData[5]=0;
    uniformData[6]=detailActive?1+s.detailStrength*s.detailSmokeCarve:1;
    uniformData[7]=exposureScale;
    device.queue.writeBuffer(params,0,uniformData);

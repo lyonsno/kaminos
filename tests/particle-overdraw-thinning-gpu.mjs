@@ -146,6 +146,8 @@ test('overdraw thinning and relative tight support settings default off, validat
  assert.equal(d.overdrawThinStrength,1);
  assert.equal(d.overdrawMinKeep,.05);
  assert.equal(d.overdrawMaxTau,.25);
+ assert.equal(opticalParticleSettings({overdrawMinKeep:1e-4}).overdrawMinKeep,1e-4,'exact inclusive 0.0001 overdrawMinKeep boundary must be accepted');
+ assert.equal(opticalParticleSettings({tightSupportCutoff:.5}).tightSupportCutoff,.5,'exact inclusive 0.5 tightSupportCutoff boundary must be accepted');
  for(const bad of [
   {tightSupportCutoff:-.001},
   {tightSupportCutoff:.6},
