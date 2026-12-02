@@ -1,0 +1,64 @@
+.lip-comparison-controls {
+  display: grid;
+  gap: 12px;
+  color: #dfdfdf;
+}
+.lip-comparison-controls fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.lip-comparison-controls legend, .lip-comparison-controls label { font-size: 12px; }
+.lip-comparison-controls .lip-sources { display: flex; flex-wrap: wrap; gap: 3px; padding-top: 7px; }
+.lip-comparison-controls button { margin-top: 0; cursor: pointer; }
+.lip-comparison-controls button[aria-pressed=true] { background: #e2c073; color: #211d15; border-color: #e2c073; }
+.lip-comparison-controls .lip-angle-label { display: flex; align-items: baseline; justify-content: space-between; margin-top: 5px; }
+.lip-angle-label output { font: 600 20px/1.1 ui-monospace,monospace; color: #edd092; }
+.lip-comparison-controls input[type=range] { width: 100%; margin: 2px 0 0; accent-color: #dfb966; cursor: ew-resize; }
+.lip-limits, .lip-step { display: flex; align-items: center; justify-content: space-between; }
+.lip-limits { font: 10px/1.3 ui-monospace,monospace; color: #afadb0; margin-top: -8px; }
+.lip-step { font-size: 11px; color: #d4cfc5; }
+.lip-step button { width: 40px; }
+.lip-comparison-controls details { border-top: 1px solid #3c3c3d; padding-top: 12px; font-size: 12px; line-height: 1.5; color: #c5c2bc; }
+.lip-comparison-controls summary { cursor: pointer; color: #ddd; }
+.lip-comparison-controls a { color: #e1c480; }
+.lip-comparison-controls [role=alert]:empty { display: none; }
+.lip-comparison-stage {
+  position: absolute; inset: 0; z-index: 11;
+  background: #191917; color: #eeeae3;
+  display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+  gap: 14px; padding: 24px clamp(12px,3%,32px) 44px; box-sizing: border-box;
+}
+.lip-comparison-stage header { min-width: 0; }
+.lip-comparison-stage header div, .lip-comparison-stage footer {
+  font: 10px/1.5 ui-monospace,SFMono-Regular,monospace; letter-spacing: .08em; color: #bdbaae;
+}
+.lip-comparison-stage h2 { color: #f1ece3; text-transform: none; font: 600 25px/1.15 system-ui,sans-serif; letter-spacing: -.025em; margin: 5px 0; }
+.lip-comparison-stage header p { font: 12px/1.4 system-ui,sans-serif; color: #d0cbbf; margin: 0; min-height: 2.8em; }
+.lip-image-frame {
+  display: grid; place-items: center; overflow: hidden; container-type: size;
+  min-width: 0; min-height: 0; user-select: none; touch-action: none;
+  border: 1px solid #3b3a36; background: #101110;
+}
+.lip-image-frame[data-magnified=true] { cursor: grab; }
+.lip-image-frame[data-magnified=true]:active { cursor: grabbing; }
+.lip-image-frame canvas {
+  position: static; width: min(100cqw,62.5cqh); height: min(160cqw,100cqh);
+  image-rendering: pixelated; pointer-events: none; transform-origin: center;
+}
+.lip-comparison-stage footer { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+body:not([data-workspace=workbench]) .lip-comparison-stage { display: none; }
+
+/* This is a fixed 2D measurement. Keep the Workbench chooser and Notes while
+   the crop occupies the space normally used for 3D transforms and materials. */
+body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) {
+  grid-template-columns: min(310px,30vw) minmax(0,1fr);
+}
+body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) :is(#authoring-right,#authoring-viewport-tools,#experiment-tool-slot) {
+  display: none;
+}
+.lip-comparison-stage footer { padding-right: 110px; }
+@media (max-width: 800px) {
+  body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: 42px minmax(260px,1fr) minmax(190px,32vh);
+  }
+  .lip-comparison-stage { gap: 6px; padding-top: 10px; padding-bottom: 20px; }
+  .lip-comparison-stage header p { min-height: 0; }
+}
