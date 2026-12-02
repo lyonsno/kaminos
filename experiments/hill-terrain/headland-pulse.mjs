@@ -4,7 +4,7 @@ import {rotate} from './volume-model.mjs';
 
 // Each ray intersects the actual rotated half spaces. A connected stack can
 // block shallow runoff. Water can pass under a slab with a clear basal opening.
-function bedObstruction(g,bodies,poses,exported){
+function bedObstruction(g,bodies,poses,exported,contact){
  const columns=new Map(),N=g.n*g.n,obstruction=new Float64Array(N),blocked=new Float64Array(N);
  for(const [b,body] of bodies.entries()){
   if(exported[b])continue;
@@ -24,7 +24,7 @@ function bedObstruction(g,bodies,poses,exported){
    }
    if(hi<=lo)continue;
    const key=(z*g.n+x)*4+ray;
-   if(!columns.has(key))columns.set(key,{bed:terrainHeight(g,wx,wz),spans:[]});
+   if(!columns.has(key))columns.set(key,{bed:terrainHeight(contact,wx,wz),spans:[]});
    columns.get(key).spans.push([lo,hi]);
   }
  }
@@ -70,7 +70,7 @@ function crossings(g,route,bankLip){
 export function runPulse(section,poses,exported,includePile,bankLip){
  const {ground:g,forcing,model}=section,N=g.n*g.n;
  if(poses.length!==model.bodies.length||exported.length!==poses.length||poses.some(p=>p.length!==7||!p.every(Number.isFinite)||Math.abs(Math.hypot(...p.slice(3))-1)>.001))throw Error('Incomplete or invalid rock poses for runoff');
- const {obstruction,blocked}=bedObstruction(g,includePile?model.bodies:[],poses,exported);
+ const {obstruction,blocked}=bedObstruction(g,includePile?model.bodies:[],poses,exported,model.ground??g);
  const surface=new Float64Array(N*4);
  for(let i=0;i<N;i++)surface[4*i]=(g.heights[i]+obstruction[i])/4;
  const route=drainage(surface,forcing),deposit=new Float64Array(N),sources={},cellArea=g.dx*g.dz;

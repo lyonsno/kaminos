@@ -2,6 +2,7 @@
 // bed into courses; along-strike joints have different extents in each course.
 import {prescribeHeadland} from './headland.mjs';
 import {bedColumn,sourcePlanes,looseBlock} from './watershed-dip.mjs';
+import {bankSurface} from './bank-surface.mjs';
 import {volumeConfig} from './volume-model.mjs';
 import {runPulse} from './headland-pulse.mjs';
 
@@ -25,7 +26,7 @@ function joint(x,z,z0,seed){
 export function createBank(resolution=97){
  const {state,config:forcing}=prescribeHeadland({resolution});
  const n=resolution,N=n*n,dx=12/(n-1),dz=14.4/(n-1),x0=-6,z0=-7.2;
- const ground={n,dx,dz,x0,z0,heights:new Float32Array(N),cover:new Float64Array(N),
+ const ground={n,dx,dz,x0,z0,scar:new Uint8Array(N),heights:new Float32Array(N),cover:new Float64Array(N),
   pendingFines:{weak:new Float64Array(N),mantle:new Float64Array(N)}};
  const plateAt=new Array(N),plates=new Map(),cavity=new Float64Array(N);
  const foot=new Float64Array(n),lip=new Int32Array(n).fill(-1),floor=new Float64Array(N);
@@ -149,16 +150,18 @@ export function cutBank(bank,reach){
    const over=Math.max(0,g.heights[i]-g.cover[i]-bank.floor[i]-mass/(stone*area));
    g.pendingFines.weak[i]+=over*area*stone;weakKg+=over*area*stone;
    g.pendingFines.mantle[i]+=g.cover[i]*area*soil;g.cover[i]=0;
-   g.heights[i]=bank.floor[i]-bank.cavity[i];bank.plateAt[i]=null;
+   g.heights[i]=bank.floor[i]-bank.cavity[i];g.scar[i]=1;bank.plateAt[i]=null;
   }
   for(const {z} of plate.runs)while(bank.lip[z]>=0&&!bank.plateAt[z*n+bank.lip[z]])bank.lip[z]--;
  }
+ bank.model.ground=bankSurface(g,g.scar);
  return {released,weakKg,capKg,checkedCells,checkedRuns,checkedPlates:changed.size,cutRows};
 }
 
 export function depositLoad(bank){
  const pulse=water(bank),g=bank.ground;
  for(let i=0;i<pulse.deposit.length;i++){g.cover[i]+=pulse.deposit[i];g.heights[i]+=pulse.deposit[i];}
+ bank.model.ground=bankSurface(g,g.scar);
  for(const a of Object.values(g.pendingFines))a.fill(0);
  const total={available:0,stored:0,exported:0};
  for(const a of Object.values(pulse.sources))for(const key of Object.keys(total))total[key]+=a[key];

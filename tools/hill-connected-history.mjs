@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 const [root,revision,out,executablePath,playwright]=process.argv.slice(2);
 await fs.mkdir(out,{recursive:true});
@@ -19,18 +20,21 @@ try{
   for(const m of code.matchAll(/from\s*['"](\.\.?\/[^'"]+)['"]/g))await capture(path.posix.normalize(path.posix.join(path.posix.dirname(file),m[1])));
  }
  await capture('experiments/hill-terrain/connected-history.mjs');
+ const entries=Array.from(modules,([key,code])=>[key.slice('experiments/'.length),code]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const sourceDigest=createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+ report.phase='server bind';await save();
  server=createServer((req,res)=>{
   const key=req.url.slice(1);
   if(!key)return res.end('<title>Hill headland bake</title>');
   const code=modules.get(key);res.writeHead(code?200:404,{'Content-Type':'text/javascript'});res.end(code);
- });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ });await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  report.phase='browser';await save();
  const {chromium}=await import(playwright);
  browser=await chromium.launchPersistentContext(await fs.mkdtemp(path.join(out,'profile-')),
   {executablePath,headless:true,args:['--use-mock-keychain','--password-store=basic','--enable-unsafe-webgpu']});
  const page=browser.pages()[0];await page.goto('http://127.0.0.1:'+server.address().port);
  for(const [name,reach] of [['short',2],['long',10]]){
-  const record={name,reach,resolution:97,pulses:8,revision,events:[]},row={name,reach,resolution:97,pulses:8,completed:[],phase:'adapter'};
+  const record={name,reach,resolution:97,pulses:8,revision,sourceDigest,events:[]},row={name,reach,resolution:97,pulses:8,completed:[],phase:'adapter'};
   report.cases.push(row);report.phase=name;await save();
   const output=path.join(out,name+'.ndjson');
   await fs.writeFile(output,'',{flag:'wx'});
@@ -65,4 +69,8 @@ try{
  }
  report.status=report.cases.every(c=>c.status==='passed')?'passed':'failed';report.phase='finished';
 }catch(e){report.error=e.stack;report.status='failed';}
-finally{await browser?.close();if(server)await new Promise(r=>server.close(r));await save();if(report.status!=='passed')process.exitCode=1;}
+finally{
+ try{await browser?.close();}catch(e){report.cleanupError=e.message;report.status='failed';}
+ if(server?.listening)await new Promise(r=>server.close(r));
+ await save();if(report.status!=='passed')process.exitCode=1;
+}

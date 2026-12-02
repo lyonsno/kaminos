@@ -1,3 +1,4 @@
+import {bankSourceDigest} from './bank-record.mjs';
 import {createBank,cutBank} from './connected-bank.mjs';
 import {reaches,experimentPulses,runBankHistory} from './connected-history.mjs';
 
@@ -26,28 +27,50 @@ self.onmessage=async({data:{name,solve}})=>{
    const first=new Uint8Array(await blob.slice(0,2).arrayBuffer());
    const bytes=first[0]===31&&first[1]===139?blob.stream().pipeThrough(new DecompressionStream('gzip')):blob.stream();
    const record=await new Response(bytes).json();
-   validateHistory(record,name,formation);
+   const digest=await bankSourceDigest(new URL('./connected-history.mjs',import.meta.url));
+   validateHistory(record,name,formation,bank,digest);
    for(const e of record.events)if(e.kind==='cut'||e.kind==='deposit')self.postMessage({event:e});
    self.postMessage({done:true,source:'Recorded native WebGPU history · '+record.revision.slice(0,9)});return;
   }
   if(response.status!==404)throw Error('Reading the recorded formation returned HTTP '+response.status);
   const {released,...cut}=cutBank(bank,reach);
-  self.postMessage({event:{kind:'cut',pulse:1,...cut,heights:g.heights,shapes:released.map(b=>({id:b.id,vertices:b.solid.positions})),
+  self.postMessage({event:{kind:'cut',pulse:1,...cut,scar:g.scar,heights:g.heights,shapes:released.map(b=>({id:b.id,vertices:b.solid.positions})),
    poses:released.map(b=>[b.id,...b.position,...b.rotation])}});
   self.postMessage({done:true,source:'First cut · rockfall has yet to run'});
  }catch(e){self.postMessage({error:e.message});}
  finally{device?.destroy();}
 };
 
-function validateHistory(record,name,formation){
+function validateHistory(record,name,formation,bank,digest){
  if(record.name!==name||record.reach!==formation.reach||record.resolution!==formation.resolution||
-    record.pulses!==experimentPulses||record.adapter?.route!=='webgpu'||!record.revision)throw Error('Wrong reach or source in baked history');
+    record.pulses!==experimentPulses||record.adapter?.route!=='webgpu'||!/^[0-9a-f]{40}$/.test(record.revision)||record.sourceDigest!==digest)throw Error('Wrong reach or source in baked history');
  const stages=record.events.filter(e=>e.kind==='cut'||e.kind==='deposit'),N=formation.heights.length;
  const initial=record.events.find(e=>e.kind==='formation');
  if(initial?.heights.length!==N||initial.heights.some((v,i)=>v!==formation.heights[i])||
   stages.length!==2*experimentPulses)throw Error('Incomplete or stale headland history');
+ const first=cutBank(bank,record.reach),observed=stages[0];
+ if(observed.capKg!==first.capKg||observed.shapes?.length!==first.released.length||
+  first.released.some((b,i)=>observed.shapes[i].id!==b.id||observed.shapes[i].mass!==b.mass||
+   observed.shapes[i].vertices?.length!==b.solid.positions.length||
+   !b.solid.positions.every((v,k)=>observed.shapes[i].vertices[k]===v)))throw Error('Recorded first cut differs from the current bed');
+ const available=new Set(),seen=new Set();
  for(const [i,e] of stages.entries()){
-  if(e.kind!==(i%2?'deposit':'cut')||e.pulse!==1+(i>>1)||e.heights.length!==N||!e.heights.every(Number.isFinite)||
-     !e.poses.every(p=>p.length===8&&p.slice(1).every(Number.isFinite)))throw Error('Invalid headland history frame');
+  if(e.kind!==(i%2?'deposit':'cut')||e.pulse!==1+(i>>1)||e.heights?.length!==N||!e.heights.every(Number.isFinite))
+   throw Error('Invalid headland history frame');
+  if(e.kind==='cut'){
+   if(!(e.scar?.length===N&&e.capKg>=0&&e.checkedPlates>=0&&e.cutMs>=0&&Array.isArray(e.shapes)))throw Error('Incomplete bed release');
+   for(const s of e.shapes){
+    if(seen.has(s.id)||typeof s.id!=='string'||!(s.mass>0)||!s.vertices?.length||s.vertices.length%9||!s.vertices.every(Number.isFinite))throw Error('Invalid released solid');
+    available.add(s.id);seen.add(s.id);
+   }
+   if(e.activeBodies!==available.size)throw Error('Missing active rocks');
+  }else{
+   if(!Array.isArray(e.exportedIds)||e.flow?.length!==N||!e.flow.every(Number.isFinite)||!['stored','exported','available'].every(k=>Number.isFinite(e.fines?.[k])&&e.fines[k]>=0)||
+    !(e.runoffMs>=0)||available.size&&!(e.physicalSeconds>0&&e.steps>0&&e.advanceMs>0))throw Error('Incomplete native settlement or transport');
+   for(const id of e.exportedIds)if(!available.delete(id))throw Error('Unknown exported rock');
+  }
+  if(!Array.isArray(e.poses)||e.poses.length!==available.size||new Set(e.poses.map(p=>p[0])).size!==available.size||
+   e.poses.some(p=>!available.has(p[0])||p.length!==8||!p.slice(1).every(Number.isFinite)||Math.abs(Math.hypot(...p.slice(4))-1)>.001))
+   throw Error('Incomplete or invalid poses');
  }
 }

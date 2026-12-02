@@ -17,7 +17,7 @@ export async function runBankHistory(device,{resolution=97,reach,pulses=experime
   const {bodies}=bank.model;
   const shapes=released.map(b=>({id:b.id,mass:b.mass,vertices:Array.from(b.solid.positions)}));
   await emit({kind:'cut',pulse,...cut,cutMs,activeBodies:bodies.length,shapes,
-   heights:Array.from(g.heights),poses:bodies.map(b=>[b.id,...b.position,...b.rotation])});
+   scar:Array.from(g.scar),heights:Array.from(g.heights),poses:bodies.map(b=>[b.id,...b.position,...b.rotation])});
   let physicalSeconds=0,steps=0,setupMs=0,advanceMs=0,snapshotMs=0,solverBytes=0;
   const exportedIds=[];
   if(bodies.length){

@@ -1,4 +1,5 @@
 import * as THREE from '../lib/three.core.js';
+import {bankSurface} from './hill-terrain/bank-surface.mjs';
 import {geometry} from './hill-watershed.experiment.mjs';
 import {reaches} from './hill-terrain/connected-history.mjs';
 
@@ -10,13 +11,14 @@ export default {id,title,async create({host,inputs={}}){
  const floor=new THREE.Mesh(new THREE.BufferGeometry(),floorMat);floor.receiveShadow=true;root.add(floor);
  const rocks=new Map(),rockGroup=new THREE.Group();root.add(rockGroup);
  let name=Object.hasOwn(reaches,inputs.reach)?inputs.reach:'long',frames=[],current=0,worker=null;
- let source='',issue='',initial=null,busy=false,map=inputs.map==='change'?'change':'relief',sync=()=>{},desired=inputs.frame;
+ let source='',issue='',initial=null,highInitial=null,busy=false,map=inputs.map==='change'?'change':'relief',sync=()=>{},desired=inputs.frame;
  const relief=new THREE.Color(0xb9b2a4),cut=new THREE.Color(0x964f31),fill=new THREE.Color(0x638471),col=new THREE.Color();
  function draw(){
   const e=frames[current];if(!e)return;
   const geo=floor.geometry,p=geo.attributes.position,c=geo.attributes.color;
+  const h=bankSurface({...initial.ground,heights:e.heights},e.scar??initial.scar).heights;
   for(let i=0;i<p.count;i++){
-   const delta=e.heights[i]-initial.heights[i];p.setY(i,e.heights[i]);col.copy(relief);
+   const delta=h[i]-highInitial.heights[i];p.setY(i,h[i]);col.copy(relief);
    if(map==='change')col.lerp(delta<0?cut:fill,1-Math.exp(-Math.abs(delta)/.18));col.toArray(c.array,3*i);
   }
   p.needsUpdate=c.needsUpdate=true;geo.computeVertexNormals();geo.computeBoundingSphere();
@@ -28,8 +30,10 @@ export default {id,title,async create({host,inputs={}}){
  }
  function add(e){
   if(e.kind==='formation'){
-   initial=e;floor.geometry.dispose();floor.geometry=geometry({...e.ground,heights:e.heights,cover:new Float32Array(e.heights.length)});
+   initial=e;initial.scar=new Uint8Array(e.heights.length);highInitial=bankSurface({...e.ground,heights:e.heights},initial.scar);
+   floor.geometry.dispose();floor.geometry=geometry({...highInitial,cover:new Float32Array(highInitial.heights.length)});
   }
+  if(e.kind==='deposit')e.scar=frames.at(-1).scar;
   for(const shape of e.shapes??[]){
    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(shape.vertices,3));geo.computeVertexNormals();
    const mesh=new THREE.Mesh(geo,rockMat);mesh.castShadow=mesh.receiveShadow=true;mesh.name=shape.id;rockGroup.add(mesh);rocks.set(shape.id,mesh);
