@@ -16,18 +16,46 @@ function sha256(relativePath) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
+function markdownHeadingSlugs(markdown) {
+  return new Set(
+    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, text]) =>
+      text.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s/g, "-"),
+    ),
+  );
+}
+
 function assertRootReadmeAssetsAndLinks(rootReadme) {
-  const localRefs = [...rootReadme.matchAll(/\]\(([^)#\s]+)(?:#[^)\s]+)?\)/g)]
+  const localRefs = [...rootReadme.matchAll(/\]\(([^)\s]+)\)/g)]
     .map(([, target]) => target)
     .filter((target) => !/^https?:\/\//.test(target));
 
   assert.ok(localRefs.length > 0, "README must link local assets and docs");
   for (const ref of localRefs) {
-    assert.ok(
-      fs.existsSync(path.join(repoRoot, ref)),
-      `README local target must exist: ${ref}`,
-    );
+    const hashIndex = ref.indexOf("#");
+    const pathPart = hashIndex === -1 ? ref : ref.slice(0, hashIndex);
+    const anchor = hashIndex === -1 ? "" : ref.slice(hashIndex + 1);
+    const targetPath = pathPart ? path.join(repoRoot, pathPart) : path.join(repoRoot, "README.md");
+
+    assert.ok(fs.existsSync(targetPath), `README local target must exist: ${ref}`);
+    if (anchor) {
+      const targetDoc = pathPart ? fs.readFileSync(targetPath, "utf8") : rootReadme;
+      const slugs = markdownHeadingSlugs(targetDoc);
+      assert.ok(slugs.has(anchor), `README anchor must resolve to a heading: ${ref}`);
+    }
   }
+}
+
+function assertRootReadmeCombustionBoundaries(rootReadme) {
+  assert.doesNotMatch(rootReadme, /hero settings/i);
+  assert.doesNotMatch(rootReadme, /\b(?:60|30|24|12)\s*\/\s*1\b/);
+  assert.doesNotMatch(rootReadme, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
+  // UniMate's browser demo carries a hardware-qualified M4 Max frame-rate note;
+  // keep the rest of README.md (including combustion copy) free of fps claims.
+  const withoutUnimateSection = rootReadme.replace(
+    /^## Authored skeletons can steer and animate generated creatures\s*$[\s\S]*?(?=^##\s|$)/m,
+    "",
+  );
+  assert.doesNotMatch(withoutUnimateSection, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
 }
 
 test("repository README and flame screening room public claims agree", () => {
@@ -69,6 +97,7 @@ test("repository README and flame screening room public claims agree", () => {
   }
 
   assertRootReadmeAssetsAndLinks(rootReadme);
+  assertRootReadmeCombustionBoundaries(rootReadme);
   assert.match(rootReadme, /docs\/readme-assets\/hero-kiln\.jpg/);
   assert.match(rootReadme, /https:\/\/lyonsno\.github\.io\/kaminos\//);
   assert.doesNotMatch(rootReadme, /Live Browser Combustion|Open the live screening room/);
@@ -78,7 +107,6 @@ test("repository README and flame screening room public claims agree", () => {
   assert.match(rootReadme, /21,818 foreground\s+frames/);
   assert.doesNotMatch(rootReadme, /docs\/generated-beings\//);
   assert.doesNotMatch(rootReadme, /Generated beings retain identity, structure, and handles after inference/i);
-  assert.doesNotMatch(rootReadme, /hero settings/i);
   assert.match(
     html,
     /<a href=["']https:\/\/github\.com\/lyonsno\/kaminos["']>Kaminos<\/a>/,
@@ -95,6 +123,22 @@ test("repository README and flame screening room public claims agree", () => {
   assert.match(atlasCopy, /captured directly from the browser/i);
   assert.match(html, /<h1>Browser <span>Combustion<\/span><\/h1>/);
   assert.doesNotMatch(html, /<video\b[^>]*\sautoplay(?:\s|>)/i);
+});
+
+test("root README guards reject broken anchors and combustion fps claims", () => {
+  const rootReadme = read("README.md");
+  assert.throws(
+    () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](docs/testing.md#missing-heading)`),
+    /README anchor must resolve to a heading/,
+  );
+  assert.throws(
+    () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](#missing-local-heading)`),
+    /README anchor must resolve to a heading/,
+  );
+  assert.throws(
+    () => assertRootReadmeCombustionBoundaries(`# Kaminos\nFire runs at 60 fps.\n`),
+    /fps/i,
+  );
 });
 
 test("flame boutique deploys as the narrow Kaminos Pages artifact", () => {
