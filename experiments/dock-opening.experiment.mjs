@@ -7,7 +7,7 @@ import {createDockOpening, openingRect} from '../dock-opening.mjs';
 import {checkedPlace, initialPlace} from '../stockroom-place-state.mjs';
 import {createPlaceView} from '../stockroom-place-view.mjs';
 
-const COLORS = {outline: 0x58ffae, boards: 0xeec567, frame: 0xff5d42, supports: 0x44e9ff};
+const COLORS = {outline: 0x58ffae, other: 0x298e93, boards: 0xeec567, frame: 0xff5d42, supports: 0x44e9ff};
 const FIRST_OUTLINE = [-.65, .11, .55, .59];
 
 function makeGuides() {
@@ -20,11 +20,11 @@ function makeGuides() {
   const matrix = new Matrix4();
   const layers = Object.fromEntries(Object.keys(COLORS).map((name, i) => [name, {
     material: new MeshBasicMaterial({
-      color: COLORS[name], opacity: name === 'outline' ? 1 : .7,
-      transparent: true, depthTest: name === 'outline', depthWrite: false,
+      color: COLORS[name], opacity: ['outline', 'other'].includes(name) ? 1 : .7,
+      transparent: true, depthTest: ['outline','other'].includes(name), depthWrite: false,
       toneMapped: false, wireframe: name === 'supports',
     }),
-    order: name === 'outline' ? 30 : i + 20,
+    order: name === 'outline' ? 31 : name === 'other' ? 30 : i + 20,
     mesh: null,
   }]));
   function set(name, boxes) {
@@ -51,16 +51,20 @@ function makeGuides() {
     });
     layer.mesh.instanceMatrix.needsUpdate = true;
   }
-  function update(rect, height, effect) {
+  function bars(rect, height) {
     const [a, b, c, d] = rect;
     const bar = .025;
     const y = height + .021;
-    set('outline', [
+    return [
       {position: [(a + c) / 2, y, b], size: [c - a, bar, bar]},
       {position: [(a + c) / 2, y, d], size: [c - a, bar, bar]},
       {position: [a, y, (b + d) / 2], size: [bar, bar, d - b]},
       {position: [c, y, (b + d) / 2], size: [bar, bar, d - b]},
-    ]);
+    ];
+  }
+  function update(outlines, selected, height, effect) {
+    set('outline', selected >= 0 ? bars(outlines[selected].rect, height) : []);
+    set('other', outlines.flatMap((o,i) => i === selected ? [] : bars(o.rect, height)));
     set('boards', effect?.removed.boards ?? []);
     set('frame', effect ? [...effect.removed.beams, ...effect.removed.supports] : []);
     set('supports', effect?.added.supports ?? []);
@@ -87,10 +91,12 @@ function installOpening({host, session, asset, place, guides, view, record, seed
   const planner = createDockOpening(place);
   const navigation = host.scene.navigation();
   const cursor = canvas.style.cursor;
-  let rect = seed ? [...seed] : null;
+  let outlines = seed ? [{rect: [...seed], depth: 'frame'}] : [];
+  let selected = outlines.length - 1;
+  let toolMode = 'select';
   let depth = 'frame';
   let current = null;
-  let active = false;
+  const active = () => toolMode !== 'select';
   let toolbar;
   let toolLayout;
   let pointer = null;
@@ -107,8 +113,8 @@ function installOpening({host, session, asset, place, guides, view, record, seed
   function read() {
     const available = mounted();
     return {
-      target: available ? asset.id : null, active, depth,
-      rect: available && rect ? [...rect] : null,
+      target: available ? asset.id : null, active: active(), toolMode, depth, selected, outlines: available ? structuredClone(outlines) : [],
+      rect: available && selected >= 0 ? [...outlines[selected].rect] : null,
       result: available && current ? structuredClone(current) : null,
     };
   }
@@ -118,15 +124,16 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     return effective;
   };
   function syncPose() {
-    guides.root.visible = Boolean(rect && mounted() && shown());
+    guides.root.visible = Boolean(outlines.length && mounted() && shown());
     if (!guides.root.visible) return;
     asset.root.updateWorldMatrix(true, false);
     guides.root.matrix.copy(asset.root.matrixWorld);
     guides.root.matrixWorldNeedsUpdate = true;
   }
   function refresh() {
-    current = rect && mounted() ? planner.preview(rect, depth) : null;
-    if (rect) guides.update(rect, place.height, current);
+    current = mounted() ? planner.previewMany(outlines) : null;
+    if (current && current.spaces.length === outlines.length && selected >= 0) current.space = current.spaces[selected];
+    guides.update(outlines, selected, place.height, current);
     syncPose();
     syncPanel();
     session.redraw();
@@ -137,9 +144,10 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
   function validateTarget() {
-    if (!mounted() && rect) {
+    if (!mounted() && outlines.length) {
       if (pointer) release();
-      rect = null;
+      outlines = [];
+      selected = -1;
       refresh();
     } else syncPose();
   }
@@ -167,9 +175,22 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     });
     const deckPoint = asset.root.localToWorld(new Vector3(point[0], place.height, point[1]));
     const distance = raycaster.ray.origin.distanceTo(deckPoint);
+    const fromAbove = localRay.direction.y < 0;
     function accepts([first]) {
       if (first && first.distance < distance - .001) return false;
       if (moving) return true; // The outline can span gaps between boards.
+      if (!fromAbove) return false;
+      // Accept the narrow gap only where both neighboring planks reach this x.
+      let below = false, above = false;
+      for (const {position, size} of planner.base.boards) {
+        if (Math.abs(point[0] - position[0]) > size[0] / 2) continue;
+        const dz = point[1] - position[2];
+        const gap = Math.abs(dz) - size[2] / 2;
+        if (gap < -1e-7 || gap > place.pitch - size[2] + 1e-7) continue;
+        if (dz > 0) below = true;
+        if (dz < 0) above = true;
+        if (below && above) return true;
+      }
       return first?.object.userData.members?.[first.instanceId]?.startsWith('board:') &&
         view.hostTargets().includes(first.object) &&
         Math.abs(asset.root.worldToLocal(first.point.clone()).y - place.height) < .001;
@@ -182,17 +203,24 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     event.stopImmediatePropagation();
   }
   function cancel() {
-    rect = pointer.before;
+    outlines = pointer.before;
+    selected = pointer.previousSelection;
+    depth = pointer.previousDepth;
     release();
     refresh();
   }
   function canBegin() {
-    return active && !pointer && mounted() && shown() &&
+    return active() && !pointer && mounted() && shown() &&
       !window.kaminosSceneEdits?.state().active && !navigation.state().gesture;
   }
   function takePress(press) {
     canvas.setPointerCapture(press.id);
     pointer = press;
+    if (press.moving) {
+      selected = press.index;
+      depth = outlines[selected].depth;
+      refresh();
+    }
     consumeClick = true;
   }
   // Let native selection receive the press while an asynchronous hit is undecided.
@@ -216,15 +244,18 @@ function installOpening({host, session, asset, place, guides, view, record, seed
         event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
     const point = pointerPlane(event);
     if (!point) return;
-    const moving = rect && inside(rect, point);
-    const press = {id: event.pointerId, start: point, before: rect, moving};
+    const index = toolMode === 'move' ? outlines.findLastIndex(o => inside(o.rect, point)) : -1;
+    const moving = index >= 0;
+    if (toolMode === 'move' && !moving) return;
+    const press = {id: event.pointerId, start: point, before: outlines, moving,
+      index: moving ? index : outlines.length, previousSelection: selected, previousDepth: depth};
     const decision = canTakePoint(point, moving);
     if (decision?.then) {
       pendingPick = press;
       decision.then(accepted => {
         if (pendingPick !== press) return;
         pendingPick = null;
-        if (!accepted || !canBegin() || rect !== press.before) return;
+        if (!accepted || !canBegin() || outlines !== press.before) return;
         takePress(press);
         if (press.latest) track(press.latest);
       }).catch(error => {
@@ -243,13 +274,17 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     }
     const point = pointerPlane(event);
     if (!point) return;
+    let rect;
     if (pointer.moving) {
       const dx = point[0] - pointer.start[0];
       const dz = point[1] - pointer.start[1];
-      rect = pointer.before.map((value, i) => value + (i % 2 ? dz : dx));
+      rect = pointer.before[pointer.index].rect.map((value, i) => value + (i % 2 ? dz : dx));
     } else {
       rect = openingRect(pointer.start, point);
     }
+    selected = pointer.index;
+    outlines = [...pointer.before];
+    outlines[selected] = {rect, depth};
     refresh();
   }
   viewport.addEventListener('pointermove', event => {
@@ -262,7 +297,7 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     consume(event);
     track(event);
     if (!pointer) return;
-    if (!pointer.moving && !current) {
+    if (!pointer.moving && current?.spaces.length !== outlines.length) {
       cancel();
       return;
     }
@@ -289,8 +324,8 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     const overTool = canvas.matches(':hover') || toolbar?.matches(':hover, :focus-within') || document.activeElement === canvas;
     if (event.key.toLowerCase() === 'o' && overTool && !pointer && mounted() && shown()) {
       consume(event);
-      operations.setActive(!active);
-    } else if (event.key === 'Escape' && active && (pointer || overTool)) {
+      operations.setTool(toolMode === 'draw' ? 'select' : 'draw');
+    } else if (event.key === 'Escape' && active() && (pointer || overTool)) {
       consume(event);
       if (pointer) cancel();
       else operations.setActive(false);
@@ -300,29 +335,42 @@ function installOpening({host, session, asset, place, guides, view, record, seed
   const operations = {
     setDepth(value) {
       if (!['boards', 'frame'].includes(value)) throw new Error('Choose an opening depth');
+      pendingPick = null;
+      if (pointer) cancel();
       depth = value;
+      if (selected >= 0) outlines = outlines.map((o,i) => i === selected ? {...o, depth} : o);
       refresh();
       return emit('depth');
     },
     setOutline(value) {
       if (!mounted()) throw new Error('The dock is unavailable');
-      planner.preview(value, depth);
-      rect = [...value];
+      if (!planner.preview(value, depth)) throw new Error('Make the outline wider than 8 cm on both axes');
+      pendingPick = null;
+      if (pointer) cancel();
+      if (selected < 0) selected = outlines.length;
+      outlines = [...outlines];
+      outlines[selected] = {rect: [...value], depth};
       refresh();
       return emit('outline');
     },
     setActive(value) {
+      return operations.setTool(value ? 'draw' : 'select');
+    },
+    setTool(value) {
+      if (!['draw','move','select'].includes(value)) throw new Error('Choose a dock opening tool');
       pendingPick = null;
       if (pointer) cancel();
-      active = Boolean(value);
-      canvas.style.cursor = active ? 'crosshair' : cursor;
+      toolMode = value;
+      canvas.style.cursor = value === 'draw' ? 'crosshair' : value === 'move' ? 'grab' : cursor;
       syncPanel();
       return emit('tool');
     },
     clear() {
       pendingPick = null;
       if (pointer) cancel();
-      rect = null;
+      outlines = outlines.filter((o,i) => i !== selected);
+      selected = Math.min(selected, outlines.length - 1);
+      if (selected >= 0) depth = outlines[selected].depth;
       refresh();
       return emit('clear');
     },
@@ -364,7 +412,8 @@ function installOpening({host, session, asset, place, guides, view, record, seed
       }
       const select = button('Select', 'setActive', () => false);
       const tool = button('Draw opening', 'setActive', () => true);
-      tool.title = 'Draw or move an opening (O)';
+      tool.title = 'Drag two corners to add an opening (O)';
+      const move = button('Move opening', 'setTool', () => 'move');
       tool.setAttribute('aria-keyshortcuts', 'O');
       const shortcut = document.createElement('kbd');
       shortcut.textContent = 'O';
@@ -373,27 +422,27 @@ function installOpening({host, session, asset, place, guides, view, record, seed
       tool.append(shortcut);
       const boards = button('Deck boards', 'setDepth', () => 'boards');
       const frame = button('Through frame', 'setDepth', () => 'frame');
-      const clear = button('Clear outline', 'clear', () => undefined);
+      const clear = button('Remove opening', 'clear', () => undefined);
       root.append(status);
       syncPanel = () => {
-        for (const [node, on] of [[select, !active], [tool, active], [boards, depth === 'boards'], [frame, depth === 'frame']]) {
+        for (const [node, on] of [[select, !active()], [tool, toolMode === 'draw'], [move, toolMode === 'move'], [boards, depth === 'boards'], [frame, depth === 'frame']]) {
           node.classList.toggle('active', on);
           node.setAttribute('aria-pressed', String(on));
         }
-        for (const node of [boards, frame, clear]) node.hidden = !active;
-        clear.disabled = !rect;
-        notes.hidden = !active;
-        notes.textContent = active
-          ? 'Drag on deck to draw · Drag inside to move · Esc to Select'
-          : 'Use the ordinary viewport tools to inspect or place the dock.';
+        for (const node of [boards, frame, clear]) node.hidden = !active();
+        clear.disabled = move.disabled = !outlines.length;
+        notes.hidden = false;
+        notes.textContent = toolMode === 'draw' ? 'Drag from one corner to the opposite corner to add an opening.'
+          : toolMode === 'move' ? 'Drag inside an outline to move it. Click an outline to select it.'
+          : 'Choose Draw opening to add an outline on the deck.';
         if (!mounted()) {
           status.textContent = 'Dock removed.';
         } else if (!current) {
-          status.textContent = rect ? 'Make the outline wider than 8 cm on both axes.' : 'Draw an outline to see what would change.';
+          status.textContent = outlines.length ? 'Make the outline wider than 8 cm on both axes.' : 'Draw an outline to see what would change.';
         } else {
           const {removed, added} = current;
           status.textContent = [
-            `${count(touched(removed.boards), 'plank')} in gold`,
+            `${count(outlines.length, 'opening')} · ${count(touched(removed.boards), 'plank')} in gold`,
             `red framing shows ${count(touched(removed.beams), 'beam')} cut and ${count(postCount(removed.supports), 'post')} replaced`,
             `${count(postCount(added.supports), 'proposed post')} in cyan`,
           ].join(' · ');

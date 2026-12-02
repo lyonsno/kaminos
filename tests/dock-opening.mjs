@@ -53,3 +53,15 @@ test('candidate geometry comes from Stockroom with prior space and edited outlin
   assert.deepEqual(openingRect([2, -1], [-1, 1]), [-1, -1, 2, 1]);
   assert.equal(opening.preview([1, 1, 1.02, 1.02], 'frame'), null);
 });
+
+test('overlapping openings combine board cuts while only deep outlines change framing', () => {
+  const planner = createDockOpening(base);
+  const extra = [-1.25, -.2, -.25, .22];
+  const deep = planner.preview(across, 'frame');
+  const pair = planner.previewMany([{rect: across, depth: 'frame'}, {rect: extra, depth: 'boards'}]);
+  assert.deepEqual(pair.plan.frame, deep.plan.frame);
+  assert.deepEqual(pair.plan.boards, planPlace({...base, regions: [...base.regions, ...pair.spaces]}).boards);
+  assert.equal(pair.spaces.length, 2);
+  assert.notDeepEqual(pair.plan.boards, deep.plan.boards);
+  assert.equal(planner.previewMany([]), null);
+});

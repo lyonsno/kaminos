@@ -43,34 +43,42 @@ export function createDockOpening(input) {
   const baseBeams = base.frame.filter(isBeam);
   const baseSupports = base.frame.filter(item => !isBeam(item));
   const ids = new Set(place.regions.map(region => region.id));
-  let index = 0;
-  while (ids.has(`opening:${index}`)) index++;
-  return {
-    base,
-    preview(rect, depth) {
+  function previewMany(outlines) {
+    let index = 0;
+    const spaces = [];
+    const deep = [];
+    for (const {rect, depth} of outlines) {
       if (!['boards', 'frame'].includes(depth)) throw new Error('Choose an opening depth');
       if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) {
         throw new Error('Opening preview requires four finite bounds');
       }
       const [x0, z0, x1, z1] = rect;
       const half = [(x1 - x0) / 2, (z1 - z0) / 2];
-      // This is the existing Stockroom region admission, in metres.
-      if (half.some(value => value <= .04)) return null;
-      const space = {id: `opening:${index}`, role: 'space', shape: 'box',
+      if (half.some(value => value <= .04)) continue;
+      while (ids.has(`opening:${index}`)) index++;
+      const space = {id: `opening:${index++}`, role: 'space', shape: 'box',
         center: [(x0 + x1) / 2, (z0 + z1) / 2], half};
-      const full = planPlace({...place, regions: [...place.regions, space]});
-      const through = depth === 'frame';
-      const plan = through ? full : {...full, frame: base.frame, insert: base.insert};
-      const supports = through ? full.frame.filter(item => !isBeam(item)) : baseSupports;
-      return {
-        space, plan,
-        removed: {
-          boards: withoutSpans(base.boards, full.boards),
-          beams: through ? withoutSpans(baseBeams, full.frame.filter(isBeam)) : [],
-          supports: through ? supportDelta(baseSupports, supports) : [],
-        },
-        added: {supports: through ? supportDelta(supports, baseSupports) : []},
-      };
-    },
-  };
+      spaces.push(space);
+      if (depth === 'frame') deep.push(space);
+    }
+    if (!spaces.length) return null;
+    const planWith = regions => planPlace({...place, regions: [...place.regions, ...regions]});
+    const full = planWith(spaces);
+    const structural = deep.length === spaces.length ? full : deep.length ? planWith(deep) : base;
+    const plan = {...full, frame: structural.frame, insert: structural.insert};
+    const supports = plan.frame.filter(item => !isBeam(item));
+    return {
+      spaces, plan,
+      removed: {
+        boards: withoutSpans(base.boards, plan.boards),
+        beams: withoutSpans(baseBeams, plan.frame.filter(isBeam)),
+        supports: supportDelta(baseSupports, supports),
+      },
+      added: {supports: supportDelta(supports, baseSupports)},
+    };
+  }
+  return {base, previewMany, preview(rect, depth) {
+    const result = previewMany([{rect, depth}]);
+    return result && {...result, space: result.spaces[0]};
+  }};
 }
