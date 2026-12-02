@@ -1,9 +1,13 @@
 import {installHatchGestures} from './stockroom-hatch-controls.mjs';
 import * as T from './lib/three.core.js';
-import {createPlaceAuthoring} from './stockroom-place-state.mjs';
+import {checkedPlace,createPlaceAuthoring} from './stockroom-place-state.mjs';
 
 export function installPlaceControls({host,session,view,asset,record,inputs,entryTool}){
- const document=host.controls.document,window=document.defaultView,canvas=host.scene.renderer().domElement,viewport=canvas.parentElement,camera=host.scene.camera(),navigation=host.scene.navigation(),author=createPlaceAuthoring(inputs);
+ const document=host.controls.document,window=document.defaultView,canvas=host.scene.renderer().domElement,viewport=canvas.parentElement,camera=host.scene.camera(),navigation=host.scene.navigation();
+ const edits=window.kaminosSceneEdits,historyId='@stockroom-place:'+asset.id;
+ const shared=edits?.register ? {depth:()=>edits.state().undoCount,undo:()=>edits.undo(),
+  record:(before,after)=>edits.recordApplied(historyId,before,after,'Edit Stockroom dock')}:null;
+ const author=createPlaceAuthoring(inputs,shared);
  const listeners=[],listen=(node,name,fn,opts)=>{node.addEventListener(name,fn,opts);listeners.push(()=>node.removeEventListener(name,fn,opts));};
  let tool=entryTool??'material',reach=.48,drag=null,secondary=null,middle=false,hover=null,lastCamera='',pendingEvent=null,raf=null,domainPress=false;
  const overlay=document.createElement('div');overlay.dataset.sceneOwnerOverlay='';overlay.dataset.placeOverlay='';overlay.style.cssText='position:absolute;pointer-events:none;z-index:6;overflow:hidden';viewport.append(overlay);
@@ -68,7 +72,7 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
  listen(canvas,'pointerup',event=>{if(event.button===0&&domainPress){event.preventDefault();event.stopImmediatePropagation();}});
  listen(canvas,'click',event=>{hatch.click(event);if(domainPress){domainPress=false;event.preventDefault();event.stopImmediatePropagation();}});
  listen(viewport,'contextmenu',event=>{if(event.target===canvas||overlay.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();}},true);
- listen(window,'keydown',event=>{if(event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;if(hatch.enabled() && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==='z' && !event.shiftKey && (hatch.busy()||author.read().depth)){
+ listen(window,'keydown',event=>{if(event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;if(hatch.enabled() && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==='z' && !event.shiftKey && (hatch.busy()||(!shared && author.read().depth))){
   event.preventDefault();event.stopImmediatePropagation();if(hatch.busy())hatch.cancel();else goBack();return;
  }if(event.key==='Escape'&&hatch.busy()){event.preventDefault();hatch.cancel();return;}if(event.key==='Escape'){event.preventDefault();if(hatch.enabled()){hatch.cancel();tool='fit';sync();}else goBack();}if(event.key==='Tab'&&drag){event.preventDefault();event.stopImmediatePropagation();}},true);
  const unsubscribe=session.onFrame(()=>{view.root.updateWorldMatrix(true,false);const key=[...camera.matrixWorld.elements,...camera.projectionMatrix.elements,...view.root.matrixWorld.elements].join(',');if(key!==lastCamera){lastCamera=key;if(drag){drag.start=null;drag.screen=null;}gizmo.visible=false;}layout();});
@@ -85,8 +89,17 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
   });
   return {place:author.model(),interaction:author.read(),plan:view.plan(),view:session.readView(),screen:{handles,insert:project(view.handlePoint({kind:'insert'}))},prepared:true,objectId:asset.id};
  }
+ if(shared)edits.register(historyId,{read:author.model,check:checkedPlace,write(value){
+  const hadHatch=author.model().hatches.length>0;author.restore(value);
+  if(!value.hatches.length&&tool==='workHatch')tool='cutHatch';
+  else if(!hadHatch&&value.hatches.length&&tool==='cutHatch')tool='workHatch';
+  sync();
+ }});
  sync();return {operations,read,
   mount(panel){const title=document.createElement('h3');title.textContent='Place';panel.append(title);const make=(label,value,fn)=>{const row=document.createElement('label');row.textContent=label+' ';const input=document.createElement('input');input.type='number';input.value=String(value);input.step='any';input.style.width='90px';row.append(input);panel.append(row);listen(input,'change',()=>act(()=>fn(Number(input.value))));return host.controls.installNumberDrag({input,grip:row,step:.02});};const controls=[make('Deck height',author.model().height,value=>operations.height({value})),make('Reach',reach,value=>{if(!Number.isFinite(value)||value<=.04)throw Error('Reach must exceed four centimetres');reach=value;})];return ()=>controls.forEach(c=>c.dispose());},
-  dispose(){hatch.cancel();if(raf!==null)window.cancelAnimationFrame(raf);unsubscribe();listeners.forEach(fn=>fn());overlay.remove();gizmo.removeFromParent();gizmo.traverse(m=>{m.geometry?.dispose();if(m.material)m.material.dispose();});canvas.style.cursor='';canvas.title='';},
+  dispose(){hatch.cancel();if(shared){
+   if(edits.hasHistoryEntry(historyId))edits.discard(entry=>entry.id===historyId);
+   edits.unregister(historyId);
+  }if(raf!==null)window.cancelAnimationFrame(raf);unsubscribe();listeners.forEach(fn=>fn());overlay.remove();gizmo.removeFromParent();gizmo.traverse(m=>{m.geometry?.dispose();if(m.material)m.material.dispose();});canvas.style.cursor='';canvas.title='';},
  };
 }

@@ -89,14 +89,19 @@ function previewWest(p,{id,z,reach},value){
   moved||=next!==base;return [t,next];});
  if(moved)r.west=knots;
 }
-export function createPlaceAuthoring(input=initialPlace()){
+export function createPlaceAuthoring(input=initialPlace(), sharedHistory=null){
  const seed=checkedPlace(input);
  let model=copy(seed),gesture=null,history=[];
  const idle=()=>{if(gesture)throw Error('Finish this intervention or return before changing tools');};
- const apply=fn=>{idle();const before=copy(model),next=copy(model);fn(next);model=checkedPlace(next);history.push(before);return read();};
- const read=()=>({...copy(model),stage:gesture?.kind==='fit'?'fitting':gesture?'shaping':'idle',depth:history.length});
+ function remember(before){
+  if(sharedHistory){
+   try{sharedHistory.record(before,model);}catch(error){model=before;throw error;}
+  }else history.push(before);
+ }
+ const apply=fn=>{idle();const before=copy(model),next=copy(model);fn(next);model=checkedPlace(next);remember(before);return read();};
+ const read=()=>({...copy(model),stage:gesture?.kind==='fit'?'fitting':gesture?'shaping':'idle',depth:sharedHistory?sharedHistory.depth():history.length});
  const id=()=>{let n=1;while(model.regions.some(r=>r.id===`region:${n}`))n++;return `region:${n}`;};
- return {read,model:()=>copy(model),
+ return {read,model:()=>copy(model),restore(value){model=checkedPlace(value);gesture=null;},
   cutHatch(rect){
    const p=model; if(p.realization!=='deck')throw Error('Resolve the deck before cutting');
    const stock=hatchStock(planPlace({...p,hatches:[]}).boards,rect,p.hatches);
@@ -129,9 +134,9 @@ export function createPlaceAuthoring(input=initialPlace()){
    if(g.kind==='fit'){p.insert.center=pair(value,'fit position');p.insert.fitted=true;p.insert.angle=0;const r=receiverRegion(p);if(![[-1,-1],[-1,1],[1,-1],[1,1]].every(([x,z])=>samplePlace(p,r.center[0]+x*r.half[0],r.center[1]+z*r.half[1],{materialOnly:true})<=0))throw Error('The prepared receiver needs host material around its four corners');}
    if(g.kind==='span')previewWest(p,g,finite(value,'span displacement'));
    if(g.kind==='fold')p.insert.angle=finite(value,'fold angle');model=checkedPlace(p);return read();},
-  commit(){if(!gesture)return read();if(gesture.kind!=='span'||JSON.stringify(model.regions)!==JSON.stringify(gesture.before.regions))history.push(gesture.before);gesture=null;return read();},
+  commit(){if(!gesture)return read();if(gesture.kind!=='span'||JSON.stringify(model.regions)!==JSON.stringify(gesture.before.regions))remember(gesture.before);gesture=null;return read();},
   cancel(){if(gesture){model=gesture.before;gesture=null;}return read();},
-  back(){if(gesture){model=gesture.before;gesture=null;}else if(history.length)model=history.pop();return read();},
-  reset(){gesture=null;history=[];model=copy(seed);return read();},
+  back(){if(gesture){model=gesture.before;gesture=null;}else if(sharedHistory)sharedHistory.undo();else if(history.length)model=history.pop();return read();},
+  reset(){const before=gesture?.before??model;gesture=null;history=[];model=copy(seed);if(sharedHistory)remember(before);return read();},
  };
 }

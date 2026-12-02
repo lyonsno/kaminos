@@ -28,17 +28,18 @@ try {
   page=context.pages()[0]??await context.newPage();
   page.on('pageerror',e=>report.errors.push(e.stack));
   report.phase='mount';await save();
-  await page.goto(origin+'/?workspace=workbench&experiment=stockroom-place&experiment_inputs=%7B%22tool%22%3A%22cutHatch%22%7D',{waitUntil:'domcontentloaded'});
-  await page.waitForFunction(()=>window.kaminosWorkbenchExperiments?.state().id==='stockroom-place');
-  report.renderer=await page.evaluate(()=>window.kaminosWorkbenchSceneState());
-  assert.equal(report.renderer.rendererBackend,'webgpu');
-  await page.evaluate(()=>{
+  const openWorkbench=()=>page.goto(origin+'/?workspace=workbench&experiment=stockroom-place&experiment_inputs=%7B%22tool%22%3A%22cutHatch%22%7D',{waitUntil:'domcontentloaded'});
+  await page.addInitScript(()=>{
     window.dockRawInput=[];
     for(const name of ['pointerdown','pointermove','pointerup','pointercancel','keydown','click']){
       window.addEventListener(name,e=>window.dockRawInput.push({type:name,x:e.clientX,y:e.clientY,
         button:e.button,buttons:e.buttons,key:e.key,target:e.target?.id||e.target?.textContent?.slice(0,60)}),true);
     }
   });
+  await openWorkbench();
+  await page.waitForFunction(()=>window.kaminosWorkbenchExperiments?.state().id==='stockroom-place');
+  report.renderer=await page.evaluate(()=>window.kaminosWorkbenchSceneState());
+  assert.equal(report.renderer.rendererBackend,'webgpu');
   if(report.negative)await page.evaluate(()=>window.addEventListener('pointerdown',e=>{
     if(e.target?.id==='kaminos-host-renderer-canvas')e.stopImmediatePropagation();
   },true));
@@ -89,6 +90,16 @@ try {
   report.untouchedPlank={sample,intact,afterCut};await take('deck-from-above');
   assert.ok(Math.max(...intact.map((v,i)=>Math.abs(v-afterCut[i])))<14,'Untouched plank remains drawn after adding cut fragments');
   await look([3.35,3.95,4.4],[-.4,1,0]);await settle();
+  report.phase='mixed-history';
+  const nativeHistory=()=>page.evaluate(()=>window.kaminosSceneEdits.state());
+  const beforeMove=await nativeHistory();
+  await page.evaluate(id=>window.kaminosSceneEdits.apply(id,{position:[.25,0,0]},'Move dock'),cut.objectId);
+  await page.keyboard.press('Control+z');assert.deepEqual((await read()).place.hatches,cut.place.hatches);
+  assert.equal((await nativeHistory()).undoCount,beforeMove.undoCount);
+  await page.evaluate(()=>window.kaminosSceneEdits.undo());assert.equal((await read()).place.hatches.length,0);
+  await page.keyboard.press('Control+Shift+z');assert.deepEqual((await read()).place.hatches,cut.place.hatches);
+  await page.evaluate(()=>window.kaminosSceneEdits.redo());assert.equal((await nativeHistory()).undoCount,beforeMove.undoCount+1);
+  await page.keyboard.press('Control+z');
   for(const [edge,x,z] of [['east',-.35,.44],['north',-1.02,.16],['south',-1.02,.72]]){
     await page.mouse.click(...await at(x,z,1.21));
     assert.equal((await read()).place.hatches[0].edge,edge);
@@ -110,6 +121,8 @@ try {
   await page.keyboard.press('Control+z');assert.deepEqual((await read()).place,lifted.place);
   await drag(await at(-1.02,.72,1.209),await at(-1.02,.20,1.209));
   report.phase='save';report.saved=await page.evaluate(()=>window.saveSceneAs({result:true,name:'Stockroom half-open hatch '+Date.now()}));assert.equal(report.saved.ok,true,JSON.stringify(report.saved));
+  report.raw=await page.evaluate(()=>window.dockRawInput);
+  assert.ok(report.raw.some(e=>e.type==='pointerdown')&&report.raw.some(e=>e.type==='keydown'));
   report.phase='reopen';await page.goto(report.saved.url);await page.waitForFunction(()=>window.kaminosWorkbenchExperiments?.state().id==='stockroom-place');
   const restored=await take('reopened');assert.deepEqual(restored.place.hatches,moved.place.hatches);
   assert.equal(restored.objectId,moved.objectId);
@@ -125,7 +138,7 @@ try {
 } finally {
   try{
     if(page&&!page.isClosed()){
-      report.raw=await page.evaluate(()=>window.dockRawInput??[]);
+      report.raw=(report.raw??[]).concat(await page.evaluate(()=>window.dockRawInput??[]));
       if(!report.ok) await page.screenshot({path:join(out,'failed.png')});
     }
   }catch(error){report.captureError=String(error);}

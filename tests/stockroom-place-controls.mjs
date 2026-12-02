@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../lib/three.core.js';
 import {SceneTransformControls} from '../scene-transform-gizmo.mjs';
+import {createSceneEdits} from '../scene-edit-session.mjs';
 import {initialPlace} from '../stockroom-place-state.mjs';
 import {createPlaceView} from '../stockroom-place-view.mjs';
 import {installPlaceControls} from '../stockroom-place-controls.mjs';
@@ -23,10 +24,10 @@ class Element {
   return e;
  }
 }
-function fixture({native=false}={}){
+function fixture({native=false,edits}={}){
  const win=new Element(),queue=new Map();let serial=0,tick,active=false;
  win.requestAnimationFrame=fn=>{queue.set(++serial,fn);return serial;};win.cancelAnimationFrame=id=>queue.delete(id);
- win.kaminosSceneEdits={state:()=>({active})};
+ win.kaminosSceneEdits=edits??{state:()=>({active})};
  const doc={defaultView:win,createElement:()=>new Element(),querySelectorAll:()=>[]};
  const viewport=new Element(),canvas=new Element();win.append(viewport);viewport.append(canvas);canvas.ownerDocument={pointerLockElement:null};
  const camera=new T.PerspectiveCamera(43,1.25,.1,100);camera.position.set(0,9,7);camera.lookAt(0,1.2,0);camera.updateMatrixWorld(true);
@@ -112,4 +113,23 @@ for(const independent of [null,.49])test(`failed create restores only its own GI
  const host={controls:{document:{defaultView:{}}},scene:{async open(){return session;},renderer:()=>({domElement:{parentElement:{}}}),camera:()=>({}),navigation(){if(independent!==null)scale=independent;throw Error('controller construction failed');}},rendering:{readGI:()=>({resolutionScale:scale}),gi(value){scale=value.resolutionScale;}}};
  await assert.rejects(definition.create({host,inputs:{},record(){}}),/controller construction failed/);
  assert.equal(disposed,true);assert.equal(scale,independent??.73);
+});
+
+
+test('hatch history interleaves with the dock and another scene object',()=>{
+ const origin={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
+ const poses=new Map(['fixture','cube'].map(id=>[id,structuredClone(origin)]));
+ const edits=createSceneEdits({read:id=>poses.get(id),write:(id,pose)=>poses.set(id,pose)});
+ const f=fixture({edits});
+ try{
+  f.ctl.operations.cutHatch({rect:[-1.9,.16,-1.3,.72]});
+  assert.equal(edits.state().undoCount,1,'The cut enters native history');
+  for(const id of ['fixture','cube'])edits.apply(id,{position:[1,0,0]});
+  edits.undo();assert.deepEqual(poses.get('cube'),origin);assert.equal(f.ctl.read().place.hatches.length,1);
+  edits.undo();assert.deepEqual(poses.get('fixture'),origin);assert.equal(f.ctl.read().place.hatches.length,1);
+  edits.undo();assert.equal(f.ctl.read().place.hatches.length,0);
+  for(let i=0;i<3;i++)edits.redo();
+  assert.equal(f.ctl.read().place.hatches.length,1);assert.deepEqual(poses.get('cube').position,[1,0,0]);
+  assert.deepEqual(poses.get('fixture').position,[1,0,0]);
+ }finally{f.dispose();}
 });
