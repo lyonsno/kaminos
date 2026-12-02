@@ -1,6 +1,7 @@
 import {
   BoxGeometry, CylinderGeometry, DodecahedronGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
 } from '../lib/three.core.js';
+import {StorageInstancedBufferAttribute} from '../lib/three.webgpu.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
@@ -119,6 +120,9 @@ export default {
         if (flakes) {fixture.remove(flakes);flakes.dispose();}
         flakeCapacity = Math.max(64, flakeCapacity * 2, field.parcels.length);
         flakes = new InstancedMesh(flakeGeometry, flakeMaterial, flakeCapacity);
+        // The moving draw count grows within this allocation. Use storage
+        // from the first draw so a smaller initial count cannot route it to a UBO.
+        flakes.instanceMatrix = new StorageInstancedBufferAttribute(flakes.instanceMatrix.array,16);
         flakes.frustumCulled = false;
         fixture.add(flakes);
       }
