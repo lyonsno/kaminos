@@ -6,7 +6,26 @@ starter cuts. Dark marks are broken bonds, widened in the display according to
 solved normal displacement between their endpoints. The image is drawn in
 reference coordinates. It is a view of the section state, rather than a mesh
 of fully separated, deformed fragments. Stone view keeps the same crack state
-and removes temperature color. Each control change starts a fresh specimen.
+and removes temperature color. Material edits start a fresh specimen.
+
+## 3D preview
+
+**Section projection** changes the geometry while showing the same running
+GPU solve. Pause to compare the same instant across modes.
+
+- **Flat section** shows the reference coordinates directly.
+- **Straight extrusion** maps that section along the block's thickness.
+  The top and bottom show the corresponding edge of the solved section.
+- **Periodic ring** wraps the horizontal period once around the opening.
+  The section width is the circumference at the inner rim. The outer rim
+  stretches the same projected features and the two ends meet periodically.
+
+Preview thickness is a fraction of the section width. The preview geometry,
+thickness and material recipe are retained by the experiment inputs. Preview
+changes preserve the simulation's time, temperature and fracture state.
+Projected marks represent the section's solved bond openings on the displayed
+surface. They do not add out-of-plane fracture motion, contact or heat flow.
+
 
 Width and depth are model lengths. Cells per unit changes spatial resolution
 at fixed physical dimensions and starter positions. The horizontal period has
@@ -32,6 +51,6 @@ coupled heat solve, so new crack faces cannot change thermal transport in this
 experiment. The material is normalized. There is no basalt calibration or 3D
 junction claim.
 
-Run `SHADER_HERDER_STRICT_METAL=1 npm test -- --only tests/cooling-section-native.mjs`
+Run `SHADER_HERDER_STRICT_METAL=1 npm test -- --only tests/cooling-section-projection.mjs,tests/cooling-section-native.mjs`
 to check geometric refinement, temperature and force response, and irreversible
 fracture against an unloaded control.

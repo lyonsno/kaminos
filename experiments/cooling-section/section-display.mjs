@@ -1,8 +1,8 @@
-import { DoubleSide, Mesh, MeshStandardNodeMaterial, PlaneGeometry, Vector2 } from '../../lib/three.webgpu.js';
-import { storage, uniform, uv, wgslFn } from '../../lib/three.tsl.js';
+import { DoubleSide, MeshStandardNodeMaterial, Vector2 } from '../../lib/three.webgpu.js';
+import { positionLocal, storage, uniform, uv, wgslFn } from '../../lib/three.tsl.js';
 
 const paint = wgslFn(`
-fn section_paint(coords: vec2f, shape: vec2f, pitch: f32, thermal: f32,
+fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, thermal: f32,
                   data: ptr<storage, array<vec4f>, read>) -> vec3f {
   let dimensions = vec2i(shape);
   let lattice = vec2f(coords.x * shape.x, (1. - coords.y) * (shape.y - 1.));
@@ -48,9 +48,9 @@ fn section_paint(coords: vec2f, shape: vec2f, pitch: f32, thermal: f32,
   }
 
   // Subtle stationary grain helps read the section between joints.
-  let grainCoord = coords * vec2f(720., 330.);
-  let grain = fract(sin(dot(floor(grainCoord), vec2f(23.17, 47.33))) * 4220.23);
-  let stratum = sin(coords.y * 103. + .7 * sin(coords.x * 17.));
+  let grainCoord = floor(objectPoint * 155.);
+  let grain = fract(sin(dot(grainCoord, vec3f(23.17, 47.33, 19.57))) * 4220.23);
+  let stratum = sin(coords.y * 103. + .7 * sin(coords.x * 18.849556));
   let surface = .89 + .18 * grain + .035 * stratum;
   let cold = vec3f(.028, .063, .092);
   let warm = vec3f(.46, .085, .018);
@@ -64,14 +64,14 @@ fn section_paint(coords: vec2f, shape: vec2f, pitch: f32, thermal: f32,
 }
 `);
 
-export function sectionSurface(config, attribute, width, height, thermal) {
+export function sectionMaterial(config, attribute, thermal) {
   const data = storage(attribute, 'vec4', config.count).toReadOnly();
   const material = new MeshStandardNodeMaterial({ side: DoubleSide, roughness: .93 });
   const color = paint({
-    coords: uv(), shape: uniform(new Vector2(config.columns, config.rows)),
+    coords: uv(), objectPoint: positionLocal, shape: uniform(new Vector2(config.columns, config.rows)),
     pitch: uniform(config.spacing), thermal, data,
   }).toVar('sectionColor');
   material.colorNode = color;
   material.emissiveNode = color.mul(thermal).mul(.44);
-  return new Mesh(new PlaneGeometry(width, height), material);
+  return material;
 }
