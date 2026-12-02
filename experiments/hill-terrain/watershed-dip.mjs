@@ -124,6 +124,60 @@ function looseBlock(lot,x,y,z,atSource=false){
   position:atSource?[x+reference.center[0],y+reference.center[1],z+reference.center[2]]:[x,y-bottom,z],rotation:[0,0,0,1],velocity:[0,0,0],omega:[0,0,0],anchored:false};
 }
 
+// Removing a finite-volume column leaves a vertical break. The continuous
+// terrain triangles bridge that break at cell edges. Trim intersecting faces
+// to the basal contact and debit the cut mantle and rock to the fine load.
+function clearReleaseScars(g,geology,bodies,fines,accounts){
+ const bySource={mantle:0,weak:0,cap:0},area=g.dx*g.dz;
+ function remove(i,unit,depth){
+  const mass=depth*area*(unit==='mantle'?soilDensity:stoneDensity);
+  fines[unit][i]+=mass;accounts[unit].eroded+=mass;bySource[unit]+=mass;
+ }
+ function cut(i,retain){
+  const x=g.x0+i%g.n*g.dx,{top,bottom}=bedColumn(geology,x);
+  const trim=(1-retain)*Math.max(0,g.bedrock[i]+g.cover[i]-bottom);
+  const mantle=Math.min(g.cover[i],trim);
+  remove(i,'mantle',mantle);g.cover[i]-=mantle;
+  const depth=trim-mantle;
+  const weak=Math.min(depth,Math.max(0,g.bedrock[i]-top));
+  remove(i,'weak',weak);remove(i,'cap',depth-weak);g.bedrock[i]-=depth;
+ }
+ for(const body of bodies){
+  const [cx,,cz]=body.position,base=body.solid.faces.find(f=>f.normal[1]<-.9);
+  const xs=base.vertices.map(p=>(cx+p[0]-g.x0)/g.dx),zs=base.vertices.map(p=>(cz+p[2]-g.z0)/g.dz);
+  const minX=Math.max(0,Math.floor(Math.min(...xs))),maxX=Math.min(g.n-2,Math.floor(Math.max(...xs)));
+  const minZ=Math.max(0,Math.floor(Math.min(...zs))),maxZ=Math.min(g.n-2,Math.floor(Math.max(...zs)));
+  const sides=body.solid.planes.filter(p=>Math.abs(p[1])<1e-8);
+  for(let z=minZ;z<=maxZ;z++)for(let x=minX;x<=maxX;x++){
+   const i=z*g.n+x;
+   for(const ids of [[i,i+g.n,i+1],[i+1,i+g.n,i+g.n+1]]){
+    let polygon=ids.map(j=>{
+     const x=g.x0+j%g.n*g.dx,z=g.z0+Math.floor(j/g.n)*g.dz;
+     const gap=g.bedrock[j]+g.cover[j]-bedColumn(geology,x).bottom;
+     return [x,Math.min(0,gap),z,Math.max(0,gap)];
+    });
+    for(const [nx,,nz,d] of sides){
+     const clipped=[];
+     for(let k=0;k<polygon.length;k++){
+      const a=polygon[k],b=polygon[(k+1)%polygon.length];
+      const da=nx*(a[0]-cx)+nz*(a[2]-cz)-d,db=nx*(b[0]-cx)+nz*(b[2]-cz)-d;
+      if(da<=0)clipped.push(a);
+      if((da<=0)!==(db<=0))clipped.push(a.map((v,j)=>v+(b[j]-v)*da/(da-db)));
+     }
+     polygon=clipped;
+     if(!polygon.length)break;
+    }
+    // Keep as much of the high side as all overlap vertices permit. Low
+    // vertices stay fixed. Both pieces of the signed gap interpolate linearly.
+    let retain=1;
+    for(const [,below,,above] of polygon)if(above+below>1e-8)retain=Math.min(retain,-below/above);
+    if(retain<1)for(const j of ids)cut(j,retain);
+   }
+  }
+ }
+ return {bySource,cutMass:Object.values(bySource).reduce((a,b)=>a+b,0)};
+}
+
 export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
  if(!['rockfall','deposit'].includes(stage))throw Error('Choose the live rockfall or the formed deposit');
  if(![-12,12].includes(dipDegrees))throw Error('Choose east or west dip (12 degrees)');
@@ -193,6 +247,7 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
    lot.releaseCenterY=body.position[1];
    return body;
   });
+  const releaseScar=clearReleaseScars(g,geology,bodies,fines,accounts);
   for(const unit of layers)accounts[unit].fineInTransit=fines[unit].reduce((a,b)=>a+b,0);
   accounts.cap.localBodies=accounts.cap.coarse;
   // Frame a cluster containing substantial neighbours for direct manipulation.
@@ -201,7 +256,7 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
    return w+Math.min(b.mass,other.mass)*Math.max(0,1-distance/2);
   },0));
   const focus=lots[weights.indexOf(Math.max(...weights))];
-  return finish(focus,bodies,lots,0);
+  return finish(focus,bodies,lots,0,releaseScar);
  }
  const route=flow(g,c);
  // Route a finite load by source over the eroded surface. Fines split at
@@ -293,7 +348,7 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
  if(!focus)throw Error('No exposed runout deposit for the live watershed comparison');
  return finish(focus,bodies,liveLots,landed.length-liveLots.length);
 
- function finish(focus,bodies,liveLots,storedLots){
+ function finish(focus,bodies,liveLots,storedLots,releaseScar){
   const fx=xAt(focus.rest),fz=zAt(focus.rest);
   const inPatch=i=>Math.max(Math.abs(xAt(i)-fx),Math.abs(zAt(i)-fz));
   const localDepth=new Float64Array(N);
@@ -309,9 +364,10 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
   const looseSurface={...g,heights:localDepth};
   const topOfCover=(x,z)=>terrainHeight(g,x,z)+terrainHeight(looseSurface,x,z);
 
+  if(stage==='deposit')for(const body of bodies)high=Math.max(high,body.position[1]+.5);
   const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
   const particles=materializeSoil(g,localDepth,config);
-  const account={stage,dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
+  const account={stage,...(releaseScar?{releaseScar}:{}),dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
    sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,focusId:focus.id,releaseCount:lots.length,storedLots,
    exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
   for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;

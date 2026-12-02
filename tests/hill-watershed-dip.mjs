@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {decodeFormation} from '../experiments/hill-terrain/formation.mjs';
 import {volumeSpatialConfig} from '../experiments/hill-terrain/volume-spatial.mjs';
 import {packVolumeBodies} from '../experiments/hill-terrain/volume-model.mjs';
+import {terrainHeight} from '../experiments/hill-terrain/watershed-ground.mjs';
 import {makeWatershed} from '../experiments/hill-terrain/watershed.mjs';
 
 const bytes=readFileSync(new URL('../experiments/hill-terrain/cache/pastoral-hill-tors.hill',import.meta.url));
@@ -131,5 +132,22 @@ test('at release every shed remnant enters hillside-wide pile contact once at it
   }
   for(const a of Object.values(account.sources))assert.ok(Math.abs(a.eroded-a.localBodies-a.fineInTransit)<1e-5);
   assert.ok(model.particles.length>0);
+ }
+});
+
+test('a fresh release clears its occupied geological surface without lifting the rock',()=>{
+ for(const dipDegrees of [12,-12]){
+  const {model,ground:g,account}=makeWatershed(formation,{dipDegrees,stage:'rockfall'});
+  const surface={...g,heights:g.bedrock.map((h,i)=>h+g.cover[i])};
+  for(const b of model.bodies){
+   const base=b.solid.faces.find(f=>f.normal[1]<-.9),v=base.vertices;
+   const centre=[0,1,2].map(k=>v.reduce((s,p)=>s+p[k],0)/v.length);
+   for(let i=0;i<v.length;i++)for(const t of [0,.25,.5,.75,1])for(const u of [0,.5,1]){
+    const p=centre.map((c,k)=>b.position[k]+c*(1-u)+u*(v[i][k]*(1-t)+v[(i+1)%v.length][k]*t));
+    assert.ok(terrainHeight(surface,p[0],p[2])<=p[1]+1e-5,'release intersects its terrain support');
+   }
+  }
+  assert.ok(account.releaseScar.cutMass>0);
+  assert.ok(Math.abs(account.releaseScar.cutMass-Object.values(account.releaseScar.bySource).reduce((a,b)=>a+b,0))<1e-6);
  }
 });
