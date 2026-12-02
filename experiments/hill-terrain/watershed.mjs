@@ -1,6 +1,9 @@
+import {materializeSoil} from './watershed-ground.mjs';
+export {terrainHeight} from './watershed-ground.mjs';
 import {drainage, formationKey, FORMATION_PRESETS} from './formation.mjs';
+import {formDippingWatershed} from './watershed-dip.mjs';
 import {buildConvexRock} from './rock-geometry.mjs';
-import {PARTICLE_WORDS, rockMoments, volumeConfig} from './volume-model.mjs';
+import {rockMoments, volumeConfig} from './volume-model.mjs';
 
 // One authored resistant course over a weak toe in the prepared pastoral catchment.
 // Distances below are metres in the interaction solver. The cache is enlarged
@@ -32,16 +35,10 @@ function bedPiece(id,x0,x1,z0,z1,bottom,thickness,anchored,density){
  return {id,solid,position:m.center,rotation:[0,0,0,1],velocity:[0,0,0],omega:[0,0,0],mass:m.mass,volume:m.volume,inertia:m.inertia,anchored,bed:bottom===0?0:1};
 }
 
-export function terrainHeight(g,x,z){
- const u=Math.max(0,Math.min(g.n-1,(x-g.x0)/g.dx)),v=Math.max(0,Math.min(g.n-1,(z-g.z0)/g.dz));
- const ix=Math.min(g.n-2,Math.floor(u)),iz=Math.min(g.n-2,Math.floor(v)),i=iz*g.n+ix;
- const fx=u-ix,fz=v-iz,h=g.heights;
- if(fx+fz<=1)return h[i]+fx*(h[i+1]-h[i])+fz*(h[i+g.n]-h[i]);
- return h[i+g.n+1]+(1-fx)*(h[i+g.n]-h[i+g.n+1])+(1-fz)*(h[i+1]-h[i+g.n+1]);
-}
-
-export function makeWatershed(formation,{jointSpacing=.8,exposure=.7}={}){
+export function makeWatershed(formation,options={}){
+ const {jointSpacing=.8,exposure=.7}=options;
  if(formationKey(formation.config)!==formationKey(preset.patch))throw Error('The watershed section requires the prepared pastoral formation');
+ if(options.dipDegrees!==undefined)return formDippingWatershed(formation,options);
  if(!Number.isFinite(jointSpacing)||jointSpacing<.2||jointSpacing>1.8)throw Error('Joint spacing must be 0.2–1.8 m');
  if(!Number.isFinite(exposure)||exposure<0||exposure>1)throw Error('Erosion exposure must be between 0 and 1');
  const c=formation.config,n=c.resolution,dx=c.width*scale/(n-1),dz=c.length*scale/(n-1);
@@ -119,21 +116,8 @@ export function makeWatershed(formation,{jointSpacing=.8,exposure=.7}={}){
    localFineMass+=live*mass;valleyFineMass+=(1-live)*mass;
   }
  }
- // Sample each node's dual cell by subcolumns. Their masses partition the
- // column volume exactly, including partial layers and sub-grain deposits.
- const particles=[],h=config.spacing,sx=Math.ceil(dx/h),sz=Math.ceil(dz/h);
- for(let i=0;i<N;i++){
-  const depth=localDepth[i];if(depth<=0)continue;
-  const layers=Math.ceil(depth/h),vol=area*depth/(sx*sz*layers);
-  for(let a=0;a<sx;a++)for(let b=0;b<sz;b++){
-   const x=x0+(i%n+((a+.5)/sx-.5))*dx,z=z0+(Math.floor(i/n)+((b+.5)/sz-.5))*dz;
-   const bottom=terrainHeight(ground,x,z);
-   for(let l=0;l<layers;l++){
-    const p=Array(PARTICLE_WORDS).fill(0);p[0]=x;p[1]=bottom+(l+.5)*depth/layers;p[2]=z;p[3]=vol*soilDensity;p[7]=vol;particles.push(...p);
-   }
-  }
- }
+ const particles=materializeSoil(ground,localDepth,config);
  const free=bodies.filter(b=>!b.anchored);
  const account={bodyIds:bodies.map(b=>b.id),jointSpacing,effectiveSpacing:width,exposure,retreat,freeSlabs:free.length,releasedMass:free.reduce((v,b)=>v+b.mass,0),weakSourceMass,weakRemainingMass,fineMass,localFineMass,valleyFineMass,outletMass:load};
- return {ground,account,model:{config,bodies,particles:new Float32Array(particles),ground,weatheredMass:0,history:[],conditioning:{kind:'jointed bed on eroded support'},source:'pastoral-watershed-section'}};
+ return {ground,account,model:{config,bodies,particles,ground,weatheredMass:0,history:[],conditioning:{kind:'jointed bed on eroded support'},source:'pastoral-watershed-section'}};
 }

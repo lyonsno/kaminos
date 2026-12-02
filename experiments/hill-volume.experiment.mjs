@@ -12,12 +12,12 @@ export default {
  async create({host,inputs={},record=()=>{},watershed=null}){
   let initialConfig={...(inputs.config??{})};
   let section=watershed?await watershed.prepare(initialConfig):null;
-  const experimentId=watershed?'hill-watershed':'hill-volume';
+  const experimentId=watershed?.id??(watershed?'hill-watershed':'hill-volume');
   let model=section?.model??makeVolumeSpecimen(initialConfig),solver=null,renderer=null,starting=null,playing=inputs.playing??true,disposed=false,error=null,advancing=false,generation=0,growthEnabled=false,shoveEnabled=true,shoveGesture=null,shoveEpoch=0,anchorControls=null,anchorsVisible=watershed?false:(inputs.anchorsVisible??true),operationTail=Promise.resolve(),queuedOperations=0;
   const clock=()=>createVolumePlayback({dt:model.config.dt,...(model.config.scale?{maxBatchSeconds:1/60}:{})});
   let playback=clock();
   let releaseRenderer;const rendererAvailable=new Promise(resolve=>{releaseRenderer=resolve;});
-  const session=await host.scene.open(),root=new THREE.Group();root.name=watershed?'Pastoral watershed and jointed ledge':'Rock and soil volume specimen';
+  const session=await host.scene.open(),root=new THREE.Group();root.name=watershed?.title??(watershed?'Pastoral watershed and jointed ledge':'Rock and soil volume specimen');
   const settings={rock:watershed?0:7,weatherDepth:.025,growthRate:.025,pushRadius:.55,pushSpeed:1.5,pushX:-.7,pushY:.4,pushZ:1.0,rockPushX:0,rockPushY:0,rockPushZ:2,shoveGain:2,...inputs.settings};
   const floor=new THREE.Mesh(new THREE.BoxGeometry(4.8,.12,4.8),new MeshStandardNodeMaterial({color:0x575f4d,roughness:1}));floor.position.set(0,-.07,.5);floor.receiveShadow=true;root.add(floor);
   const syncFloor=()=>{if(section){
@@ -25,7 +25,7 @@ export default {
    floor.material.color.set(0xffffff);floor.material.vertexColors=true;
   }else if(model.config.fixture!=='hundred-rocks'){floor.geometry.dispose();floor.geometry=new THREE.BoxGeometry(4.8,.12,4.8);floor.position.set(0,-.07,.5);}else{const c=model.config,w=c.dimensions[0]*c.cell,d=c.dimensions[2]*c.cell;floor.geometry.dispose();floor.geometry=new THREE.BoxGeometry(w,.12,d);floor.position.set(c.origin[0]+w/2,-.07,c.origin[2]+d/2);}};syncFloor();
   let asset,renderObjects=[],attributes=[],nodes=[],status,playButton,growthToggle,contactToggle,rockSelect,soilHeightInput,soilHeightLabel,soilHeightDragging=false,soilHeightPending=false,collisionSelect,scalePanel,scaleInfo,scaleMessage,scaleRejection,scaleDraft=false,scalePending=false,scaleFields=[];
-  let syncFormation=()=>{};
+  let syncFormation=()=>{},disposeFormation=()=>{};
   const scaleValues=()=>model.config.scale??{width:model.config.dimensions[0]*model.config.cell,depth:model.config.dimensions[2]*model.config.cell,height:model.config.dimensions[1]*model.config.cell,cell:model.config.cell,spacing:model.config.spacing,rocks:model.bodies.length,freeRocks:0};
   const scaleConfig=patch=>{
    if(model.config.fixture!=='hundred-rocks')throw Error('Choose the rock pile to tune scale');
@@ -76,7 +76,7 @@ export default {
   try{asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:model.source,type:'experiment'}});}catch(e){floor.geometry.dispose();floor.material.dispose();await session.dispose();throw e;}
   const sectionView=()=>({position:[4.8,6.9,6.2],target:[.2,3.55,.8],fov:42});
   const basinView=()=>({position:[25,20,29],target:[4,3,-3],fov:42});
-  const defaultView=()=>watershed?sectionView():model.config.scale?{position:[model.config.scale.width*1.12,Math.max(5,model.config.scale.height*1.16),model.config.scale.depth*1.11],target:[0,.8,0],fov:42}:model.config.fixture==='hundred-rocks'?{position:[7.5,5.0,8.5],target:[0,.8,0],fov:42}:{position:[4.5,3.1,5.0],target:[0,.55,.45],fov:42};session.setView(inputs.view??defaultView());
+  const defaultView=()=>watershed?.basinView?watershed.basinView:watershed?sectionView():model.config.scale?{position:[model.config.scale.width*1.12,Math.max(5,model.config.scale.height*1.16),model.config.scale.depth*1.11],target:[0,.8,0],fov:42}:model.config.fixture==='hundred-rocks'?{position:[7.5,5.0,8.5],target:[0,.8,0],fov:42}:{position:[4.5,3.1,5.0],target:[0,.55,.45],fov:42};session.setView(inputs.view??defaultView());
   async function requireSolver(){await starting;if(!solver)throw Error(error||'Material source is not mounted');if(disposed)throw Error('Specimen disposed');return solver;}
   async function runSteps(n,playbackBatch=false){if(!Number.isSafeInteger(n)||n<0)throw Error('Choose a nonnegative physical step count');const s=await requireSolver();if(advancing)throw Error('A material operation is pending');advancing=true;sync();try{if(playbackBatch){await s.advance(n);session.redraw();}else{let remaining=n;while(remaining>0){const batch=playback.plan(remaining),started=performance.now();await s.advance(batch);playback.observe(batch,(performance.now()-started)/1000);remaining-=batch;session.redraw();}}}catch(e){error=e.message;playing=false;throw e;}finally{advancing=false;if(playbackBatch)playback.complete();sync();}return playbackBatch?undefined:read();}
   const stopFrame=session.onFrame(({deltaSeconds})=>{
@@ -106,16 +106,18 @@ export default {
    async reset(nextConfig=initialConfig,resume=playing){const nextSection=watershed?await watershed.prepare(nextConfig):null;const nextModel=nextSection?.model??makeVolumeSpecimen(nextConfig,limits());playing=false;growthEnabled=false;if(solver){await solver.done().catch(()=>{});solver.dispose();solver=null;}initialConfig=nextConfig;section=nextSection;model=nextModel;syncFormation();playback=clock();settings.rock=Math.min(settings.rock,model.bodies.length-1);syncFloor();releaseDisplay();generation++;playback.reset();error=null;starting=null;if(renderer){starting=initialize(renderer).catch(e=>{error=e.message;sync();session.redraw();throw e;});await starting;}playing=resume;sync();session.redraw();record({kind:'hill-volume.reset'});return read();},
    frame(){session.setView(defaultView());session.redraw();return read();},
    async snapshot(){await operationTail;return(await requireSolver()).snapshot();},
-   recipe(){return{config:watershed?{jointSpacing:section.account.jointSpacing,exposure:section.account.exposure}:{...initialConfig,fixture:model.config.fixture,collision:model.config.collision,...(model.config.scale?{scale:model.config.scale}:{})},settings:{...settings},view:session.readView(),anchorsVisible,playing};},
+   recipe(){return{config:watershed?.recipe?watershed.recipe(section):watershed?{jointSpacing:section.account.jointSpacing,exposure:section.account.exposure}:{...initialConfig,fixture:model.config.fixture,collision:model.config.collision,...(model.config.scale?{scale:model.config.scale}:{})},settings:{...settings},view:session.readView(),anchorsVisible,playing};},
    gpu(){if(!solver)throw Error('Material source not mounted');root.updateMatrixWorld(true);return{device:renderer.backend.device,...solver.resources,generation,coordinateSpace:'specimen-local',localToWorld:root.matrixWorld.toArray(),source:read().source};}
   };
   const resetInitial=operations.reset;
   if(watershed){
    operations.setFormation=async patch=>{
-    if(!patch||Object.keys(patch).some(k=>!['jointSpacing','exposure'].includes(k)))throw Error('Unknown watershed setting');
+    if(!patch||Object.keys(patch).some(k=>!(watershed.settings??['jointSpacing','exposure']).includes(k)))throw Error('Unknown watershed setting');
     return resetInitial({...initialConfig,...patch});
    };
-   operations.frameWatershed=()=>{session.setView(basinView());session.redraw();};
+   if(watershed.focusView)operations.frameDeposit=()=>{session.setView(watershed.focusView(section));session.redraw();return read();};
+   if(watershed.column)operations.inspectColumn=(x,z)=>watershed.column(section,x,z);
+   operations.frameWatershed=()=>{session.setView(watershed.basinView??basinView());session.redraw();};
   }
   operations.reset=()=>resetInitial();
   operations.previewScale=estimate;
@@ -152,6 +154,10 @@ export default {
   if(!watershed&&host.controls?.mountAttachmentControls){anchorControls=host.controls.mountAttachmentControls({asset,attachments:anchorRecords,onRelease:operations.releaseAnchor,onReset:operations.reset,createPin:()=>createViewportPosePin({asset,redraw:()=>session.redraw()})});anchorControls.setVisible(anchorsVisible);}
   return{read,operations,
    mount({root:panel,document,invoke}){
+    if(watershed?.mount){
+     const ui=watershed.mount({panel,document,invoke,section:()=>section,root,redraw:()=>session.redraw()});
+     syncFormation=ui.sync;disposeFormation=ui.dispose;playButton=ui.playButton;status=ui.status;syncFormation();sync();return;
+    }
     if(watershed){
      const summary=document.createElement('p'),inputsByKey=new Map();summary.setAttribute('role','status');
      const hint=document.createElement('p');hint.textContent='Drag and flick a loose slab. Changing either input rebuilds the same hillside. Zero exposure shows the intact bed.';panel.append(hint);
@@ -207,7 +213,7 @@ export default {
     field('pushX','Push center X',.05);field('pushY','Push center Y',.05);field('pushZ','Push center Z',.05);field('pushRadius','Push radius',.05);field('pushSpeed','Push velocity X',.1);button('Push material','push');
     field('growthRate','Growth velocity',.005);const growth=document.createElement('label'),toggle=document.createElement('input');growthToggle=toggle;toggle.type='checkbox';toggle.setAttribute('aria-label','Prescribed growth');toggle.addEventListener('change',()=>invoke('setGrowth',toggle.checked).catch(e=>{error=e.message;sync();}));growth.append(toggle,document.createTextNode('Prescribed growth'));panel.append(growth);sync();
    },
-   async dispose(){for(const f of scaleFields)f.scrub.dispose();anchorControls?.dispose();anchorControls=null;await shoveGesture?.dispose();shoveGesture=null;disposed=true;playing=false;releaseRenderer(null);stopFrame();try{await operationTail;await Promise.resolve(starting).catch(()=>{});await solver?.done();}finally{solver?.dispose();releaseDisplay();floor.geometry.dispose();floor.material.dispose();await session.dispose();if(window.kaminosHillVolume===api)delete window.kaminosHillVolume;}}
+   async dispose(){disposeFormation();for(const f of scaleFields)f.scrub.dispose();anchorControls?.dispose();anchorControls=null;await shoveGesture?.dispose();shoveGesture=null;disposed=true;playing=false;releaseRenderer(null);stopFrame();try{await operationTail;await Promise.resolve(starting).catch(()=>{});await solver?.done();}finally{solver?.dispose();releaseDisplay();floor.geometry.dispose();floor.material.dispose();await session.dispose();if(window.kaminosHillVolume===api)delete window.kaminosHillVolume;}}
   };
  }
 };

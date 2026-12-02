@@ -1,3 +1,4 @@
+import {PARTICLE_WORDS} from './volume-model.mjs';
 // Header contains the grid origin and spacings, then one vec4 per four
 // heights. A single storage binding carries both metadata and the samples.
 export function packWatershedGround(g){
@@ -15,3 +16,30 @@ fn bed_sample(p:vec3f)->vec4f{
  let grad=delta/step;let normal=normalize(vec3f(-grad.x,1.,-grad.y));
  return vec4f(normal,(p.y-y)*normal.y);
 }`;
+
+export function terrainHeight(g,x,z){
+ const u=Math.max(0,Math.min(g.n-1,(x-g.x0)/g.dx)),v=Math.max(0,Math.min(g.n-1,(z-g.z0)/g.dz));
+ const ix=Math.min(g.n-2,Math.floor(u)),iz=Math.min(g.n-2,Math.floor(v)),i=iz*g.n+ix;
+ const fx=u-ix,fz=v-iz,h=g.heights;
+ if(fx+fz<=1)return h[i]+fx*(h[i+1]-h[i])+fz*(h[i+g.n]-h[i]);
+ return h[i+g.n+1]+(1-fx)*(h[i+g.n]-h[i+g.n+1])+(1-fz)*(h[i+1]-h[i+g.n+1]);
+}
+
+export function materializeSoil(ground,localDepth,config){
+ // Sample each node's dual cell by subcolumns. Their masses partition the
+ // column volume exactly, including partial layers and sub-grain deposits.
+ const {n,dx,dz,x0,z0}=ground,N=n*n,area=dx*dz,soilDensity=config.density;
+ const particles=[],h=config.spacing,sx=Math.ceil(dx/h),sz=Math.ceil(dz/h);
+ for(let i=0;i<N;i++){
+  const depth=localDepth[i];if(depth<=0)continue;
+  const layers=Math.ceil(depth/h),vol=area*depth/(sx*sz*layers);
+  for(let a=0;a<sx;a++)for(let b=0;b<sz;b++){
+   const x=x0+(i%n+((a+.5)/sx-.5))*dx,z=z0+(Math.floor(i/n)+((b+.5)/sz-.5))*dz;
+   const bottom=terrainHeight(ground,x,z);
+   for(let l=0;l<layers;l++){
+    const p=Array(PARTICLE_WORDS).fill(0);p[0]=x;p[1]=bottom+(l+.5)*depth/layers;p[2]=z;p[3]=vol*soilDensity;p[7]=vol;particles.push(...p);
+   }
+  }
+ }
+ return new Float32Array(particles);
+}

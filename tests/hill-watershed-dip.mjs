@@ -1,0 +1,64 @@
+// kaminos-test: node
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {decodeFormation} from '../experiments/hill-terrain/formation.mjs';
+import {makeWatershed} from '../experiments/hill-terrain/watershed.mjs';
+
+const bytes=readFileSync(new URL('../experiments/hill-terrain/cache/pastoral-hill-tors.hill',import.meta.url));
+const formation=decodeFormation(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+const cases=[-12,12].map(dipDegrees=>makeWatershed(formation,{dipDegrees}));
+test('reversing the same bed under identical starting ground changes exposures, eroded ground and fine deposits',()=>{
+ const [west,east]=cases;
+ assert.equal(east.account.dipDegrees,12,'recipe must actually drive the formed geology');
+ assert.equal(west.account.dipDegrees,-12);
+ assert.deepEqual(west.ground.initial,east.ground.initial);
+ assert.deepEqual(west.account.forcing,east.account.forcing);
+ assert.ok(east.ground.initial.every((y,i)=>Math.abs(y-4*(formation.state[4*i]+formation.state[4*i+1]))<1e-5));
+ assert.ok(east.ground.exposed.some((x,i)=>x&&!west.ground.exposed[i]));
+ assert.ok(west.ground.exposed.some((x,i)=>x&&!east.ground.exposed[i]));
+ assert.ok(east.ground.bedrock.some((h,i)=>Math.abs(h-west.ground.bedrock[i])>.015));
+ assert.ok(east.ground.fineDeposit.some((h,i)=>i/east.ground.n>east.ground.n*.74&&Math.abs(h-west.ground.fineDeposit[i])>.0001));
+});
+test('separate source budgets close and every local mobile slab debits its own delivered material',()=>{
+ for(const {account,ground,model} of cases){
+  assert.ok(account.sources.cap.coarse>0 && account.sources.weak.eroded>0);
+  for(const s of Object.values(account.sources)){
+   assert.ok(Math.abs(s.eroded-s.localBodies-s.coarseStored-s.fineStored-s.exported)<1e-5*Math.max(1,s.eroded));
+  }
+  const local=model.bodies.filter(b=>!b.anchored);
+  assert.ok(local.length>0);
+  assert.equal(new Set(local.map(b=>b.id)).size,local.length);
+  let mass=0;
+  for(const b of local){
+   const lot=account.liveLots.find(l=>l.id===b.id);
+   assert.ok(lot && lot.source==='cap' && lot.release!==lot.rest);
+   assert.ok(Math.abs(b.mass-lot.mass)<1e-5);
+   assert.ok(ground.exposed.length===ground.n**2);
+   mass+=b.mass;
+  }
+  assert.ok(Math.abs(mass-account.sources.cap.localBodies)<1e-5);
+  const integrated=ground.fineDeposit.reduce((a,h)=>a+h,0)*ground.dx*ground.dz*model.config.density;
+  assert.ok(Math.abs(integrated-Object.values(account.sources).reduce((a,s)=>a+s.fineStored,0))<.01);
+ }
+});
+test('every retained lot and fine deposit can be traced to its source across the comparison',()=>{
+ for(const {ground:g,account:a,model} of cases){
+  const cellArea=g.dx*g.dz,liveIDs=new Set(a.bodyIds);
+  let live=0,all=0;
+  for(const l of g.lots){
+   assert.ok(l.sourceCells.some(([i])=>i===l.release));
+   assert.ok(Math.abs(l.sourceCells.reduce((v,[,mass])=>v+mass,0)-l.mass)<1e-7);
+   assert.equal(l.path[0],l.release);assert.equal(l.path.at(-1),l.rest);
+   all+=l.mass;if(liveIDs.has(l.id))live+=l.mass;
+  }
+  assert.ok(Math.abs(all-a.sources.cap.coarse)<1e-6);
+  assert.ok(Math.abs(live-a.sources.cap.localBodies)<1e-6);
+  const staticMass=g.coarseDepth.reduce((v,d)=>v+d,0)*cellArea*model.config.rockDensity;
+  assert.ok(Math.abs(staticMass-a.sources.cap.coarseStored)<1e-6);
+  for(const [unit,depths] of Object.entries(g.finesBySource)){
+   const mass=depths.reduce((v,d)=>v+d,0)*cellArea*model.config.density;
+   assert.ok(Math.abs(mass-a.sources[unit].fineStored)<1e-6);
+  }
+ }
+});

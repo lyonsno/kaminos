@@ -5,6 +5,9 @@ self.onmessage=async ({data})=>{
   const response=await fetch(new URL('./cache/pastoral-hill-tors.hill',import.meta.url));
   if(!response.ok)throw Error('Could not load pastoral formation: '+response.status);
   const section=makeWatershed(decodeFormation(await response.arrayBuffer()),data);
-  self.postMessage(section,[section.model.particles.buffer,section.ground.heights.buffer,section.ground.cover.buffer]);
+  const g=section.ground;
+  const fields=[...Object.values(g),...Object.values(g.finesBySource??{}),section.model.particles];
+  const buffers=fields.filter(ArrayBuffer.isView).map(field=>field.buffer);
+  self.postMessage(section,[...new Set(buffers)]);
  }catch(error){self.postMessage({error:error.message});}
 };
