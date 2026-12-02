@@ -43,19 +43,20 @@
   image-rendering: pixelated; pointer-events: none; transform-origin: center;
 }
 .lip-comparison-stage footer { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-body:not([data-workspace=workbench]) .lip-comparison-stage { display: none; }
+body:not([data-workspace=workbench]) .lip-comparison-stage,
+body:not(:has([data-workbench=assets][aria-current=true])) :is(.lip-comparison-stage,.lip-comparison-controls) { display: none; }
 
 /* This is a fixed 2D measurement. Keep the Workbench chooser and Notes while
    the crop occupies the space normally used for 3D transforms and materials. */
-body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) {
+body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage):has([data-workbench=assets][aria-current=true]) {
   grid-template-columns: min(310px,30vw) minmax(0,1fr);
 }
-body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) :is(#authoring-right,#authoring-viewport-tools,#experiment-tool-slot) {
+body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage):has([data-workbench=assets][aria-current=true]) :is(#authoring-right,#authoring-viewport-tools,#experiment-tool-slot) {
   display: none;
 }
 .lip-comparison-stage footer { padding-right: 110px; }
 @media (max-width: 800px) {
-  body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage) {
+  body.experiment-workspace[data-workspace=workbench]:has(.lip-comparison-stage):has([data-workbench=assets][aria-current=true]) {
     grid-template-columns: minmax(0,1fr);
     grid-template-rows: 42px minmax(260px,1fr) minmax(190px,32vh);
   }

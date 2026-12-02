@@ -16,7 +16,8 @@ export default {
   id:'paint-lip-light-comparison',
   title:'Peeling paint · light comparison',
   async create({host,inputs,record,updateInputs}) {
-    const data = await loadLightComparison(inputs.manifest, host.controls.document.baseURI);
+    const manifestPath = inputs.manifest === undefined ? '/assets/paint-lip-light-comparison/manifest.json' : inputs.manifest;
+    const data = await loadLightComparison(manifestPath, host.controls.document.baseURI);
     const m = data.manifest;
     let settings = checkedSettings({mode:inputs.mode ?? 'whole', angle:inputs.angle ?? -11.25, lod:inputs.lod ?? 0,
       zoom:inputs.zoom ?? 1, pan:inputs.pan ?? [0,0]}, m);
@@ -42,7 +43,7 @@ export default {
       }
       sync?.();
       if (!preview) {
-        updateInputs({manifest:inputs.manifest,...settings});
+        updateInputs({manifest:manifestPath,...settings});
         record({kind:'paint-lip-light-comparison.configure',phase:'applied',effective:read()});
       }
       return read();
