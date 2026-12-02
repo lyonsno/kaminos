@@ -15,3 +15,6 @@ test-results/
 /assets/coating-field-fit/teacher-*.f32
 /assets/coating-field-fit/fit-*.f32
 /assets/coating-field-fit/manifest.json
+
+# Rebuildable coefficients, subpixel addresses and independent teacher frames.
+/assets/tracked-coating-pilot/

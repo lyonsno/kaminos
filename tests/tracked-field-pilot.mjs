@@ -22,3 +22,17 @@ test('the tracked pilot separates flake owners, ray addresses and withheld radia
   assert.equal(queryLocal(model,[55,.7,0,.1],24,30),null);
   assert.throws(()=>admitPilot({route:'compiler-only'}),/hardware|capture/);
 });
+
+test('a capture whose intended output is obstructed still writes the caller-owned setup receipt',async()=>{
+  const fs=await import('node:fs/promises'),os=await import('node:os'),path=await import('node:path'),{spawnSync}=await import('node:child_process');
+  const d=await fs.mkdtemp(path.join(os.tmpdir(),'tracked-setup-')),obstruction=path.join(d,'occupied'),failure=path.join(d,'failure.json');
+  try{
+    await fs.writeFile(obstruction,'existing output');
+    const script=new URL('../tools/capture-tracked-field-pilot.mjs',import.meta.url);
+    const result=spawnSync(process.execPath,[script.pathname,'invalid',obstruction,failure],{encoding:'utf8'});
+    assert.notEqual(result.status,0);
+    assert.ok((await fs.readdir(d)).includes('failure.json'),'setup receipt must exist when capture cannot enter its output directory');
+    assert.equal(JSON.parse(await fs.readFile(failure)).phase,'setup');
+    assert.equal(await fs.readFile(obstruction,'utf8'),'existing output');
+  }finally{await fs.rm(d,{recursive:true,force:true});}
+});
