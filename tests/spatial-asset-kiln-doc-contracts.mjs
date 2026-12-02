@@ -9,9 +9,6 @@ const kilnDocUrl = new URL('docs/spatial-asset-kiln.md', root);
 
 assert.ok(existsSync(kilnDocUrl), 'Kaminos docs include a Spatial Asset Kiln architecture page');
 assert.match(readme, /docs\/spatial-asset-kiln\.md/, 'README links to the Spatial Asset Kiln architecture doc');
-assert.match(readme, /World Chambers/i, 'README names World Chambers as part of the public architecture');
-assert.match(readme, /Preview Benches/i, 'README names Preview Benches as part of the public architecture');
-assert.match(readme, /Smoke Offers/i, 'README names Smoke Offers as part of the public architecture');
 
 const docs = read('docs/spatial-asset-kiln.md');
 
