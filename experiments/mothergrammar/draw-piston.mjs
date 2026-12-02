@@ -3,7 +3,7 @@ import {Plane,Raycaster,Vector3} from '../../lib/three.core.js';
 import {viewCamera} from './drawing.mjs';
 
 export function installPistonGesture({surface,win,view,root,openingMesh,preview,commit,place,notify,canDraw,reportError}) {
-  let armed=false,mount=null,stroke=null,hoverText='',endHint='';
+  let armed=false,mount=null,stroke=null,consumeClick=false,hoverText='',endHint='';
   const hintText='Drag from the barrel mount to the rod mount. Either end can attach to the opening.';
   const state=()=>({armed,mount,dragging:!!stroke,hint:stroke?endHint:hoverText||(mount?'Click the opening to attach, or click empty space to place a free mount.':hintText)});
   const changed=()=>notify();
@@ -34,6 +34,7 @@ export function installPistonGesture({surface,win,view,root,openingMesh,preview,
       plane:plane??new Plane().setFromNormalAndCoplanarPoint(normal,point)};
   }
   function pointerDown(e){
+    consumeClick=false;
     if(!armed||stroke||e.target!==surface||e.button!==0||!e.isPrimary)return;
     e.preventDefault();e.stopImmediatePropagation();
     if(!canDraw()){cancel();return;}
@@ -44,7 +45,7 @@ export function installPistonGesture({surface,win,view,root,openingMesh,preview,
   function update(e){
     const s=stroke,end=sample(e,s.start.plane);
     if(!end||Math.hypot(e.clientX-s.x,e.clientY-s.y)<3||
-      Math.hypot(...end.point.map((n,i)=>n-s.start.point[i ]))<1e-6)return null;
+      Math.hypot(...end.point.map((n,i)=>n-s.start.point[i]))<1e-6)return null;
     const value={start:s.start.point,end:end.point,startOnOpening:s.start.attached,endOnOpening:end.attached};
     endHint=(s.start.attached?'Barrel on opening':'Free barrel')+' · '+(end.attached?'Rod on opening':'Free rod')+' · Release to place';
     return value;
@@ -62,15 +63,19 @@ export function installPistonGesture({surface,win,view,root,openingMesh,preview,
   }
   function finish(e){
     if(!stroke||e.pointerId!==stroke.pointer)return;
-    e.preventDefault();e.stopImmediatePropagation();
+    e.preventDefault();e.stopImmediatePropagation();consumeClick=true;
     if(mount){const id=mount,end=sample(e,stroke.start.plane);cancel();if(end)place({id,position:end.point,onOpening:end.attached});return;}
     const value=update(e);cancel();if(value)commit(value);
   }
   function pointerUp(e){try{finish(e);}catch(error){if(armed)cancel();reportError(error);}}
+  function click(e){
+    if(!consumeClick||e.target!==surface)return;
+    consumeClick=false;e.stopImmediatePropagation();e.preventDefault();
+  }
   function interrupted(e){if(stroke&&e.pointerId===stroke.pointer)cancel();}
   function escape(e){if(armed&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancel();}}
   const listeners=[[win,'pointerdown',pointerDown],[win,'pointermove',pointerMove],[win,'pointerup',pointerUp],
-    [win,'pointercancel',interrupted],[win,'lostpointercapture',interrupted],[win,'keydown',escape],[win,'blur',()=>{if(armed)cancel();}]];
+    [win,'pointercancel',interrupted],[win,'lostpointercapture',interrupted],[win,'keydown',escape],[win,'click',click],[win,'blur',e=>{if(armed&&e.target===win)cancel();}]];
   if(surface)for(const [target,event,fn] of listeners)target.addEventListener(event,fn,true);
   function dispose(){if(armed)cancel();if(surface)for(const [target,event,fn] of listeners)target.removeEventListener(event,fn,true);}
   return {arm,cancel,state,dispose};

@@ -77,3 +77,14 @@ assert.deepEqual(featureCenter(moveFeature(loose.grammar,'opening',[9,2,0]),feat
 const seated=editor.operations.placeMount({id:feature,position:grammar.opening.position,onOpening:true});
 assert.deepEqual(featureCenter(moveFeature(seated.grammar,'opening',[9,2,0]),feature),[9,2,0]);
 await editor.dispose();
+
+// Moving focus from a tool button to the canvas is part of the same gesture.
+const {installPistonGesture}=await import('../experiments/mothergrammar/draw-piston.mjs');
+const events=new Map(),eventWindow={addEventListener:(k,f)=>events.set(k,f),removeEventListener:k=>events.delete(k)};
+const gesture=installPistonGesture({win:eventWindow,surface:{style:{}},notify(){},preview(){},canDraw:()=>true});
+gesture.arm('mount-a');
+events.get('blur')({target:{nodeName:'BUTTON'}});
+assert.ok(gesture.state().armed,'Tool focus changes must preserve placement');
+events.get('blur')({target:eventWindow});
+assert.ok(!gesture.state().armed,'Leaving the window cancels placement');
+gesture.dispose();
