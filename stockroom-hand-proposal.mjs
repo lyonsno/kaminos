@@ -3,6 +3,8 @@ import {Quaternion, Vector3} from './lib/three.core.js';
 const RELEASE_MS = 110;
 const TRACKING_GRACE_MS = 350;
 const TURN_TIME_MS = 85;
+const isOpen = hand => hand.fist ? hand.fist.reach >= .85 : hand.gap >= .7;
+const isClosed = hand => hand.fist ? hand.fist.reach <= .38 : hand.gap <= .42;
 
 // One pending piece. Input ownership changes without replacing its geometry or pose.
 export function createHandProposal(initial, {canPark = () => true} = {}) {
@@ -24,6 +26,9 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
     armed,
     holding: held?.side ?? null,
     waitingForHand: held?.missing ?? false,
+    aim: open.get(armed)?.contact?.toArray() ?? null,
+    grip: held?.gripLocal?.clone().applyQuaternion(new Quaternion().fromArray(pose.rotation))
+      .add(new Vector3().fromArray(pose.position)).toArray() ?? null,
     nominated,
     pending: pending(),
   });
@@ -43,6 +48,7 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
   function anchor(hand) {
     held.base = {point: hand.point.clone(), inverse: hand.frame.clone().invert(),
       position: pose.position, rotation: pose.rotation};
+    if (held.gripLocal) held.palm = hand.point.clone();
   }
 
   function advance(now) {
@@ -53,15 +59,32 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
     }
     const dt = now - held.lastTurn;
     held.lastTurn = now;
-    if (!held.turn || dt <= 0) return;
+    if (!held.base || dt <= 0) return;
+    const palmMoved = held.palm && !held.palm.equals(held.base.point);
+    if (!held.turn && !palmMoved) return;
     const current = new Quaternion().fromArray(pose.rotation);
-    if (current.angleTo(held.turn) < .001) {
-      pose = {...pose, rotation: held.turn.toArray()};
-      held.turn = null;
-    } else {
-      const weight = 1 - Math.exp(-dt / TURN_TIME_MS);
-      pose = {...pose, rotation: current.slerp(held.turn, weight).toArray()};
+    let next = current;
+    if (held.turn) {
+      if (current.angleTo(held.turn) < .001) {
+        next = held.turn;
+        held.turn = null;
+      } else {
+        next = current.clone().slerp(held.turn, 1 - Math.exp(-dt / TURN_TIME_MS));
+      }
     }
+    const rotation = next.toArray();
+    let position = pose.position;
+    if (held.palm) {
+      const turn = next.clone().multiply(current.invert());
+      const moved = new Vector3().fromArray(position).sub(held.base.point)
+        .applyQuaternion(turn).add(held.palm);
+      moved.y = position[1];
+      const candidate = {...pose, position: moved.toArray(), rotation};
+      if (canPark(candidate)) position = candidate.position;
+      // Consume the palm sample even at the boundary, so moving back responds at once.
+      held.base.point.copy(held.palm);
+    }
+    pose = {...pose, position, rotation};
   }
 
   function observe(hands, now = performance.now()) {
@@ -74,9 +97,13 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
         held.base = held.turn = held.openedAt = null;
         return;
       }
+      if (Boolean(held.gripLocal) !== Boolean(hand.fist)) {
+        loseTracking();
+        return;
+      }
       held.lastSeen = now;
       held.missing = false;
-      if (hand.gap >= .7) {
+      if (isOpen(hand)) {
         held.openedAt ??= now;
         held.base = held.turn = null;
         if (now - held.openedAt >= RELEASE_MS) park();
@@ -88,15 +115,18 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
         return;
       }
       const base = held.base;
-      const movement = hand.point.clone().sub(base.point);
-      const position = new Vector3().fromArray(base.position).add(movement).toArray();
-      const moved = position.some((value, i) => value !== pose.position[i]);
-      // A hand carry must leave a piece that can still be picked up in this view.
-      if (moved && !canPark({...pose, position})) {
-        base.point.copy(hand.point);
-        base.position = pose.position;
-      } else if (moved) {
-        pose = {...pose, position};
+      if (held.palm) {
+        held.palm.copy(hand.point);
+      } else {
+        const movement = hand.point.clone().sub(base.point);
+        const position = new Vector3().fromArray(base.position).add(movement).toArray();
+        const moved = position.some((value, i) => value !== pose.position[i]);
+        if (moved && !canPark({...pose, position})) {
+          base.point.copy(hand.point);
+          base.position = pose.position;
+        } else if (moved) {
+          pose = {...pose, position};
+        }
       }
       // Extract the twist around world up; ease between tracked angles on the render clock.
       const delta = hand.frame.clone().multiply(base.inverse);
@@ -107,22 +137,31 @@ export function createHandProposal(initial, {canPark = () => true} = {}) {
       return;
     }
 
-    for (const [side, seenAt] of open) {
-      if (now - seenAt >= TRACKING_GRACE_MS) open.delete(side);
+    for (const [side, entry] of open) {
+      if (now - entry.seenAt >= TRACKING_GRACE_MS) open.delete(side);
     }
     armed = null;
     for (const hand of hands) {
       const eligible = hand.eligible || nominated;
-      if (!eligible) {
+      if (!eligible && (!hand.fist || isOpen(hand))) {
         open.delete(hand.side);
         continue;
       }
-      if (hand.gap < .7 && !open.has(hand.side)) continue;
-      open.set(hand.side, now);
+      if (isOpen(hand)) {
+        open.set(hand.side, {seenAt: now, fist: !!hand.fist, contact: hand.fist?.contact?.clone() ?? null});
+      }
+      const entry = open.get(hand.side);
+      if (!entry || entry.fist !== Boolean(hand.fist)) continue;
+      entry.seenAt = now;
       armed ??= hand.side;
-      if (hand.gap > .42) continue;
+      if (!isClosed(hand)) continue;
+      const gripLocal = hand.fist
+        ? (entry.contact ?? new Vector3().fromArray(pose.position)).clone()
+          .sub(new Vector3().fromArray(pose.position))
+          .applyQuaternion(new Quaternion().fromArray(pose.rotation).invert())
+        : null;
       held = {side: hand.side, nominated, base: null, turn: null, openedAt: null,
-        missing: false, lastSeen: now, lastTurn: now};
+        gripLocal, missing: false, lastSeen: now, lastTurn: now};
       anchor(hand);
       armed = null;
       nominated = false;

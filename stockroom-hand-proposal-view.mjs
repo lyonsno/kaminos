@@ -1,5 +1,6 @@
 import * as T from './lib/three.core.js';
 import {createHandProposal} from './stockroom-hand-proposal.mjs';
+import {mobReconGrip} from './stockroom-hand-grip.mjs';
 
 // MANO surface tips, also used by WiLoR's extra-joint regressor.
 const THUMB = 744, INDEX = 320;
@@ -41,6 +42,7 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
 
   const plane = new T.Plane(new T.Vector3(0, 1, 0), -HEIGHT);
   let drag = null, lastFrame = null, previousCamera = '', signal = null;
+  let fistMode = false;
   let signature = '', previousStatus = '', consumedPress = null;
   const listeners = [];
   function listen(target, type, fn, capture = false) {
@@ -62,12 +64,13 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
     return {x: rect.left + (p.x + 1) * rect.width / 2,
       y: rect.top + (1 - p.y) * rect.height / 2, visible: p.z >= -1 && p.z <= 1};
   }
-  function hit(ray) {
+  function hitIntersection(ray, includeHandle = true) {
     fixture.updateMatrixWorld(true);
     const cover = ray.intersectObjects(placeView.hostTargets(), false)[0]?.distance ?? Infinity;
-    const target = ray.intersectObjects(handle.visible ? [piece, handle] : [piece], false)[0];
-    return target && target.distance < cover ? target.object : null;
+    const target = ray.intersectObjects(includeHandle && handle.visible ? [piece, handle] : [piece], false)[0];
+    return target && target.distance < cover ? target : null;
   }
+  const hit = ray => hitIntersection(ray)?.object ?? null;
   function canPark({position, width}) {
     const center = new T.Vector3().fromArray(position);
     const projected = screen(center);
@@ -114,13 +117,21 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
       label.y < rect.top || label.y > rect.bottom;
     hud.style.left = (label.x - parent.left) + 'px';
     hud.style.top = (label.y - parent.top) + 'px';
+    const gesture = fistMode ? 'close your hand' : 'pinch';
     const message = state.waitingForHand ? 'Hand lost · wood held' : state.holding ? 'Open to park' : state.mode === 'pointer' ? 'Editing wood' :
-      state.armed ? 'Pinch to pick up' : state.nominated ? 'Open, then pinch to pick up' : 'Loose wood';
+      state.armed ? (fistMode ? 'Close your hand to pick up' : 'Pinch to pick up')
+        : state.nominated ? `Open, then ${gesture} to pick up` : 'Loose wood';
     if (message !== previousStatus) hud.textContent = previousStatus = message;
-    cursor.hidden = !signal;
-    if (signal) {
-      cursor.style.left = (rect.left - parent.left + (signal.x + 1) * rect.width / 2) + 'px';
-      cursor.style.top = (rect.top - parent.top + (1 - signal.y) * rect.height / 2) + 'px';
+    const fixed = state.grip ?? state.aim;
+    const marker = fixed ? screen(new T.Vector3().fromArray(fixed)) : signal && {
+      x: rect.left + (signal.x + 1) * rect.width / 2,
+      y: rect.top + (1 - signal.y) * rect.height / 2,
+      visible: true,
+    };
+    cursor.hidden = !marker?.visible;
+    if (marker?.visible) {
+      cursor.style.left = (marker.x - parent.left) + 'px';
+      cursor.style.top = (marker.y - parent.top) + 'px';
     }
   }
 
@@ -130,6 +141,8 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
     const view = camera.matrixWorld.elements.join(',') + '|' + camera.projectionMatrix.elements.join(',');
     const hands = win.kaminosHands;
     const status = hands?.read();
+    const model = status?.effectiveModel ?? status?.model;
+    fistMode = model === 'spiralconv' || model === 'dsconv';
     const before = proposal.read();
     let observation;
     if (trackingBlocked() || previousCamera !== view) {
@@ -150,20 +163,31 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
         const box = hand.detection?.bbox;
         const vertices = hand.verticesMeters;
         if (!palm || !width || !height || !box?.every(Number.isFinite)) continue;
-        const ndc = new T.Vector2(1 - (box[0] + box[2]) / width, 1 - (box[1] + box[3]) / height);
-        const ray = rayFor(ndc);
-        const point = ray.ray.intersectPlane(plane, new T.Vector3());
-        if (!point) continue;
-        if (before.holding === hand.handedness || !signal) signal = ndc;
-        const gap = Math.hypot(...[0, 1, 2].map(axis => vertices[3 * THUMB + axis] - vertices[3 * INDEX + axis])) / palm.width;
         const frame = camera.getWorldQuaternion(new T.Quaternion()).multiply(palm.quaternion);
-        observations.push({side: hand.handedness, gap, point, frame,
-          eligible: hit(ray) === piece});
+        if (fistMode) {
+          const gesture = mobReconGrip(hand, palm, [width, height]);
+          if (!gesture) continue;
+          const point = rayFor(gesture.palm).ray.intersectPlane(plane, new T.Vector3());
+          if (!point) continue;
+          if (before.holding === hand.handedness || !signal) signal = gesture.aim;
+          const picked = hitIntersection(rayFor(gesture.aim), false);
+          const eligible = picked?.object === piece;
+          observations.push({side: hand.handedness, point, frame, eligible,
+            fist: {reach: gesture.reach, contact: eligible ? picked.point : null}});
+        } else {
+          const ndc = new T.Vector2(1 - (box[0] + box[2]) / width, 1 - (box[1] + box[3]) / height);
+          const ray = rayFor(ndc);
+          const point = ray.ray.intersectPlane(plane, new T.Vector3());
+          if (!point) continue;
+          if (before.holding === hand.handedness || !signal) signal = ndc;
+          const gap = Math.hypot(...[0, 1, 2].map(axis => vertices[3 * THUMB + axis] - vertices[3 * INDEX + axis])) / palm.width;
+          observations.push({side: hand.handedness, gap, point, frame, eligible: hit(ray) === piece});
+        }
       }
       proposal.observe(observations, now);
       observation = {captureId: lastFrame.captureId, frameId: lastFrame.frameId,
         effectiveModel: status.effectiveModel, hands: observations.map(h => ({
-          side: h.side, gap: h.gap, eligible: h.eligible,
+          side: h.side, gap: h.gap, reach: h.fist?.reach, eligible: h.eligible,
         }))};
     }
     proposal.advance(now);

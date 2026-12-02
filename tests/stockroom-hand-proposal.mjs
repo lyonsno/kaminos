@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Quaternion, Vector3} from '../lib/three.core.js';
 import {createHandProposal} from '../stockroom-hand-proposal.mjs';
+import {mobReconGrip} from '../stockroom-hand-grip.mjs';
 
 const initial = {position: [0, 1, 0], rotation: [0, 0, 0, 1], width: .6};
 function hand({side = 'left', eligible = true, closed = false, x = 0, yaw = 0} = {}) {
@@ -187,4 +188,84 @@ test('a brief missed detection between opening and pinching does not disarm a cl
   p.observe([], 67);
   p.observe([hand({eligible: false, closed: true})], 134);
   assert.equal(p.read().mode, 'held');
+});
+
+function fist({reach = 1.1, eligible = true, x = 0, aimX = 0, yaw = 0} = {}) {
+  const sample = hand({eligible, x, yaw});
+  delete sample.gap;
+  return {...sample, fist: {reach, contact: new Vector3(aimX, 1, 0)}};
+}
+
+test('an open retreat stays armed, and a fist picks up the last aimed contact without jumping', () => {
+  const p = createHandProposal(initial);
+  p.observe([fist({aimX: .25})], 0);
+  p.observe([fist({x: 1.5, aimX: .25})], 70);
+  assert.equal(p.read().mode, 'parked');
+  assert.deepEqual(p.read().aim, [.25, 1, 0]);
+  p.observe([fist({reach: .6, eligible: false, x: 1.5, aimX: 6})], 120);
+  assert.equal(p.read().mode, 'parked');
+  assert.deepEqual(p.read().aim, [.25, 1, 0]);
+  p.observe([fist({reach: .2, eligible: false, x: 1.5, aimX: 6})], 180);
+  assert.equal(p.read().mode, 'held');
+  assert.deepEqual(p.read().pose, initial);
+  assert.deepEqual(p.read().grip, [.25, 1, 0]);
+});
+
+test('aim moving away while open clears eligibility, and an arriving fist never picks up', () => {
+  const p = createHandProposal(initial);
+  p.observe([fist({reach: .2})], 0);
+  assert.equal(p.read().mode, 'parked');
+  p.observe([fist({aimX: .25})], 60);
+  p.observe([fist({eligible: false, aimX: 2})], 120);
+  p.observe([fist({reach: .2})], 180);
+  assert.equal(p.read().mode, 'parked');
+});
+
+test('the latched fingertip grip moves with the palm and rotates with the board', () => {
+  const p = createHandProposal(initial);
+  p.observe([fist({aimX: .25, x: -.5})], 0);
+  p.observe([fist({reach: .1, x: -.5})], 60);
+  assert.deepEqual(p.read().grip, [.25, 1, 0]);
+  p.observe([fist({reach: .32, aimX: 8, x: .5, yaw: Math.PI / 2})], 100);
+  p.advance(250);
+  const turn = p.read().pose.rotation;
+  assert.ok(turn[1] > .5);
+  const {position} = p.read().pose;
+  const rotated = new Vector3(.75, 0, 0).applyQuaternion(new Quaternion().fromArray(turn)).add(new Vector3(.5, 1, 0));
+  assert.ok(new Vector3().fromArray(p.read().grip).distanceTo(rotated) < 1e-9);
+  assert.ok(Math.abs(position[0] - 1) > .2, 'the board rotates around the palm attachment');
+});
+
+test('crop landmarks target the five digits, and rigid camera retreat cannot contract the mesh', () => {
+  const cropUV = new Float32Array(42).fill(.5);
+  for (const i of [4, 8, 12, 16, 20]) {
+    cropUV[2 * i] = .75;
+    cropUV[2 * i + 1] = .25;
+  }
+  const verticesMeters = new Float32Array(2334);
+  for (const i of [333, 444, 555, 672]) verticesMeters[3 * i + 1] = -1.25;
+  const hand = {cropUV, cropBox: [200, 100, 600, 500], verticesMeters};
+  const palm = {width: 1, quaternion: new Quaternion()};
+  const before = mobReconGrip(hand, palm, [1000, 800]);
+  assert.deepEqual(before.aim.toArray(), [0, .5]);
+  assert.deepEqual(before.palm.toArray(), [1 - 800 / 1000, .25]);
+  for (let i = 2; i < verticesMeters.length; i += 3) verticesMeters[i] += 4;
+  const retreat = mobReconGrip(hand, palm, [1000, 800]);
+  assert.equal(retreat.reach, before.reach);
+  for (const i of [333, 444, 555, 672]) verticesMeters[3 * i + 1] = -.25;
+  assert.equal(mobReconGrip(hand, palm, [1000, 800]).reach, .25);
+});
+
+test('a different model cannot close an earlier open gesture or move a held fist', () => {
+  const p = createHandProposal(initial);
+  p.observe([hand()], 0);
+  p.observe([fist({reach: .2})], 60);
+  assert.equal(p.read().mode, 'parked');
+  p.observe([fist()], 120);
+  p.observe([fist({reach: .2})], 180);
+  assert.equal(p.read().mode, 'held');
+  p.observe([hand({closed: true, x: 80, yaw: 1})], 240);
+  p.advance(290);
+  assert.equal(p.read().mode, 'parked');
+  assert.deepEqual(p.read().pose, initial);
 });
