@@ -17,19 +17,26 @@ function coordinates(frame,position){
 function world(frame,local){
  return local.reduce((p,x,i)=>add(p,scale(frame.edges[i],x)),frame.center);
 }
-function materialFrame(state,body){
+function materialFrame(state,body,reconstruct=false){
  const attachment=state.attachments[body-state.mobileCount];
- if(attachment?.body!==body) return null;
+ if(attachment?.body!==body)return null;
+ const center=bodyPosition(state,body);
  const [anchor,...other]=attachment.nodeIds.map(id=>bodyPosition(state,id));
  const edges=other.map(p=>sub(p,anchor));
  const det=dot(edges[0],cross(edges[1],edges[2]));
  const work=state.linkWords[(body-state.mobileCount)*16+15];
  const packing=state.material.tets[state.packetTets[body-state.mineralCount]]?.packing;
- if(!(det>1e-16)||!Number.isFinite(work)||!(packing>0&&packing<=1))return null;
- return {center:bodyPosition(state,body),edges,det,work,packing};
+ if(!center.every(Number.isFinite)||!Number.isFinite(det)||!Number.isFinite(work)||!(packing>0&&packing<=1))return null;
+ if(det>1e-16)return {center,edges,det,work,packing};
+ if(!reconstruct)return null;
+ // A collapsed or inverted tet has lost its orientation. The frozen packet
+ // still owns a measured position, radius, mass and packing; resolve there.
+ const radius=state.floats[body*BODY_WORDS+11];
+ if(!(radius>0&&Number.isFinite(radius)))return null;
+ return {center,edges:[[radius,0,0],[0,radius,0],[0,0,radius]],
+  det:radius**3,work,packing,reconstructed:true};
 }
-export function fineWorld(state,group,child){
- const frame=materialFrame(state,group.body);
+export function fineWorld(state,group,child,frame=materialFrame(state,group.body)){
  return frame&&frame.det*group.orientation>0?world(frame,child.local):null;
 }
 function isCurrent(frame,group){
@@ -56,19 +63,20 @@ export function obstacleLobes(state,id){
 }
 
 export function makeFineJob(state,tool,previous=[],include=null){
+ const frozen=!tool&&!include;
  const disk=tool?tool.radius*1.12:Infinity, parents=[],chosen=new Set(),history=new Map(previous.map(group=>[group.body,group]));
  for(const {body} of state.attachments){
   const isExtra=include?.has(body);
   if(!tool&&include&&!isExtra)continue;
-  const frame=materialFrame(state,body);
+  const frame=materialFrame(state,body,frozen);
   if(!frame){
-   if(!tool&&!include)throw Error('Cannot resolve damp material '+body+' from an invalid frozen frame');
+   if(frozen)throw Error('Cannot resolve damp material '+body+' from an invalid frozen frame');
    continue;
   }
   if(tool&&!isExtra&&Math.hypot(frame.center[0]-tool.position[0],frame.center[2]-tool.position[2])>disk)continue;
   const o=body*BODY_WORDS,radius=state.floats[o+11],mass=state.floats[o+23];
   const old=history.get(body);
-  const resumed=Boolean(old&&frame.det*old.orientation>0);
+  const resumed=Boolean(old&&!frame.reconstructed&&frame.det*old.orientation>0);
   // Packing represents remaining bulk volume per unit mass. Shrink the
   // support length by its cube root while keeping every solid radius fixed.
   const poreLength=Math.cbrt(frame.packing);

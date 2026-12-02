@@ -63,9 +63,39 @@ test('the integral source names the frozen clock and represents the whole tray e
     state.attachments.length*8);
 });
 
-test('a frozen source with an unusable material frame fails instead of dropping part of the tray',()=>{
+test('an inverted captured tet keeps its damp material in the frozen integral',async()=>{
+  const {prepareWorkedIntegral}=await import('../earth-gpu/worked-earth-integral.mjs');
   const state=makeTray();
+  state.physicalSteps=54;
   const ids=state.attachments[0].nodeIds;
-  state.floats.set(state.floats.subarray(ids[0]*24,ids[0]*24+3),ids[1]*24);
-  assert.throws(()=>makeFineJob(state,null),/invalid frozen frame/);
+  const position=state.floats.slice(ids[0]*24,ids[0]*24+3);
+  state.floats.set(state.floats.subarray(ids[1]*24,ids[1]*24+3),ids[0]*24);
+  state.floats.set(position,ids[1]*24);
+  const before=state.floats.slice();
+  const source=prepareWorkedIntegral(state);
+  assert.ok(source.config.reconstructedFrames>0);
+  assert.equal(source.config.fineGrains,state.sampleCount*8);
+  const parent=state.attachments[0].body;
+  const child=source.triangles.find(t=>t.identity==='fine:'+parent*8);
+  assert.ok(child);
+  assert.ok(child.a.every((value,i)=>Math.abs(value/100-before[parent*24+i])<before[parent*24+11]*3));
+  assert.deepEqual(state.floats,before);
+});
+
+test('the larger tray increases area, wet material and grit at the same clod and packet scale',()=>{
+  const small=makeTray();
+  const large=makeRegionState({compaction:true,mixing:true,worked:true,largeWorked:true,samplesPerRegion:12});
+  assert.equal(large.regionCount,25);
+  assert.equal(large.sampleCount,25*small.samplesPerRegion);
+  assert.deepEqual(large.patchPitch,small.patchPitch);
+  assert.ok(large.width>small.width&&large.depth>small.depth);
+  assert.ok(large.referenceMatrixMass>2.6*small.referenceMatrixMass);
+  assert.ok(large.mobileCount>2.6*small.mobileCount);
+  assert.equal(large.bindings.length,large.mineralCount);
+  for(let body=0;body<large.mobileCount;body++){
+    const offset=body*24,f=large.floats;
+    const reach=Math.max(Math.abs(f[offset+16])+f[offset+11],Math.abs(f[offset+17])+f[offset+15]);
+    assert.ok(Math.abs(f[offset])+reach<large.width/2);
+    assert.ok(Math.abs(f[offset+2])+reach<large.depth/2);
+  }
 });

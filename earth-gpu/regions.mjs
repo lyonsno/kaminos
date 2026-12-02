@@ -1,21 +1,24 @@
-import {MIXING_RECIPE,WORKED_EARTH_RECIPE,placeMixingIngredients} from './mixing-recipe.mjs';
+import {MIXING_RECIPE,WORKED_EARTH_RECIPE,LARGE_WORKED_EARTH_RECIPE,placeMixingIngredients} from './mixing-recipe.mjs';
 import {makeEarthState,packMaterial,materialMasses,tetVolume,metric,retainMaterial} from './material.mjs';
 
 // Two fixed local material lattices. The particles and lattice share one matrix
 // mass budget; particles carry half, and continuum support nodes carry half.
-export function makeRegionState({samplesPerRegion=1536,gritCount=24,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false}={}){
+export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false}={}){
+ const workedRecipe=worked?(largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
+ const recipe=workedRecipe??MIXING_RECIPE;
+ gritCount??=mixing?recipe.gravel+recipe.sand:24;
  if(!Number.isSafeInteger(samplesPerRegion)||samplesPerRegion<1||!Number.isSafeInteger(gritCount)||gritCount<1)throw Error('Positive material populations required');
  if(slabSize!==null&&(!Number.isSafeInteger(slabSize)||slabSize<2))throw Error('A slab requires at least two patches per side');
  if(worked&&!mixing)throw Error('Worked earth requires the graded mixing tray');
- const patchCount=worked?WORKED_EARTH_RECIPE.clodsAcross:slabSize;
- if(mixing&&(!compaction||gritCount!==MIXING_RECIPE.gravel+MIXING_RECIPE.sand))throw Error('Mixing requires the graded recipe and a continuous bed');
+ const patchCount=workedRecipe?.clodsAcross??slabSize;
+ if(mixing&&(!compaction||gritCount!==recipe.gravel+recipe.sand))throw Error('Mixing requires the graded recipe and a continuous bed');
  if(compaction&&slabSize!==null)throw Error('Compaction requires a continuous bed');
  const regionCount=patchCount!==null?patchCount**2:compaction?1:2;
  const pitchX=worked?.008:.0075,pitchZ=worked?.0046:.0086,halfX=worked?.00390:.00365,halfZ=worked?.00220:.0042;
  const center=g=>patchCount===null?[(g?1:-1)*.00385,0]:[
   (g%patchCount-(patchCount-1)/2)*pitchX,(Math.floor(g/patchCount)-(patchCount-1)/2)*pitchZ];
- const base=makeEarthState({count:gritCount,width:compaction?.032:slabSize===null?.026:slabSize*pitchX+.012,
-  depth:compaction?.022:slabSize===null?.016:slabSize*pitchZ+.012,radius:.00042,clods:0,materialLevels:0,seed});
+ const base=makeEarthState({count:gritCount,width:largeWorked?.048:compaction?.032:slabSize===null?.026:slabSize*pitchX+.012,
+  depth:largeWorked?.0312:compaction?.022:slabSize===null?.016:slabSize*pitchZ+.012,radius:.00042,clods:0,materialLevels:0,seed});
  const nodes=[],tets=[],nx=compaction&&!worked?12:3,ny=compaction&&!mixing?3:2,nz=compaction&&!worked?7:2;
  const nodeId=(g,x,y,z)=>((g*(nz+1)+z)*(ny+1)+y)*(nx+1)+x;
  const shape=(g,u,v,w)=>{
@@ -41,7 +44,7 @@ export function makeRegionState({samplesPerRegion=1536,gritCount=24,seed=71,slab
   }
  }
  const material={nodes,tets,density:1600,supportMassFraction:.5,ties:[],generation:0},mass=materialMasses(material),referenceMatrixMass=mass.reduce((a,b)=>a+b,0);
- const crumbCount=mixing?(worked?WORKED_EARTH_RECIPE.crumb:MIXING_RECIPE.crumb):0,mobileCount=gritCount+crumbCount;
+ const crumbCount=mixing?recipe.crumb:0,mobileCount=gritCount+crumbCount;
  const sampleCount=samplesPerRegion*regionCount,grainCount=mobileCount+sampleCount,temporary=new Float32Array(grainCount*24);temporary.set(base.floats);
  const packed=packMaterial({...base,floats:temporary,grainCount,material}),floats=packed.floats,attachments=[],connections=[];
  // Move hard inclusions into the matrix. Their physical contact remains the
@@ -55,7 +58,7 @@ export function makeRegionState({samplesPerRegion=1536,gritCount=24,seed=71,slab
   }
   floats[o]=x+Math.sin(i*2.4)*.0018;floats[o+1]=.0012+((slabSize===null?i:Math.floor(i/regionCount))%4)*.0011;floats[o+2]=z+Math.cos(i*1.9)*.0025;}
  let rng=seed>>>0;const rand=()=>((rng=(Math.imul(rng,1664525)+1013904223)>>>0)/4294967296);
- const ingredients=mixing?placeMixingIngredients({floats,grainCount,massScale:base.massScale,matrixMass:referenceMatrixMass,random:rand,worked}):null;
+ const ingredients=mixing?placeMixingIngredients({floats,grainCount,massScale:base.massScale,matrixMass:referenceMatrixMass,random:rand,workedRecipe}):null;
  const packetTets=compaction?new Uint32Array(sampleCount+crumbCount).fill(0xffffffff):null;
  const tetsPerRegion=nx*ny*nz*6;
  for(let g=0;g<regionCount;g++){
@@ -119,7 +122,7 @@ export function makeRegionState({samplesPerRegion=1536,gritCount=24,seed=71,slab
   u[link*16]=grain;
   u[link*16+5]=3;
  });
- return {...packed,preparationHeight:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ]};
+ return {...packed,preparationHeight:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ]};
 }
 export function regionSummary(state){
  const f=state.floats;let matrixMass=0;for(let i=state.mobileCount??state.mineralCount;i<state.grainCount;i++)matrixMass+=f[i*24+23];

@@ -10,10 +10,11 @@ import {createPacketView} from '../earth-gpu/packet-view.mjs';
 export default {id:'grist-regions',title:'Grist — two connected material regions',create:createGristRegions};
 
 export async function createGristRegions({host,inputs={},record},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
+ const largeWorked=worked&&inputs.largeWorked===true;
  const size=slab?(inputs.slabSize??3):null;
- const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,
+ const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,
   samplesPerRegion:inputs.samplesPerRegion??(worked?96:mixing?MIXING_RECIPE.bed:compaction?3072:1536),
-  gritCount:mixing?MIXING_RECIPE.gravel+MIXING_RECIPE.sand:inputs.gritCount??(compaction?6:slab?12*size**2:24)});
+  gritCount:mixing?undefined:inputs.gritCount??(compaction?6:slab?12*size**2:24)});
  const population={...regionSummary(state),grit:state.mineralCount};
  const source=worked?'grist-worked-earth':mixing?'grist-mixing':compaction?'grist-compaction':trackpad?'grist-trackpad':slab?'grist-peel':'grist-regions';
  const width=state.width*100,depth=state.depth*100;
@@ -91,7 +92,8 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   if(integral?.phase==='preparing'){status.textContent='Resolving the whole tray…';return;}
   if(integral?.phase==='integral'){
    const count=integral.transport?.samples??0;
-   status.textContent=count?'Whole tray · '+count+' samples':'Tracing the frozen tray…';
+   const reconstructed=integral.source.reconstructedFrames;
+   status.textContent=count?'Whole tray · '+count+' samples'+(reconstructed?' · '+reconstructed+' rebuilt packet frames':''):'Tracing the frozen tray…';
    return;
   }
   if (restartError || restarting) {
@@ -248,6 +250,7 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   }
   if(worked){
    inspectButton=document.createElement('button');
+   inspectButton.title='Pause shaping and render finer material across this tray';
    inspectButton.onclick=()=>void invoke(inspection.active()?'returnToShaping':'inspectIntegral').catch(update);
    ui.append(inspectButton);
    for(const [label,key] of [['Breakability','breakability'],['Grit uptake','pickup']]){

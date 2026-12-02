@@ -13,13 +13,22 @@ export const WORKED_EARTH_RECIPE = Object.freeze({
   clodsAcross: 3,
 });
 
+const areaRatio=(5/3)**2;
+export const LARGE_WORKED_EARTH_RECIPE = Object.freeze({
+  ...WORKED_EARTH_RECIPE,
+  clodsAcross: 5,
+  gravel: Math.round(WORKED_EARTH_RECIPE.gravel*areaRatio),
+  sand: Math.round(WORKED_EARTH_RECIPE.sand*areaRatio),
+  crumb: Math.round(WORKED_EARTH_RECIPE.crumb*areaRatio),
+});
+
 const BODY_WORDS = 24;
 
 // A finite charge of three loose ingredients above a damp, continuous bed.
 // Mass and inertia follow the actual collider geometry at each ingredient scale.
-export function placeMixingIngredients({floats, grainCount, massScale, matrixMass, random, worked=false}) {
-  const {gravel, sand, crumb, depth} = worked ? WORKED_EARTH_RECIPE : MIXING_RECIPE;
-  const layout = worked ? [
+export function placeMixingIngredients({floats, grainCount, massScale, matrixMass, random, workedRecipe=null}) {
+  const {gravel, sand, crumb, depth} = workedRecipe ?? MIXING_RECIPE;
+  const layout = workedRecipe ? [
     {id:'gravel', name:'Gravel', count:gravel, x:-.011, z:-.0009, nx:16, nz:3, spacing:.0014, y:depth+.00085},
     {id:'sand', name:'Coarse sand', count:sand, x:-.0107, z:.0006, nx:32, nz:7, spacing:.00067, y:depth+.00055},
     {id:'crumb', name:'Dry crumbs', count:crumb, x:-.0112, z:-.0049, nx:24, nz:8, spacing:.00089, y:depth+.00075},
@@ -28,6 +37,15 @@ export function placeMixingIngredients({floats, grainCount, massScale, matrixMas
     {id:'sand', name:'Coarse sand', count:sand, x:.0017, z:-.0059, nx:16, nz:22, spacing:.00052, y:depth+.00195},
     {id:'crumb', name:'Dry crumbs', count:crumb, x:-.011, z:-.0058, nx:18, nz:18, spacing:.00068, y:depth+.00056},
   ];
+  if(workedRecipe===LARGE_WORKED_EARTH_RECIPE){
+    for(const row of layout){
+      const oldWidth=(row.nx-1)*row.spacing,oldDepth=(row.nz-1)*row.spacing;
+      row.nx=Math.round(row.nx*5/3);
+      row.nz=Math.ceil(row.count/row.nx);
+      row.x+=(oldWidth-(row.nx-1)*row.spacing)/2;
+      row.z+=(oldDepth-(row.nz-1)*row.spacing)/2;
+    }
+  }
   const ingredients=[];
   let start=0;
   for(const {id,name,count,x,y,z,nx,nz,spacing} of layout) {

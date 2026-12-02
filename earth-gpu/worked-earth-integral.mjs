@@ -39,7 +39,8 @@ function transformPoint(matrix,[x,y,z]){
 
 export function prepareWorkedIntegral(state,previous=[],poses){
  if(!state.worked||!Number.isSafeInteger(state.physicalSteps))throw Error('A frozen worked-earth tray is required');
- const solved=solveFineJob(makeFineJob(state,null,previous));
+ const job=makeFineJob(state,null,previous);
+ const solved=solveFineJob(job);
  const triangles=[];
  function face([a,b,c],materialIndex,identity){triangles.push({a,b,c,materialIndex,identity});}
  function grain(center,radius,material,identity,facets){
@@ -67,10 +68,10 @@ export function prepareWorkedIntegral(state,previous=[],poses){
   box([0,height/2-.015,side*(depth+wall)/2],[width+wall*2,height,wall],'tray:rim-z:'+side);
   box([side*(width+wall)/2,height/2-.015,0],[wall,height,depth],'tray:rim-x:'+side);
  }
- for(const group of solved){
+ for(const [index,group] of solved.entries()){
   for(const child of group.children){
    const tone=(Math.imul(child.id+19,2654435761)>>>0)%4;
-   grain(fineWorld(state,group,child),child.radius,tone,'fine:'+child.id,sphereFaces);
+   grain(fineWorld(state,group,child,job.parents[index].frame),child.radius,tone,'fine:'+child.id,sphereFaces);
   }
  }
  const gravel=state.ingredients[0].count;
@@ -86,6 +87,7 @@ export function prepareWorkedIntegral(state,previous=[],poses){
   schema:'kaminos.grist-worked-integral.v1',
   config:{
    step:state.physicalSteps,regions:state.regionCount,refinedParents:solved.length,
+   reconstructedFrames:job.parents.filter(p=>p.frame.reconstructed).length,
    fineGrains:solved.reduce((sum,p)=>sum+p.children.length,0),mobileGrains:state.mobileCount,
    embeddedGrains:bindings.length,bindings,openSeams:seamDamage.filter(d=>d.every(x=>x>=1)).length,
    triangles:triangles.length,
