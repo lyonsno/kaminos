@@ -1,6 +1,7 @@
 // Package measured reference frames, exact baked addresses and fitted responses.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {homedir} from 'node:os';
 import {createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {pilot,admitPilot,openModel} from '../experiments/coating-field/tracked-fit.mjs';
@@ -8,8 +9,9 @@ import {compose} from '../experiments/coating-field/tracked-view.mjs';
 
 const [rawArg,assetsArg,reportArg]=process.argv.slice(2);
 const raw=rawArg&&path.resolve(rawArg),assets=assetsArg&&path.resolve(assetsArg);
-const reportPath=path.resolve(reportArg??(assets?assets+'.packaging-report.json':'tracked-field-packaging-report.json'));
-const report={schema:'kaminos.coating-packaging.v1',status:'running',phase:'arguments',raw,assets,lastVerified:null,
+const runId=randomUUID(),reportPath=path.resolve(reportArg??(assets??'tracked-field')+'.packaging-'+runId+'.json');
+let ownsReport=false;
+const report={schema:'kaminos.coating-packaging.v1',status:'running',phase:'claim-report',runId,requestedReport:reportPath,raw,assets,lastVerified:null,
   job:process.env.GREENROOM_JOB_ID??null};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function replace(file,bytes){
@@ -18,6 +20,28 @@ async function replace(file,bytes){
   finally{await fs.rm(temp,{force:true});}
 }
 const save=()=>replace(reportPath,JSON.stringify(report,null,2));
+// Resolve existing symlinks for a destination which may not have been created.
+async function physicalName(file){
+  try{return await fs.realpath(file);}
+  catch(error){
+    if(error.code!=='ENOENT')throw error;
+    return path.join(await physicalName(path.dirname(file)),path.basename(file));
+  }
+}
+async function claimReport(){
+  const dest=await physicalName(reportPath);
+  for(const [root,manifests] of [[raw,['capture.json','pilot-manifest.json']],[assets,['manifest.json']]]){
+    if(!root)continue;
+    const directory=await physicalName(root),base=path.basename(dest);
+    if(dest===directory||path.dirname(dest)===directory&&(manifests.includes(base)||base.endsWith('.f32'))){
+      throw Error('Report destination aliases a capture or publication path');
+    }
+  }
+  await fs.mkdir(path.dirname(reportPath),{recursive:true});
+  await fs.writeFile(reportPath,JSON.stringify(report,null,2),{flag:'wx'});
+  ownsReport=true;
+  if(!reportArg)console.error('Packaging report:',reportPath);
+}
 const active=(phase,subject)=>{report.phase=phase;report.subject=subject;};
 function descriptor(record,where,words){
   assert.ok(record&&/^[\w.-]+\.f32$/.test(record.file)&&/^[a-f\d]{64}$/.test(record.sha256)
@@ -60,7 +84,7 @@ async function write(tag,values){
 }
 
 try{
-  await fs.mkdir(path.dirname(reportPath),{recursive:true});await save();
+  await claimReport();active('arguments',null);
   assert.ok(raw&&assets,'Expected raw capture directory and experiment assets directory, and optional report path');
   active('read-capture','capture.json');
   const captured=await fs.readFile(path.join(raw,'capture.json'));
@@ -99,5 +123,18 @@ try{
   report.lastVerified={file:report.subject,sha256:sha(bytes),frames:frames.length,models:modelNames.length,scores:manifest.scores.length};
   report.phase='complete';report.status='complete';await save();
 }catch(error){
-  report.error=String(error.stack??error);report.status='failed';await save();process.exitCode=1;console.error(report.error);
+  process.exitCode=1;report.error=String(error.stack??error);report.status='failed';
+  let saved=false;
+  if(ownsReport){
+    try{await save();saved=true;}
+    catch(problem){report.reportWriteError=String(problem);}
+  }
+  if(!saved){
+    const state=process.env.XDG_STATE_HOME||path.join(homedir(),'.local','state');
+    const fallback=path.join(state,'kaminos','capture-failures','coating-package-'+runId+'.json');
+    await fs.mkdir(path.dirname(fallback),{recursive:true});
+    await fs.writeFile(fallback,JSON.stringify(report,null,2),{flag:'wx'});
+    console.error('Failure receipt:',fallback);
+  }
+  console.error(report.error);
 }
