@@ -1,5 +1,6 @@
 import {makeRegionState} from './regions.mjs';
 import {REGION_WGSL} from './region-shader.mjs';
+import {SLAB_WGSL} from './slab-shader.mjs';
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const dot=(a,b)=>a.reduce((v,x,k)=>v+x*b[k],0),sub=(a,b)=>a.map((x,k)=>x-b[k]);
 
@@ -19,7 +20,14 @@ export function makeFragmentState({fragment,fragmentExtent=.007,density=6500,...
  if(!(volume>0)||[...edges.values()].some(n=>n!==2))throw Error('Fragment hull must be a closed outward manifold');
  for(let k=0;k<3;k++)center[k]/=volume;
  const scale=fragmentExtent/Math.max(...extent),local=vertices.map(v=>sub(v,center).map(x=>x*scale)),mass=volume*scale**3*density;
- const state=makeRegionState(options),body=0,o=body*24,half=extent.map(x=>x*scale/2),position=[.0035,Math.max(...state.material.nodes.map(n=>n.p[1]))-Math.min(...local.map(v=>v[1]))+.001,0],im=state.massScale/mass;
+ const state=makeRegionState(options),body=0,o=body*24,half=extent.map(x=>x*scale/2),im=state.massScale/mass;
+ const top=state.material.nodes.reduce((y,node)=>Math.max(y,node.p[1]),0);
+ const centerOffset=state.slabSize%2===0 ? .5 : 0;
+ const position=[
+  state.slabSize ? state.patchPitch[0]*centerOffset : .0035,
+  top-Math.min(...local.map(v=>v[1]))+.001,
+  state.slabSize ? state.patchPitch[1]*centerOffset : 0,
+ ];
  state.floats.set([...position,im,0,0,0,1,0,0,0,0,0,0,0,0,0,0,3,.5,im/( (half[1]**2+half[2]**2)/3 ),im/( (half[0]**2+half[2]**2)/3 ),im/( (half[0]**2+half[1]**2)/3 ),mass],o);
  // The right patch is free; the new native grip holds only the fragment.
  for(const g of state.grips)if(g.region===1){const at=state.attachments.length+state.connections.length+state.grips.indexOf(g);state.linkWords[at*16+12]=0;}
@@ -32,15 +40,24 @@ export function makeFragmentState({fragment,fragmentExtent=.007,density=6500,...
 export function fragmentContactShader(state, {residentHand=false}={}){
  const f=state.fragment;if(!f)throw Error('Resident imported fragment required');
  const replace=(s,a,b)=>{if(!s.includes(a))throw Error('Grist contact stage changed: '+a);return s.replace(a,b);};
- let code=REGION_WGSL;
+ const slab=Boolean(state.slabSize);
+ let code=slab?SLAB_WGSL:REGION_WGSL;
+ if(slab) {
+  // The fragment owns its hull contact. Only the remaining grit enters the
+  // slab's candidate buckets, while law.w keeps the shared grit reach.
+  code=replace(code,'if(i>=u32(regionControl.gripDelta.w)){return;}',
+   `if(i==0u||i>=${state.mineralCount}u){return;}`);
+ } else {
+  code=replace(code,'let b=bodies[i];if(b.shape.z>1.5){return;}','let b=bodies[i];if(i==0u||b.shape.z>1.5){return;}');
+ }
  code=replace(code,'let i=id.x;if(i>=p.counts.y){return;}let a=bodies[i];','let i=id.x;if(i>=p.counts.y){return;}if(i==0u){fragmentFloor();return;}let a=bodies[i];');
  code=replace(code,'if(j>i){let b=bodies[j];','if(j>i&&j!=0u){let b=bodies[j];');
- code=replace(code,'let b=bodies[i];if(b.shape.z>1.5){return;}','let b=bodies[i];if(i==0u||b.shape.z>1.5){return;}');
  code=replace(code,'@compute @workgroup_size(64) fn formingContacts(@builtin(global_invocation_id) id:vec3u){','fn formingToolContacts(id:vec3u){');
  code=replace(code,'let lobes=select(1u,2u,i<p.counts.y);','let lobes=select(select(1u,2u,i<p.counts.y),0u,i==0u);');
+ const gripEnabled=slab?'regionControl.gripDelta.w':'regionControl.law.w';
  const handControl = residentHand
-  ? 'if(a==0u){if(fragmentHand.anchor.w==1.0){applyFragmentHand(c.law.x);return;}if(fragmentHand.anchor.w==2.0||regionControl.law.w<0.5){return;}}'
-  : 'if(a==0u&&regionControl.law.w<0.5){return;}';
+  ? `if(a==0u){if(fragmentHand.anchor.w==1.0){applyFragmentHand(c.law.x);return;}if(fragmentHand.anchor.w==2.0||${gripEnabled}<0.5){return;}}`
+  : `if(a==0u&&${gripEnabled}<0.5){return;}`;
  code=replace(code,'if(c.extra.y==2u){let delta=',`if(c.extra.y==2u){${handControl}let delta=`);
  if(residentHand)code+=`
  struct FragmentHand {
@@ -80,7 +97,10 @@ fn fragmentFloor(){
 }
 @compute @workgroup_size(1) fn formingContacts(@builtin(global_invocation_id) id:vec3u){
  formingToolContacts(id);
- let fi=id.x;if(fi>=p.counts.w){return;}let ids=faces[fi].xyz;let b=bodies[0];let a=bodies[ids.x].p.xyz;let c=bodies[ids.y].p.xyz;let d=bodies[ids.z].p.xyz;
+ let fi=id.x;if(fi>=p.counts.w){return;}
+ let face=faces[fi];
+ ${slab?'if(!faceExposed(face)){return;}':''}
+ let ids=face.xyz;let b=bodies[0];let a=bodies[ids.x].p.xyz;let c=bodies[ids.y].p.xyz;let d=bodies[ids.z].p.xyz;
  let reach=vec3f(${f.radius*1.00001});if(any(b.p.xyz<min(a,min(c,d))-reach)||any(b.p.xyz>max(a,max(c,d))+reach)){return;}
  let area=cross(c-a,d-a);let len=length(area);if(len<1e-20){return;}let n=area/len;
  let normalLocal=qrotate(qconj(b.q),n);var depth=1e30;

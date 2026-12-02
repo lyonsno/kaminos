@@ -77,7 +77,8 @@ export const SLAB_WGSL = REGION_WGSL
   .replace('262144.0/p.domain.x', '262144.0/.026')
   .replace('p.domain.x/262144.0', '.026/262144.0');
 
-// Faces, range records and the element dispatch list share one readonly binding.
+// Faces, optional contact geometry, range records and the element dispatch list
+// share one readonly binding.
 // Keep Tet order canonical so plastic state can be captured without remapping.
 export function packSlabDispatch(state) {
   const byColor = Array.from({ length: state.materialColors }, () => []);
@@ -85,7 +86,7 @@ export function packSlabDispatch(state) {
   for (let i = 0; i < state.material.tets.length; i++) {
     byColor[tetWords[i*20+18]].push(i);
   }
-  const firstBand = state.faceCount;
+  const firstBand = state.triangles.length / 4;
   let offset = firstBand+state.bands.length;
   const dispatches = byColor.map(indices => {
     const range = { offset, count: indices.length };
@@ -93,7 +94,7 @@ export function packSlabDispatch(state) {
     return range;
   });
   const words = new Uint32Array(offset*4);
-  words.set(state.triangles.subarray(0,state.faceCount*4));
+  words.set(state.triangles);
   for (const [i,band] of state.faceBands.entries()) {
     words[i*4+3] = band < 0 ? 0xffffffff : firstBand+band;
   }

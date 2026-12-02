@@ -17,10 +17,15 @@ export default {
     if (!response.ok) throw Error('Fragment source failed: ' + response.status);
     const fragment = await response.json();
     const extent = inputs.fragmentExtent ?? .007;
+    const slabSize = inputs.slabSize === undefined ? 4 : inputs.slabSize;
     const state = makeFragmentState({
       fragment, fragmentExtent:extent, density:inputs.density ?? 6500,
-      samplesPerRegion:inputs.samplesPerRegion ?? 1536, gritCount:24,
+      slabSize, notch:false, samplesPerRegion:inputs.samplesPerRegion ?? (slabSize === null ? 1536 : 1024),
+      gritCount:slabSize === null ? 24 : slabSize**2 * 12,
     });
+    const trayWidth = slabSize === null ? state.width : slabSize * state.patchPitch[0];
+    const trayDepth = slabSize === null ? state.depth : slabSize * state.patchPitch[1];
+    const framing = slabSize === null ? 1 : Math.max(trayWidth, trayDepth) / .022;
     const session = await host.scene.open();
     const renderer = host.scene.renderer();
     const device = renderer.backend.device;
@@ -28,7 +33,7 @@ export default {
     root.scale.setScalar(VIEW_SCALE);
     root.name = 'Yielding material and imported arm fragment';
     const tray = new THREE.Mesh(
-      new THREE.BoxGeometry(state.width*VIEW_SCALE, .035, state.depth*VIEW_SCALE),
+      new THREE.BoxGeometry(trayWidth*VIEW_SCALE, .035, trayDepth*VIEW_SCALE),
       new THREE.MeshStandardMaterial({color:0x4f4941, roughness:.95}),
     );
     tray.name = 'Material tray';
@@ -55,6 +60,10 @@ export default {
           body:0, mass:state.fragment.mass, density:state.fragment.density, extent,
           vertices:state.fragment.vertices.length/3, faces:state.fragment.planeCount,
           inertia:state.fragment.inertiaModel,
+        },
+        bed:{
+          slabSize, patches:state.regionCount, samples:state.sampleCount,
+          trayWidth, trayDepth, samplesPerRegion:state.samplesPerRegion,
         },
         solver:solver?.read(),
         interaction:'Resident surface grab and drag',
@@ -198,7 +207,11 @@ export default {
         const arrays = Object.fromEntries(['floats','tets','triangles','ties','linkWords'].map(key => [key, Array.from(s[key])]));
         return {...read(), physicalState:{...s, ...arrays}};
       },
-      frame() {return session.setView({position:[2.5,2.1,2.8],target:[0,.45,0],fov:35});},
+      frame() {
+        const target = [0,.45,0];
+        const position = [2.5,2.1,2.8].map((value,axis)=>target[axis]+(value-target[axis])*framing);
+        return session.setView({position,target,fov:35});
+      },
     };
 
     try {

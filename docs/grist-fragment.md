@@ -7,8 +7,9 @@ starts suspended so it is available to grab after pressing Play. The surface
 hit uses the rendered triangles and current GPU pose. The material point
 follows the pointer in a plane through the hit, so you can grab the fragment
 again after it moves or rotates.
-The left material edge is held; the right material region can yield and its
-original connecting band can weaken. Connection edits apply live and do not
+The bench defaults to four by four connected material patches and 16,384
+matrix samples. The material spans the tray in both horizontal directions.
+The left edge is held and the patch seams can weaken. Connection edits apply live and do not
 heal existing damage. Start again reconstructs the initial specimen.
 
 This experiment imports actual arm cell 19 from the retained whole-arm
@@ -38,7 +39,8 @@ coordinates. Exact scripted driving remains available through
 `grip([dx,dy,dz])` and `hold(boolean)`. The remaining operations are
 `pause(boolean)`, `connection(fraction)`, `advance({steps})`, `snapshot()`,
 and `frame()`. Inputs retain starting `fragment`, `fragmentExtent`, `density`,
-`samplesPerRegion` and `paused`. They do not restore evolved material.
+`slabSize`, `samplesPerRegion` and `paused`. Use `slabSize:null` for the
+original two-patch specimen. These inputs do not restore evolved material.
 
 The underlying yielding patches retain their fixed tetrahedral topology and
 plastic shape metrics. This first contact law is positional and frictional,
