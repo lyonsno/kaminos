@@ -74,3 +74,16 @@ test('zero curl produces the same control and both lifts expose their intended d
   assert.throws(()=>selectPose(packed,.4,NaN),/range/);
   assert.throws(()=>selectPose(packed.subarray(1),.4,0),/Incomplete/);
 });
+
+test('a ray just inside the free tip still sees paint between stored poses', () => {
+  const lift=.4, curl=1.5, angleIndex=35;
+  const slope=Math.tan(Math.PI*(angleIndex/(angles-1)-.5));
+  const [tipX, tipY]=section(lift,curl,1);
+  const groundAtTip=tipX-tipY*slope, data=selectPose(packed,lift,curl);
+  const points=Array.from({length:1025},(_,i)=>section(lift,curl,i/1024));
+  for(const [delta,visible] of [[-.001,true],[.001,false]]){
+    const x=groundAtTip+delta;
+    assert.equal(Boolean(firstHit(points,x,slope)),visible);
+    assert.equal(Boolean(fromAtlas(data,x,slope)),visible,'free-end coverage at '+delta);
+  }
+});

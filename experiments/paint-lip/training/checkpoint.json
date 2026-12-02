@@ -1,0 +1,72 @@
+{
+  "phase": "complete",
+  "model": "8 learned separable UV factors, signed ReLU pairs, fitted linear RGB head per face",
+  "numpy": "2.4.4",
+  "source": {
+    "phase": "complete",
+    "resolution": 512,
+    "groups": 2,
+    "domains": [
+      [
+        0,
+        1,
+        -0.47,
+        0.47
+      ],
+      [
+        0,
+        1,
+        -0.47,
+        0.47
+      ],
+      [
+        -0.58,
+        1.54,
+        -0.825,
+        0.825
+      ]
+    ],
+    "shaderSha256": "d5698f523673c75cc4ae990f27412f0a8ea1c92b0f7173844ec4ef3bdc59c92f",
+    "sets": {
+      "training": {
+        "axisSamples": 512,
+        "offset": 0,
+        "sha256": "86e988ddeec3a36eef0cdf65359914d786ccc3ee38c7afba1f03cf1b8710b669"
+      },
+      "validation": {
+        "axisSamples": 511,
+        "offset": 0.5,
+        "sha256": "75c927c345e481a267ea99d7a578fe7e513362cc8abed23c4427a816b58f92aa"
+      }
+    },
+    "adapter": {
+      "vendor": "apple",
+      "architecture": "metal-3",
+      "device": "apple-m4-max",
+      "description": "Metal driver on macOS Version 15.6 (Build 24G84)",
+      "isFallbackAdapter": false
+    }
+  },
+  "modelBytes": 122880,
+  "modelSha256": "94c5f1bc37d83551029c52ec3a3602bed8002f2c9b925f969479215297b0abc7",
+  "validation": [
+    {
+      "rgbMAE": 0.0005630091181956232,
+      "markIoU": 0.958307210031348,
+      "teacherMarkSites": 3190,
+      "learnedMarkSites": 3057
+    },
+    {
+      "rgbMAE": 0.0022831063251942396,
+      "markIoU": 0.9411764705882353,
+      "teacherMarkSites": 17374,
+      "learnedMarkSites": 16352
+    },
+    {
+      "rgbMAE": 0.00015219311171676964,
+      "markIoU": 0.882800608828006,
+      "teacherMarkSites": 582,
+      "learnedMarkSites": 655
+    }
+  ]
+}
