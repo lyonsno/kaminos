@@ -62,7 +62,8 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
   const tf=await import(runtimeUrl);
   // Observe the bodies the pinned loader actually consumes. Its optional
   // progress_callback triggers extra metadata GETs with unread bodies; avoid it.
-  // A zero-buffer stream preserves backpressure without teeing model payloads.
+  // The pinned loader consumes arrayBuffer(). Fill its destination directly;
+  // avoid a second Response/stream assembly for multi-gigabyte weight files.
   const withLoadProgress=async action=>{
     const previous=tf.env.fetch,fetchFile=previous??globalThis.fetch;
     const observed=async(input,options)=>{
@@ -75,17 +76,32 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
       const row={file,loadedBytes:0,totalBytes,status:'downloading'};files.set(file,row);
       let lastReport=-Infinity;
       const update=force=>{const now=performance.now();if(force||now-lastReport>=100){lastReport=now;report({phase:'model-file',...row});}};
-      update(true);const reader=response.body.getReader();
-      const body=new ReadableStream({
-        async pull(controller){try{const {done,value}=await reader.read();
-          if(done){if(totalBytes!==null&&row.loadedBytes!==totalBytes)throw Error(`Incomplete model file ${file}: ${row.loadedBytes}/${totalBytes} bytes`);
-            row.status='downloaded';update(true);reader.releaseLock();controller.close();
-          }else{row.loadedBytes+=value.byteLength;update(false);controller.enqueue(value);}
-        }catch(error){row.status='failed';update(true);reader.releaseLock();controller.error(error);}},
-        async cancel(reason){row.status='cancelled';update(true);try{await reader.cancel(reason);}finally{reader.releaseLock();}},
-      },{highWaterMark:0});
-      const wrapped=new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
-      Object.defineProperty(wrapped,'url',{value:response.url});return wrapped;
+      update(true);
+      Object.defineProperty(response,'arrayBuffer',{configurable:true,writable:true,value:async()=>{
+        if(response.bodyUsed||response.body.locked)throw new TypeError('The model response body has already been consumed.');
+        const reader=response.body.getReader();
+        try{
+          // Known file lengths get one destination allocation and one chunk copy.
+          // Unknown-length responses retain all chunks until their size is known.
+          const target=totalBytes===null?null:new Uint8Array(totalBytes),chunks=[];
+          for(;;){
+            const {done,value}=await reader.read();if(done)break;
+            const offset=row.loadedBytes;row.loadedBytes+=value.byteLength;
+            if(target){
+              if(row.loadedBytes>totalBytes)throw Error(`Incomplete model file ${file}: ${row.loadedBytes}/${totalBytes} bytes`);
+              target.set(value,offset);
+            }else chunks.push(value.slice());
+            update(false);
+          }
+          if(totalBytes!==null&&row.loadedBytes!==totalBytes)throw Error(`Incomplete model file ${file}: ${row.loadedBytes}/${totalBytes} bytes`);
+          let data=target;
+          if(!data){data=new Uint8Array(row.loadedBytes);let offset=0;for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.byteLength;}}
+          row.status='downloaded';update(true);return data.buffer;
+        }catch(error){
+          row.status='failed';update(true);await reader.cancel(error).catch(()=>{});throw error;
+        }finally{reader.releaseLock();}
+      }});
+      return response;
     };
     tf.env.fetch=observed;try{return await action();}finally{if(tf.env.fetch===observed)tf.env.fetch=previous;}
   };
