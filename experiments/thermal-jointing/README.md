@@ -37,9 +37,15 @@ the original six faces. Grid padding adds storage beyond those faces at the
 same coordinates and resolution. Disable Box walls to let material move into
 the padded region. An open run still needs a full transfer stencil inside the
 allocated grid. Base support can pin the lower grid layers, stop downward
-motion with a frictionless floor, or leave the base free. Wall and floor stop
-counts sum the velocity components stopped since reset. Split grid nodes
-counts the nodes carrying two motion fields on the latest step.
+motion with a sliding floor, or leave the base free. Floor friction applies
+only when the floor stops inward motion. It defaults to zero. Initial lean
+rotates material positions and their initial deformation together. The lower
+edge starts at the same floor elevation, and gravity continues along the
+simulation's vertical axis. Changing the initial lean restarts the material.
+The scene gizmo still transforms the presentation root.
+
+Wall and floor stop counts sum the velocity components stopped since reset.
+Split grid nodes counts the nodes carrying two motion fields on the latest step.
 
 Heat evolves directly on the persistent reference material lattice, with six
 neighbors at spacing0.5 and an exposed upper-layer cooling condition. The
@@ -55,8 +61,9 @@ This source does not yet establish heat transport for detached fragments.
 
 Strength-variation edits update the stored material field in reference
 coordinates while preserving deformation and damage history. Prestrain,
-prepared-split and split-velocity are initialization-only options; changing them
-requires a new solver and rejects without changing the effective configuration.
+initial lean, prepared-split and split-velocity are initialization options. Live
+edits through the solver reject changes to these options. Reset can apply them
+when they fit the existing allocation.
 
 Fixed-point integer atomics accumulate mechanical transfer terms. Phase coefficients and matrix products use floating-point compare/exchange accumulation because finite tensile-history coefficients can exceed the fixed-point range. Fault
 counters reject nonfinite/out-of-range individual contributions, invalid

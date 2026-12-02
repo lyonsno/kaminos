@@ -75,6 +75,15 @@ export default {
    catch(e){error=e.message;playing=false;throw e;}
    finally{pending=null;session.redraw();sync();}
   }
+  async function restart(patch){
+   playing=false;
+   while(pending)await pending.catch(()=>{});
+   if(disposed)throw Error('Thermal scene disposed');
+   solver.reset(patch);config=solver.config;
+   pending=solver.status();
+   try{last=await pending;error=null;}
+   finally{pending=null;sync();session.redraw();}
+  }
   const operations={
    read,frame(){
     const width=config.particlesPerAxis*.125,height=config.heightPoints*.125;
@@ -84,12 +93,7 @@ export default {
    play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);playing=value;sync();session.redraw();return read();},
    advance:({steps=1}={})=>advance(steps),
    async reset(){
-    playing=false;
-    while(pending)await pending.catch(()=>{});
-    solver.reset();
-    pending=solver.status();
-    try{last=await pending;error=null;}
-    finally{pending=null;sync();session.redraw();}
+    await restart();
     record({kind:'thermal.reset',effective:read()});return read();
    },
    async setOptions(patch){
@@ -100,6 +104,8 @@ export default {
      playing=false;pending=create(next);sync();
      try{await pending;operations.frame();}
      finally{pending=null;sync();}
+    }else if(next.initialLeanDegrees!==config.initialLeanDegrees){
+     await restart(patch);
     }else{solver.setOptions(patch);config=next;}
     persist();record({kind:'thermal.material',effective:thermalOptions(config)});sync();session.redraw();return read();
    },
@@ -144,6 +150,7 @@ export default {
    field('Strength variation (%)','variation',1,0,'Amplitude of the spatial variation in fracture resistance.',100);
    field('Damping','damping',.01,0,'Rate of velocity decay per normalized time unit. Higher values settle motion faster.');
    field('Gravity (downward)','gravity',.05,0,'Downward acceleration in normalized model units.');
+   field('Initial lean (°, restarts)','initialLeanDegrees',.25,-90,'Tilt the starting material points over their low edge while the simulation floor stays level. Positive leans toward +X.');
    field('Phase iterations','phaseIterations',1,1,'Solver iterations for the damage field per material step. More iterations propagate corrections farther without advancing time.');
    field('Steps per batch','batch',1,1,'Steps submitted before the next status update. Lower values return control sooner. See the status line for time per step.');
    field('Width (points, restarts)','particlesPerAxis',1,4,'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');
@@ -155,12 +162,13 @@ export default {
    boxLabel.title='Stop outward motion at the six faces of the original box. The faces stay in place when grid padding changes.';
    boxControl.setAttribute('aria-description',boxLabel.title);boxLabel.append(boxControl,' Box walls');panel.append(boxLabel);
    baseControl=document.createElement('select');baseControl.setAttribute('aria-label','Base support');
-   baseControl.title='Pinned holds the lower grid layers in all directions. Sliding floor stops downward motion there and allows sideways motion and lift.';
+   baseControl.title='Pinned holds the lower grid layers in all directions. Sliding floor stops downward motion there and allows lift, with adjustable friction while in contact.';
    for(const [value,name] of [['pinned','Pinned'],['floor','Sliding floor'],['free','Free']]){
     const option=document.createElement('option');option.value=value;option.textContent=name;baseControl.append(option);
    }
    baseControl.onchange=()=>invoke('setOptions',{fixedBase:baseControl.value==='pinned',floor:baseControl.value==='floor'}).catch(failed);
    const baseLabel=document.createElement('label');baseLabel.append('Base support',baseControl);panel.append(baseLabel);
+   field('Floor friction','floorFriction',.025,0,'Friction at the sliding floor. Zero allows free slip. Higher values resist sliding while the floor pushes up.');
    button('Save material state','snapshot').onclick=()=>invoke('snapshot').then(result=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='thermal-material.json';a.click();URL.revokeObjectURL(url);}).catch(failed);
    status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%;box-sizing:border-box';panel.append(status);sync();
   },async dispose(){disposed=true;playing=false;clearTimeout(debounce);stop?.();for(const c of controls)c?.dispose();await pending?.catch(()=>{});device.removeEventListener('uncapturederror',gpuFault);release();await session.dispose();}};

@@ -271,3 +271,65 @@ test('a shallow slab occupies its requested extent and only its original top coo
   } finally {solver.dispose();}
  });
 });
+
+test('initial lean rotates the pillar in solver space while leaving its low edge on the floor',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const solver=await createThermalMpm({device,options:{
+   particlesPerAxis:5,thicknessPoints:14,gridPadding:4,
+   initialLeanDegrees:25,fixedBase:false,floor:true,boxWalls:false,
+   cooling:0,damage:false,
+  }});
+  try{
+   const {particles}=await solver.snapshot();
+   const slope=25*Math.PI/180;
+   const a=0,b=5*13*PARTICLE_WORDS;
+   assert.ok(Math.abs(particles[b]-particles[a]-6.5*Math.sin(slope))<1e-5);
+   assert.ok(Math.abs(particles[b+1]-particles[a+1]-6.5*Math.cos(slope))<1e-5);
+   assert.ok(Math.abs(particles[8]-Math.cos(slope))<1e-5);
+   assert.ok(Math.abs(particles[9]+Math.sin(slope))<1e-5);
+   // Particle centers sit half a particle from each physical face.
+   const lowCorner=4*PARTICLE_WORDS;
+   const floor=particles[lowCorner+1]-.25*(Math.sin(slope)+Math.cos(slope));
+   assert.ok(Math.abs(floor-3)<1e-5);
+   solver.advance(2);
+   const result=await solver.snapshot();
+   assert.equal(result.state.fault,null);
+   assert.equal(result.state.completedSteps,2);
+   for(let j=0;j<particles.length;j+=PARTICLE_WORDS){
+    for(let k=0;k<3;k++)assert.ok(Math.abs(result.particles[j+k]-particles[j+k])<1e-5);
+   }
+  }finally{solver.dispose();}
+ });
+});
+
+test('floor friction opposes tangential motion only during compressive contact',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const solver=await createThermalMpm({device,options:{
+   particlesPerAxis:4,gridPadding:2,boxWalls:false,floor:true,
+   floorFriction:.6,fixedBase:false,cooling:0,contraction:0,damage:false,damping:0,
+  }});
+  try{
+   for(const vy of [-1,1]){
+    solver.reset();
+    const {particles}=await solver.snapshot();
+    for(let j=0;j<particles.length;j+=PARTICLE_WORDS){
+     particles[j+4]=1;
+     particles[j+5]=vy;
+    }
+    device.queue.writeBuffer(solver.particles,0,particles);
+    solver.advance(1);
+    const result=await solver.snapshot();
+    assert.equal(result.state.fault,null);
+    if(vy<0){
+     assert.ok(result.state.floorStops>0);
+     assert.ok(result.particles[4]<.75 && result.particles[4]>0);
+     const index=4*3*PARTICLE_WORDS;
+     assert.ok(Math.abs(result.particles[index+4]-1)<.001);
+    }else{
+     assert.equal(result.state.floorStops,0);
+     assert.ok(Math.abs(result.particles[4]-1)<.001);
+    }
+   }
+  }finally{solver.dispose();}
+ });
+});

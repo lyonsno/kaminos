@@ -4,8 +4,8 @@ export function thermalConfig(input={}) {
  const defaults={particlesPerAxis:16,thicknessPoints:0,gridPadding:0,boxWalls:true,floor:false,
   dt:.003,mu:20,bulk:50,contraction:.06,diffusivity:.6,cooling:5,
   ambient:0,fixedBase:true,length:.6,toughness:.025,residual:.00001,variation:.1,
-  gravity:0,damping:.05,friction:.4,separation:.65,phaseIterations:8,
-  prestrain:0,preparedSplit:false,splitVelocity:.2,damage:true,separationEnabled:true};
+  gravity:0,damping:.05,friction:.4,floorFriction:0,separation:.65,phaseIterations:8,
+  prestrain:0,initialLeanDegrees:0,preparedSplit:false,splitVelocity:.2,damage:true,separationEnabled:true};
  const c={...defaults,...input};
  for(const [key,value] of Object.entries(c)){
   if(!Object.hasOwn(defaults,key))throw Error('Unknown thermal option '+key);
@@ -15,7 +15,8 @@ export function thermalConfig(input={}) {
  }
  if(!Number.isSafeInteger(c.particlesPerAxis)||c.particlesPerAxis<4||!Number.isSafeInteger(c.phaseIterations)||c.phaseIterations<1)throw Error('Positive integral thermal resolution/iterations required');
  if(c.dt<=0||c.mu<=0||c.bulk<=0||c.length<=0||c.toughness<=0||c.prestrain<=-1||c.contraction<0||c.contraction>=1)throw Error('Invalid positive thermal material domain');
- for(const k of ['diffusivity','cooling','damping','friction','splitVelocity'])if(c[k]<0)throw Error('Nonnegative thermal option required: '+k);
+ for(const k of ['diffusivity','cooling','damping','friction','floorFriction','splitVelocity'])if(c[k]<0)throw Error('Nonnegative thermal option required: '+k);
+ if(Math.abs(c.initialLeanDegrees)>90)throw Error('Initial lean must be within 90 degrees of upright');
  for(const k of ['ambient','residual','variation','separation'])if(c[k]<0||c[k]>1)throw Error('Unit interval thermal option required: '+k);
  if(c.dt*(24*c.diffusivity+c.cooling)>.8)throw Error('Thermal explicit diffusion step is too large');
  if(c.dt*Math.sqrt(c.bulk+4*c.mu/3)>.35)throw Error('Thermal mechanical step exceeds initial elastic CFL');
@@ -47,7 +48,7 @@ export function validateThermalAllocation(device,config) {
 const DIAGNOSTIC_BYTES=15*4;
 const WALL_FACES=['xLow','xHigh','yLow','yHigh','zLow','zHigh'];
 function uniforms(c) {
- const bytes=new ArrayBuffer(112),u=new Uint32Array(bytes),f=new Float32Array(bytes);
+ const bytes=new ArrayBuffer(128),u=new Uint32Array(bytes),f=new Float32Array(bytes);
  u.set([c.gridSize,c.particlesPerAxis,c.count,c.heightPoints]);
  f.set([c.dt,c.mu,c.bulk,c.contraction],4);
  f.set([c.diffusivity,c.cooling,c.ambient,c.fixedBase?1:0],8);
@@ -55,6 +56,8 @@ function uniforms(c) {
  f.set([c.gravity,c.damping,c.friction,c.separationEnabled?c.separation:2],16);
  f.set([c.prestrain,c.preparedSplit?1:0,c.splitVelocity,c.damage?1:0],20);
  u.set([c.gridHeight,c.gridPadding,Number(c.boxWalls),Number(c.floor)],24);
+ const angle=c.initialLeanDegrees*Math.PI/180;
+ f.set([Math.cos(angle),Math.sin(angle),c.floorFriction,0],28);
  return bytes;
 }
 
@@ -66,7 +69,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  const storage=(size,label)=>make(size,U.STORAGE|U.COPY_SRC|U.COPY_DST,label);
  const particles=particleBuffer??storage(config.count*PARTICLE_WORDS*4,'Persistent thermal material points');
  if(particles.size!==config.count*PARTICLE_WORDS*4)throw Error('Thermal particle buffer size differs from effective resolution');
- const params=make(112,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
+ const params=make(128,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
  const resources={0:particles,1:storage(N*64,'Transfer atomics'),2:storage(N*64,'Two motion fields'),
   3:params,4:storage(config.gridNodes*8,'Damage gradient orientation'),5:storage(N*16,'Phase PCG'),
   6:storage(N*4,'Phase stiffness atomics'),7:storage(config.count*16,'Phase gradient'),
@@ -129,8 +132,14 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   e.dispatch('matrixScatter', config.count);
  }
  function ensure(){if(disposed)throw Error('Thermal solver disposed');if(fault)throw Error(fault);}
- const reset=()=>{
-  if(disposed)throw Error('Thermal solver disposed');const e=commands();
+ const reset=(patch)=>{
+  if(disposed)throw Error('Thermal solver disposed');
+  if(patch){
+   const next=thermalConfig({...thermalOptions(config),...patch});
+   if(!sameThermalAllocation(next,config))throw Error('Resolution/reference extent change requires a new thermal solver');
+   config=next;device.queue.writeBuffer(params,0,uniforms(config));
+  }
+  const e=commands();
   e.clearBuffer(resources[9]);e.clearBuffer(resources[13]);e.dispatch('initialize',config.count);device.queue.submit([e.finish()]);step=0;completed={step:0,time:0};fault=null;
  };
  const read=()=>({route:'thermal-reference-heat-phase-field-mpm.webgpu.v1',count:config.count,thermalRoute:'reference-material-six-neighbor-diffusion',materialPointSpacing:.5,mechanicalGridSpacing:1,blockWidth:config.particlesPerAxis*.5,blockHeight:config.heightPoints*.5,submittedSteps:step,completedSteps:completed.step,time:completed.time,fault,config:{...config}});
@@ -148,7 +157,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  }
  reset();
  return {particles,get config(){return {...config};},
-  setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','preparedSplit','splitVelocity'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a new thermal solver');
+  setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','initialLeanDegrees','preparedSplit','splitVelocity'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a reset or new thermal solver');
    const strengthChanged=c.variation!==config.variation;config=c;device.queue.writeBuffer(params,0,uniforms(config));
    if(strengthChanged){const e=commands();e.dispatch('updateStrength',config.count);device.queue.submit([e.finish()]);}return read();},
   advance(steps=1){

@@ -8,7 +8,7 @@ struct Particle {
 }
 struct Node {v:vec4f, damage:vec4f, normal:vec4f, phase:vec4f}
 struct Choice {norm:atomic<u32>, seed:atomic<u32>}
-struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u}
+struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read_write> acc:array<atomic<i32>>;
 @group(0) @binding(2) var<storage,read_write> nodes:array<Node>;
@@ -51,13 +51,23 @@ fn particleC(p:Particle)->mat3x3f{return mat3x3f(p.c0.xyz,p.c1.xyz,p.c2.xyz);}
  let center=3.+f32(n)*.25;let rest=vec3f(3.25)+v*.5;
  let centerOfSlab=vec3f(center,3.+f32(params.dims.w)*.25,center);
  let stretch=1.+params.init.x;
- let x=centerOfSlab+(rest-centerOfSlab)*stretch;
+ var x=centerOfSlab+(rest-centerOfSlab)*stretch;
+ let cosine=params.pose.x;let sine=params.pose.y;
+ let rotation=mat3x3f(vec3f(cosine,-sine,0),vec3f(sine,cosine,0),vec3f(0,0,1));
+ if(sine!=0.){
+  // Preserve particle spacing and place the lowest face edge on the floor.
+  let halfWidth=f32(n)*.25;
+  let bottomCenter=vec3f(center,centerOfSlab.y+(3.-centerOfSlab.y)*stretch,center);
+  let placedCenter=vec3f(center,3.+abs(sine)*halfWidth*stretch,center);
+  x=placedCenter+rotation*(x-bottomCenter);
+ }
+ let F=rotation*stretch;
  let split=params.init.y>0.;
  let intact=select(1.,0.,split&&abs(rest.x-center)<.76);
- let velocity=select(vec3f(0),vec3f(select(-params.init.z,params.init.z,rest.x>=center),0,0),split);
+ let velocity=rotation*select(vec3f(0),vec3f(select(-params.init.z,params.init.z,rest.x>=center),0,0),split);
  let strength=1.+params.fracture.w*sin(rest.x*1.71)*sin(rest.y*2.13)*sin(rest.z*1.37);
  particles[i]=Particle(vec4f(x,.125),vec4f(velocity,1.),
-  vec4f(stretch,0,0,0),vec4f(0,stretch,0,0),vec4f(0,0,stretch,0),
+  vec4f(F[0],0),vec4f(F[1],0),vec4f(F[2],0),
   vec4f(0),vec4f(0),vec4f(0),vec4f(intact,0,.125,strength),vec4f(rest,1),vec4f(0));
 }
 
@@ -178,7 +188,12 @@ fn nodeFrom(j:u32)->Node {
    if(pos.y<=3){
     if(params.heat.w>.5){n.v=vec4f(0,0,0,n.v.w);}
     else if(params.domain.w!=0u&&n.v.y<0.){
-     n.v.y=0.;
+     let tangent=n.v.xz;
+     let speed=length(tangent);
+     let normalChange=-n.v.y;
+     let friction=min(speed,params.pose.z*normalChange);
+     let remaining=tangent*(1.-friction/max(speed,1e-20));
+     n.v=vec4f(remaining.x,0.,remaining.y,n.v.w);
      atomicAdd(&diagnostics[14],1u);
     }
    }
