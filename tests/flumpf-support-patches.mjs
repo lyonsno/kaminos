@@ -78,11 +78,14 @@ test('fallout lands on the rendered pipe coating beyond the bare pipe footprint'
   const hit=field.column(x,z,1);
   assert.equal(hit.support,'rail');
   assert.ok(Math.abs(hit.y-hits[0].point.y)<1e-6);
-  const total=field.volume()+.00001;
-  field.emit({x,y:.8,z,volume:.00001});
+  const dust=.0000002;
+  const total=field.volume()+dust;
+  const previousCoating=field.patches('rail').reduce((sum,p)=>sum+p.volume,0);
+  field.emit({x,y:.8,z,volume:dust});
   for(let i=0;i<120&&field.active();i++)field.advance(1/30);
   assert.equal(field.active(),false);
   assert.equal(field.patchCount('floor'),0);
+  close(field.patches('rail').reduce((sum,p)=>sum+p.volume,0),previousCoating+dust);
   close(field.volume(),total);
   const below=hit.y-.004;
   assert.equal(field.column(x,z,below).support,'floor');
@@ -90,7 +93,7 @@ test('fallout lands on the rendered pipe coating beyond the bare pipe footprint'
   field.advance(1/30);
   assert.equal(field.parcels.length,1);
   for(let i=0;i<120&&field.active();i++)field.advance(1/30);
-  assert.equal(field.patchCount('floor'),1);
+  close(field.patches('floor').reduce((sum,p)=>sum+p.volume,0),.00001);
   close(field.volume(),total+.00001);
  } finally {surface.dispose();}
 });
@@ -116,4 +119,41 @@ test('pipe receiving covers the actual Float32 seam between axial tiles',async()
    assert.ok(Math.abs(hit.y-hits[0].point.y)<1e-6);
   }
  } finally {surface.dispose();}
+});
+
+test('sustained fallout leaves a pipe coating and sheds the surplus through the air onto both sides',()=>{
+ const rail={x:0,y:.44,z:.52,radius:.063,length:1.6};
+ const field=createFlumpf({rail});
+ const volume=.000016;
+ for(let i=0;i<30;i++){
+  for(const side of [-1,1])field.emit({x:.21,z:rail.z+side*.019,y:.9,volume,floorLevel:4});
+  field.advance(1/30);
+ }
+ let fellBelowPipe=false;
+ for(let i=0;i<240&&field.active();i++){
+  field.advance(1/30);
+  fellBelowPipe ||= field.parcels.some(p=>p.y<rail.y&&Math.abs(p.z-rail.z)>rail.radius);
+  close(field.volume(),60*volume);
+ }
+ assert.equal(field.active(),false);
+ assert.ok(field.patches('rail').length>0,'thin coating remains on the pipe');
+ assert.ok(Math.max(...field.patches('rail').map(p=>p.height))<.02,'coating cannot grow into a fin');
+ assert.ok(fellBelowPipe,'excess becomes airborne below the pipe before settling');
+ close(field.settlement().railShedVolume,field.patches('floor').reduce((sum,p)=>sum+p.volume,0));
+ for(const side of [-1,1]){
+  assert.ok(field.patches('floor').some(p=>side*(p.v+p.size/2-rail.z)>rail.radius));
+ }
+ close(field.volume(),60*volume);
+});
+
+test('ordinary fallout wakes floor slumping at the landing footprint',()=>{
+ const field=createFlumpf();
+ const x=.071,z=-.113,level=4,size=field.pitch*2,volume=.0002;
+ field.emit({x,z,y:.01,volume,floorLevel:level});
+ for(let i=0;i<240&&field.active();i++)field.advance(1/30);
+ assert.equal(field.active(),false);
+ assert.ok(field.settlement().slumpedVolume>0);
+ assert.ok(field.height('floor',x,z)<volume/(size*size));
+ assert.ok(field.patches('floor').some(p=>p.u>=.08||p.v>=-.08));
+ close(field.volume(),volume);
 });
