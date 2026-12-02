@@ -7,12 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const { values } = parseArgs({ options: { report: { type: 'string' } } });
+const options = { report: { type: 'string' } };
+// Find the caller's destination even when strict validation will reject
+// another argument. A missing value must not turn the next flag into a path.
+const { tokens } = parseArgs({ options, strict: false, tokens: true });
+const reportPath = tokens.findLast(token => token.kind === 'option' && token.name === 'report' &&
+  token.value && (token.inlineValue || !/^-.+/.test(token.value)))?.value;
 const root = await realpath(fileURLToPath(new URL('..', import.meta.url)));
-const output = values.report
-  ? resolve(values.report) : join(await mkdtemp(join(tmpdir(), 'kaminos-flame-birth-light-')), 'report.json');
+const output = reportPath
+  ? resolve(reportPath) : join(await mkdtemp(join(tmpdir(), 'kaminos-flame-birth-light-')), 'report.json');
 await mkdir(dirname(output), { recursive: true });
-const report = { ok: false, phase: 'setup', root, requested: ['native-dawn', 'chromium'], routes: {} };
+const report = { ok: false, phase: 'arguments', root, requested: ['native-dawn', 'chromium'], routes: {} };
 const save = () => writeFile(output, `${JSON.stringify(report, null, 2)}\n`);
 await save();
 console.log(`Flame birth light report: ${output}`);
@@ -122,6 +127,7 @@ async function chromium(route) {
 }
 
 try {
+  parseArgs({ options });
   report.phase = 'source';
   const { sourceIdentity } = await import('../models/flux2-klein/cdp-harness.mjs');
   const { verifyEmitterBirthLight } = await import('../tests/helpers/particle-emitter-fixture.mjs');
