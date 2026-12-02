@@ -8,6 +8,7 @@ import {PARTICLE_WORDS, rockMoments, volumeConfig} from './volume-model.mjs';
 const scale=4, siteX=73, siteZ=117;
 const halfWidth=.9, back=-.8, front=.4, rowDepth=.6;
 const weakThickness=.38, capThickness=.24;
+const basalDip=.8;
 const bedding=(x,z)=>4.28-.12*x-.35*z;
 const saturate=x=>Math.max(0,Math.min(1,x));
 const liveFraction=(x,z)=>saturate(Math.min(2.08-Math.abs(x),z+1.94,4.93-z)/.48);
@@ -18,7 +19,9 @@ function bedPiece(id,x0,x1,z0,z1,bottom,thickness,anchored,density){
   [.12,1,.35,bedding(0,0)+bottom+thickness],[-.12,-1,-.35,-bedding(0,0)-bottom]];
  // The outer daylight face and the weathered shoulders are shared by the
  // entire course. Interior joints partition that same solid at either spacing.
- if(bottom>0){
+ if(bottom===0){
+  planes[5]=[-.12,-1,-(.35+basalDip),-bedding(0,0)-basalDip*back];
+ }else{
   const high=bedding(0,0)+bottom+thickness;
   planes.push([.12+.32,1,.35,high+.32*.56],[.12-.20,1,.35,high+.20*.48],[.12,1,.35+.48,high+.48*.16]);
   if(x1<halfWidth-1e-8)planes[0]=[1,0,-.13,x1+.13*.2];
@@ -54,7 +57,8 @@ export function makeWatershed(formation,{jointSpacing=.8,exposure=.7}={}){
   const i=z*n+x,wx=x0+x*dx,wz=z0+z*dz;
   const outside=Math.max(Math.abs(wx)-halfWidth,back-wz,wz-front);
   const blend=saturate((outside-.26)/.64);
-  const bed=formation.state[i*4]*scale*blend+bedding(wx,wz)*(1-blend);
+  const basalSurface=bedding(wx,wz)-basalDip*(wz-back);
+  const bed=formation.state[i*4]*scale*blend+basalSurface*(1-blend);
   cover[i]=formation.state[i*4+1]*scale*blend;
   const live=liveFraction(wx,wz);
   localDepth[i]=cover[i]*live;
@@ -80,9 +84,12 @@ export function makeWatershed(formation,{jointSpacing=.8,exposure=.7}={}){
   const slab=bedPiece('cap-'+row+'-'+col,x,x+width,z,z+rowDepth,weakThickness,capThickness,true,density);
   slab.anchored=slab.position[2]<=supportEnd;bodies.push(slab);
  }
- const weakSourceMass=(front-back)*2*halfWidth*weakThickness*density;
+ // For this dipping basal contact, integrate the thickness of the weak
+ // wedge over the excavated length; the surviving mesh independently measures it.
+ const weakMassTo=z=>2*halfWidth*density*(z-back)*(weakThickness+.5*basalDip*(z-back));
+ const weakSourceMass=weakMassTo(front);
  const weakRemainingMass=bodies.find(b=>b.bed===0)?.mass??0;
- const fineMass=retreat*2*halfWidth*weakThickness*density;
+ const fineMass=weakSourceMass-weakMassTo(supportEnd);
  let load=fineMass,localFineMass=0,valleyFineMass=0;
  // Route fines over the cached drainage receiver network. An exponential
  // settling length (metres) integrates a constant deposition probability per
