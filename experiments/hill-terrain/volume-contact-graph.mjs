@@ -22,7 +22,7 @@ export function contactGraphConfig(model,packed,limits){
  return{capacity,possible,offset,bytes:Math.max(offset+capacity*CONTACT_BYTES,offset+CONTACT_BYTES),faces:data,polygonCapacity:maxFace+maxPlanes,needsCapacityReadback:capacity<possible};
 }
 
-export function contactGraphKernels({bodyCount,polygonCapacity,spherePairs=false}){return `
+export function contactGraphKernels({bodyCount,polygonCapacity,spherePairs=false,watershed=false}){return `
 const SPHERE_CONTACT:bool=${spherePairs};
 const CONTACT_BODY_COUNT:u32=${bodyCount}u;
 const PATCH_POLYGON_SIZE:u32=${polygonCapacity}u;
@@ -200,10 +200,14 @@ var<workgroup> graphSumQ:array<vec4f,64>;
   
   // worldFeatures describe the integrated pose, so floor position is corrected
   // from local source vertices instead of reading stale transformed supports.
-  var lowest=vec3f(0.,1e30,0.);
+${watershed?`  var depth=0.;var point=b.p.xyz;var normal=vec3f(0.,1.,0.);
+  for(var k=0u;k<u32(b.i1.w);k++){let p=b.p.xyz+rot(b.q,convexData[u32(b.i0.w)+k].xyz);let bed=bed_sample(p);
+   if(-bed.w>depth){depth=-bed.w;point=p;normal=bed.xyz;}}
+  if(depth>0.){b=contact_body(b,normal,depth,point,vec3f(0.));}`:`  var lowest=vec3f(0.,1e30,0.);
   ${spherePairs?`for(var k=0u;k<2u;k++){let l=world_lobe(i,k,b);let p=l.xyz-vec3f(0.,l.w,0.);if(p.y<lowest.y){lowest=p;}}`:`for(var k=0u;k<u32(b.i1.w);k++){let p=b.p.xyz+rot(b.q,convexData[u32(b.i0.w)+k].xyz);if(p.y<lowest.y){lowest=p;}}`}
   let influence=exp(-dot(lowest.xz,lowest.xz)/.75);let floor=cfg.drive.x*influence;
-  if(lowest.y<floor){b=contact_body(b,vec3f(0,1,0),floor-lowest.y,lowest,vec3f(0.,cfg.drive.y*influence,0.));}nextBodies[i]=b;
+  if(lowest.y<floor){b=contact_body(b,vec3f(0,1,0),floor-lowest.y,lowest,vec3f(0.,cfg.drive.y*influence,0.));}`}
+  nextBodies[i]=b;
  }
 }
 `;} 

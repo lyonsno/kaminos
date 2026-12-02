@@ -1,10 +1,11 @@
+import {WATERSHED_GROUND_WGSL} from './watershed-ground.mjs';
 import {SPHERE_PAIR_WGSL} from './volume-sphere-pairs.mjs';
 import {SOIL_MATERIAL_WGSL} from './soil-material.mjs';
 // Quadratic 27-node APIC transfers follow the pinned Splash MLS implementation
 // (vendor/splash-mls-mpm). SI mass/volume, frictional stress and reciprocal rigid
 // impulses are specimen-specific. Grid entries hold momentum, then velocity.
 export const VOLUME_KERNELS=volumeKernels();
-export function volumeKernels(spherePairs=false){return SOIL_MATERIAL_WGSL+`
+export function volumeKernels(spherePairs=false,watershed=false){return SOIL_MATERIAL_WGSL+(watershed?WATERSHED_GROUND_WGSL:'')+`
 struct Particle { p:vec4f, v:vec4f, C:mat3x3f, stress:mat3x3f, memory:vec4f }
 struct Cell { x:atomic<i32>, y:atomic<i32>, z:atomic<i32>, mass:atomic<i32> }
 struct Body { p:vec4f,q:vec4f,v:vec4f,w:vec4f,i0:vec4f,i1:vec4f,i2:vec4f,shape:vec4u,size:vec4f,rest:vec4f }
@@ -120,8 +121,10 @@ fn contact_velocity(point:vec3f,velocity:vec3f,mass:f32,margin:f32)->vec3f{
  v.y-=cfg.forces.y*cfg.forces.x;
  if(cfg.action.w>0.&&cfg.impulse.w<1.){let d=distance(point,cfg.action.xyz);v+=cfg.impulse.xyz*max(0.,1.-d/cfg.action.w);}
  // A prescribed growth boundary supplies displacement and its matching velocity.
- let r2=dot(point.xz,point.xz);let influence=exp(-r2/.75);let floor=cfg.drive.x*influence;
+${watershed?` let bed=bed_sample(point);let vn=dot(v,bed.xyz);
+ if(bed.w<cfg.origin.w*.5&&vn<0.){v-=bed.xyz*vn;}`:` let r2=dot(point.xz,point.xz);let influence=exp(-r2/.75);let floor=cfg.drive.x*influence;
  if(point.y<floor+cfg.origin.w*.5&&v.y<cfg.drive.y*influence){v.y=cfg.drive.y*influence;}
+`}
  let high=cfg.origin.xyz+(vec3f(cfg.dims.xyz)-vec3f(2.))*cfg.origin.w;let low=cfg.origin.xyz+vec3f(cfg.origin.w);
  for(var k=0u;k<3u;k++){if(point[k]<low[k]&&v[k]<0.){v[k]=0.;}if(point[k]>high[k]&&v[k]>0.){v[k]=0.;}}
  v=contact_velocity(point,v,mass,cfg.origin.w*.18);
@@ -144,8 +147,10 @@ fn contact_velocity(point:vec3f,velocity:vec3f,mass:f32,margin:f32)->vec3f{
  for(var x=loBody.x;x<=hiBody.x;x++){for(var y=loBody.y;y<=hiBody.y;y++){for(var z=loBody.z;z<=hiBody.z;z++){
  var link=atomicLoad(&bodyHeads[bucket_index(vec3i(x,y,z))]);while(link>0u){let i=link-1u;link=bodyLinks[i];let b=bodies[i];if(distance(p.p.xyz,b.p.xyz)>b.size.x){continue;}let f=${spherePairs?'sphere_frame(p.p.xyz,b,i)':'plane_frame(p.p.xyz,b)'};if(f.w<0.){p.p=vec4f(p.p.xyz-f.xyz*f.w,p.p.w);}}
  }}}
- let influence=exp(-dot(p.p.xz,p.p.xz)/.75);let floor=cfg.drive.x*influence;
+${watershed?` let bed=bed_sample(p.p.xyz);
+ if(bed.w<0.){p.p=vec4f(p.p.xyz-bed.w*bed.xyz,p.p.w);p.v=vec4f(p.v.xyz-min(0.,dot(p.v.xyz,bed.xyz))*bed.xyz,p.v.w);}`:` let influence=exp(-dot(p.p.xz,p.p.xz)/.75);let floor=cfg.drive.x*influence;
  if(p.p.y<floor){p.p.y=floor;p.v.y=max(cfg.drive.y*influence,p.v.y);}
+`}
  let low=cfg.origin.xyz+vec3f(h*1.1);let high=cfg.origin.xyz+(vec3f(cfg.dims.xyz)-vec3f(2.1))*h;
  for(var k=0u;k<3u;k++){if(p.p[k]<low[k]){p.p[k]=low[k];p.v[k]=max(0.,p.v[k]);}if(p.p[k]>high[k]){p.p[k]=high[k];p.v[k]=min(0.,p.v[k]);}}
  // Retained local compaction/work memory is state, independent of pigment.

@@ -1,0 +1,29 @@
+import * as THREE from '../lib/three.core.js';
+import volume from './hill-volume.experiment.mjs';
+
+function prepare(recipe){
+ const worker=new Worker(new URL('./hill-terrain/watershed-worker.mjs',import.meta.url),{type:'module'});
+ return new Promise((resolve,reject)=>{
+  worker.onerror=e=>reject(Error(e.message));
+  worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data);
+  worker.postMessage(recipe);
+ }).finally(()=>worker.terminate());
+}
+
+function geometry(g){
+ const p=new Float32Array(3*g.n*g.n),colors=new Float32Array(p.length),index=[];
+ const stone=new THREE.Color(0x82735f),meadow=new THREE.Color(0x768551),color=new THREE.Color();
+ for(let z=0;z<g.n;z++)for(let x=0;x<g.n;x++){
+  const i=z*g.n+x;
+  p.set([g.x0+x*g.dx,g.heights[i],g.z0+z*g.dz],3*i);
+  color.copy(stone).lerp(meadow,Math.min(1,g.cover[i]/.58)).toArray(colors,3*i);
+  if(x+1<g.n&&z+1<g.n)index.push(i,i+g.n,i+1,i+1,i+g.n,i+g.n+1);
+ }
+ const geo=new THREE.BufferGeometry();
+ geo.setAttribute('position',new THREE.BufferAttribute(p,3));geo.setAttribute('color',new THREE.BufferAttribute(colors,3));
+ geo.setIndex(index);geo.computeVertexNormals();return geo;
+}
+
+export default {id:'hill-watershed',title:'Hill · shedding hillside',create(options){
+ return volume.create({...options,watershed:{prepare,geometry}});
+}};

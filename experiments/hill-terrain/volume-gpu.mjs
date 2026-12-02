@@ -1,3 +1,4 @@
+import {packWatershedGround} from './watershed-ground.mjs';
 import {scaleAllocation} from './volume-scale.mjs';
 import {contactGraphConfig,contactGraphKernels} from './volume-contact-graph.mjs';
 import {volumeKernels,VOLUME_KERNELS,SURFACE_KERNELS,ROCK_PICK_KERNEL} from './volume-kernels.mjs';
@@ -9,8 +10,11 @@ export async function createVolumeGPU({device,model,display={}}){
  const broad=volumeSpatialConfig(model,packed),graph=contactGraphConfig(model,packed,device.limits);
  const spherePairs=c.collision==='sphere-pair';
  if(spherePairs&&packed.lobes.length!==8*model.bodies.length)throw Error('Missing collision lobes');
- const materialCode=volumeKernels(spherePairs);
- const graphCode=materialCode+contactGraphKernels({bodyCount:model.bodies.length,polygonCapacity:graph.polygonCapacity,spherePairs});
+ const watershed=Boolean(model.ground);
+ if(watershed&&spherePairs)throw Error('Watershed contact requires convex source vertices');
+ const groundBinding=watershed?[[10,'ground']]:[];
+ const materialCode=volumeKernels(spherePairs,watershed);
+ const graphCode=materialCode+contactGraphKernels({bodyCount:model.bodies.length,polygonCapacity:graph.polygonCapacity,spherePairs,watershed});
  const {cubes:cubeCount,maxVertices}=scaleAllocation(c,device.limits);
  let disposed=false,failure=null,steps=model.runtime?.steps??0,completedSteps=steps,pending=Promise.resolve(),busy=false,driveHeight=model.runtime?.driveHeight??0,driveRate=model.runtime?.driveRate??0,impulse=null;
  const errors=event=>{failure=event.error?.message||String(event.error);};device.addEventListener('uncapturederror',errors);
@@ -22,7 +26,7 @@ export async function createVolumeGPU({device,model,display={}}){
  const storage=(data,label)=>buffer(data,U.STORAGE|U.COPY_DST|U.COPY_SRC,label);
  const uniform=(data,label)=>buffer(data,U.UNIFORM|U.COPY_DST,label);
  try{
- const resources={...(spherePairs?{lobes:storage(packed.lobes,'Hill local collision lobes')}:{}),contactGraph:buffer(graph.bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC|U.INDIRECT,'Hill unique contact graph'),contactDispatch:buffer(12,U.STORAGE|U.INDIRECT,'Hill contact dispatch'),contactFaces:storage(graph.faces,'Hill ordered source contact faces'),particles:storage(model.particles,'Hill volume material samples'),cells:storage(cells*16,'Hill temporary APIC grid'),bodies:storage(packed.body,'Hill volume rigid state'),planes:storage(packed.planes,'Hill local rock planes'),triangles:storage(packed.triangles,'Hill finite contact triangles'),convexData:storage(packed.convex,'Hill convex contact features'),reactions:storage(model.bodies.length*32,'Hill reciprocal rigid impulses'),bodyHeads:storage(broad.cellCount*4,'Hill spatial bucket heads'),bodyLinks:storage(model.bodies.length*4,'Hill spatial body links'),spatialParams:uniform(broad.uniform,'Hill spatial extent'),bodyDegrees:storage(model.bodies.length*4,'Hill contact neighbor degrees'),worldFeatures:storage(packed.convex.byteLength,'Hill world convex features'),featureOwners:storage(packed.convexOwners,'Hill convex feature ownership'),nextBodies:storage(packed.body.byteLength,'Hill next rigid poses'),params:uniform(new Float32Array(28),'Hill material step'),
+ const resources={...(watershed?{ground:storage(packWatershedGround(model.ground),'Formed watershed contact')}:{ }),...(spherePairs?{lobes:storage(packed.lobes,'Hill local collision lobes')}:{}),contactGraph:buffer(graph.bytes,U.STORAGE|U.COPY_DST|U.COPY_SRC|U.INDIRECT,'Hill unique contact graph'),contactDispatch:buffer(12,U.STORAGE|U.INDIRECT,'Hill contact dispatch'),contactFaces:storage(graph.faces,'Hill ordered source contact faces'),particles:storage(model.particles,'Hill volume material samples'),cells:storage(cells*16,'Hill temporary APIC grid'),bodies:storage(packed.body,'Hill volume rigid state'),planes:storage(packed.planes,'Hill local rock planes'),triangles:storage(packed.triangles,'Hill finite contact triangles'),convexData:storage(packed.convex,'Hill convex contact features'),reactions:storage(model.bodies.length*32,'Hill reciprocal rigid impulses'),bodyHeads:storage(broad.cellCount*4,'Hill spatial bucket heads'),bodyLinks:storage(model.bodies.length*4,'Hill spatial body links'),spatialParams:uniform(broad.uniform,'Hill spatial extent'),bodyDegrees:storage(model.bodies.length*4,'Hill contact neighbor degrees'),worldFeatures:storage(packed.convex.byteLength,'Hill world convex features'),featureOwners:storage(packed.convexOwners,'Hill convex feature ownership'),nextBodies:storage(packed.body.byteLength,'Hill next rigid poses'),params:uniform(new Float32Array(28),'Hill material step'),
   soilPositions:display.soilPositions??storage(maxVertices*16,'Hill soil surface positions'),soilNormals:display.soilNormals??storage(maxVertices*16,'Hill soil surface normals'),indirect:display.indirect??buffer(new Uint32Array([0,1,0,0]),U.STORAGE|U.INDIRECT|U.COPY_DST|U.COPY_SRC,'Hill soil draw count'),
   rockPositions:display.rockPositions??storage(packed.vertices.byteLength,'Hill moving rock positions'),rockNormals:display.rockNormals??storage(packed.vertices.byteLength,'Hill moving rock normals'),localVertices:storage(packed.vertices,'Hill retained source vertices'),vertexBodies:storage(packed.vertexBodies,'Hill source vertex ownership'),
   origin:uniform(new Float32Array([...c.origin,c.cell]),'Hill source origin'),shape:uniform(new Uint32Array([...c.dimensions,0]),'Hill source grid extent'),material:uniform(new Float32Array([c.density,.35,0,0]),'Hill surface occupancy'),pickRay:uniform(new Float32Array(8),'Hill pointer ray'),pickHit:storage(48,'Hill pointer hit')};
@@ -43,10 +47,10 @@ export async function createVolumeGPU({device,model,display={}}){
   kernels.contacts=spherePairs?await make(graphCode,'generate_sphere_contacts',[[2,'bodies']],soilBins,[[0,'contactGraph']]):await make(graphCode,'generate_contacts',[[2,'bodies'],[3,'planes']],[...bins,[4,'worldFeatures']],[[0,'contactGraph'],[1,'contactFaces']]);
   kernels.prepare=await make(graphCode,'prepare_contacts',[],[],[[0,'contactGraph'],[2,'contactDispatch']]);
   kernels.solve=await make(graphCode,'solve_contacts',[[2,'bodies'],[6,'params']],[],[[0,'contactGraph']]);
-  kernels.gather=await make(graphCode,'gather_contacts',spherePairs?[[2,'bodies'],[6,'params']]:[[2,'bodies'],[6,'params'],[7,'convexData']],spherePairs?[[5,'nextBodies'],lobeBinding]:[[5,'nextBodies']],[[0,'contactGraph']]);
+  kernels.gather=await make(graphCode,'gather_contacts',spherePairs?[[2,'bodies'],[6,'params']]:[[2,'bodies'],[6,'params'],[7,'convexData'],...groundBinding],spherePairs?[[5,'nextBodies'],lobeBinding]:[[5,'nextBodies']],[[0,'contactGraph']]);
   kernels.contacts.groupPerBody=!spherePairs;kernels.gather.groupPerBody=true;kernels.solve.indirect=true;
   kernels.p2g=await make(VOLUME_KERNELS,'p2g',[[0,'particles'],[1,'cells'],[6,'params']]);
-  const soilInputs=[[1,'cells'],[2,'bodies'],...(!spherePairs?[[3,'planes'],[4,'triangles']]:[]),[5,'reactions'],[6,'params']];
+  const soilInputs=[[1,'cells'],[2,'bodies'],...(!spherePairs?[[3,'planes'],[4,'triangles']]:[]),[5,'reactions'],[6,'params'],...groundBinding];
   kernels.grid=await make(materialCode,'grid',soilInputs,soilBins);
   kernels.g2p=await make(materialCode,'g2p',[[0,'particles'],...soilInputs],soilBins);
   kernels.rigid=await make(VOLUME_KERNELS,'integrate_rigid',[[2,'bodies'],[5,'reactions'],[6,'params']]);
