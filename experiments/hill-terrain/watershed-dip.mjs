@@ -92,7 +92,7 @@ function connectedLots(joints,n){
 // Convex horizontal footprint of the failed columns. The basal face follows
 // their geological contact. Its parallel upper face preserves the volume
 // remaining after incision, including where the footprint envelops a recess.
-function sourcePlanes(lot,g,dipDegrees){
+export function sourcePlanes(lot,g,dipDegrees){
  const cells=lot.sourceCells.map(([i])=>[i%g.n,Math.floor(i/g.n)]);
  const points=new Map();
  for(const [x,z] of cells)for(const u of [x,x+1])for(const v of [z,z+1])points.set(u+','+v,[u,v]);
@@ -115,7 +115,7 @@ function sourcePlanes(lot,g,dipDegrees){
  return planes;
 }
 
-function looseBlock(lot,x,y,z,atSource=false){
+export function looseBlock(lot,x,y,z,atSource=false){
  const shape=buildConvexRock(lot.planes),reference=rockMoments(shape,stoneDensity);
  const planes=shape.planes.map(([a,b,c,d])=>[a,b,c,d-a*reference.center[0]-b*reference.center[1]-c*reference.center[2]]);
  const solid=buildConvexRock(planes),moments=rockMoments(solid,stoneDensity);

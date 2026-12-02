@@ -3,8 +3,8 @@
 import {formationConfig} from './formation.mjs';
 import {formDippingWatershed} from './watershed-dip.mjs';
 
-export function prescribeHeadland(){
- const config=formationConfig({resolution:97,width:3,length:3.6,incision:.24,apron:.2});
+export function prescribeHeadland({resolution=97}={}){
+ const config=formationConfig({resolution,width:3,length:3.6,incision:.24,apron:.2});
  const n=config.resolution,state=new Float64Array(4*n*n);
  for(let row=0;row<n;row++)for(let col=0;col<n;col++){
   const x=12*(col/(n-1)-.5),z=14.4*(row/(n-1)-.5);

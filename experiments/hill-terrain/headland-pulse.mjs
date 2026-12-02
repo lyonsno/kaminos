@@ -43,8 +43,8 @@ function bedObstruction(g,bodies,poses,exported){
 // Net flux crossing each west–east transect, per unit uniform rainfall.
 // A northbound reach subtracts from its transect; the flux centroid gives a
 // physical distance for diversion and for downstream reconvergence.
-function crossings(g,route){
- const sections=Array.from({length:g.n-1},()=>({area:0,centerX:0}));
+function crossings(g,route,bankLip){
+ const sections=Array.from({length:g.n-1},()=>({area:0,centerX:0,bankDischargeArea:0}));
  for(let i=0;i<route.area.length;i++){
   const z=Math.floor(i/g.n);
   for(let k=0;k<4;k++){
@@ -55,13 +55,19 @@ function crossings(g,route){
    const row=sections[Math.min(z,nextZ)],flux=16*route.area[i]*route.weights[edge]*(nextZ-z);
    const x=g.x0+.5*g.dx*((i%g.n)+(j%g.n));
    row.area+=flux;row.centerX+=flux*x;
+   if(bankLip){
+    const near=Math.min(z,nextZ);
+    const mouth=g.x0+(.5+.5*(bankLip[near]+bankLip[near+1]))*g.dx;
+    // Integrate unit-rain discharge through a metre-wide wetted bank reach.
+    row.bankDischargeArea+=flux*Math.max(0,1-Math.abs(x-mouth));
+   }
   }
  }
  for(const row of sections)row.centerX/=row.area;
  return sections;
 }
 
-export function runPulse(section,poses,exported,includePile){
+export function runPulse(section,poses,exported,includePile,bankLip){
  const {ground:g,forcing,model}=section,N=g.n*g.n;
  if(poses.length!==model.bodies.length||exported.length!==poses.length||poses.some(p=>p.length!==7||!p.every(Number.isFinite)||Math.abs(Math.hypot(...p.slice(3))-1)>.001))throw Error('Incomplete or invalid rock poses for runoff');
  const {obstruction,blocked}=bedObstruction(g,includePile?model.bodies:[],poses,exported);
@@ -82,7 +88,7 @@ export function runPulse(section,poses,exported,includePile){
    }
   }
  }
- return {obstruction,area:route.area.map(a=>16*a),receiver:route.receiver,sections:crossings(g,route),deposit,sources};
+ return {obstruction,area:route.area.map(a=>16*a),receiver:route.receiver,sections:crossings(g,route,bankLip),deposit,sources};
 }
 
 export function comparePulses(g,pile,control){

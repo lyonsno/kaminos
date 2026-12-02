@@ -1,0 +1,68 @@
+// Bake the two formation histories using a signed source tree and independent Chromium.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {createServer} from 'node:http';
+import {gzipSync} from 'node:zlib';
+const [root,revision,out,executablePath,playwright]=process.argv.slice(2);
+await fs.mkdir(out,{recursive:true});
+const report={revision,root,executablePath,status:'running',phase:'source',cases:[]};
+const save=()=>fs.writeFile(path.join(out,'report.json'),JSON.stringify(report,null,2));
+let browser,server;
+try{
+ await save();
+ const modules=new Map();
+ async function capture(file){
+  if(modules.has(file))return;
+  const code=execFileSync('git',['-C',root,'show',revision+':'+file],{encoding:'utf8'});
+  modules.set(file,code);
+  for(const m of code.matchAll(/from\s*['"](\.\.?\/[^'"]+)['"]/g))await capture(path.posix.normalize(path.posix.join(path.posix.dirname(file),m[1])));
+ }
+ await capture('experiments/hill-terrain/connected-history.mjs');
+ server=createServer((req,res)=>{
+  const key=req.url.slice(1);
+  if(!key)return res.end('<title>Hill headland bake</title>');
+  const code=modules.get(key);res.writeHead(code?200:404,{'Content-Type':'text/javascript'});res.end(code);
+ });await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ report.phase='browser';await save();
+ const {chromium}=await import(playwright);
+ browser=await chromium.launchPersistentContext(await fs.mkdtemp(path.join(out,'profile-')),
+  {executablePath,headless:true,args:['--use-mock-keychain','--password-store=basic','--enable-unsafe-webgpu']});
+ const page=browser.pages()[0];await page.goto('http://127.0.0.1:'+server.address().port);
+ for(const [name,reach] of [['short',2],['long',10]]){
+  const record={name,reach,resolution:97,pulses:8,revision,events:[]},row={name,reach,resolution:97,pulses:8,completed:[],phase:'adapter'};
+  report.cases.push(row);report.phase=name;await save();
+  const output=path.join(out,name+'.ndjson');
+  await fs.writeFile(output,'',{flag:'wx'});
+  const channel='write'+name;
+  await page.exposeFunction(channel,async e=>{
+   await fs.appendFile(output,JSON.stringify(e)+'\n');
+   if(e.kind!=='motion')record.events.push(e);
+   const {heights,poses,shapes,flow,...counts}=e;
+   if(e.kind==='adapter')record.adapter=row.adapter=e;
+   if(e.kind==='formation')row.formation=counts;
+   if(e.kind==='cut')row.lastCut=counts;
+   if(e.kind==='motion')row.lastMotion=counts;
+   if(e.kind==='deposit')row.completed.push({...row.lastCut,...counts});
+   row.phase=e.kind;await save();
+  });
+  try{
+   await page.evaluate(async({channel,reach})=>{
+    const {runBankHistory}=await import('/experiments/hill-terrain/connected-history.mjs');
+    const adapter=await navigator.gpu?.requestAdapter();
+    if(!adapter||adapter.info?.isFallbackAdapter||adapter.isFallbackAdapter)throw Error('A hardware WebGPU adapter is required');
+    const info=adapter.info;
+    if(/swiftshader|llvmpipe/i.test([info.vendor,info.description,info.architecture].join(' ')))throw Error('Software adapter');
+    await window[channel]({kind:'adapter',route:'webgpu',vendor:info.vendor,architecture:info.architecture,description:info.description});
+    const device=await adapter.requestDevice({requiredLimits:{maxStorageBuffersPerShaderStage:adapter.limits.maxStorageBuffersPerShaderStage}});
+    try{await runBankHistory(device,{reach,resolution:97,pulses:8},window[channel]);}finally{device.destroy();}
+   },{channel,reach});
+   if(row.completed.length!==8||!row.completed.some(p=>p.steps>0)||row.formation.reach!==reach||row.formation.resolution!==97)throw Error('Incomplete coupled run');
+   row.status='passed';
+   await fs.writeFile(path.join(out,name+'.json.gz'),gzipSync(JSON.stringify(record)));
+  }catch(e){row.status='failed';row.error=e.stack;}
+  await save();
+ }
+ report.status=report.cases.every(c=>c.status==='passed')?'passed':'failed';report.phase='finished';
+}catch(e){report.error=e.stack;report.status='failed';}
+finally{await browser?.close();if(server)await new Promise(r=>server.close(r));await save();if(report.status!=='passed')process.exitCode=1;}
