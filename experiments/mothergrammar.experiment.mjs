@@ -1,7 +1,8 @@
 import {Group, Object3D, Raycaster, Vector2, Vector3, Matrix4, Quaternion, Euler} from '../lib/three.core.js';
 import {checkedPose} from '../scene-edit-session.mjs';
-import {initialGrammar, checkedGrammar, featureCenter, moveFeature, labels} from './mothergrammar/grammar.mjs';
+import {initialGrammar, checkedGrammar, featureCenter, moveFeature, labels, appendPiston, pistonBody, splitFeature, featureId, featureLabel, placeMount} from './mothergrammar/grammar.mjs';
 import {makeParts, buildHandles, paintPlate} from './mothergrammar/drawing.mjs';
+import {installPistonGesture} from './mothergrammar/draw-piston.mjs';
 import {mountStudio} from './mothergrammar/studio.mjs';
 
 const identity=()=>({position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -13,7 +14,8 @@ function asPose(m){const o=new Object3D();m.decompose(o.position,o.quaternion,o.
 function localPose(model,id){
   if(id==='opening')return model.opening;
   const p=identity();p.position=featureCenter(model,id);
-  const section=model.sections.find(s=>s.id===id);
+  const {piston,part}=splitFeature(id);
+  const section=pistonBody(model,piston).sections.find(s=>s.id===part);
   if(section)p.scale.fill(section.radius);
   return p;
 }
@@ -27,16 +29,16 @@ export default {
     root.name='Opening and actuator';proxy.name='Active feature';
     put(root,checkedPose(inputs.placement??identity()));
     let selected=inputs.feature??'mount-b';
-    if(!Object.hasOwn(labels,selected))throw Error('Unknown feature');
+    featureCenter(model,selected);
     const session=await host.scene.open(), canvas=doc.createElement('canvas'),layer=doc.createElement('canvas');
     canvas.width=canvas.height=layer.width=layer.height=512;
     canvas.setAttribute('aria-label','Live grayscale conditioning image');
-    let asset,seat,ui,parts,handles,editing=false,lastView='',lastWorld='',dirty=true,disposed=false,draft=null;
+    let gesture,asset,seat,ui,parts,handles,editing=false,lastView='',lastWorld='',dirty=true,disposed=false,draft=null;
     const cleanups=[];
     const key='@grammar:'+root.uuid,shapeKey=key+':source';
-    function rebuild(){
+    function rebuild(visible=model){
       if(handles){handles.removeFromParent();for(const m of handles.children){m.geometry.dispose();m.material.dispose();}}
-      parts=makeParts(model);handles=buildHandles(parts);root.add(handles);dirty=true;highlight();session.redraw();
+      parts=makeParts(visible);handles=buildHandles(parts);root.add(handles);dirty=true;highlight();session.redraw();
     }
     function highlight(){
       for(const m of handles.children)m.material.emissive.setHex(editing&&m.userData.feature===selected?0x59401a:0);
@@ -51,7 +53,7 @@ export default {
       }
     }
     const recipe=()=>({grammar:checkedGrammar(model),placement:poseOf(root),view:session.readView(),feature:selected});
-    const read=()=>({...recipe(),mode:editing?'feature':'object',objectId:asset.id});
+    const read=()=>({...recipe(),mode:editing?'feature':'object',draw:gesture?.state(),objectId:asset.id});
     function snapshot(){
       if(draft)return structuredClone(draft);
       root.updateWorldMatrix(true,false);
@@ -80,15 +82,17 @@ export default {
         if(local.elements.some((n,i)=>Math.abs(n-represented.elements[i])>1e-7*Math.max(1,Math.abs(n))))
           throw Error('This edit would shear the opening. Give the study uniform scale before rotating or resizing it.');
         next.opening.rotation=pose.rotation;next.opening.scale=pose.scale;
-      }else if(id.startsWith('section-')&&resized){
-        const section=next.sections.find(s=>s.id===id);
+      }else if(splitFeature(id).part.startsWith('section-')&&resized){
+        const {piston,part}=splitFeature(id);
+        const section=pistonBody(next,piston).sections.find(s=>s.id===part);
         const factors=value.scale.map((n,i)=>n/start.scale[i]);
         section.radius*=factors.sort((a,b)=>Math.abs(b-1)-Math.abs(a-1))[0];
       }
       return checkedGrammar(next);
     }
     function feature(id){
-      if(!Object.hasOwn(labels,id))throw Error('Choose an opening, mount or section.');
+      featureCenter(model,id);
+      if(gesture?.state().armed)gesture.cancel();
       if(!root.parent)throw Error('Restore the study to the scene first.');
       if(!editing){host.scene.select(asset.id);seat.activate();}
       seat.changed(()=>{selected=id;draft=null;positionProxy();highlight();});
@@ -107,16 +111,18 @@ export default {
       asset=await session.attach(root,{owned:true,metadata:{source:'mothergrammar:study',label:root.name}});
       root.parent.add(proxy);cleanups.push(()=>proxy.removeFromParent());
       edits.register(shapeKey,{read:()=>({model:checkedGrammar(model)}),check:v=>({model:checkedGrammar(v.model)}),
-        write:v=>{model=v.model;draft=null;rebuild();if(editing)positionProxy();}});
+        write:v=>{model=v.model;draft=null;
+          if(splitFeature(selected).piston&&!model.pistons?.some(p=>p.id===splitFeature(selected).piston))selected='mount-b';
+          rebuild();if(editing)positionProxy();}});
       cleanups.push(()=>{edits.discard(e=>e.id===shapeKey);edits.unregister(shapeKey);});
       edits.register(key,{read:snapshot,check:value=>{checkedPose(value);applyPose(value);return structuredClone(value);},
         write:value=>{model=applyPose(value);draft=structuredClone(value);rebuild();put(proxy,value);}});
       cleanups.push(()=>{edits.discard(e=>e.id===key);edits.unregister(key);});
       seat=host.controls.components.register(asset.id,{
         enter(){editing=true;draft=null;positionProxy();highlight();},
-        exit(){editing=false;draft=null;highlight();},
+        exit(){if(gesture?.state().armed)gesture.cancel();editing=false;draft=null;highlight();},
         target(){if(!edits.state().active&&!edits.state().replaying)positionProxy();
-          return {id:key,type:'conditioning-feature',label:labels[selected],object:proxy,read:snapshot,
+          return {id:key,type:'conditioning-feature',label:featureLabel(selected),object:proxy,read:snapshot,
             frameObjects:handles.children.filter(m=>m.userData.feature===selected)};},
         pick(event,{camera,canvas:surface}){
           const r=surface.getBoundingClientRect(),ray=new Raycaster();
@@ -131,15 +137,32 @@ export default {
       feature(selected);paint();
       cleanups.push(session.onFrame(paint));
     }catch(e){await dispose();throw e;}
+    function drawPiston(stroke){
+      if(!root.parent)throw Error('Restore the study to the scene first.');
+      const next=appendPiston(model,stroke);
+      writeStudy(next,'Draw piston');
+      return feature(featureId(next.pistons.at(-1).id,'mount-b'));
+    }
+    gesture=installPistonGesture({
+      surface:doc.getElementById?.('viewport')?.querySelector('canvas[data-engine]'),win,root,
+      view:session.readView,canDraw:()=>!!root.parent&&root.matrixWorld.determinant()!==0,
+      openingMesh:()=>handles.children.find(m=>m.userData.feature==='opening'),
+      preview:value=>{rebuild(value?appendPiston(model,value):model);paint();},
+      reportError:error=>ui?.message(error.message),commit:drawPiston,place:input=>writeStudy(placeMount(model,input),'Place mount'),notify:()=>ui?.sync()
+    });
+    cleanups.push(()=>gesture.dispose());
     const operations={
+      armPiston(){gesture.arm();return read();},drawPiston,
+      armMount(){if(!['mount-a','mount-b'].includes(splitFeature(selected).part))throw Error('Select a mount to place.');gesture.arm(selected);return read();},
+      placeMount(input){return writeStudy(placeMount(model,input),'Place mount');},
       select:feature,
-      move({id,position}){return writeStudy(moveFeature(model,id,position),'Move '+labels[id]);},
+      move({id,position}){return writeStudy(moveFeature(model,id,position),'Move '+labels[splitFeature(id).part]);},
       section({id,t,radius}){
-        const next=checkedGrammar(model),s=next.sections.find(s=>s.id===id);
+        const next=checkedGrammar(model),{piston,part}=splitFeature(id),s=pistonBody(next,piston).sections.find(s=>s.id===part);
         if(!s)throw Error('Choose a section.');if(t!==undefined)s.t=t;if(radius!==undefined)s.radius=radius;
-        return writeStudy(next,'Adjust '+labels[id]);
+        return writeStudy(next,'Adjust '+labels[part]);
       },
-      connection(value){return writeStudy({...model,occupancy:value},'Change connection strength');},
+      connection(value){const next=checkedGrammar(model);pistonBody(next,splitFeature(selected).piston).occupancy=value;return writeStudy(next,'Change connection strength');},
       frame(){host.scene.frame([root]);paint();return read();},
       save(){const data=recipe();updateInputs(data);record({kind:'mothergrammar.save',phase:'applied',effective:data});return data;},
       image(){paint();return canvas.toDataURL('image/png');}

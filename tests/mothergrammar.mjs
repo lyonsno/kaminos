@@ -49,4 +49,31 @@ assert.deepEqual(translated.rotation,grammar.opening.rotation);
 assert.deepEqual(translated.scale,grammar.opening.scale);
 edits.cancel();
 assert.deepEqual(instance.read().grammar,grammar,'Cancel must restore the exact authored geometry');
+// A hand-drawn second span can start on the moving opening and end in free space.
+assert.equal(typeof instance.operations.drawPiston,'function','The studio must accept a drawn piston');
+const freeEnd=[2.5,1.2,-.4];
+const created=instance.operations.drawPiston({start:grammar.opening.position,end:freeEnd,startOnOpening:true});
+assert.equal(created.grammar.pistons.length,1);
+assert.deepEqual(created.grammar.mounts,grammar.mounts);
+const newBody=created.grammar.pistons[0], feature=newBody.id+'/mount-a';
+const openingMove=[.5,.6,-.25];
+const movedOpening=moveFeature(created.grammar,'opening',openingMove);
+assert.deepEqual(featureCenter(movedOpening,feature),openingMove);
+assert.deepEqual(featureCenter(movedOpening,newBody.id+'/mount-b'),freeEnd);
+const reopened=checkedGrammar(JSON.parse(JSON.stringify(movedOpening)));
+assert.deepEqual(featureCenter(reopened,feature),openingMove);
+assert.deepEqual(featureCenter(reopened,newBody.id+'/section-2'),openingMove.map((v,i)=>v+(freeEnd[i]-v)*.54));
+edits.undo();
+assert.deepEqual(instance.read().grammar,grammar,'One undo removes the whole stroke');
+edits.redo();
+assert.deepEqual(instance.read().grammar,created.grammar);
 await instance.dispose();
+
+// Re-seat a drawn mount after assigning a supporting surface, then free it in place.
+const editor=await study.create({host:{controls:{document:doc,components},scene:{open:async()=>session,select:id=>{owner=id;}}},inputs:{grammar:created.grammar,feature}});
+assert.equal(typeof editor.operations.placeMount,'function','Support choice must remain editable after drawing');
+const loose=editor.operations.placeMount({id:feature,position:featureCenter(created.grammar,feature),onOpening:false});
+assert.deepEqual(featureCenter(moveFeature(loose.grammar,'opening',[9,2,0]),feature),grammar.opening.position);
+const seated=editor.operations.placeMount({id:feature,position:grammar.opening.position,onOpening:true});
+assert.deepEqual(featureCenter(moveFeature(seated.grammar,'opening',[9,2,0]),feature),[9,2,0]);
+await editor.dispose();

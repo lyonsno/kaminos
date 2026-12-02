@@ -1,6 +1,6 @@
 import {Vector3, Euler, PerspectiveCamera, Group, Mesh, BufferGeometry, Float32BufferAttribute, MeshStandardMaterial, DoubleSide, Color} from '../../lib/three.core.js';
 import {createViewProjection} from '../../view-projection.mjs';
-import {featureCenter} from './grammar.mjs';
+import {spanMounts,featureId} from './grammar.mjs';
 
 const v=a=>new Vector3(...a);
 const corners=[[-.82,-1],[.82,-1],[1,-.73],[1,.73],[.82,1],[-.82,1],[-1,.73],[-1,-.73]];
@@ -32,36 +32,39 @@ export function makeParts(model) {
   shell.strip(inner,floor,i=>95+20*Math.cos(i));
   shell.face(floor,110);
 
-  const [a,b]=model.mounts.map(v),axis=b.clone().sub(a).normalize();
-  const lateral=new Vector3().crossVectors(axis,Math.abs(axis.z)<.9?new Vector3(0,0,1):new Vector3(0,1,0)).normalize();
-  const other=new Vector3().crossVectors(axis,lateral);
-  const ring=(center,r)=>circle(center,lateral,other,r);
-  const stations=[...model.sections].sort((l,r)=>l.t-r.t);
-  if(model.occupancy>0)for(let i=1;i<stations.length;i++){
-    const l=stations[i-1],r=stations[i];
-    const sleeve=part(null,'connection',model.occupancy,3.5);
-    // The narrower consecutive section determines the next implied cylinder.
-    const radius=Math.min(l.radius,r.radius);
-    sleeve.strip(ring(mix(a,b,l.t),radius),ring(mix(a,b,r.t),radius),j=>130+45*Math.cos(j*Math.PI/24));
-  }
-  for(const s of stations){
-    const center=v(featureCenter(model,s.id)),width=.032;
-    const back=center.clone().addScaledVector(axis,-width),front=center.clone().addScaledVector(axis,width);
-    const band=part(s.id,'section',.86,1.35);
-    band.strip(ring(back,s.radius),ring(front,s.radius),j=>117+48*Math.cos(j*Math.PI/24));
-    band.strip(ring(front,s.radius),ring(front,s.radius*.76),180);
-    band.strip(ring(back,s.radius),ring(back,s.radius*.76),147);
-    band.strip(ring(back,s.radius*.76),ring(front,s.radius*.76),102);
-  }
-  for(const [i,m] of [a,b].entries()){
-    const pin=part(i?'mount-b':'mount-a','mount',.85,1.3);
-    const x=new Vector3(1,0,0),y=new Vector3(0,1,0);
-    const back=m.clone().add(new Vector3(0,0,-.085)),front=m.clone().add(new Vector3(0,0,.085));
-    const loop=(p,r)=>circle(p,x,y,r);
-    pin.strip(loop(front,.145),loop(front,.069),176);
-    pin.strip(loop(back,.145),loop(back,.069),145);
-    pin.strip(loop(back,.145),loop(front,.145),j=>120+32*Math.cos(j*Math.PI/24));
-    pin.strip(loop(back,.069),loop(front,.069),97);
+  for(const body of [model,...model.pistons??[]]){
+    const id=body.id;
+    const [a,b]=spanMounts(model,body).map(v),axis=b.clone().sub(a).normalize();
+    const lateral=new Vector3().crossVectors(axis,Math.abs(axis.z)<.9?new Vector3(0,0,1):new Vector3(0,1,0)).normalize();
+    const other=new Vector3().crossVectors(axis,lateral);
+    const ring=(center,r)=>circle(center,lateral,other,r);
+    const stations=[...body.sections].sort((l,r)=>l.t-r.t);
+    if(body.occupancy>0)for(let i=1;i<stations.length;i++){
+      const l=stations[i-1],r=stations[i];
+      const sleeve=part(null,'connection',body.occupancy,3.5);
+      // The narrower consecutive section determines the next implied cylinder.
+      const radius=Math.min(l.radius,r.radius);
+      sleeve.strip(ring(mix(a,b,l.t),radius),ring(mix(a,b,r.t),radius),j=>130+45*Math.cos(j*Math.PI/24));
+    }
+    for(const s of stations){
+      const center=mix(a,b,s.t),width=.032;
+      const back=center.clone().addScaledVector(axis,-width),front=center.clone().addScaledVector(axis,width);
+      const band=part(featureId(id,s.id),'section',.86,1.35);
+      band.strip(ring(back,s.radius),ring(front,s.radius),j=>117+48*Math.cos(j*Math.PI/24));
+      band.strip(ring(front,s.radius),ring(front,s.radius*.76),180);
+      band.strip(ring(back,s.radius),ring(back,s.radius*.76),147);
+      band.strip(ring(back,s.radius*.76),ring(front,s.radius*.76),102);
+    }
+    for(const [i,m] of [a,b].entries()){
+      const pin=part(featureId(id,i?'mount-b':'mount-a'),'mount',.85,1.3);
+      const x=new Vector3(1,0,0),y=new Vector3(0,1,0);
+      const back=m.clone().add(new Vector3(0,0,-.085)),front=m.clone().add(new Vector3(0,0,.085));
+      const loop=(p,r)=>circle(p,x,y,r);
+      pin.strip(loop(front,.145),loop(front,.069),176);
+      pin.strip(loop(back,.145),loop(back,.069),145);
+      pin.strip(loop(back,.145),loop(front,.145),j=>120+32*Math.cos(j*Math.PI/24));
+      pin.strip(loop(back,.069),loop(front,.069),97);
+    }
   }
   return parts;
 }
@@ -69,7 +72,7 @@ export function buildHandles(parts) {
   const group=new Group();
   for(const part of parts){
     const points=[],colors=[];
-    const base=new Color(palette[part.id]??palette.section);
+    const base=new Color(part.kind==='mount'?palette['mount-a']:palette[part.id]??palette.section);
     for(const {points:polygon,tone} of part.faces){
       const color=base.clone().multiplyScalar(tone/175);
       for(let j=1;j<polygon.length-1;j++)for(const p of [polygon[0],polygon[j],polygon[j+1]]){
@@ -85,13 +88,17 @@ export function buildHandles(parts) {
   }
   return group;
 }
-export function paintPlate(canvas,layer,parts,view,world) {
-  const camera=new PerspectiveCamera(view.fov,1,view.near,view.far);
+export function viewCamera(view,aspect=1) {
+  const camera=new PerspectiveCamera(view.fov,aspect,view.near,view.far);
   camera.position.fromArray(view.position);camera.up.fromArray(view.up);camera.lookAt(v(view.target));
   camera.zoom=view.zoom;
   if(view.projection?.orthographic)createViewProjection({camera,target:()=>v(view.target)}).setOrthographic(true);
   else camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
+  return camera;
+}
+export function paintPlate(canvas,layer,parts,view,world) {
+  const camera=viewCamera(view);
   const size=canvas.width,ctx=canvas.getContext('2d'),buf=layer.getContext('2d');
   ctx.fillStyle='#b7b7b7';ctx.fillRect(0,0,size,size);
   const point=p=>{
