@@ -45,9 +45,33 @@ function attachmentCaps(edges,normal){
  return {triangles,openEdges,loops:loops.length};
 }
 function addCaps(leaf,triangles,id,normal,material,planes){
- const a=leaf.arrays,P=Array.from(a.positions),N=Array.from(a.normals??new Float32Array(P.length)),U=Array.from(a.uvs??new Float32Array(P.length/3*2)),I=Array.from(a.indices),M=Array.from(a.faceMaterial??new Uint8Array(I.length/3)),O=Array.from(leaf.faceInterfaces),S=leaf.faceSectionPlanes.slice();
- for(const [ti,t]of triangles.entries()){const start=P.length/3;for(const p of t){P.push(...p);N.push(...normal);U.push(p[0],p[1]);}I.push(start,start+1,start+2);M.push(material);O.push(id);S.push(planes[ti]);}
- leaf.arrays={positions:Float32Array.from(P),normals:Float32Array.from(N),uvs:Float32Array.from(U),indices:Uint32Array.from(I),faceMaterial:Uint8Array.from(M)};leaf.faceInterfaces=Int32Array.from(O);leaf.faceSectionPlanes=S;
+ const a=leaf.arrays,vertices=a.positions.length/3,faces=a.indices.length/3,capFaces=triangles.length;
+ const positions=new Float32Array(a.positions.length+capFaces*9);
+ const normalStart=a.normals?.length??a.positions.length,uvStart=a.uvs?.length??vertices*2;
+ const normals=new Float32Array(normalStart+capFaces*9);
+ const uvs=new Float32Array(uvStart+capFaces*6);
+ const indices=new Uint32Array(a.indices.length+capFaces*3);
+ const faceMaterial=new Uint8Array((a.faceMaterial?.length??faces)+capFaces);
+ const faceInterfaces=new Int32Array(leaf.faceInterfaces.length+capFaces);
+ const faceSectionPlanes=leaf.faceSectionPlanes.slice();
+ positions.set(a.positions);indices.set(a.indices);faceInterfaces.set(leaf.faceInterfaces);
+ if(a.normals)normals.set(a.normals);
+ if(a.uvs)uvs.set(a.uvs);
+ if(a.faceMaterial)faceMaterial.set(a.faceMaterial);
+ for(const [i,triangle] of triangles.entries()){
+  for(const [j,p] of triangle.entries()){
+   const n=3*i+j;
+   positions.set(p,a.positions.length+n*3);
+   normals.set(normal,normalStart+n*3);
+   uvs[uvStart+2*n]=p[0];uvs[uvStart+2*n+1]=p[1];
+   indices[a.indices.length+n]=vertices+n;
+  }
+  faceMaterial[faceMaterial.length-capFaces+i]=material;
+  faceInterfaces[leaf.faceInterfaces.length+i]=id;
+  faceSectionPlanes.push(planes[i]);
+ }
+ leaf.arrays={positions,normals,uvs,indices,faceMaterial};
+ leaf.faceInterfaces=faceInterfaces;leaf.faceSectionPlanes=faceSectionPlanes;
 }
 
 export function prepareWholeFracture(source,view,{cellExtent,strength=3000000,gravity=9.81,elasticModulus=1e10}={}){
