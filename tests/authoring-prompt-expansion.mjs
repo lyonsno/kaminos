@@ -40,7 +40,7 @@ test('an empty provider result is a visible failure, never a completed expansion
 test('weight download callbacks do not redraw the application when visible operation state is unchanged',async()=>{
  let notifications=0,callbacks;const gate=deferred();
  const c=prompt.createAuthoringPromptExpansion({changed:()=>{notifications++;},createHelper:x=>{callbacks=x;return{expand:()=>gate.promise,dispose:async()=>{}};}});
- const run=c.expand({prompt:'blue',model:'flux3'});await tick();const before=notifications;
+ const run=c.expand({prompt:'blue',model:'flux3'});await tick();callbacks.onProgress({phase:'model'});const before=notifications;
  for(let i=0;i<1000;i++)callbacks.onProgress({phase:'model',status:'progress',loaded:i});
  assert.equal(notifications,before,'unchanged status must not trigger whole-app redraw per download chunk');
  gate.resolve({text:'blue enamel kettle',partial:false});await run;assert.equal(c.read().status,'complete');
@@ -105,4 +105,15 @@ test('describe uses the viewed image; adoption disables conditioning, supports u
  assert.equal(ui.descriptionProvenance().source.source,'/viewed.png');
  assert.equal(ui.descriptionProvenance().result.text,'Copper kettle on white');
  nodes.get('asset-prompt-undo').onclick();assert.equal(nodes.get('asset-prompt').value,'old instruction');assert.equal(nodes.get('asset-use-reference').checked,true);
+});
+
+test('actual component bytes and prefill progress reach visible operation state',async()=>{
+ let callbacks;const gate=deferred();
+ const c=prompt.createAuthoringPromptExpansion({createHelper:x=>{callbacks=x;return{expand:()=>gate.promise,dispose:async()=>{}};}});
+ const run=c.expand({prompt:'kettle'});await tick();
+ callbacks.onProgress({phase:'model-file',file:'onnx/decoder_model_merged_q4f16.onnx_data',loadedBytes:536870912,totalBytes:1073741824,status:'progress'});
+ assert.match(c.read().progress,/decoder/i);assert.match(c.read().progress,/512 MiB/);assert.match(c.read().progress,/50%/);
+ callbacks.onProgress({phase:'prefill',promptTokens:314});assert.match(c.read().progress,/314 tokens/);assert.equal(c.read().status,'running');
+ callbacks.onProgress({phase:'decoding',generatedTokens:1});assert.match(c.read().progress,/1 token/);
+ gate.resolve({text:'Copper kettle',partial:false});await run;
 });

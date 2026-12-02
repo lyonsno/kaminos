@@ -75,7 +75,7 @@ function kitDouble(log){
  };
 }
 
-function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,modelWeights=null,loadFails=0,clock=undefined,onLoad=null,onGenerate=null}={}){
+function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,modelWeights=null,loadFails=0,clock=undefined,onLoad=null,onGenerate=null,onState=null}={}){
  let loadFailures=loadFails;
  let swapFailures=swapFails;const pipelines=[];
  let deliverFailures=deliverFails;
@@ -84,7 +84,7 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
  const device={features:new Set(features),queue:{submit(){}}};
  let loads=0,generations=[];const swaps=[];
  const service=createKleinAuthoringImageGeneration({
-  clock,context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
+  clock,changed:state=>onState?.(state),context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
   kit:async()=>kitDouble(log),
   weights:modelWeights|| (async()=>'/klein-weights'),
   createPipeline:(givenDevice,urls,model='flux2')=>{assert.equal(givenDevice,device,'klein must run on the host shared device');pipelines.push({...urls,model});
@@ -441,4 +441,11 @@ test('text-only generation retains image-description lineage without using image
  await h.service.run({prompt:'A blue kettle',seed:42,promptDescription:description});
  const saved=module.readPngProvenance(new Uint8Array(await h.delivered[0].file.arrayBuffer()));
  assert.deepEqual(saved.promptDescription,description);assert.equal(saved.reference,undefined);assert.equal(saved.prompt,'A blue kettle');
+});
+
+test('Flux load status names the file and actual bytes instead of hiding them',async()=>{
+ const states=[],h=harness({onState:state=>states.push(state)});
+ await h.service.run({prompt:'a kettle',seed:1});
+ const loading=states.find(state=>state.stage==='Loading weights');
+ assert.match(loading.progress,/dit\/double00.bin/);assert.match(loading.progress,/30 B \/ 120 B/);
 });

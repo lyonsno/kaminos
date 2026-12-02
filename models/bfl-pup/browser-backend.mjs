@@ -46,41 +46,72 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
   // Transformers.js4.2 resolves same-origin packages as paths. Its hub loader
   // deliberately skips direct HTTP URLs, then rejects them as invalid HF IDs.
   const packagePath=new URL(base).pathname;
+  const setupStarted=performance.now(),files=new Map();
+  const report=event=>onProgress({...event,timestampMs:Date.now()});
+  report({phase:'provenance'});
   const response=await fetch(base+'/provenance.json');
   if(!response.ok) throw Error(`Model provenance HTTP ${response.status}`);
   const provenance=await response.json();
   if(provenance.status!=='complete'||!provenance.source?.endsWith(BFL_SOURCE_REVISION)) throw Error('Package does not identify the exact completed BFL conversion.');
+  report({phase:'system-prompts'});
   const systemsResponse=await fetch(base+'/system_prompts.json');
   if(!systemsResponse.ok) throw Error(`BFL prompts HTTP ${systemsResponse.status}`);
   const systems=await systemsResponse.json();
   if(!systems.t2i||!systems.i2i) throw Error('BFL system prompts are incomplete.');
+  report({phase:'runtime'});
   const tf=await import(runtimeUrl);
+  // Observe the bodies the pinned loader actually consumes. Its optional
+  // progress_callback triggers extra metadata GETs with unread bodies; avoid it.
+  // A zero-buffer stream preserves backpressure without teeing model payloads.
+  const withLoadProgress=async action=>{
+    const previous=tf.env.fetch,fetchFile=previous??globalThis.fetch;
+    const observed=async(input,options)=>{
+      const url=new URL(input instanceof Request?input.url:input,base+'/');
+      const response=await fetchFile(input,options);
+      if(!url.href.startsWith(base+'/')||!response.ok||!response.body||options?.method==='HEAD')return response;
+      const file=decodeURIComponent(url.pathname.slice(new URL(base).pathname.length+1));
+      const length=response.headers.get('content-length'),encoding=response.headers.get('content-encoding');
+      const totalBytes=length!==null&&(!encoding||encoding==='identity')&&Number.isFinite(Number(length))?Number(length):null;
+      const row={file,loadedBytes:0,totalBytes,status:'downloading'};files.set(file,row);
+      let lastReport=-Infinity;
+      const update=force=>{const now=performance.now();if(force||now-lastReport>=100){lastReport=now;report({phase:'model-file',...row});}};
+      update(true);const reader=response.body.getReader();
+      const body=new ReadableStream({
+        async pull(controller){try{const {done,value}=await reader.read();
+          if(done){if(totalBytes!==null&&row.loadedBytes!==totalBytes)throw Error(`Incomplete model file ${file}: ${row.loadedBytes}/${totalBytes} bytes`);
+            row.status='downloaded';update(true);reader.releaseLock();controller.close();
+          }else{row.loadedBytes+=value.byteLength;update(false);controller.enqueue(value);}
+        }catch(error){row.status='failed';update(true);reader.releaseLock();controller.error(error);}},
+        async cancel(reason){row.status='cancelled';update(true);try{await reader.cancel(reason);}finally{reader.releaseLock();}},
+      },{highWaterMark:0});
+      const wrapped=new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+      Object.defineProperty(wrapped,'url',{value:response.url});return wrapped;
+    };
+    tf.env.fetch=observed;try{return await action();}finally{if(tf.env.fetch===observed)tf.env.fetch=previous;}
+  };
   // The route explicitly requests WebGPU; do not turn an unsupported model into
   // a successful result from another backend. Disable duplicate browser disk cache
   // for the local conversion trial; deployment can opt into a published asset cache.
   tf.env.useBrowserCache=false;
   tf.env.allowLocalModels=true;
-  onProgress({phase:'processor'});
-  const processor=await tf.AutoProcessor.from_pretrained(packagePath);
+  report({phase:'processor'});
+  const processor=await withLoadProgress(()=>tf.AutoProcessor.from_pretrained(packagePath));
   if(!processor.tokenizer)throw Error('The browser package must identify Qwen3VLProcessor, including its tokenizer.');
+  report({phase:'template'});
   const templateResponse=await fetch(base+'/chat_template.jinja');
   if(!templateResponse.ok)throw Error(`BFL chat template HTTP ${templateResponse.status}`);
   processor.chat_template=await templateResponse.text();
   if(!processor.chat_template.trim())throw Error('The BFL chat template is empty.');
-  let model=null,busy=false;
+  const setupMs=performance.now()-setupStarted;
+  let model=null,busy=false,visionMs=0,currentPromptTokens=0;
   async function load(){
     if(model)return;
-    onProgress({phase:'model'});
+    report({phase:'model'});
     let candidate;
     try{
-      candidate=await tf.Qwen3_5ForConditionalGeneration.from_pretrained(packagePath,{
+      candidate=await withLoadProgress(()=>tf.Qwen3_5ForConditionalGeneration.from_pretrained(packagePath,{
       device:'webgpu',dtype:{embed_tokens:'q4f16',vision_encoder:'fp16',decoder_model_merged:'q4f16'},
-      // Transformers.js4.2 aggregates progress by fetching local-file metadata
-      // through whole GET responses whose bodies it never consumes or cancels.
-      // With the authoring page's live streams this can exhaust the HTTP connection pool,
-      // blocking model loading and the page lease renewals. Keep phase/elapsed
-      // reporting; omit this optional preflight and let real loads read each body.
-    });
+      }));
     for(const [name,session] of Object.entries(candidate.sessions)){
       if(session.config?.device!=='webgpu')throw Error(`${name} did not select the WebGPU session.`);
     }
@@ -88,6 +119,7 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
     // The exported single-image graph takes source-equivalent position inputs.
     candidate.encode_image=async({pixel_values,image_grid_thw})=>{
       const grids=image_grid_thw.tolist(),features=[];
+      const visionStarted=performance.now();report({phase:'vision',imageCount:grids.length,patches:pixel_values.dims[0]});
       let offset=0;
       for(const grid of grids){
         const count=Number(grid[0])*Number(grid[1])*Number(grid[2]);
@@ -101,10 +133,11 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
         offset+=count;
       }
       if(offset!==pixel_values.dims[0])throw Error('Reference grid does not account for all image patches.');
+      visionMs+=performance.now()-visionStarted;report({phase:'prefill',promptTokens:currentPromptTokens});
       if(features.length===1)return features[0];
       const merged=tf.cat(features,0);for(const f of features)f.dispose();return merged;
     };
-      model=candidate;
+      model=candidate;report({phase:'model-ready'});
     }catch(error){await candidate?.dispose();throw error;}
   }
   return {
@@ -112,17 +145,23 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
     async expand({prompt,images=[],task='expand',signal,onText=()=>{}}){
       if(busy)throw Error('The prompt helper is already generating.');
       busy=true;const started=performance.now();let output=null,inputs=null,stopping=null;
+      visionMs=0;let firstTokenAt=null,generatedTokens=0,lastTokenReport=-Infinity;
       try{
         const messages=helperMessages(prompt,images.length,systems,task);
         if(signal?.aborted)throw signal.reason??Error('Prompt expansion cancelled.');
         const text=processor.apply_chat_template(messages,{add_generation_prompt:true,enable_thinking:false});
+        report({phase:'reference',referenceCount:images.length});
+        const preparationStarted=performance.now();
         const raw=await Promise.all(images.map(async image=>prepareReference(
           image instanceof tf.RawImage?image:await tf.RawImage.read(image),images.length,tf.RawImage)));
         // Original attachment order survives preparation and vision concatenation.
+        report({phase:'tokenize'});
         inputs=await processor(text,raw.length?raw:undefined,{padding:false,truncation:false});
-        const promptLength=inputs.input_ids.dims[1];
+        const promptLength=inputs.input_ids.dims[1];currentPromptTokens=promptLength;
+        const preparationMs=performance.now()-preparationStarted;
         if(signal?.aborted)throw signal.reason??Error('Prompt expansion cancelled.');
-        const modelReused=!!model;await load();
+        const modelReused=!!model,loadStarted=performance.now();await load();
+        const modelLoadMs=performance.now()-loadStarted;
         if(signal?.aborted)throw signal.reason??Error('Prompt expansion cancelled.');
         class GeneratedPresence extends tf.LogitsProcessor{
           _call(ids,logits){
@@ -135,12 +174,17 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
         const abort=()=>stopping.interrupt();signal?.addEventListener('abort',abort,{once:true});
         if(signal?.aborted)abort();
         const generationStarted=performance.now();
+        report({phase:'prefill',promptTokens:promptLength});
         let streamed='';
         try{
           output=await model.generate({...inputs,do_sample:false,max_new_tokens:3584,
             eos_token_id:[248046,248044],logits_processor:[new GeneratedPresence()],
             stopping_criteria:[stopping],return_dict_in_generate:true,
             streamer:new tf.TextStreamer(processor.tokenizer,{skip_prompt:true,skip_special_tokens:true,
+              token_callback_function:tokens=>{
+                const now=performance.now();firstTokenAt??=now;generatedTokens+=tokens.length;
+                if(generatedTokens===tokens.length||now-lastTokenReport>=100){lastTokenReport=now;report({phase:'decoding',generatedTokens});}
+              },
               callback_function:part=>{streamed+=part;onText(streamed);}})});
         }finally{signal?.removeEventListener('abort',abort);}
         const ids=output.sequences.tolist()[0].slice(promptLength);
@@ -148,7 +192,12 @@ export async function createBrowserPromptHelper({modelUrl,onProgress=()=>{},runt
         if(signal?.aborted)throw signal.reason??Error('Prompt expansion cancelled.');
         if(!expanded)throw Error('The prompt helper returned empty output.');
         const last=Number(ids.at(-1)),stopReason=[248046,248044].includes(last)?'eos':'output-limit';
-        return {task,modelReused,text:expanded,stopReason,partial:stopReason!=='eos',promptTokens:promptLength,generatedTokens:ids.length,
+        const finished=performance.now();
+        report({phase:'decoded',generatedTokens:ids.length});
+        return {task,modelReused,text:expanded,
+          timings:{setupMs,preparationMs,modelLoadMs,visionMs,prefillMs:firstTokenAt===null?null:Math.max(0,firstTokenAt-generationStarted-visionMs),decodeMs:firstTokenAt===null?null:finished-firstTokenAt,firstTokenMs:firstTokenAt===null?null:firstTokenAt-started},
+          timingScope:'Wall time; prefill is generate-to-first-token excluding separately measured vision; setup is helper creation, reused on resident requests.',
+          loading:{files:Array.from(files.values(),row=>({...row}))},stopReason,partial:stopReason!=='eos',promptTokens:promptLength,generatedTokens:ids.length,
           generationMs:performance.now()-generationStarted,totalMs:performance.now()-started,
           backend:'transformers.js/onnx-webgpu',modelRevision:BFL_SOURCE_REVISION,modelUrl:base,referenceCount:images.length,
           runtimeCompatibility:['Transformers.js4.2 text-only continuation delta'],

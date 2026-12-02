@@ -175,6 +175,9 @@ async function encodeCanvasPng(rgba,width,height){
   return canvas.convertToBlob({type:'image/png'});
 }
 
+const weightBytes=value=>value>=1073741824?`${(value/1073741824).toFixed(2)} GiB`:value>=1048576?`${(value/1048576).toFixed(0)} MiB`:value>=1024?`${(value/1024).toFixed(0)} KiB`:`${value} B`;
+const weightFileLabel=(name,loaded,total)=>`${name} · ${weightBytes(loaded)}${Number.isFinite(total)?` / ${weightBytes(total)}`:''}`;
+
 const errorIdentity=value=>({name:typeof value?.name==='string'?value.name:'Error',message:typeof value?.message==='string'?value.message:String(value)});
 
 export function createKleinAuthoringImageGeneration({context,deliver,weights,
@@ -232,7 +235,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
     await pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
-      set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
+      set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} · ${part} · ${weightFileLabel(name,loadedBytes,totalBytes)}`});
     });
     return {core,session,foreground,pipeline,base,app,level,model};
     }catch(error){
@@ -294,7 +297,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.level=null;
           set({stage:'Loading weights',percent:null,progress:`Loading the ${level} transformer…`});
           await loaded.pipeline.loadTransformer(`${loaded.base}/${KLEIN_WEIGHT_LEVELS[level]}`,(part,name,{loadedBytes,totalBytes})=>{
-            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${level} transformer`});});
+            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${level} transformer · ${weightFileLabel(name,loadedBytes,totalBytes)}`});});
           loaded.level=level;
           if(abort.signal.aborted)throw abort.signal.reason;
         }

@@ -10,14 +10,27 @@ export function promptExpansionMatches(request,current){
  return request?.model===current?.model&&referenceSource(request?.reference)===referenceSource(current?.reference);
 }
 
+const progressBytes=value=>value>=1073741824?`${(value/1073741824).toFixed(2)} GiB`:value>=1048576?`${(value/1048576).toFixed(0)} MiB`:value>=1024?`${(value/1024).toFixed(0)} KiB`:`${value} B`;
+export function promptHelperProgress(event){
+ const phase=event.phase;
+ if(phase==='model-file'){
+  const component=event.file.includes('decoder')?'decoder weights':event.file.includes('vision')?'vision encoder':event.file.includes('embed_tokens')?'token embeddings':'processor files';
+  const loaded=progressBytes(event.loadedBytes),total=Number.isFinite(event.totalBytes)?` / ${progressBytes(event.totalBytes)}`:'';
+  const percent=event.totalBytes>0?` (${Math.floor(event.loadedBytes/event.totalBytes*100)}%)`:'';
+  return {progress:`${event.status==='downloaded'?'Read':event.status==='failed'?'Failed reading':'Reading'} ${component} · ${loaded}${total}${percent}`,progressDetail:event.status==='downloaded'?`${event.file} · File read complete; model initialization may still be running.`:event.file};
+ }
+ const labels={provenance:'Checking model package', 'system-prompts':'Reading helper instructions',runtime:'Loading browser inference runtime',processor:'Loading tokenizer and image processor',template:'Reading chat template',model:'Loading model files and initializing WebGPU sessions', 'model-ready':'WebGPU model initialized',resident:'Using the resident prompt helper',tokenize:'Tokenizing prompt and image inputs',reference:event.referenceCount?'Preparing reference image inputs':'Preparing prompt inputs',vision:`Encoding image · ${event.patches??'?'} patches`,prefill:`Prefill · ${event.promptTokens??'?'} tokens`,decoding:`Generating · ${event.generatedTokens} token${event.generatedTokens===1?'':'s'}`,decoded:`Decoded ${event.generatedTokens} tokens`};
+ return {progress:labels[phase]||'Loading the prompt helper…',progressDetail:phase==='prefill'?'Processing the input before the first output token. This ONNX route does not expose per-layer progress.':''};
+}
+
 // Application operation, independent of the provider's runtime/device ownership.
 // A provider expands {prompt,images,signal,onText} and disposes its own resources.
 export function createAuthoringPromptExpansion({createHelper,changed=()=>{},blocked=()=>null,clock=()=>performance.now(),keepLoaded=false}){
- let active=false,abort=null,bypass=null,helper=null,started=null,state={status:'idle',draft:'',request:null,result:null,error:null};
+ let active=false,abort=null,bypass=null,helper=null,started=null,phaseStarted=null,state={status:'idle',draft:'',request:null,result:null,error:null};
  const set=patch=>{if(Object.entries(patch).every(([key,value])=>Object.is(state[key],value)))return;state={...state,...patch};changed();};
  return {
   busy:()=>active,
-  read:()=>({...state,keepLoaded,resident:!!helper?.resident,elapsedMs:started===null?null:active?clock()-started:state.elapsedMs}),
+  read:()=>({...state,phaseElapsedMs:active&&phaseStarted!==null?clock()-phaseStarted:null,keepLoaded,resident:!!helper?.resident,elapsedMs:started===null?null:active?clock()-started:state.elapsedMs}),
   async setKeepLoaded(value){if(active)throw Error('Finish the prompt expansion before changing residency.');keepLoaded=!!value;if(!keepLoaded){await helper?.dispose();helper=null;}changed();},
   async unload(){if(active)throw Error('Finish the prompt expansion before unloading.');await helper?.dispose();helper=null;changed();},
   async dispose(){if(active)abort.abort(Error('Prompt page closed.'));await helper?.dispose();helper=null;},
@@ -34,12 +47,16 @@ export function createAuthoringPromptExpansion({createHelper,changed=()=>{},bloc
    if(!['queue','outside'].includes(admission))throw Error('Choose queued or outside-queue execution');
    const request={task,prompt:String(prompt),model,reference:reference?structuredClone(reference):null,admission};
    active=true;abort=new AbortController();bypass=new AbortController();started=clock();
-   set({status:'loading',request,draft:'',result:null,error:null,elapsedMs:null,coordination:null,queue:null,progress:'Loading the prompt helper…'});
+   set({status:'loading',request,draft:'',result:null,error:null,elapsedMs:null,coordination:null,queue:null,phase:null,progressDetail:'',progress:'Loading the prompt helper…'});
    try{
-    helper??=await createHelper({keepLoaded,onProgress:event=>set({status:'loading',...(event.phase==='unconfigured'?{coordination:'Shared GPU coordination is unavailable on this server.'}:event.phase==='outside-queue'?{coordination:'Running outside Greenroom by your choice.'}:{}),progress:event.phase==='resident'?'Using the loaded prompt helper…':'Loading the prompt helper…'}),
+    helper??=await createHelper({keepLoaded,onProgress:event=>{
+      if(event.phase!==state.phase)phaseStarted=clock();
+      set({status:['reference','tokenize','vision','prefill','decoding','decoded'].includes(event.phase)?'running':'loading',phase:event.phase,
+       ...(event.phase==='unconfigured'?{coordination:'Shared GPU coordination is unavailable on this server.'}:event.phase==='outside-queue'?{coordination:'Running outside Greenroom by your choice.'}:{}),...promptHelperProgress(event)});
+     },
      onWait:wait=>set({status:'waiting',queue:wait,progress:`Greenroom queue${Number.isInteger(wait.position)?` · position ${wait.position}`:''}${wait.queueHeld?' · held by operator':''}${wait.paused?' · paused':''}${wait.heldBy?.length?' · GPU held by '+wait.heldBy.join(', '):''}`})});
     const result=await helper.expand({task,prompt:request.prompt,images:reference?[referenceSource(reference)]:[],signal:abort.signal,admission,bypassSignal:bypass.signal,
-     onText:text=>set({status:'running',draft:text,progress:task==='describe'?'Describing the image…':'Expanding your request…'})});
+     onText:text=>set({status:'running',draft:text,progress:state.phase==='decoding'?state.progress:task==='describe'?'Describing the image…':'Expanding your request…'})});
     if(typeof result?.text!=='string'||!result.text.trim())throw Error('The prompt helper returned an empty expansion');
     // Preserve the result before cleanup so a handback/disposal error cannot erase it.
     set({result,draft:result.text,...(result.gpuLease?.status==='bypassed'?{coordination:'Ran outside Greenroom by your choice.'}:{})});if(!keepLoaded){await helper.dispose();helper=null;}
@@ -62,7 +79,7 @@ export function createAuthoringPromptExpansion({createHelper,changed=()=>{},bloc
 export function installAuthoringPromptExpansion({document,controller,assets,imageController,changed=()=>{},reference=()=>assets.read({selectionOnly:true}).selected,describeReference=reference}){
  const byId=id=>document.getElementById(id),prompt=byId('asset-prompt');
  const root=document.createElement('div');root.className='asset-prompt-help';
- root.innerHTML=`<div class="asset-prompt-help-actions"><button type="button" id="asset-image-describe" title="Describe the selected image into an editable prompt using the browser BFL helper">Describe as prompt</button><button type="button" id="asset-prompt-expand" title="BFL’s FLUX.3 prompt helper">Expand prompt</button><button type="button" id="asset-prompt-cancel" hidden>Cancel expansion</button><button type="button" id="asset-prompt-undo" hidden>Undo expansion</button></div><div id="asset-prompt-help-status" role="status" aria-live="polite"></div><textarea id="asset-prompt-draft" aria-label="Expanded prompt draft" rows="5" hidden></textarea><button type="button" id="asset-prompt-use" hidden>Use expanded prompt</button>`;
+ root.innerHTML=`<div class="asset-prompt-help-actions"><button type="button" id="asset-image-describe" title="Describe the selected image into an editable prompt using the browser BFL helper">Describe as prompt</button><button type="button" id="asset-prompt-expand" title="BFL’s FLUX.3 prompt helper">Expand prompt</button><button type="button" id="asset-prompt-cancel" hidden>Cancel expansion</button><button type="button" id="asset-prompt-undo" hidden>Undo expansion</button></div><div id="asset-prompt-help-status" role="status" aria-live="polite"></div><div id="asset-prompt-help-detail"></div><textarea id="asset-prompt-draft" aria-label="Expanded prompt draft" rows="5" hidden></textarea><button type="button" id="asset-prompt-use" hidden>Use expanded prompt</button>`;
  prompt.insertAdjacentElement('afterend',root);
  const admissionControls=document.createElement('div');admissionControls.className='asset-prompt-residency';
  admissionControls.innerHTML=`<label title="Start without waiting for Greenroom. This can overlap another job and share its GPU and memory."><input type="checkbox" id="asset-prompt-outside-queue"> Run outside queue</label><button type="button" id="asset-prompt-skip-queue" hidden title="Remove this expansion from the queue and start it alongside any current job">Run outside queue now</button>`;root.append(admissionControls);
@@ -107,6 +124,7 @@ export function installAuthoringPromptExpansion({document,controller,assets,imag
   if(state.coordination)message+=` · ${state.coordination}`;
   if(state.elapsedMs!==null)message+=` · ${(state.elapsedMs/1000).toFixed(1)} s${busy?' elapsed':''}`;
   byId('asset-prompt-help-status').textContent=message;
+  byId('asset-prompt-help-detail').textContent=busy?`${state.progressDetail||''}${state.phaseElapsedMs!==null&&state.phase?` · ${(state.phaseElapsedMs/1000).toFixed(1)} s in this phase`:''}`:'';
   byId('asset-prompt-help-status').classList.toggle('error',state.status==='failed');
   if(state.status==='waiting'&&lastStatus!=='waiting')admissionControls.scrollIntoView?.({block:'nearest'});
   lastStatus=state.status;
