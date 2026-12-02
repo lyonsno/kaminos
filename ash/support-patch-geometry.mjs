@@ -35,7 +35,7 @@ export function supportPatchTile(field, support, i, j) {
 
 // Slice the same two triangles used by the renderer at the query's axial X.
 // The slice intersects a vertical ray in at most two segments per quad.
-export function intersectRailTile(tile, x, z) {
+export function intersectRailTile(tile, x, z, ceiling) {
   if (z < tile.minZ || z > tile.maxZ) return null;
   const {positions, heights, nu, nv, loU, hiU, loV, hiV} = tile;
   const stride = nu + 1;
@@ -59,7 +59,9 @@ export function intersectRailTile(tile, x, z) {
       if (z < left || z > right || right <= left) return;
       const t = (z - left) / (right - left);
       const y = mix(ya, yb, t);
-      if (!hit || y > hit.y) hit = {y, u: mix(loU, hiU, (col + fraction) / nu), v: mix(vLeft, vRight, t)};
+      if (y <= ceiling && (!hit || y > hit.y)) {
+        hit = {y, u: mix(loU, hiU, (col + fraction) / nu), v: mix(vLeft, vRight, t)};
+      }
     };
     if (z >= za && z <= zb) test(za, zb, v0, vm, coordinate(a, b, 1), coordinate(c, b, 1));
     if (z >= zb && z <= zc) test(zb, zc, vm, v1, coordinate(c, b, 1), coordinate(c, d, 1));

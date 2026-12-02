@@ -84,5 +84,36 @@ test('fallout lands on the rendered pipe coating beyond the bare pipe footprint'
   assert.equal(field.active(),false);
   assert.equal(field.patchCount('floor'),0);
   close(field.volume(),total);
+  const below=hit.y-.004;
+  assert.equal(field.column(x,z,below).support,'floor');
+  field.emit({x,y:below,z,volume:.00001});
+  field.advance(1/30);
+  assert.equal(field.parcels.length,1);
+  for(let i=0;i<120&&field.active();i++)field.advance(1/30);
+  assert.equal(field.patchCount('floor'),1);
+  close(field.volume(),total+.00001);
+ } finally {surface.dispose();}
+});
+
+test('pipe receiving covers the actual Float32 seam between axial tiles',async()=>{
+ const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+ const {Raycaster,Vector3}=await import('../lib/three.core.js');
+ const rail={x:0,y:.44,z:-.62,radius:.063,length:1.6};
+ const field=createFlumpf({rail});
+ for(let i=-35;i<-28;i++)for(let j=-5;j<=4;j++){
+  field.add('rail',(i+.5)*field.pitch,(j+.5)*field.pitch,.005*field.pitch**2);
+ }
+ const surface=createSupportPatchSurface();
+ try {
+  surface.update(field);
+  surface.root.updateMatrixWorld(true);
+  for(const x of [-.64000001,-.64,-.63999999,-.63999998]){
+   const z=rail.z-.06537;
+   const hits=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(surface.root,true);
+   assert.ok(hits.length);
+   const hit=field.column(x,z,1);
+   assert.equal(hit.support,'rail',String(x));
+   assert.ok(Math.abs(hit.y-hits[0].point.y)<1e-6);
+  }
  } finally {surface.dispose();}
 });

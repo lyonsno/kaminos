@@ -145,16 +145,24 @@ export function createFlumpf({
     const u = x - rail.x;
     if (Math.abs(u) < railU && ceiling >= rail.y) {
       const i = Math.floor(u / tileSize);
+      const axial = [i];
+      // The rendered endpoints are rounded to f32. At the shared endpoint,
+      // either adjacent tile can contain the visible triangle.
+      if (x <= Math.fround(rail.x + i * tileSize)) axial.push(i - 1);
+      if (x >= Math.fround(rail.x + (i + 1) * tileSize)) axial.push(i + 1);
       const across = (z - rail.z) / rail.radius;
       let top = null;
       if (Math.abs(across) < 1) {
         const angle = Math.asin(across);
-        top = {u, v: angle * rail.radius, y: rail.y + rail.radius * Math.cos(angle)};
+        const y = rail.y + rail.radius * Math.cos(angle);
+        if (y <= ceiling) top = {u, v: angle * rail.radius, y};
       }
-      for (let j = Math.floor(-railV / tileSize); j < Math.ceil(railV / tileSize); j++) {
-        const tile = railTile(i, j);
-        const hit = tile && intersectRailTile(tile, x, z);
-        if (hit && (!top || hit.y > top.y)) top = hit;
+      for (const column of axial) {
+        for (let j = Math.floor(-railV / tileSize); j < Math.ceil(railV / tileSize); j++) {
+          const tile = railTile(column, j);
+          const hit = tile && intersectRailTile(tile, x, z, ceiling);
+          if (hit && (!top || hit.y > top.y)) top = hit;
+        }
       }
       if (top && top.y >= floor) {
         return {support: 'rail', ...top, v: clamp(top.v, -railV + 1e-12, railV - 1e-12)};
