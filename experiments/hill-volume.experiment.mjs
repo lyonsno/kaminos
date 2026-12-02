@@ -25,6 +25,7 @@ export default {
    floor.material.color.set(0xffffff);floor.material.vertexColors=true;
   }else if(model.config.fixture!=='hundred-rocks'){floor.geometry.dispose();floor.geometry=new THREE.BoxGeometry(4.8,.12,4.8);floor.position.set(0,-.07,.5);}else{const c=model.config,w=c.dimensions[0]*c.cell,d=c.dimensions[2]*c.cell;floor.geometry.dispose();floor.geometry=new THREE.BoxGeometry(w,.12,d);floor.position.set(c.origin[0]+w/2,-.07,c.origin[2]+d/2);}};syncFloor();
   let asset,renderObjects=[],attributes=[],nodes=[],status,playButton,growthToggle,contactToggle,rockSelect,soilHeightInput,soilHeightLabel,soilHeightDragging=false,soilHeightPending=false,collisionSelect,scalePanel,scaleInfo,scaleMessage,scaleRejection,scaleDraft=false,scalePending=false,scaleFields=[];
+  let syncFormation=()=>{};
   const scaleValues=()=>model.config.scale??{width:model.config.dimensions[0]*model.config.cell,depth:model.config.dimensions[2]*model.config.cell,height:model.config.dimensions[1]*model.config.cell,cell:model.config.cell,spacing:model.config.spacing,rocks:model.bodies.length,freeRocks:0};
   const scaleConfig=patch=>{
    if(model.config.fixture!=='hundred-rocks')throw Error('Choose the rock pile to tune scale');
@@ -73,7 +74,7 @@ export default {
   }
   floor.onBeforeRender=r=>{if(disposed)return;renderer=r;releaseRenderer(r);if(starting||solver||error)return;starting=initialize(r).catch(e=>{error=e.message;playing=false;sync();session.redraw();});};
   try{asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:model.source,type:'experiment'}});}catch(e){floor.geometry.dispose();floor.material.dispose();await session.dispose();throw e;}
-  const sectionView=()=>({position:[4.5,7.25,6.0],target:[0,4.25,0],fov:42});
+  const sectionView=()=>({position:[4.8,6.9,6.2],target:[.2,3.55,.8],fov:42});
   const basinView=()=>({position:[25,20,29],target:[4,3,-3],fov:42});
   const defaultView=()=>watershed?sectionView():model.config.scale?{position:[model.config.scale.width*1.12,Math.max(5,model.config.scale.height*1.16),model.config.scale.depth*1.11],target:[0,.8,0],fov:42}:model.config.fixture==='hundred-rocks'?{position:[7.5,5.0,8.5],target:[0,.8,0],fov:42}:{position:[4.5,3.1,5.0],target:[0,.55,.45],fov:42};session.setView(inputs.view??defaultView());
   async function requireSolver(){await starting;if(!solver)throw Error(error||'Material source is not mounted');if(disposed)throw Error('Specimen disposed');return solver;}
@@ -102,7 +103,7 @@ export default {
    async pushRock(){const s=await requireSolver();const velocity=[settings.rockPushX,settings.rockPushY,settings.rockPushZ];s.pushRock(settings.rock,velocity);record({kind:'hill-volume.rock-impulse',rock:settings.rock,velocity});return runSteps(1);},
    async setGrowth(value){if(typeof value!=='boolean')throw Error('Growth enabled must be boolean');const s=await requireSolver();growthEnabled=value;s.setDrive(value?settings.growthRate:0);sync();record({kind:'hill-volume.growth',rate:value?settings.growthRate:0});return read();},
    async weather(){playing=false;const s=await requireSolver();await s.done();await s.synchronizeModel();const result=weatherBody(model,settings.rock,settings.weatherDepth);s.dispose();solver=null;releaseDisplay();generation++;starting=initialize(renderer).catch(e=>{error=e.message;throw e;});await starting;record({kind:'hill-volume.weather',rock:settings.rock,depth:settings.weatherDepth,...result});sync();return{...read(),weathering:result};},
-   async reset(nextConfig=initialConfig,resume=playing){const nextSection=watershed?await watershed.prepare(nextConfig):null;const nextModel=nextSection?.model??makeVolumeSpecimen(nextConfig,limits());playing=false;growthEnabled=false;if(solver){await solver.done().catch(()=>{});solver.dispose();solver=null;}initialConfig=nextConfig;section=nextSection;model=nextModel;playback=clock();settings.rock=Math.min(settings.rock,model.bodies.length-1);syncFloor();releaseDisplay();generation++;playback.reset();error=null;starting=null;if(renderer){starting=initialize(renderer).catch(e=>{error=e.message;sync();session.redraw();throw e;});await starting;}playing=resume;sync();session.redraw();record({kind:'hill-volume.reset'});return read();},
+   async reset(nextConfig=initialConfig,resume=playing){const nextSection=watershed?await watershed.prepare(nextConfig):null;const nextModel=nextSection?.model??makeVolumeSpecimen(nextConfig,limits());playing=false;growthEnabled=false;if(solver){await solver.done().catch(()=>{});solver.dispose();solver=null;}initialConfig=nextConfig;section=nextSection;model=nextModel;syncFormation();playback=clock();settings.rock=Math.min(settings.rock,model.bodies.length-1);syncFloor();releaseDisplay();generation++;playback.reset();error=null;starting=null;if(renderer){starting=initialize(renderer).catch(e=>{error=e.message;sync();session.redraw();throw e;});await starting;}playing=resume;sync();session.redraw();record({kind:'hill-volume.reset'});return read();},
    frame(){session.setView(defaultView());session.redraw();return read();},
    async snapshot(){await operationTail;return(await requireSolver()).snapshot();},
    recipe(){return{config:watershed?{jointSpacing:section.account.jointSpacing,exposure:section.account.exposure}:{...initialConfig,fixture:model.config.fixture,collision:model.config.collision,...(model.config.scale?{scale:model.config.scale}:{})},settings:{...settings},view:session.readView(),anchorsVisible,playing};},
@@ -152,21 +153,21 @@ export default {
   return{read,operations,
    mount({root:panel,document,invoke}){
     if(watershed){
-     const summary=document.createElement('p');summary.setAttribute('role','status');
+     const summary=document.createElement('p'),inputsByKey=new Map();summary.setAttribute('role','status');
      const hint=document.createElement('p');hint.textContent='Drag and flick a loose slab. Changing either input rebuilds the same hillside. Zero exposure shows the intact bed.';panel.append(hint);
-     const show=()=>{const a=section.account;summary.textContent=a.freeSlabs+' released slabs at '+a.effectiveSpacing.toFixed(2)+' m actual spacing · '+a.releasedMass.toFixed(0)+' kg rock · '+a.fineMass.toFixed(0)+' kg fines';};
+     syncFormation=()=>{const a=section.account;for(const [key,input] of inputsByKey)input.value=a[key];summary.textContent=a.freeSlabs+' released slabs at '+a.effectiveSpacing.toFixed(2)+' m actual spacing · '+a.releasedMass.toFixed(0)+' kg rock · '+a.fineMass.toFixed(0)+' kg fines';};
      for(const [key,label,step,min,max] of [['jointSpacing','Joint spacing (m)',.05,.2,1.8],['exposure','Erosion exposure',.05,0,1]]){
       const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');
-      grip.textContent=label;input.type='number';input.min=min;input.max=max;input.step=step;input.value=section.account[key];input.setAttribute('aria-label',label);row.append(grip,input);panel.append(row);
+      inputsByKey.set(key,input);grip.textContent=label;input.type='number';input.min=min;input.max=max;input.step=step;input.value=section.account[key];input.setAttribute('aria-label',label);row.append(grip,input);panel.append(row);
       scaleFields.push({scrub:host.controls.installNumberDrag({input,grip,step})});
-      input.addEventListener('change',async()=>{const value=input.valueAsNumber;try{await invoke('setFormation',{[key]:value});show();}catch(e){summary.textContent=e.message;}input.value=section.account[key];});
+      input.addEventListener('change',async()=>{const value=input.valueAsNumber;try{await invoke('setFormation',{[key]:value});}catch(e){summary.textContent=e.message;}input.value=section.account[key];});
      }
      for(const [label,op] of [['Frame watershed','frameWatershed'],['Frame ledge','frame'],['Reset section','reset'],['Pause','setPlaying']]){
       const b=document.createElement('button');b.type='button';b.textContent=label;panel.append(b);
       if(op==='setPlaying')playButton=b;
       b.addEventListener('click',()=>invoke(op,...(op==='setPlaying'?[!playing]:[])).catch(e=>{summary.textContent=e.message;}));
      }
-     panel.append(summary);show();status=document.createElement('p');panel.append(status);sync();return;
+     panel.append(summary);syncFormation();status=document.createElement('p');panel.append(status);sync();return;
     }
     const description=document.createElement('p');description.textContent='3D material specimen · drag a free rock and flick on release. Pause to inspect or step exactly.';panel.append(description);
     const fixtureSelect=document.createElement('select');fixtureSelect.setAttribute('aria-label','Material specimen');for(const [value,label] of [['outcrop','Small outcrop'],['hundred-rocks','Rock pile']]){const o=document.createElement('option');o.value=value;o.textContent=label;fixtureSelect.append(o);}fixtureSelect.value=model.config.fixture;fixtureSelect.addEventListener('change',()=>invoke('setFixture',fixtureSelect.value).catch(e=>{error=e.message;sync();}));panel.append(fixtureSelect);const soilControl=document.createElement('label');soilHeightLabel=document.createElement('span');soilHeightInput=document.createElement('input');soilHeightInput.type='range';soilHeightInput.min='.18';soilHeightInput.step='.01';soilHeightInput.setAttribute('aria-label','Initial soil height');soilHeightInput.addEventListener('input',()=>{soilHeightLabel.textContent='Initial soil height · '+Number(soilHeightInput.value).toFixed(2)+' m (resets on release)';});soilHeightInput.addEventListener('pointerdown',()=>{soilHeightDragging=true;});for(const type of ['pointerup','pointercancel','blur'])soilHeightInput.addEventListener(type,()=>{soilHeightDragging=false;});soilHeightInput.addEventListener('change',()=>{soilHeightPending=true;invoke('setSoilHeight',Number(soilHeightInput.value)).catch(e=>{error=e.message;}).finally(()=>{soilHeightPending=false;sync();});});soilControl.append(soilHeightLabel,soilHeightInput);panel.append(soilControl);
