@@ -29,7 +29,6 @@ struct ParticleDetailParams {
  controls:vec4<f32>, // x: strength, y: scale, z: coreShift, w: smokeCarve
  flags:vec4<f32>,    // x: burialFade, y: tapsMode (0=auto,1=1-tap,2=2-tap), z: spaceMode (0=carrier,1=world), w: advectY (world units, frozen when paused)
 }
-@group(0) @binding(15) var<storage,read> detailGenerations:array<u32>;
 @group(0) @binding(17) var<uniform> detailParams:ParticleDetailParams;
 @group(0) @binding(18) var detailVolume:texture_3d<f32>;
 @group(0) @binding(19) var detailSampler:sampler;
@@ -416,10 +415,9 @@ export function createParticleDetailResources(device,{size=64}={}){
    uniformData[7]=advectY;
    device.queue.writeBuffer(params,0,uniformData);
   },
-  entries(birthGenerations){
+  entries(){
    ensure();
    return [
-    {binding:15,resource:{buffer:birthGenerations}},
     {binding:17,resource:{buffer:params}},
     {binding:18,resource:texture.createView({dimension:'3d'})},
     {binding:19,resource:sampler},

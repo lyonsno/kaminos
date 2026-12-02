@@ -38,9 +38,12 @@ function inactiveControls(settings,inspectingNeighbors){
     ...(!settings.maxFootprint?['largeSupportFade']:[]),
     ...(!settings.liveTimings?['timingEvery']:[]),
     ...(settings.exchangeSpacing>0?['exchangeCellSize']:[]),
-    ...(settings.debugView>0?['detailStrength','detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
+    ...(settings.debugView>0?['detailStrength','detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau','tightSupportCutoff']:[]),
     ...(settings.detailStrength<=0?['detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade']:[]),
     ...(!settings.depthMode?['detailBurialFade']:[]),
+    ...(inspectingNeighbors?['overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau']:[]),
+    ...(settings.overdrawTargetPx<=0?['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau']:[]),
+    ...(settings.overdrawThinStrength<=0?['overdrawMinKeep','overdrawMaxTau']:[]),
    ]);
 }
 export default {
@@ -331,7 +334,7 @@ export default {
    const measure=document.createElement('button'),timing=document.createElement('pre');measure.textContent='Measure particle passes';measure.title='GPU timestamps for one native frame. Includes acquisition, update, births, raster, resolve and presentation. These are GPU intervals and may overlap or include waits for inputs; they are not additive exclusive costs. A running simulation advances one real step; a paused one stays paused.';timing.style.cssText='font-size:.75em;white-space:pre;overflow:auto;min-height:1.2em';measure.addEventListener('click',async()=>{measure.disabled=true;try{const r=await invoke('measure');timing.textContent=r.ok?Object.entries(r.passes).map(([name,ms])=>name.padEnd(12)+ms.toFixed(3)+' ms').join('\n')+'\n'+(r.paused?'Held draw (no simulation advance)':'Advancing draw')+'; intervals may include waits':r.reason;}catch(e){timing.textContent=e.message;}finally{measure.disabled=false;}});
    notice=document.createElement('p');notice.setAttribute('role','status');notice.style.cssText='font-size:.85em';root.append(notice);
    function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
-    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade'];
+    const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawThinStrength','overdrawMinKeep'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.';grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
     const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:v});
@@ -459,6 +462,12 @@ export default {
    control('Emission edge softness','emissionEdgeSoftness','Fraction of the finite emission footprint tapered smoothly at its edge. 0 uses the hard support boundary; 1 tapers across the full support. Normalization preserves the integrated contribution.',{step:.05});
    control('Extinction profile falloff','extinctionFalloff','Shape of the soot extinction footprint, independently from emission. 1 is Gaussian. The same normalized profile is used by particle visibility deposition and optical transfer.',{step:.05});
    control('Extinction edge softness','extinctionEdgeSoftness','Fraction of the finite extinction footprint tapered smoothly to its boundary. Normalization preserves the integrated optical thickness while changing its spatial distribution.',{step:.05});
+   section('Overdraw and support bounds');
+   control('Overdraw thinning target (px)','overdrawTargetPx','Display-pixel 5σ diameter above which overlapping large carriers are stochastically thinned instead of clamping their footprint into beads. Surviving carriers are smoothly compensated so expected emission and extinction stay conserved across both depth deposition and shading. 0 disables thinning; set Footprint ceiling to 0 to let large carriers keep their true world size.',{step:1,digits:1});
+   control('Thinning strength','overdrawThinStrength','Thinning exponent above the target diameter: 1 keeps expected fragment overdraw constant (1 / area) regardless of footprint size or zoom; 0.5 thins more gently (1 / diameter); 0 disables thinning.',{step:.05,digits:2});
+   control('Minimum keep fraction','overdrawMinKeep','Lower floor on per-carrier survival probability (e.g. 0.05 caps thinning at 20×). Bounds Monte Carlo variance on very large close-up footprints.',{step:.01,digits:3,min:.001});
+   control('Max survivor optical depth','overdrawMaxTau','Per-survivor peak optical ceiling (caps survivor optical depth at maxTau and intrinsic emission at 2× maxTau). Automatically raises keep probability on optically thick or individually bright carriers so thinning never produces opaque polka-dot bricks, self-occlusion bias, or tone-mapped fireflies.',{step:.05,digits:2,min:.01});
+   control('Tight support cutoff','tightSupportCutoff','Trim each carrier quad in the vertex shader from ±2.5σ down to the exact conservative radius where peak emission, scatter and extinction drop below this optical cutoff, and skip zero-soot flame quads in depth deposition. 0 keeps the full ±2.5σ square.',{step:.0001,digits:5});
    section('Volumetric detail (Play 2)');
    control('Detail strength','detailStrength','Amplitude of 3D volumetric curl-billow sub-primitive modulation inside each carrier ellipsoid. 0 preserves the exact smooth Gaussian baseline with zero extra shader cost.',{step:.05});
    const detailSpaceRow=document.createElement('label'),detailSpace=document.createElement('select'),detailSpaceLabel=document.createElement('span');

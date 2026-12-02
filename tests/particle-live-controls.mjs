@@ -355,3 +355,35 @@ test('volumetric detail controls stay gated at zero, scrub live without pool res
   assert.equal(saved.particles.detailScale,2.2);
  }finally{await x.dispose();}
 });
+
+test('overdraw thinning and tight support controls stay gated when off, scrub live without pool reset and snapshot cleanly',async()=>{
+ const x=await mounted();
+ try{
+  const keys=['overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau','tightSupportCutoff'];
+  for(const key of keys)assert.ok(x.field(key),'missing overdraw control '+key);
+  assert.equal(x.field('overdrawTargetPx').disabled,false);
+  assert.equal(x.field('tightSupportCutoff').disabled,false);
+  for(const key of ['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau'])assert.equal(x.field(key).disabled,true,key+' starts inactive when overdrawTargetPx is 0');
+  x.owner.operations.setOptions({overdrawTargetPx:16,tightSupportCutoff:.003});
+  for(const key of ['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau'])assert.equal(x.field(key).disabled,false,key+' activates when overdrawTargetPx > 0');
+  x.owner.operations.setOptions({overdrawThinStrength:0});
+  assert.equal(x.field('overdrawMinKeep').disabled,true,'minKeep gates when thinning strength is 0');
+  assert.equal(x.field('overdrawMaxTau').disabled,true,'maxTau gates when thinning strength is 0');
+  x.owner.operations.setOptions({overdrawThinStrength:.85,overdrawMinKeep:.08,overdrawMaxTau:.4});
+  assert.equal(x.accepted().overdrawTargetPx,16);
+  assert.equal(x.accepted().overdrawThinStrength,.85);
+  assert.equal(x.accepted().overdrawMinKeep,.08);
+  assert.equal(x.accepted().overdrawMaxTau,.4);
+  assert.equal(x.accepted().tightSupportCutoff,.003);
+  assert.equal(x.trace.reset.length,0,'live overdraw edits must never clear retained carriers');
+  x.owner.operations.setOptions({debugView:2});
+  for(const key of keys)assert.equal(x.field(key).disabled,true,key+' disables in diagnostic material views');
+  x.owner.operations.setOptions({debugView:0});
+  const saved=x.owner.snapshotInputs();
+  assert.equal(saved.particles.overdrawTargetPx,16);
+  assert.equal(saved.particles.overdrawThinStrength,.85);
+  assert.equal(saved.particles.overdrawMinKeep,.08);
+  assert.equal(saved.particles.overdrawMaxTau,.4);
+  assert.equal(saved.particles.tightSupportCutoff,.003);
+ }finally{await x.dispose();}
+});
