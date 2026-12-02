@@ -94,6 +94,7 @@ function installOpening({host, session, asset, place, guides, view, record, seed
   let toolbar;
   let toolLayout;
   let pointer = null;
+  let pendingPick = null;
   let consumeClick = false;
   let syncPanel = () => {};
 
@@ -164,16 +165,18 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     const hits = visibleSceneIntersections({
       roots, raycaster, camera: host.scene.camera(), viewport: canvas.getBoundingClientRect(),
     });
-    // A presented surface with deferred picking retains the native press.
-    if (!Array.isArray(hits)) { hits.catch(() => {}); return false; }
-    const first = hits[0];
     const deckPoint = asset.root.localToWorld(new Vector3(point[0], place.height, point[1]));
-    if (first && first.distance < raycaster.ray.origin.distanceTo(deckPoint) - .001) return false;
-    if (moving) return true; // The existing outline can span a gap between boards.
-    return first?.object.userData.members?.[first.instanceId]?.startsWith('board:') &&
-      view.hostTargets().includes(first.object) &&
-      Math.abs(asset.root.worldToLocal(first.point.clone()).y - place.height) < .001;
+    const distance = raycaster.ray.origin.distanceTo(deckPoint);
+    function accepts([first]) {
+      if (first && first.distance < distance - .001) return false;
+      if (moving) return true; // The outline can span gaps between boards.
+      return first?.object.userData.members?.[first.instanceId]?.startsWith('board:') &&
+        view.hostTargets().includes(first.object) &&
+        Math.abs(asset.root.worldToLocal(first.point.clone()).y - place.height) < .001;
+    }
+    return Array.isArray(hits) ? accepts(hits) : hits.then(accepts);
   }
+
   function consume(event) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -183,20 +186,55 @@ function installOpening({host, session, asset, place, guides, view, record, seed
     release();
     refresh();
   }
+  function canBegin() {
+    return active && !pointer && mounted() && shown() &&
+      !window.kaminosSceneEdits?.state().active && !navigation.state().gesture;
+  }
+  function takePress(press) {
+    canvas.setPointerCapture(press.id);
+    pointer = press;
+    consumeClick = true;
+  }
+  // Let native selection receive the press while an asynchronous hit is undecided.
+  // Acquisition is valid only for the same still-held press and the same draft.
+  window.addEventListener('pointermove', event => {
+    if (pendingPick?.id !== event.pointerId) return;
+    if (event.buttons !== 1) pendingPick = null;
+    else pendingPick.latest = event;
+  }, options);
+  function forgetPress(event) {
+    if (pendingPick?.id === event.pointerId) pendingPick = null;
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    window.addEventListener(type, forgetPress, options);
+  }
+  window.addEventListener('blur', () => { pendingPick = null; }, options);
   canvas.addEventListener('pointerdown', event => {
+    pendingPick = null;
     if (event.button === 0 && !pointer) consumeClick = false;
-    if (!active || pointer || event.target !== canvas || event.button !== 0 ||
-        event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
-        window.kaminosSceneEdits?.state().active || navigation.state().gesture ||
-        !mounted() || !shown()) return;
+    if (!canBegin() || event.target !== canvas || event.button !== 0 ||
+        event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
     const point = pointerPlane(event);
     if (!point) return;
     const moving = rect && inside(rect, point);
-    if (!canTakePoint(point, moving)) return;
-    pointer = {id: event.pointerId, start: point, before: rect, moving};
-    consumeClick = true;
-    canvas.setPointerCapture(event.pointerId);
-    consume(event);
+    const press = {id: event.pointerId, start: point, before: rect, moving};
+    const decision = canTakePoint(point, moving);
+    if (decision?.then) {
+      pendingPick = press;
+      decision.then(accepted => {
+        if (pendingPick !== press) return;
+        pendingPick = null;
+        if (!accepted || !canBegin() || rect !== press.before) return;
+        takePress(press);
+        if (press.latest) track(press.latest);
+      }).catch(error => {
+        if (pendingPick === press) pendingPick = null;
+        console.warn('Dock opening pick failed', error);
+      });
+    } else if (decision) {
+      takePress(press);
+      consume(event);
+    }
   }, {signal: listeners.signal});
   function track(event) {
     if (!mounted() || !shown()) {
@@ -274,6 +312,7 @@ function installOpening({host, session, asset, place, guides, view, record, seed
       return emit('outline');
     },
     setActive(value) {
+      pendingPick = null;
       if (pointer) cancel();
       active = Boolean(value);
       canvas.style.cursor = active ? 'crosshair' : cursor;
@@ -281,6 +320,7 @@ function installOpening({host, session, asset, place, guides, view, record, seed
       return emit('tool');
     },
     clear() {
+      pendingPick = null;
       if (pointer) cancel();
       rect = null;
       refresh();
@@ -360,8 +400,11 @@ function installOpening({host, session, asset, place, guides, view, record, seed
         }
       };
       syncPanel();
+      const chooser = root.closest('.owner-experiment-entry')?.querySelector('select');
+      if (chooser && document.activeElement === chooser) select.focus({preventScroll: true});
     },
     dispose() {
+      pendingPick = null;
       if (pointer) release();
       toolLayout?.disconnect();
       toolbar?.remove();
