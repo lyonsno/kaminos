@@ -26,3 +26,10 @@ test('an assembly scope keeps native member selection and exits to its owner wit
  selected='outlet';assert.equal(edit.active(),true);edit.toggle(selected);
  assert.equal(edit.active(),false);assert.equal(selected,'@group:burner');
 });
+test('a visual tool enters the selected owner once and cannot acquire a different selection',()=>{
+ let selected='rig',count=0;
+ const edit=createSceneComponentEdit({selected:()=>selected,cancel(){},refresh(){}});
+ const seat=edit.register('rig',{target:()=>null,enter(){count++;},exit(){}});
+ seat.activate();seat.activate();assert.equal(count,1);assert.equal(edit.active(),true);
+ selected='other';assert.equal(edit.active(),false);assert.throws(()=>seat.activate());assert.equal(count,1);
+});
