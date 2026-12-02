@@ -3,7 +3,12 @@
 The Workbench `measured-silk` experiment evaluates RGL's spatially averaged
 `aniso_sari_silk_2color` measurement on a folded sheet or sphere. Its source is
 an angular BRDF, with no spatial weave, displacement, parallax or mip pyramid.
-It is a candidate for a later neural compression experiment, not a trained model.
+The measured view is the teacher. To compare a fit, pass an optional
+`checkpoint: {url, sha256}` for a Kaminos neural-appearance bundle trained on
+that same measurement and choose `mode: "learned"`. A single spatial latent
+describes the uniform specimen. Both centered views share the carrier,
+tangent frame, lighting, per-vertex room evaluation on the sphere and display
+transfer. Changing the comparison preserves the camera and weave orientation.
 
 Pass `experiment_inputs` with `source: {url, sha256}`. The observed RGB tensor's
 SHA-256 is `9340fa1d6dcd2fa281b62f4882f739634c50c097a27ba6eef4332e051301b192`.

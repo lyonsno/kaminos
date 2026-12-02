@@ -3,7 +3,7 @@ export const silkDefaults={mode:'split',carrier:'fold',lighting:'single',sphereP
  pbr:{color:'#b56a14',roughness:.42,metalness:0,specularColor:'#f1d4d8',specularIntensity:1,anisotropy:.85,sheen:1,sheenColor:'#c9154e',sheenRoughness:.45,clearcoat:0,clearcoatRoughness:.2}};
 export function silkSettings(input={}){
  const v={...silkDefaults,...input,pbr:{...silkDefaults.pbr,...input.pbr}};
- if(!['split','source','pbr'].includes(v.mode)||!['fold','sphere'].includes(v.carrier))throw Error('Invalid silk comparison/carrier');
+ if(!['split','source','pbr','learned'].includes(v.mode)||!['fold','sphere'].includes(v.carrier))throw Error('Invalid silk comparison/carrier');
  if(!['single','room'].includes(v.lighting))throw Error('Invalid silk lighting');
  if(!['upright','gallery'].includes(v.spherePole))throw Error('Invalid sphere pole');
  for(const key of ['angle','lightAzimuth','lightPolar'])if(!Number.isFinite(v[key]))throw Error('Invalid '+key);

@@ -1,7 +1,10 @@
 import {Group,Mesh,PlaneGeometry,SphereGeometry,MeshBasicNodeMaterial,DirectionalLight,MeshPhysicalNodeMaterial,DoubleSide,Vector3,Quaternion,TSL} from '../lib/three.webgpu.js';
-import {loadRglMaterial} from '../rgl-measured-material.mjs';
+import {loadRglMaterial,rotateWeave} from '../rgl-measured-material.mjs';
 import {silkDefaults,silkSettings} from '../measured-silk-controls.mjs';
 
+import {loadNeuralAppearanceBundle} from '../neural-appearance-bundle.mjs';
+import {buildNeuralAppearanceWGSL} from '../neural-appearance.mjs';
+import {createLocalResponseMaterial} from '../fitted-reflectance-material.mjs';
 import {galleryPole,silkRoomLights} from '../measured-silk-room.mjs';
 
 class DirectPhysical extends MeshPhysicalNodeMaterial{
@@ -26,16 +29,38 @@ function roomSphereMaterial(source){
  material.fragmentNode=vec4(varying(radiance(),'silkRoomRadiance'),1);
  return material;
 }
+// The source is spatially uniform. Embed its fitted constant latent in the
+// ordinary generated decoder so the same angular call works in either stage.
+async function loadFittedSilk(checkpoint,teacherSha,angle){
+ const bundle=await loadNeuralAppearanceBundle(checkpoint.url,checkpoint);
+ if(bundle.provenance?.teacherSha256!==teacherSha)throw Error('Silk checkpoint teacher differs from the measured source');
+ if(bundle.levels.length!==1||bundle.levels[0].width!==1||bundle.levels[0].height!==1)throw Error('Spatially uniform silk checkpoint required');
+ const z=bundle.levels[0].data;
+ const decoder=TSL.wgsl(buildNeuralAppearanceWGSL(bundle.decoder));
+ const evaluate=TSL.wgslFn(`fn fittedSilkResponse(v:vec3<f32>,l:vec3<f32>)->vec3<f32>{
+  let z=array<f32,${z.length}>(${Array.from(z,x=>x.toExponential(9)).join(',')});
+  return neuralAppearanceEvaluate(z,v,l);
+ }`,[decoder]);
+ const angularResponse=(view,light)=>evaluate(rotateWeave(view,angle),rotateWeave(light,angle));
+ const fit=createLocalResponseMaterial('Fitted sari silk',(_uv,_dx,_dy,v,l)=>angularResponse(v,l));
+ return {...fit,angularResponse,bundle};
+}
 export default {
  id:'measured-silk',title:'Two-color silk: measured versus PBR',
  async create({host,inputs,record,updateInputs}){
   let settings=silkSettings(inputs);const sourceInput=inputs.source;
   if(!sourceInput?.url||!sourceInput.sha256)throw Error('Supply the measured source URL and SHA-256');
   if(!host.scene.renderer().backend.isWebGPUBackend)throw Error('Measured silk requires WebGPU');
+  if(settings.mode==='learned'&&!inputs.checkpoint)throw Error('Silk checkpoint required');
   const source=await loadRglMaterial(sourceInput.url,sourceInput.sha256);
   const pbr=new DirectPhysical();pbr.side=DoubleSide;pbr.name='Conventional anisotropic GGX + sheen + clearcoat';
-  let session;try{session=await host.scene.open();}catch(error){source.dispose();pbr.dispose();throw error;}
-  const roomSphere=roomSphereMaterial(source);
+  let learned,session;
+  try{
+   if(inputs.checkpoint)learned=await loadFittedSilk(inputs.checkpoint,sourceInput.sha256,source.angle);
+   session=await host.scene.open();
+  }catch(error){learned?.dispose();source.dispose();pbr.dispose();throw error;}
+  const roomSphere=roomSphereMaterial(source),learnedSphere=learned&&roomSphereMaterial(learned);
+  if(learnedSphere)learnedSphere.name='Fitted silk in gallery room';
   const groundY=host.scene.ground?.().height??0,centerY=groundY+1.25;
   const root=new Group();root.name='Measured silk comparison';root.position.y=centerY;
   const fold=new PlaneGeometry(2.2,2.2,96,96),position=fold.getAttribute('position');
@@ -70,7 +95,7 @@ export default {
    if(room&&!releaseDisplay)releaseDisplay=host.rendering.borrowLinearDisplay();
    if(!room&&releaseDisplay){releaseDisplay();releaseDisplay=null;}
    light.visible=!room;
-   for(const material of [source.material,pbr]){
+   for(const material of [source.material,pbr,learned?.material].filter(Boolean)){
     if(material.lightsNode!==activeLights){
      material.lightsNode=activeLights;material.toneMapped=!room;material.needsUpdate=true;
     }
@@ -84,20 +109,23 @@ export default {
    if(settings.carrier==='sphere'&&settings.spherePole==='gallery')measured.quaternion.copy(tiltedPole);
    else measured.quaternion.identity();
    conventional.quaternion.copy(measured.quaternion);
-   measured.material=room&&settings.carrier==='sphere'?roomSphere:source.material;
+   const fitted=settings.mode==='learned',vertexLit=room&&settings.carrier==='sphere';
+   measured.material=fitted?(vertexLit?learnedSphere:learned.material):(vertexLit?roomSphere:source.material);
+   measured.name=fitted?'Fitted sari silk':'Measured sari silk';
    const split=settings.mode==='split';measured.position.x=split?-1.25:0;conventional.position.x=split?1.25:0;
-   measured.visible=settings.mode!=='pbr';conventional.visible=settings.mode!=='source';
+   measured.visible=settings.mode!=='pbr';conventional.visible=split||settings.mode==='pbr';
    setLight();session.redraw();sync();
   }
   const read=()=>({effective:structuredClone(settings),source:{...sourceInput,response:'f_r*cos(theta_incoming)',description:source.description,evaluator:'RGL adaptive measured RGB evaluator; no neural network'},
+   checkpoint:learned?{...learned.bundle.source,teacherSha256:learned.bundle.provenance.teacherSha256,step:learned.bundle.provenance.step,active:settings.mode==='learned'}:null,
    conventional:{model:'Three MeshPhysicalNodeMaterial; anisotropic GGX, colored sheen and optional clearcoat',status:'editable initial control, not a certified best fit'},
-   lighting:{type:settings.lighting==='room'?'fitted room':'one white directional light',scope:'explicit material lights',measuredEvaluation:measured.material===roomSphere?'per-vertex angular response':'per-fragment angular response',fixtureLightIds:source.material.lightsNode.getLights().map(x=>x.uuid),intensity:settings.lighting==='room'?null:light.intensity,indirect:false,gi:host.rendering.readGI(),reflections:host.rendering.readReflections()},
+   lighting:{type:settings.lighting==='room'?'fitted room':'one white directional light',scope:'explicit material lights',measuredEvaluation:(measured.material===roomSphere||measured.material===learnedSphere)?'per-vertex angular response':'per-fragment angular response',fixtureLightIds:source.material.lightsNode.getLights().map(x=>x.uuid),intensity:settings.lighting==='room'?null:light.intensity,indirect:false,gi:host.rendering.readGI(),reflections:host.rendering.readReflections()},
    registration:{carrier:receipt?.id,light:lightReceipt?.id},placement:{groundY,centerY},view:session.readView()});
-  const commit=patch=>{settings=silkSettings({...settings,...patch,pbr:{...settings.pbr,...patch.pbr}});apply();updateInputs({...settings,source:sourceInput});const state=read();record({kind:'measured-silk.settings',phase:'applied',effective:state});return state;};
+  const commit=patch=>{if(patch.mode==='learned'&&!learned)throw Error('Silk checkpoint required');settings=silkSettings({...settings,...patch,pbr:{...settings.pbr,...patch.pbr}});apply();updateInputs({...settings,source:sourceInput});const state=read();record({kind:'measured-silk.settings',phase:'applied',effective:state});return state;};
   const dispose=async()=>{
    if(closed)return;closed=true;stop();
    releaseDisplay?.();releaseDisplay=null;
-   try{await session.dispose();}finally{fold.dispose();sphere.dispose();pbr.dispose();roomSphere.dispose();source.dispose();host.rendering.gi(priorGI);host.rendering.reflections(priorReflections);if(priorStudio!==undefined)studio.setStudioLights(priorStudio);}
+   try{await session.dispose();}finally{fold.dispose();sphere.dispose();pbr.dispose();roomSphere.dispose();learnedSphere?.dispose();learned?.dispose();source.dispose();host.rendering.gi(priorGI);host.rendering.reflections(priorReflections);if(priorStudio!==undefined)studio.setStudioLights(priorStudio);}
   };
   try{
    receipt=await session.attach(root,{owned:true,metadata:{label:root.name,type:'experiment',source:sourceInput.url}});
@@ -110,7 +138,7 @@ export default {
    mount({root:panel,document,invoke}){
     const fields=[];const changed=patch=>invoke('setSettings',patch).catch(e=>{status.textContent=e.message;sync();});
     const select=(label,key,choices)=>{const row=document.createElement('label');row.textContent=label+' ';const control=document.createElement('select');for(const [value,text] of choices){const option=document.createElement('option');option.value=value;option.textContent=text;control.append(option);}control.setAttribute('aria-label',label);control.onchange=()=>changed({[key]:control.value});row.append(control);panel.append(row);fields.push(()=>control.value=settings[key]);};
-    select('Comparison','mode',[['split','Measured left / PBR right'],['source','Measured — same centered view'],['pbr','PBR — same centered view']]);
+    select('Comparison','mode',[['split','Measured left / PBR right'],['source','Measured — same centered view'],['pbr','PBR — same centered view'],...(learned?[['learned','Our trained silk — same centered view']]:[])]);
     select('Carrier','carrier',[['fold','Folded sheet'],['sphere','Sphere']]);
     select('Lighting','lighting',[['single','White directional light'],['room','Fitted gallery room']]);
     select('Sphere weave pole','spherePole',[['upright','Upright'],['gallery','Tilt toward gallery view']]);

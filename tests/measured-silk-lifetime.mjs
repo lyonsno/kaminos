@@ -38,6 +38,8 @@ test('comparison swaps real materials, retains camera, validates before mutation
   assert.ok(Math.abs(source.quaternion.x)>.25);
   assert.equal(source.material.isMeshBasicNodeMaterial,true);
   assert.equal(room.effective.playing,false);
+  assert.throws(()=>instance.operations.setSettings({mode:'learned'}),/checkpoint required/i);
+  assert.equal(instance.read().effective.mode,'pbr');
   const before=room.effective.lightAzimuth;
   frame({deltaSeconds:.5});assert.equal(instance.read().effective.lightAzimuth,before);
   assert.throws(()=>instance.operations.setSettings({lighting:'bogus'}));
