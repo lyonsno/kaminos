@@ -352,3 +352,61 @@ test('floor friction opposes tangential motion only during compressive contact',
   }finally{solver.dispose();}
  });
 });
+
+test('uneven surface exposure varies cooling without seeding damage or cooling the interior directly',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const common={particlesPerAxis:8,cooling:8,contraction:0,damage:false,fixedBase:false};
+  const uniform=await createThermalMpm({device,options:common});
+  let varied;
+  try{
+   varied=await createThermalMpm({device,options:{...common,coolingVariation:1}});
+   const initial=await varied.snapshot();
+   uniform.advance(1);varied.advance(1);
+   const a=await uniform.snapshot(),b=await varied.snapshot();
+   assert.equal(a.state.fault,null);
+   assert.equal(b.state.fault,null);
+   assert.equal(b.state.completedSteps,1);
+   let colder=0,warmer=0;
+   for(let i=0;i<initial.particles.length;i+=PARTICLE_WORDS){
+    assert.equal(initial.particles[i+32],1);
+    assert.equal(b.particles[i+32],1);
+    const top=initial.particles[i+37]===6.75;
+    if(!top){
+     assert.equal(a.particles[i+7],1);
+     assert.equal(b.particles[i+7],1);
+     continue;
+    }
+    assert.ok(Math.abs(a.particles[i+7]-(1-8*.003))<1e-6);
+    assert.ok(b.particles[i+7]>=1-2*8*.003-1e-6&&b.particles[i+7]<=1);
+    colder+=Number(b.particles[i+7]<a.particles[i+7]-.005);
+    warmer+=Number(b.particles[i+7]>a.particles[i+7]+.005);
+   }
+   assert.ok(colder>0&&warmer>0,'the top face needs both higher and lower exposure');
+  }finally{uniform.dispose();varied?.dispose();}
+ });
+});
+
+test('damage onset leaves a uniformly strained sample intact below its material threshold',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const options={
+   particlesPerAxis:8,prestrain:.04,gridPadding:2,boxWalls:false,
+   fixedBase:false,cooling:0,contraction:0,variation:0,
+  };
+  const reference=await createThermalMpm({device,options});
+  let thresholded;
+  try{
+   thresholded=await createThermalMpm({device,options:{...options,damageOnset:1}});
+   reference.advance(1);thresholded.advance(1);
+   const a=await reference.snapshot(),b=await thresholded.snapshot();
+   assert.equal(a.state.fault,null);
+   assert.equal(b.state.fault,null);
+   assert.equal(b.state.completedSteps,1);
+   for(let i=0;i<a.particles.length;i+=PARTICLE_WORDS){
+    assert.ok(a.particles[i+33]>.1&&a.particles[i+33]<1);
+    assert.equal(a.particles[i+33],b.particles[i+33]);
+    assert.ok(a.particles[i+32]<.95);
+    assert.ok(Math.abs(b.particles[i+32]-1)<2e-6);
+   }
+  }finally{reference.dispose();thresholded?.dispose();}
+ });
+});

@@ -147,8 +147,10 @@ export default {
    };
    field('Contraction (%)','contraction',.2,0,'Free shortening over the full hot-to-cold temperature range, before restraint.',100);
    field('Surface cooling','cooling',.2,0,'Rate at which the original top layer exchanges heat with the cold environment.');
+   field('Surface cooling variation (%)','coolingVariation',1,0,'Spread of cooling rates across the exposed top. Zero exposes every point equally.',100,100);
    field('Heat diffusivity','diffusivity',.05,0,'Rate at which heat spreads between neighboring material points. Very high values exceed the stable timestep.');
    field('Fracture toughness','toughness',.001,.000001,'Resistance to damage from tension. Lower values let damage grow under smaller loads.');
+   field('Damage onset','damageOnset',.01,0,'Peak tensile energy required before local damage starts. Strength variation shifts this threshold.');
    field('Damage length','length',.025,.000001,'Length over which damage spreads, in mechanical grid cell widths. This sets the width of the damage band.');
    field('Strength variation (%)','variation',1,0,'Amplitude of the spatial variation in fracture resistance.',100);
    field('Damping','damping',.01,0,'Rate of velocity decay per normalized time unit. Higher values settle motion faster.');

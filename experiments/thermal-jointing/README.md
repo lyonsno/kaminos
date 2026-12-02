@@ -28,8 +28,12 @@ tests this behavior; it is disabled in the cooling experiment. This does not
 establish arbitrary junctions or subcell opening at every fracture orientation.
 
 A matrix-free, lumped-mass preconditioned conjugate-gradient solve updates the
-phase field. Its configurable iteration count is an approximation; irreversible
-particle history and intact fraction survive transfer.
+phase field. Its configurable iteration count is an approximation. A positive
+damage onset subtracts a local threshold, multiplied by material strength,
+from the peak energy that drives the phase solve. The peak energy itself
+remains available. This is an experimental thresholded driving law. The phase
+solve can still spread damage from neighboring points. Irreversible particle
+history and intact fraction survive transfer.
 
 Width and thickness set the starting block or slab dimensions at a fixed
 spacing of half a mechanical cell. Box walls remove outward grid velocity at
@@ -51,7 +55,10 @@ Split grid nodes counts the nodes carrying two motion fields on the latest step.
 
 Heat evolves directly on the persistent reference material lattice, with six
 neighbors at spacing0.5 and an exposed upper-layer cooling condition. The
-explicit stability check uses dt*(24*diffusivity+cooling)<=0.8. Ambient is
+optional surface cooling variation changes the heat transfer coefficient on
+that same top layer, in reference coordinates. An amplitude of zero applies
+uniform cooling. The explicit stability check uses
+`dt*(24*diffusivity+cooling*(1+coolingVariation))<=0.8`. Ambient is
 a boundary input; existing material may remain colder after ambient is raised.
 The admissible normalized material temperature interval remains[0,1]. Equal-mass
 interior exchanges are symmetric; the thermal state avoids interpolation
