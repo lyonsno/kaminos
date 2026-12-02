@@ -11,6 +11,7 @@ import {validateBrowserResult} from './validation.mjs';
 import {validateQ4Result} from './q4-validation.mjs';
 import {validatePackedResult} from './packed-validation.mjs';
 import {validateCheckpointedResult} from './checkpointed-checks.mjs';
+import {validateAttentionResult} from './attention-checks.mjs';
 
 const {values:args}=parseArgs({options:{chrome:{type:'string'},out:{type:'string'},'expected-vendor':{type:'string',default:'apple'},experiment:{type:'string',default:'recurrence'},fixture:{type:'string'},'jax-module':{type:'string'},'checks-module':{type:'string'},'jax-root':{type:'string'}}});
 if(!args.out)throw new Error('--out must name the caller-owned report');
@@ -45,7 +46,7 @@ const persist=async()=>{
 };
 try{
   await persist();
-  if(!['recurrence','q4-lora','packed-affine4','gdn-checkpoint'].includes(args.experiment))throw new Error('unknown experiment');
+  if(!['recurrence','q4-lora','packed-affine4','gdn-checkpoint','blockwise-attention'].includes(args.experiment))throw new Error('unknown experiment');
   report.requested.experiment=args.experiment;
   if(args.experiment==='q4-lora'){
     const bytes=await fs.readFile(args.fixture);config={fixture:JSON.parse(bytes),fixtureSha256:createHash('sha256').update(bytes).digest('hex')};
@@ -58,6 +59,7 @@ try{
   report.sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
   report.sourceDirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim();
   const checkpointed=args.experiment==='gdn-checkpoint';
+  const attention=args.experiment==='blockwise-attention';
   const names=args.experiment==='recurrence'?['recurrence.mjs','reference.mjs','checks.mjs','browser-checks.mjs']:
     ['q4-lora.mjs','q4-reference.mjs','q4-checks.mjs','q4-browser-checks.mjs','reference.mjs'];
   let entry=args.experiment==='recurrence'?'browser-checks.mjs':'q4-browser-checks.mjs';
@@ -66,6 +68,11 @@ try{
     names.splice(0,names.length,entry,'checkpointed-checks.mjs','checkpointed-recurrence.mjs',
       'recurrence.mjs','reference.mjs','checks.mjs');
     report.workload='tiny checkpointed Gated DeltaNet conformance; five tokens in blocks of two; no model weights or performance comparison';
+  }
+  if(attention){
+    entry='attention-browser-checks.mjs';
+    names.splice(0,names.length,entry,'attention-checks.mjs','blockwise-attention.mjs');
+    report.workload='tiny grouped-query attention conformance; longest sequence five tokens; no model weights or performance comparison';
   }
   report.sourceSha256={};
   if(args.experiment==='packed-affine4'){
@@ -126,7 +133,14 @@ try{
     const {runBrowserChecks}=await import(entry);
     return runBrowserChecks(nonce,window.recordGdnProgress,config);
   },{nonce,hashes:report.sourceSha256,entry:prefix+(args.experiment==='packed-affine4'?'packed-browser-checks.mjs':entry),config});
-  (checkpointed?validateCheckpointedResult:args.experiment==='recurrence'?validateBrowserResult:args.experiment==='packed-affine4'?validatePackedResult:validateQ4Result)(result,{nonce,vendor:args['expected-vendor'],...config,...packedExpected});
+  const validators={
+    'recurrence':validateBrowserResult,
+    'q4-lora':validateQ4Result,
+    'packed-affine4':validatePackedResult,
+    'gdn-checkpoint':validateCheckpointedResult,
+    'blockwise-attention':validateAttentionResult,
+  };
+  validators[args.experiment](result,{nonce,vendor:args['expected-vendor'],...config,...packedExpected});
   if(report.errors.length)throw new Error('browser page errors: '+report.errors.join('; '));
   report.result=result;report.status='succeeded';report.phase=null;
 }catch(error){report.error={message:error.message,stack:error.stack};process.exitCode=1;}
