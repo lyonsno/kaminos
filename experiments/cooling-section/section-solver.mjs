@@ -21,21 +21,26 @@ export function sectionConfig(options = {}) {
   for (const name of ['width', 'depth', 'frontSpeed', 'thermalDiffusivity', 'starterSpacing', 'toughness']) {
     if (c[name] === 0) throw Error('Positive cooling section option required: ' + name);
   }
-  if (c.starterDepth >= c.depth || c.contraction >= 1 ||
-      !Number.isSafeInteger(c.cellsPerUnit) || c.cellsPerUnit < 1 ||
-      !Number.isSafeInteger(c.relaxationSweeps) || c.relaxationSweeps < 1) {
-    throw Error('Invalid section depth, contraction, or discretization');
+  if (!Number.isSafeInteger(c.cellsPerUnit) || c.cellsPerUnit < 1) {
+    throw Error('Use a positive whole number for Cells per unit');
   }
-  const columns = c.width * c.cellsPerUnit;
-  const intervals = c.depth * c.cellsPerUnit;
+  if (c.contraction >= 1 || !Number.isSafeInteger(c.relaxationSweeps) || c.relaxationSweeps < 1) {
+    throw Error('Invalid section contraction or relaxation sweeps');
+  }
+  const columns = Math.max(4, Math.round(c.width * c.cellsPerUnit));
+  let intervals = Math.max(2, Math.round(c.depth * c.cellsPerUnit),
+    Math.ceil(c.starterDepth * c.cellsPerUnit));
+  // The bottom row is pinned. Keep the starter tips strictly above it.
+  if (intervals / c.cellsPerUnit <= c.starterDepth) intervals++;
   if (c.starterDepth > 0 && c.starterSpacing * c.cellsPerUnit < 2) {
     throw Error('At least two cells must span the nominal starter spacing');
   }
   const count = columns * (intervals + 1);
-  if (!Number.isSafeInteger(columns) || !Number.isSafeInteger(intervals) ||
-      !Number.isSafeInteger(count) || columns < 4 || intervals < 2) {
-    throw Error('Section dimensions must contain integral intervals');
+  if (!Number.isSafeInteger(count)) {
+    throw Error('Section grid is too large. Reduce the dimensions or Cells per unit.');
   }
+  c.width = columns / c.cellsPerUnit;
+  c.depth = intervals / c.cellsPerUnit;
   const starters = [];
   const first = Math.ceil(-c.width / (2 * c.starterSpacing)) - 1;
   const end = Math.floor(c.width / (2 * c.starterSpacing)) + 1;

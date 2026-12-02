@@ -31,8 +31,11 @@ The geometry represents prescribed extrusion or wrapping of relief. Independent
 fragment motion, contact and heat flow out of the section require a 3D solve.
 
 
-Width and depth are model lengths. Cells per unit changes spatial resolution
-at fixed physical dimensions and starter positions. The horizontal period has
+Width and depth are model lengths. The grid rounds requests to whole cells at
+the chosen Cells per unit, with at least four cells across and two cells deep.
+Depth also keeps the starter cuts above the pinned base. The controls show the
+effective dimensions. A later resolution edit fits the original requested size
+to the new grid. The 3D handoff uses the effective section size. The horizontal period has
 zero imposed mean horizontal strain. The lower edge is fixed. At the top there
 are no exterior mechanical bonds. Gravity adds a body load in the equilibrium
 relaxation, without dynamic debris motion.

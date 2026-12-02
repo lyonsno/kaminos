@@ -14,6 +14,25 @@ test('refinement retains physical section dimensions and starter geometry', () =
   assert.equal(fine.relaxationSweeps, 4 * coarse.relaxationSweeps);
 });
 
+test('decimal section dimensions resolve to whole cells and survive reconstruction', () => {
+  const section = sectionConfig({ width: 12.1, depth: 5.24, cellsPerUnit: 6 });
+  assert.equal(section.columns, 73);
+  assert.equal(section.rows, 32);
+  assert.equal(section.width, 73 / 6);
+  assert.equal(section.depth, 31 / 6);
+
+  const reopened = sectionConfig({ width: section.width, depth: section.depth, cellsPerUnit: 6 });
+  assert.deepEqual(reopened, section);
+});
+
+test('the smallest requested section can still hold the grid and starter cuts', () => {
+  const section = sectionConfig({ width: 1, depth: .5, cellsPerUnit: 2 });
+  assert.equal(section.columns, 4);
+  assert.equal(section.rows, 3);
+  assert.equal(section.width, 2);
+  assert.equal(section.depth, 1);
+});
+
 test('the GPU front travels at the requested speed and relaxes a restrained body', async () => {
   await withKaminosGpu(async ({ device }) => {
     const config = { width: 6, depth: 3, cellsPerUnit: 6, frontSpeed: 1.5, toughness: 5, gravity: 0 };

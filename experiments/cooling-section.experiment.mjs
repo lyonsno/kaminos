@@ -81,8 +81,15 @@ export default {
       }
       if (status) {
         const { frontDepth, config, steps } = read();
-        status.textContent = gpuError ?? error ?? (pending && !playing ? 'Updating section…' :
-          `Front depth ${frontDepth.toFixed(2)} / ${config.depth} · ${steps} steps`);
+        const depth = Number(config.depth.toPrecision(8));
+        const editing = (pending && !playing) || Object.keys(draft).length > 0;
+        status.textContent = gpuError ?? error ?? (editing ? 'Updating section…' :
+          `Front depth ${frontDepth.toFixed(2)} / ${depth} · ${steps} steps`);
+        if (!gpuError && !error && !editing &&
+            ((options.width ?? config.width) !== config.width || (options.depth ?? config.depth) !== config.depth)) {
+          const width = Number(config.width.toPrecision(8));
+          status.textContent += ` · Grid fits ${width} × ${depth} at ${config.cellsPerUnit} cells per unit`;
+        }
       }
       for (const [input, key] of fields) {
         if (input.ownerDocument.activeElement !== input && !(key in draft)) {
@@ -246,7 +253,13 @@ export default {
         await exclusive(async () => {
           const recipe = { ...options, ...patch };
           const config = sectionConfig(recipe);
-          if (Object.keys(patch).every(key => config[key] === state.solver.config[key])) return;
+          if (Object.keys(patch).every(key => config[key] === state.solver.config[key])) {
+            if (Object.keys(patch).some(key => options[key] !== recipe[key])) {
+              options = recipe;
+              persist();
+            }
+            return;
+          }
           const reshape = config.width !== state.solver.config.width || config.depth !== state.solver.config.depth;
           await build(config, recipe);
           gpuError = null;
@@ -419,10 +432,12 @@ export default {
           panel.append(label);
           controls.push(host.controls.installNumberDrag({ input, grip, step }));
           fields.push([input, key]);
+          input.addEventListener('blur', sync);
           input.oninput = () => {
             if (!input.validity.valid || !input.value.trim()) return;
             clearHandoff();
             draft[key] = input.valueAsNumber;
+            sync();
             clearTimeout(debounce);
             debounce = setTimeout(() => {
               invoke('setOptions', takeDraft()).catch(() => {});
@@ -434,9 +449,9 @@ export default {
         field('Fracture energy', 'toughness', .0001, .000001, 'Energy per unit length assigned to breaking bonds across the section.');
         field('Contraction', 'contraction', .002, 0, 'Fractional shortening of freely cooled rock.', .99);
         field('Starter spacing', 'starterSpacing', .1, .0001, 'Nominal distance between the initial cuts in the 2D specimen. A prepared 3D solid starts intact.');
-        field('Section width', 'width', 1, 1, 'Physical width of the repeating section.');
-        field('Section depth', 'depth', .5, .5, 'Physical depth from the cooled surface to the supported base.');
-        field('Cells per unit', 'cellsPerUnit', 1, 1, 'Changes cell size while retaining the physical section and starter geometry.');
+        field('Section width', 'width', 1, 1, 'Physical width of the repeating section, fitted to whole grid cells.');
+        field('Section depth', 'depth', .5, .5, 'Physical depth to the supported base, fitted to whole grid cells below the starter cuts.');
+        field('Cells per unit', 'cellsPerUnit', 1, 1, 'Enter a whole number. Changing cell size refits the requested dimensions to the new grid.');
         status = document.createElement('p');
         status.setAttribute('role', 'status');
         status.style.cssText = 'overflow-wrap:anywhere;white-space:normal';
