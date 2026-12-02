@@ -225,7 +225,8 @@ test('two fine raised contacts release separate packets over a single coarse flo
   const f=createFlumpf({rail:null,tileSize:.64,depth:1,receivers:[{
     id:'plate',pitch:.01,minX:0,minZ:0,width:32,depth:32,sample:()=>.3,
   }]});
-  for(let i=0;i<32;i++) for(let j=0;j<32;j++) f.depositColumn((i+.5)*.01,(j+.5)*.01,.008*.01**2,.4);
+  for(let i=3;i<29;i++) for(let j=3;j<29;j++) f.depositColumn((i+.5)*.01,(j+.5)*.01,.006*.01**2,.4);
+  assert.equal(f.parcels.length,0,'only the scrape may emit during this comparison');
   const start=[.16,.303,.12], end=[.16,.303,.20];
   const sweep={radius:.16,minY:.303,maxY:.35,height:(x,z)=>
     Math.abs(Math.abs(x-.16)-.07)<.013 && z>.11 && z<.21 ? .303 : Infinity};
