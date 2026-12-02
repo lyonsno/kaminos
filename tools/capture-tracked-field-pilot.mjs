@@ -7,8 +7,16 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {pilot,chartAddress,trainLocal} from '../experiments/coating-field/tracked-fit.mjs';
 
-const root=fileURLToPath(new URL('../',import.meta.url)),[revision,outArg]=process.argv.slice(2),out=path.resolve(outArg);
-await fs.mkdir(out,{recursive:true});
+const root=fileURLToPath(new URL('../',import.meta.url)),[revision,outArg,failureArg]=process.argv.slice(2);
+if(!outArg)throw Error('Expected capture revision, fresh output directory and optional separate setup failure path');
+const out=path.resolve(outArg),failurePath=path.resolve(failureArg??out+'-failure.json');
+try{
+  await fs.mkdir(path.dirname(out),{recursive:true});await fs.mkdir(out);
+}catch(error){
+  await fs.mkdir(path.dirname(failurePath),{recursive:true});
+  await fs.writeFile(failurePath,JSON.stringify({phase:'setup',output:out,revision,root,job:process.env.GREENROOM_JOB_ID??null,error:String(error)},null,2),{flag:'wx'});
+  throw error;
+}
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const report={...pilot,phase:'admission',captureRevision:revision,root,job:process.env.GREENROOM_JOB_ID??null,

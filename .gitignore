@@ -17,3 +17,5 @@ test-results/
 /assets/coating-field-fit/manifest.json
 
 /assets/coating-grain/study.json
+# Rebuildable coefficients, subpixel addresses and independent teacher frames.
+/assets/tracked-coating-pilot/
