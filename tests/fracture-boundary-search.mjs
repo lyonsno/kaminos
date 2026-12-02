@@ -52,3 +52,16 @@ test('minimum cut reuses deep path storage across branches and repeated calls',(
   assert.deepEqual(result.inside,Uint8Array.from({length:n},(_,i)=>i<=1000?1:0));
  }
 });
+
+test('the same proposal reuses a cut across reaches with the same visited band',()=>{
+ const {graph,faces}=hingedPlate();
+ const proposal=faces.flatMap(([x,y],f)=>x<7+(y%2)?[f]:[]);
+ const narrow=partition.refineAttachmentBoundary(graph,proposal,{reach:8-1e-7});
+ const close=partition.refineAttachmentBoundary(graph,proposal,{reach:8});
+ assert.strictEqual(close,narrow,'The same effective band must not solve again');
+ const wide=partition.refineAttachmentBoundary(graph,proposal,{reach:16});
+ const fresh=hingedPlate().graph;
+ assert.deepEqual(wide,partition.refineAttachmentBoundary(fresh,proposal,{reach:16}),
+  'A wider search must agree with a cold search');
+ assert.notStrictEqual(wide,narrow,'An expanded band gets a new solve');
+});

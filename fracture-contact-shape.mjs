@@ -47,13 +47,59 @@ export function materialContactShape(arrays,center,halfExtents){
   let g=groups.find(g=>dot(g.n,n)>=1-epsilon&&Math.abs(g.d-d)<=epsilon*scale&&p.every(v=>Math.abs(dot(g.n,v)-g.d)<=epsilon*scale));
   if(!g){g={n,d,faces:[]};groups.push(g);}g.faces.push(face);
  }
- const polygons=groups.map(g=>{
-  const edges=new Map();for(const face of g.faces)for(let k=0;k<face.length;k++){const a=face[k],b=face[(k+1)%face.length],key=Math.min(a,b)+':'+Math.max(a,b);if(edges.has(key))edges.delete(key);else edges.set(key,[a,b]);}
-  const next=new Map([...edges.values()]),first=next.keys().next().value,result=[];let at=first;
-  do{result.push(at);at=next.get(at);if(at===undefined||result.length>next.size)throw Error('Collision hull face boundary is not a closed polygon');}while(at!==first);
-  if(result.length!==next.size)throw Error('Collision hull face has disconnected boundaries');return result;
+ const polygons=groups.flatMap(({faces})=>{
+  const outline=hullFaceOutline(faces);
+  if(outline)return [outline];
+  // Numerically coplanar triangles can belong to separate connected patches.
+  // Retain every original support face and merge only a valid single outline.
+  return connectedHullPatches(faces).flatMap(patch=>{
+   const outline=hullFaceOutline(patch);
+   return outline?[outline]:patch;
+  });
  });
  return {kind:'convex-source',reason:null,vertices:Float32Array.from(vertices),faces:polygons};
+}
+
+const hullEdgeKey=(a,b)=>Math.min(a,b)+':'+Math.max(a,b);
+
+function hullFaceOutline(faces){
+ const edges=new Map();
+ for(const face of faces)for(let i=0;i<face.length;i++){
+  const a=face[i],b=face[(i+1)%face.length],key=hullEdgeKey(a,b);
+  if(edges.has(key))edges.delete(key);else edges.set(key,[a,b]);
+ }
+ const next=new Map(edges.values());
+ if(next.size<3||next.size!==edges.size)return null;
+ const first=next.keys().next().value,outline=[];
+ let at=first;
+ do{
+  outline.push(at);at=next.get(at);
+  if(at===undefined||outline.length>next.size)return null;
+ }while(at!==first);
+ return outline.length===next.size?outline:null;
+}
+
+function connectedHullPatches(faces){
+ const neighbors=faces.map(()=>[]),owner=new Map();
+ for(const [index,face] of faces.entries())for(let i=0;i<face.length;i++){
+  const key=hullEdgeKey(face[i],face[(i+1)%face.length]),previous=owner.get(key);
+  if(previous===undefined)owner.set(key,index);
+  else{neighbors[previous].push(index);neighbors[index].push(previous);}
+ }
+ const groups=[],visited=new Uint8Array(faces.length);
+ for(let seed=0;seed<faces.length;seed++){
+  if(visited[seed])continue;
+  const pending=[seed],members=[];visited[seed]=1;
+  while(pending.length){
+   const index=pending.pop();members.push(index);
+   for(const neighbor of neighbors[index])if(!visited[neighbor]){
+    visited[neighbor]=1;pending.push(neighbor);
+   }
+  }
+  members.sort((a,b)=>a-b);
+  groups.push(members.map(index=>faces[index]));
+ }
+ return groups;
 }
 
 export function contactShapeFeatures(shape){
