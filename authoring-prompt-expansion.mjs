@@ -20,7 +20,7 @@ export function promptHelperProgress(event){
   return {progress:`${event.status==='downloaded'?'Read':event.status==='failed'?'Failed reading':'Reading'} ${component} · ${loaded}${total}${percent}`,progressDetail:event.status==='downloaded'?`${event.file} · File read complete; model initialization may still be running.`:event.file};
  }
  const labels={provenance:'Checking model package', 'system-prompts':'Reading helper instructions',runtime:'Loading browser inference runtime',processor:'Loading tokenizer and image processor',template:'Reading chat template',model:'Loading model files and initializing WebGPU sessions', 'model-ready':'WebGPU model initialized',resident:'Using the resident prompt helper',tokenize:'Tokenizing prompt and image inputs',reference:event.referenceCount?'Preparing reference image inputs':'Preparing prompt inputs',vision:`Encoding image · ${event.patches??'?'} patches`,prefill:`Prefill · ${event.promptTokens??'?'} tokens`,decoding:`Generating · ${event.generatedTokens} token${event.generatedTokens===1?'':'s'}`,decoded:`Decoded ${event.generatedTokens} tokens`};
- return {progress:labels[phase]||'Loading the prompt helper…',progressDetail:phase==='prefill'?'Processing the input before the first output token. This ONNX route does not expose per-layer progress.':''};
+ return {progress:labels[phase]||'Loading the prompt helper…',progressDetail:phase==='prefill'?'Reading the input before the first output token.':''};
 }
 
 // Application operation, independent of the provider's runtime/device ownership.
