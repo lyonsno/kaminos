@@ -68,11 +68,12 @@ export default {
       fixtureId: fixtureAsset.id, toolId: toolAsset.id, tool: last.slice(), fallout,
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
+      settling: field.active(), ...field.settlement(),
       ...surface.read(), view: session.readView(),
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     const sync = () => {
-      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${field.patchCount('rail')} pipe patches · ${field.parcels.length} packets moving`;
+      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${field.patchCount('rail')} pipe patches · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
     const redraw = () => {
@@ -130,7 +131,7 @@ export default {
       redraw();
       session.onFrame(({deltaSeconds}) => {
         const moved = applyMove(position());
-        if (!fallout && field.parcels.length === 0) {
+        if (!fallout && !field.active()) {
           if (moved) redraw();
           elapsed = 0;
           return;
