@@ -135,7 +135,7 @@ export default {
         enter(){editing=true;draft=null;positionProxy();highlight();},
         exit(){if(gesture?.state().armed)gesture.cancel();editing=false;draft=null;highlight();},
         target(){if(!edits.state().active&&!edits.state().replaying)positionProxy();
-          return {id:key,type:'conditioning-feature',label:featureLabel(selected),object:proxy,read:snapshot,
+          return {id:key,type:'conditioning-feature',label:featureLabel(selected),object:proxy,read:snapshot,localOrientation:poseOf(proxy).rotation,
             frameObjects:handles.children.filter(m=>m.userData.feature===selected)};},
         pick(event,{camera,canvas:surface}){
           const r=surface.getBoundingClientRect(),ray=new Raycaster();

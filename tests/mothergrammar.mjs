@@ -89,7 +89,10 @@ assert.deepEqual(featureCenter(swung,newBody.id+'/mount-b'),base);
 const dragged=editor.operations.move({id:middleId,position:[2,3,4]}).grammar;
 assert.ok(featureCenter(dragged,feature).every((x,i)=>Math.abs(x-[2,3,4][i])<1e-9));
 editor.operations.select(middleId);
-const pose=edits.begin(components.target().id).active.before;
+const target=components.target();
+const pose=edits.begin(target.id).active.before;
+assert.ok(pose.rotation.some(a=>Math.abs(a)>.1));
+assert.deepEqual(target.localOrientation,pose.rotation,'The native Local axes must use the selected section frame');
 edits.preview({scale:pose.scale.map(v=>v*1.25)});
 assert.ok(Math.abs(editor.read().grammar.pieces[0].profiles[1].width-piece.profiles[1].width*1.25)<1e-9,
   'Native scaling must reshape the selected structural profile');
