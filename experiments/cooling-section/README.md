@@ -23,8 +23,12 @@ GPU solve. Pause to compare the same instant across modes.
 Preview thickness is a fraction of the section width. The preview geometry,
 thickness and material recipe are retained by the experiment inputs. Preview
 changes preserve the simulation's time, temperature and fracture state.
-Projected marks represent the section's solved bond openings on the displayed
-surface. They do not add out-of-plane fracture motion, contact or heat flow.
+The 3D surfaces recede into grooves wherever the section has broken bonds.
+Solved bond opening varies the groove width. The preview sets the groove depth
+as a fraction of a lattice cell, bounded by the stock dimensions. The GPU
+updates the relief from the same point buffer used for the flat section.
+The geometry represents prescribed extrusion or wrapping of relief. Independent
+fragment motion, contact and heat flow out of the section require a 3D solve.
 
 
 Width and depth are model lengths. Cells per unit changes spatial resolution

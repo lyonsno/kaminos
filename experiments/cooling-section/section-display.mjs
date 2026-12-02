@@ -1,17 +1,15 @@
 import { DoubleSide, MeshStandardNodeMaterial, Vector2 } from '../../lib/three.webgpu.js';
-import { positionLocal, storage, uniform, uv, wgslFn } from '../../lib/three.tsl.js';
+import { attribute, positionLocal, storage, uniform, uv, wgslFn } from '../../lib/three.tsl.js';
 
-const paint = wgslFn(`
-fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, thermal: f32,
-                  data: ptr<storage, array<vec4f>, read>) -> vec3f {
+const crackSamples = wgslFn(`
+fn section_crack_samples(lattice: vec2f, shape: vec2f, pitch: f32, filterWidth: f32,
+                         data: ptr<storage, array<vec4f>, read>) -> vec3f {
   let dimensions = vec2i(shape);
-  let lattice = vec2f(coords.x * shape.x, (1. - coords.y) * (shape.y - 1.));
   let base = vec2i(floor(lattice));
-  let filterWidth = max(length(dpdx(lattice)), length(dpdy(lattice)));
-  var temperature = 0.;
   var seam = 0.;
   var edgeGlow = 0.;
-  let f = fract(lattice);
+  var recession = 0.;
+  let aa = max(.025, .55 * filterWidth);
   let directions = array<vec2i, 4>(vec2i(1, 0), vec2i(0, 1), vec2i(1, 1), vec2i(-1, 1));
 
   for (var row = -1; row <= 1; row++) {
@@ -20,10 +18,6 @@ fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, th
       let sampleX = (anchor.x + dimensions.x) % dimensions.x;
       let sampleY = clamp(anchor.y, 0, dimensions.y - 1);
       let state = (*data)[u32(sampleX + sampleY * dimensions.x)];
-      if (row >= 0 && column >= 0 && column <= 1) {
-        let weight = mix(1. - f, f, vec2f(f32(column), f32(row)));
-        temperature += state.z * weight.x * weight.y;
-      }
       if (anchor.y != sampleY || state.w == 0.) { continue; }
       for (var k = 0u; k < 4u; k++) {
         if ((u32(state.w) & (1u << k)) == 0u) { continue; }
@@ -40,10 +34,37 @@ fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, th
         let d = length(local - clamp(dot(local, tangent), -span, span) * tangent);
         let opening = max(0., dot(neighbor.xy - state.xy, n)) / pitch;
         let radius = clamp(.023 + .25 * opening, .023, .27);
-        let aa = max(.025, .55 * filterWidth);
+        // A rounded groove samples the same broken bonds as the inked cross-section.
+        let grooveRadius = clamp(.32 + .22 * opening, .32, .48);
+        let groove = 1. - smoothstep(.035, grooveRadius, d);
+        recession = max(recession, groove);
         seam = max(seam, 1. - smoothstep(radius - aa, radius + aa, d));
         edgeGlow = max(edgeGlow, 1. - smoothstep(radius, radius + .11 + aa, d));
       }
+    }
+  }
+
+  return vec3f(seam, edgeGlow, recession);
+}
+`);
+
+const paint = wgslFn(`
+fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, thermal: f32,
+                 data: ptr<storage, array<vec4f>, read>) -> vec3f {
+  let lattice = vec2f(coords.x * shape.x, (1. - coords.y) * (shape.y - 1.));
+  let cracks = section_crack_samples(lattice, shape, pitch, max(length(dpdx(lattice)), length(dpdy(lattice))), data);
+  let seam = cracks.x;
+  let edgeGlow = cracks.y;
+  let dimensions = vec2i(shape);
+  let base = vec2i(floor(lattice));
+  let f = fract(lattice);
+  var temperature = 0.;
+  for (var row = 0; row <= 1; row++) {
+    for (var column = 0; column <= 1; column++) {
+      let x = (base.x + column + dimensions.x) % dimensions.x;
+      let y = clamp(base.y + row, 0, dimensions.y - 1);
+      let weight = mix(1. - f, f, vec2f(f32(column), f32(row)));
+      temperature += (*data)[u32(x + y * dimensions.x)].z * weight.x * weight.y;
     }
   }
 
@@ -62,16 +83,27 @@ fn section_paint(coords: vec2f, objectPoint: vec3f, shape: vec2f, pitch: f32, th
   let lip = mix(vec3f(.058, .100, .116), vec3f(.23, .08, .021), temperature);
   return mix(rock + lip * edgeGlow * (1. - seam), vec3f(.004, .007, .010), seam);
 }
-`);
+`, [crackSamples]);
 
-export function sectionMaterial(config, attribute, thermal) {
-  const data = storage(attribute, 'vec4', config.count).toReadOnly();
-  const material = new MeshStandardNodeMaterial({ side: DoubleSide, roughness: .93 });
-  const color = paint({
-    coords: uv(), objectPoint: positionLocal, shape: uniform(new Vector2(config.columns, config.rows)),
-    pitch: uniform(config.spacing), thermal, data,
-  }).toVar('sectionColor');
+const positionWithRelief = wgslFn(`
+fn section_relief(coords: vec2f, objectPoint: vec3f, direction: vec3f, depth: f32, shape: vec2f, pitch: f32,
+                  data: ptr<storage, array<vec4f>, read>) -> vec3f {
+  let lattice = vec2f(coords.x * shape.x, (1. - coords.y) * (shape.y - 1.));
+  let groove = section_crack_samples(lattice, shape, pitch, 0., data).z;
+  return objectPoint + depth * groove * direction;
+}
+`, [crackSamples]);
+
+export function sectionMaterial(config, pointState, thermal, reliefDepth) {
+  const data = storage(pointState, 'vec4', config.count).toReadOnly();
+  const material = new MeshStandardNodeMaterial({ side: DoubleSide, roughness: .93, flatShading: !!reliefDepth });
+  const source = { coords: uv(), objectPoint: positionLocal, shape: uniform(new Vector2(config.columns, config.rows)),
+    pitch: uniform(config.spacing), data };
+  const color = paint({ ...source, thermal }).toVar('sectionColor');
   material.colorNode = color;
   material.emissiveNode = color.mul(thermal).mul(.44);
+  if (reliefDepth) {
+    material.positionNode = positionWithRelief({ ...source, direction: attribute('reliefDirection', 'vec3'), depth: reliefDepth });
+  }
   return material;
 }

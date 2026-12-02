@@ -7,8 +7,8 @@ import { SECTION_PROJECTIONS, createSectionProjectionGeometry, sectionProjection
 const DISPLAY_WIDTH = 8;
 const projectionDescriptions = {
   section: '',
-  extrusion: '3D preview · repeats the solved section straight through the block.',
-  ring: '3D preview · wraps one section period around the inner rim. The pattern stretches toward the outer rim.',
+  extrusion: '3D preview · carries grooves from the solved section straight through the block.',
+  ring: '3D preview · wraps the solved grooves once around the inner rim and stretches them toward the outer rim.',
 };
 function requireOptions(value) {
   if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) {
@@ -37,7 +37,7 @@ export default {
     const temperature = uniform(1);
     let options = initialOptions;
     let state, object, pending, error, gpuError, stop, button, status, display, debounce;
-    let projectionSelect, projectionNote, thicknessControl;
+    let projectionSelect, projectionNote, thicknessControl, thicknessLabel;
     let playing = false;
     let disposed = false;
     let draft = {};
@@ -55,9 +55,9 @@ export default {
         projectionSelect.value = projection.mode;
         projectionNote.textContent = projectionDescriptions[projection.mode];
         projectionNote.hidden = projection.mode === 'section';
-        thicknessControl.closest('label').hidden = projection.mode === 'section';
+        thicknessLabel.style.display = projection.mode === 'section' ? 'none' : '';
         if (thicknessControl.ownerDocument.activeElement !== thicknessControl) {
-          thicknessControl.value = String(100 * projection.thickness);
+          thicknessControl.value = String(Number((100 * projection.thickness).toPrecision(12)));
         }
       }
       if (status) {
@@ -71,13 +71,17 @@ export default {
         }
       }
     }
-    function createPreview(config, material, settings) {
+    function createPreview(config, materials, settings) {
       const width = DISPLAY_WIDTH;
       const height = width * config.depth / config.width;
       const thickness = width * settings.thickness;
-      const geometry = createSectionProjectionGeometry(settings.mode, width, height, thickness);
-      const face = new Mesh(geometry, material);
-      if (settings.mode !== 'section') return { face };
+      const geometry = createSectionProjectionGeometry(settings.mode, width, height, thickness, config);
+      const flat = settings.mode === 'section';
+      const face = new Mesh(geometry, flat ? materials.flat : materials.relief);
+      if (!flat) {
+        materials.depth.value = Math.min(.58 * width / config.columns, .2 * thickness, .2 * height);
+        return { face };
+      }
       const back = new Mesh(new BoxGeometry(width + .06, height + .06, .22),
         new MeshStandardMaterial({ color: 0x252d32, roughness: .84 }));
       back.position.set(0, height / 2, -.18);
@@ -100,7 +104,8 @@ export default {
     function release(value) {
       if (!value) return;
       releasePreview(value.preview);
-      value.material.dispose();
+      value.materials.flat.dispose();
+      value.materials.relief.dispose();
       value.solver.dispose();
       renderer._attributes.delete(value.attribute);
     }
@@ -111,21 +116,24 @@ export default {
       }
       const attribute = new StorageBufferAttribute(new Float32Array(count * 4), 4);
       attribute.name = 'Cooling section state';
-      let solver, material, preview;
+      let solver, materials, preview;
       try {
         renderer._attributes.update(attribute, 3);
         solver = await createCoolingSection({ device, options: recipe, pointBuffer: renderer.backend.get(attribute).buffer });
-        material = sectionMaterial(config, attribute, temperature);
-        preview = createPreview(config, material, projection);
+        const depth = uniform(0);
+        materials = { depth, flat: sectionMaterial(config, attribute, temperature),
+          relief: sectionMaterial(config, attribute, temperature, depth) };
+        preview = createPreview(config, materials, projection);
       } catch (cause) {
         releasePreview(preview);
-        material?.dispose();
+        materials?.flat.dispose();
+        materials?.relief.dispose();
         solver?.dispose();
         renderer._attributes.delete(attribute);
         throw cause;
       }
       release(state);
-      state = { solver, attribute, material, preview };
+      state = { solver, attribute, materials, preview };
       attachPreview(preview);
       session.redraw();
     }
@@ -171,7 +179,7 @@ export default {
         const next = sectionProjection({ ...projection, ...patch });
         const modeChanged = next.mode !== projection.mode;
         if (!modeChanged && next.thickness === projection.thickness) return read();
-        const preview = createPreview(state.solver.config, state.material, next);
+        const preview = createPreview(state.solver.config, state.materials, next);
         releasePreview(state.preview);
         state.preview = preview;
         projection = next;
@@ -308,7 +316,7 @@ export default {
         projectionSelect.onchange = () => changeProjection({ mode: projectionSelect.value });
         panel.append(projectionSelect);
 
-        const thicknessLabel = document.createElement('label');
+        thicknessLabel = document.createElement('label');
         const thicknessGrip = document.createElement('span');
         thicknessGrip.textContent = 'Preview thickness (% of width)';
         thicknessControl = document.createElement('input');
