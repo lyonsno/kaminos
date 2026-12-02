@@ -25,12 +25,17 @@ const starterLength=z=>.019+.022*noise(3,z*9);
 const edgeToughness=z=>.021+.012*noise(10,6*z);
 const toughnessGradient=z=>.99+.16*noise(8,3*z);
 
+// Material-coordinate arrest length for a strip whose toughness rises inland.
+export function arrestLength(moment, rigidity, starter, toughness, gradient) {
+  return starter + Math.max(0, (moment * moment / (2 * rigidity) - toughness) / gradient);
+}
+
 function applyMoment(state,moment) {
   for(let j=0;j<=rows;j++){
-    const z=zAt(j),localMoment=moment*loadShape(z),release=localMoment**2/(2*rigidity);
+    const z=zAt(j),localMoment=moment*loadShape(z);
     // Gc(a) increases inland. At arrest G equals Gc, unless earlier loading
     // already broke bonds further inland. A pre-existing chipped edge seeds it.
-    const candidate=starterLength(z)+Math.max(0,(release-edgeToughness(z))/toughnessGradient(z));
+    const candidate=arrestLength(localMoment,rigidity,starterLength(z),edgeToughness(z),toughnessGradient(z));
     state.fronts[j]=Math.max(state.fronts[j],candidate);
     state.curvatures[j]=localMoment/rigidity;
   }
@@ -178,3 +183,5 @@ export function createCoatingPeel({cycle=1}={}) {
   return {schema:'kaminos.tracked-coating-peel.v1',config:{cycle},triangles,materials:palette,
     mechanics:{moment:state.moment,fronts:Array.from(state.fronts),curvatures:Array.from(state.curvatures)}};
 }
+
+export const coatingFinish = {palette, enamel, under, primer, oxide};

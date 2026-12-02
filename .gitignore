@@ -10,3 +10,8 @@ test-results/
 
 # Local derived prompt-helper package, mounted by the serving host.
 /models/bfl-pup-onnx/
+
+# Rebuildable four-bounce reference captures and fitted coefficients.
+/assets/coating-field-fit/teacher-*.f32
+/assets/coating-field-fit/fit-*.f32
+/assets/coating-field-fit/manifest.json

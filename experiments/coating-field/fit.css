@@ -1,0 +1,27 @@
+.coating-fit-controls { display:grid; gap:14px; color:#e2dfda; }
+.coating-fit-controls label { display:block; }
+.coating-fit-controls input[type=range] { display:block; width:100%; margin:7px 0 0; cursor:ew-resize; }
+.coating-fit-controls output { float:right; font:12px ui-monospace,monospace; color:#efd091; }
+.coating-fit-controls .field-lights { display:flex; justify-content:space-between; gap:3px; }
+.coating-fit-controls .field-lights button { margin:0; flex:1; }
+.coating-fit-controls details { font-size:12px; line-height:1.5; }
+.coating-fit-controls a { color:#dfbf7b; }
+.coating-fit-controls [role=alert]:empty {display:none;}
+.coating-fit-stage {position:absolute;inset:0;z-index:11;background:#1a1a19;color:#f2eee5;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  gap:12px;padding:clamp(14px,3%,32px) clamp(12px,2%,28px) 42px;box-sizing:border-box;}
+.coating-fit-stage h2 {color:#f2eee5;font:600 24px/1.2 system-ui,sans-serif;text-transform:none;margin:0;}
+.coating-fit-stage header p,.coating-fit-stage footer,.coating-fit-stage figcaption {font:12px/1.5 system-ui,sans-serif;color:#c9c5ba;}
+.coating-fit-images {display:flex;align-items:stretch;gap:12px;min-height:0;min-width:0;}
+.coating-fit-images figure {flex:1;min-width:0;min-height:0;margin:0;display:grid;grid-template-rows:auto 1fr;gap:8px;container-type:size;align-items:center;}
+.coating-fit-images figure[hidden] {display:none;}
+.coating-fit-image {position:relative;width:min(100cqw,calc(100cqh - 30px));height:auto;aspect-ratio:1;justify-self:center;}
+.coating-fit-image canvas {width:100%;height:100%;image-rendering:pixelated;}
+.coating-fit-image i {position:absolute;background:#ffe7ad;box-shadow:0 0 2px #271f12;pointer-events:none;}
+.coating-fit-image i[data-axis=x] {top:0;width:2px;height:7px;}
+.coating-fit-image i[data-axis=z] {left:0;height:2px;width:7px;}
+body:not([data-workspace=workbench]) .coating-fit-stage,body:not(:has([data-workbench=assets][aria-current=true])) :is(.coating-fit-stage,.coating-fit-controls) {display:none;}
+body.experiment-workspace[data-workspace=workbench]:has(.coating-fit-stage):has([data-workbench=assets][aria-current=true]) {grid-template-columns:min(310px,30vw) minmax(0,1fr);}
+body.experiment-workspace[data-workspace=workbench]:has(.coating-fit-stage):has([data-workbench=assets][aria-current=true]) :is(#authoring-right,#authoring-viewport-tools,#experiment-tool-slot) {display:none;}
+@media(max-width:800px){
+  body.experiment-workspace[data-workspace=workbench]:has(.coating-fit-stage):has([data-workbench=assets][aria-current=true]) {grid-template-columns:minmax(0,1fr);grid-template-rows:42px minmax(260px,1fr) minmax(190px,32vh);}
+}
