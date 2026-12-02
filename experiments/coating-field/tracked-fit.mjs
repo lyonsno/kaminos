@@ -1,6 +1,7 @@
 // All directional labels are linear four-bounce radiance. Models fit in one
 // folded material tile. The first-hit address always retains its flake owner.
-export const pilot={schema:'kaminos.coating-address-pilot.v1',fieldRevision:'d0b4dbd5c548ba218748d559898214b07d3fe7c1',
+export const originalFieldRevision='d0b4dbd5c548ba218748d559898214b07d3fe7c1';
+export const pilot={schema:'kaminos.coating-address-pilot.v1',fieldRevision:'5c7fd2856957d1dc54decf02af6ea172416fd95a',
   period:2,resolution:80,chartResolution:64,trainViews:[-46,0,46],testViews:[-24,24],trainKeys:[-60,0,60],
   testKeys:[-60,-30,0,30,60],trainLoads:[0,1],loads:[0,.65,1],footprints:[[-.25,-.25],[.25,-.25],[-.25,.25],[.25,.25]],
   paths:2,bounces:4,environment:.18,keyZ:.34,keyColor:[2,1.96,1.88]};
@@ -18,7 +19,7 @@ export function chartAddress(hit){
   return [owner,hit.rest[0]-tile[0]*pilot.period,hit.rest[1],hit.rest[2]-tile[1]*pilot.period];
 }
 export function admitPilot(m){
-  if(m?.schema!==pilot.schema||m.route!=='hardware'||m.phase!=='complete'||m.fieldRevision!==pilot.fieldRevision||
+  if(m?.schema!==pilot.schema||m.route!=='hardware'||m.phase!=='complete'||![pilot.fieldRevision,originalFieldRevision].includes(m.fieldRevision)||
     !/^[0-9a-f]{40}$/.test(m.captureRevision)||m.bounces!==4||m.period!==2||m.physicalTiles!==9||
     m.resolution!==pilot.resolution||m.paths!==pilot.paths||m.environment!==pilot.environment||
     ['trainViews','testViews','trainKeys','testKeys','trainLoads','loads','footprints'].some(k=>JSON.stringify(m[k])!==JSON.stringify(pilot[k])))throw Error('Expected completed hardware capture on the named periodic coating');
