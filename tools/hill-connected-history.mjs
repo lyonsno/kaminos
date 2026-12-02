@@ -33,6 +33,23 @@ try{
  browser=await chromium.launchPersistentContext(await fs.mkdtemp(path.join(out,'profile-')),
   {executablePath,headless:true,args:['--use-mock-keychain','--password-store=basic','--enable-unsafe-webgpu']});
  const page=browser.pages()[0];await page.goto('http://127.0.0.1:'+server.address().port);
+ // Cut and deliver the fine load after explicitly carrying the loose rocks
+ // out of the basin. This measures formation work independently if a native
+ // fall subsequently fails. The empty-pile history is a separate control.
+ report.phase='pile-removed control';report.withoutPile=[];
+ for(const resolution of [97,193])for(const reach of [2,10]){
+  const control=await page.evaluate(async({resolution,reach})=>{
+   const {createBank,cutBank,depositLoad}=await import('/experiments/hill-terrain/connected-bank.mjs');
+   const start=performance.now(),bank=createBank(resolution),constructionMs=performance.now()-start,events=[];
+   for(let pulse=1;pulse<=8;pulse++){
+    const cutStart=performance.now(),{released,...cut}=cutBank(bank,reach),cutMs=performance.now()-cutStart;
+    const runoffStart=performance.now(),{flow,...fines}=depositLoad(bank);
+    events.push({pulse,...cut,removedRocks:released.length,cutMs,runoffMs:performance.now()-runoffStart,fines});
+   }
+   return {resolution,reach,constructionMs,events};
+  },{resolution,reach});
+  report.withoutPile.push(control);await save();
+ }
  for(const [name,reach] of [['short',2],['long',10]]){
   const record={name,reach,resolution:97,pulses:8,revision,sourceDigest,events:[]},row={name,reach,resolution:97,pulses:8,completed:[],phase:'adapter'};
   report.cases.push(row);report.phase=name;await save();
