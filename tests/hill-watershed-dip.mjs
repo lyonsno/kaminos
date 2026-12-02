@@ -79,3 +79,26 @@ test('a deposited rigid block carries the source footprint and dip of its connec
   }
  }
 });
+test('later fines cannot elevate a released slab or give its first reach free gravitational head',()=>{
+ let inverted=0,moving=0;
+ for(const {ground:g,model} of cases){
+  for(const l of g.lots){
+   const x=i=>i%g.n*g.dx,z=i=>Math.floor(i/g.n)*g.dz;
+   const h=i=>g.bedrock[i]+g.cover[i];
+   const highestInitialSurface=Math.max(...l.sourceCells.map(([i])=>g.initial[i]));
+   if(h(l.toe)>highestInitialSurface)assert.equal(l.path.length,1,'new sediment filled above the entire original source');
+   if(h(l.toe)>l.releaseBase) {inverted++;assert.equal(l.path.length,1,'an infilled toe above the source cannot receive this parcel');}
+   let available=l.releaseBase;
+   for(let k=1;k<l.path.length;k++){
+    const i=l.path[k-1],j=l.path[k];available-=.63*Math.hypot(x(j)-x(i),z(j)-z(i));
+    assert.ok(available>=h(j)-1e-6,'every reach spends head, including the first');moving++;
+   }
+   if(l.buried){assert.equal(l.release,l.rest);assert.ok(!l.live);}
+   if(l.live){
+    const body=model.bodies.find(b=>b.id===l.id);
+    assert.ok(body.position[1]<=l.releaseCenterY+1e-5,'handed-off body must fit its release energy');
+   }
+  }
+ }
+ assert.ok(inverted>0 && moving>0);
+});

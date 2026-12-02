@@ -19,7 +19,7 @@ export function geometry(g){
   p.set([g.x0+x*g.dx,g.heights[i],g.z0+z*g.dz],3*i);
   color.copy(g.exposed?.[i]?bed:stone).lerp(meadow,Math.min(1,g.cover[i]/.58));
   if(g.fineDeposit)color.lerp(fine,1-Math.exp(-g.fineDeposit[i]/.16));
-  if(g.coarseDepth)color.lerp(talus,1-Math.exp(-g.coarseDepth[i]/.10));
+  if(g.coarseDepth)color.lerp(talus,1-Math.exp(-Math.max(0,g.coarseDepth[i]-(g.buriedCoarseDepth?.[i]??0))/.10));
   color.toArray(colors,3*i);
   if(x+1<g.n&&z+1<g.n)index.push(i,i+g.n,i+1,i+1,i+g.n,i+g.n+1);
  }

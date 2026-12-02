@@ -66,13 +66,13 @@ function mount({panel,document,invoke,section,map,root,redraw}){
   line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(positions);redraw();
  }
  const traceLabel=document.createElement('label'),traceInput=document.createElement('input');
- traceInput.type='checkbox';traceLabel.append(traceInput,document.createTextNode(' Trace largest loose block'));panel.append(traceLabel);
+ traceInput.type='checkbox';traceLabel.append(traceInput,document.createTextNode(' Trace featured loose block'));panel.append(traceLabel);
  const trace=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xf3a947}));
  trace.name='Formation path of the largest local block';trace.raycast=()=>{};root.add(trace);
  function drawTrace(){
-  const {ground:g,account:a}=section(),lot=a.liveLots.reduce((best,l)=>l.mass>best.mass?l:best);
+  const {ground:g,account:a}=section(),lot=a.liveLots.find(l=>l.id===a.focusId);
   const points=lot.path.map((i,k)=>new THREE.Vector3(g.x0+i%g.n*g.dx,
-   (k===0?g.initial[i]:g.bedrock[i]+g.cover[i]+g.coarseDepth[i])+.12,g.z0+Math.floor(i/g.n)*g.dz));
+   (k===0?lot.releaseCenterY:g.bedrock[i]+g.cover[i]+g.coarseDepth[i])+.12,g.z0+Math.floor(i/g.n)*g.dz));
   const end=points.at(-1);points.push(new THREE.Vector3(end.x,end.y+.55,end.z));
   trace.geometry.dispose();trace.geometry=new THREE.BufferGeometry().setFromPoints(points);trace.visible=traceInput.checked;redraw();
  }
@@ -103,7 +103,7 @@ function drawSurface(g,isMap){
  for(const l of g.lots)if(l.live)coarseDepth[l.rest]+=l.mass/(2400*g.dx*g.dz);
  for(let i=0;i<heights.length;i++){
   color.copy(g.exposed[i]?cap:weak).lerp(soil,1-Math.exp(-Math.max(0,g.cover[i]-g.fineDeposit[i])/.07))
-   .lerp(fine,1-Math.exp(-g.fineDeposit[i]/.07)).lerp(coarse,1-Math.exp(-coarseDepth[i]/.04));
+   .lerp(fine,1-Math.exp(-g.fineDeposit[i]/.07)).lerp(coarse,1-Math.exp(-Math.max(0,coarseDepth[i]-g.buriedCoarseDepth[i])/.04));
   colors.setXYZ(i,color.r,color.g,color.b);
  }
  return geo;

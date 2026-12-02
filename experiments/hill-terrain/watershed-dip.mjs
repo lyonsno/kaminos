@@ -198,41 +198,78 @@ export function formDippingWatershed(formation,{dipDegrees}){
  spreadFines(g,Object.values(deposits),c.repose);
  g.finesBySource=deposits;
  for(let i=0;i<N;i++){g.cover[i]+=g.fineDeposit[i];g.heights[i]=g.bedrock[i]+g.cover[i];}
- // Coarse runout spends gravitational head against sliding friction. It
- // stops when it cannot cross the next reach. Every parcel keeps its ID.
- const lots=connectedLots(joints,n);
+ // In this staged episode fines reach the bank first. A waiting piece can
+ // be buried in place. Its maximum gravitational potential comes from the
+ // bed where it broke, even when newly arrived fines stand above that bed.
+ const transport=flow(g,c),lots=connectedLots(joints,n),landed=[];
+ const distance=(i,j)=>Math.hypot(xAt(i)-xAt(j),zAt(i)-zAt(j));
+ const buriedDepth=g.buriedCoarseDepth=new Float64Array(N);
+ const footprints=new Map();
  for(const lot of lots){
   lot.planes=sourcePlanes(lot,g,dipDegrees);
-  let i=lot.toe,head=Math.max(0,g.heights[lot.release]-g.heights[i]);
-  lot.path=[lot.release,i];
-  while(route.receiver[i]>=0){
-   const j=route.receiver[i],next=head+g.heights[i]-g.heights[j]-.63*scale*route.distance[i];
-   if(next<=0)break;
-   head=next;i=j;lot.path.push(i);
+  const shape=buildConvexRock(lot.planes),moments=rockMoments(shape,stoneDensity);
+  const base=bedColumn(geology,xAt(lot.sourceCells[0][0])-.5*dx).bottom;
+  lot.releaseCenterY=base+moments.center[1];
+  lot.releaseBase=base+Math.min(...shape.faces.flatMap(f=>f.vertices.map(v=>v[1])));
+  let i=lot.release,j=lot.toe,ceiling=lot.releaseBase;
+  lot.path=[i];lot.travel=0;lot.buried=g.heights[i]>lot.releaseBase;
+  while(!lot.buried && j>=0){
+   const run=distance(i,j),next=ceiling-.63*run;
+   if(next<g.heights[j])break;
+   lot.travel+=run;lot.path.push(j);ceiling=next;i=j;j=transport.receiver[i];
+   // The forced first reach can point back into the source's drainage path.
+   if(j===lot.release)break;
   }
-  lot.rest=i;
- }
- const landed=lots.filter(l=>route.receiver[l.rest]>=0);
- const focus=landed.reduce((best,lot)=>!best||lot.mass>best.mass?lot:best,null);
- if(!focus)throw Error('No deposited block for the live watershed comparison');
- const fx=xAt(focus.rest),fz=zAt(focus.rest);
- const inPatch=i=>Math.max(Math.abs(xAt(i)-fx),Math.abs(zAt(i)-fz));
- const liveLots=[];
- // Away from the local soil volume each parcel occupies its footprint as
- // coarse deposit. In the window those same masses become individual bodies.
- for(const lot of lots){
-  if(route.receiver[lot.rest]<0){accounts.cap.exported+=lot.mass;continue;}
-  if(inPatch(lot.rest)<1.45){lot.live=true;liveLots.push(lot);accounts.cap.localBodies+=lot.mass;continue;}
+  lot.rest=i;lot.centerCeiling=lot.releaseCenterY-.63*lot.travel;
+  if(transport.receiver[i]<0){accounts.cap.exported+=lot.mass;continue;}
+  landed.push(lot);
+  // Integrate a compact rubble footprint; reserve each parcel separately so
+  // materialization debits exactly that parcel from the stored surface.
   const r=Math.max(Math.hypot(dx,dz),Math.cbrt(lot.mass/stoneDensity)),cells=[];
-  const ix=lot.rest%n,iz=Math.floor(lot.rest/n);
-  let weights=0;
+  const ix=i%n,iz=Math.floor(i/n);let weights=0;
   for(let z=Math.max(0,iz-Math.ceil(r/dz));z<=Math.min(n-1,iz+Math.ceil(r/dz));z++)for(let x=Math.max(0,ix-Math.ceil(r/dx));x<=Math.min(n-1,ix+Math.ceil(r/dx));x++){
    const w=1-(((x-ix)*dx)**2+((z-iz)*dz)**2)/r**2;
    if(w>0){cells.push([z*n+x,w]);weights+=w;}
   }
-  for(const [i,w] of cells)g.coarseDepth[i]+=lot.mass*w/(weights*stoneDensity*area);
-  accounts.cap.coarseStored+=lot.mass;
+  for(const cell of cells){
+   const idx=cell[0];cell[1]*=lot.mass/(weights*stoneDensity*area);
+   g.coarseDepth[idx]+=cell[1];if(lot.buried)buriedDepth[idx]+=cell[1];
+  }
+  footprints.set(lot.id,cells);accounts.cap.coarseStored+=lot.mass;
  }
+ const contactSurface={...g,heights:g.heights.map((h,i)=>h+g.coarseDepth[i])};
+ function restBody(lot,others){
+  const x=xAt(lot.rest),z=zAt(lot.rest),y=terrainHeight(contactSurface,x,z);
+  const body=looseBlock(lot,x,y,z);
+  for(const face of body.solid.faces)for(const [vx,vy,vz] of face.vertices){
+   body.position[1]=Math.max(body.position[1],terrainHeight(contactSurface,x+vx,z+vz)-vy);
+  }
+  for(const other of others){
+   try{body.position[1]=Math.max(body.position[1],verticalContactHeight(body,other));}
+   catch(err){if(err.message!=='Source volumes have no vertical support intersection')throw err;}
+  }
+  return body;
+ }
+ // Try the most substantial journeys first. Never lift a body to fit it on
+ // a higher bank or an occupied stack: leave it in the coarse deposit.
+ const moving=landed.filter(l=>l.travel>0).sort((a,b)=>b.mass*b.travel-a.mass*a.travel);
+ let focus=null;const liveLots=[],bodies=[];
+ for(const lot of moving){
+  if(focus && Math.max(Math.abs(xAt(lot.rest)-xAt(focus.rest)),Math.abs(zAt(lot.rest)-zAt(focus.rest)))>=1.45)continue;
+  const cells=footprints.get(lot.id);
+  for(const [i,d] of cells)contactSurface.heights[i]-=d;
+  const body=restBody(lot,bodies);
+  if(body.position[1]>lot.centerCeiling){
+   for(const [i,d] of cells)contactSurface.heights[i]+=d;
+   continue;
+  }
+  focus??=lot;lot.live=true;liveLots.push(lot);bodies.push(body);
+  for(const [i,d] of cells)g.coarseDepth[i]-=d;
+  accounts.cap.coarseStored-=lot.mass;accounts.cap.localBodies+=lot.mass;
+ }
+ if(!focus)throw Error('No exposed runout deposit for the live watershed comparison');
+ const fx=xAt(focus.rest),fz=zAt(focus.rest);
+ const inPatch=i=>Math.max(Math.abs(xAt(i)-fx),Math.abs(zAt(i)-fz));
  const localDepth=new Float64Array(N);
  let low=Infinity,high=-Infinity;
  for(let i=0;i<N;i++){
@@ -245,24 +282,11 @@ export function formDippingWatershed(formation,{dipDegrees}){
  }
  const looseSurface={...g,heights:localDepth};
  const topOfCover=(x,z)=>terrainHeight(g,x,z)+terrainHeight(looseSurface,x,z);
- const bodies=liveLots.map(lot=>looseBlock(lot,xAt(lot.rest),topOfCover(xAt(lot.rest),zAt(lot.rest)),zAt(lot.rest)));
- // Rest each convex footprint on its actual bank and previously placed lots.
- // Accounting determines identical positions for some arrivals at a confluence.
- for(let i=0;i<bodies.length;i++){
-  const body=bodies[i],[x,,z]=body.position;
-  for(const face of body.solid.faces)for(const [vx,vy,vz] of face.vertices){
-   body.position[1]=Math.max(body.position[1],topOfCover(x+vx,z+vz)-vy);
-  }
-  for(const other of bodies.slice(0,i)){
-   try{body.position[1]=Math.max(body.position[1],verticalContactHeight(body,other));}
-   catch(err){if(err.message!=='Source volumes have no vertical support intersection')throw err;}
-  }
-  high=Math.max(high,body.position[1]+.5);
- }
+ for(const body of bodies)high=Math.max(high,body.position[1]+.5);
  const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
  const particles=materializeSoil(g,localDepth,config);
  const account={dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
-  sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,releaseCount:lots.length,storedLots:landed.length-liveLots.length,
+  sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,focusId:focus.id,releaseCount:lots.length,storedLots:landed.length-liveLots.length,
   exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
  for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;
  g.lots=lots;
