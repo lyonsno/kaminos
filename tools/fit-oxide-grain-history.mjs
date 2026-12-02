@@ -3,21 +3,29 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {homedir} from 'node:os';
 import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
 import {createCoatingField} from '../experiments/coating-field/source.mjs';
 import {createCoatingPeel} from '../experiments/coating-peel/source.mjs';
 import {fitHorizon,predictVisibility,crossingBrackets} from '../experiments/coating-peel/grain-horizon.mjs';
 
-const [revision, evidencePath, destination]=process.argv.slice(2);
-if (!evidencePath || !destination) throw Error('Expected revision, evidence directory, and manifest destination');
-const root=fileURLToPath(new URL('../',import.meta.url)), out=path.resolve(evidencePath);
-await fs.mkdir(out,{recursive:true});
+const args=process.argv.slice(2);
+const reportIndex=args.indexOf('--report');
+const suppliedReport=reportIndex<0?null:args.splice(reportIndex,2)[1];
+const [revision,evidencePath,destination]=args;
+const root=fileURLToPath(new URL('../',import.meta.url));
+const out=evidencePath?path.resolve(evidencePath):null;
+const runId=randomUUID();
+const fallback=path.join(homedir(),'.local','state','kaminos','capture-failures',runId+'.json');
+const external=suppliedReport?path.resolve(suppliedReport):null;
+let ownsEvidence=false, ownsReport=false;
 const json=async (filename,data)=>{
   await fs.mkdir(path.dirname(filename),{recursive:true});
   const temp=filename+'.'+process.pid+'.part';
   await fs.writeFile(temp,JSON.stringify(data));await fs.rename(temp,filename);
 };
-const receipt={phase:'source',revision,root,files:[]};
+const receipt={runId,phase:'report-destination',outcome:'running',revision,root,evidence:out,files:[]};
 const save=()=>json(path.join(out,'capture.json'),receipt);
 const sources={
   field:{triangle:'bed/3/8/33/0',bary:[.1267982892573133,.28492305352283964,.5882786572198471],period:2,source:createCoatingField},
@@ -63,7 +71,16 @@ const testAngles=Array.from({length:33},(_,i)=>-80+5*i);
 const report={schema:'kaminos.tracked-grain-release.v1',revision,route:'production CPU triangle BVH; direct point visibility',
   trainPeaks,heldPeak,trainAngles,testAngles,specimens:{}};
 try{
-  await save();checkSource();assert.ok(!trainPeaks.includes(heldPeak));
+  if(external){
+    if(out&&(external===out||external.startsWith(out+path.sep)))throw Error('--report must be outside the evidence directory');
+    await fs.mkdir(path.dirname(external),{recursive:true});
+    await fs.writeFile(external,JSON.stringify(receipt),{flag:'wx'});ownsReport=true;
+  }
+  receipt.phase='arguments';
+  if(args.length!==3||!out||!destination||reportIndex>=0&&!suppliedReport)throw Error('Expected revision, fresh evidence directory, study destination, and optional --report FILE');
+  receipt.phase='claim-evidence';
+  await fs.mkdir(path.dirname(out),{recursive:true});await fs.mkdir(out);ownsEvidence=true;
+  receipt.phase='source';await save();checkSource();assert.ok(!trainPeaks.includes(heldPeak));
   for(const [id,source] of Object.entries(sources)){
     const train=[],held=[];
     for(const peak of [...trainPeaks,heldPeak]){
@@ -88,5 +105,14 @@ try{
     report.specimens[id]={receiver:source.triangle,barycentric:source.bary,point:held[0].point,model,states,scores};
   }
   checkSource();await json(path.join(out,'study.json'),report);await json(path.resolve(destination),report);
-  receipt.phase='complete';delete receipt.active;await save();
-}catch(error){receipt.failure=String(error.stack??error);await save();throw error;}
+  receipt.phase='complete';receipt.outcome='passed';delete receipt.active;await save();
+  if(ownsReport)await json(external,receipt);
+}catch(error){
+  receipt.outcome='failed';receipt.error=String(error.stack??error);
+  const destinations=[...(ownsReport?[external]:[]),...(ownsEvidence?[path.join(out,'capture.json')]:[])];
+  const results=await Promise.allSettled(destinations.map(file=>json(file,receipt)));
+  if(!results.length||results.some(item=>item.status==='rejected')){
+    await json(fallback,receipt);console.error('Failure receipt:',fallback);
+  }
+  console.error(receipt.error);process.exitCode=1;
+}
