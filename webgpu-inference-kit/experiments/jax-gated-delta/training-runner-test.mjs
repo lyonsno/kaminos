@@ -34,6 +34,56 @@ test('report alias cannot overwrite the caller manifest',async()=>{
   assert.equal(child.status,1);assert.match(child.stderr,/output aliases/);assert.equal(await fs.readFile(file,'utf8'),bytes);
 });
 
+test('equals-form manifest and browser executable are protected before any report write',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'training-parsed-alias-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const manifest=path.join(dir,'run.json'),chrome=path.join(dir,'chrome-file');
+  const manifestBytes=JSON.stringify(await makeTrainingRun({fixtures:[q4Fixture()],updates:1}));
+  const chromeBytes='browser executable placeholder';
+  for(const [file,flag,bytes] of [[manifest,'manifest',manifestBytes],[chrome,'chrome',chromeBytes]]){
+    await t.test(flag,async()=>{
+      await fs.writeFile(manifest,manifestBytes);await fs.writeFile(chrome,chromeBytes);
+      const child=spawnSync(process.execPath,['training-runner.mjs','--manifest='+manifest,'--chrome='+chrome,'--out',file],{cwd:import.meta.dirname,encoding:'utf8'});
+      assert.equal(child.status,1);
+      assert.equal(await fs.readFile(file,'utf8'),bytes,flag+' bytes must survive');
+      assert.match(child.stderr,new RegExp('output aliases --'+flag));
+    });
+  }
+});
+
+test('checkpoint output cannot replace the browser executable',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'training-browser-checkpoint-alias-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const manifest=path.join(dir,'run.json'),chrome=path.join(dir,'chrome-file'),out=path.join(dir,'report.json');
+  await fs.writeFile(manifest,JSON.stringify(await makeTrainingRun({fixtures:[q4Fixture()],updates:1})));
+  await fs.writeFile(chrome,'browser executable placeholder');
+  const child=spawnSync(process.execPath,['training-runner.mjs','--manifest='+manifest,'--chrome='+chrome,'--out',out,'--checkpoint-out='+chrome],{cwd:import.meta.dirname,encoding:'utf8'});
+  assert.equal(child.status,1);
+  const report=JSON.parse(await fs.readFile(out,'utf8'));
+  assert.match(report.error.message,/checkpoint output aliases/);
+  assert.equal(report.browserPid,undefined);
+  assert.equal(await fs.readFile(chrome,'utf8'),'browser executable placeholder');
+});
+
+test('malformed arguments preserve phase reporting without writing over a named input',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'training-argument-report-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const input=path.join(dir,'run.json'),out=path.join(dir,'report.json');
+  const bytes='original manifest bytes';
+  await fs.writeFile(input,bytes);
+  const invoke=output=>spawnSync(process.execPath,
+    ['training-runner.mjs','--manifest='+input,'--out='+output,'--invalid-flag'],
+    {cwd:import.meta.dirname,encoding:'utf8'});
+  assert.equal(invoke(out).status,1);
+  const report=JSON.parse(await fs.readFile(out,'utf8'));
+  assert.equal(report.phase,'arguments');
+  assert.match(report.error.message,/invalid-flag/);
+  const rejected=invoke(input);
+  assert.equal(rejected.status,1);
+  assert.match(rejected.stderr,/report output aliases --manifest/);
+  assert.equal(await fs.readFile(input,'utf8'),bytes);
+});
+
 test('checkpoint symlink alias rejects before browser launch and preserves input',async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'training-checkpoint-alias-'));
   const file=path.join(dir,'run.json'),checkpoint=path.join(dir,'saved.json'),out=path.join(dir,'report.json');
