@@ -11,6 +11,7 @@ test('refinement retains physical section dimensions and starter geometry', () =
   assert.equal(fine.rows - 1, 2 * (coarse.rows - 1));
   assert.deepEqual(fine.starters, coarse.starters);
   assert.equal(fine.spacing, coarse.spacing / 2);
+  assert.equal(fine.relaxationSweeps, 4 * coarse.relaxationSweeps);
 });
 
 test('the GPU front travels at the requested speed and relaxes a restrained body', async () => {
@@ -56,6 +57,39 @@ test('tensile loading can break additional bonds, while an unloaded section reta
     } finally {
       loaded.dispose();
       unloaded.dispose();
+    }
+  });
+});
+
+test('a starter across the periodic seam breaks the wrapping bonds', async () => {
+  await withKaminosGpu(async ({ device }) => {
+    const options = { width: 6.5, depth: 3, cellsPerUnit: 4 };
+    const solver = await createCoolingSection({ device, options });
+    try {
+      const { config, points } = await solver.snapshot();
+      assert.ok(config.starters.some(starter => starter.x > options.width / 2 - config.spacing));
+      const last = (config.columns - 1) * 4;
+      assert.equal(points[last + 3] & 5, 5);
+      assert.equal(points[3] & 8, 8);
+    } finally {
+      solver.dispose();
+    }
+  });
+});
+
+test('a rejected GPU submission leaves completed steps unchanged', async () => {
+  await withKaminosGpu(async ({ device }) => {
+    const options = { width: 6, depth: 3, cellsPerUnit: 4 };
+    const pointBuffer = device.createBuffer({ size: sectionConfig(options).count * 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    const solver = await createCoolingSection({ device, options, pointBuffer });
+    try {
+      pointBuffer.destroy();
+      await assert.rejects(solver.advance(), /Cooling section GPU/);
+      assert.equal(solver.read().steps, 0);
+      assert.ok(solver.read().fault);
+    } finally {
+      solver.dispose();
     }
   });
 });

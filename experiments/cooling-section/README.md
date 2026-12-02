@@ -20,7 +20,9 @@ relaxation and then breaks overstressed tensile bonds. The energy threshold
 per bond is scaled by grid spacing using three bonds per row crossing a
 vertical section. This scaling supports a convergence question. It alone does
 not establish isotropic toughness, convergence or mesh-independent crack paths.
-Finite relaxation sweeps also require a convergence check.
+Default relaxation effort scales with the square of cells per unit so that
+refinement does not automatically reduce its nominal physical reach. Finite
+sweeps still require a convergence check at each resolution.
 
 Front depth advances at the requested speed. Thermal diffusivity divided by
 speed gives the prescribed width of the thermal transition. This approximates

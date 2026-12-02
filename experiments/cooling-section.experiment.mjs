@@ -4,6 +4,11 @@ import { createCoolingSection, sectionConfig, SECTION_STEP } from './cooling-sec
 import { sectionSurface } from './cooling-section/section-display.mjs';
 
 const DISPLAY_WIDTH = 8;
+function requireOptions(value) {
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw Error('Cooling section options must be an object');
+  }
+}
 
 export default {
   id: 'cooling-section',
@@ -24,14 +29,14 @@ export default {
     root.position.y = host.scene.ground().height + .28;
     const temperature = uniform(1);
     let options = initialOptions;
-    let state, object, pending, error, stop, button, status, display, debounce;
+    let state, object, pending, error, gpuError, stop, button, status, display, debounce;
     let playing = false;
     let disposed = false;
     let draft = {};
     const fields = [];
 
     const read = () => ({
-      ...state.solver.read(), objectId: object?.id, playing, pending: !!pending, error,
+      ...state.solver.read(), objectId: object?.id, playing, pending: !!pending, error: gpuError ?? error,
       display: temperature.value ? 'temperature' : 'stone',
     });
     function sync() {
@@ -39,7 +44,7 @@ export default {
       if (display) display.value = read().display;
       if (status) {
         const { frontDepth, config, steps } = read();
-        status.textContent = error ?? (pending && !playing ? 'Updating section…' :
+        status.textContent = gpuError ?? error ?? (pending && !playing ? 'Updating section…' :
           `Front depth ${frontDepth.toFixed(2)} / ${config.depth} · ${steps} steps`);
       }
       for (const [input, key] of fields) {
@@ -113,28 +118,40 @@ export default {
       read,
       frame() {
         const centerY = root.position.y + state.height / 2;
-        const cameraDistance = Math.max(DISPLAY_WIDTH, state.height) * 1.32;
+        const canvas = renderer.domElement;
+        const aspect = canvas.clientWidth > 0 && canvas.clientHeight > 0
+          ? canvas.clientWidth / canvas.clientHeight : 1;
+        const cameraDistance = Math.max(DISPLAY_WIDTH / aspect, state.height) * 1.74;
         return session.setView({ position: [.6, centerY + .42, cameraDistance],
           target: [0, centerY, 0] });
       },
       play(value) {
         if (typeof value !== 'boolean') throw Error('Boolean playback required');
+        if (value && (gpuError ?? state.solver.read().fault)) throw Error(gpuError ?? state.solver.read().fault);
         playing = value;
         sync();
         session.redraw();
         return read();
       },
-      async advance({ steps = 1 } = {}) {
-        await exclusive(() => state.solver.advance(steps));
+      async advance(args = {}) {
+        requireOptions(args);
+        await exclusive(() => {
+          if (gpuError) throw Error(gpuError);
+          return state.solver.advance(args.steps ?? 1);
+        });
         return read();
       },
       async reset() {
         playing = false;
-        await exclusive(() => state.solver.reset());
+        await exclusive(async () => {
+          await state.solver.reset();
+          gpuError = null;
+        });
         record({ kind: 'cooling-section.reset', effective: state.solver.read() });
         return read();
       },
       async setOptions(patch) {
+        requireOptions(patch);
         playing = false;
         await exclusive(async () => {
           const recipe = { ...options, ...patch };
@@ -142,6 +159,7 @@ export default {
           faceSettings(config);
           const reshape = config.width !== state.solver.config.width || config.depth !== state.solver.config.depth;
           await build(config, recipe);
+          gpuError = null;
           options = recipe;
           if (reshape) operations.frame();
           updateInputs?.({ material: options });
@@ -165,6 +183,12 @@ export default {
     function faceSettings(config) {
       if (!Number.isFinite(DISPLAY_WIDTH * config.depth / config.width)) throw Error('Cannot frame section');
     }
+    const handleGpuError = event => {
+      gpuError = event.error.message;
+      playing = false;
+      if (state) sync();
+    };
+    device.addEventListener('uncapturederror', handleGpuError);
     try {
       faceSettings(initial);
       await build(initial, options);
@@ -182,6 +206,7 @@ export default {
         operations.advance({ steps: Math.min(3, left) }).catch(() => {});
       });
     } catch (cause) {
+      device.removeEventListener('uncapturederror', handleGpuError);
       release(state);
       await session.dispose();
       throw cause;
@@ -248,6 +273,7 @@ export default {
         field('Contraction', 'contraction', .002, 0, 'Fractional shortening of freely cooled rock.', .99);
         field('Starter spacing', 'starterSpacing', .1, .0001, 'Nominal distance between the short initial surface cuts.');
         field('Section width', 'width', 1, 1, 'Physical width of the repeating section.');
+        field('Section depth', 'depth', .5, .5, 'Physical depth from the cooled surface to the supported base.');
         field('Cells per unit', 'cellsPerUnit', 1, 1, 'Changes cell size while retaining the physical section and starter geometry.');
         status = document.createElement('p');
         status.setAttribute('role', 'status');
@@ -262,6 +288,7 @@ export default {
         stop?.();
         for (const control of controls) control?.dispose();
         await pending?.catch(() => {});
+        device.removeEventListener('uncapturederror', handleGpuError);
         release(state);
         await session.dispose();
       },

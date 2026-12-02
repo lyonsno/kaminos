@@ -13,6 +13,8 @@ export function sectionConfig(options = {}) {
     if (!Object.hasOwn(defaults, name)) throw Error('Unknown cooling section option: ' + name);
   }
   const c = { ...defaults, ...options };
+  c.relaxationSweeps = options.relaxationSweeps ??
+    Math.ceil(defaults.relaxationSweeps * (c.cellsPerUnit / defaults.cellsPerUnit) ** 2);
   for (const [name, value] of Object.entries(c)) {
     if (!Number.isFinite(value) || value < 0) throw Error('Invalid cooling section option: ' + name);
   }
@@ -55,9 +57,10 @@ function starterState(c) {
       values[i + 2] = 1;
       const x = col * c.spacing - c.width / 2;
       for (const [k, [dx, dy]] of SECTION_BONDS.entries()) {
-        if (dx === 0 || row + dy >= c.rows || col + dx < 0 || col + dx >= c.columns) continue;
+        if (dx === 0 || row + dy >= c.rows) continue;
+        const anchorX = col === 0 && dx < 0 ? x + c.width : x;
         for (const cut of c.starters) {
-          const fraction = (cut.x - x) / (dx * c.spacing);
+          const fraction = (cut.x - anchorX) / (dx * c.spacing);
           if (fraction > 0 && fraction <= 1 && (row + fraction * dy) * c.spacing <= cut.depth) {
             values[i + 3] |= 1 << k;
             break;
@@ -166,7 +169,10 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
       groups > device.limits.maxComputeWorkgroupsPerDimension) {
     throw Error('Cooling section exceeds device allocation limits');
   }
-  if (pointBuffer && pointBuffer.size !== bytes) throw Error('Cooling section presentation size mismatch');
+  const flags = usage.STORAGE | usage.COPY_SRC | usage.COPY_DST;
+  if (pointBuffer && (pointBuffer.size !== bytes || (pointBuffer.usage & flags) !== flags)) {
+    throw Error('Cooling section presentation buffer has the wrong size or usage');
+  }
 
   const owned = [];
   const allocate = (size, flags, label) => {
@@ -174,7 +180,6 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
     owned.push(buffer);
     return buffer;
   };
-  const flags = usage.STORAGE | usage.COPY_SRC | usage.COPY_DST;
   const states = [pointBuffer ?? allocate(bytes, flags, 'Cooling section points'),
     allocate(bytes, flags, 'Cooling section scratch')];
   const params = allocate(48, usage.UNIFORM | usage.COPY_DST, 'Cooling section parameters');
@@ -191,16 +196,43 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
   let steps = 0;
   let disposed = false;
   let pending = null;
-  function reset() {
+  let fault = null;
+  function waitForSubmission(submit) {
+    const scopes = ['internal', 'out-of-memory', 'validation'];
+    for (const filter of scopes) device.pushErrorScope(filter);
+    let thrown;
+    try {
+      submit();
+    } catch (error) {
+      thrown = error;
+    }
+    const errors = scopes.map(() => device.popErrorScope());
+    return Promise.all([...errors, device.queue.onSubmittedWorkDone()]).then(results => {
+      const error = thrown ?? results.find(Boolean);
+      if (error) throw Error('Cooling section GPU: ' + error.message);
+    });
+  }
+  async function reset() {
     if (disposed || pending) throw Error('Cooling section is busy or disposed');
-    device.queue.writeBuffer(clock, 0, new Uint32Array(1));
-    device.queue.writeBuffer(states[0], 0, initial);
-    steps = 0;
-    return read();
+    pending = waitForSubmission(() => {
+      device.queue.writeBuffer(clock, 0, new Uint32Array(1));
+      device.queue.writeBuffer(states[0], 0, initial);
+    });
+    try {
+      await pending;
+      steps = 0;
+      fault = null;
+      return read();
+    } catch (error) {
+      fault = error.message;
+      throw error;
+    } finally {
+      pending = null;
+    }
   }
   const read = () => ({
     route: 'cooling-section.webgpu.cohesive-lattice.v1',
-    steps, frontDepth: SECTION_STEP * config.frontSpeed * steps, config,
+    steps, fault, frontDepth: SECTION_STEP * config.frontSpeed * steps, config,
   });
   const kernels = {};
   try {
@@ -216,7 +248,7 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
       });
       kernels[name] = { pipeline, groups };
     }
-    reset();
+    await reset();
   } catch (error) {
     for (const buffer of owned) buffer.destroy();
     throw error;
@@ -227,46 +259,54 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
     if (!Number.isSafeInteger(count) || count < 1 || steps + count > 0xffffffff) {
       throw Error('Positive section steps within the GPU clock range required');
     }
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    let source = 0;
-    const dispatch = (name, size) => {
-      const kernel = kernels[name];
-      pass.setPipeline(kernel.pipeline);
-      pass.setBindGroup(0, kernel.groups[source]);
-      pass.dispatchWorkgroups(size);
-    };
-    for (let step = 0; step < count; step++) {
-      dispatch('tick', 1);
-      dispatch('cool', groups);
-      source = 1 - source;
-      for (let sweep = 0; sweep < config.relaxationSweeps; sweep++) {
-        dispatch('relax', groups);
+    if (fault) throw Error(fault);
+    pending = waitForSubmission(() => {
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      let source = 0;
+      const dispatch = (name, size) => {
+        const kernel = kernels[name];
+        pass.setPipeline(kernel.pipeline);
+        pass.setBindGroup(0, kernel.groups[source]);
+        pass.dispatchWorkgroups(size);
+      };
+      for (let step = 0; step < count; step++) {
+        dispatch('tick', 1);
+        dispatch('cool', groups);
+        source = 1 - source;
+        for (let sweep = 0; sweep < config.relaxationSweeps; sweep++) {
+          dispatch('relax', groups);
+          source = 1 - source;
+        }
+        dispatch('fracture', groups);
         source = 1 - source;
       }
-      dispatch('fracture', groups);
-      source = 1 - source;
-    }
-    pass.end();
-    if (source !== 0) encoder.copyBufferToBuffer(states[source], 0, states[0], 0, bytes);
-    device.queue.submit([encoder.finish()]);
-    pending = device.queue.onSubmittedWorkDone();
+      pass.end();
+      if (source !== 0) encoder.copyBufferToBuffer(states[source], 0, states[0], 0, bytes);
+      device.queue.submit([encoder.finish()]);
+    });
     try {
       await pending;
       steps += count;
       return read();
+    } catch (error) {
+      fault = error.message;
+      throw error;
     } finally {
       pending = null;
     }
   }
 
   async function snapshot() {
+    if (fault) throw Error(fault);
     if (disposed || pending) throw Error('Cooling section is busy or disposed');
     const staging = device.createBuffer({ size: bytes, usage: usage.COPY_DST | usage.MAP_READ });
-    const cmd = device.createCommandEncoder();
-    cmd.copyBufferToBuffer(states[0], 0, staging, 0, bytes);
-    device.queue.submit([cmd.finish()]);
-    pending = staging.mapAsync(GPUMapMode.READ);
+    const copy = waitForSubmission(() => {
+      const cmd = device.createCommandEncoder();
+      cmd.copyBufferToBuffer(states[0], 0, staging, 0, bytes);
+      device.queue.submit([cmd.finish()]);
+    });
+    pending = copy.then(() => staging.mapAsync(GPUMapMode.READ));
     try {
       await pending;
       const points = new Float32Array(staging.getMappedRange().slice(0));
@@ -283,6 +323,9 @@ export async function createCoolingSection({ device, options, pointBuffer } = {}
         }
       }
       return { ...read(), brokenBonds, deepestNewBreak, starterDepth: config.starterDepth, points };
+    } catch (error) {
+      fault = error.message;
+      throw error;
     } finally {
       staging.destroy();
       pending = null;
