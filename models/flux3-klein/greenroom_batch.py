@@ -160,10 +160,15 @@ class Batch:
             raise RuntimeError(response['error'])
         return response
 
-    def start(self, mount):
+    def open_renderer(self, *, start_new_session=False):
         self.renderer = subprocess.Popen(
-            [self.args.node, str(RENDERER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            [self.args.node, str(RENDERER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, start_new_session=start_new_session,
         )
+
+    def start(self, mount):
+        if self.renderer is None:
+            self.open_renderer()
         return self.send({'action': 'start', 'origin': self.origin, 'chrome': self.args.chrome, 'mount': mount})
 
     def quiesce(self):
@@ -311,16 +316,31 @@ def main():
     parser.add_argument('--chrome', required=True, help='Independent Chrome for Testing or Chromium executable')
     parser.add_argument('--node', default='node')
     parser.add_argument('--steps', type=int, required=True, help='Expected full sampling steps of the mounted model')
-    parser.add_argument('--residency', choices=('lean', 'all'), default='lean')
+    parser.add_argument('--residency', choices=('lean', 'all'))
+    parser.add_argument('--warm-pause', action='store_true', help='Keep FLUX resident across explicit Greenroom leases')
+    parser.add_argument('--queue-dir', type=Path, help='Explicit Greenroom queue for warm pause')
+    parser.add_argument('--agent-id', help='Owner recorded on each warm lease')
     args = parser.parse_args()
-    if not os.environ.get('GPU_GREENROOM_CONTEXT'):
+    managed = bool(os.environ.get('GPU_GREENROOM_CONTEXT'))
+    if args.warm_pause:
+        if managed or args.queue_dir is None or not (args.agent_id or '').strip():
+            parser.error('Warm pause joins an explicit Greenroom queue directly and requires --queue-dir and --agent-id')
+        args.queue_dir = args.queue_dir.resolve()
+    elif not managed:
         parser.error('Submit this producer to GPU Greenroom using --cooperative-checkpoint')
+    elif args.queue_dir is not None or args.agent_id is not None:
+        parser.error('The managed Greenroom request owns queue and owner identity')
+    args.residency = args.residency or ('all' if args.warm_pause else 'lean')
     plan_bytes = args.plan.read_bytes()
     batch = Batch(args, json.loads(plan_bytes))
     batch.output.mkdir(parents=True, exist_ok=True)
     with (batch.output / '.greenroom-batch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(batch, sha256(plan_bytes))
+        if args.warm_pause:
+            from greenroom_warm import run_warm
+            run_warm(batch, sha256(plan_bytes))
+        else:
+            run(batch, sha256(plan_bytes))
 
 
 if __name__ == '__main__':

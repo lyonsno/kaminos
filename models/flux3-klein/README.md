@@ -104,3 +104,24 @@ hold. Resume the held continuation from the monitor. It verifies the completed
 native members and saved PNG hashes, reloads the model, and starts at the first
 unfinished recipe. `greenroom-batch.json` records the completed image IDs,
 hashes and effective mount along with the next job ID at a handoff.
+
+### Keep FLUX resident during Pause
+
+Use a Greenroom monitor and Python package that support warm external pauses.
+Start the producer directly with an explicit queue. It submits its own external
+admission tickets to that queue.
+
+```sh
+"$GREENROOM_PYTHON" "$PWD/models/flux3-klein/greenroom_batch.py" "$PLAN" \
+  --warm-pause --queue-dir "$GREENROOM_QUEUE" --agent-id "$OWNER" \
+  --origin "$KAMINOS_ORIGIN" --chrome "$CHROME_FOR_TESTING" --steps 4
+```
+
+Use **Pause** on the resident batch control in the Greenroom monitor. Once the
+current image is registered and the WebGPU fence settles, the batch releases the
+lease while Chrome keeps the same model. Other jobs can run. **Resume** queues a
+fresh admission. The batch verifies the previous PNGs and the resident identity
+before rendering the next image. Warm mode defaults to `--residency all`.
+Keep the producer process alive while paused. Send it SIGTERM or Ctrl-C to
+stop the batch. The report records the two admissions, the next recipe and the
+browser/pipeline identities across the handoff.

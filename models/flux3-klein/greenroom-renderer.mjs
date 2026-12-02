@@ -1,4 +1,4 @@
-// One owned browser and model per managed job segment.
+// The caller owns one browser and model through its execution segments.
 import assert from 'node:assert/strict';
 import { realpath } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -6,6 +6,8 @@ import { launchChrome } from '../flux2-klein/cdp-harness.mjs';
 
 const browserReceipt = {};
 let browser;
+let parked = false;
+let disposed = false;
 
 async function start({ origin, chrome, mount }) {
   const executable = await realpath(chrome);
@@ -40,7 +42,10 @@ async function initialize(mount) {
     cacheWeights: false,
     residency: mount.residency,
   });
-  window.fluxBatch = { device, errors, pipeline, withPngProvenance, kleinImageName, readReferenceImage, mount };
+  const residentId = crypto.randomUUID();
+  const resident = { device, errors, pipeline, withPngProvenance, kleinImageName, readReferenceImage, mount, residentId };
+  window.fluxBatch = resident;
+  device.lost.then(info => { resident.lost = info.message || info.reason; });
   await pipeline.load(undefined, { runWarmup: async () => {} });
   if (pipeline.ditManifest.mode !== 'text-and-image' || pipeline.sampling.steps !== mount.steps) {
     throw Error(`Mounted FLUX.3 model does not match reference mode and ${mount.steps} full steps`);
@@ -48,7 +53,7 @@ async function initialize(mount) {
   return {
     backend: 'webgpu', adapter: { vendor: adapter.info.vendor, architecture: adapter.info.architecture },
     source: pipeline.ditManifest.source, lora: pipeline.ditManifest.lora,
-    sampling: pipeline.sampling, loadMs: pipeline.timings.loadMs,
+    sampling: pipeline.sampling, loadMs: pipeline.timings.loadMs, residentId,
   };
 }
 
@@ -87,9 +92,27 @@ async function generateAndIngest({ unit, experiment, author, planSha256 }) {
   return { source: result.entry.source, sha256, seed, generationMs, completion: image.sampling };
 }
 
+async function residentFence(parking) {
+  const resident = window.fluxBatch;
+  if (resident.lost || resident.errors.length) throw Error('The resident FLUX.3 device is unavailable');
+  if (parking) await resident.pipeline.sched.flush('warm-pause');
+  await resident.device.queue.onSubmittedWorkDone();
+  if (resident.lost || resident.errors.length) throw Error('The resident FLUX.3 device is unavailable');
+  return resident.residentId;
+}
+
+async function changeResidency(command) {
+  const parking = command === 'park';
+  if (parking === parked) throw Error(`FLUX.3 cannot ${command} from its current state`);
+  const residentId = await browser.evaluate(`(${residentFence})(${parking})`);
+  parked = parking;
+  return { residentId, pid: browserReceipt.ownedBrowserPid, phase: parked ? 'parked' : 'running' };
+}
+
 async function close() {
   if (!browser) return;
   try {
+    if (parked) return;
     await browser.evaluate(`(async () => {
       const loaded = window.fluxBatch;
       if (!loaded) return;
@@ -107,8 +130,15 @@ try {
     const command = JSON.parse(line);
     let response;
     try {
-      if (command.action === 'start' && !browser) response = await start(command);
-      else if (command.action === 'render' && browser) {
+      if (command.action === 'start' && !browser && !disposed) response = await start(command);
+      else if (command.action === 'dispose') {
+        await close();
+        browser = null;
+        disposed = true;
+        response = { phase: 'disposed' };
+      }
+      else if (browser && ['park', 'resume'].includes(command.action)) response = await changeResidency(command.action);
+      else if (command.action === 'render' && browser && !parked) {
         response = await browser.evaluate(`(${generateAndIngest})(${JSON.stringify(command)})`);
       } else throw Error(`Unexpected renderer command: ${command.action}`);
     } catch (error) {
