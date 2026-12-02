@@ -76,3 +76,18 @@ const candidate=native.lighting.prepare(liveScene,()=>{});
 await WebGPURenderer.prototype.compileAsync.call(renderer,liveScene,new PerspectiveCamera(),null,{lightsNode:candidate.node});
 assert.equal(native.lighting.getNode(liveScene),activeLights,'preparation does not replace the active generation');
 candidate.commit();assert.equal(native.lighting.getNode(liveScene),candidate.node);
+
+// A color-only offscreen target has no depth attachment even when the
+// renderer's canvas uses one. Precompiling with canvas depth creates a
+// different native pipeline from the one the target's first draw needs.
+const target={depthBuffer:false,stencilBuffer:false};
+const targetContext={};
+let compiledAttachments;
+const offscreen={
+ ...renderer,_renderTarget:target,depth:true,stencil:true,
+ _renderContexts:{get:()=>targetContext},
+ _textures:{updateRenderTarget(){},get:()=>({textures:[{}],depthTexture:null})},
+ _pipelines:{getForRender(){compiledAttachments=[targetContext.depth,targetContext.stencil];}},
+};
+await WebGPURenderer.prototype.compileAsync.call(offscreen,new Scene(),new PerspectiveCamera());
+assert.deepEqual(compiledAttachments,[false,false],'offscreen precompile must use the draw target attachment flags');
