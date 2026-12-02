@@ -41,6 +41,10 @@ self.onmessage=async({data:{name,solve}})=>{
  finally{device?.destroy();}
 };
 
+function sameValues(recorded,expected){
+ return recorded?.length===expected.length&&expected.every((value,i)=>value===recorded[i]);
+}
+
 function validateHistory(record,name,formation,bank,digest){
  if(record.name!==name||record.reach!==formation.reach||record.resolution!==formation.resolution||
     record.pulses!==experimentPulses||record.adapter?.route!=='webgpu'||!/^[0-9a-f]{40}$/.test(record.revision)||record.sourceDigest!==digest)throw Error('Wrong reach or source in baked history');
@@ -50,9 +54,11 @@ function validateHistory(record,name,formation,bank,digest){
   stages.length!==2*experimentPulses)throw Error('Incomplete or stale headland history');
  const first=cutBank(bank,record.reach),observed=stages[0];
  if(observed.capKg!==first.capKg||observed.shapes?.length!==first.released.length||
+  !sameValues(observed.heights,bank.ground.heights)||!sameValues(observed.scar,bank.ground.scar)||
+  observed.poses?.length!==first.released.length||
   first.released.some((b,i)=>observed.shapes[i].id!==b.id||observed.shapes[i].mass!==b.mass||
-   observed.shapes[i].vertices?.length!==b.solid.positions.length||
-   !b.solid.positions.every((v,k)=>observed.shapes[i].vertices[k]===v)))throw Error('Recorded first cut differs from the current bed');
+   !sameValues(observed.shapes[i].vertices,b.solid.positions)||
+   !sameValues(observed.poses[i],[b.id,...b.position,...b.rotation])))throw Error('Recorded first cut differs from the current bed');
  const available=new Set(),seen=new Set();
  for(const [i,e] of stages.entries()){
   if(e.kind!==(i%2?'deposit':'cut')||e.pulse!==1+(i>>1)||e.heights?.length!==N||!e.heights.every(Number.isFinite))

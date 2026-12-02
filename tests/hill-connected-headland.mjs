@@ -92,7 +92,7 @@ test('a failed local server bind records the failed phase before native work',as
 test('the cache refuses a different joint law and an empty history posing as native runoff',async()=>{
  const messages=[];
  globalThis.self={postMessage:m=>messages.push(m)};
- const {createBank}=await import('../experiments/hill-terrain/connected-bank.mjs'),bank=createBank(97);
+ const {createBank,cutBank}=await import('../experiments/hill-terrain/connected-bank.mjs'),bank=createBank(97);
  const h=Array.from(bank.initial),record={name:'long',reach:10,resolution:97,pulses:8,revision:'a'.repeat(40),sourceDigest:'obsolete',adapter:{route:'webgpu'},
   events:[{kind:'formation',heights:h},...Array.from({length:16},(_,i)=>({kind:i%2?'deposit':'cut',pulse:1+(i>>1),heights:h,poses:[],shapes:[],capKg:0}))]};
  const fetchOriginal=globalThis.fetch;
@@ -105,5 +105,21 @@ test('the cache refuses a different joint law and an empty history posing as nat
   record.sourceDigest=await bankSourceDigest(new URL('../experiments/hill-terrain/connected-history.mjs',import.meta.url));
   messages.length=0;await self.onmessage({data:{name:'long'}});
   assert.match(messages.find(m=>m.error)?.error??'',/first cut/);
+  const cut=cutBank(bank,record.reach);
+  const first={...record.events[1],capKg:cut.capKg,cutMs:0,checkedPlates:cut.checkedPlates,
+   activeBodies:cut.released.length,heights:Array.from(bank.ground.heights),scar:Array.from(bank.ground.scar),
+   shapes:cut.released.map(b=>({id:b.id,mass:b.mass,vertices:Array.from(b.solid.positions)})),
+   poses:cut.released.map(b=>[b.id,...b.position,...b.rotation])};
+  async function failure(frame){
+   record.events[1]=frame;messages.length=0;await self.onmessage({data:{name:'long'}});
+   return messages.find(m=>m.error)?.error;
+  }
+  // The synthetic second stage is deliberately empty. A matching first
+  // cut reaches it, while altered source geometry must fail at the first.
+  assert.match(await failure(first),/Incomplete native settlement or transport/);
+  assert.match(await failure({...first,heights:h}),/first cut/);
+  assert.match(await failure({...first,scar:first.scar.map(()=>0)}),/first cut/);
+  const shifted=structuredClone(first.poses);shifted[0][2]+=100;
+  assert.match(await failure({...first,poses:shifted}),/first cut/);
  }finally{globalThis.fetch=fetchOriginal;delete globalThis.self;}
 });
