@@ -66,6 +66,33 @@ test('invalid early and late projections preserve all caller reference counts', 
   });
 });
 
+test('failure at either rotary allocation releases acquired resources', async t => {
+  await jax.init('cpu');
+  for (const failure of [1, 2]) await t.test('allocation ' + failure, async () => {
+    const {layout, hidden, cotangent, factors, base, adapters, dense} = qwenLayerFixture(jax, 'cpu');
+    const tensors = {hidden, cotangent, factors, base, dense};
+    const leaves = jax.tree.leaves(tensors), initial = leaves.map(array => array.refCount);
+    let table, allocation = 0;
+    const failingRuntime = {...jax, numpy: {...jax.numpy, array(...args) {
+      if (++allocation === failure) throw new Error('rotary allocation failed');
+      const array = jax.numpy.array(...args);
+      const reshape = array.reshape.bind(array);
+      array.reshape = shape => (table = reshape(shape));
+      return array;
+    }}};
+    try {
+      const forward = createQwenFullAttentionLayer(failingRuntime, layout, adapters, {implementation:'reference'});
+      await assert.rejects(forward(hidden, factors, base, {blockSize:2}), /rotary allocation failed/);
+      assert.deepEqual(leaves.map(array => array.refCount), initial);
+      if (failure === 2) assert.equal(table?.refCount, 0);
+    } finally {
+      for (const [index, array] of leaves.entries()) while (array.refCount > initial[index]) array.dispose();
+      if (table?.refCount) table.dispose();
+      jax.tree.dispose(tensors);
+    }
+  });
+});
+
 test('Qwen layer browser witness rejects stale, fallback, partial and wrong-weight routes', () => {
   const options = {nonce: 'current', vendor: 'apple'};
   const result = {

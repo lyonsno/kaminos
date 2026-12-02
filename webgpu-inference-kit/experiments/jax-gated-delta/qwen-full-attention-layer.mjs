@@ -86,8 +86,18 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
     const half = rotaryDim / 2;
     const angles = Float32Array.from({length: tokens * half}, (_, i) =>
       (positionOffset + Math.floor(i / half)) * ropeTheta ** (-(i % half) / half));
-    const trig = f => np.array(Float32Array.from(angles, f), {device}).reshape([1, tokens, 1, half]);
-    const owned = {hidden: hidden.ref, factors: retain(factors), base: retain(base), cos: trig(Math.cos), sin: trig(Math.sin)};
+    const acquired = [];
+    const own = array => (acquired.push(array), array);
+    const retainOwned = tree => jax.tree.map(array => own(array.ref), tree);
+    function trig(f) {
+      const table = np.array(Float32Array.from(angles, f), {device});
+      try {
+        return own(table.reshape([1, tokens, 1, half]));
+      } catch (error) {
+        if (table.refCount) table.dispose();
+        throw error;
+      }
+    }
     const project = (input, name, factors, weights) => {
       const size = input.shape.at(-1);
       return projects[name]({input: input.reshape([batch * tokens, size]), ...factors[name]}, weights[name])
@@ -121,19 +131,21 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
       const swiglu = gateUp.ref.mul(jax.nn.sigmoid(gateUp)).mul(project(normalized, 'up', factors, projections));
       return residual.add(project(swiglu, 'down', factors, projections));
     }
-    const early = {hidden: owned.hidden, factors: select(owned.factors, preNames)};
-    const preBase = {...select(owned.base, ['inputNorm', 'qNorm', 'kNorm']), cos: owned.cos, sin: owned.sin,
-      projections: select(owned.base.projections, preNames)};
-    const postBase = {postNorm: owned.base.postNorm, projections: select(owned.base.projections, postNames)};
+    let owned, early, preBase, postBase, prepared, attention, output;
     const late = () => ({
       hidden: owned.hidden, factors: select(owned.factors, postNames), gate: prepared.gate, attention: attention.output,
     });
-    let prepared, attention, output;
     const release = () => {
       attention?.dispose();
-      jax.tree.dispose([owned, prepared, attention?.output].filter(Boolean));
+      jax.tree.dispose([acquired, prepared, attention?.output].filter(Boolean));
     };
     try {
+      const cos = trig(Math.cos), sin = trig(Math.sin);
+      owned = {hidden: own(hidden.ref), factors: retainOwned(factors), base: retainOwned(base)};
+      early = {hidden: owned.hidden, factors: select(owned.factors, preNames)};
+      preBase = {...select(owned.base, ['inputNorm', 'qNorm', 'kNorm']), cos, sin,
+        projections: select(owned.base.projections, preNames)};
+      postBase = {postNorm: owned.base.postNorm, projections: select(owned.base.projections, postNames)};
       prepared = await runStage(prepare, early, preBase);
       attention = await blockwiseCausalAttention(jax, prepared, {blockSize});
       output = await runStage(finish, late(), postBase);
