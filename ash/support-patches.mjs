@@ -4,6 +4,7 @@ const tileId = (i, j) => `${i},${j}`;
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 const thickness = (node, size) => (node?.volume ?? 0) / (size * size);
 const adjacent = [[-1,0],[1,0],[0,-1],[0,1]];
+const gravity = 2.4;
 
 function quadrant(u, v, x, z, half) {
   const right = u >= x + half;
@@ -58,6 +59,7 @@ export function createFlumpf({
       rail.radius <= 0 || rail.length <= 0 || rail.y < 0) throw Error('Invalid Flumpf supports');
   rail = Object.freeze({...rail});
   const railU = rail.length / 2, railV = rail.radius * Math.PI / 2;
+  const crownDepth = Math.min(.018, rail.radius / 4);
   const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
     Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
   const measuredHeight = (support, node, u, v, size) => {
@@ -73,6 +75,7 @@ export function createFlumpf({
   let settledVolume = 0;
   let slopeWork = new Set();
   let slumpedVolume = 0;
+  let railShedVolume = 0;
 
   function wakeSlope(i, j) {
     slopeWork.add(tileId(i, j));
@@ -177,10 +180,10 @@ export function createFlumpf({
     return hit;
   }
 
-  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth, disturbed = false}) {
+  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth}) {
     if (![x, y, z, volume, vx, vy, vz].every(Number.isFinite) || y < 0 || volume <= 0 ||
         !Number.isInteger(floorLevel) || floorLevel < 0 || floorLevel > depth) throw Error('Invalid airborne ash');
-    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel, disturbed});
+    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel});
   }
 
   function sweep(from, to, radius) {
@@ -246,9 +249,70 @@ export function createFlumpf({
     }
     for (const parcel of displaced.values()) {
       parcel.y = height('floor', parcel.x, parcel.z) + .045;
-      emit({...parcel, vy: .2, floorLevel: landingLevel, disturbed: true});
+      emit({...parcel, vy: .2, floorLevel: landingLevel});
     }
     return {removed, tiles, visited, packets: displaced.size};
+  }
+
+  function landOnRail(hit, parcel) {
+    const {u, v} = hit;
+    const u0 = Math.floor(u / pitch) * pitch;
+    const v0 = Math.floor(v / pitch) * pitch;
+    const area = railArea(u0, v0, pitch);
+    const midArc = (Math.max(v0, -railV) + Math.min(v0 + pitch, railV)) / 2;
+    // A loose coating can hold more at the crown than on a steep flank.
+    // This is a material approximation. Overflow stays in the simulation.
+    const holdingDepth = crownDepth * (.35 + .65 * Math.cos(midArc / rail.radius));
+    const overflow = Math.max(0, area * (height('rail', u, v) - holdingDepth) + parcel.volume);
+    const retained = parcel.volume - overflow;
+    if (retained !== 0) addAt('rail', u, v, retained, depth);
+    if (overflow > 0) {
+      railShedVolume += overflow;
+      const angle = Math.abs(v) / rail.radius;
+      const side = Math.sign(v) || Math.sign(parcel.vz) || 1;
+      airborne.push({
+        x: rail.x + u, y: hit.y, z: rail.z + side * (rail.radius + holdingDepth) * Math.sin(angle),
+        volume: overflow, floorLevel: parcel.floorLevel,
+        slide: {angle, side, radius: rail.radius + holdingDepth, speed: .16},
+      });
+    }
+    return Math.max(0, retained);
+  }
+
+  function slideOnRail(parcel, dt) {
+    const {angle, side, radius, speed} = parcel.slide;
+    const nextSpeed = speed + gravity * Math.sin(angle) * dt;
+    const nextAngle = angle + (speed + nextSpeed) * .5 * dt / radius;
+    if (nextAngle < Math.PI / 2) {
+      return {
+        ...parcel, y: rail.y + radius * Math.cos(nextAngle), z: rail.z + side * radius * Math.sin(nextAngle),
+        slide: {...parcel.slide, angle: nextAngle, speed: nextSpeed},
+      };
+    }
+    // Detach on the downhill side, below the pipe's upward receiving surface.
+    const fall = Math.max(0, dt - (Math.PI / 2 - angle) * radius / ((speed + nextSpeed) * .5));
+    return {
+      x: parcel.x, y: rail.y - nextSpeed * fall - 1e-7, z: rail.z + side * (radius + .045 * fall),
+      vx: 0, vy: -nextSpeed, vz: side * .045, volume: parcel.volume, floorLevel: parcel.floorLevel,
+    };
+  }
+
+  function wakeLanding(u, v, level) {
+    const count = 2 ** (depth - level);
+    const i = Math.floor(u / (count * pitch)) * count;
+    const j = Math.floor(v / (count * pitch)) * count;
+    if (count === 1) {
+      wakeSlope(i, j);
+      return;
+    }
+    // A uniform addition changes the gradient only at the footprint boundary.
+    const edge = count - 1;
+    for (let offset = 0; offset < count; offset++) {
+      wakeSlope(i + offset, j);
+      wakeSlope(i + offset, j + edge);
+      wakeSlope(i, j + offset);
+      wakeSlope(i + edge, j + offset);
+    }
   }
 
   function advance(dt) {
@@ -258,28 +322,30 @@ export function createFlumpf({
     const landings = [];
     let landed = 0;
     for (const parcel of airborne) {
+      if (parcel.slide) {
+        pending.push(slideOnRail(parcel, dt));
+        continue;
+      }
       const x = parcel.x + parcel.vx * dt, z = parcel.z + parcel.vz * dt;
-      const vy = Math.max(-1.2, parcel.vy - 2.4 * dt);
+      const vy = Math.max(-1.2, parcel.vy - gravity * dt);
       const y = parcel.y + (parcel.vy + vy) * .5 * dt;
       const hit = column(x, z, parcel.y);
       if (vy < 0 && y <= hit.y) {
-        landings.push({x, z, hit, parcel});
+        landings.push({hit, parcel});
       } else {
         pending.push({...parcel, x, y, z, vy});
       }
     }
-    for (const {x, z, hit, parcel} of landings) {
-        add(hit.support, hit.u, hit.v, parcel.volume, hit.support === 'rail' ? depth : parcel.floorLevel);
-        if (parcel.disturbed && hit.support === 'floor') {
-          const size = tileSize / 2 ** parcel.floorLevel;
-          const u0 = Math.floor(x / size) * size, v0 = Math.floor(z / size) * size;
-          const count = 2 ** (depth - parcel.floorLevel);
-          const i = Math.floor((u0 + pitch / 2) / pitch), j = Math.floor((v0 + pitch / 2) / pitch);
-          for (let dv = 0; dv < count; dv++) for (let du = 0; du < count; du++) wakeSlope(i + du, j + dv);
-        }
-        landed += parcel.volume;
-    }
     airborne = pending;
+    for (const {hit, parcel} of landings) {
+      if (hit.support === 'rail') {
+        landed += landOnRail(hit, parcel);
+      } else {
+        addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel);
+        wakeLanding(hit.u, hit.v, parcel.floorLevel);
+        landed += parcel.volume;
+      }
+    }
     relaxSlopes();
     return landed;
   }
@@ -327,7 +393,7 @@ export function createFlumpf({
   return {
     tileSize, pitch, rail, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
     active() {return airborne.length > 0 || slopeWork.size > 0;},
-    settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume};},
+    settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume};},
     patchCount(support) {map(support);return totals[support];},
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
     get parcels() {return airborne;},
