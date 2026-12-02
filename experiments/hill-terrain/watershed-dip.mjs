@@ -179,7 +179,8 @@ function clearReleaseScars(g,geology,bodies,fines,accounts){
 }
 
 export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
- if(!['rockfall','deposit'].includes(stage))throw Error('Choose the live rockfall or the formed deposit');
+ const firstFailure=stage==='first-release';
+ if(!firstFailure&&!['rockfall','deposit'].includes(stage))throw Error('Choose the live rockfall or the formed deposit');
  if(![-12,12].includes(dipDegrees))throw Error('Choose east or west dip (12 degrees)');
  const c=formation.config,n=c.resolution,N=n*n,dx=c.width*scale/(n-1),dz=c.length*scale/(n-1),area=dx*dz;
  const x0=-c.width*scale/2,z0=-c.length*scale/2;
@@ -197,7 +198,9 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
   g.bedrock[i]=formation.state[4*i]*scale;g.cover[i]=formation.state[4*i+1]*scale;
   g.initial[i]=g.bedrock[i]+g.cover[i];
  }
+ let elapsedEpochs=0;
  for(let epoch=0;epoch<episodes;epoch++){
+  elapsedEpochs++;
   const route=flow(g,c),weakCut=new Float64Array(N);
   for(let i=0;i<N;i++){
    const j=route.receiver[i];if(j<0)continue;
@@ -232,12 +235,15 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
    if(!joints.has(key))joints.set(key,[]);
    joints.get(key).push({i,toe,mass:capMass});
   }
+  if(firstFailure && joints.size)break;
  }
  const lots=connectedLots(joints,n);
  for(const lot of lots)lot.planes=sourcePlanes(lot,g,dipDegrees);
  g.finesBySource=deposits;
  g.buriedCoarseDepth=new Float64Array(N);
- if(stage==='rockfall'){
+ if(stage==='rockfall'||firstFailure){
+  if(!lots.length)throw Error('No joint lost support during the prescribed cut');
+  if(firstFailure)g.pendingFines=fines;
   // Freeze incision just before loose material is transported. The origin of
   // each polyhedron is the lower corner of its first contributing column.
   const bodies=lots.map(lot=>{
@@ -355,7 +361,7 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
   let low=Infinity,high=-Infinity;
   for(let i=0;i<N;i++){
    const surface=g.bedrock[i]+g.cover[i]+g.coarseDepth[i];
-   const fraction=clamp((1.95-inPatch(i))/.5,0,1);
+   const fraction=firstFailure?0:clamp((1.95-inPatch(i))/.5,0,1);
    localDepth[i]=g.cover[i]*fraction;
    g.heights[i]=surface-localDepth[i];
    if(fraction){low=Math.min(low,g.heights[i]);high=Math.max(high,surface);}
@@ -365,13 +371,14 @@ export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
   const topOfCover=(x,z)=>terrainHeight(g,x,z)+terrainHeight(looseSurface,x,z);
 
   if(stage==='deposit')for(const body of bodies)high=Math.max(high,body.position[1]+.5);
+  if(firstFailure){low=Math.min(...g.heights);high=low+1;}
   const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
   const particles=materializeSoil(g,localDepth,config);
-  const account={stage,...(releaseScar?{releaseScar}:{}),dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
+  const account={stage,...(releaseScar?{releaseScar}:{}),dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes:elapsedEpochs,incision:c.incision,outlet:'pastoral south boundary'},
    sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,focusId:focus.id,releaseCount:lots.length,storedLots,
    exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
   for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;
   g.lots=lots;
-  return {ground:g,account,model:{config,bodies,particles,ground:g,weatheredMass:0,history:[],conditioning:{kind:stage==='rockfall'?'released at eroded source':'erosion and gravitational deposition'},source:'pastoral-dipping-watershed'}};
+  return {ground:g,account,model:{config,bodies,particles,ground:g,weatheredMass:0,history:[],conditioning:{kind:stage!=='deposit'?'released at eroded source':'erosion and gravitational deposition'},source:'pastoral-dipping-watershed'}};
  }
 }
