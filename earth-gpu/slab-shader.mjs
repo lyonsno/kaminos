@@ -87,7 +87,45 @@ export const MIXING_WGSL = COMPACTION_WGSL
   .replace('for(var lobe=0u;lobe<2u;lobe++)', 'for(var lobe=0u;lobe<select(2u,1u,b.shape.z>1.5);lobe++)')
   .replace('let lobes=select(1u,2u,i<p.counts.y);', 'let lobes=select(1u,2u,i<p.counts.y&&b.shape.z<1.5);')
   .replace('let difference=vec3f(0.0,max(0.0,lower.y-center.y),0.0);',
-    'let difference=clamp(center,lower,upper)-center;');
+    'let difference=clamp(center,lower,upper)-center;')
+  .replace('var c=regionLinks[i];if(c.extra.y!=1u){return;}',`
+ var c=regionLinks[i];
+ if(c.extra.y==0u){
+  let sweep=p.tool.xyz-p.previousTool.xyz;
+  let travel=length(sweep);
+  let brushChange=max(travel,abs(p.tool.w-p.previousTool.w));
+  if(p.tool.w>0.0&&brushChange>1e-8){
+   let point=bodies[c.ids.x].p.xyz;
+   let a=clamp(dot(point-p.previousTool.xyz,sweep)/max(dot(sweep,sweep),1e-16),0.0,1.0);
+   let reach=max(p.tool.w,p.previousTool.w)+bodies[c.ids.x].v.w*1.5;
+   if(distance(point,p.previousTool.xyz+a*sweep)<reach){
+    c.law.w+=brushChange;
+    regionLinks[i]=c;
+   }
+  }
+  return;
+ }
+ if(c.extra.y!=1u){return;}`)
+  .replace('let tangent=relative-n*dot(relative,n);let speed=length(tangent);',
+    `let mobile=u32(regionControl.gripDelta.w);
+ if(i<mobile&&j>=mobile){
+  // A solved local neighborhood may be invalidated by a moving loose grain.
+  // Keep the largest current slip per attached packet for this iteration.
+  let activity=length(relative)+length(a.q-before[i].q)*length(armI)*2.0;
+  if(activity>1e-6){atomicMax(&deltas[j].p[3],i32(min(activity,0.001)*1e8));}
+ }
+ let tangent=relative-n*dot(relative,n);let speed=length(tangent);`)
+  .replace('let dq=qmul(b.q,qconj(before[i].q));',`
+ let mobile=u32(regionControl.gripDelta.w);
+ if(i>=mobile&&i<p.counts.y){
+  let amount=atomicLoad(&deltas[i].p[3]);
+  if(amount>0){
+   var attachment=regionLinks[i-mobile];
+   attachment.law.w+=f32(amount)*1e-8;
+   regionLinks[i-mobile]=attachment;
+  }
+ }
+ let dq=qmul(b.q,qconj(before[i].q));`);
 
 
 // Faces, range records and the element dispatch list share one readonly binding.

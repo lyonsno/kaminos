@@ -1,0 +1,99 @@
+// kaminos-test: node
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {makeRegionState} from '../earth-gpu/regions.mjs';
+import {makeFineJob, solveFineJob, resumeFinePatch, fineWorld} from '../earth-gpu/local-refinement.mjs';
+
+const tool={position:[-.006,.0092,0],radius:.0034};
+const copy=s=>({...s,floats:s.floats.slice(),linkWords:s.linkWords.slice()});
+const specimen=()=>makeRegionState({compaction:true,mixing:true,samplesPerRegion:1152,gritCount:272});
+
+test('a local fine solve replaces parent mass, keeps mineral identity, and uses a physical halo',()=>{
+ const s=specimen(),job=makeFineJob(s,tool);
+ assert.ok(job.parents.length>0&&job.parents.length<s.sampleCount);
+ assert.ok(job.obstacles.some(o=>o.body<s.mobileCount));
+ assert.ok(job.obstacles.some(o=>o.body>=s.mobileCount));
+ const fine=solveFineJob(job);
+ assert.equal(fine.length,job.parents.length);
+ for(const group of fine){
+  assert.equal(group.children.length,8);
+  const o=group.body*24;
+  assert.ok(Math.abs(group.children.reduce((sum,c)=>sum+c.mass,0)-s.floats[o+23])<1e-12);
+  assert.ok(group.children.every(c=>Math.abs(c.radius*2-s.floats[o+11])<1e-12));
+  assert.ok(group.children.every(c=>fineWorld(s,group,c)?.every(Number.isFinite)));
+ }
+ assert.ok(fine.some(group=>group.relaxation>1e-6));
+});
+
+test('a worked patch rides a material translation and wakes the same fine IDs and offsets',()=>{
+ const s=specimen(),fine=solveFineJob(makeFineJob(s,tool)),next=copy(s),shift=[.0005,.0003,-.0001];
+ for(let i=0;i<next.floats.length;i+=24)for(let k=0;k<3;k++)next.floats[i+k]+=shift[k];
+ const [group]=fine,c=group.children[0],a=fineWorld(s,group,c),b=fineWorld(next,group,c);
+ assert.ok(a.every((x,k)=>Math.abs(b[k]-x-shift[k])<1e-8));
+ const wake=makeFineJob(next,{...tool,position:tool.position.map((x,i)=>x+shift[i])},fine);
+ const resumed=wake.parents.find(p=>p.body===group.body);
+ assert.ok(resumed.resumed);
+ assert.deepEqual(resumed.children.map(child=>child.id),group.children.map(child=>child.id));
+ assert.ok(resumed.children[0].position.every((x,k)=>Math.abs(x-b[k])<1e-9));
+});
+
+test('new contact work invalidates the display without deleting fine history',()=>{
+ const s=specimen(),fine=solveFineJob(makeFineJob(s,tool)),next=copy(s),group=fine[0];
+ next.linkWords[(group.body-s.mobileCount)*16+15]=group.work+group.tolerance*2;
+ const view=resumeFinePatch(next,fine);
+ assert.ok(view.current.length<fine.length);
+ assert.deepEqual(view.needsSolve,[group.body]);
+ assert.deepEqual(makeFineJob(next,tool,fine).parents[0].children.map(c=>c.id),group.children.map(c=>c.id));
+ const repaired=solveFineJob(makeFineJob(next,tool,fine));
+ assert.equal(resumeFinePatch(next,repaired).needsSolve.length,0);
+});
+
+test('an asynchronously solved patch can only publish parents whose capture still applies',async()=>{
+ const {createFinePatch}=await import('../earth-gpu/fine-patch.mjs');
+ const s=specimen(),later=copy(s);
+ let solveReady,release;
+ const entered=new Promise(resolve=>{solveReady=resolve;});
+ const paused=new Promise(resolve=>{release=resolve;});
+ let snapshots=0,published=[];
+ const patch=createFinePatch({
+  capture:async()=>snapshots++===0?{...s,physicalSteps:22}:{...later,physicalSteps:26},
+  display:groups=>{published=groups;},changed:()=>{},
+  async solve(job){solveReady(job);await paused;return solveFineJob(job);},
+ });
+ const done=patch.refine(tool);
+ const job=await entered;
+ const excluded=job.parents[0].body;
+ later.linkWords[(excluded-s.mobileCount)*16+15]=.002;
+ assert.equal(patch.refine(tool),done);
+ assert.equal(patch.read().phase,'solving');
+ release();
+ const result=await done;
+ assert.equal(result.phase,'changed');
+ assert.equal(result.needsSolve,1);
+ assert.ok(published.length>0);
+ assert.ok(!published.some(g=>g.body===excluded));
+ assert.equal(result.sourceStep,22);
+ assert.equal(result.endStep,26);
+});
+
+test('reset does not install an older in-flight solve into the new bed',async()=>{
+ const {createFinePatch}=await import('../earth-gpu/fine-patch.mjs');
+ let entered;
+ const started=new Promise(resolve=>{entered=resolve;});
+ const s=specimen();
+ let published=[];
+ const patch=createFinePatch({
+  capture:async()=>s,display:groups=>{published=groups;},changed:()=>{},
+  async solve(job,signal){
+   entered();
+   await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+   return solveFineJob(job);
+  },
+ });
+ const done=patch.refine(tool);
+ await started;
+ await patch.reset();
+ assert.equal(await done,null);
+ assert.equal(patch.read().phase,'idle');
+ assert.deepEqual(published,[]);
+});
