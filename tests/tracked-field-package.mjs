@@ -73,3 +73,24 @@ test('source, byte verification and publication failures leave phase-specific re
   const publication=await exercise(t,{prepare:({assets})=>fs.mkdir(path.join(assets,'tracked-0-'+sha(modelBytes).slice(0,16)+'.f32'))});
   assert.equal(publication.phase,'publish-block');assert.ok(publication.lastVerified);
 });
+
+test('unclaimable reports preserve both manifests and write a unique external failure receipt',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'tracked-report-ownership-'));
+  t.after(()=>fs.rm(root,{force:true,recursive:true}));
+  const raw=path.join(root,'raw'),assets=path.join(root,'served'),state=path.join(root,'state');
+  await fs.mkdir(raw);await fs.mkdir(assets);
+  const input=path.join(raw,'capture.json'),output=path.join(assets,'manifest.json'),foreign=path.join(root,'foreign.json');
+  await fs.writeFile(input,'original capture');await fs.writeFile(output,'published pilot');await fs.writeFile(foreign,'other job');
+  const alias=path.join(root,'served-alias');await fs.symlink(assets,alias,'dir');
+  const seen=new Set();
+  for(const dest of [input,output,foreign,assets,path.join(foreign,'child.json'),path.join(alias,'model-new.f32')]){
+    const r=spawnSync(process.execPath,[script,raw,assets,dest],{encoding:'utf8',env:{...process.env,XDG_STATE_HOME:state}});
+    assert.notEqual(r.status,0);assert.equal(await fs.readFile(input,'utf8'),'original capture');
+    assert.equal(await fs.readFile(output,'utf8'),'published pilot');assert.equal(await fs.readFile(foreign,'utf8'),'other job');
+    const fallback=r.stderr.match(/Failure receipt: (.+)\n/)?.[1];assert.ok(fallback,'existing, obstructed or aliased report needs an external receipt');
+    assert.ok(fallback.startsWith(state+path.sep));assert.ok(!seen.has(fallback));seen.add(fallback);
+    const receipt=JSON.parse(await fs.readFile(fallback));assert.equal(receipt.status,'failed');assert.equal(receipt.phase,'claim-report');
+    assert.equal(receipt.requestedReport,dest);assert.equal(receipt.raw,raw);assert.equal(receipt.assets,assets);
+  }
+  assert.deepEqual(await fs.readdir(assets),['manifest.json']);
+});
