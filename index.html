@@ -10722,7 +10722,7 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
-let pendingEnvironmentMap, neutralEnvironmentMap;
+let pendingEnvironmentTarget, neutralEnvironmentMap;
 const environmentLoader = createEnvironmentLoader({
   presets: HDR_ENVS,
   async load(url) {
@@ -10741,7 +10741,7 @@ const environmentLoader = createEnvironmentLoader({
   },
   apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
   fallback: () => neutralEnvironmentMap ||= createProceduralEnv(),
-  placeholder: () => pendingEnvironmentMap ||= createPendingEnvironment(),
+  placeholder: () => (pendingEnvironmentTarget ||= createPendingEnvironment()).texture,
   changed(state) {
     const label = HDR_ENVS[state.name]?.label || 'Environment';
     const el = document.getElementById('env-loading');
@@ -12504,7 +12504,7 @@ async function initScene() {
       for(const graph of giOutputGraphs.values())graph.fireLightFieldPass?.dispose();
       giOutputGraphs.clear();fireLightFieldPass=null;
       sceneFlameHDR?.dispose();sceneFlameHDR=null;sceneBloom.dispose();
-      pendingEnvironmentMap?.dispose();pendingEnvironmentMap=null;
+      pendingEnvironmentTarget?.dispose();pendingEnvironmentTarget=null;
       neutralEnvironmentMap?.dispose();neutralEnvironmentMap=null;
       scene.environment=null;scene.background=null;pmremGenerator.dispose();
       const old=renderer,canvas=old.domElement,size=old.getSize(new THREE.Vector2());
@@ -12802,21 +12802,31 @@ function applyEnvironmentParameters(value=sceneEnvironment.read()) {
 }
 
 function createPendingEnvironment() {
-  // Filtering constant radiance leaves it constant at every roughness. Fill
-  // Three's minimum CubeUV atlas directly instead of compiling PMREM at boot.
+  // Filtering constant radiance leaves it constant at every roughness. Clear
+  // a minimum CubeUV atlas without running the converter or filtering shaders.
+  // Keep the render-target sampling convention used by the later HDR maps.
   const faceSize = 16;
-  const width = 3 * faceSize * 7, height = 4 * faceSize;
-  const pixels = new Uint16Array(width * height * 4);
-  const gray = THREE.DataUtils.toHalfFloat(.18), opaque = THREE.DataUtils.toHalfFloat(1);
-  pixels.fill(gray);
-  for (let i = 3; i < pixels.length; i += 4) pixels[i] = opaque;
-  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
-  texture.mapping = THREE.CubeUVReflectionMapping;
-  texture.colorSpace = THREE.LinearSRGBColorSpace;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+  const atlas = new THREE.RenderTarget(3 * faceSize * 7, 4 * faceSize, {
+    type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    generateMipmaps: false, depthBuffer: false,
+  });
+  atlas.texture.mapping = THREE.CubeUVReflectionMapping;
+  const previous = renderer.getRenderTarget();
+  const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+  const color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+  try {
+    renderer.setRenderTarget(atlas);
+    renderer.setClearColor(new THREE.Color().setRGB(.18, .18, .18), 1);
+    renderer.clear(true, false, false);
+    return atlas;
+  } catch (error) {
+    atlas.dispose();
+    throw error;
+  } finally {
+    renderer.setRenderTarget(previous, face, mip);
+    renderer.setClearColor(color, alpha);
+  }
 }
 
 function createProceduralEnv() {
