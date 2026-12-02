@@ -213,6 +213,7 @@ export default {
       play(value) {
         if (typeof value !== 'boolean') throw Error('Boolean playback required');
         if (value && (gpuError ?? state.solver.read().fault)) throw Error(gpuError ?? state.solver.read().fault);
+        if (value && handoff) clearHandoff();
         playing = value;
         sync();
         session.redraw();
@@ -222,7 +223,9 @@ export default {
         requireOptions(args);
         await exclusive(() => {
           if (gpuError) throw Error(gpuError);
-          return state.solver.advance(args.steps ?? 1);
+          const result = state.solver.advance(args.steps ?? 1);
+          if (handoff) clearHandoff();
+          return result;
         });
         return read();
       },
@@ -332,9 +335,11 @@ export default {
         addButton('Reset', 'reset');
         addButton('Frame view', 'frame');
         const prepare = document.createElement('button');
+        prepare.type = 'button';
         prepare.textContent = 'Prepare 3D solve';
         handoffLink = document.createElement('a');
         handoffLink.textContent = 'Open 3D solve';
+        handoffLink.className = 'owner-experiment-launch';
         handoffLink.target = '_blank';
         handoffLink.rel = 'noopener';
         handoffLink.hidden = true;

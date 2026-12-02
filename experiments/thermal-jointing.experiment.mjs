@@ -104,6 +104,7 @@ export default {
    play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);toCheckpoint=false;playing=value;sync();session.redraw();return read();},
    async runToSection(){
     while(pending)await pending;
+    if(disposed)throw Error('Thermal scene disposed');
     if(error)throw Error(error);
     const steps=remaining();
     if(!Number.isSafeInteger(steps))throw Error('Section checkpoint exceeds representable 3D steps.');
