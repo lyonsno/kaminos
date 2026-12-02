@@ -1,6 +1,7 @@
 import {BODY_WORDS} from './material.mjs';
 
 export const CHILDREN_PER_PACKET = 8;
+export const PACKING_CHANGE_TOLERANCE = .02;
 const scale=(v,s)=>v.map(x=>x*s);
 const add=(a,b)=>a.map((x,i)=>x+b[i]);
 const sub=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -22,9 +23,10 @@ function materialFrame(state,body){
  const [anchor,...other]=attachment.nodeIds.map(id=>bodyPosition(state,id));
  const edges=other.map(p=>sub(p,anchor));
  const det=dot(edges[0],cross(edges[1],edges[2]));
- const activeWords=state.linkWords[(body-state.mobileCount)*16+15];
- if(!(det>1e-16)||!Number.isFinite(activeWords))return null;
- return {center:bodyPosition(state,body),edges,det,work:activeWords};
+ const work=state.linkWords[(body-state.mobileCount)*16+15];
+ const packing=state.material.tets[state.packetTets[body-state.mineralCount]]?.packing;
+ if(!(det>1e-16)||!Number.isFinite(work)||!(packing>0&&packing<=1))return null;
+ return {center:bodyPosition(state,body),edges,det,work,packing};
 }
 export function fineWorld(state,group,child){
  const frame=materialFrame(state,group.body);
@@ -32,7 +34,8 @@ export function fineWorld(state,group,child){
 }
 function isCurrent(frame,group){
  const change=frame?frame.work-group.work:Infinity;
- return frame&&frame.det*group.orientation>0&&change>=0&&change<=group.tolerance;
+ return frame&&frame.det*group.orientation>0&&change>=0&&change<=group.tolerance
+  &&Math.abs(frame.packing-group.packing)<=PACKING_CHANGE_TOLERANCE;
 }
 export function resumeFinePatch(state,groups){
  const current=[],needsSolve=[];
@@ -60,15 +63,18 @@ export function makeFineJob(state,tool,previous=[]){
   const o=body*BODY_WORDS,radius=state.floats[o+11],mass=state.floats[o+23];
   const old=history.get(body);
   const resumed=Boolean(old&&frame.det*old.orientation>0);
+  // Packing represents remaining bulk volume per unit mass. Shrink the
+  // support length by its cube root while keeping every solid radius fixed.
+  const poreLength=Math.cbrt(frame.packing);
   const angle=body*2.39996323,sin=Math.sin(angle),cos=Math.cos(angle);
   const children=resumed?old.children.map(c=>({
    id:c.id,position:world(frame,c.local),radius:c.radius,mass:c.mass,
   })):Array.from({length:CHILDREN_PER_PACKET},(_,i)=>{
    const [x,y,z]=[1,2,4].map(bit=>(i&bit)?.49:-.49);
-   const offset=scale([cos*x-sin*z,y,sin*x+cos*z],radius);
+   const offset=scale([cos*x-sin*z,y,sin*x+cos*z],radius*poreLength);
    return {id:body*CHILDREN_PER_PACKET+i,position:add(frame.center,offset),radius:radius*.5,mass:mass/CHILDREN_PER_PACKET};
   });
-  parents.push({body,frame,radius,resumed,children});
+  parents.push({body,frame,radius,supportRadius:radius*.86*poreLength,resumed,children});
   chosen.add(body);
  }
  const obstacles=[];
@@ -140,7 +146,7 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
      const list=buckets.get((x+dx)+','+(y+dy)+','+(z+dz));
      if(list)for(const j of list)if(j>i)collide(p,all[j],j<particles.length);
     }
-    const d=sub(p.position,p.group.frame.center),dist=length(d),reach=p.group.radius*.86;
+    const d=sub(p.position,p.group.frame.center),dist=length(d),reach=p.group.supportRadius;
     if(dist>reach)p.position=add(p.group.frame.center,scale(d,1-.36*(1-reach/dist)));
     collide(p,toolSphere,false);
     p.position[0]=Math.max(-width/2+p.radius,Math.min(width/2-p.radius,p.position[0]));
@@ -156,7 +162,7 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
  return parents.map((group,i)=>{
   const solved=particles.slice(i*CHILDREN_PER_PACKET,(i+1)*CHILDREN_PER_PACKET);
   return {
-   body:group.body,work:group.frame.work,orientation:Math.sign(group.frame.det),
+   body:group.body,work:group.frame.work,packing:group.frame.packing,orientation:Math.sign(group.frame.det),
    tolerance:group.radius*.32,resumed:group.resumed,
    relaxation:Math.max(...solved.map(p=>length(sub(p.position,p.initial)))),
    children:solved.map(p=>({id:p.id,local:coordinates(group.frame,p.position),radius:p.radius,mass:p.mass})),

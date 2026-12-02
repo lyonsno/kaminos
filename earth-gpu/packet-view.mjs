@@ -1,7 +1,7 @@
 import * as THREE from '../lib/three.webgpu.js';
 import {storage,instanceIndex,wgslFn,positionGeometry,modelWorldMatrixInverse,cameraWorldMatrix,cameraPosition,modelViewMatrix,cameraProjectionMatrix,vec4,varying,Fn,If,Discard,transformNormalToView,uniform,vec3,mix,select} from '../lib/three.tsl.js';
 import {EARTH_GPU_MATH_WGSL} from './shader.mjs';
-import {CHILDREN_PER_PACKET} from './local-refinement.mjs';
+import {CHILDREN_PER_PACKET,PACKING_CHANGE_TOLERANCE} from './local-refinement.mjs';
 
 function createFineStorage(renderer,state,attributes){
  function storageAttribute(values,size,type){
@@ -22,11 +22,12 @@ function createFineStorage(renderer,state,attributes){
   let a=(*body)[ids.y*6u].xyz;
   return mat3x3f((*body)[ids.z*6u].xyz-a,(*body)[ids.w*6u].xyz-a,(*body)[last*6u].xyz-a);
  }`);
- const active=wgslFn(`fn fineActive(owner:u32,body:ptr<storage,array<vec4f>,read>,links:ptr<storage,array<vec4f>,read>,st:ptr<storage,array<vec4f>,read>)->bool{
+ const active=wgslFn(`fn fineActive(owner:u32,livePacking:f32,body:ptr<storage,array<vec4f>,read>,links:ptr<storage,array<vec4f>,read>,st:ptr<storage,array<vec4f>,read>)->bool{
   let s=(*st)[owner];
   if(s.x==0.0){return false;}
   let change=(*links)[owner*4u+3u].w-s.y;
-  return change>=0.0&&change<=s.z&&determinant(fineEdges(owner,body,links))*s.x>1e-16;
+  return change>=0.0&&change<=s.z&&abs(livePacking-s.w)<=${PACKING_CHANGE_TOLERANCE}
+    &&determinant(fineEdges(owner,body,links))*s.x>1e-16;
  }`,[edges]);
  const sphere=wgslFn(`fn fineSphere(owner:u32,local:vec4f,body:ptr<storage,array<vec4f>,read>,links:ptr<storage,array<vec4f>,read>)->vec4f{
   let id=bitcast<u32>((*links)[owner*4u].x);
@@ -38,7 +39,7 @@ function createFineStorage(renderer,state,attributes){
    let count=0;
    for(const group of groups){
     const owner=group.body-state.mobileCount;
-    status.attribute.array.set([group.orientation,group.work,group.tolerance,0],owner*4);
+    status.attribute.array.set([group.orientation,group.work,group.tolerance,group.packing],owner*4);
     for(const child of group.children){
      offsets.attribute.array.set([...child.local,child.radius],count*4);
      owners.attribute.array[count++]=owner;
@@ -78,8 +79,10 @@ export function createPacketView(renderer,state){
   if(refined)lobe=refinement.sphere({
    owner,local:refinement.offsets.node.element(instanceIndex),body:words,links:refinement.link.node,
   });
+  const tetIndex=fine&&packetTets?packetTets.element(packet).min(state.tets.length/20-1).mul(5).add(3):null;
+  const livePacking=tetIndex?packingTets.element(tetIndex).z:null;
   const activeGroup=refinement&&fine?refinement.active({
-   owner:owner.min(state.sampleCount-1),body:words,links:refinement.link.node,st:refinement.status.node,
+   owner:owner.min(state.sampleCount-1),livePacking,body:words,links:refinement.link.node,st:refinement.status.node,
   }):null;
   if(activeGroup){
    const visible=refined?activeGroup:instanceIndex.lessThan(state.crumbCount).or(activeGroup.not());
@@ -90,8 +93,7 @@ export function createPacketView(renderer,state){
   material.colorNode=Fn(()=>{If(hit.w.lessThan(0),()=>Discard());const pigment=colorFn({instance:packet,data:words});
    if(fine&&packingTets){
     const isAttached=packet.greaterThanEqual(state.crumbCount??0);
-    const index=packetTets.element(packet).min(state.tets.length/20-1).mul(5).add(3);
-    const closure=packingTets.element(index).z.oneMinus().div(.28).clamp(0,1);
+    const closure=livePacking.oneMinus().div(.28).clamp(0,1);
     const diagnostic=mix(vec3(.075,.24,.49),vec3(.95,.29,.055),closure);
     return varying(mix(pigment,diagnostic,packing.mul(isAttached.toFloat())),'packet_pigment');
    }

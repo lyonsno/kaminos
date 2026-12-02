@@ -97,3 +97,21 @@ test('reset does not install an older in-flight solve into the new bed',async()=
  assert.equal(patch.read().phase,'idle');
  assert.deepEqual(published,[]);
 });
+
+test('retained pore closure changes the fine arrangement at an identical carrier pose',()=>{
+ const loose=specimen(),packed={...loose,material:structuredClone(loose.material)};
+ for(const t of packed.material.tets)t.packing=.72;
+ const make=state=>{
+  const job=makeFineJob(state,tool),groups=solveFineJob(job);
+  const mean=groups.reduce((sum,g)=>sum+g.children.reduce((sum,c)=>{
+   const p=fineWorld(state,g,c),offset=g.body*24;
+   return sum+Math.hypot(...p.map((x,k)=>x-state.floats[offset+k]));
+  },0),0)/(groups.length*8);
+  return {groups,mean};
+ };
+ const a=make(loose),b=make(packed);
+ assert.equal(a.groups.length,b.groups.length);
+ assert.ok(b.mean<a.mean-1e-6);
+ assert.ok(b.groups.every((g,i)=>g.children.every((c,j)=>c.mass===a.groups[i].children[j].mass)));
+ assert.ok(resumeFinePatch(packed,a.groups).needsSolve.length===a.groups.length);
+});
