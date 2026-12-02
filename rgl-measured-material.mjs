@@ -15,7 +15,9 @@ export async function loadRglMaterial(url,sha256){
  const rotate=d=>vec3(c.mul(d.x).add(s.mul(d.y)),c.mul(d.y).sub(s.mul(d.x)),d.z);
  // Mitsuba convention: wi is the fixed VIEW direction; wo is the LIGHT direction.
  // eval(view,light) already includes the light cosine; do not multiply it again.
- const result=createLocalResponseMaterial('Measured two-color sari silk',(_uv,_dx,_dy,v,l)=>evaluate(texture(atlas),rotate(v),rotate(l)));
+ const angularResponse=(view,light)=>evaluate(texture(atlas),rotate(view),rotate(light));
+ const result=createLocalResponseMaterial('Measured two-color sari silk',(_uv,_dx,_dy,v,l)=>angularResponse(v,l));
+ result.angularResponse=angularResponse;
  result.angle=angle;result.sourceSha256=sha256;result.description=source.description;
  result.material.addEventListener('dispose',()=>atlas.dispose());
  return result;

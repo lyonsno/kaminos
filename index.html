@@ -3557,6 +3557,7 @@ import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,
 let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
 let sceneCameras=null,cameraAuthoring=null,cameraProjectionBase=null,viewPie=null;
+const workbenchLinearDisplayRequests=new Set();
 let sharedWorkbench=null,ownerExperimentEntry=null,workbenchSceneHost=null,sceneOwnerControls=null;
 let resolveWorkbenchViewerReady,rejectWorkbenchViewerReady;
 const workbenchViewerReady=new Promise((resolve,reject)=>{resolveWorkbenchViewerReady=resolve;rejectWorkbenchViewerReady=reject;});
@@ -12487,7 +12488,7 @@ async function initScene() {
 
   function drawSceneFrame() {
     if(deviceRecoveryHeld())return;
-    renderer.toneMapping = document.getElementById('volume-tone-mapping').value === 'custom' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
+    renderer.toneMapping = workbenchLinearDisplayRequests.size ? THREE.NoToneMapping : document.getElementById('volume-tone-mapping').value === 'custom' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
     const ordinarySceneTransportFrame=frameComposition.transportFrame;
     const t0 = performance.now();
     updateSelectionFeedback();
@@ -14283,7 +14284,10 @@ async function installOwnerWorkbenchEntry() {
     adaptiveMaterial:{read:readAdaptiveMaterialSettings,set:setAdaptiveMaterialSettings,adopt:adoptAdaptiveMaterialExperiment},
     select:()=>window.selectSceneObject(primaryAuthoredFlameSource()?.id),setVisible:visible=>{volumePrototype.canvasElement().style.opacity=visible?'1':'0';window._kaminosDirty?.();}},
   atmosphere:{async open(settings){await workbenchViewerReady;await ownerVolumeReady;const {createAshAtmosphere}=await import('./ash/atmosphere-gpu.mjs');return createAshAtmosphere({scene,camera,renderer,volume:{sharedAshAtmosphere:()=>structuredClone(sceneAshAtmosphereSettings),setSharedAshAtmosphere(value){sceneAshAtmosphereSettings=structuredClone(value);volumePrototype?.setSharedAshAtmosphere(value);}},groundY:groundPlane.position.y,settings});}},
-  rendering:{gi:value=>setSceneGIControls(value),readGI:()=>({...sceneGISettings}),
+  rendering:{borrowLinearDisplay:()=>{
+    const token=Symbol();workbenchLinearDisplayRequests.add(token);window._kaminosDirty?.();
+    return ()=>{workbenchLinearDisplayRequests.delete(token);window._kaminosDirty?.();};
+  },gi:value=>setSceneGIControls(value),readGI:()=>({...sceneGISettings}),
     reflections:value=>window.kaminosSceneReflections.set(value),readReflections:()=>window.kaminosSceneReflections.read(),
     openGISourceComparison:(root,candidates)=>{if(!window.kaminosGISourceComparison)throw Error('Open this comparison with ?experiment=gi-source-study');return window.kaminosGISourceComparison.open(root,candidates);},
     readFireLighting:()=>window.kaminosFireLightFieldDebugState(),muteFireLighting:value=>window.kaminosFireLightFieldSetWitnessMute(value)},

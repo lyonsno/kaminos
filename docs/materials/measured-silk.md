@@ -23,9 +23,20 @@ Compare the measured response to Three's actual `MeshPhysicalNodeMaterial` with
 anisotropic GGX, colored sheen, colored specular and optional clearcoat. Controls
 are an adjustable initial baseline, not a certified optimum. A mismatch with
 that initial baseline does not establish that conventional PBR cannot fit it.
-Both materials explicitly bind the same single white directional light through
-Three lightsNode; ordinary scene lights retain their state and cannot enter the
-comparison materials. Both modes omit indirect illumination.
+Both materials take their illumination from the selected fixture. The default
+is one adjustable white directional light. The fitted-room option uses 24
+weighted world-space directions to approximate the room reconstructed from
+RGL's Spectralon and glossy-paint images. The reduction was fitted on silk
+and low-order lighting moments. The room is an approximation of incident
+lighting with no scene interreflection. It uses the linear-to-sRGB display
+of the CPU reference. Scene display settings resume when leaving the room.
+
+For the gallery camera, set `carrier: "sphere"`, `lighting: "room"`,
+`spherePole: "gallery"`, and `angle: -90`. Aim at the carrier center from
++Z at 4.06 sphere radii. The tilt was fitted to the visible fan in the gallery
+image. The sphere recomputes the room-lit measured response at mesh vertices
+as the camera moves and interpolates it over each face. The folded sheet
+evaluates the measured response per fragment.
 The experiment temporarily selects standalone GTAO and disables scene
 reflections/studio lights, restoring the borrowed settings on disposal. Source
 and conventional centered modes use the same camera and carrier position; the
@@ -33,11 +44,9 @@ split mode is convenient for discovery but has different view vectors at left
 and right. Use the centered toggle for the final visual comparison.
 
 Operations: `setSettings(patch)`, `setView(view)`, `read()`. Settings include
-`mode`, `carrier`, `angle`, `lightAzimuth`, `lightPolar`, `playing` and `pbr`.
+`mode`, `carrier`, `lighting`, `spherePole`, `angle`, `lightAzimuth`, `lightPolar`, `playing` and `pbr`.
 The white-light sweep uses the shared frame subscription; when paused, it does
-no source evaluation, readback or sampling on the CPU. Every visible source
-fragment still evaluates the measured reference on the GPU; this is not a
-neural-runtime performance demonstration.
+no source evaluation, readback or sampling on the CPU. The GPU evaluates the measured reference live in both lighting modes.
 
 Tests:
 
