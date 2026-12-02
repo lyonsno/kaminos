@@ -1,3 +1,4 @@
+import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
 import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
@@ -215,7 +216,8 @@ export function createFlumpf({
     const hiZ = Math.floor((Math.max(from[2], to[2]) + radius) / tileSize);
     const tiles = [];
     const displaced = new Map();
-    const landingLevel = Math.max(depth - 1, 0);
+    const landingLevel = shoe ? depth : Math.max(depth - 1, 0);
+    const floorCuts=shoe ? [] : null;
     const landingPitch = tileSize / 2 ** landingLevel;
     let removed = 0;
     let visited = 0;
@@ -225,21 +227,27 @@ export function createFlumpf({
     function displace(support,contact,u,v,top,volume) {
       const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
       const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
-      // The tool pushes the removed layer to the lip. Aggregate packets by
-      // landing footprint so subdivision does not dictate the moving count.
       const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
-      const px = contact.cx + nx * reach, pz = contact.cz + nz * reach;
-      const key = support + tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
+      packet(support,contact.cx+nx*reach,contact.cz+nz*reach,top,volume,nx*.09,nz*.09);
+    }
+    function packet(support,px,pz,top,volume,vx,vz) {
+      const key = support + '/' + tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
       const previous = displaced.get(key);
       if (previous) {
         const fraction = volume/(previous.volume+volume);
-        previous.vx += fraction*(nx*.09-previous.vx);
-        previous.vz += fraction*(nz*.09-previous.vz);
+        previous.vx += fraction*(vx-previous.vx);
+        previous.vz += fraction*(vz-previous.vz);
         previous.y = Math.max(previous.y,top);
         previous.volume += volume;
       }
-      else displaced.set(key, {x: px, z: pz, y: top, volume, vx: nx * .09, vz: nz * .09});
+      else displaced.set(key, {x: px, z: pz, y: top, volume, vx, vz});
       removed += volume;
+    }
+    function release(cuts,support,cellPitch) {
+      const speed=.24*Math.sqrt(gravity*cellPitch);
+      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz)=>{
+        packet(support,x,z,top,volume,dx*speed,dz*speed);
+      });
     }
     function cut(node, x, z, size, level) {
       if (!node) return node;
@@ -263,10 +271,12 @@ export function createFlumpf({
         const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v));
         if (!pressed) return node;
         contact.bottom=pressed.mean;
+        contact.cutTop=pressed.cutTop;
+        contact.cutVolume=pressed.removed*size*size;
         history?.impress(u,v,pressed.mean,pressed.imprint);
       }
-      const retained = Math.min(node.volume, contact.bottom * size * size);
-      const volume = node.volume - retained;
+      const volume = shoe ? Math.min(node.volume,contact.cutVolume) : Math.max(0,node.volume-contact.bottom*size*size);
+      const retained = node.volume-volume;
       if (!shoe && history && contact.bottom <= thickness(node,size) + 1e-8) {
         const h = retained / (size*size);
         if (volume > 0) history.erode(u,v,h);
@@ -279,7 +289,8 @@ export function createFlumpf({
         }
       }
       if (volume <= 0) return node;
-      displace('floor',contact,u,v,0,volume);
+      if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume});
+      else displace('floor',contact,u,v,0,volume);
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
       return retained > 0 ? {volume: retained} : undefined;
     }
@@ -297,17 +308,19 @@ export function createFlumpf({
       for (const [id, node] of supports.floor) process(...id.split(',').map(Number), node);
     }
     let raisedRemoved=0;
+    if (shoe) release(floorCuts,'floor',pitch);
     if (shoe) for (const surface of footprints) {
-      surface.press(shoe,from,to,(cell,volume)=>{
-        const contact=pathContact(cell.x,cell.z,from,to);
-        displace(surface.id,contact,cell.x,cell.z,cell.y+cell.thickness,volume);
+      const cuts=[];
+      surface.press(shoe,from,to,(cell,volume,top)=>{
+        cuts.push({i:cell.i,j:cell.j,x:cell.x,z:cell.z,top,volume});
         settledVolume-=volume;
         raisedRemoved+=volume;
       });
+      release(cuts,surface.id,surface.pitch);
     }
     for (const parcel of displaced.values()) {
-      parcel.y = Math.max(parcel.y,height('floor', parcel.x, parcel.z)) + .045;
-      airborne.push({...parcel, vy: .2, floorLevel: landingLevel, fromScrape:true});
+      parcel.y = Math.max(parcel.y,height('floor', parcel.x, parcel.z)) + (shoe ? pitch*.25 : .045);
+      airborne.push({...parcel, vy: shoe ? .25*Math.sqrt(gravity*pitch) : .2, floorLevel: landingLevel, fromScrape:true});
     }
     return {removed, raisedRemoved, tiles, visited, packets: displaced.size};
   }

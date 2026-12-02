@@ -30,6 +30,28 @@ const placements = [
 
 const assetURL = sha => '/api/read?' + new URLSearchParams({root:'generated-meshes',path:sha+'.glb'});
 
+// An indirect BVH with a scalar side reports materialIndex zero for every
+// hit. Its faceIndex still identifies the original geometry triangle.
+function visibleGroupHit(tree,ray,materials) {
+  const first=tree.raycastFirst(ray,DoubleSide);
+  if (!first) return null;
+  function visible(hit) {
+    const offset=3*hit.faceIndex;
+    const front=ray.direction.dot(hit.face.normal)<0;
+    return tree.geometry.groups.some(({start,count,materialIndex})=>{
+      if (offset<start || offset+2>=start+count) return false;
+      const material=materials[materialIndex];
+      return material && (material.side===DoubleSide || (material.side===BackSide ? !front : front));
+    });
+  }
+  if (visible(first)) return first;
+  let nearest=null;
+  for (const hit of tree.raycast(ray,DoubleSide)) {
+    if ((!nearest || hit.distance<nearest.distance) && visible(hit)) nearest=hit;
+  }
+  return nearest;
+}
+
 export function receivingSurface(root, id, bounds, pitch, trees) {
   const meshes = [];
   const worldRay = new Ray(new Vector3(), new Vector3(0,-1,0));
@@ -53,13 +75,8 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
       let y = -Infinity;
       for (const {tree,inverse,frame,normals,material} of meshes) {
         localRay.copy(worldRay).applyMatrix4(inverse);
-        const hit = tree.raycastFirst(localRay,DoubleSide);
-        if (!hit) continue;
-        const faceMaterial=Array.isArray(material) ? material[hit.face.materialIndex] : material;
-        const ny=localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y;
-        const facing=faceMaterial?.side===DoubleSide ? Math.abs(ny)
-          : faceMaterial?.side===BackSide ? -ny : ny;
-        if (facing<=.08) continue;
+        const hit = Array.isArray(material) ? visibleGroupHit(tree,localRay,material) : tree.raycastFirst(localRay,material.side);
+        if (!hit || Math.abs(localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y)<=.08) continue;
         y = Math.max(y,point.copy(hit.point).applyMatrix4(frame).y);
       }
       return y;

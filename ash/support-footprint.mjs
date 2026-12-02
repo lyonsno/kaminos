@@ -208,7 +208,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         change(cell,-result.removed);
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         dirty=true;
-        if (result.removed>0) displace(cell,result.removed*area);
+        if (result.removed>0) displace(cell,result.removed*area,result.cutTop);
       }
     },
     exposedMark, coating:geometry,

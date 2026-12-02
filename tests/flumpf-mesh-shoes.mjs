@@ -163,3 +163,60 @@ test('a two-sided receiving sheet holds ash across triangles with opposite windi
   sheetTop=make();
   assert.equal(sheetTop.sample(.8,.8),-Infinity);
 });
+
+test('each foot pushes ash beside its own cut even when a long crossbar clears the bed',()=>{
+  const tool=new Group();
+  const bar=new Mesh(new BoxGeometry(1.16,.04,.16));
+  bar.position.y=.24;
+  tool.add(bar);
+  for (const x of [-.18,.18]) {
+    const foot=new Mesh(new BoxGeometry(.045,.20,.08));
+    foot.position.set(x,.10,0);
+    tool.add(foot);
+  }
+  const map=bakeUnderside(tool);
+  for (const yaw of [0,Math.PI/2]) {
+    const f=createFlumpf({rail:null,floorHistory:true});
+    for(const x of [-.32,.32]) for(const z of [-.32,.32]) f.add('floor',x,z,.06*.64**2,0);
+    const local=(x,z)=>[Math.cos(yaw)*x-Math.sin(yaw)*z,Math.sin(yaw)*x+Math.cos(yaw)*z];
+    const from=[-.22*Math.sin(yaw),.045,-.22*Math.cos(yaw)],to=[-from[0],.045,-from[2]];
+    const before=f.volume();
+    const scrape=f.sweep(from,to,map.radius,shoeSweep(map,from,to,yaw));
+    assert.ok(scrape.removed>.0001);
+    const reach=p=>{
+      const [u,v]=local(p.x,p.z);
+      return Math.hypot(Math.max(0,Math.abs(Math.abs(u)-.18)-.045/2),Math.max(0,Math.abs(v)-.26));
+    };
+    const maxReach=Math.max(...f.parcels.map(reach));
+    assert.ok(maxReach<=2*f.pitch,'furthest packet starts '+maxReach+' from either swept foot');
+    for(let i=0;i<360 && f.active();i++) f.advance(1/60);
+    assert.equal(f.active(),false);
+    const h=u=>f.height('floor',Math.cos(yaw)*u,-Math.sin(yaw)*u);
+    assert.ok(h(-.18)<.055 && h(.18)<.055);
+    assert.ok(Math.abs(h(0)-.06)<1e-8 && Math.abs(h(.50)-.06)<1e-8);
+    assert.ok(Math.abs(f.volume()-before)<1e-9);
+  }
+});
+
+test('mixed-material receiver follows the displayed triangle group, including a visible sheet underneath',async()=>{
+  const {BufferGeometry,DoubleSide,FrontSide,BackSide,Float32BufferAttribute,MeshBasicMaterial,Box3}=await import('../lib/three.core.js');
+  const {receivingSurface}=await import('../experiments/flumpf-kiln-fixture.mjs');
+  const g=new BufferGeometry();
+  g.setAttribute('position',new Float32BufferAttribute([
+    0,.5,0, 1,.5,0, 0,.5,1, 1,.5,1,
+    0,.2,0, 1,.2,0, 0,.2,1, 1,.2,1,
+  ],3));
+  g.setIndex([0,2,1, 1,3,2, 4,6,5, 5,6,7]);
+  g.addGroup(0,3,0);g.addGroup(3,3,1);g.addGroup(6,6,2);
+  const materials=[FrontSide,DoubleSide,FrontSide].map(side=>new MeshBasicMaterial({side}));
+  const mesh=new Mesh(g,materials);mesh.updateMatrixWorld(true);
+  for(const side of [DoubleSide,FrontSide,BackSide]) {
+    materials[1].side=side;
+    const receiver=receivingSurface(mesh,'sheet',new Box3().setFromObject(mesh),.1,new Map());
+    for(const [x,z] of [[.2,.2],[.8,.8]]) {
+      const ray=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0));
+      const height=ray.intersectObject(mesh)[0].point.y;
+      assert.ok(Math.abs(receiver.sample(x,z)-height)<1e-6,'group '+side+' should expose '+height);
+    }
+  }
+});

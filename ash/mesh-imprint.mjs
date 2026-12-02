@@ -37,7 +37,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   const low=quad ? Math.min(...quad.bare) : base;
   const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let contact=false, removed=0;
+  let contact=false, removed=0, cutTop=-Infinity;
   const exposure=previous?.strength ?? 0;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
   // A raised receiver shares its four vertices with neighboring cells. Keep
@@ -58,6 +58,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
     const excess=top-Math.max(localBase,bottom);
     const cut=excess>1e-8 ? Math.min(depth,excess) : 0;
     if (ceilings && touches) ceilings[k]=Math.min(ceilings[k],Math.max(localBase,bottom));
+    if (cut>0) cutTop=Math.max(cutTop,top);
     removed+=cut;
     depths[k]=depth-cut;
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
@@ -72,5 +73,5 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
-  return {mean,removed:removed/count,imprint};
+  return {mean,removed:removed/count,cutTop,imprint};
 }
