@@ -28,3 +28,15 @@ test('reach length changes the attack on a single formation, including a dry con
  assert.ok(b.ids.size>a.ids.size&&a.ids.size>0);
  assert.ok(b.weak>a.weak);
 });
+
+test('terminating cross-joints can leave a continuous bed along several metres of bank',async()=>{
+ const {createBank}=await import('../experiments/hill-terrain/connected-bank.mjs');
+ const span=resolution=>{
+  const bank=createBank(resolution);
+  return Math.max(...Array.from(bank.plates.values(),plate=>{
+   const rows=plate.runs.map(run=>run.z);return (Math.max(...rows)-Math.min(...rows)+1)*bank.ground.dz;
+  }));
+ };
+ assert.ok(span(49)>4.2,'a terminating joint may leave more than three nominal bays connected');
+ assert.ok(Math.abs(span(49)-span(97))<=.31,'physical bed persistence survives grid refinement');
+});

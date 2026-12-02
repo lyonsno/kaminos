@@ -7,14 +7,19 @@ import {runPulse} from './headland-pulse.mjs';
 
 const geology={hingeY:3.25,dipDegrees:12,verticalThickness:.52/Math.cos(Math.PI/15)};
 const stone=2400,soil=1600;
-function joint(x,z){
- const course=Math.floor((x+.37)/1.15);
- const along=z+.48*Math.sin(2.7*course);
- const bay=Math.floor(along/1.4);
- // Some cross joints terminate at the bedding course. Adjacent bays then
- // belong to the same plate. Joint positions are independent of grid size.
- const paired=((bay%3)+3)%3===1;
- return course+':'+(paired?bay-1:bay);
+// A cross-joint can die at a course boundary. The deterministic spatial
+// sample decides which traces persist. Runs may continue to the basin edge.
+function crossJoint(course,bay,seed){
+ let h=Math.imul(course,0x45d9f3b)^Math.imul(bay,0x27d4eb2d)^Math.imul(seed,0x85ebca6b);
+ h=Math.imul(h^(h>>>16),0x7feb352d);h=Math.imul(h^(h>>>15),0x846ca68b);
+ return ((h^(h>>>16))>>>0)/4294967296<.54;
+}
+function joint(x,z,z0,seed){
+ const course=Math.floor((x+.37)/1.15),offset=.48*Math.sin(2.7*course);
+ let bay=Math.floor((z+offset)/1.4);
+ const boundary=Math.floor((z0+offset)/1.4);
+ while(bay>boundary&&!crossJoint(course,bay,seed))bay--;
+ return course+':'+bay;
 }
 
 export function createBank(resolution=97){
@@ -24,25 +29,44 @@ export function createBank(resolution=97){
   pendingFines:{weak:new Float64Array(N),mantle:new Float64Array(N)}};
  const plateAt=new Array(N),plates=new Map(),cavity=new Float64Array(N);
  const foot=new Float64Array(n),lip=new Int32Array(n).fill(-1),floor=new Float64Array(N);
- // The headland is single-sided. Index each continuous run of source bed once.
+ const seams=new Array(N);
  for(let z=0;z<n;z++){
-  let run=null;
   for(let x=0;x<n;x++){
    const i=z*n+x,wx=x0+x*dx,wz=z0+z*dz,h=4*state[4*i],cover=4*state[4*i+1];
-   const {bottom,top}=bedColumn(geology,wx);
+   const {bottom}=bedColumn(geology,wx);
    ground.cover[i]=cover;ground.heights[i]=h+cover;floor[i]=Math.min(h,bottom);
-   if(h<=bottom){run=null;continue;}
-   const id=joint(wx,wz);
-   let plate=plates.get(id);
-   if(!plate){plate={id,runs:[],cells:[],mass:0,load:0,xMoment:0,zMoment:0};plates.set(id,plate);}
-   if(!run||run.id!==id){run={id,z,left:wx-dx/2,right:wx+dx/2};plate.runs.push(run);}
-   run.right=wx+dx/2;plateAt[i]=plate;if(lip[z]===x-1)lip[z]=x;
-   const mass=(Math.min(h,top)-bottom)*dx*dz*stone;
-   const load=mass+(Math.max(0,h-top)*stone+cover*soil)*dx*dz;
-   plate.mass+=mass;plate.load+=load;plate.xMoment+=load*wx;plate.zMoment+=load*wz;
-   plate.cells.push([i,mass]);
+   if(h<=bottom)continue;
+   seams[i]=joint(wx,wz,z0,forcing.seed);
+   if(lip[z]===x-1)lip[z]=x;
   }
   foot[z]=x0+(lip[z]+.5)*dx;
+ }
+ // Trace the actual connected outcrop. Equal joint intervals on opposite
+ // banks do not glue two islands of bedrock together.
+ for(let i=0;i<N;i++){
+  if(!seams[i]||plateAt[i])continue;
+  const plate={id:seams[i]+'@'+i,runs:[],cells:[],mass:0,load:0,xMoment:0,zMoment:0};
+  plates.set(plate.id,plate);const stack=[i];plateAt[i]=plate;
+  while(stack.length){
+   const j=stack.pop(),x=j%n,z=Math.floor(j/n),wx=x0+x*dx,wz=z0+z*dz;
+   const h=4*state[4*j],{bottom,top}=bedColumn(geology,wx);
+   const mass=(Math.min(h,top)-bottom)*dx*dz*stone;
+   const load=mass+(Math.max(h-top,0)*stone+ground.cover[j]*soil)*dx*dz;
+   plate.mass+=mass;plate.load+=load;plate.xMoment+=load*wx;plate.zMoment+=load*wz;
+   plate.cells.push([j,mass]);
+   for(const k of [j-1,j+1,j-n,j+n]){
+    if(k<0||k>=N||Math.abs(k%n-x)>1||plateAt[k]||seams[k]!==seams[i])continue;
+    plateAt[k]=plate;stack.push(k);
+   }
+  }
+ }
+ for(let z=0;z<n;z++){
+  let run=null,last;
+  for(let x=0;x<n;x++){
+   const plate=plateAt[z*n+x];
+   if(plate&&plate!==last){run={z,left:x0+(x-.5)*dx,right:0};plate.runs.push(run);}
+   if(plate)run.right=x0+(x+.5)*dx;last=plate;
+  }
  }
  return {ground,forcing,plates,plateAt,lip,foot,cavity,floor,initial:ground.heights.slice(),
   model:{ground,bodies:[],particles:new Float32Array(),config:volumeConfig({dimensions:[8,8,8]})}};
