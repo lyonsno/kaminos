@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createThermalMpm,PARTICLE_WORDS} from '../experiments/thermal-jointing/mpm-solver.mjs';
+import {createThermalMpm,thermalConfig,PARTICLE_WORDS} from '../experiments/thermal-jointing/mpm-solver.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 test('surface cooling changes persistent material temperatures with a resolved gradient',async()=>{
  await withKaminosGpu(async({device})=>{
@@ -272,6 +272,18 @@ test('a shallow slab occupies its requested extent and only its original top coo
  });
 });
 
+test('initial lean requires full grid support at the rotated extent',()=>{
+ for(const options of [
+  {initialLeanDegrees:-24},
+  {initialLeanDegrees:36},
+  {particlesPerAxis:5,thicknessPoints:41,initialLeanDegrees:16},
+  {particlesPerAxis:16,thicknessPoints:6,initialLeanDegrees:45},
+ ]){
+  assert.throws(()=>thermalConfig(options),/grid padding/i);
+  assert.doesNotThrow(()=>thermalConfig({...options,gridPadding:4}));
+ }
+});
+
 test('initial lean rotates the pillar in solver space while leaving its low edge on the floor',async()=>{
  await withKaminosGpu(async({device})=>{
   const solver=await createThermalMpm({device,options:{
@@ -298,6 +310,13 @@ test('initial lean rotates the pillar in solver space while leaving its low edge
    for(let j=0;j<particles.length;j+=PARTICLE_WORDS){
     for(let k=0;k<3;k++)assert.ok(Math.abs(result.particles[j+k]-particles[j+k])<1e-5);
    }
+   assert.throws(()=>solver.setOptions({initialLeanDegrees:-25}),/initialization/i);
+   solver.reset({initialLeanDegrees:-25});
+   const reversed=await solver.snapshot();
+   assert.equal(reversed.state.fault,null);
+   assert.equal(reversed.state.completedSteps,0);
+   assert.equal(reversed.state.config.initialLeanDegrees,-25);
+   assert.ok(reversed.particles[b]<reversed.particles[a]);
   }finally{solver.dispose();}
  });
 });

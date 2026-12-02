@@ -60,6 +60,8 @@ fn particleC(p:Particle)->mat3x3f{return mat3x3f(p.c0.xyz,p.c1.xyz,p.c2.xyz);}
   let bottomCenter=vec3f(center,centerOfSlab.y+(3.-centerOfSlab.y)*stretch,center);
   let placedCenter=vec3f(center,3.+abs(sine)*halfWidth*stretch,center);
   x=placedCenter+rotation*(x-bottomCenter);
+  let base=vec3i(floor(x-.5));
+  if(!inside(base)||!inside(base+vec3i(2))){atomicAdd(&diagnostics[1],1u);return;}
  }
  let F=rotation*stretch;
  let split=params.init.y>0.;

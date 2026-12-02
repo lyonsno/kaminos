@@ -81,7 +81,7 @@ export default {
    if(disposed)throw Error('Thermal scene disposed');
    solver.reset(patch);config=solver.config;
    pending=solver.status();
-   try{last=await pending;error=null;}
+   try{last=await pending;if(last.fault)throw Error(last.fault);error=null;}
    finally{pending=null;sync();session.redraw();}
   }
   const operations={
@@ -130,9 +130,10 @@ export default {
     const option=document.createElement('option');option.value=i;option.textContent=name;viewControl.append(option);
    }
    viewControl.onchange=()=>invoke('display',Number(viewControl.value)).catch(failed);panel.append(viewControl);
-   const field=(title,key,step,min,help,factor=1)=>{
+   const field=(title,key,step,min,help,factor=1,max)=>{
     const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=title;
     input.type='number';input.min=String(min);input.step='any';input.className='transform-input';input.setAttribute('aria-label',title);label.append(grip,input);panel.append(label);fields.push([input,key,factor]);
+    if(max!==undefined)input.max=String(max);
     controls.push(host.controls.installNumberDrag({input,grip,step}));
     grip.title=help;
     input.title=help+' · '+input.title;
@@ -152,7 +153,7 @@ export default {
    field('Strength variation (%)','variation',1,0,'Amplitude of the spatial variation in fracture resistance.',100);
    field('Damping','damping',.01,0,'Rate of velocity decay per normalized time unit. Higher values settle motion faster.');
    field('Gravity (downward)','gravity',.05,0,'Downward acceleration in normalized model units.');
-   field('Initial lean (°, restarts)','initialLeanDegrees',.25,-90,'Tilt the starting material points over their low edge while the simulation floor stays level. Positive leans toward +X.');
+   field('Initial lean (°, restarts)','initialLeanDegrees',.25,-90,'Tilt the starting material points over their low edge while the simulation floor stays level. Positive leans toward +X.',1,90);
    field('Phase iterations','phaseIterations',1,1,'Solver iterations for the damage field per material step. More iterations propagate corrections farther without advancing time.');
    field('Steps per batch','batch',1,1,'Steps submitted before the next status update. Lower values return control sooner. See the status line for time per step.');
    field('Width (points, restarts)','particlesPerAxis',1,4,'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');

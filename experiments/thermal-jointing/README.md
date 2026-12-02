@@ -42,6 +42,8 @@ only when the floor stops inward motion. It defaults to zero. Initial lean
 rotates material positions and their initial deformation together. The lower
 edge starts at the same floor elevation, and gravity continues along the
 simulation's vertical axis. Changing the initial lean restarts the material.
+If the tilted particle centers would lose transfer support at startup, increase
+Grid padding or reduce Initial lean.
 The scene gizmo still transforms the presentation root.
 
 Wall and floor stop counts sum the velocity components stopped since reset.

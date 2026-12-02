@@ -1,5 +1,32 @@
 import {THERMAL_MPM_WGSL} from './mpm-kernels.mjs';
 export const PARTICLE_WORDS=44;
+function leanRotation(degrees){
+ const angle=degrees*Math.PI/180;
+ return [Math.fround(Math.cos(angle)),Math.fround(Math.sin(angle))];
+}
+function requireLeanSupport(c){
+ if(c.initialLeanDegrees===0)return;
+ // Bound the rotated extreme particle centers. Each needs all three
+ // quadratic stencil nodes per axis, including the nodes beyond the center.
+ const [cosine,sine]=leanRotation(c.initialLeanDegrees);
+ const stretch=1+c.prestrain;
+ const center=3+c.particlesPerAxis*.25;
+ const halfFace=c.particlesPerAxis*.25*stretch;
+ const halfCenters=halfFace-.25*stretch;
+ const bottom=.25*stretch;
+ const top=(c.heightPoints*.5-.25)*stretch;
+ const footY=3+Math.abs(sine)*halfFace;
+ const axes=[
+  [center-cosine*halfCenters+Math.min(sine*bottom,sine*top),center+cosine*halfCenters+Math.max(sine*bottom,sine*top),c.gridSize],
+  [footY-Math.abs(sine)*halfCenters+cosine*bottom,footY+Math.abs(sine)*halfCenters+cosine*top,c.gridHeight],
+  [center-halfCenters,center+halfCenters,c.gridSize],
+ ];
+ for(const [low,high,extent] of axes){
+  if(Math.fround(low)<.5-c.gridPadding||Math.fround(high)>=extent-c.gridPadding-1.5){
+   throw Error('Initial lean extends beyond grid support. Increase Grid padding or reduce Initial lean.');
+  }
+ }
+}
 export function thermalConfig(input={}) {
  const defaults={particlesPerAxis:16,thicknessPoints:0,gridPadding:0,boxWalls:true,floor:false,
   dt:.003,mu:20,bulk:50,contraction:.06,diffusivity:.6,cooling:5,
@@ -29,6 +56,7 @@ export function thermalConfig(input={}) {
  c.gridSize=gridExtent(c.particlesPerAxis);
  c.gridHeight=gridExtent(c.heightPoints);
  c.gridNodes=c.gridSize**2*c.gridHeight;
+ requireLeanSupport(c);
  return c;
 }
 export function thermalOptions(config) {
@@ -56,8 +84,7 @@ function uniforms(c) {
  f.set([c.gravity,c.damping,c.friction,c.separationEnabled?c.separation:2],16);
  f.set([c.prestrain,c.preparedSplit?1:0,c.splitVelocity,c.damage?1:0],20);
  u.set([c.gridHeight,c.gridPadding,Number(c.boxWalls),Number(c.floor)],24);
- const angle=c.initialLeanDegrees*Math.PI/180;
- f.set([Math.cos(angle),Math.sin(angle),c.floorFriction,0],28);
+ f.set([...leanRotation(c.initialLeanDegrees),c.floorFriction,0],28);
  return bytes;
 }
 
@@ -81,7 +108,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  const errors=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error');
  if(errors.length){for(const b of owned)b.destroy();throw Error(errors.map(m=>m.lineNum+': '+m.message).join('; '));}
  const specs={
- initialize:[0,3],updateStrength:[0,3],binParticles:[0,3,11,12,13],damageGradients:[0,3,4,11,12,13],gradientSeeds:[0,3,4,13],
+ initialize:[0,3,13],updateStrength:[0,3],binParticles:[0,3,11,12,13],damageGradients:[0,3,4,11,12,13],gradientSeeds:[0,3,4,13],
  deposit:[0,1,3,4,13],reconcile:[1,2,3,13],heatStep:[0,3,10,13],
  phaseSeed:[2,5],matrixGather:[0,2,3,4,5,7,13],matrixScatter:[0,2,3,4,6,7,13],
  phaseStart:[2,5,6],dotPA:[2,5,6,8],reducePA:[8,9],
