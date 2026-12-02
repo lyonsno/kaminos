@@ -23,6 +23,9 @@ export function admitPilot(m){
     !/^[0-9a-f]{40}$/.test(m.captureRevision)||m.bounces!==4||m.period!==2||m.physicalTiles!==9||
     m.resolution!==pilot.resolution||m.paths!==pilot.paths||m.environment!==pilot.environment||
     ['trainViews','testViews','trainKeys','testKeys','trainLoads','loads','footprints'].some(k=>JSON.stringify(m[k])!==JSON.stringify(pilot[k])))throw Error('Expected completed hardware capture on the named periodic coating');
+  for(const name of ['keyZ','keyColor','chartResolution']){
+    if(JSON.stringify(m[name])!==JSON.stringify(pilot[name]))throw Error('Capture '+name+' differs from the required setting');
+  }
   return m;
 }
 const radians=v=>v*Math.PI/180;
