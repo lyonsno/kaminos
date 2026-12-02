@@ -125,6 +125,32 @@ function lumaAt(pixels,width,x,y){
  return .2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2];
 }
 
+test('emission shutter follows retained motion while current extinction and paused history stay fixed',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner,width})=>{
+  seed(makeBirthRow({pos:[-.35,0,0],pitch:.08}));
+  const s={shutterSteps:2,shutterWidths:3,flow:1,reactionEnabled:false,depthMode:1};
+  await draw(0,s);await draw(1,s);
+  const trail=await draw(2,s), repeat=await draw(2,s);
+  assert.deepEqual(trail,repeat);
+  const plain=await draw(2,{...s,shutterSteps:0});
+  let left=0,right=0;
+  for(let i=0;i<trail.length;i+=4){
+   const delta=trail[i]-plain[i];
+   if(delta>0)left+=delta*(1-(i/4%width)/width);
+   if(delta<0)right-=delta;
+  }
+  assert.ok(left>0 && right>0,'moving light redistributed across pixels');
+  assert.equal(owner.read().shutter.active,false);
+  assert.deepEqual(await draw(2,s),trail,'paused A/B retains the same trajectory');
+  // Presentation alpha includes an emissive bloom term. Isolate extinction
+  // with a non-emissive, non-reacting carrier before comparing images.
+  seed(makeBirthRow({pitch:.2,emission:[0,0,0]}));
+  await draw(0,s);const soot=await draw(1,s);
+  assert.ok(soot.some((v,i)=>i%4===3&&v>0));
+  assert.deepEqual(soot,await draw(1,{...s,shutterSteps:0}));
+ },{width:64,height:32,velocity:[.16,0,0],transparent:true}));
+});
+
 function ringStats(pixels,width,height,rMin,rMax){
  const cx=(width-1)/2,cy=(height-1)/2,vals=[];
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
