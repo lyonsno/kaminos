@@ -1,23 +1,22 @@
-// Overdraw-driven stochastic thinning and tight per-carrier optical support bounds.
+// Overdraw-driven stochastic thinning and relative tight optical support bounds.
 // Keeps true world-projected footprints (avoiding maxFootprint bead compression) while
 // capping expected fragment overdraw to O(1) via temporally coherent C1-smooth thinning
-// with exact 1 / pKeep emission & extinction conservation and a per-survivor optical-depth
-// ceiling to prevent self-occlusion bricking.
+// with exact E[weight] = 1 emission & extinction conservation, an exposure-calibrated
+// per-survivor optical ceiling, and scale-invariant relative kernel-tail support trimming.
 
 export const PARTICLE_OVERDRAW_DEFAULTS=Object.freeze({
  tightSupportCutoff:0,
  overdrawTargetPx:0,
  overdrawThinStrength:1,
  overdrawMinKeep:.05,
- overdrawMaxTau:.5,
+ overdrawMaxTau:.25,
 });
 
 export function validateParticleOverdrawSettings(s){
- for(const k of ['tightSupportCutoff','overdrawTargetPx']){
-  if(!(Number.isFinite(s[k])&&s[k]>=0&&Number.isFinite(Math.fround(s[k]))))throw Error('Invalid particle '+k);
- }
+ if(!(Number.isFinite(s.tightSupportCutoff)&&s.tightSupportCutoff>=0&&s.tightSupportCutoff<=.5&&Number.isFinite(Math.fround(s.tightSupportCutoff))))throw Error('Particle tightSupportCutoff must be between 0 and 0.5');
+ if(!(Number.isFinite(s.overdrawTargetPx)&&s.overdrawTargetPx>=0&&Number.isFinite(Math.fround(s.overdrawTargetPx))))throw Error('Invalid particle overdrawTargetPx');
  if(!(s.overdrawThinStrength>=0&&s.overdrawThinStrength<=1))throw Error('Particle overdrawThinStrength must be between zero and one');
- if(!(s.overdrawMinKeep>0&&s.overdrawMinKeep<=1&&Math.fround(s.overdrawMinKeep)>0))throw Error('Particle overdrawMinKeep must be in (0, 1]');
+ if(!(s.overdrawMinKeep>=1e-4&&s.overdrawMinKeep<=1&&Math.fround(s.overdrawMinKeep)>=1e-4))throw Error('Particle overdrawMinKeep must be in [0.0001, 1]');
  if(!(s.overdrawMaxTau>0&&Math.fround(s.overdrawMaxTau)>0))throw Error('Particle overdrawMaxTau must be positive');
  return s;
 }
@@ -30,15 +29,15 @@ fn particleOverdrawRank(slot:u32,generation:u32)->f32{
  return (f32(hash32(seed)>>8u)+0.5)*(1.0/16777216.0);
 }
 
-fn particleOverdrawKeepProb(major:f32,minor:f32,peakTau:f32,thin:vec4<f32>)->f32{
+fn particleOverdrawKeepProb(major:f32,minor:f32,peakOptical:f32,thin:vec4<f32>)->f32{
  if(thin.x<=0.0||thin.y<=0.0){return 1.0;}
  let effSigma=sqrt(max(major*minor,0.0));
  if(effSigma<=thin.x){return 1.0;}
  let ratio=thin.x/effSigma;
  let pRaw=pow(ratio,2.0*thin.y);
- // Optical-depth floor keeps each survivor optically thin enough to avoid Jensen
- // self-occlusion saturation and preserves sparse hero carriers automatically.
- let tauFloor=clamp(peakTau/max(thin.w,1e-6),0.0,1.0);
+ // Optical ceiling keeps each survivor optically thin and below exposed highlight
+ // saturation while preserving sparse hero carriers automatically.
+ let tauFloor=clamp(peakOptical/max(thin.w,1e-6),0.0,1.0);
  let floorP=max(clamp(thin.z,1e-4,1.0),tauFloor);
  return clamp(pRaw,floorP,1.0);
 }
@@ -46,8 +45,8 @@ fn particleOverdrawKeepProb(major:f32,minor:f32,peakTau:f32,thin:vec4<f32>)->f32
 // Expected-value-conserving survival weight (0 => cull in vertex shader, >0 => rescale).
 // Symmetric C1 smoothstep band [p - h, p + h] subset [0, 1] integrates to exact E[weight] = 1
 // while preventing hard binary popping during camera zoom or carrier expansion.
-fn particleOverdrawThinWeight(slot:u32,generation:u32,major:f32,minor:f32,peakTau:f32,thin:vec4<f32>)->f32{
- let p=particleOverdrawKeepProb(major,minor,peakTau,thin);
+fn particleOverdrawThinWeight(slot:u32,generation:u32,major:f32,minor:f32,peakOptical:f32,thin:vec4<f32>)->f32{
+ let p=particleOverdrawKeepProb(major,minor,peakOptical,thin);
  if(p>=0.999999){return 1.0;}
  let rank=particleOverdrawRank(slot,generation);
  let h=min(0.2*p,1.0-p);
@@ -58,50 +57,57 @@ fn particleOverdrawThinWeight(slot:u32,generation:u32,major:f32,minor:f32,peakTa
  return (1.0-smoothstep(lo,hi,rank))/p;
 }
 
-fn particleChannelSupportRadius(peak:f32,cutoff:f32,falloff:f32,mode:f32)->f32{
- if(cutoff<=0.0){return 2.5;}
- if(peak<=cutoff){return 0.0;}
- let d=2.0*log(peak/cutoff);
- let r=select(sqrt(d),pow(d,0.5/max(falloff,1e-4)),mode>0.5);
- return min(2.5,r);
+// Scale-invariant relative kernel-tail support radius in [0, 2.5] sigma units where
+// exp(-0.5 * r^(2*falloff)) = cutoffRel. Independent of carrier count, thinning weight
+// and camera exposure, with overflow-safe guard for tiny generalized falloffs.
+fn particleChannelSupportRadius(cutoffRel:f32,falloff:f32,mode:f32)->f32{
+ if(cutoffRel<=0.0){return 2.5;}
+ let c=clamp(cutoffRel,1e-6,0.999999);
+ let d=2.0*log(1.0/c);
+ if(d<=0.0){return 0.0;}
+ if(mode<=0.5){
+  if(d>=6.25){return 2.5;}
+  return sqrt(d);
+ }
+ let f=max(falloff,1e-4);
+ // r = d^(0.5/f) >= 2.5 iff 0.5*log(d) >= f*log(2.5) (avoids pow overflow for small f).
+ if(0.5*log(d)>=f*0.91629073){return 2.5;}
+ return min(2.5,pow(d,0.5/f));
 }
 
-// Conservative tight support radius rCut in [0, 2.5] sigma units so every skipped pixel
-// outside [-rCut, rCut]^2 is provably <= cutoff for both Gaussian and generalized falloff.
+// Exact zero-soot Pass-2 culling (depositOnly && tau <= 0 => 0) plus matching relative
+// support radius across Pass 2 and Pass 4 for every smoky carrier (tau > 0).
 fn particleTightSupportRadius(
- light:vec3<f32>,
- scatter:vec3<f32>,
  tau:f32,
  kernelE:vec4<f32>,
  kernelT:vec4<f32>,
- bounds:vec4<f32>,
+ cutoffRel:f32,
  depositOnly:bool
 )->f32{
- let cutoff=bounds.x;
- if(cutoff<=0.0){return 2.5;}
+ if(depositOnly&&tau<=0.0){return 0.0;}
+ if(cutoffRel<=0.0){return 2.5;}
  let mode=kernelT.w;
- let peakT=tau*kernelT.z*bounds.z;
- let rT=particleChannelSupportRadius(peakT,cutoff,kernelT.x,mode);
- if(depositOnly){return rT;}
- let maxLight=max(light.r,max(light.g,light.b));
- let maxScatter=max(scatter.r,max(scatter.g,scatter.b));
- let peakE=(maxLight*bounds.y+maxScatter*bounds.z)*kernelE.z;
- let peakS=maxScatter*bounds.z*kernelT.z;
- let rE=particleChannelSupportRadius(peakE,cutoff,kernelE.x,mode);
- let rS=particleChannelSupportRadius(peakS,cutoff,kernelT.x,mode);
- return max(rT,max(rE,rS));
+ let rT=particleChannelSupportRadius(cutoffRel,kernelT.x,mode);
+ if(mode<=0.5){return rT;}
+ let rE=particleChannelSupportRadius(cutoffRel,kernelE.x,mode);
+ return max(rT,rE);
 }
 `;
 
 export const PARTICLE_OVERDRAW_BINDINGS_WGSL=/* wgsl */`
 struct ParticleOverdrawParams {
  thin:vec4<f32>,   // x: targetSigmaPx, y: thinStrength, z: minKeep, w: maxTau
- bounds:vec4<f32>, // x: tightSupportCutoff, y: detailBoostE, z: detailBoostT, w: spare
+ bounds:vec4<f32>, // x: tightSupportCutoff (relative), y: detailBoostE, z: detailBoostT, w: exposureScale (exp2(ev))
 }
 @group(0) @binding(14) var<uniform> overdrawParams:ParticleOverdrawParams;
 `;
 
 export const PARTICLE_OVERDRAW_WGSL=PARTICLE_OVERDRAW_BINDINGS_WGSL+PARTICLE_OVERDRAW_MATH_WGSL;
+
+export function particleOverdrawExposureScale(cameraValues){
+ const ev=Number.isFinite(cameraValues?.[13])?Math.max(-20,Math.min(20,cameraValues[13])):0;
+ return Math.pow(2,ev);
+}
 
 export function createParticleOverdrawResources(device){
  let params=null,bytes=0;
@@ -113,7 +119,7 @@ export function createParticleOverdrawResources(device){
  }
  return {
   ensure,
-  update(s,displayScale,detailActive){
+  update(s,displayScale,detailActive,exposureScale=1){
    ensure();
    uniformData[0]=s.overdrawTargetPx>0?s.overdrawTargetPx*displayScale/5:0;
    uniformData[1]=s.overdrawThinStrength;
@@ -122,7 +128,7 @@ export function createParticleOverdrawResources(device){
    uniformData[4]=s.tightSupportCutoff;
    uniformData[5]=detailActive?1+s.detailStrength*(1+.25*s.detailCoreShift):1;
    uniformData[6]=detailActive?1+s.detailStrength*s.detailSmokeCarve:1;
-   uniformData[7]=0;
+   uniformData[7]=exposureScale;
    device.queue.writeBuffer(params,0,uniformData);
   },
   entries(){

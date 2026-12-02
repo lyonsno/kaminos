@@ -33,15 +33,18 @@ fn particleDepthPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
  let layer=i32(depth.x);let before=particleDepthCumulative(at,layer-1);let tau=max(0.0,particleDepthCumulative(at,layer)-before);
  return vec2<f32>(before,tau);
 }
-fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
+fn particleDepthApplyOwn(before:f32,tau:f32,frac:f32,depositedSelfTau:f32,ownSelfTau:f32)->f32{
  if(PARTICLE_DEPTH_MODE==2u){
   // A carrier's own finite slab transfer is independent of its bin phase.
-  // The field approximates other carriers. At coarse XY, clamp subtraction
-  // because that field contains the filtered rather than sample-local self.
-  let own=select(1.0,(1.0-exp(-selfTau))/max(selfTau,1e-6),selfTau>1e-5);
-  return exp(-before-max(0.0,tau-selfTau)*frac)*own;
+  // The field approximates other carriers (subtracting the deposited selfTau,
+  // while evaluating own slab attenuation on unboosted physical ownSelfTau).
+  let own=select(1.0,(1.0-exp(-ownSelfTau))/max(ownSelfTau,1e-6),ownSelfTau>1e-5);
+  return exp(-before-max(0.0,tau-depositedSelfTau)*frac)*own;
  }
  let local=select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);return exp(-before)*local;
+}
+fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
+ return particleDepthApplyOwn(before,tau,frac,selfTau,selfTau);
 }
 fn particleDepthWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
  let p=particleDepthPrefixSample(xy,depth);

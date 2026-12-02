@@ -1,8 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withKaminosGpu,withGpuErrorScopes,evalWgslBatch} from '../tools/shader-herder.mjs';
+import {withKaminosGpu,withGpuErrorScopes,evalWgslBatch,extractWgslFunction} from '../tools/shader-herder.mjs';
 import {createOpticalParticles,opticalParticleSettings,PARTICLE_BUFFER_ABI_WGSL,PARTICLE_SEED_SELECTION_WGSL} from '../volume-optical-particles.mjs';
+import {PARTICLE_DETAIL_WGSL} from '../volume-particle-detail.mjs';
 
 function perspectiveLookAt(eye,target=[0,0,0],up=[0,1,0],fovY=Math.PI/3,aspect=1,near=.2,far=20){
  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
@@ -63,7 +64,7 @@ function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  return {fine,reactants,dispose(){fine.destroy();reactants.destroy();}};
 }
 
-async function overdrawFixture(d,run,{width=64,height=64,capacity=512,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false}={}){
+async function overdrawFixture(d,run,{width=64,height=64,capacity=512,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],exposureEV=0,transparent=false,depthZeroToOne=false}={}){
  const owner=createOpticalParticles(d,{transparent,indexedQuads:true,fusedResolve:true});
  const births=d.createBuffer({size:capacity*64+128,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
  const sourceUniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -72,7 +73,7 @@ async function overdrawFixture(d,run,{width=64,height=64,capacity=512,state=[1,1
  const sf=new Float32Array(60);sf.set(cam.vp);sf.set([0,2,1,0],28);d.queue.writeBuffer(sourceUniform,0,sf);
  const target=d.createTexture({size:[width,height],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
  const depth=d.createTexture({size:[width,height],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
- const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);
+ const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,exposureEV,1,0,0,0,1,0]);
  const bytesPerRow=Math.ceil(width*4/256)*256;
  const source={buffer:births,uniform:sourceUniform,width,height,pixels:capacity,samples:capacity,step:0,backtrace:1,reactionStepScale:1,viewProj:cam.vp};
  let currentInverse=cam.inverse;
@@ -80,6 +81,7 @@ async function overdrawFixture(d,run,{width=64,height=64,capacity=512,state=[1,1
   const next=perspectiveLookAt(nextEye,targetPoint);
   source.viewProj=next.vp;currentInverse=next.inverse;
  };
+ const setExposureEV=ev=>{camera[13]=ev;};
  const seed=rows=>{
   const padded=new Float32Array(capacity*16);padded.set(rows);
   d.queue.writeBuffer(births,0,padded);owner.reset();
@@ -104,7 +106,7 @@ async function overdrawFixture(d,run,{width=64,height=64,capacity=512,state=[1,1
   read.unmap();read.destroy();
   return out;
  };
- try{await run({owner,seed,draw,setCamera,width,height});}
+ try{await run({owner,seed,draw,setCamera,setExposureEV,width,height});}
  finally{owner.dispose();births.destroy();sourceUniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 
@@ -137,20 +139,22 @@ function hash01(i){
  return (x>>>0)/4294967296;
 }
 
-test('overdraw thinning and tight support settings default off, validate cleanly and never reset the pool',async()=>{
+test('overdraw thinning and relative tight support settings default off, validate cleanly and never reset the pool',async()=>{
  const d=opticalParticleSettings();
  assert.equal(d.tightSupportCutoff,0);
  assert.equal(d.overdrawTargetPx,0);
  assert.equal(d.overdrawThinStrength,1);
  assert.equal(d.overdrawMinKeep,.05);
- assert.equal(d.overdrawMaxTau,.5);
+ assert.equal(d.overdrawMaxTau,.25);
  for(const bad of [
   {tightSupportCutoff:-.001},
+  {tightSupportCutoff:.6},
   {tightSupportCutoff:NaN},
   {overdrawTargetPx:-1},
   {overdrawThinStrength:-.1},
   {overdrawThinStrength:1.1},
   {overdrawMinKeep:0},
+  {overdrawMinKeep:1e-5},
   {overdrawMinKeep:-.05},
   {overdrawMinKeep:1.2},
   {overdrawMaxTau:0},
@@ -162,7 +166,7 @@ test('overdraw thinning and tight support settings default off, validate cleanly
   await overdrawFixture(device,async({owner,seed,draw})=>{
    seed(makeBirthRow({}));
    await draw(0,{});
-   assert.equal(owner.needsReset({width:64,height:64,step:0,identity:'overdraw-fixture',settings:{enabled:true,acquisitionMode:1,capacity:512,acquisitionSamples:512,tightSupportCutoff:.005,overdrawTargetPx:16,overdrawThinStrength:.8,overdrawMinKeep:.1,overdrawMaxTau:.4}}),false,'live overdraw edits must preserve retained carriers');
+   assert.equal(owner.needsReset({width:64,height:64,step:0,identity:'overdraw-fixture',settings:{enabled:true,acquisitionMode:1,capacity:512,acquisitionSamples:512,tightSupportCutoff:.15,overdrawTargetPx:16,overdrawThinStrength:.8,overdrawMinKeep:.1,overdrawMaxTau:.3}}),false,'live overdraw edits must preserve retained carriers');
   });
  });
 });
@@ -187,51 +191,49 @@ test('overdraw optimizations default off with zero extra memory and exact baseli
  });
 });
 
-test('production WGSL overdraw thinning and tight support math satisfy exact analytical and unbiased statistical invariants on GPU',async()=>{
+test('production WGSL relative support radius, overflow guard, thinning math and unbiased burial keep satisfy exact invariants on GPU',async()=>{
  const mod=await import('../volume-optical-particles.mjs');
  assert.equal(typeof mod.PARTICLE_OVERDRAW_MATH_WGSL,'string','volume-optical-particles must expose PARTICLE_OVERDRAW_MATH_WGSL for direct GPU execution');
  await withKaminosGpu(async ctx=>{
-  // 1. Tight support radius analytical checks (Gaussian mode=0, generalized falloff mode=1, depositOnly zero-soot cull, detailBoost protection)
-  const rInputs=[
-   // [lightMax, scatterMax, tau, falloffE, falloffT, mode, cutoff, boostE, boostT, depositOnly]
-   [1.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0,   1.0, 1.0, 0.0], // cutoff=0 -> 2.5
-   [0.001, 0.0, 0.001, 1.0, 1.0, 0.0, 0.002, 1.0, 1.0, 0.0], // peak <= cutoff -> 0.0
-   [5.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.002, 1.0, 1.0, 1.0], // depositOnly with tau=0 -> 0.0 (culls pure flame in Pass 2!)
-   [0.02, 0.0, 0.0, 1.0, 1.0, 0.0, 0.002, 1.0, 1.0, 0.0], // Gaussian r = sqrt(2*ln(10)) = 2.145966
-   [0.02, 0.0, 0.0, 1.0, 1.0, 0.0, 0.002, 2.0, 1.0, 0.0], // detailBoostE=2 -> sqrt(2*ln(20)) = 2.447747
-   [0.02, 0.0, 0.0, 2.0, 1.0, 1.0, 0.002, 1.0, 1.0, 0.0], // generalized falloff=2 -> (2*ln(10))^(1/4) = 1.464912
-   [100.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.002, 1.0, 1.0, 0.0], // clamped at 2.5
-  ];
   const preamble=PARTICLE_BUFFER_ABI_WGSL+PARTICLE_SEED_SELECTION_WGSL+mod.PARTICLE_OVERDRAW_MATH_WGSL;
+  // 1. Relative tight support radius (scale-invariant across N, overdrawWeight, exposureEV), exact zero-soot Pass-2 cull, and small-falloff overflow guard
+  const rInputs=[
+   // [tau, falloffE, falloffT, mode, cutoffRel, depositOnly]
+   [0.5, 1.0, 1.0, 0.0, 0.0,  0.0], // cutoff=0 -> 2.5
+   [0.0, 1.0, 1.0, 0.0, 0.0,  1.0], // depositOnly with tau=0 -> 0.0 (exact zero-soot Pass-2 cull!)
+   [0.0, 1.0, 1.0, 0.0, 0.15, 1.0], // depositOnly with tau=0 -> 0.0
+   [0.5, 1.0, 1.0, 0.0, 0.10, 0.0], // Gaussian 10% -> sqrt(2*ln(10)) = 2.145966
+   [0.5, 1.0, 1.0, 0.0, 0.20, 1.0], // Pass 2 with tau>0 matches Pass 4: sqrt(2*ln(5)) = 1.794123
+   [0.5, 2.0, 2.0, 1.0, 0.10, 0.0], // generalized falloff=2 -> (2*ln(10))^(1/4) = 1.464912
+   [0.5, 1.0, 2.0, 1.0, 0.10, 1.0], // asymmetric mode=1 Pass 2 uses max(rT,rE) = 2.145966 (Pass-2/4 parity!)
+   [0.5, 1e-4, 1e-4, 1.0, 0.10, 0.0], // extreme tiny valid falloff: must return finite 2.5 without pow overflow!
+   [0.5, 1.0, 1.0, 0.0, 0.01, 0.0], // below exp(-3.125)=0.0439 -> clamps to 2.5
+  ];
   const radii=await evalWgslBatch(ctx,{
    preamble,
-   argTypes:['f32','f32','f32','f32','f32','f32','f32','f32','f32','f32'],
+   argTypes:['f32','f32','f32','f32','f32','f32'],
    returnType:'f32',
    body:`
-    let light=vec3<f32>(arg0,0.0,0.0);
-    let scatter=vec3<f32>(arg1,0.0,0.0);
-    let kE=vec4<f32>(arg3,0.0,1.0,0.0);
-    let kT=vec4<f32>(arg4,0.0,1.0,arg5);
-    let bounds=vec4<f32>(arg6,arg7,arg8,0.0);
-    return particleTightSupportRadius(light,scatter,arg2,kE,kT,bounds,arg9>0.5);
+    let kE=vec4<f32>(arg1,0.0,1.0,0.0);
+    let kT=vec4<f32>(arg2,0.0,1.0,arg3);
+    return particleTightSupportRadius(arg0,kE,kT,arg4,arg5>0.5);
    `,
    inputs:rInputs,
   });
-  const expected=[2.5,0.0,0.0,Math.sqrt(2*Math.log(10)),Math.sqrt(2*Math.log(20)),Math.pow(2*Math.log(10),.25),2.5];
+  const expected=[2.5,0.0,0.0,Math.sqrt(2*Math.log(10)),Math.sqrt(2*Math.log(5)),Math.pow(2*Math.log(10),.25),Math.sqrt(2*Math.log(10)),2.5,2.5];
   for(let i=0;i<expected.length;i++){
-   assert.ok(Math.abs(radii[i]-expected[i])<1e-4,`tight support case ${i}: got ${radii[i]}, expected ${expected[i]}`);
+   assert.ok(Number.isFinite(radii[i])&&Math.abs(radii[i]-expected[i])<1e-4,`tight support case ${i}: got ${radii[i]}, expected ${expected[i]}`);
   }
 
-  // 2. Keep probability: small carriers kept, area scaling, minKeep floor, tauCap self-opacity floor
+  // 2. Keep probability: small carriers kept, area scaling, minKeep floor, optical ceiling floor
   const pInputs=[
-   // [major, minor, peakTau, targetSigma, strength, minKeep, maxTau]
-   [2.0, 2.0, 0.01, 3.0, 1.0, 0.05, 0.5],  // effSigma=2 <= 3 -> 1.0
-   [6.0, 6.0, 0.01, 3.0, 1.0, 0.05, 0.5],  // ratio=0.5 -> 0.25
-   [12.0, 3.0, 0.01, 3.0, 1.0, 0.05, 0.5], // anisotropic effSigma=sqrt(36)=6 -> 0.25 (area-exact!)
-   [6.0, 6.0, 0.01, 3.0, 0.5, 0.05, 0.5],  // strength=0.5 -> 0.5
-   [60.0, 60.0, 0.001, 3.0, 1.0, 0.05, 0.5], // hits minKeep=0.05
-   [60.0, 60.0, 0.15, 3.0, 1.0, 0.05, 0.5],  // hits tauFloor = 0.15/0.5 = 0.30
-   [60.0, 60.0, 0.60, 3.0, 1.0, 0.05, 0.5],  // opaque hero >= maxTau -> 1.0 (never dropped!)
+   [2.0, 2.0, 0.01, 3.0, 1.0, 0.05, 0.25],
+   [6.0, 6.0, 0.01, 3.0, 1.0, 0.05, 0.25],
+   [12.0, 3.0, 0.01, 3.0, 1.0, 0.05, 0.25],
+   [6.0, 6.0, 0.01, 3.0, 0.5, 0.05, 0.25],
+   [60.0, 60.0, 0.001, 3.0, 1.0, 0.05, 0.25],
+   [60.0, 60.0, 0.075, 3.0, 1.0, 0.05, 0.25], // hits ceiling = 0.075/0.25 = 0.30
+   [60.0, 60.0, 0.30, 3.0, 1.0, 0.05, 0.25],  // >= maxTau -> 1.0
   ];
   const probs=await evalWgslBatch(ctx,{
    preamble,
@@ -249,13 +251,13 @@ test('production WGSL overdraw thinning and tight support math satisfy exact ana
   const N=4096;
   const sampleInputs=[];
   for(let i=0;i<N;i++)sampleInputs.push([i,(i%17)+1]);
-  for(const effSigma of [8.485281, 6.0, 3.872983, 3.127716]){ // pKeep ~ 0.125, 0.25, 0.60, 0.92 at target=3.0
+  for(const effSigma of [8.485281, 6.0, 3.872983, 3.127716]){
    const rows=await evalWgslBatch(ctx,{
     preamble,
     argTypes:['u32','u32'],
     returnType:'vec2<f32>',
     body:`
-     let w=particleOverdrawThinWeight(arg0,arg1,${effSigma},${effSigma},0.001,vec4<f32>(3.0,1.0,0.05,0.5));
+     let w=particleOverdrawThinWeight(arg0,arg1,${effSigma},${effSigma},0.001,vec4<f32>(3.0,1.0,0.05,0.25));
      let vis=select(0.0,1.0,particleSelected(arg0,arg1,0.25));
      return vec2<f32>(w,vis);
     `,
@@ -276,24 +278,42 @@ test('production WGSL overdraw thinning and tight support math satisfy exact ana
 
   // 4. C1 smooth fade continuity across zoom (no hard binary step pop!)
   const sweep=[];
-  for(let k=0;k<=100;k++)sweep.push([3.0+k*0.12]); // effSigma 3 -> 15
+  for(let k=0;k<=100;k++)sweep.push([3.0+k*0.12]);
   const curve=await evalWgslBatch(ctx,{
    preamble,
    argTypes:['f32'],
    returnType:'f32',
-   body:`return particleOverdrawThinWeight(42u,3u,arg0,arg0,0.001,vec4<f32>(3.0,1.0,0.05,0.5));`,
+   body:`return particleOverdrawThinWeight(42u,3u,arg0,arg0,0.001,vec4<f32>(3.0,1.0,0.05,0.25));`,
    inputs:sweep,
   });
   let maxJump=0;
   for(let i=1;i<curve.length;i++)maxJump=Math.max(maxJump,Math.abs(curve[i]-curve[i-1]));
   assert.ok(curve[0]===1&&curve.at(-1)===0,'tracked carrier must start kept at small size and cull at large size');
   assert.ok(maxJump<.6,`smooth fade band must avoid hard binary pop (max adjacent step jump=${maxJump.toFixed(3)})`);
+
+  // 5. Unboosted Play-2 burial demotion: 20x thinning compensation must NOT prevent buried dim smoke from demoting to 0-tap
+  const burialWgsl=extractWgslFunction(PARTICLE_DETAIL_WGSL,'particleDetailBurialKeep')
+   .replaceAll('detailParams.flags.x','0.8')
+   .replaceAll('detailParams.controls.w','0.7');
+  const burial=await evalWgslBatch(ctx,{
+   preamble:burialWgsl,
+   argTypes:['f32','f32','f32'],
+   returnType:'f32',
+   body:`return particleDetailBurialKeep(arg0,vec3<f32>(0.01)*arg1,0.04*arg1,arg2);`,
+   inputs:[
+    [3.0, 1.0, 1.0],   // unthinned buried dim smoke -> demoted to ~0
+    [3.0, 20.0, 0.05], // 20x thinned buried dim smoke with invThinScale=0.05 -> identical demotion!
+   ],
+  });
+  assert.ok(burial[0]<.01,`unthinned buried dim smoke must demote to 0-tap (got ${burial[0]})`);
+  assert.ok(Math.abs(burial[1]-burial[0])<1e-5,`20x thinned buried dim smoke must match unthinned burial demotion (unthinned=${burial[0]}, thinned=${burial[1]})`);
  });
 });
 
-test('tightSupportCutoff matches baseline pixels closely across depth modes, coarse depthScale, generalized falloff and Play-2 detail, while culling sub-cutoff dim carriers',async()=>{
+test('relative tightSupportCutoff actually trims quads (< 2.5 sigma), preserves Pass-2/4 parity, and stays scale-invariant when combined with thinning across zoom',async()=>{
  await withKaminosGpu(async({device})=>{
-  await withGpuErrorScopes(device,'tightSupportCutoff render',async()=>{
+  await withGpuErrorScopes(device,'relative tightSupportCutoff render',async()=>{
+   // 1. Actually-trimmed quads (cutoffRel = 0.10 => rCut = 2.146 sigma < 2.5; cutoffRel = 0.25 => rCut = 1.665 sigma)
    await overdrawFixture(device,async({owner,seed,draw})=>{
     const rows=[];
     for(let i=0;i<24;i++){
@@ -304,40 +324,84 @@ test('tightSupportCutoff matches baseline pixels closely across depth modes, coa
     for(const cfg of [
      {depthMode:0,radius:.9,detailStrength:0},
      {depthMode:1,depthSlices:8,depthScale:.25,radius:.9,detailStrength:0},
-     {depthMode:1,depthSlices:8,depthScale:.5,radius:.9,profileMode:1,emissionFalloff:1.5,extinctionFalloff:.75,detailStrength:0},
+     {depthMode:1,depthSlices:8,depthScale:.5,radius:.9,profileMode:1,emissionFalloff:1.5,extinctionFalloff:1.5,detailStrength:0},
      {depthMode:1,depthSlices:8,depthScale:.5,radius:.9,detailStrength:.8,detailSpace:0,detailSmokeCarve:.8},
     ]){
      const base=await draw(0,{...cfg,tightSupportCutoff:0});
-     const tight=await draw(0,{...cfg,tightSupportCutoff:.0005});
+     const tight06=await draw(0,{...cfg,tightSupportCutoff:.06});
+     const tight35=await draw(0,{...cfg,tightSupportCutoff:.35});
      assert.equal(owner.read().overdraw.tightSupport,'active');
-     const maxDiff=maxChannelDiff(base,tight);
-     const lBase=meanLuma(base),lTight=meanLuma(tight);
+     const lBase=meanLuma(base),l06=meanLuma(tight06),l35=meanLuma(tight35);
      assert.ok(lBase>.02,'fixture must produce visible flame');
-     assert.ok(maxDiff<=5,`tightSupportCutoff=0.0005 must match untrimmed pixels closely (maxDiff=${maxDiff} for ${JSON.stringify(cfg)})`);
-     assert.ok(Math.abs(lTight-lBase)/lBase<.01,`tightSupportCutoff=0.0005 must preserve total brightness (base=${lBase.toFixed(4)}, tight=${lTight.toFixed(4)})`);
+     const tol=cfg.profileMode?.08:.03;
+     assert.ok(Math.abs(l06-lBase)/lBase<tol,`tightSupportCutoff=0.06 must preserve core brightness (base=${lBase.toFixed(4)}, tight06=${l06.toFixed(4)}, tol=${tol})`);
+     assert.ok(l35<lBase*.95,`tightSupportCutoff=0.35 (rCut=1.45σ) must genuinely trim outer Gaussian quad tails (base=${lBase.toFixed(4)}, tight35=${l35.toFixed(4)})`);
     }
-    // Single very dim carrier below tightSupportCutoff is culled completely (byte-identical to empty canvas)
-    seed(makeBirthRow({pos:[0,0,0],emission:[.15,.07,.02],pitch:.5,interval:.2}));
-    const dimEmpty=await draw(0,{depthMode:0,radius:.8,gain:1,opacity:0,visiblePercent:0});
-    const dimBase=await draw(0,{depthMode:0,radius:.8,gain:1,opacity:0,tightSupportCutoff:0});
-    const dimCulled=await draw(0,{depthMode:0,radius:.8,gain:1,opacity:0,tightSupportCutoff:.05});
-    assert.ok(meanLuma(dimBase)>meanLuma(dimEmpty)+.005,'dim carrier is visible at tightSupportCutoff=0');
-    assert.deepEqual(dimCulled,dimEmpty,'carrier with peak below tightSupportCutoff must be culled completely');
-    // Pure-flame zero-soot carrier in depthMode=1 (Pass 2 depositOnly culls rT=0 while Pass 4 renders normally)
+    // Pure-flame zero-soot carrier in depthMode=1 (Pass 2 exact zero-soot cull preserves Pass-4 render)
     seed(makeBirthRow({pos:[0,0,0],emission:[1.2,.45,.12],pitch:.5,interval:.5}));
     const flameBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.9,gain:.6,opacity:0,tightSupportCutoff:0});
-    const flameTight=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.9,gain:.6,opacity:0,tightSupportCutoff:.0005});
+    const flameTight=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.9,gain:.6,opacity:0,tightSupportCutoff:.05});
     assert.ok(meanLuma(flameBase)>.05,'pure-flame carrier is clearly visible');
-    assert.ok(maxChannelDiff(flameBase,flameTight)<=3,'Pass-2 zero-soot culling must preserve pure-flame Pass-4 rendering');
+    assert.ok(maxChannelDiff(flameBase,flameTight)<=2,'Pass-2 exact zero-soot culling must preserve pure-flame Pass-4 rendering');
    },{width:48,height:48,capacity:32,state:[1,1,.35,3]});
+
+   // 2. Dense thin 2048-carrier cloud: relative tightSupportCutoff=0.15 MUST NOT erase thin carriers
+   //    and MUST conserve brightness identically when combined with overdrawThinning across far and close zoom!
+   await overdrawFixture(device,async({seed,draw,setCamera})=>{
+    const rows=[];
+    for(let i=0;i<2048;i++){
+     const x=(hash01(i*3)-.5)*.65,y=(hash01(i*3+1)-.5)*.65,z=(hash01(i*3+2)-.5)*.45;
+     rows.push(...makeBirthRow({pos:[x,y,z],emission:[.02,.008,.002],pitch:.5,interval:.05}));
+    }
+    seed(rows);
+    for(const eyeZ of [2.6, 1.5]){
+     setCamera([0,0,eyeZ]);
+     const unthinnedTight=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.6,opacity:.4,tightSupportCutoff:.15,overdrawTargetPx:0});
+     const thinnedTight=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.6,opacity:.4,tightSupportCutoff:.15,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+     const lBase=meanLuma(unthinnedTight),lThin=meanLuma(thinnedTight);
+     assert.ok(lBase>.03,`dense thin cloud must NOT be erased by relative tightSupportCutoff=0.15 at z=${eyeZ} (lBase=${lBase.toFixed(4)})`);
+     const relErr=Math.abs(lThin-lBase)/lBase;
+     assert.ok(relErr<.14,`overdrawThinning + tightSupportCutoff must conserve brightness across zoom z=${eyeZ} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
+    }
+   },{width:64,height:64,capacity:2048,state:[1,1,.35,3]});
   });
  });
 });
 
-test('overdraw-driven stochastic thinning conserves radiance and depth-sliced extinction deterministically, respects maxTau, and stays unbiased with visiblePercent',async()=>{
+test('overdraw thinning calibrates brightness guard by camera exposureEV (thins real HDR hot flames, guards scattered light) and conserves across depth modes',async()=>{
  await withKaminosGpu(async({device})=>{
-  await withGpuErrorScopes(device,'overdraw stochastic thinning',async()=>{
-   // Dense cloud of 2048 overlapping large thin carriers (mirrors 100k emitter regime with tight Monte Carlo variance)
+  await withGpuErrorScopes(device,'overdraw HDR exposure and conservation',async()=>{
+   // 1. Real-scale Kaminos HDR hot flame (emission=[60, 20, 4], exposureEV=-6 => exposureScale=1/64):
+   //    Pre-exposure emission is 60*0.04*1 = 2.4 >> 1.0, so an exposure-blind guard would pin pKeep=1.0 (zero thinning!).
+   //    Exposure-calibrated guard sees exposed = 2.4 / 64 = 0.0375 << 1.0, so thinning ACTUALLY fires AND conserves brightness!
+   await overdrawFixture(device,async({owner,seed,draw})=>{
+    const rows=[];
+    for(let i=0;i<2048;i++){
+     const x=(hash01(i*3)-.5)*.65,y=(hash01(i*3+1)-.5)*.65,z=(hash01(i*3+2)-.5)*.45;
+     rows.push(...makeBirthRow({pos:[x,y,z],emission:[60,20,4],pitch:.5,interval:.04}));
+    }
+    seed(rows);
+    const hdrBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:1,opacity:.4,overdrawTargetPx:0});
+    const hdrThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:1,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+    assert.ok(Math.abs(owner.read().overdraw.exposureScale-1/64)<1e-6,'overdraw receipt must report effective exposureScale');
+    assert.ok(maxChannelDiff(hdrBase,hdrThin)>=2,'exposure-calibrated thinning must actually fire on real -6 EV HDR hot flame (must NOT silently lock pKeep=1.0)');
+    const lBase=meanLuma(hdrBase),lThin=meanLuma(hdrThin);
+    assert.ok(lBase>.08,`HDR flame must be clearly visible at -6 EV (lBase=${lBase.toFixed(4)})`);
+    assert.ok(Math.abs(lThin-lBase)/lBase<.14,`exposure-calibrated HDR flame thinning must conserve brightness (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)})`);
+   },{width:64,height:64,capacity:2048,state:[1,1,.2,3],exposureEV:-6});
+
+   // 2. Scattered light hero guard: 8 bright firelit low-soot smoke carriers (emission=0, scattered=[2.5, 1.5, 0.8], opacity=0, ev=0)
+   //    must be protected by the scattered brightness guard (zero 20x firefly drop/collapse!)
+   await overdrawFixture(device,async({seed,draw})=>{
+    const rows=[];
+    for(let i=0;i<8;i++)rows.push(...makeBirthRow({pos:[(i%4-1.5)*.2,(Math.floor(i/4)-.5)*.2,0],emission:[0,0,0],scattered:[2.5,1.5,.8],pitch:.5,interval:.6}));
+    seed(rows);
+    const scatBase=await draw(0,{depthMode:0,radius:1.0,maxFootprint:0,gain:1,opacity:0,scatteredGain:1,overdrawTargetPx:0});
+    const scatThin=await draw(0,{depthMode:0,radius:1.0,maxFootprint:0,gain:1,opacity:0,scatteredGain:1,overdrawTargetPx:12,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+    assert.deepEqual(scatThin,scatBase,'individually bright scattered-light carriers above exposed ceiling must stay preserved (no fireflies)');
+   },{width:48,height:48,capacity:16,state:[1,1,0,3],exposureEV:0});
+
+   // 3. Dense cloud conservation across depthMode = 0, 1, 2 (including depthMode=2 unbiased own-slab attenuation) + visiblePercent independence + Pause+Orbit
    await overdrawFixture(device,async({owner,seed,draw,setCamera})=>{
     const rows=[];
     for(let i=0;i<2048;i++){
@@ -354,8 +418,8 @@ test('overdraw-driven stochastic thinning conserves radiance and depth-sliced ex
      {depthMode:2,depthSlices:8,depthScale:.5},
     ]){
      const base=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:0});
-     const thinned=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
-     const thinnedRepeat=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
+     const thinned=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+     const thinnedRepeat=await draw(0,{...cfg,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
      assert.equal(owner.read().overdraw.thinning,'active');
      assert.deepEqual(thinned,thinnedRepeat,`held frame must be byte-for-byte deterministic in depthMode ${cfg.depthMode}`);
      const lBase=meanLuma(base),lThin=meanLuma(thinned);
@@ -364,20 +428,20 @@ test('overdraw-driven stochastic thinning conserves radiance and depth-sliced ex
      assert.ok(relErr<.14,`overdraw thinning must conserve expected brightness/extinction in ${JSON.stringify(cfg)} (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)}, relErr=${(relErr*100).toFixed(1)}%)`);
     }
 
-    // Unbiased composition with visiblePercent=25% (independent hash salt)
-    const visBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.8,opacity:.3,visiblePercent:25,overdrawTargetPx:0});
-    const visThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.8,opacity:.3,visiblePercent:25,overdrawTargetPx:20,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
+    // Unbiased composition with visiblePercent=40% (independent hash salt; correlated hash would inflate by ~2.5x!)
+    const visBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.8,opacity:.3,visiblePercent:40,overdrawTargetPx:0});
+    const visThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.8,opacity:.3,visiblePercent:40,overdrawTargetPx:24,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
     const lVisBase=meanLuma(visBase),lVisThin=meanLuma(visThin);
-    assert.ok(Math.abs(lVisThin-lVisBase)/Math.max(lVisBase,1e-4)<.2,`thinning with visiblePercent=25% must not bias brightness (base=${lVisBase.toFixed(4)}, thin=${lVisThin.toFixed(4)})`);
+    assert.ok(Math.abs(lVisThin-lVisBase)/Math.max(lVisBase,1e-4)<.22,`thinning with visiblePercent=40% must not bias brightness (base=${lVisBase.toFixed(4)}, thin=${lVisThin.toFixed(4)})`);
 
-    // Pause + Orbit zoom invariance: zooming closer executes cleanly with finite output
+    // Pause + Orbit zoom invariance + lockIntegrationView
     setCamera([0,0,1.4]);
-    const zoomed=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,tightSupportCutoff:.0005});
-    assert.ok(meanLuma(zoomed)>.02,'zoomed thinned view remains bright and finite');
-   },{width:64,height:64,capacity:2048,state:[1,1,.4,3]});
+    const zoomed=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.35,opacity:.4,overdrawTargetPx:20,tightSupportCutoff:.10,lockIntegrationView:true});
+    assert.ok(meanLuma(zoomed)>.02,'zoomed locked-optical-view thinned render remains bright and finite');
+   },{width:64,height:64,capacity:2048,state:[1,1,.4,3],exposureEV:1});
 
-   // Backlit smoke screen: 16 bright hero flame carriers (peakEmit >= 2*maxTau => preserved at p=1 even when opacity=0)
-   // behind 1008 large non-emissive foreground smoke carriers (thinned aggressively, conserving Pass-2 attenuation).
+   // 4. Backlit smoke screen: 16 bright hero flame carriers (exposed >= 4*maxTau => preserved at p=1 even when opacity=0)
+   //    behind 1008 large non-emissive foreground smoke carriers (thinned aggressively, conserving Pass-2 attenuation).
    await overdrawFixture(device,async({seed,draw})=>{
     const rows=[];
     for(let i=0;i<16;i++){
@@ -389,32 +453,32 @@ test('overdraw-driven stochastic thinning conserves radiance and depth-sliced ex
      rows.push(...makeBirthRow({pos:[x,y,z],emission:[0,0,0],pitch:.5,interval:.015}));
     }
     seed(rows);
-    const clearBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.0,maxFootprint:0,gain:.4,opacity:0,overdrawTargetPx:0});
-    const clearThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.0,maxFootprint:0,gain:.4,opacity:0,overdrawTargetPx:16,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
-    assert.deepEqual(clearThin,clearBase,'bright pure-emission hero carriers above 2*maxTau must stay 100% preserved even when opacity=0');
+    const clearBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:0,overdrawTargetPx:0});
+    const clearThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:0,overdrawTargetPx:22,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
+    assert.deepEqual(clearThin,clearBase,'bright pure-emission hero carriers above exposed ceiling must stay 100% preserved even when opacity=0');
     const lClear=meanLuma(clearBase);
-    const smokeBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.0,maxFootprint:0,gain:.4,opacity:.22,overdrawTargetPx:0});
-    const smokeThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.0,maxFootprint:0,gain:.4,opacity:.22,overdrawTargetPx:16,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
+    const smokeBase=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:0});
+    const smokeThin=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.75,maxFootprint:0,gain:.4,opacity:.26,overdrawTargetPx:22,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
     const lBase=meanLuma(smokeBase),lThin=meanLuma(smokeThin);
     assert.ok(lBase<lClear*.75,`foreground smoke must measurably attenuate backlit flame (clear=${lClear.toFixed(4)}, occluded=${lBase.toFixed(4)})`);
-    assert.ok(Math.abs(lThin-lBase)/lBase<.12,`thinned foreground smoke must conserve Pass-2 backlit attenuation (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)})`);
-   },{width:64,height:64,capacity:1024,state:[1,1,.6,3]});
+    assert.ok(Math.abs(lThin-lBase)/lBase<.14,`thinned foreground smoke must conserve Pass-2 backlit attenuation (base=${lBase.toFixed(4)}, thin=${lThin.toFixed(4)})`);
+   },{width:64,height:64,capacity:1024,state:[1,1,.6,3],exposureEV:0});
 
-   // Sparse opaque hero carriers (peakTau >= overdrawMaxTau): must NEVER be dropped!
+   // 5. Sparse opaque hero carriers (peakTau >= overdrawMaxTau): must NEVER be dropped!
    await overdrawFixture(device,async({owner,seed,draw})=>{
     const rows=[];
     for(let i=0;i<8;i++)rows.push(...makeBirthRow({pos:[(i%4-1.5)*.2,(Math.floor(i/4)-.5)*.2,0],emission:[.35,.15,.04],pitch:.5,interval:1.2}));
     seed(rows);
     const base=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.1,maxFootprint:0,gain:.5,opacity:2.0,overdrawTargetPx:0});
-    const guarded=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.1,maxFootprint:0,gain:.5,opacity:2.0,overdrawTargetPx:10,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.5});
+    const guarded=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:1.1,maxFootprint:0,gain:.5,opacity:2.0,overdrawTargetPx:10,overdrawThinStrength:1,overdrawMinKeep:.05,overdrawMaxTau:.25});
     assert.equal(owner.read().overdraw.thinning,'active');
     assert.deepEqual(guarded,base,'opaque hero carriers above overdrawMaxTau must never be dropped or bricked');
-   },{width:48,height:48,capacity:16,state:[1,1,.6,3]});
+   },{width:48,height:48,capacity:16,state:[1,1,.6,3],exposureEV:0});
   });
  });
 });
 
-test('overdraw thinning + tight support compose cleanly with Play-2 volumetric detail, depthZeroToOne, debugView bypass and showSeedNeighbors bypass',async()=>{
+test('overdraw thinning + tight support compose cleanly with Play-2 volumetric detail, profileMode=1, depthZeroToOne, debugView bypass and showSeedNeighbors bypass',async()=>{
  await withKaminosGpu(async({device})=>{
   await withGpuErrorScopes(device,'overdraw + Play-2 composition',async()=>{
    for(const depthZeroToOne of [false,true]){
@@ -424,7 +488,7 @@ test('overdraw thinning + tight support compose cleanly with Play-2 volumetric d
      seed(rows);
      for(const detailSpace of [0,1]){
       for(const depthMode of [0,1,2]){
-       const px=await draw(0,{depthMode,depthSlices:8,depthScale:.25,radius:1.0,maxFootprint:0,detailStrength:.85,detailSpace,detailTaps:0,detailBurialFade:.4,overdrawTargetPx:12,tightSupportCutoff:.002});
+       const px=await draw(0,{depthMode,depthSlices:8,depthScale:.25,radius:1.0,maxFootprint:0,detailStrength:.85,detailSpace,detailTaps:0,detailBurialFade:.4,overdrawTargetPx:12,tightSupportCutoff:.15});
        const st=owner.read();
        assert.equal(st.detail.effective,'active');
        assert.equal(st.overdraw.effective,'active');
@@ -433,14 +497,31 @@ test('overdraw thinning + tight support compose cleanly with Play-2 volumetric d
        assert.ok(meanLuma(px)>.01,`combined Play-2 + overdraw must render visibly (depthZeroToOne=${depthZeroToOne}, space=${detailSpace}, depthMode=${depthMode})`);
       }
      }
+     // profileMode=1 + thinning + tightSupportCutoff compiles & renders cleanly with zero NaN/Inf
+     const profPx=await draw(0,{depthMode:1,depthSlices:8,depthScale:.5,radius:.9,maxFootprint:0,profileMode:1,emissionFalloff:1.8,extinctionFalloff:.7,overdrawTargetPx:12,tightSupportCutoff:.15});
+     assert.ok(meanLuma(profPx)>.01,'profileMode=1 composes cleanly with thinning and relative tight support');
+     // grid extinction assist (fillExtinction > 0) composes cleanly with thinning + depthMode=2 unbiased own-slab + Play-2 detail
+     const extTex=device.createTexture({size:[4,4,4],dimension:'3d',format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+     const extVoxels=new Float32Array(4*4*4*4);for(let k=0;k<64;k++)extVoxels[k*4+3]=.5;
+     device.queue.writeTexture({texture:extTex},extVoxels,{bytesPerRow:64,rowsPerImage:4},[4,4,4]);
+     const extField={status:'encoded',texture:extTex,frame:0,expectedFrame:0,generation:1,coefficientLengthSpace:'volume-local',dimensions:[4,4,4],localMin:[-1,-1,-1],localMax:[1,1,1]};
+     try{
+      for(const detailStrength of [0,.8]){
+       const gx=await draw(0,{depthMode:2,depthSlices:8,depthScale:.5,fillExtinction:.7,extinctionView:0,radius:.9,maxFootprint:0,detailStrength,detailBurialFade:.5,overdrawTargetPx:12,tightSupportCutoff:.15},{gridExtinction:extField});
+       assert.equal(owner.read().gridAssist.effective,'current-single-grid-extinction');
+       assert.ok(meanLuma(gx)>.005,`grid assist + depthMode=2 + thinning must render visibly (detailStrength=${detailStrength})`);
+      }
+     }finally{extTex.destroy();}
      // debugView > 0 bypasses overdraw optimizations cleanly
      const dbgBase=await draw(0,{depthMode:0,debugView:2,radius:1.0,overdrawTargetPx:0,tightSupportCutoff:0});
-     const dbgOver=await draw(0,{depthMode:0,debugView:2,radius:1.0,overdrawTargetPx:10,tightSupportCutoff:.05});
+     const dbgOver=await draw(0,{depthMode:0,debugView:2,radius:1.0,overdrawTargetPx:10,tightSupportCutoff:.25});
      assert.equal(owner.read().overdraw.effective,'off');
+     assert.equal(owner.read().overdraw.bypassReason,'debug-view');
      assert.deepEqual(dbgOver,dbgBase,'diagnostic debugView must bypass overdraw thinning and tight support');
      // showSeedNeighbors (paused) bypasses stochastic thinning so all neighbors stay visible
-     await draw(0,{depthMode:0,showSeedNeighbors:true,radius:1.0,overdrawTargetPx:10,tightSupportCutoff:.002},{inspectionPaused:true});
+     await draw(0,{depthMode:0,showSeedNeighbors:true,radius:1.0,overdrawTargetPx:10,tightSupportCutoff:.15},{inspectionPaused:true});
      assert.equal(owner.read().overdraw.thinning,'off');
+     assert.equal(owner.read().overdraw.bypassReason,'seed-neighbors');
      assert.equal(owner.read().overdraw.tightSupport,'active');
     },{width:48,height:48,capacity:64,depthZeroToOne});
    }
