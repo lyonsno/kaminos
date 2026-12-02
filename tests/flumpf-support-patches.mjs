@@ -23,7 +23,8 @@ test('a sweep cuts across a tile boundary and transfers only local mass into par
  const field=createFlumpf({tileSize:1,depth:4});
  for(let x=-.96875;x<1;x+=.0625)for(let z=-.46875;z<.5;z+=.0625)field.add('floor',x,z,.12*.0625**2);
  field.add('floor',1.25,1.25,.002);
- const far=field.patches('floor').filter(p=>p.u>=1);
+ const distant=p=>p.u>=1&&p.v>=1;
+ const far=field.patches('floor').filter(distant);
  const initial=field.volume();
  field.takeDirty();
  const change=field.sweep([-.7,.02,0],[.7,.02,0],.125);
@@ -34,11 +35,54 @@ test('a sweep cuts across a tile boundary and transfers only local mass into par
  assert.ok(field.height('floor',.03125,.03125)<.03);
  close(field.volume(),initial);
  assert.ok(field.parcels.length>0);
- for(let i=0;i<120&&field.parcels.length;i++)field.advance(1/30);
+ for(let i=0;i<360&&field.active();i++)field.advance(1/30);
+ assert.equal(field.active(),false);
  assert.equal(field.parcels.length,0);
  assert.ok(field.patches('floor').some(p=>p.height>.12&&Math.abs(p.v+p.size/2)>.125));
- assert.deepEqual(field.patches('floor').filter(p=>p.u>=1),far);
+ assert.deepEqual(field.patches('floor').filter(distant),far);
  assert.ok(field.height('floor',.03125,.03125)<.03);
  close(field.volume(),initial);
  assert.equal(field.advance(1/30),0);
+});
+
+test('an untouched shoulder slumps into the cut before the scrape packets land',()=>{
+ const field=createFlumpf({tileSize:1,depth:4});
+ for(let x=-.46875;x<.5;x+=.0625)for(let z=-.46875;z<.5;z+=.0625)field.add('floor',x,z,.12*.0625**2);
+ const initial=field.volume();
+ field.sweep([-.3,.02,0],[.3,.02,0],.125);
+ const uncut=field.height('floor',.03125,.15625);
+ const removed=field.height('floor',.03125,.09375);
+ const packetCount=field.parcels.length;
+ field.advance(1/30);
+ assert.equal(field.parcels.length,packetCount);
+ assert.ok(field.height('floor',.03125,.15625)<uncut);
+ assert.ok(field.height('floor',.03125,.09375)>removed);
+ close(field.volume(),initial);
+});
+
+test('fallout lands on the rendered pipe coating beyond the bare pipe footprint',async()=>{
+ const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+ const {Raycaster,Vector3}=await import('../lib/three.core.js');
+ const rail={x:0,y:.44,z:-.62,radius:.063,length:1.6};
+ const field=createFlumpf({rail});
+ for(let i=-39;i<39;i++)for(let j=-5;j<=4;j++){
+  field.add('rail',(i+.5)*field.pitch,(j+.5)*field.pitch,.005*field.pitch**2);
+ }
+ const surface=createSupportPatchSurface();
+ try {
+  surface.update(field);
+  surface.root.updateMatrixWorld(true);
+  const x=-.29333334,z=rail.z-.06537;
+  const hits=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(surface.root,true);
+  assert.ok(hits.length&&Math.abs(z-rail.z)>rail.radius);
+  const hit=field.column(x,z,1);
+  assert.equal(hit.support,'rail');
+  assert.ok(Math.abs(hit.y-hits[0].point.y)<1e-6);
+  const total=field.volume()+.00001;
+  field.emit({x,y:.8,z,volume:.00001});
+  for(let i=0;i<120&&field.active();i++)field.advance(1/30);
+  assert.equal(field.active(),false);
+  assert.equal(field.patchCount('floor'),0);
+  close(field.volume(),total);
+ } finally {surface.dispose();}
 });

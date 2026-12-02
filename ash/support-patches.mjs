@@ -1,6 +1,9 @@
+import {intersectRailTile, supportPatchTile} from './support-patch-geometry.mjs';
+
 const tileId = (i, j) => `${i},${j}`;
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 const thickness = (node, size) => (node?.volume ?? 0) / (size * size);
+const adjacent = [[-1,0],[1,0],[0,-1],[0,1]];
 
 function quadrant(u, v, x, z, half) {
   const right = u >= x + half;
@@ -31,7 +34,10 @@ function addMass(node, x, z, size, depth, u, v, volume, area) {
 }
 
 function uniformAdd(node, volume) {
-  if (!node?.children) return {volume: (node?.volume ?? 0) + volume};
+  if (!node?.children) {
+    const next = (node?.volume ?? 0) + volume;
+    return next > 0 ? {volume: next} : undefined;
+  }
   return replace(node.children.map(child => uniformAdd(child, volume / 4)));
 }
 
@@ -62,8 +68,16 @@ export function createFlumpf({
   const supports = {floor: new Map(), rail: new Map()};
   const totals = {floor: 0, rail: 0};
   const dirty = new Map();
+  const railGeometry = new Map();
   let airborne = [];
   let settledVolume = 0;
+  let slopeWork = new Set();
+  let slumpedVolume = 0;
+
+  function wakeSlope(i, j) {
+    slopeWork.add(tileId(i, j));
+    for (const [di,dj] of adjacent) slopeWork.add(tileId(i + di, j + dj));
+  }
 
   function map(support) {
     if (!Object.hasOwn(supports, support)) throw Error('Unknown ash support');
@@ -80,6 +94,9 @@ export function createFlumpf({
     totals[support] += (node?.leaves ?? Number(Boolean(node))) - (old?.leaves ?? Number(Boolean(old)));
     settledVolume += (node?.volume ?? 0) - (old?.volume ?? 0);
     dirty.set(`${support}/${id}`, {support, i, j});
+    if (support === 'rail') {
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) railGeometry.delete(tileId(i + dx, j + dz));
+    }
     return true;
   }
 
@@ -90,8 +107,11 @@ export function createFlumpf({
     if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV || level !== depth)) {
       throw Error('Ash contact lies outside the pipe support');
     }
-    const i = Math.floor(u / tileSize);
-    const j = Math.floor(v / tileSize);
+    addAt(support, u, v, volume, level, tiles);
+  }
+
+  function addAt(support, u, v, volume, level, tiles = map(support)) {
+    const i = Math.floor(u / tileSize), j = Math.floor(v / tileSize);
     write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
       support === 'rail' ? railArea : null));
   }
@@ -114,15 +134,31 @@ export function createFlumpf({
     return measuredHeight(support, node, x, z, size);
   }
 
+  function railTile(i, j) {
+    const id = tileId(i, j);
+    if (!railGeometry.has(id)) railGeometry.set(id, supportPatchTile({tileSize, pitch, rail, height}, 'rail', i, j));
+    return railGeometry.get(id);
+  }
+
   function column(x, z, ceiling = Infinity) {
     const floor = height('floor', x, z);
-    const across = (z - rail.z) / rail.radius;
     const u = x - rail.x;
-    if (Math.abs(u) < rail.length / 2 && Math.abs(across) < 1) {
-      const angle = Math.asin(across);
-      const v = angle * rail.radius;
-      const y = rail.y + (rail.radius + height('rail', u, v)) * Math.cos(angle);
-      if (ceiling >= y && y >= floor) return {support: 'rail', u, v, y};
+    if (Math.abs(u) < railU && ceiling >= rail.y) {
+      const i = Math.floor(u / tileSize);
+      const across = (z - rail.z) / rail.radius;
+      let top = null;
+      if (Math.abs(across) < 1) {
+        const angle = Math.asin(across);
+        top = {u, v: angle * rail.radius, y: rail.y + rail.radius * Math.cos(angle)};
+      }
+      for (let j = Math.floor(-railV / tileSize); j < Math.ceil(railV / tileSize); j++) {
+        const tile = railTile(i, j);
+        const hit = tile && intersectRailTile(tile, x, z);
+        if (hit && (!top || hit.y > top.y)) top = hit;
+      }
+      if (top && top.y >= floor) {
+        return {support: 'rail', ...top, v: clamp(top.v, -railV + 1e-12, railV - 1e-12)};
+      }
     }
     return {support: 'floor', u: x, v: z, y: floor};
   }
@@ -133,10 +169,10 @@ export function createFlumpf({
     return hit;
   }
 
-  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth}) {
+  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth, disturbed = false}) {
     if (![x, y, z, volume, vx, vy, vz].every(Number.isFinite) || y < 0 || volume <= 0 ||
         !Number.isInteger(floorLevel) || floorLevel < 0 || floorLevel > depth) throw Error('Invalid airborne ash');
-    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel});
+    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel, disturbed});
   }
 
   function sweep(from, to, radius) {
@@ -184,6 +220,7 @@ export function createFlumpf({
       if (previous) previous.volume += volume;
       else displaced.set(key, {x: px, z: pz, y: 0, volume, vx: nx * .09, vz: nz * .09});
       removed += volume;
+      wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
       return retained > 0 ? {volume: retained} : undefined;
     }
 
@@ -201,15 +238,16 @@ export function createFlumpf({
     }
     for (const parcel of displaced.values()) {
       parcel.y = height('floor', parcel.x, parcel.z) + .045;
-      emit({...parcel, vy: .2, floorLevel: landingLevel});
+      emit({...parcel, vy: .2, floorLevel: landingLevel, disturbed: true});
     }
     return {removed, tiles, visited, packets: displaced.size};
   }
 
   function advance(dt) {
     if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
-    if (!airborne.length) return 0;
+    if (!airborne.length && !slopeWork.size) return 0;
     const pending = [];
+    const landings = [];
     let landed = 0;
     for (const parcel of airborne) {
       const x = parcel.x + parcel.vx * dt, z = parcel.z + parcel.vz * dt;
@@ -217,14 +255,50 @@ export function createFlumpf({
       const y = parcel.y + (parcel.vy + vy) * .5 * dt;
       const hit = column(x, z, parcel.y);
       if (vy < 0 && y <= hit.y) {
-        add(hit.support, hit.u, hit.v, parcel.volume, hit.support === 'rail' ? depth : parcel.floorLevel);
-        landed += parcel.volume;
+        landings.push({x, z, hit, parcel});
       } else {
         pending.push({...parcel, x, y, z, vy});
       }
     }
+    for (const {x, z, hit, parcel} of landings) {
+        add(hit.support, hit.u, hit.v, parcel.volume, hit.support === 'rail' ? depth : parcel.floorLevel);
+        if (parcel.disturbed && hit.support === 'floor') {
+          const size = tileSize / 2 ** parcel.floorLevel;
+          const u0 = Math.floor(x / size) * size, v0 = Math.floor(z / size) * size;
+          const count = 2 ** (depth - parcel.floorLevel);
+          const i = Math.floor((u0 + pitch / 2) / pitch), j = Math.floor((v0 + pitch / 2) / pitch);
+          for (let dv = 0; dv < count; dv++) for (let du = 0; du < count; du++) wakeSlope(i + du, j + dv);
+        }
+        landed += parcel.volume;
+    }
     airborne = pending;
+    relaxSlopes();
     return landed;
+  }
+
+  function relaxSlopes() {
+    const work = slopeWork;
+    slopeWork = new Set();
+    for (const id of work) {
+      const [i,j] = id.split(',').map(Number);
+      const u = (i + .5) * pitch, v = (j + .5) * pitch;
+      let h = height('floor', u, v);
+      if (h < .001) continue;
+      for (const [di,dj] of adjacent) {
+        const x = (i + di + .5) * pitch, z = (j + dj + .5) * pitch;
+        const difference = h - height('floor', x, z) - 1.05 * pitch;
+        // Avoid spending frames on sub-millimeter corrections.
+        if (difference <= .001) continue;
+        const dh = difference * .5;
+        const volume = dh * pitch * pitch;
+        addAt('floor', u, v, -volume, depth);
+        addAt('floor', x, z, volume, depth);
+        wakeSlope(i, j);
+        wakeSlope(i + di, j + dj);
+        slumpedVolume += volume;
+        h -= dh;
+      }
+    }
   }
 
   function patches(support) {
@@ -243,7 +317,9 @@ export function createFlumpf({
   }
 
   return {
-    tileSize, pitch, rail, add, column, depositColumn, height, patches, emit, sweep, advance,
+    tileSize, pitch, rail, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
+    active() {return airborne.length > 0 || slopeWork.size > 0;},
+    settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume};},
     patchCount(support) {map(support);return totals[support];},
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
     get parcels() {return airborne;},
