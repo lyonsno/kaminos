@@ -1,11 +1,20 @@
 import {fineWorld,makeFineJob,resumeFinePatch} from './local-refinement.mjs';
 
-function runFineWorker(plan,signal){
+export function runFineWorker(plan,signal){
+ return runWorker(plan,signal,'groups');
+}
+
+export function runWorkedIntegralWorker(source,previous,poses,signal){
+ return runWorker({source,previous,poses},signal,'integral');
+}
+
+function runWorker(plan,signal,output){
+ signal.throwIfAborted();
  const worker=new Worker(new URL('./local-refinement-worker.mjs',import.meta.url),{type:'module'});
  const result=new Promise((resolve,reject)=>{
   worker.onmessage=event=>{
    if(event.data.error)reject(new Error(event.data.error));
-   else resolve(event.data.groups);
+   else resolve(event.data[output]);
   };
   worker.onerror=event=>reject(new Error(event.message||'Fine solve worker failed'));
   signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
@@ -14,7 +23,7 @@ function runFineWorker(plan,signal){
  return result.finally(()=>worker.terminate());
 }
 
-export function createFinePatch({capture,display,changed,solve=runFineWorker}){
+export function createFinePatch({capture,display,changed,solve=runFineWorker,automatic=false}){
  const groups=new Map();
  let active=null,last=null;
  function read(){
@@ -46,7 +55,7 @@ export function createFinePatch({capture,display,changed,solve=runFineWorker}){
    requested:result.length,accepted:accepted.size,resumed:result.filter(g=>g.resumed&&accepted.has(g.body)).length,
    needsSolve:needsSolve.length,children:result.filter(g=>accepted.has(g.body)).reduce((sum,g)=>sum+g.children.length,0),
    sourceStep:source.physicalSteps,endStep:current.physicalSteps,solveMilliseconds,
-   message:needsSolve.length
+   message:automatic?'':needsSolve.length
     ?'The bed moved during refinement. Refine the reworked area again.'
     :'Fine material cached. Refine again after working this area.',
   };
@@ -76,7 +85,7 @@ export function createFinePatch({capture,display,changed,solve=runFineWorker}){
   last=null;
   changed();
  }
- return {refine,read,reset,snapshot(coarse){
+ return {refine,read,reset,wait:()=>active?.done,history:()=>[...groups.values()],snapshot(coarse){
   const saved=[...groups.values()];
   const state=resumeFinePatch(coarse,saved),current=new Set(state.current);
   return {...read(),...state,groups:saved.map(g=>({...g,children:g.children.map(c=>({

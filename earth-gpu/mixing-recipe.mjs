@@ -6,13 +6,24 @@ export const MIXING_RECIPE = Object.freeze({
   depth: .00235,
 });
 
+export const WORKED_EARTH_RECIPE = Object.freeze({
+  ...MIXING_RECIPE,
+  crumb: 192,
+  depth: .00215,
+  clodsAcross: 3,
+});
+
 const BODY_WORDS = 24;
 
 // A finite charge of three loose ingredients above a damp, continuous bed.
 // Mass and inertia follow the actual collider geometry at each ingredient scale.
-export function placeMixingIngredients({floats, grainCount, massScale, matrixMass, random}) {
-  const {gravel, sand, crumb, depth} = MIXING_RECIPE;
-  const layout = [
+export function placeMixingIngredients({floats, grainCount, massScale, matrixMass, random, worked=false}) {
+  const {gravel, sand, crumb, depth} = worked ? WORKED_EARTH_RECIPE : MIXING_RECIPE;
+  const layout = worked ? [
+    {id:'gravel', name:'Gravel', count:gravel, x:-.011, z:-.0009, nx:16, nz:3, spacing:.0014, y:depth+.00085},
+    {id:'sand', name:'Coarse sand', count:sand, x:-.0107, z:.0006, nx:32, nz:7, spacing:.00067, y:depth+.00055},
+    {id:'crumb', name:'Dry crumbs', count:crumb, x:-.0112, z:-.0049, nx:24, nz:8, spacing:.00089, y:depth+.00075},
+  ] : [
     {id:'gravel', name:'Gravel', count:gravel, x:.0024, z:-.0055, nx:7, nz:10, spacing:.00112, y:depth+.00076},
     {id:'sand', name:'Coarse sand', count:sand, x:.0017, z:-.0059, nx:16, nz:22, spacing:.00052, y:depth+.00195},
     {id:'crumb', name:'Dry crumbs', count:crumb, x:-.011, z:-.0058, nx:18, nz:18, spacing:.00068, y:depth+.00056},

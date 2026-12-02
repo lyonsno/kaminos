@@ -47,7 +47,7 @@ export function resumeFinePatch(state,groups){
  return {current,needsSolve};
 }
 
-function obstacleLobes(state,id){
+export function obstacleLobes(state,id){
  const o=id*BODY_WORDS,f=state.floats,center=bodyPosition(state,id);
  if(f[o+18]>1.5)return [{body:id,position:center,radius:f[o+11]}];
  const [x,y,z,w]=f.subarray(o+4,o+8);
@@ -56,10 +56,14 @@ function obstacleLobes(state,id){
 }
 
 export function makeFineJob(state,tool,previous=[]){
- const disk=tool.radius*1.12, parents=[],chosen=new Set(),history=new Map(previous.map(group=>[group.body,group]));
+ const disk=tool?tool.radius*1.12:Infinity, parents=[],chosen=new Set(),history=new Map(previous.map(group=>[group.body,group]));
  for(const {body} of state.attachments){
   const frame=materialFrame(state,body);
-  if(!frame||Math.hypot(frame.center[0]-tool.position[0],frame.center[2]-tool.position[2])>disk)continue;
+  if(!frame){
+   if(!tool)throw Error('Cannot resolve damp material '+body+' from an invalid frozen frame');
+   continue;
+  }
+  if(tool&&Math.hypot(frame.center[0]-tool.position[0],frame.center[2]-tool.position[2])>disk)continue;
   const o=body*BODY_WORDS,radius=state.floats[o+11],mass=state.floats[o+23];
   const old=history.get(body);
   const resumed=Boolean(old&&frame.det*old.orientation>0);
@@ -91,7 +95,7 @@ export function makeFineJob(state,tool,previous=[]){
     :obstacleLobes(state,i);
    for(const obstacle of lobes){
     const pad=obstacle.radius+reach;
-    if(Math.hypot(obstacle.position[0]-tool.position[0],obstacle.position[2]-tool.position[2])<=disk+pad)
+    if(!tool||Math.hypot(obstacle.position[0]-tool.position[0],obstacle.position[2]-tool.position[2])<=disk+pad)
      obstacles.push(obstacle);
    }
   }
@@ -129,7 +133,7 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
    if(reciprocal)q.position[k]-=normal[k]*push*(1-share);
   }
  }
- const toolSphere={position:tool.position,radius:tool.radius};
+ const toolSphere=tool&&{position:tool.position,radius:tool.radius};
  for(let step=0;step<10;step++){
   const previous=particles.map(p=>{
    const prior=[...p.position];
@@ -148,7 +152,7 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
     }
     const d=sub(p.position,p.group.frame.center),dist=length(d),reach=p.group.supportRadius;
     if(dist>reach)p.position=add(p.group.frame.center,scale(d,1-.36*(1-reach/dist)));
-    collide(p,toolSphere,false);
+    if(toolSphere)collide(p,toolSphere,false);
     p.position[0]=Math.max(-width/2+p.radius,Math.min(width/2-p.radius,p.position[0]));
     p.position[1]=Math.max(p.radius,p.position[1]);
     p.position[2]=Math.max(-depth/2+p.radius,Math.min(depth/2-p.radius,p.position[2]));
