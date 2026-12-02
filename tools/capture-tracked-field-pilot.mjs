@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {pilot,chartAddress,trainLocal} from '../experiments/coating-field/tracked-fit.mjs';
+import {pilot,originalFieldRevision,chartAddress,trainLocal} from '../experiments/coating-field/tracked-fit.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),[revision,outArg,failureArg]=process.argv.slice(2);
 if(!outArg)throw Error('Expected capture revision, fresh output directory and optional separate setup failure path');
@@ -37,7 +37,13 @@ function sites(n,pitch,offset,angle){
 }
 try{
   await save();assert.match(revision,/^[a-f0-9]{40}$/);assert.ok(report.job,'Greenroom worker required');
-  assert.equal(git('merge-base',pilot.fieldRevision,revision),pilot.fieldRevision);
+  assert.equal(git('merge-base',originalFieldRevision,revision),originalFieldRevision);
+  report.fieldBlobs={};
+  for(const f of ['experiments/coating-field/source.mjs','experiments/coating-peel/source.mjs']){
+    const actual=git('rev-parse',revision+':'+f);
+    assert.equal(actual,git('rev-parse',pilot.fieldRevision+':'+f),'Capture must use the corrected physical field');
+    report.fieldBlobs[f]=actual;
+  }
   const dependencies=['experiments/coating-field/source.mjs','experiments/coating-peel/source.mjs','surface-teacher.mjs','surface-teacher-wgsl.mjs','scene-light-visibility.mjs','experiments/coating-field/tracked-fit.mjs','tools/capture-tracked-field-pilot.mjs','tools/shader-herder.mjs'];
   const verify=async()=>{
     for(const f of dependencies){

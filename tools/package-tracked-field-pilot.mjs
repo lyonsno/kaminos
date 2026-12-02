@@ -9,7 +9,7 @@ const [raw,assets]=process.argv.slice(2);
 if(!raw||!assets)throw Error('Expected raw capture directory and experiment assets directory');
 await fs.mkdir(assets,{recursive:true});
 const source=admitPilot(JSON.parse(await fs.readFile(path.join(raw,'capture.json'),'utf8')));
-const manifest={...pilot,phase:'complete',route:source.route,physicalTiles:9,captureRevision:source.captureRevision,job:source.job,
+const manifest={...pilot,phase:'complete',route:source.route,physicalTiles:9,fieldRevision:source.fieldRevision,captureRevision:source.captureRevision,job:source.job,
   frames:{},model:{},scores:[],adapter:source.adapter};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function read(record){
