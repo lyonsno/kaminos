@@ -1,4 +1,4 @@
-import {Box3, DoubleSide, Group, Matrix4, Ray, Vector3} from '../lib/three.core.js';
+import {BackSide, Box3, DoubleSide, Group, Matrix3, Matrix4, Ray, Vector3} from '../lib/three.core.js';
 import {MeshBVH} from '../lib/three-mesh-bvh.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
@@ -39,7 +39,8 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
     if (!node.isMesh) return;
     if (!trees.has(node.geometry)) trees.set(node.geometry,new MeshBVH(node.geometry,{indirect:true}));
     const inverse = new Matrix4().copy(node.matrixWorld).invert();
-    meshes.push({tree:trees.get(node.geometry), inverse, frame:node.matrixWorld.clone()});
+    meshes.push({tree:trees.get(node.geometry), inverse, frame:node.matrixWorld.clone(),
+      normals:new Matrix3().getNormalMatrix(node.matrixWorld), material:node.material});
     node.castShadow = true;
     node.receiveShadow = true;
   });
@@ -50,10 +51,15 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
     sample(x,z) {
       worldRay.origin.set(x,bounds.max.y+pitch,z);
       let y = -Infinity;
-      for (const {tree,inverse,frame} of meshes) {
+      for (const {tree,inverse,frame,normals,material} of meshes) {
         localRay.copy(worldRay).applyMatrix4(inverse);
         const hit = tree.raycastFirst(localRay,DoubleSide);
-        if (!hit || localNormal.copy(hit.face.normal).transformDirection(frame).y <= .08) continue;
+        if (!hit) continue;
+        const faceMaterial=Array.isArray(material) ? material[hit.face.materialIndex] : material;
+        const ny=localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y;
+        const facing=faceMaterial?.side===DoubleSide ? Math.abs(ny)
+          : faceMaterial?.side===BackSide ? -ny : ny;
+        if (facing<=.08) continue;
         y = Math.max(y,point.copy(hit.point).applyMatrix4(frame).y);
       }
       return y;

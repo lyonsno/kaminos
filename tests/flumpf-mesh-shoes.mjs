@@ -146,3 +146,20 @@ test('enabling sampled contact on a plain field preserves a partial-cell imprint
   f.sweep(a,b,map.radius,sweep);
   assert.ok(f.sweep(a,b,map.radius,sweep).removed<1e-8);
 });
+
+test('a two-sided receiving sheet holds ash across triangles with opposite winding', async()=>{
+  const {BufferGeometry,DoubleSide,Float32BufferAttribute,FrontSide,MeshBasicMaterial,Box3}=await import('../lib/three.core.js');
+  const {receivingSurface}=await import('../experiments/flumpf-kiln-fixture.mjs');
+  const sheet=new BufferGeometry();
+  sheet.setAttribute('position',new Float32BufferAttribute([0,.3,0, 1,.3,0, 0,.3,1, 1,.3,1],3));
+  sheet.setIndex([0,2,1, 1,3,2]);
+  const mesh=new Mesh(sheet,new MeshBasicMaterial({side:DoubleSide}));
+  mesh.updateMatrixWorld(true);
+  const make=()=>receivingSurface(mesh,'sheet',new Box3().setFromObject(mesh),.1,new Map());
+  let sheetTop=make();
+  assert.ok(Math.abs(sheetTop.sample(.2,.2)-.3)<1e-6);
+  assert.ok(Math.abs(sheetTop.sample(.8,.8)-.3)<1e-6,'second visible half must receive ash');
+  mesh.material.side=FrontSide;
+  sheetTop=make();
+  assert.equal(sheetTop.sample(.8,.8),-Infinity);
+});

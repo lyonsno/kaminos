@@ -230,6 +230,7 @@ export default {
       field.advance(dt);
     };
 
+    const shoeOverview=shoes ? {position:[0,base+3.3,2.5],target:[0,base+.02,0]} : null;
     let fixtureAsset, toolAsset;
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
@@ -237,7 +238,7 @@ export default {
         for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
         toolAsset=selected.handle;host.scene.select(toolAsset.id);
       } else toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView(shoes ? {position:[0,base+3.3,2.5],target:[0,base+.02,0]} : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
+      session.setView(shoes ? shoeOverview : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
         ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
         : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]});
       redraw();
@@ -276,7 +277,9 @@ export default {
           for (const point of [[root.position.x,study.bounds.max.y+.3,root.position.z],[cell.x,study.bounds.max.y+.3,z],[cell.x,y,z],[cell.x,y,study.bounds.max.z+.11]]) {
             root.position.set(point[0],base+point[1],point[2]);moveShoes();
           }
-          host.scene.refreshPresentation(selected.handle);redraw();return read();
+          host.scene.refreshPresentation(selected.handle);
+          session.setView({position:[cell.x,base+y+.75,z+.50],target:[cell.x,base+y,z+.06]});
+          redraw();return read();
         },
       }),
       ...(crossings && {dust(depth) {
@@ -335,7 +338,10 @@ export default {
         else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
-        if (shoes) for (const t of study.tools) host.scene.refreshPresentation(t.handle);
+        if (shoes) {
+          for (const t of study.tools) host.scene.refreshPresentation(t.handle);
+          session.setView(shoeOverview);
+        }
         else {
           tool.position.set(start[0], base + start[1], start[2]);
           host.scene.refreshPresentation(toolAsset);
