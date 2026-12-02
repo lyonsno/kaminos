@@ -1,5 +1,6 @@
 import {BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial} from '../lib/three.core.js';
 
+import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
 function makeFootprintSurface(surface) {
@@ -24,7 +25,18 @@ function geometryFor(tile) {
 
 function makeSurface(field, support, i, j) {
   const tile = support === 'rail' ? field.railTile(i, j) : supportPatchTile(field, support, i, j);
-  return tile && geometryFor(tile);
+  if (!tile) return null;
+  const geometry = geometryFor(tile);
+  if (field.floorHistory && support === 'floor') {
+    const uv = new Float32Array((tile.nu+1)*(tile.nv+1)*2);
+    for (let v=0;v<=tile.nv;v++) for (let u=0;u<=tile.nu;u++) {
+      const offset = (v*(tile.nu+1)+u)*2;
+      uv[offset] = u/tile.nu;
+      uv[offset+1] = v/tile.nv;
+    }
+    geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
+  }
+  return geometry;
 }
 
 export function createSupportPatchSurface() {
@@ -32,12 +44,14 @@ export function createSupportPatchSurface() {
   root.name = 'Accumulated ash';
   const material = new MeshStandardMaterial({color: 0xb4a99a, roughness: .95});
   const tiles = new Map();
+  const floorMaterials = createFloorHistoryMaterials(material);
   let rebuilds = 0;
   return {
     root,
     clear() {
       for (const mesh of tiles.values()) {root.remove(mesh);mesh.geometry.dispose();}
       tiles.clear();
+      floorMaterials.clear();
     },
     update(field) {
       for (const surface of field.footprints) {
@@ -71,12 +85,13 @@ export function createSupportPatchSurface() {
         if (!adjacent.some(dz => adjacent.some(dx => field.hasTile(support, i + dx, j + dz)))) continue;
         const geometry = makeSurface(field, support, i, j);
         if (!geometry) continue;
-        const mesh = new Mesh(geometry, material);
+        const mesh = new Mesh(geometry, support === 'floor' ? floorMaterials.get(i+','+j) : material);
         mesh.receiveShadow = true;
         root.add(mesh);
         tiles.set(key, mesh);
         rebuilds++;
       }
+      floorMaterials.update(field,tiles);
       return work.size;
     },
     read() {return {surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},

@@ -5,6 +5,8 @@ import {StorageInstancedBufferAttribute} from '../lib/three.webgpu.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
+import {prepareCrossings,dustCrossings,readCrossings} from './flumpf-crossed-bed.mjs';
+
 const rail = {x: 0, y: .44, z: -.62, radius: .063, length: 1.6};
 const toolRadius = .16;
 const start = [-1.28, .045, .25];
@@ -34,7 +36,8 @@ export default {
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
     const kilnField = inputs.fixture === 'kilns';
-    fixture.name = kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
+    const crossings = inputs.fixture === 'crossings';
+    fixture.name = crossings ? 'Matched ash beds' : kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
     let kilnScene;
     if (kilnField) {
       try {
@@ -47,7 +50,7 @@ export default {
     }
     const makeField = () => kilnField
       ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4})
-      : createFlumpf({rail});
+      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
@@ -62,6 +65,9 @@ export default {
     };
     if (kilnField) {
       supportMesh(new BoxGeometry(13, .055, 7.2), plateMaterial, 0, -.0275, 0);
+      supportMaterial.dispose();
+    } else if (crossings) {
+      supportMesh(new BoxGeometry(2.65,.035,1.38),plateMaterial,0,-.0175,0);
       supportMaterial.dispose();
     } else {
       supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
@@ -79,7 +85,8 @@ export default {
     tool.name = 'Scraper · drag across the ash';
     tool.position.set(start[0], base + start[1], start[2]);
     let field = makeField();
-    if (!kilnField && inputs.seeded !== false) prime(field);
+    if (crossings) prepareCrossings(field,toolRadius);
+    else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
     let status, falloutButton;
     let intensity = 1, falloutPattern = 'field';
@@ -100,6 +107,7 @@ export default {
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
+      ...(crossings && {crossings:readCrossings(field)}),
       ...(kilnField && {
         kilnCount:kilnScene.kilnCount, partCount:kilnScene.partCount, kilnAsset:kilnScene.kilnAsset,
         footprintPatches:field.footprints.reduce((sum,support)=>sum+support.count,0), intensity, falloutPattern,
@@ -186,7 +194,7 @@ export default {
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
       toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView(kilnField
+      session.setView(crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
         ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
         : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]});
       redraw();
@@ -209,6 +217,12 @@ export default {
     }
 
     const operations = {
+      ...(crossings && {dust(depth) {
+        dustCrossings(field,depth);
+        redraw();
+        record({kind:'flumpf.dust',phase:'applied',effective:{depth}});
+        return read();
+      }}),
       ...(kilnField && {
         setIntensity(value) {
           if (!Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive fallout intensity');
@@ -246,7 +260,8 @@ export default {
         lastScrape = null;
         field = makeField();
         chooseRoofs();
-        if (!kilnField && inputs.seeded !== false) prime(field);
+        if (crossings) prepareCrossings(field,toolRadius);
+        else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
         tool.position.set(start[0], base + start[1], start[2]);
         host.scene.refreshPresentation(toolAsset);
@@ -259,7 +274,7 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = kilnField
+        intro.textContent = crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
           ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
@@ -272,7 +287,17 @@ export default {
           return b;
         };
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
-        root.append(intro, falloutButton, button('Reset fixture', () => invoke('reset')));
+        root.append(intro);
+        if (crossings) {
+          const label = document.createElement('label');
+          label.textContent = 'Dusting depth ';
+          const depth = document.createElement('input');
+          depth.type = 'number';
+          depth.min = '.001'; depth.step = '.001'; depth.value = '.004';
+          label.append(depth);
+          root.append(label,button('Dust front halves', () => invoke('dust',depth.valueAsNumber)));
+        } else root.append(falloutButton);
+        root.append(button('Reset fixture', () => invoke('reset')));
         if (kilnField) {
           const patternLabel = document.createElement('label');
           patternLabel.textContent = 'Fallout pattern ';
