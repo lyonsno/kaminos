@@ -5,6 +5,7 @@ import {createHandProposal} from './stockroom-hand-proposal.mjs';
 const THUMB = 744, INDEX = 320;
 const MAX_CAPTURE_AGE_MS = 1000;
 const HEIGHT = .52, DEPTH = .42;
+const PICK_MARGIN_PX = 12;
 
 export async function installHandProposal({host, session, placeView, isPlaceEditing, record}) {
   const doc = host.controls.document;
@@ -30,7 +31,7 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
 
   const proposal = createHandProposal({
     position: [.72, HEIGHT, 2.45], rotation: [0, 0, 0, 1], width: 1.1,
-  });
+  }, {canPark});
   const hud = doc.createElement('div');
   hud.dataset.handProposal = '';
   hud.style.cssText = 'position:absolute;pointer-events:none;z-index:7;transform:translate(-50%,8px);padding:4px 7px;background:#251c13e8;color:#ffe9cc;border-radius:3px;font:12px system-ui;white-space:nowrap';
@@ -67,6 +68,23 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
     const target = ray.intersectObjects(handle.visible ? [piece, handle] : [piece], false)[0];
     return target && target.distance < cover ? target.object : null;
   }
+  function canPark({position, width}) {
+    const center = new T.Vector3().fromArray(position);
+    const projected = screen(center);
+    const rect = canvas.getBoundingClientRect();
+    if (!projected.visible || projected.x < rect.left + PICK_MARGIN_PX ||
+        projected.y < rect.top + PICK_MARGIN_PX || projected.x > rect.right - PICK_MARGIN_PX ||
+        projected.y > rect.bottom - PICK_MARGIN_PX) return false;
+
+    // Keep a pickable amount of wood in view, even near the plane's horizon.
+    const radius = Math.min(width, DEPTH) / 2;
+    const edge = center.clone().addScaledVector(new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), radius);
+    if (screen(edge).x - projected.x < PICK_MARGIN_PX / 2) return false;
+
+    const ray = rayFor(xy(projected.x, projected.y));
+    const cover = ray.intersectObjects(placeView.hostTargets(), false)[0]?.distance ?? Infinity;
+    return ray.ray.origin.distanceTo(center) < cover;
+  }
   function trackingBlocked() {
     return navigation.state().gesture || win.kaminosSceneEdits?.state().active || isPlaceEditing();
   }
@@ -96,7 +114,7 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
       label.y < rect.top || label.y > rect.bottom;
     hud.style.left = (label.x - parent.left) + 'px';
     hud.style.top = (label.y - parent.top) + 'px';
-    const message = state.holding ? 'Open to park' : state.mode === 'pointer' ? 'Editing wood' :
+    const message = state.waitingForHand ? 'Hand lost · wood held' : state.holding ? 'Open to park' : state.mode === 'pointer' ? 'Editing wood' :
       state.armed ? 'Pinch to pick up' : state.nominated ? 'Open, then pinch to pick up' : 'Loose wood';
     if (message !== previousStatus) hud.textContent = previousStatus = message;
     cursor.hidden = !signal;
@@ -107,18 +125,20 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
   }
 
   function onFrame() {
+    const now = win.performance.now();
     camera.updateMatrixWorld();
     const view = camera.matrixWorld.elements.join(',') + '|' + camera.projectionMatrix.elements.join(',');
     const hands = win.kaminosHands;
     const status = hands?.read();
     const before = proposal.read();
+    let observation;
     if (trackingBlocked() || previousCamera !== view) {
-      proposal.suspend();
+      proposal.suspend(now);
       signal = null;
       // Do not rebase from a sample captured under the moving camera.
       lastFrame = status?.last ?? null;
     } else if (!status?.enabled || !status.last || status.lastAgeMs > MAX_CAPTURE_AGE_MS) {
-      proposal.observe([]);
+      proposal.observe([], now);
       signal = null;
     } else if (status.last !== lastFrame) {
       lastFrame = status.last;
@@ -140,14 +160,16 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
         observations.push({side: hand.handedness, gap, point, frame,
           eligible: hit(ray) === piece});
       }
-      proposal.observe(observations);
-      const after = proposal.read();
-      if (after.mode !== before.mode || after.armed !== before.armed) {
-        emit(after.mode, {captureId: lastFrame.captureId, frameId: lastFrame.frameId,
-          effectiveModel: status.effectiveModel, hands: observations.map(h => ({
-            side: h.side, gap: h.gap, eligible: h.eligible,
-          }))});
-      }
+      proposal.observe(observations, now);
+      observation = {captureId: lastFrame.captureId, frameId: lastFrame.frameId,
+        effectiveModel: status.effectiveModel, hands: observations.map(h => ({
+          side: h.side, gap: h.gap, eligible: h.eligible,
+        }))};
+    }
+    proposal.advance(now);
+    const after = proposal.read();
+    if (after.mode !== before.mode || after.armed !== before.armed || after.waitingForHand !== before.waitingForHand) {
+      emit(after.mode, observation);
     }
     previousCamera = view;
     render();

@@ -1,11 +1,15 @@
 import {Quaternion, Vector3} from './lib/three.core.js';
 
+const RELEASE_MS = 110;
+const TRACKING_GRACE_MS = 350;
+const TURN_TIME_MS = 85;
+
 // One pending piece. Input ownership changes without replacing its geometry or pose.
-export function createHandProposal(initial) {
+export function createHandProposal(initial, {canPark = () => true} = {}) {
   let pose = structuredClone(initial);
   let accepted = pose;
   const history = [];
-  const open = new Set();
+  const open = new Map();
   let pointer = false;
   let held = null;
   let armed = null;
@@ -19,6 +23,7 @@ export function createHandProposal(initial) {
     pose: structuredClone(pose),
     armed,
     holding: held?.side ?? null,
+    waitingForHand: held?.missing ?? false,
     nominated,
     pending: pending(),
   });
@@ -29,36 +34,81 @@ export function createHandProposal(initial) {
     open.clear();
   }
 
-  function observe(hands) {
+  function loseTracking() {
+    const keepNomination = held.nominated;
+    park();
+    nominated = keepNomination;
+  }
+
+  function anchor(hand) {
+    held.base = {point: hand.point.clone(), inverse: hand.frame.clone().invert(),
+      position: pose.position, rotation: pose.rotation};
+  }
+
+  function advance(now) {
+    if (!held) return;
+    if (now - held.lastSeen >= TRACKING_GRACE_MS) {
+      loseTracking();
+      return;
+    }
+    const dt = now - held.lastTurn;
+    held.lastTurn = now;
+    if (!held.turn || dt <= 0) return;
+    const current = new Quaternion().fromArray(pose.rotation);
+    if (current.angleTo(held.turn) < .001) {
+      pose = {...pose, rotation: held.turn.toArray()};
+      held.turn = null;
+    } else {
+      const weight = 1 - Math.exp(-dt / TURN_TIME_MS);
+      pose = {...pose, rotation: current.slerp(held.turn, weight).toArray()};
+    }
+  }
+
+  function observe(hands, now = performance.now()) {
     if (pointer) return;
+    if (held && now - held.lastSeen >= TRACKING_GRACE_MS) loseTracking();
     if (held) {
       const hand = hands.find(h => h.side === held.side);
-      if (!hand || hand.gap >= .7) {
-        park();
+      if (!hand) {
+        held.missing = true;
+        held.base = held.turn = held.openedAt = null;
         return;
       }
+      held.lastSeen = now;
+      held.missing = false;
+      if (hand.gap >= .7) {
+        held.openedAt ??= now;
+        held.base = held.turn = null;
+        if (now - held.openedAt >= RELEASE_MS) park();
+        return;
+      }
+      held.openedAt = null;
       if (!held.base) {
-        held.base = {point: hand.point.clone(), inverse: hand.frame.clone().invert(), pose};
+        anchor(hand);
         return;
       }
       const base = held.base;
       const movement = hand.point.clone().sub(base.point);
-      const position = new Vector3().fromArray(base.pose.position).add(movement).toArray();
-      // Extract the twist around the world up axis from the relative palm pose.
+      const position = new Vector3().fromArray(base.position).add(movement).toArray();
+      const moved = position.some((value, i) => value !== pose.position[i]);
+      // A hand carry must leave a piece that can still be picked up in this view.
+      if (moved && !canPark({...pose, position})) {
+        base.point.copy(hand.point);
+        base.position = pose.position;
+      } else if (moved) {
+        pose = {...pose, position};
+      }
+      // Extract the twist around world up; ease between tracked angles on the render clock.
       const delta = hand.frame.clone().multiply(base.inverse);
       const twist = new Quaternion(0, delta.y, 0, delta.w);
-      const rotation = twist.lengthSq() > 1e-8
-        ? twist.normalize().multiply(new Quaternion().fromArray(base.pose.rotation)).normalize().toArray()
-        : pose.rotation;
-      if (position.some((value, i) => value !== pose.position[i])
-          || rotation.some((value, i) => value !== pose.rotation[i])) {
-        pose = {...pose, position, rotation};
+      if (twist.lengthSq() > 1e-8) {
+        held.turn = twist.normalize().multiply(new Quaternion().fromArray(base.rotation)).normalize();
       }
       return;
     }
 
-    for (const side of open) {
-      if (!hands.some(h => h.side === side)) open.delete(side);
+    for (const [side, seenAt] of open) {
+      if (now - seenAt >= TRACKING_GRACE_MS) open.delete(side);
     }
     armed = null;
     for (const hand of hands) {
@@ -67,11 +117,13 @@ export function createHandProposal(initial) {
         open.delete(hand.side);
         continue;
       }
-      if (hand.gap >= .7) open.add(hand.side);
-      if (!open.has(hand.side)) continue;
+      if (hand.gap < .7 && !open.has(hand.side)) continue;
+      open.set(hand.side, now);
       armed ??= hand.side;
       if (hand.gap > .42) continue;
-      held = {side: hand.side, base: {point: hand.point.clone(), inverse: hand.frame.clone().invert(), pose}};
+      held = {side: hand.side, nominated, base: null, turn: null, openedAt: null,
+        missing: false, lastSeen: now, lastTurn: now};
+      anchor(hand);
       armed = null;
       nominated = false;
       open.clear();
@@ -80,11 +132,14 @@ export function createHandProposal(initial) {
   }
 
   return {
-    read, observe,
-    suspend() {
+    read, observe, advance,
+    suspend(now = performance.now()) {
       armed = null;
       open.clear();
-      if (held) held.base = null;
+      if (held) {
+        held.base = held.turn = held.openedAt = null;
+        held.lastSeen = held.lastTurn = now;
+      }
     },
     beginPointer() {
       park();
