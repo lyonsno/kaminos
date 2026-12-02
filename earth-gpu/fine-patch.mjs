@@ -24,18 +24,22 @@ function runWorker(plan,signal,output){
 }
 
 export function createFinePatch({capture,display,changed,solve=runFineWorker,automatic=false}){
- const groups=new Map();
+ const groups=new Map(),unfinished=new Set();
  let active=null,last=null;
  function read(){
-  return {phase:active?.phase??last?.phase??'idle',cachedParents:groups.size,last};
+  return {phase:active?.phase??last?.phase??'idle',cachedParents:groups.size,
+   ...(automatic?{retryParents:unfinished.size}:{}),last};
  }
  async function execute(task,tool){
   const signal=task.controller.signal;
   const source=await capture();
   signal.throwIfAborted();
-  const plan=makeFineJob(source,tool,[...groups.values()]);
+  const saved=[...groups.values()];
+  const include=automatic?new Set([...unfinished,...resumeFinePatch(source,saved).needsSolve]):null;
+  const plan=makeFineJob(source,tool,saved,include);
   if(!plan.parents.length){
-   last={phase:'empty',message:'Place the forming tool over the damp bed.'};
+   last={phase:'empty',sourceStep:source.physicalSteps,
+    message:automatic?'':'Place the forming tool over the damp bed.'};
    return last;
   }
   task.phase='solving';changed();
@@ -48,7 +52,12 @@ export function createFinePatch({capture,display,changed,solve=runFineWorker,aut
   signal.throwIfAborted();
   const {current:currentParents,needsSolve}=resumeFinePatch(current,result);
   const accepted=new Set(currentParents);
-  for(const group of result)if(accepted.has(group.body))groups.set(group.body,group);
+  for(const group of result){
+   if(accepted.has(group.body)){
+    groups.set(group.body,group);
+    unfinished.delete(group.body);
+   }else if(automatic)unfinished.add(group.body);
+  }
   if(accepted.size)display([...groups.values()]);
   last={
    phase:needsSolve.length?'changed':'solved',
@@ -81,6 +90,7 @@ export function createFinePatch({capture,display,changed,solve=runFineWorker,aut
   task?.controller.abort();
   await task?.done.catch(()=>{});
   groups.clear();
+  unfinished.clear();
   display([]);
   last=null;
   changed();

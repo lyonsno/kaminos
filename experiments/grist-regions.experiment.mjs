@@ -20,7 +20,7 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
  const footprint=slab||compaction?Math.max(width,depth)/2.6:1;
  const session=await host.scene.open(),renderer=host.scene.renderer(),device=renderer.backend.device;
  let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,ui,css,uiDocument,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
- let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,manualStep=false;
+ let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
  const materialDrags=[],materialFields=[];
  const root=new THREE.Group();root.name=worked?'Worked earth':mixing?'Earth mixture':compaction?'Loose earth bed':slab?'Peelable material slab':'Two connected material regions';root.scale.setScalar(100);
  const toolRadius=compaction?.0034:.0022;
@@ -114,6 +114,7 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   if(inspection?.active())throw Error('Return to shaping before restarting');
   autoPose=null;
   autoPosition=null;
+  lastFineStep=-1;
   restarting=true;
   restartError=null;
   directGrip?.cancel();
@@ -163,11 +164,19 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   }
  }
  function refreshFine(){
-  if(!autoPose||performance.now()<autoAfter)return;
-  if(['capturing','solving','checking'].includes(refinement.read().phase))return;
+  const now=performance.now();
+  if(now<autoAfter)return;
+  const fine=refinement.read();
+  if(['capturing','solving','checking'].includes(fine.phase))return;
+  const step=solver.read().steps;
+  const retry=fine.phase==='changed'&&fine.retryParents>0;
+  const refreshCached=(fine.cachedParents>0||fine.retryParents>0)&&step!==lastFineStep;
+  if(!autoPose&&!retry&&!refreshCached)return;
   const pose=autoPose;
   autoPose=null;
-  void refinement.refine(pose).catch(update);
+  lastFineStep=step;
+  autoAfter=now+360;
+  void refinement.refine(pose??null).catch(update);
  }
  async function advance({steps=1}={}){
   if(restarting||manualStep||inspection?.active())throw Error('The live tray is held');

@@ -115,3 +115,43 @@ test('retained pore closure changes the fine arrangement at an identical carrier
  assert.ok(b.groups.every((g,i)=>g.children.every((c,j)=>c.mass===a.groups[i].children[j].mass)));
  assert.ok(resumeFinePatch(packed,a.groups).needsSolve.length===a.groups.length);
 });
+
+test('automatic refinement refreshes a worked patch after the tool moves far away',async()=>{
+ const {createFinePatch}=await import('../earth-gpu/fine-patch.mjs');
+ const s=specimen(),state=copy(s);
+ let displayed=[];
+ const patch=createFinePatch({
+  automatic:true,capture:async()=>state,display:groups=>{displayed=groups;},changed(){},
+  solve:async job=>solveFineJob(job),
+ });
+ await patch.refine(tool);
+ const before=displayed[0];
+ state.linkWords[(before.body-state.mobileCount)*16+15]=before.work+before.tolerance*2;
+ await patch.refine({...tool,position:[.006,.0092,0]});
+ assert.deepEqual(patch.snapshot(state).needsSolve,[]);
+ const after=displayed.find(g=>g.body===before.body);
+ assert.deepEqual(after.children.map(c=>c.id),before.children.map(c=>c.id));
+ assert.ok(after.work>before.work);
+});
+
+test('automatic refinement revisits an unfinished parent after publication rejects it',async()=>{
+ const {createFinePatch}=await import('../earth-gpu/fine-patch.mjs');
+ const s=specimen(),state=copy(s);
+ let changedBody,displayed=[];
+ const patch=createFinePatch({
+  automatic:true,capture:async()=>state,display:groups=>{displayed=groups;},changed(){},
+  async solve(job){
+   const result=solveFineJob(job);
+   if(changedBody===undefined){
+    changedBody=result[0].body;
+    state.linkWords[(changedBody-state.mobileCount)*16+15]=.002;
+   }
+   return result;
+  },
+ });
+ await patch.refine(tool);
+ assert.ok(!displayed.some(g=>g.body===changedBody));
+ await patch.refine({...tool,position:[.006,.0092,0]});
+ assert.ok(displayed.some(g=>g.body===changedBody),'a rejected parent remains eligible after the tool leaves');
+ assert.deepEqual(patch.snapshot(state).needsSolve,[]);
+});

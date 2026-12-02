@@ -55,15 +55,17 @@ export function obstacleLobes(state,id){
  return [0,1].map(i=>({body:id,position:add(center,scale(axis,f[o+16+i])),radius:f[o+(i===0?11:15)]}));
 }
 
-export function makeFineJob(state,tool,previous=[]){
+export function makeFineJob(state,tool,previous=[],include=null){
  const disk=tool?tool.radius*1.12:Infinity, parents=[],chosen=new Set(),history=new Map(previous.map(group=>[group.body,group]));
  for(const {body} of state.attachments){
+  const isExtra=include?.has(body);
+  if(!tool&&include&&!isExtra)continue;
   const frame=materialFrame(state,body);
   if(!frame){
-   if(!tool)throw Error('Cannot resolve damp material '+body+' from an invalid frozen frame');
+   if(!tool&&!include)throw Error('Cannot resolve damp material '+body+' from an invalid frozen frame');
    continue;
   }
-  if(tool&&Math.hypot(frame.center[0]-tool.position[0],frame.center[2]-tool.position[2])>disk)continue;
+  if(tool&&!isExtra&&Math.hypot(frame.center[0]-tool.position[0],frame.center[2]-tool.position[2])>disk)continue;
   const o=body*BODY_WORDS,radius=state.floats[o+11],mass=state.floats[o+23];
   const old=history.get(body);
   const resumed=Boolean(old&&frame.det*old.orientation>0);
@@ -95,7 +97,7 @@ export function makeFineJob(state,tool,previous=[]){
     :obstacleLobes(state,i);
    for(const obstacle of lobes){
     const pad=obstacle.radius+reach;
-    if(!tool||Math.hypot(obstacle.position[0]-tool.position[0],obstacle.position[2]-tool.position[2])<=disk+pad)
+    if(!tool||include?.size||Math.hypot(obstacle.position[0]-tool.position[0],obstacle.position[2]-tool.position[2])<=disk+pad)
      obstacles.push(obstacle);
    }
   }
