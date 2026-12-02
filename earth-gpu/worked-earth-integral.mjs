@@ -37,10 +37,13 @@ function transformPoint(matrix,[x,y,z]){
  return [0,1,2].map(i=>matrix[i]*x+matrix[i+4]*y+matrix[i+8]*z+matrix[i+12]);
 }
 
-export function prepareWorkedIntegral(state,previous=[],poses){
+export function prepareWorkedIntegral(state,previous=[],poses,progress){
  if(!state.worked||!Number.isSafeInteger(state.physicalSteps))throw Error('A frozen worked-earth tray is required');
+ progress?.({stage:'planning',packets:state.attachments.length});
  const job=makeFineJob(state,null,previous);
- const solved=solveFineJob(job);
+ const solved=solveFineJob(job,progress&&((completed,total)=>progress({
+  stage:'relaxing',completed,total,packets:job.parents.length,
+ })));
  const triangles=[];
  function face([a,b,c],materialIndex,identity){triangles.push({a,b,c,materialIndex,identity});}
  function grain(center,radius,material,identity,facets){
@@ -62,6 +65,12 @@ export function prepareWorkedIntegral(state,previous=[],poses){
   for(const ids of boxFaces)face(ids.map(id=>vertices[id]),8,identity);
  }
  const bindings=readGritBindings(state);
+ const total=solved.length+state.mobileCount;
+ function reportGeometry(completed){
+  if(completed===0||completed===total||completed%128===0)
+   progress?.({stage:'geometry',completed,total,triangles:triangles.length});
+ }
+ reportGeometry(0);
  const width=state.width*worldScale,depth=state.depth*worldScale,wall=.05,height=.36;
  box([0,-.025,0],[width,.03,depth],'tray:floor');
  for(const side of [-1,1]){
@@ -73,6 +82,7 @@ export function prepareWorkedIntegral(state,previous=[],poses){
    const tone=(Math.imul(child.id+19,2654435761)>>>0)%4;
    grain(fineWorld(state,group,child,job.parents[index].frame),child.radius,tone,'fine:'+child.id,sphereFaces);
   }
+  reportGeometry(index+1);
  }
  const gravel=state.ingredients[0].count;
  for(let id=0;id<state.mobileCount;id++){
@@ -80,6 +90,7 @@ export function prepareWorkedIntegral(state,previous=[],poses){
   for(const [lobe,{position,radius}] of obstacleLobes(state,id).entries()){
    grain(position,radius,material,'grit:'+id+':'+lobe,id<gravel?stoneFaces:sphereFaces);
   }
+  reportGeometry(solved.length+id+1);
  }
  const seamDamage=state.bands.map(({first,count})=>Array.from({length:count},(_,i)=>
    state.linkWords[(state.attachments.length+first+i)*16+14]));

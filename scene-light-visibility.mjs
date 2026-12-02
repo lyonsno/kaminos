@@ -201,3 +201,11 @@ export function buildTriangleVisibility(triangles) {
   }
   return Object.freeze({ trace, packGpu, triangleCount: n, nodeCount });
 }
+
+export function packSurfaceTriangles(triangles,materialCount) {
+  if(triangles.some(t=>!Number.isSafeInteger(t.materialIndex)||t.materialIndex<0||t.materialIndex>=materialCount))
+    throw Error('each triangle must address an existing material');
+  const {nodes,triangles:geometry,triangleIndices,triangleCount}=buildTriangleVisibility(triangles).packGpu();
+  for(let i=0;i<triangleCount;i++)geometry[i*12+3]=triangles[triangleIndices[i]].materialIndex;
+  return {nodes,triangles:geometry,triangleCount};
+}

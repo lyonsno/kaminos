@@ -4,23 +4,30 @@ export function runFineWorker(plan,signal){
  return runWorker(plan,signal,'groups');
 }
 
-export function runWorkedIntegralWorker(source,previous,poses,signal){
- return runWorker({source,previous,poses},signal,'integral');
+export function runWorkedIntegralWorker(source,previous,poses,signal,progress){
+ return runWorker({source,previous,poses},signal,'integral',progress);
 }
 
-function runWorker(plan,signal,output){
+function runWorker(plan,signal,output,progress){
+ let abort;
  signal.throwIfAborted();
  const worker=new Worker(new URL('./local-refinement-worker.mjs',import.meta.url),{type:'module'});
  const result=new Promise((resolve,reject)=>{
   worker.onmessage=event=>{
    if(event.data.error)reject(new Error(event.data.error));
-   else resolve(event.data[output]);
+   else if(event.data.progress){if(!signal.aborted)progress?.(event.data.progress);}
+   else if(event.data[output])resolve(event.data[output]);
+   else reject(new Error('Fine solve worker returned no '+output));
   };
   worker.onerror=event=>reject(new Error(event.message||'Fine solve worker failed'));
-  signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+  abort=()=>reject(signal.reason);
+  signal.addEventListener('abort',abort,{once:true});
   worker.postMessage(plan);
  });
- return result.finally(()=>worker.terminate());
+ return result.finally(()=>{
+  signal.removeEventListener('abort',abort);
+  worker.terminate();
+ });
 }
 
 export function createFinePatch({capture,display,changed,solve=runFineWorker,automatic=false}){

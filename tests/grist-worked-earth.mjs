@@ -99,3 +99,18 @@ test('the larger tray increases area, wet material and grit at the same clod and
     assert.ok(Math.abs(f[offset+2])+reach<large.depth/2);
   }
 });
+
+test('inspection progress records actual relaxation steps and completed geometry',async()=>{
+  const {prepareWorkedIntegral}=await import('../earth-gpu/worked-earth-integral.mjs');
+  const state=makeTray();
+  state.physicalSteps=37;
+  const progress=[];
+  const source=prepareWorkedIntegral(state,[],undefined,event=>progress.push(event));
+  const work=progress.filter(event=>event.stage==='relaxing');
+  assert.deepEqual(work.map(event=>event.completed),Array.from({length:11},(_,i)=>i));
+  assert.ok(work.every(event=>event.total===10&&event.packets===state.sampleCount));
+  assert.equal(progress[0]?.stage,'planning');
+  assert.deepEqual(progress.at(-1),{
+    stage:'geometry',completed:state.grainCount,total:state.grainCount,triangles:source.triangles.length,
+  });
+});

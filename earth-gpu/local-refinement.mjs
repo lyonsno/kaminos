@@ -1,6 +1,10 @@
 import {BODY_WORDS} from './material.mjs';
 
 export const CHILDREN_PER_PACKET = 8;
+export const FINE_CHILD_OFFSET = .49;
+export const FINE_CHILD_RADIUS_RATIO = .5;
+export const FINE_PACKET_YAW = 2.39996323;
+const FINE_RELAXATION_STEPS = 10;
 export const PACKING_CHANGE_TOLERANCE = .02;
 const scale=(v,s)=>v.map(x=>x*s);
 const add=(a,b)=>a.map((x,i)=>x+b[i]);
@@ -80,13 +84,13 @@ export function makeFineJob(state,tool,previous=[],include=null){
   // Packing represents remaining bulk volume per unit mass. Shrink the
   // support length by its cube root while keeping every solid radius fixed.
   const poreLength=Math.cbrt(frame.packing);
-  const angle=body*2.39996323,sin=Math.sin(angle),cos=Math.cos(angle);
+  const angle=body*FINE_PACKET_YAW,sin=Math.sin(angle),cos=Math.cos(angle);
   const children=resumed?old.children.map(c=>({
    id:c.id,position:world(frame,c.local),radius:c.radius,mass:c.mass,
   })):Array.from({length:CHILDREN_PER_PACKET},(_,i)=>{
-   const [x,y,z]=[1,2,4].map(bit=>(i&bit)?.49:-.49);
+   const [x,y,z]=[1,2,4].map(bit=>(i&bit)?FINE_CHILD_OFFSET:-FINE_CHILD_OFFSET);
    const offset=scale([cos*x-sin*z,y,sin*x+cos*z],radius*poreLength);
-   return {id:body*CHILDREN_PER_PACKET+i,position:add(frame.center,offset),radius:radius*.5,mass:mass/CHILDREN_PER_PACKET};
+   return {id:body*CHILDREN_PER_PACKET+i,position:add(frame.center,offset),radius:radius*FINE_CHILD_RADIUS_RATIO,mass:mass/CHILDREN_PER_PACKET};
   });
   parents.push({body,frame,radius,supportRadius:radius*.86*poreLength,resumed,children});
   chosen.add(body);
@@ -117,7 +121,7 @@ export function makeFineJob(state,tool,previous=[],include=null){
 // A soft radial tether keeps the fine material owned by the coarse packet.
 // When the patch sleeps, its offsets carry forward and its micro-velocities
 // dissipate. The coarse solver continues to carry the bulk forces and mass.
-export function solveFineJob({parents,obstacles,tool,width,depth}){
+export function solveFineJob({parents,obstacles,tool,width,depth},onStep){
  if(!parents.length)return [];
  const particles=parents.flatMap(group=>group.children.map(child=>({
   ...child,position:[...child.position],initial:child.position,v:[0,0,0],group,
@@ -144,7 +148,8 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
   }
  }
  const toolSphere=tool&&{position:tool.position,radius:tool.radius};
- for(let step=0;step<10;step++){
+ onStep?.(0,FINE_RELAXATION_STEPS);
+ for(let step=0;step<FINE_RELAXATION_STEPS;step++){
   const previous=particles.map(p=>{
    const prior=[...p.position];
    p.v[1]-=9.81*dt;
@@ -172,6 +177,7 @@ export function solveFineJob({parents,obstacles,tool,width,depth}){
    const v=scale(sub(p.position,previous[i]),.45/dt),speed=length(v);
    p.v=speed>.08?scale(v,.08/speed):v;
   });
+  onStep?.(step+1,FINE_RELAXATION_STEPS);
  }
  return parents.map((group,i)=>{
   const solved=particles.slice(i*CHILDREN_PER_PACKET,(i+1)*CHILDREN_PER_PACKET);

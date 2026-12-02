@@ -52,7 +52,7 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   slabSize:size,notch:slab?state.notch:null,tool:toolPose(),gripDelta:gripDelta(),
   ...(compaction?{packingVisible}:{}),
   ...(mixing?{ingredients:state.ingredients,refinement:refinement?.read()}:{}),
-  ...(worked?{inspection:inspection?.read(),view:session.readView()}:{}),
+  ...(worked?{inspection:inspection?.read(),preview:view?.read(),view:session.readView()}:{}),
   ...(trackpad?{gripInput:directGrip?.read(),gripGain}:{}),
   limits:worked?'Compactable clods with breakable interfaces and contact-dependent grit attachment.':mixing?'Detachable grains and crumbs over a compactable cohesive bed.':compaction?'One continuous matrix, retained local pore closure and analytical grit.':slab?'Breakable patch boundaries; each patch retains its own material history.':'Fixed two-region yielding-lattice surrogate; fine particles have compliant local response.',
   adapter:renderer.backend.adapter?.info??device.adapterInfo??null});
@@ -89,11 +89,23 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
   if(packingButton){packingButton.disabled=Boolean(inspecting);packingButton.textContent=packingVisible?'Hide packing':'Show packing';packingButton.setAttribute('aria-pressed',String(packingVisible));}
   if (!status) return;
   if(integral?.failure){status.textContent=integral.failure;return;}
-  if(integral?.phase==='preparing'){status.textContent='Resolving the whole tray…';return;}
+  if(integral?.phase==='preparing'){
+   const progress=integral.progress;
+   const messages={
+    capturing:()=> 'Capturing the worked tray…',
+    planning:()=> 'Preparing '+progress.packets.toLocaleString()+' damp packets…',
+    relaxing:()=> 'Settling fine grains · pass '+progress.completed+' of '+progress.total,
+    geometry:()=> 'Building geometry · '+progress.completed.toLocaleString()+' of '+progress.total.toLocaleString()+' packets and grains',
+    indexing:()=> 'Building the ray index · '+progress.triangles.toLocaleString()+' triangles',
+    starting:()=> 'Starting the path tracer…',
+   };
+   status.textContent=messages[progress?.stage]?.()??'Preparing the integral…';
+   return;
+  }
   if(integral?.phase==='integral'){
-   const count=integral.transport?.samples??0;
+   const count=integral.completedSamples;
    const reconstructed=integral.source.reconstructedFrames;
-   status.textContent=count?'Whole tray · '+count+' samples'+(reconstructed?' · '+reconstructed+' rebuilt packet frames':''):'Tracing the frozen tray…';
+   status.textContent=count?'Whole tray · '+count+(count===1?' sample':' samples')+(reconstructed?' · '+reconstructed+' rebuilt packet frames':''):'Tracing the frozen tray…';
    return;
   }
   if (restartError || restarting) {

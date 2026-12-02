@@ -1,10 +1,10 @@
 import {PerspectiveCamera,WebGPUCoordinateSystem,Matrix4} from './lib/three.core.js';
-import {buildTriangleVisibility} from './scene-light-visibility.mjs';
+import {packSurfaceTriangles} from './scene-light-visibility.mjs';
 import {SURFACE_TEACHER_IMAGE_WGSL,SURFACE_TEACHER_QUERY_WGSL,SURFACE_TEACHER_HISTORY_WGSL,SURFACE_TEACHER_FILTER_WGSL} from './surface-teacher-wgsl.mjs';
 
 const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
 export class SurfaceTeacher {
- constructor(device,{triangles,materials,lights=[],environment=.15,bounces=3}) {
+ constructor(device,{triangles,packed,materials,lights=[],environment=.15,bounces=3}) {
   this.device=device;this.resources=[];this.targets=[];this.pipelines={};this.disposed=false;this.serial=0;this.samples=0;this.valid=false;
   this.setTransport({environment,bounces});
   try{
@@ -14,19 +14,21 @@ export class SurfaceTeacher {
   for(const [name,code]of Object.entries({image:SURFACE_TEACHER_IMAGE_WGSL,query:SURFACE_TEACHER_QUERY_WGSL,history:SURFACE_TEACHER_HISTORY_WGSL,filter:SURFACE_TEACHER_FILTER_WGSL})){
    this.pipelines[name]=device.createComputePipeline({label:`surface teacher ${name}`,layout:'auto',compute:{module:device.createShaderModule({label:`surface teacher ${name}`,code}),entryPoint:'main'}});
   }
-   this.setScene({triangles,materials,lights});
+   this.setScene({triangles,packed,materials,lights});
   }catch(error){this.dispose();throw error;}
  }
  buffer(label,data,usage=GPUBufferUsage.STORAGE){
   if(data.byteLength>this.device.limits.maxBufferSize||(usage&GPUBufferUsage.STORAGE)&&data.byteLength>this.device.limits.maxStorageBufferBindingSize)throw Error(`${label} exceeds the active device's buffer capacity`);
   const buffer=this.device.createBuffer({label,size:Math.max(16,data.byteLength),usage:usage|GPUBufferUsage.COPY_DST});this.device.queue.writeBuffer(buffer,0,data);this.resources.push(buffer);return buffer;
  }
- setScene({triangles,materials,lights=[]}){
+ setScene({triangles,packed,materials,lights=[]}){
   if(!Array.isArray(materials)||!materials.length||materials.some(m=>!finite3(m.color)||m.color.some(v=>v<0||v>1)||!Number.isFinite(m.roughness)||m.roughness<0||m.roughness>1||!Number.isFinite(m.metalness)||m.metalness<0||m.metalness>1))throw Error('physical material colors, roughness and metalness required');
   if(lights.some(l=>!finite3(l.position)||!finite3(l.color)||l.color.some(v=>v<0)||!['directional','point','spot'].includes(l.type)||l.type==='directional'&&Math.hypot(...l.position)===0||l.type==='spot'&&(!finite3(l.direction)||Math.hypot(...l.direction)===0||!Number.isFinite(l.angle)||l.angle<=0||l.angle>=Math.PI/2||!Number.isFinite(l.penumbra)||l.penumbra<0||l.penumbra>1)))throw Error('finite directional, inverse-square point or nonzero spot direction required');
-  if(triangles.some(t=>!Number.isSafeInteger(t.materialIndex)||t.materialIndex<0||t.materialIndex>=materials.length))throw Error('each triangle must address an existing material');
-  const packed=buildTriangleVisibility(triangles).packGpu();
-  for(let i=0;i<packed.triangleCount;i++)packed.triangles[i*12+3]=triangles[packed.triangleIndices[i]].materialIndex;
+  packed??=packSurfaceTriangles(triangles,materials.length);
+  if(!(packed.nodes instanceof Float32Array)||!packed.nodes.length||packed.nodes.length%12||
+    !(packed.triangles instanceof Float32Array)||!Number.isSafeInteger(packed.triangleCount)||packed.triangleCount<0||
+    packed.triangles.length!==Math.max(1,packed.triangleCount)*12)
+   throw Error('packed surface geometry requires complete BVH and triangle buffers');
   const materialData=new Float32Array(materials.length*8);materials.forEach((m,i)=>materialData.set([...m.color,1,m.roughness,m.metalness,0,0],i*8));
   const lightData=new Float32Array(Math.max(1,lights.length)*16);lights.forEach((l,i)=>{const direction=l.type==='spot'?l.direction.map(v=>v/Math.hypot(...l.direction)):[0,0,-1];lightData.set([...l.position,l.type==='spot'?2:l.type==='point'?1:0,...l.color,0,...direction,Math.cos(l.angle??0),Math.cos((l.angle??0)*(1-(l.penumbra??0))),0,0,0],i*16);});
   const next=[this.buffer('surface teacher BVH nodes',packed.nodes),this.buffer('surface teacher triangles',packed.triangles),this.buffer('surface teacher materials',materialData),this.buffer('surface teacher lights',lightData)];

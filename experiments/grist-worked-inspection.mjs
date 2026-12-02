@@ -6,7 +6,8 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
  function read(){
   if(!task)return {phase:failure?'failed':'live',failure};
   const rendered=task.preview?.read();
-  return {phase:task.phase,source:task.source,transport:rendered?.effective,
+  return {phase:task.phase,progress:task.progress,source:task.source,transport:rendered?.effective,
+    completedSamples:rendered?.completedSamples??0,
     failure:rendered?.failure??failure,savedView:task.view};
  }
 
@@ -31,6 +32,11 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
   const current={phase:'preparing',controller,view:session.readView(),
     visibility:[root,tray,tool].map(object=>[object,object.visible])};
   task=current;
+  function progress(value){
+   if(signal.aborted)return;
+   current.progress=value;
+   changed();
+  }
   current.open=(async()=>{
    try{
     root.updateWorldMatrix(true,false);
@@ -42,12 +48,13 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
      current.gizmos=true;
     }
     tool.visible=false;
-    changed();
+    progress({stage:'capturing'});
     const frozen=await capture();
     signal.throwIfAborted();
-    const source=await runWorkedIntegralWorker(frozen,history(),poses,signal);
+    const source=await runWorkedIntegralWorker(frozen,history(),poses,signal,progress);
     signal.throwIfAborted();
     current.source=source.config;
+    progress({stage:'starting',triangles:source.config.triangles});
     const {presentSurfaceIntegral}=await import('./grist-integral-preview.mjs');
     signal.throwIfAborted();
     current.preview=await presentSurfaceIntegral({host,scene:root.parent,source,scale,changed});
@@ -55,6 +62,7 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
     root.visible=false;
     tray.visible=false;
     current.phase='integral';
+    current.progress=null;
     record({kind:'grist.integral',value:current.source});
     session.redraw();
     changed();

@@ -16,7 +16,7 @@ export async function presentSurfaceIntegral({host,scene,source,scale,changed}){
  screen.raycast=()=>{};
  screen.visible=false;
  screen.userData.kaminosAODepthUnsupported=true;
- let texture,engine,stop,pending,failure=null,lightKey;
+ let texture,engine,stop,pending,failure=null,lightKey,completedSamples=0;
 
  function lights(){
   scene.updateMatrixWorld(true);
@@ -41,7 +41,7 @@ export async function presentSurfaceIntegral({host,scene,source,scale,changed}){
   if(!camera.isPerspectiveCamera)throw Error('Integral inspection uses the perspective viewport');
   const sourceLights=lights(),key=JSON.stringify(sourceLights);
   if(!engine||key!==lightKey){
-   const data={triangles:source.triangles,materials:source.materials,lights:sourceLights};
+   const data={triangles:source.triangles,packed:source.packed,materials:source.materials,lights:sourceLights};
    if(engine)engine.setScene(data);
    else engine=new SurfaceTeacher(device,{...data,bounces:3,environment:.22});
    lightKey=key;
@@ -69,6 +69,14 @@ export async function presentSurfaceIntegral({host,scene,source,scale,changed}){
  }
  function onError(error){failure=error.message;changed();}
  const deviceError=event=>onError(event.error);
+ function awaitSample(){
+  const samples=engine.state().samples;
+  pending=device.queue.onSubmittedWorkDone().then(()=>{
+   const first=completedSamples===0;
+   completedSamples=samples;
+   if(first)changed();
+  }).catch(onError).finally(()=>{pending=null;});
+ }
  async function dispose(){
   stop?.();
   device.removeEventListener('uncapturederror',deviceError);
@@ -81,15 +89,15 @@ export async function presentSurfaceIntegral({host,scene,source,scale,changed}){
   device.addEventListener('uncapturederror',deviceError);
   await session.attach(screen,{owned:true,presentation:true});
   draw();
-  pending=device.queue.onSubmittedWorkDone().catch(onError).finally(()=>{pending=null;});
+  awaitSample();
   stop=session.onFrame(()=>{
    if(pending||failure||document.hidden)return;
    try{
     draw();
-    pending=device.queue.onSubmittedWorkDone().catch(onError).finally(()=>{pending=null;});
+    awaitSample();
    }catch(error){onError(error);}
   });
-  return {read:()=>({effective:engine?.state(),failure}),dispose};
+  return {read:()=>({effective:engine?.state(),completedSamples,failure}),dispose};
  }catch(error){
   const attached=Boolean(screen.parent);
   await dispose();
