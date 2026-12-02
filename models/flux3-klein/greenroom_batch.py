@@ -109,11 +109,16 @@ class Batch:
         self.plan = plan
         self.output = Path(plan['outputDir']).resolve()
         self.origin = args.origin.rstrip('/')
+        self.renderer = None
+
+    def validate_target(self):
         origin = urlsplit(self.origin)
         if origin.scheme != 'http' or origin.hostname not in ('127.0.0.1', 'localhost', '::1') or origin.path or origin.query or origin.fragment or origin.username:
             raise ValueError('Point the batch at a loopback Kaminos experiment server')
-        self.experiment_url = '/api/image-experiments?' + urlencode({'id': plan['experiment']['id']})
-        self.renderer = None
+        experiment = self.plan.get('experiment')
+        if not isinstance(experiment, dict) or not isinstance(experiment.get('id'), str) or not experiment['id'].strip():
+            raise ValueError('A native experiment id is required')
+        self.experiment_url = '/api/image-experiments?' + urlencode({'id': experiment['id']})
 
     def fetch(self, path, payload=None):
         data = None if payload is None else json.dumps(payload).encode()
@@ -203,14 +208,10 @@ class Batch:
 
 
 def run(batch, plan_sha):
-    from gpu_queue.cancellation import Cancelled, cancellation
-    from gpu_queue.cooperative import load_checkpoint, yield_if_requested
-    from gpu_queue.models import JobRequest
-
     report_path = batch.output / 'greenroom-batch.json'
     report = {'schema': 'kaminos.flux3-greenroom-batch.v1', 'route': ROUTE,
               'planSha256': plan_sha, 'origin': batch.origin,
-              'experiment': batch.plan['experiment']['id'], 'phase': 'admission', 'results': []}
+              'phase': 'admission', 'results': []}
     owns_report = not report_path.exists()
     save = lambda: write_report(report_path, report)
     try:
@@ -222,6 +223,12 @@ def run(batch, plan_sha):
         previous = json.loads(report_path.read_text()) if not owns_report else None
         if previous is not None:
             report['lastTrustworthy'] = {key: previous.get(key) for key in ('jobId', 'phase', 'results')}
+        batch.validate_target()
+        report['experiment'] = batch.plan['experiment']['id']
+        from gpu_queue.cancellation import cancellation
+        from gpu_queue.cooperative import load_checkpoint, yield_if_requested
+        from gpu_queue.models import JobRequest
+
         checkpoint = load_checkpoint()
         request_file = Path(context['queue_dir']) / 'running' / job_id / 'request.json'
         request = JobRequest.from_json(request_file.read_text())
@@ -278,8 +285,10 @@ def run(batch, plan_sha):
         batch.quiesce()
         report['phase'] = 'complete'
         save()
-    except (Exception, KeyboardInterrupt, Cancelled) as error:
-        status = 'cancelled' if isinstance(error, Cancelled) else 'failed'
+    except (Exception, KeyboardInterrupt, SystemExit) as error:
+        if isinstance(error, SystemExit) and error.code == 0:
+            raise  # The registered Greenroom handoff ends the predecessor normally.
+        status = 'cancelled' if isinstance(error, SystemExit) and error.code == 130 else 'failed'
         report.update(failurePhase=report['phase'], phase=status, error=str(error))
         failure_path = report_path
         if not owns_report:

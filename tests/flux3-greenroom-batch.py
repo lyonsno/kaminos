@@ -18,6 +18,7 @@ class BatchContract(unittest.TestCase):
     def setUp(self):
         ref = {'name': 'Fork', 'source': '/api/read?root=image-inbox&path=fork.png'}
         self.plan = {
+            'experiment': {'id': 'test'},
             'referenceInputs': [{**ref, 'sha256': hashlib.sha256(b'fork').hexdigest()}],
             'specs': [
                 {'cell': 'a', 'title': 'Fork', 'size': 256, 'seeds': [3, 5], 'ref': ref, 'finalPrompt': 'A kiln'},
@@ -62,9 +63,9 @@ class BatchContract(unittest.TestCase):
         context.write_text(json.dumps({'queue_dir': str(queue), 'job_id': job_dir.name}))
         (job_dir / 'request.json').write_text('{}')
         plan = directory / 'plan.json'
-        plan.write_text(json.dumps({**self.plan, 'outputDir': str(directory / 'out'), 'experiment': {'id': 'test'}}))
+        plan.write_text(json.dumps({**self.plan, 'outputDir': str(directory / 'out')}))
         modules = {
-            'gpu_queue.cancellation': SimpleNamespace(Cancelled=type('Cancelled', (SystemExit,), {}), cancellation=None),
+            'gpu_queue.cancellation': SimpleNamespace(cancellation=None),
             'gpu_queue.cooperative': SimpleNamespace(load_checkpoint=checkpoint, yield_if_requested=None),
             'gpu_queue.models': SimpleNamespace(JobRequest=SimpleNamespace(from_json=lambda _: SimpleNamespace(route_identity=ROUTE))),
         }
@@ -103,6 +104,24 @@ class BatchContract(unittest.TestCase):
             self.assertEqual(report['phase'], 'failed')
             self.assertEqual(report['lastTrustworthy']['jobId'], 'previous')
             self.assertIn('checkpoint bytes changed', report['error'])
+
+    def test_missing_experiment_receipts_failure_without_replacing_an_earlier_account(self):
+        del self.plan['experiment']
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            output = directory / 'out'
+            output.mkdir()
+            previous = output / 'greenroom-batch.json'
+            prior_bytes = b'{"phase":"yielding","jobId":"previous","results":[]}\n'
+            previous.write_bytes(prior_bytes)
+            with self.assertRaisesRegex(ValueError, 'experiment'):
+                self.invoke(directory, lambda: None)
+            self.assertEqual(previous.read_bytes(), prior_bytes)
+            report = json.loads((output / 'greenroom-batch.123456789abc.failure.json').read_text())
+            self.assertEqual(report['phase'], 'failed')
+            self.assertEqual(report['jobId'], '123456789abc')
+            self.assertEqual(report['failurePhase'], 'admission')
+            self.assertIn('experiment', report['error'])
 
 
 if __name__ == '__main__':
