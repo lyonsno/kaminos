@@ -1,0 +1,87 @@
+// kaminos-test: node
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {BoxGeometry, Group, Mesh} from '../lib/three.core.js';
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {createFlumpf} from '../ash/support-patches.mjs';
+
+function brokenComb() {
+  const tool = new Group();
+  function box(x,y,width,height,depth) {
+    const mesh = new Mesh(new BoxGeometry(width,height,depth));
+    mesh.position.set(x,y,0);
+    tool.add(mesh);
+  }
+  box(0,.065,.32,.02,.12);
+  for (const x of [-.12,-.04,.12]) box(x,.028,.035,.056,.10);
+  return tool;
+}
+
+test('sampled shoe cuts three strips, preserves the missing tooth, and carries displaced mass', async () => {
+  const f = createFlumpf({rail:null,depth:5,floorHistory:true});
+  f.add('floor',.32,.32,.06*.64**2,0);
+  // A sampled underside is the optional narrow phase; the circle only bounds the search.
+  const geometry = bakeUnderside(brokenComb());
+  const from = [.32,.042,.12], to=[.32,.042,.52];
+  const sweep = shoeSweep(geometry,from,to,0);
+  const pre = f.volume();
+  const moved = f.sweep(from,to,.18,sweep);
+  assert.ok(moved.removed>0);
+  for (const x of [.20,.28,.44]) assert.ok(f.height('floor',x,.32)<.05,'each actual tooth should cut');
+  assert.ok(f.height('floor',.36,.32)>.0599,'the absent tooth must leave the ash intact');
+  assert.ok(Math.abs(f.volume()-pre)<1e-9);
+  const h = f.height('floor',.2,.32);
+  const repeat=f.sweep(from,to,.18,sweep);
+  assert.ok(repeat.removed<1e-8,'repeating the same rigid path must not excavate it twice');
+  assert.ok(Math.abs(f.height('floor',.2,.32)-h)<1e-8);
+});
+
+test('a shaped scrape detaches real coating from a raised edge while leaving ground below alone', () => {
+  const f=createFlumpf({rail:null,floorHistory:true,receivers:[{
+    id:'beam',pitch:.02,minX:.16,minZ:.16,width:16,depth:16,sample:()=>.3,
+  }]});
+  const map=bakeUnderside(brokenComb());
+  for(let j=0;j<16;j++) for(let i=0;i<16;i++) f.depositColumn(.17+i*.02,.17+j*.02,.015*.02**2,.40);
+  const start=[.32,.304,.22],end=[.32,.304,.52],before=f.volume();
+  const scrape=f.sweep(start,end,map.radius,shoeSweep(map,start,end,0));
+  assert.ok(scrape.removed>0);
+  assert.ok(f.footprints[0].locate(.20,.32).thickness<.006);
+  assert.ok(f.footprints[0].locate(.36,.32).thickness>.012);
+  assert.ok(f.parcels.some(p=>p.y>.3));
+  for(let i=0;i<900 && f.active();i++) f.advance(1/30);
+  assert.ok(f.patchCount('floor')>0);
+  assert.ok(Math.abs(f.volume()-before)<1e-7);
+});
+
+test('finite endpoints, direction, rotation, empty cells, and vertical press use the sampled underside', () => {
+  const map=bakeUnderside(brokenComb()),a=[0,.02,0],b=[0,.02,.5];
+  assert.equal(map.values.byteLength,1024);
+  const stroke=shoeSweep(map,a,b,0),turn=shoeSweep(map,a,[.5,.02,0],Math.PI/2);
+  assert.ok(stroke.height(-.12,.25)<.021 && stroke.height(.04,.25)>.07);
+  assert.ok(turn.height(.25,.12)<.021 && turn.height(.25,-.04)>.07);
+  assert.equal(stroke.height(-.12,.65),Infinity);
+  const press=shoeSweep(map,[0,.30,0],a,0);
+  assert.ok(press.height(-.12,0)<.021 && press.height(.04,0)>.07);
+});
+
+test('oblique descending sweeps agree with exhaustive ray intervals',()=>{
+  const m=bakeUnderside(brokenComb()), a=[-.28,.073,-.19], b=[.39,.037,.24], yaw=.51;
+  const sweep=shoeSweep(m,a,b,yaw), c=Math.cos(yaw),s=Math.sin(yaw);
+  const du=c*(a[0]-b[0])-s*(a[2]-b[2]),dv=s*(a[0]-b[0])+c*(a[2]-b[2]);
+  for (let k=0;k<100;k++) {
+    const x=k%10*.075-.32,z=Math.floor(k/10)*.065-.28;
+    const u=c*(x-a[0])-s*(z-a[2]),v=s*(x-a[0])+c*(z-a[2]);
+    let expected=Infinity;
+    for (let j=0;j<m.n;j++) for (let i=0;i<m.n;i++) {
+      const q=m.values[j*m.n+i];
+      if (q===255) continue;
+      const u0=(m.minX+i*m.stepX-u)/du,u1=u0+m.stepX/du;
+      const v0=(m.minZ+j*m.stepZ-v)/dv,v1=v0+m.stepZ/dv;
+      const first=Math.max(0,Math.min(u0,u1),Math.min(v0,v1));
+      const last=Math.min(1,Math.max(u0,u1),Math.max(v0,v1));
+      if(last>first) expected=Math.min(expected,a[1]+last*(b[1]-a[1])+m.minY+q*m.unitY);
+    }
+    const actual=sweep.height(x,z);
+    assert.ok(actual===expected || Math.abs(actual-expected)<1e-7);
+  }
+});

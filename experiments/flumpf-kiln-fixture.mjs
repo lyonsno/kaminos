@@ -30,7 +30,7 @@ const placements = [
 
 const assetURL = sha => '/api/read?' + new URLSearchParams({root:'generated-meshes',path:sha+'.glb'});
 
-function receivingSurface(root, id, bounds, pitch, trees) {
+export function receivingSurface(root, id, bounds, pitch, trees) {
   const meshes = [];
   const worldRay = new Ray(new Vector3(), new Vector3(0,-1,0));
   const localRay = new Ray();

@@ -3,15 +3,33 @@ import {BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMateria
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
+const cornersUV=[[0,0],[1,0],[0,1],[1,1]];
 function makeFootprintSurface(surface) {
-  const positions = [], indices = [];
+  const positions = [], indices = [], colors=[];
   for (const cell of surface.occupied()) {
-    const offset = positions.length / 3;
-    positions.push(...surface.quad(cell));
-    indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
+    const corners=surface.quad(cell);
+    const mark=surface.exposedMark(cell);
+    const imprint=mark?.strength>0 ? mark.imprint : null;
+    const n=imprint ? Math.sqrt(imprint.relief.length) : 1;
+    for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
+      const offset=positions.length/3;
+      const k=j*n+i;
+      const value=imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
+      for (const [du,dv] of cornersUV) {
+        const u=(i+du)/n,v=(j+dv)/n;
+        for (let axis=0;axis<3;axis++) {
+          const a=corners[axis],b=corners[axis+3],c=corners[axis+6],d=corners[axis+9];
+          positions.push(u+v<=1 ? (1-u-v)*a+u*b+v*c : (u+v-1)*d+(1-v)*b+(1-u)*c);
+        }
+        colors.push(value,value,value);
+      }
+      indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
+    }
   }
   if (!indices.length) return null;
-  return geometryFor({positions,indices});
+  const geometry=geometryFor({positions,indices});
+  geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
+  return geometry;
 }
 
 function geometryFor(tile) {
@@ -43,6 +61,8 @@ export function createSupportPatchSurface() {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = new MeshStandardMaterial({color: 0xb4a99a, roughness: .95});
+  const footprintMaterial=material.clone();
+  footprintMaterial.vertexColors=true;
   const tiles = new Map();
   const floorMaterials = createFloorHistoryMaterials(material);
   let rebuilds = 0;
@@ -63,11 +83,13 @@ export function createSupportPatchSurface() {
         const key = `footprint/${surface.id}`;
         const previous = tiles.get(key);
         const geometry = makeFootprintSurface(surface);
-        if (previous) {
+        if (!geometry) {
+          if (previous) {root.remove(previous);previous.geometry.dispose();tiles.delete(key);}
+        } else if (previous) {
           previous.geometry.dispose();
           previous.geometry = geometry;
         } else {
-          const mesh = new Mesh(geometry, material);
+          const mesh = new Mesh(geometry, footprintMaterial);
           mesh.receiveShadow = true;
           root.add(mesh);
           tiles.set(key,mesh);
@@ -100,6 +122,6 @@ export function createSupportPatchSurface() {
       return work.size;
     },
     read() {return {surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},
-    dispose() {this.clear();material.dispose();},
+    dispose() {this.clear();material.dispose();footprintMaterial.dispose();},
   };
 }

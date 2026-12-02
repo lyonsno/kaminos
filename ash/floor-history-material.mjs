@@ -4,6 +4,14 @@ import {DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat} from '.
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
 const grainSamples = 8;
 function grain(x,z,mark,pitch) {
+  if (mark.imprint) {
+    const {relief,worked}=mark.imprint;
+    const side=Math.sqrt(relief.length);
+    const ix=Math.floor((x/pitch-Math.floor(x/pitch))*side);
+    const iz=Math.floor((z/pitch-Math.floor(z/pitch))*side);
+    const k=iz*side+ix;
+    return Math.round(255*(1-mark.strength*(.11*worked[k]/255+Math.min(.30,Math.max(0,-relief[k]/pitch)))));
+  }
   let [dx,dz] = mark.direction;
   if (dx < 0 || (dx === 0 && dz < 0)) {dx = -dx; dz = -dz;}
   const across = (-dz*x+dx*z)/pitch, along = (dx*x+dz*z)/pitch;

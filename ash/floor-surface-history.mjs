@@ -35,7 +35,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     const previous = tile.get(index);
     // Double-angle components blend undirected furrows. Exponential decay
     // composes by distance when one drag is delivered in several events.
-    const old = previous ? exposure(previous,h)*Math.exp(-work) : 0;
+    const old = previous?.direction ? exposure(previous,h)*Math.exp(-work) : 0;
     const weight = -Math.expm1(-work);
     const [px,pz] = previous?.direction ?? [0,0];
     const axisX = old*(px*px-pz*pz) + weight*(dx*dx-dz*dz);
@@ -44,6 +44,13 @@ export function createFloorHistory(tileSize, pitch, height) {
     const angle = .5*Math.atan2(axisZ,axisX);
     const direction = axisZ === 0 ? (axisX < 0 ? [0,1] : [1,0]) : [Math.cos(angle),Math.sin(angle)];
     tile.set(index,{direction,elevation:h,bottom:Math.max(0,h-skinDepth),strength});
+    dirty(key,index);
+  }
+  function impress(x,z,h,imprint) {
+    const {key,index}=where(x,z);
+    if (h<=0) {clear(tiles.get(key),key,index); return;}
+    if (!tiles.has(key)) tiles.set(key,new Map());
+    tiles.get(key).set(index,{imprint,elevation:h,bottom:Math.max(0,h-skinDepth),strength:1});
     dirty(key,index);
   }
   function erode(x,z,heightAfter) {
@@ -78,7 +85,7 @@ export function createFloorHistory(tileSize, pitch, height) {
       }
     }
   }
-  return {cells,record,erode,materialChanged,sample,takeChanged(includeRetained = false) {
+  return {cells,record,impress,erode,materialChanged,sample,takeChanged(includeRetained = false) {
     if (includeRetained) {
       for (const [key,tile] of tiles) for (const index of tile.keys()) dirty(key,index);
     }

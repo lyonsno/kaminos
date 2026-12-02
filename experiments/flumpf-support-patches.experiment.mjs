@@ -36,7 +36,16 @@ export default {
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
     const kilnField = inputs.fixture === 'kilns';
-    const crossings = inputs.fixture === 'crossings';
+    const shoes=inputs.fixture==='shoes';
+    const crossings = inputs.fixture === 'crossings' || shoes;
+    let study, shoeAPI, selected, compared;
+    if (shoes) {
+      try {
+        shoeAPI=await import('./flumpf-shoe-fixture.mjs');
+        study=await shoeAPI.makeShoeFixture(fixture,base);
+        selected=study.tools.find(t=>t.id==='comb');
+      } catch(error) {await session.dispose();throw error;}
+    }
     fixture.name = crossings ? 'Matched ash beds' : kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
     let kilnScene;
     if (kilnField) {
@@ -50,11 +59,11 @@ export default {
     }
     const makeField = () => kilnField
       ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4})
-      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings});
+      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings, receivers:study ? [study.receiver] : []});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
-    const toolMaterial = new MeshStandardMaterial({color: 0xaa6940, roughness: .44});
+    const toolMaterial = shoes ? null : new MeshStandardMaterial({color: 0xaa6940, roughness: .44});
     const flakeMaterial = new MeshStandardMaterial({color: 0xd4bfa2, roughness: 1});
     const supportMesh = (geometry, material, x, y, z) => {
       const mesh = new Mesh(geometry, material);
@@ -67,7 +76,7 @@ export default {
       supportMesh(new BoxGeometry(13, .055, 7.2), plateMaterial, 0, -.0275, 0);
       supportMaterial.dispose();
     } else if (crossings) {
-      supportMesh(new BoxGeometry(2.65,.035,1.38),plateMaterial,0,-.0175,0);
+      supportMesh(new BoxGeometry(2.65,.035,shoes ? 2.28 : 1.38),plateMaterial,0,-.0175,0);
       supportMaterial.dispose();
     } else {
       supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
@@ -81,11 +90,14 @@ export default {
     let flakes = null, flakeCapacity = 0;
     const transform = new Matrix4();
 
-    const tool = new Mesh(new CylinderGeometry(toolRadius, toolRadius, .19, 32).translate(0, .095, 0), toolMaterial);
-    tool.name = 'Scraper · drag across the ash';
-    tool.position.set(start[0], base + start[1], start[2]);
+    const tool = selected?.root ?? new Mesh(new CylinderGeometry(toolRadius, toolRadius, .19, 32).translate(0, .095, 0), toolMaterial);
+    if (!shoes) {
+      tool.name = 'Scraper · drag across the ash';
+      tool.position.set(start[0], base + start[1], start[2]);
+    }
     let field = makeField();
-    if (crossings) prepareCrossings(field,toolRadius);
+    if (shoes) {shoeAPI.prepareShoes(field,study,selected);compared=selected;}
+    else if (crossings) prepareCrossings(field,toolRadius);
     else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
     let status, falloutButton;
@@ -103,11 +115,14 @@ export default {
     chooseRoofs();
     const read = () => ({
       route: 'support-local thickness and ballistic packets',
-      fixtureId: fixtureAsset.id, toolId: toolAsset.id, tool: last.slice(), fallout,
+      fixtureId: fixtureAsset.id, toolId: selected?.handle?.id ?? toolAsset.id, tool: selected?.pose.position ?? last.slice(), fallout,
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
-      ...(crossings && {crossings:readCrossings(field)}),
+      ...(shoes && {selected:selected.id,compared:compared.id,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
+        sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
+        timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].area,0)}),
+      ...(crossings && !shoes && {crossings:readCrossings(field)}),
       ...(kilnField && {
         kilnCount:kilnScene.kilnCount, partCount:kilnScene.partCount, kilnAsset:kilnScene.kilnAsset,
         footprintPatches:field.footprints.reduce((sum,support)=>sum+support.count,0), intensity, falloutPattern,
@@ -119,7 +134,9 @@ export default {
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     const sync = () => {
-      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
+      if (status && shoes) {
+        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.removed*1e6).toFixed(1)+' × 10⁻⁶ volume displaced on last contact' : 'Smooth shoe on left · '+compared.label+' on right';
+      } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
     const redraw = () => {
@@ -156,6 +173,19 @@ export default {
       }
       return true;
     };
+    function moveShoes() {
+      let moved=false;
+      for (const t of study.tools) {
+        const result=shoeAPI.moveShoe(field,t,base);
+        if (!result) continue;
+        moved=true;
+        if (result.removed>0) {
+          lastScrape=result;
+          record({kind:'flumpf.shoeScrape',phase:'applied',effective:result});
+        }
+      }
+      return moved;
+    }
     const sample = (n) => {
       const k = Math.sin(n * 127.1 + 311.7) * 43758.5453;
       return k - Math.floor(k);
@@ -193,13 +223,16 @@ export default {
     let fixtureAsset, toolAsset;
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
-      toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView(crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
+      if (shoes) {
+        for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
+        toolAsset=selected.handle;host.scene.select(toolAsset.id);
+      } else toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
+      session.setView(shoes ? {position:[0,base+3.3,2.5],target:[0,base+.02,0]} : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
         ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
         : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]});
       redraw();
       session.onFrame(({deltaSeconds}) => {
-        const moved = applyMove(position());
+        const moved = shoes ? moveShoes() : applyMove(position());
         if (!fallout && !field.active()) {
           if (moved) redraw();
           elapsed = 0;
@@ -217,6 +250,25 @@ export default {
     }
 
     const operations = {
+      ...(shoes && {
+        selectShoe(id) {
+          const next=study.tools.find(t=>t.id===id);
+          if (!next) throw Error('Unknown contact mesh');
+          selected=next;host.scene.select(next.handle.id);
+          sync();
+          return read();
+        },
+        scrapeTimber() {
+          const cell=field.footprints[0].crown(study.bounds.min.y);
+          if (!cell) throw Error('Timber has no receiving surface');
+          const root=selected.root, z=cell.z, y=cell.y+.002;
+          // Approach above the beam before lowering onto the coat.
+          for (const point of [[root.position.x,study.bounds.max.y+.3,root.position.z],[cell.x,study.bounds.max.y+.3,z],[cell.x,y,z],[cell.x,y,study.bounds.max.z+.11]]) {
+            root.position.set(point[0],base+point[1],point[2]);moveShoes();
+          }
+          host.scene.refreshPresentation(selected.handle);redraw();return read();
+        },
+      }),
       ...(crossings && {dust(depth) {
         dustCrossings(field,depth);
         redraw();
@@ -245,8 +297,16 @@ export default {
         record({kind:'flumpf.fallout', phase:'applied', effective:value});
         return read();
       },
-      moveTool(to) {
+      moveTool(input) {
+        const to=Array.isArray(input) ? input : input?.position;
+        const yaw=input?.yaw;
         if (!Array.isArray(to) || to.length !== 3 || !to.every(Number.isFinite)) throw Error('Invalid scraper position');
+        if (shoes) {
+          if (yaw!==undefined && !Number.isFinite(yaw)) throw Error('Invalid shoe yaw');
+          selected.root.position.set(to[0],base+to[1],to[2]);
+          if (yaw!==undefined) selected.root.rotation.y=yaw;
+          host.scene.refreshPresentation(selected.handle);moveShoes();redraw();return read();
+        }
         tool.position.set(to[0], base + to[1], to[2]);
         host.scene.refreshPresentation(toolAsset);
         applyMove(to.slice());
@@ -260,11 +320,15 @@ export default {
         lastScrape = null;
         field = makeField();
         chooseRoofs();
-        if (crossings) prepareCrossings(field,toolRadius);
+        if (shoes) {shoeAPI.prepareShoes(field,study,selected);compared=selected;}
+        else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
-        tool.position.set(start[0], base + start[1], start[2]);
-        host.scene.refreshPresentation(toolAsset);
+        if (shoes) for (const t of study.tools) host.scene.refreshPresentation(t.handle);
+        else {
+          tool.position.set(start[0], base + start[1], start[2]);
+          host.scene.refreshPresentation(toolAsset);
+        }
         redraw();
         record({kind:'flumpf.reset', phase:'applied', effective:read()});
         return read();
@@ -274,7 +338,7 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
+        intro.textContent = shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
           ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
@@ -288,6 +352,16 @@ export default {
         };
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
         root.append(intro);
+        if (shoes) {
+          const label=document.createElement('label'), select=document.createElement('select');
+          label.textContent='Right-hand shoe ';
+          for (const t of study.tools) {
+            const opt=document.createElement('option');opt.value=t.id;opt.textContent=t.label;select.append(opt);
+          }
+          select.value=selected.id;label.append(select);
+          select.addEventListener('change',()=>invoke('selectShoe',select.value).catch(e=>{status.textContent=e.message;}));
+          root.append(label,button('Compare on fresh beds',()=>invoke('reset')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
+        }
         if (crossings) {
           const label = document.createElement('label');
           label.textContent = 'Dusting depth ';
@@ -297,7 +371,7 @@ export default {
           label.append(depth);
           root.append(label,button('Dust front halves', () => invoke('dust',depth.valueAsNumber)));
         } else root.append(falloutButton);
-        root.append(button('Reset fixture', () => invoke('reset')));
+        if (!shoes) root.append(button('Reset fixture', () => invoke('reset')));
         if (kilnField) {
           const patternLabel = document.createElement('label');
           patternLabel.textContent = 'Fallout pattern ';

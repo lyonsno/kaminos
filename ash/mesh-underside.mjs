@@ -1,0 +1,92 @@
+import {Box3, DoubleSide, Matrix4, Ray, Vector3} from '../lib/three.core.js';
+import {MeshBVH} from '../lib/three-mesh-bvh.module.js';
+
+const trees = new WeakMap();
+const resolution = 32;
+const empty = 255;
+
+// The lowest hit above each sample, measured relative to the tool pivot.
+// Yaw and translation can be applied to the baked grid without resampling it.
+export function bakeUnderside(root, pose = new Matrix4()) {
+  root.updateWorldMatrix(true,true);
+  const inverseRoot = root.matrixWorld.clone().invert();
+  const bounds = new Box3(), meshes = [];
+  root.traverseVisible(node => {
+    if (!node.isMesh || !node.geometry?.attributes.position?.count) return;
+    const geometry = node.geometry;
+    if (!trees.has(geometry)) trees.set(geometry,new MeshBVH(geometry,{indirect:true}));
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const frame = pose.clone().multiply(inverseRoot).multiply(node.matrixWorld);
+    bounds.union(geometry.boundingBox.clone().applyMatrix4(frame));
+    meshes.push({tree:trees.get(geometry),frame,inverse:frame.clone().invert()});
+  });
+  const size = bounds.getSize(new Vector3());
+  if (!meshes.length || !(size.x>0 && size.z>0)) throw Error('Tool has no projected contact area');
+  const n = resolution, values = new Uint8Array(n*n).fill(empty);
+  const rows = new Uint8Array(n).fill(empty), columns = rows.slice();
+  const ray = new Ray(new Vector3(),new Vector3(0,1,0)), local = new Ray(), point = new Vector3();
+  const stepX = size.x/n, stepZ = size.z/n;
+  let hits=0;
+  for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
+    ray.origin.set(bounds.min.x+(i+.5)*stepX,bounds.min.y-Math.max(size.y,stepX,stepZ),bounds.min.z+(j+.5)*stepZ);
+    let y=Infinity;
+    for (const {tree,inverse,frame} of meshes) {
+      const hit=tree.raycastFirst(local.copy(ray).applyMatrix4(inverse),DoubleSide);
+      if (hit) y=Math.min(y,point.copy(hit.point).applyMatrix4(frame).y);
+    }
+    if (!Number.isFinite(y)) continue;
+    const q = size.y ? Math.max(0,Math.min(254,Math.round(254*(y-bounds.min.y)/size.y))) : 0;
+    values[j*n+i]=q;
+    rows[j]=Math.min(rows[j],q);
+    columns[i]=Math.min(columns[i],q);
+    hits++;
+  }
+  if (!hits) throw Error('Tool has no sampled underside');
+  const radius=Math.hypot(Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x)),Math.max(Math.abs(bounds.min.z),Math.abs(bounds.max.z)));
+  return {n,values,rows,columns,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
+}
+
+// Clip a receiver sample's path through the tool-local grid. Full-length
+// level sweeps along either map axis reduce to a single cross-section lookup.
+// Short strokes, ends and oblique sweeps visit just the intersected texels.
+export function shoeSweep(map,from,to,yaw) {
+  const {n,values,rows,columns,stepX,stepZ,minX,minZ,minY,unitY}=map;
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  const dx=from[0]-to[0], dz=from[2]-to[2];
+  const du=(c*dx-s*dz)/stepX, dv=(s*dx+c*dz)/stepZ, dy=to[1]-from[1];
+  const decode=(q,y)=>q===empty ? Infinity : y+minY+q*unitY;
+  function height(x,z) {
+    const rx=x-from[0],rz=z-from[2];
+    const u=(c*rx-s*rz-minX)/stepX, v=(s*rx+c*rz-minZ)/stepZ;
+    let enter=0,leave=1;
+    if (Math.abs(du)<1e-10) {if (u<0 || u>=n) return Infinity;}
+    else {
+      const a=-u/du,b=(n-u)/du;
+      enter=Math.max(enter,Math.min(a,b)); leave=Math.min(leave,Math.max(a,b));
+    }
+    if (Math.abs(dv)<1e-10) {if (v<0 || v>=n) return Infinity;}
+    else {
+      const a=-v/dv,b=(n-v)/dv;
+      enter=Math.max(enter,Math.min(a,b)); leave=Math.min(leave,Math.max(a,b));
+    }
+    if (enter>=leave) return Infinity;
+    if (dy===0) {
+      if (Math.abs(du)<1e-10 && Math.abs(dv)*(leave-enter)>=n-1e-8) return decode(columns[Math.floor(u)],from[1]);
+      if (Math.abs(dv)<1e-10 && Math.abs(du)*(leave-enter)>=n-1e-8) return decode(rows[Math.floor(v)],from[1]);
+    }
+    let t=enter, lowest=Infinity;
+    while (t<leave) {
+      const probe=Math.min((t+leave)/2,t+1e-8/Math.max(1,Math.abs(du),Math.abs(dv)));
+      const i=Math.min(n-1,Math.max(0,Math.floor(u+probe*du)));
+      const j=Math.min(n-1,Math.max(0,Math.floor(v+probe*dv)));
+      const endU=Math.abs(du)<1e-10 ? Infinity : ((du>0?i+1:i)-u)/du;
+      const endV=Math.abs(dv)<1e-10 ? Infinity : ((dv>0?j+1:j)-v)/dv;
+      const next=Math.min(leave,endU,endV);
+      lowest=Math.min(lowest,decode(values[j*n+i],from[1]+dy*(dy<0?next:t)));
+      if (next<=t) break;
+      t=next;
+    }
+    return lowest;
+  }
+  return {radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height};
+}

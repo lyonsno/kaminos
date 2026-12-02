@@ -1,3 +1,5 @@
+import {pressCell} from './mesh-imprint.mjs';
+
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 export const ashRepose = .85;
@@ -75,6 +77,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   function change(cell, delta) {
     if (!delta) return;
     cell.thickness += delta;
+    if (cell.mark && cell.thickness < cell.mark.elevation) {
+      if (cell.thickness <= cell.mark.bottom) delete cell.mark;
+      else {
+        cell.mark.strength *= (cell.thickness-cell.mark.bottom)/(cell.mark.elevation-cell.mark.bottom);
+        cell.mark.elevation=cell.thickness;
+      }
+    }
     if (cell.thickness > 0) occupied.add(cell);
     else occupied.delete(cell);
     unstable.add(cell);
@@ -172,6 +181,27 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   return {
     id, pitch, area, neighbors, land, contact, relax,
+    press(sweep,from,to,displace) {
+      const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
+      const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
+      const x0=lo(from[0],to[0],minX),x1=hi(from[0],to[0],minX,width);
+      const z0=lo(from[2],to[2],minZ),z1=hi(from[2],to[2],minZ,depth);
+      for (let j=z0;j<=z1;j++) for (let i=x0;i<=x1;i++) {
+        const cell=neighbors(i,j);
+        if (!cell || !cell.thickness) continue;
+        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell));
+        if (!result) continue;
+        change(cell,-result.removed);
+        if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
+        dirty=true;
+        if (result.removed>0) displace(cell,result.removed*area);
+      }
+    },
+    exposedMark(cell) {
+      const m=cell.mark;
+      if (!m) return null;
+      return {...m,strength:m.strength*Math.max(0,1-Math.max(0,cell.thickness-m.elevation)/.012)};
+    },
     quad(cell) {return geometry(cell).positions;},
     get pending() {return unstable.size;},
     locate(x,z) {return neighbors(Math.floor((x - minX) / pitch), Math.floor((z - minZ) / pitch));},

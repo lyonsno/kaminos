@@ -16,8 +16,11 @@ function bedCells(field,visit) {
   }
 }
 
-export function prepareCrossings(field,radius) {
+export function fillCrossedBeds(field) {
   bedCells(field,(x,z,pitch) => field.add('floor',x,z,bedDepth*pitch*pitch,4));
+}
+export function prepareCrossings(field,radius) {
+  fillCrossedBeds(field);
   for (const center of centers) {
     const east = [[center-extent,strokeDepth,0],[center+extent,strokeDepth,0]];
     const north = [[center,strokeDepth,-extent],[center,strokeDepth,extent]];

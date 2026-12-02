@@ -1,3 +1,4 @@
+import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
 import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
 import {intersectRailTile, supportPatchTile} from './support-patch-geometry.mjs';
@@ -197,7 +198,8 @@ export function createFlumpf({
     airborne.push({x, y, z, volume, vx, vy, vz, floorLevel});
   }
 
-  function sweep(from, to, radius) {
+  function sweep(from, to, radius, shoe = null) {
+    if (shoe) radius = shoe.radius;
     if (![from, to].every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) ||
         !(radius > 0 && Number.isFinite(radius))) throw Error('Invalid ash scrape');
     const loX = Math.floor((Math.min(from[0], to[0]) - radius) / tileSize);
@@ -213,14 +215,35 @@ export function createFlumpf({
 
     const dx = to[0] - from[0], dz = to[2] - from[2];
     const span = Math.hypot(dx,dz);
+    function displace(support,contact,u,v,top,volume) {
+      const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
+      const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
+      // The tool pushes the removed layer to the lip. Aggregate packets by
+      // landing footprint so subdivision does not dictate the moving count.
+      const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
+      const px = contact.cx + nx * reach, pz = contact.cz + nz * reach;
+      const key = support + tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
+      const previous = displaced.get(key);
+      if (previous) {
+        const fraction = volume/(previous.volume+volume);
+        previous.vx += fraction*(nx*.09-previous.vx);
+        previous.vz += fraction*(nz*.09-previous.vz);
+        previous.y = Math.max(previous.y,top);
+        previous.volume += volume;
+      }
+      else displaced.set(key, {x: px, z: pz, y: top, volume, vx: nx * .09, vz: nz * .09});
+      removed += volume;
+    }
     function cut(node, x, z, size, level) {
       if (!node) return node;
       visited++;
       const u = x + size / 2, v = z + size / 2;
       const contact = pathContact(u, v, from, to);
       if (contact.distance > radius + size * Math.SQRT1_2) return node;
-      const bottom = Math.max(0,Math.min(from[1],to[1]));
-      if (!node.children && thickness(node,size) <= bottom - (history ? 1e-8 : 0)) return node;
+      const bottom = Math.max(0,shoe ? shoe.minY : Math.min(from[1],to[1]));
+      // A single non-negative subcell can hold at most the full mass of its cell.
+      if (shoe && !node.children && (shoe.maxY<0 || bottom>thickness(node,size)*16+1e-8)) return node;
+      if (!shoe && !node.children && thickness(node,size) <= bottom - (history ? 1e-8 : 0)) return node;
       if (level > 0) {
         const half = size / 2;
         const children = branch(node);
@@ -228,10 +251,16 @@ export function createFlumpf({
         if (next.every((child, n) => child === children[n])) return node;
         return replace(next);
       }
-      if (contact.distance >= radius) return node;
+      if (contact.distance >= radius + (shoe ? size*Math.SQRT1_2 : 0)) return node;
+      if (shoe) {
+        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v));
+        if (!pressed) return node;
+        contact.bottom=pressed.mean;
+        history?.impress(u,v,pressed.mean,pressed.imprint);
+      }
       const retained = Math.min(node.volume, contact.bottom * size * size);
       const volume = node.volume - retained;
-      if (history && contact.bottom <= thickness(node,size) + 1e-8) {
+      if (!shoe && history && contact.bottom <= thickness(node,size) + 1e-8) {
         const h = retained / (size*size);
         if (volume > 0) history.erode(u,v,h);
         if (span > 0) {
@@ -243,22 +272,7 @@ export function createFlumpf({
         }
       }
       if (volume <= 0) return node;
-      const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
-      const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
-      // The tool pushes the removed layer to the lip. Aggregate packets by
-      // landing footprint so subdivision does not dictate the moving count.
-      const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
-      const px = contact.cx + nx * reach, pz = contact.cz + nz * reach;
-      const key = tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
-      const previous = displaced.get(key);
-      if (previous) {
-        const fraction = volume/(previous.volume+volume);
-        previous.vx += fraction*(nx*.09-previous.vx);
-        previous.vz += fraction*(nz*.09-previous.vz);
-        previous.volume += volume;
-      }
-      else displaced.set(key, {x: px, z: pz, y: 0, volume, vx: nx * .09, vz: nz * .09});
-      removed += volume;
+      displace('floor',contact,u,v,0,volume);
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
       return retained > 0 ? {volume: retained} : undefined;
     }
@@ -275,11 +289,20 @@ export function createFlumpf({
     } else {
       for (const [id, node] of supports.floor) process(...id.split(',').map(Number), node);
     }
+    let raisedRemoved=0;
+    if (shoe) for (const surface of footprints) {
+      surface.press(shoe,from,to,(cell,volume)=>{
+        const contact=pathContact(cell.x,cell.z,from,to);
+        displace(surface.id,contact,cell.x,cell.z,cell.y+cell.thickness,volume);
+        settledVolume-=volume;
+        raisedRemoved+=volume;
+      });
+    }
     for (const parcel of displaced.values()) {
-      parcel.y = height('floor', parcel.x, parcel.z) + .045;
+      parcel.y = Math.max(parcel.y,height('floor', parcel.x, parcel.z)) + .045;
       airborne.push({...parcel, vy: .2, floorLevel: landingLevel, fromScrape:true});
     }
-    return {removed, tiles, visited, packets: displaced.size};
+    return {removed, raisedRemoved, tiles, visited, packets: displaced.size};
   }
 
   function landOnRail(hit, parcel) {
