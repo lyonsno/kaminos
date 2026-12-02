@@ -220,3 +220,20 @@ test('mixed-material receiver follows the displayed triangle group, including a 
     }
   }
 });
+
+test('two fine raised contacts release separate packets over a single coarse floor cell',()=>{
+  const f=createFlumpf({rail:null,tileSize:.64,depth:1,receivers:[{
+    id:'plate',pitch:.01,minX:0,minZ:0,width:32,depth:32,sample:()=>.3,
+  }]});
+  for(let i=0;i<32;i++) for(let j=0;j<32;j++) f.depositColumn((i+.5)*.01,(j+.5)*.01,.008*.01**2,.4);
+  const start=[.16,.303,.12], end=[.16,.303,.20];
+  const sweep={radius:.16,minY:.303,maxY:.35,height:(x,z)=>
+    Math.abs(Math.abs(x-.16)-.07)<.013 && z>.11 && z<.21 ? .303 : Infinity};
+  const result=f.sweep(start,end,sweep.radius,sweep);
+  assert.ok(result.raisedRemoved>0);
+  for(const x of [.09,.23]) {
+    const share=f.parcels.filter(p=>Math.abs(p.x-x)<.03).reduce((sum,p)=>sum+p.volume,0);
+    assert.ok(Math.abs(share/result.raisedRemoved-.5)<.01,'each struck foot releases its own material');
+  }
+  assert.ok(f.parcels.every(p=>p.y<=.318),'fine raised scrape loft should scale with receiver pitch');
+});
