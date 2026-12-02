@@ -88,7 +88,9 @@ export default {
    read,frame(){
     const width=config.particlesPerAxis*.125,height=config.heightPoints*.125;
     const span=Math.max(width,height);
-    return session.setView({position:[span*2,span*1.3+height*.5+root.position.y,span*2.4],target:[0,height*.5+root.position.y,0]});
+    // Leave room on the side where an initially leaning pillar can land.
+    const x=Math.sign(config.initialLeanDegrees)*height*.4;
+    return session.setView({position:[x+span*2,span*1.3+height*.5+root.position.y,span*2.4],target:[x,height*.5+root.position.y,0]});
    },
    play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);playing=value;sync();session.redraw();return read();},
    advance:({steps=1}={})=>advance(steps),
