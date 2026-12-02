@@ -64,7 +64,7 @@ test('preparation preserves the fallback when no coarse asset root reaches its p
   vm.createContext(c);
   vm.runInContext(section('let sceneLoadingStandInGroup = null;', 'async function showGLB(')+section('function createPageSceneLifecycle(', 'function loadTexture(').replace('const sceneLifecycle=createPageSceneLifecycle();','')+section('presentSceneCoarseFrame=async requestId=>{','  window.kaminosSceneLoadPresentation='),c);
   const setup={flame:{sourcePresent:false}},batch=await c.prepareSavedSceneAssets([record],1,setup);
-  assert.equal(c.sceneFrameCount,2,'the real presenter draws even when staging has no roots');
+  assert.equal(c.sceneFrameCount,mode==='textured-lod'?2:0,'only mounted stand-ins justify a coarse scene draw');
   assert.equal(c.sceneArrivalState.coarseObjects,mode==='textured-lod'?1:0,mode);
   assert.equal(c.sceneArrivalState.expectedCoarseObjects,mode==='procedural'?0:1,mode);
   await c.createPageSceneLifecycle().context.loaded(setup,1);
