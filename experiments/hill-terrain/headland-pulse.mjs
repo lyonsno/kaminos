@@ -40,6 +40,27 @@ function bedObstruction(g,bodies,poses,exported){
  return {obstruction,blocked};
 }
 
+// Net flux crossing each west–east transect, per unit uniform rainfall.
+// A northbound reach subtracts from its transect; the flux centroid gives a
+// physical distance for diversion and for downstream reconvergence.
+function crossings(g,route){
+ const sections=Array.from({length:g.n-1},()=>({area:0,centerX:0}));
+ for(let i=0;i<route.area.length;i++){
+  const z=Math.floor(i/g.n);
+  for(let k=0;k<4;k++){
+   const edge=4*i+k,j=route.targets[edge];
+   if(j<0)continue;
+   const nextZ=Math.floor(j/g.n);
+   if(nextZ===z)continue;
+   const row=sections[Math.min(z,nextZ)],flux=16*route.area[i]*route.weights[edge]*(nextZ-z);
+   const x=g.x0+.5*g.dx*((i%g.n)+(j%g.n));
+   row.area+=flux;row.centerX+=flux*x;
+  }
+ }
+ for(const row of sections)row.centerX/=row.area;
+ return sections;
+}
+
 export function runPulse(section,poses,exported,includePile){
  const {ground:g,forcing,model}=section,N=g.n*g.n;
  if(poses.length!==model.bodies.length||exported.length!==poses.length||poses.some(p=>p.length!==7||!p.every(Number.isFinite)||Math.abs(Math.hypot(...p.slice(3))-1)>.001))throw Error('Incomplete or invalid rock poses for runoff');
@@ -61,7 +82,7 @@ export function runPulse(section,poses,exported,includePile){
    }
   }
  }
- return {obstruction,area:route.area.map(a=>16*a),receiver:route.receiver,deposit,sources};
+ return {obstruction,area:route.area.map(a=>16*a),receiver:route.receiver,sections:crossings(g,route),deposit,sources};
 }
 
 export function comparePulses(g,pile,control){
@@ -75,5 +96,7 @@ export function comparePulses(g,pile,control){
   if(Math.abs(pile.area[i]-control.area[i])>Math.abs(pile.area[flow]-control.area[flow]))flow=i;
   if(pile.receiver[i]!==control.receiver[i])changed++;
  }
- return {extraStoredAtReceivingCellsKg:redistributed,more,less,flow,changedReceivers:changed};
+ const shifts=pile.sections.map((r,z)=>r.centerX-control.sections[z].centerX);
+ const peak=shifts.reduce((best,v,z)=>Math.abs(v)>Math.abs(shifts[best])?z:best,0);
+ return {peakTransectRow:peak,peakTransectShiftM:shifts[peak],outletApproachShiftM:shifts.at(-1),extraStoredAtReceivingCellsKg:redistributed,more,less,flow,changedReceivers:changed};
 }

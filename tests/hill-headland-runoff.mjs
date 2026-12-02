@@ -6,7 +6,7 @@ import {formationConfig} from '../experiments/hill-terrain/formation.mjs';
 
 // A single south-draining grade crossing a resistant cap. At one erosive
 // event some neighbouring columns lose support while the rest of the bed stays put.
-export function fixture(){
+function fixture(){
  const config=formationConfig({resolution:65,width:3,length:3,incision:.25}),n=config.resolution,state=new Float64Array(4*n*n);
  for(let z=0;z<n;z++)for(let x=0;x<n;x++){
   const X=-6+12*x/(n-1),Z=-6+12*z/(n-1),top=3.25-Math.tan(Math.PI/15)*X;
@@ -26,8 +26,7 @@ test('the cut stops at its first failure and carries the spatial fine inventory 
 });
 
 test('the runoff obstruction follows the settled solid, passes underneath raised rock, and changes the route with conserved fines',async()=>{
- const {runPulse}=await import('../experiments/hill-terrain/headland-pulse.mjs').catch(()=>({}));
- assert.equal(typeof runPulse,'function','the next storm must consume measured rock poses');
+ const {runPulse}=await import('../experiments/hill-terrain/headland-pulse.mjs');
  const {buildConvexRock}=await import('../experiments/hill-terrain/rock-geometry.mjs');
  const n=17,dx=.25,N=n*n,heights=Float32Array.from({length:N},(_,i)=>1-.02*Math.floor(i/n)+.035*Math.abs(i%n-8));
  const load=new Float64Array(N);load[4*n+8]=80;
@@ -41,6 +40,11 @@ test('the runoff obstruction follows the settled solid, passes underneath raised
  assert.deepEqual(high.area,control.area);
  assert.ok(a.area.some((v,i)=>Math.abs(v-control.area[i])>.1));
  assert.ok(a.deposit.some((v,i)=>Math.abs(v-control.deposit[i])>.001));
+ // Uniform rain over the upstream rows must cross each section, even if the
+ // priority-flood route turns north locally. The bank can shift that crossing.
+ assert.ok(a.sections?.length===n-1,'measure where runoff crosses each reach');
+ for(const [z,row] of a.sections.entries())assert.ok(Math.abs(row.area-(z+1)*n*dx*dx)<1e-9);
+ assert.ok(a.sections.some((v,z)=>Math.abs(v.centerX-control.sections[z].centerX)>.002));
  const rotated=pulse(0,.99,[0,Math.SQRT1_2,0,Math.SQRT1_2]);
  assert.notDeepEqual(rotated.obstruction,a.obstruction);
  for(const p of [a,high,control,side]){
@@ -48,4 +52,21 @@ test('the runoff obstruction follows the settled solid, passes underneath raised
   assert.ok(Math.abs(80-budget.stored-budget.exported)<1e-8);
   assert.ok(Math.abs(budget.stored-p.deposit.reduce((s,d)=>s+d,0)*1600*dx*dx)<1e-8);
  }
+});
+
+test('a transportable record requires the right scar, chronology and a sampled quiet window',async()=>{
+ const {openFall,bedSignature}=await import('../experiments/hill-terrain/headland-record.mjs');
+ const s=formDippingWatershed(fixture(),{dipDegrees:12,stage:'first-release'});
+ const poses=s.model.bodies.map(b=>[...b.position,...b.rotation]);
+ const rec={signature:await bedSignature(s),route:'hill/direct-volume-apic-frictional-v1',backend:'webgpu',
+  ids:s.model.bodies.map(b=>b.id),dt:s.model.config.dt,steps:480,exported:poses.map(()=>false),
+  frames:Array.from({length:7},(_,k)=>({t:.12*k,poses:structuredClone(poses)}))};
+ assert.equal(await openFall(s,rec),rec);
+ const hole={...rec,frames:[rec.frames[0],rec.frames.at(-1)]};
+ await assert.rejects(openFall(s,hole),/sample|cadence/i);
+ const motion=structuredClone(rec);motion.frames[4].poses[0][0]+=.06;
+ await assert.rejects(openFall(s,motion),/moving/);
+ await assert.rejects(openFall(s,{...rec,exported:poses.map(()=>true)}),/still in the basin/);
+ s.ground.heights[0]+=.1;
+ await assert.rejects(openFall(s,rec),/different ground/);
 });

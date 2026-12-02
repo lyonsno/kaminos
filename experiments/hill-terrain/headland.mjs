@@ -3,7 +3,7 @@
 import {formationConfig} from './formation.mjs';
 import {formDippingWatershed} from './watershed-dip.mjs';
 
-export function cutHeadland(){
+export function prescribeHeadland(){
  const config=formationConfig({resolution:97,width:3,length:3.6,incision:.24,apron:.2});
  const n=config.resolution,state=new Float64Array(4*n*n);
  for(let row=0;row<n;row++)for(let col=0;col<n;col++){
@@ -19,6 +19,13 @@ export function cutHeadland(){
   state[i]=((1-edge)*crown+edge*bank)/4;
   state[i+1]=(.08*Math.min(1,Math.max(0,-across-.2))+.025*Math.min(1,Math.max(0,across-.25)))/4;
  }
- const section=formDippingWatershed({config,state},{dipDegrees:12,stage:'first-release'});
- section.forcing=config;return section;
+ return {config,state};
+}
+
+export function cutHeadland(){
+ const formation=prescribeHeadland();
+ const section=formDippingWatershed(formation,{dipDegrees:12,stage:'first-release'});
+ section.forcing=formation.config;
+ section.ground.initialCover=Float32Array.from(section.ground.initial,(_,i)=>formation.state[4*i+1]*4);
+ return section;
 }
