@@ -1,5 +1,6 @@
 import {Vector3, Euler, PerspectiveCamera, Group, Mesh, BufferGeometry, Float32BufferAttribute, MeshStandardMaterial, DoubleSide, Color} from '../../lib/three.core.js';
 import {createViewProjection} from '../../view-projection.mjs';
+import {piecePoint,profileMatrix} from './structures.mjs';
 import {spanMounts,featureId} from './grammar.mjs';
 
 const v=a=>new Vector3(...a);
@@ -32,6 +33,29 @@ export function makeParts(model) {
   shell.strip(inner,floor,i=>95+20*Math.cos(i));
   shell.face(floor,110);
 
+  for(const piece of model.pieces??[]){
+    const project=point=>v(piecePoint(model,piece,point));
+    const frames=new Map(piece.profiles.map(p=>[p,profileMatrix(model,piece,p)]));
+    const loop=(p,inset=1,dz=0)=>corners.map(([x,y])=>new Vector3(x*inset/2,y*inset/2,dz).applyMatrix4(frames.get(p)));
+    // Preserve the bearing as two small eyes even with the inter-section skin turned off.
+    const bearing=part(piece.id+'/hinge','hinge',.88,1.2);
+    for(const side of [-1,1]){
+      const at=(x,r)=>circle(new Vector3(x,0,0),new Vector3(0,1,0),new Vector3(0,0,1),r).map(p=>project(p.toArray()));
+      const x=side*piece.profiles[0].width/2;
+      const a=at(x,.10),b=at(x+side*.075,.10),hole=at(x+side*.075,.052);
+      bearing.strip(a,b,124);bearing.strip(b,hole,170);bearing.strip(hole,at(x,.052),105);
+    }
+    for(const [i,p] of piece.profiles.entries()){
+      if(i&&piece.fill>0){
+        const skin=part(null,'connection',piece.fill,4);
+        skin.strip(loop(piece.profiles[i-1]),loop(p),j=>128+32*Math.cos(j*Math.PI/4));
+      }
+      const rib=part(piece.id+'/'+p.id,'profile',.82,1.6);
+      const front=loop(p,1,.5),back=loop(p,1,-.5);
+      rib.strip(front,back,j=>127+32*Math.cos(j*Math.PI/4));
+      rib.strip(front,loop(p,.83,.5),156);rib.strip(back,loop(p,.83,-.5),137);
+    }
+  }
   for(const body of [model,...model.pistons??[]]){
     const id=body.id;
     const [a,b]=spanMounts(model,body).map(v),axis=b.clone().sub(a).normalize();
@@ -72,7 +96,7 @@ export function buildHandles(parts) {
   const group=new Group();
   for(const part of parts){
     const points=[],colors=[];
-    const base=new Color(part.kind==='mount'?palette['mount-a']:palette[part.id]??palette.section);
+    const base=new Color(part.kind==='mount'?palette['mount-a']:part.kind==='profile'?0xcca2e5:part.kind==='hinge'?0xe6c384:palette[part.id]??palette.section);
     for(const {points:polygon,tone} of part.faces){
       const color=base.clone().multiplyScalar(tone/175);
       for(let j=1;j<polygon.length-1;j++)for(const p of [polygon[0],polygon[j],polygon[j+1]]){

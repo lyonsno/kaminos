@@ -1,6 +1,7 @@
 import {Group, Object3D, Raycaster, Vector2, Vector3, Matrix4, Quaternion, Euler} from '../lib/three.core.js';
 import {checkedPose} from '../scene-edit-session.mjs';
-import {initialGrammar, checkedGrammar, featureCenter, moveFeature, labels, appendPiston, pistonBody, splitFeature, featureId, featureLabel, placeMount} from './mothergrammar/grammar.mjs';
+import {initialGrammar, doorExample, addStructure, checkedGrammar, featureCenter, moveFeature, labels, appendPiston, pistonBody, splitFeature, featureId, featureLabel, placeMount} from './mothergrammar/grammar.mjs';
+import {structureFeature,insertAfter,pieceFrame,profileMatrix} from './mothergrammar/structures.mjs';
 import {makeParts, buildHandles, paintPlate} from './mothergrammar/drawing.mjs';
 import {installPistonGesture} from './mothergrammar/draw-piston.mjs';
 import {mountStudio} from './mothergrammar/studio.mjs';
@@ -15,20 +16,27 @@ function localPose(model,id){
   if(id==='opening')return model.opening;
   const p=identity();p.position=featureCenter(model,id);
   const {piston,part}=splitFeature(id);
+  if(structureFeature(model,id))return p;
   const section=pistonBody(model,piston).sections.find(s=>s.id===part);
   if(section)p.scale.fill(section.radius);
   return p;
+}
+
+function featureMatrix(model,id){
+  const target=structureFeature(model,id);
+  return target?.profile?profileMatrix(model,target.piece,target.profile):matrix(localPose(model,id));
 }
 
 export default {
   id:'mothergrammar',title:'Conditioning studio',
   async create({host,inputs,record,updateInputs}){
     const doc=host.controls.document, win=doc.defaultView, edits=win.kaminosSceneEdits;
-    let model=checkedGrammar(inputs.grammar??initialGrammar());
+    const door=inputs.example==='lifting-door';
+    let model=checkedGrammar(inputs.grammar??(door?doorExample():initialGrammar()));
     const root=new Group(),proxy=new Object3D();
     root.name='Opening and actuator';proxy.name='Active feature';
     put(root,checkedPose(inputs.placement??identity()));
-    let selected=inputs.feature??'mount-b';
+    let selected=inputs.feature??(door&&!inputs.grammar?'piece-1/profile-2':'mount-b');
     featureCenter(model,selected);
     const session=await host.scene.open(), canvas=doc.createElement('canvas'),layer=doc.createElement('canvas');
     canvas.width=canvas.height=layer.width=layer.height=512;
@@ -57,7 +65,7 @@ export default {
     function snapshot(){
       if(draft)return structuredClone(draft);
       root.updateWorldMatrix(true,false);
-      const world=root.matrixWorld.clone().multiply(matrix(localPose(model,selected)));
+      const world=root.matrixWorld.clone().multiply(featureMatrix(model,selected));
       return {...asPose(world),feature:selected,source:checkedGrammar(model),frame:root.matrixWorld.toArray()};
     }
     function positionProxy(){
@@ -65,7 +73,7 @@ export default {
     }
     function applyPose(value) {
       const id=value.feature,source=value.source,frame=new Matrix4().fromArray(value.frame);
-      const original=localPose(source,id),world=frame.clone().multiply(matrix(original));
+      const world=frame.clone().multiply(featureMatrix(source,id));
       const start=asPose(world);
       const differs=field=>value[field].some((v,i)=>v!==start[field][i]);
       const moved=differs('position'),rotated=differs('rotation'),resized=differs('scale');
@@ -74,14 +82,19 @@ export default {
       const inverse=frame.clone().invert();
       const position=new Vector3(...value.position).applyMatrix4(inverse).toArray();
       const next=moved?moveFeature(source,id,position):checkedGrammar(source);
-      if(id==='opening'&&(rotated||resized)){
+      const station=structureFeature(next,id);
+      if((id==='opening'||station?.profile)&&(rotated||resized)){
         // Carry the original world basis through the requested delta. A rotated opening can
         // already have world shear when its parent has unequal scales.
-        const local=inverse.multiply(matrix(value)).multiply(matrix(start).invert()).multiply(world);
+        const parentInverse=station?frame.clone().multiply(pieceFrame(source,station.piece)).invert():inverse;
+        const local=parentInverse.multiply(matrix(value)).multiply(matrix(start).invert()).multiply(world);
         const pose=asPose(local),represented=matrix(pose);
         if(local.elements.some((n,i)=>Math.abs(n-represented.elements[i])>1e-7*Math.max(1,Math.abs(n))))
-          throw Error('This edit would shear the opening. Give the study uniform scale before rotating or resizing it.');
-        next.opening.rotation=pose.rotation;next.opening.scale=pose.scale;
+          throw Error('This transform would shear the selected feature. Use a uniform parent scale or adjust its dimensions in the panel.');
+        if(station){
+          station.profile.rotation=pose.rotation;
+          [station.profile.width,station.profile.height,station.profile.thickness]=pose.scale;
+        }else{next.opening.rotation=pose.rotation;next.opening.scale=pose.scale;}
       }else if(splitFeature(id).part.startsWith('section-')&&resized){
         const {piston,part}=splitFeature(id);
         const section=pistonBody(next,piston).sections.find(s=>s.id===part);
@@ -112,7 +125,7 @@ export default {
       root.parent.add(proxy);cleanups.push(()=>proxy.removeFromParent());
       edits.register(shapeKey,{read:()=>({model:checkedGrammar(model)}),check:v=>({model:checkedGrammar(v.model)}),
         write:v=>{model=v.model;draft=null;
-          if(splitFeature(selected).piston&&!model.pistons?.some(p=>p.id===splitFeature(selected).piston))selected='mount-b';
+          try{featureCenter(model,selected);}catch{selected='mount-b';}
           rebuild();if(editing)positionProxy();}});
       cleanups.push(()=>{edits.discard(e=>e.id===shapeKey);edits.unregister(shapeKey);});
       edits.register(key,{read:snapshot,check:value=>{checkedPose(value);applyPose(value);return structuredClone(value);},
@@ -146,23 +159,56 @@ export default {
     gesture=installPistonGesture({
       surface:doc.getElementById?.('viewport')?.querySelector('canvas[data-engine]'),win,root,
       view:session.readView,canDraw:()=>!!root.parent&&root.matrixWorld.determinant()!==0,
-      openingMesh:()=>handles.children.find(m=>m.userData.feature==='opening'),
+      supportMeshes:()=>handles.children.filter(m=>m.userData.feature==='opening'||m.userData.feature?.includes('/profile-')),
       preview:value=>{rebuild(value?appendPiston(model,value):model);paint();},
       reportError:error=>ui?.message(error.message),commit:drawPiston,place:input=>writeStudy(placeMount(model,input),'Place mount'),notify:()=>ui?.sync()
     });
     cleanups.push(()=>gesture.dispose());
     const operations={
+      addPiece(){
+        const next=addStructure(model);writeStudy(next,'Add hinged piece');
+        return feature(next.pieces.at(-1).id+'/profile-2');
+      },
+      piece({id,angle,yaw,fill}){
+        const next=checkedGrammar(model),piece=next.pieces?.find(p=>p.id===id);
+        if(!piece)throw Error('Choose a structural piece.');
+        if(angle!==undefined)piece.angle=angle;
+        if(yaw!==undefined)piece.yaw=yaw;
+        if(fill!==undefined)piece.fill=fill;
+        return writeStudy(next,'Adjust hinged piece');
+      },
+      profile({id,width,height}){
+        const next=checkedGrammar(model),profile=structureFeature(next,id)?.profile;
+        if(!profile)throw Error('Choose a cross section.');
+        if(width!==undefined)profile.width=width;
+        if(height!==undefined)profile.height=height;
+        return writeStudy(next,'Reshape cross section');
+      },
+      insertProfile({id}){
+        const next=checkedGrammar(model),station=structureFeature(next,id);
+        if(!station?.profile)throw Error('Choose a cross section to insert after.');
+        const added=insertAfter(station.piece,station.profile);
+        writeStudy(next,'Insert cross section');
+        return feature(station.piece.id+'/'+added.id);
+      },
+      removeProfile({id}){
+        const next=checkedGrammar(model),station=structureFeature(next,id);
+        if(!station?.profile||station.piece.profiles.length<=2)throw Error('A piece needs two or more cross sections.');
+        if([next,...next.pistons].some(p=>p.onSection?.includes(id)))throw Error('Re-seat the attached piston mount before removing this section.');
+        station.piece.profiles.splice(station.piece.profiles.indexOf(station.profile),1);
+        writeStudy(next,'Remove cross section');return feature(station.piece.id+'/'+station.piece.profiles[0].id);
+      },
       armPiston(){gesture.arm();return read();},drawPiston,
       armMount(){if(!['mount-a','mount-b'].includes(splitFeature(selected).part))throw Error('Select a mount to place.');gesture.arm(selected);return read();},
       placeMount(input){return writeStudy(placeMount(model,input),'Place mount');},
       select:feature,
-      move({id,position}){return writeStudy(moveFeature(model,id,position),'Move '+labels[splitFeature(id).part]);},
+      move({id,position}){return writeStudy(moveFeature(model,id,position),'Move '+featureLabel(id));},
       section({id,t,radius}){
         const next=checkedGrammar(model),{piston,part}=splitFeature(id),s=pistonBody(next,piston).sections.find(s=>s.id===part);
         if(!s)throw Error('Choose a section.');if(t!==undefined)s.t=t;if(radius!==undefined)s.radius=radius;
         return writeStudy(next,'Adjust '+labels[part]);
       },
-      connection(value){const next=checkedGrammar(model);pistonBody(next,splitFeature(selected).piston).occupancy=value;return writeStudy(next,'Change connection strength');},
+      connection(value){if(structureFeature(model,selected))throw Error('Choose a piston to adjust its connection.');const next=checkedGrammar(model);pistonBody(next,splitFeature(selected).piston).occupancy=value;return writeStudy(next,'Change connection strength');},
       frame(){host.scene.frame([root]);paint();return read();},
       save(){const data=recipe();updateInputs(data);record({kind:'mothergrammar.save',phase:'applied',effective:data});return data;},
       image(){paint();return canvas.toDataURL('image/png');}

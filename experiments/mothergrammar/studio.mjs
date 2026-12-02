@@ -1,3 +1,4 @@
+import {structureFeature} from './structures.mjs';
 import {labels,splitFeature,featureId,pistonBody,featureLabel} from './grammar.mjs';
 
 const drawings={
@@ -14,11 +15,13 @@ const hints={opening:'Drag the arrows to place the mouth. Rotate or scale it wit
 export function mountStudio({panel,doc,canvas,read,invoke}){
   const el=doc.createElement('section');el.className='mg-studio';
   const css=doc.createElement('link');css.rel='stylesheet';css.href=new URL('./studio.css',import.meta.url).href;doc.head.append(css);
-  el.innerHTML='<div class="mg-create"><button type="button" class="mg-draw" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 32 30" width="32" height="30" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 22 16 12l5 5-10 10z M18 13l6-6 M21 16l6-6"/><circle cx="26" cy="7" r="3"/><circle cx="7" cy="24" r="3"/></svg>Draw piston</button></div>'+
+  el.innerHTML='<div class="mg-create"><button type="button" class="mg-draw" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 32 30" width="32" height="30" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 22 16 12l5 5-10 10z M18 13l6-6 M21 16l6-6"/><circle cx="26" cy="7" r="3"/><circle cx="7" cy="24" r="3"/></svg>Draw piston</button><button type="button" class="mg-add-piece"><svg viewBox="0 0 32 30" width="30" height="28" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 19 12 4 10-8-12-4z M6 15l12 4 10-8-12-4z M3 19l3-4 M15 23l3-4 M25 15l3-4"/></svg>Add hinged piece</button></div>'+
     '<label class="mg-piston-choice" hidden>Piston<select aria-label="Choose piston"></select></label><h3>Edit a feature</h3><div class="mg-tools" role="group" aria-label="Feature tools"></div>'+
     '<div class="mg-sections" role="group" aria-label="Choose a section"></div>'+
+    '<label class="mg-piece-choice" hidden>Edit<select aria-label="Choose structural piece"></select></label>'+
+    '<section class="mg-structure" hidden><div class="mg-stations" role="group" aria-label="Structural features"></div></section>'+
     '<div class="mg-instruction" role="status"><strong></strong><span></span></div>'+
-    '<div class="mg-mount-actions"></div><div class="mg-section-fields"></div><div class="mg-preview"><h3>Conditioning image</h3><span>512 × 512</span></div>'+
+    '<div class="mg-piece-fields" hidden></div><div class="mg-profile-fields" hidden></div><div class="mg-profile-actions" hidden></div><div class="mg-mount-actions"></div><div class="mg-section-fields"></div><div class="mg-preview"><h3>Conditioning image</h3><span>512 × 512</span></div>'+
     '<div class="mg-image"></div><div class="mg-strength"></div><div class="mg-actions"></div><output aria-live="polite"></output>';
   el.querySelector('.mg-image').append(canvas);panel.append(el);
   const status=el.querySelector('output');
@@ -29,6 +32,13 @@ export function mountStudio({panel,doc,canvas,read,invoke}){
   }
   const draw=el.querySelector('.mg-draw'),choice=el.querySelector('.mg-piston-choice'),select=choice.querySelector('select');
   draw.onclick=()=>act('armPiston');
+  el.querySelector('.mg-add-piece').onclick=()=>act('addPiece');
+  const pieceChoice=el.querySelector('.mg-piece-choice'),pieceSelect=pieceChoice.querySelector('select');
+  pieceSelect.onchange=()=>act('select',pieceSelect.value?pieceSelect.value+'/hinge':'mount-b');
+  const structural=el.querySelector('.mg-structure'),stations=el.querySelector('.mg-stations');
+  const pieceFields=el.querySelector('.mg-piece-fields'),profileFields=el.querySelector('.mg-profile-fields'),profileActions=el.querySelector('.mg-profile-actions');
+  let currentPiece=null,activeId=null,stationKey='',pieceKey='';
+
   select.onchange=()=>act('select',featureId(select.value,'mount-b'));
   let lastSection='section-2',current=null,choicesKey='';
   const scoped=id=>id==='opening'?id:featureId(current,id);
@@ -47,6 +57,13 @@ export function mountStudio({panel,doc,canvas,read,invoke}){
     input.oninput=()=>apply(Number(input.value));
     return (n,visible)=>{input.max=Math.max(Number(max),n);input.value=n;value.textContent=visible;};
   }
+  const angle=slider(pieceFields,'Door angle',-110,110,1,angle=>act('piece',{id:currentPiece,angle}));
+  const yaw=slider(pieceFields,'Hinge direction',-180,180,1,yaw=>act('piece',{id:currentPiece,yaw}));
+  const skin=slider(pieceFields,'Fill between sections',0,1,.01,fill=>act('piece',{id:currentPiece,fill}));
+  const width=slider(profileFields,'Section width',.05,4,.01,width=>act('profile',{id:activeId,width}));
+  const height=slider(profileFields,'Section height',.02,2,.01,height=>act('profile',{id:activeId,height}));
+  button(profileActions,'Insert section after',()=>act('insertProfile',{id:activeId}));
+  const remove=button(profileActions,'Remove section',()=>act('removeProfile',{id:activeId}));
   const mountActions=el.querySelector('.mg-mount-actions');
   button(mountActions,'Place mount…',()=>act('armMount'));
   const fields=el.querySelector('.mg-section-fields');
@@ -67,9 +84,44 @@ export function mountStudio({panel,doc,canvas,read,invoke}){
   doc.getElementById('viewport')?.append(badge);
   function sync(){
     const state=read(),drawing=!!state.draw?.armed,editing=state.mode==='feature'&&!drawing;
-    const {piston,part:id}=splitFeature(state.feature);current=piston;
+    const {piston,part:id}=splitFeature(state.feature);
+    const part=structureFeature(state.grammar,state.feature),pieces=state.grammar.pieces??[];
+    current=part?null:piston;currentPiece=part?.piece.id??null;activeId=state.feature;
+    const piecesKey=pieces.map(p=>p.id).join('/');
+    pieceChoice.hidden=!pieces.length;
+    if(pieceKey!==piecesKey){
+      pieceKey=piecesKey;pieceSelect.replaceChildren();
+      for(const [i,item] of [null,...pieces].entries()){
+        const o=doc.createElement('option');o.value=item?.id??'';o.textContent=i?'Hinged piece '+i:'Opening and pistons';pieceSelect.append(o);
+      }
+    }
+    pieceSelect.value=currentPiece??'';
+    const profile=part?.profile;
+    structural.hidden=!part;
+    el.querySelector('.mg-tools').hidden=!!part;
+    el.querySelector('.mg-tools').previousElementSibling.hidden=!!part;
+    pieceFields.hidden=!part||!editing;
+    profileFields.hidden=profileActions.hidden=!profile||!editing;
+    if(part){
+      const {piece}=part,ids=['hinge',...piece.profiles.map(p=>p.id)];
+      const nextKey=piece.id+'/'+ids.join('/');
+      if(nextKey!==stationKey){
+        stationKey=nextKey;stations.replaceChildren();
+        for(const id of ids){
+          const fid=piece.id+'/'+id;
+          const b=button(stations,id==='hinge'?'Hinge':'Section '+id.slice(8),()=>act('select',fid));b.dataset.id=fid;
+        }
+      }
+      for(const b of stations.children)b.setAttribute('aria-pressed',String(editing&&b.dataset.id===activeId));
+      angle(piece.angle,piece.angle+'°');yaw(piece.yaw,piece.yaw+'°');skin(piece.fill,Math.round(piece.fill*100)+'%');
+      if(profile){width(profile.width,profile.width.toFixed(2));height(profile.height,profile.height.toFixed(2));}
+      const used=[state.grammar,...state.grammar.pistons].some(p=>p.onSection?.includes(activeId));
+      remove.disabled=used||piece.profiles.length<=2;remove.title=used?'A piston is seated here. Place its mount elsewhere first.':piece.profiles.length<=2?'Keep at least two sections.':'';
+    }
+    el.querySelector('.mg-strength').hidden=!!part;
+
     const body=pistonBody(state.grammar,current),extra=state.grammar.pistons??[],key=extra.map(p=>p.id).join('/');
-    choice.hidden=!extra.length;
+    choice.hidden=!extra.length||!!part;
     if(key!==choicesKey){choicesKey=key;select.replaceChildren();
       for(const [index,value] of ['',...extra.map(p=>p.id)].entries()){
         const option=doc.createElement('option');option.value=value;option.textContent='Piston '+(index+1);select.append(option);
@@ -90,9 +142,10 @@ export function mountStudio({panel,doc,canvas,read,invoke}){
     }
     const name=editing?featureLabel(state.feature):'Object mode';
     const title=el.querySelector('.mg-instruction strong'),hint=el.querySelector('.mg-instruction span');
-    title.textContent=editing?'Editing '+name.toLowerCase():name;hint.textContent=editing?hints[tool]:'Choose a feature tool to resume editing.';
+    title.textContent=editing?'Editing '+name.toLowerCase():name;hint.textContent=editing&&part?(profile?'Move, rotate or scale this section in the viewport. Any mounts seated here follow it.':'Move the hinge to carry the entire piece. Swing it with Door angle.')
+      :editing?hints[tool]:'Choose a feature tool to resume editing.';
     badge.textContent=editing?'Editing · '+name:name;badge.dataset.editing=String(editing);
-    if(editing&&mountIndex>=0)hint.textContent=(body.onOpening?.[mountIndex]?'Attached to opening. ':'Free mount. ')+hints[id];
+    if(editing&&mountIndex>=0)hint.textContent=(body.onSection?.[mountIndex]?'Attached to '+featureLabel(body.onSection[mountIndex]).toLowerCase()+'. ':body.onOpening?.[mountIndex]?'Attached to opening. ':'Free mount. ')+hints[id];
     if(drawing){
       title.textContent=state.draw.mount?'Place mount':state.draw.dragging?'Placing piston':'Draw piston';
       hint.textContent=state.draw.hint+' · Esc cancels';

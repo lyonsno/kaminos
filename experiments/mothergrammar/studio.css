@@ -26,3 +26,14 @@
 .mg-draw {display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-color:#6b9690;color:#bde5dd}
 .mg-piston-choice {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
 .mg-piston-choice select {min-width:60%;font:inherit}
+.mg-create {display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.mg-create button {display:flex;align-items:center;justify-content:center;line-height:1.12;padding:5px;gap:4px}
+.mg-add-piece svg {color:#d9bce7;flex:none}
+.mg-piece-choice {display:flex;align-items:center;justify-content:space-between;margin:8px 0;gap:6px}
+.mg-piece-choice select {min-width:50%;font:inherit}
+.mg-stations,.mg-profile-actions {display:flex;flex-wrap:wrap;gap:4px}
+.mg-piece-fields,.mg-profile-fields {display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.mg-piece-fields>.mg-slider:last-child {grid-column:1/-1}
+.mg-profile-actions {margin:3px 0 12px}
+.mg-studio .mg-slider {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px;min-width:0}
+.mg-studio .mg-slider input[type=range] {grid-column:1/-1;min-width:0;width:100%;justify-self:stretch}

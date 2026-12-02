@@ -76,6 +76,45 @@ const loose=editor.operations.placeMount({id:feature,position:featureCenter(crea
 assert.deepEqual(featureCenter(moveFeature(loose.grammar,'opening',[9,2,0]),feature),grammar.opening.position);
 const seated=editor.operations.placeMount({id:feature,position:grammar.opening.position,onOpening:true});
 assert.deepEqual(featureCenter(moveFeature(seated.grammar,'opening',[9,2,0]),feature),[9,2,0]);
+// A structural station is editable even when its connecting skin is entirely absent.
+assert.equal(typeof editor.operations.addPiece,'function','Author a hinged structure from sections');
+const added=editor.operations.addPiece(),piece=added.grammar.pieces[0], middleId=piece.id+'/'+piece.profiles[1].id;
+const stationCenter=featureCenter(added.grammar,middleId);
+editor.operations.placeMount({id:feature,position:stationCenter,onOpening:false,support:middleId});
+const base=featureCenter(editor.read().grammar,newBody.id+'/mount-b');
+const swung=editor.operations.piece({id:piece.id,angle:77,fill:0}).grammar;
+assert.ok(featureCenter(swung,feature).every((n,i)=>Math.abs(n-featureCenter(swung,middleId)[i])<1e-9));
+assert.notDeepEqual(featureCenter(swung,middleId),stationCenter);
+assert.deepEqual(featureCenter(swung,newBody.id+'/mount-b'),base);
+const dragged=editor.operations.move({id:middleId,position:[2,3,4]}).grammar;
+assert.ok(featureCenter(dragged,feature).every((x,i)=>Math.abs(x-[2,3,4][i])<1e-9));
+editor.operations.select(middleId);
+const pose=edits.begin(components.target().id).active.before;
+edits.preview({scale:pose.scale.map(v=>v*1.25)});
+assert.ok(Math.abs(editor.read().grammar.pieces[0].profiles[1].width-piece.profiles[1].width*1.25)<1e-9,
+  'Native scaling must reshape the selected structural profile');
+edits.cancel();
+const bearing=featureCenter(editor.read().grammar,'piece-1/hinge');
+const resized=editor.operations.profile({id:middleId,width:2.7}).grammar;
+assert.deepEqual(featureCenter(resized,'piece-1/hinge'),bearing);
+assert.throws(()=>editor.operations.removeProfile({id:middleId}),/Re-seat/);
+const wire=structuredClone(swung);wire.pieces[0].profiles[1].rotation=[.1,.2,.3];
+const seat=wire.pistons.find(p=>p.id===newBody.id);
+seat.mounts[0]=[.4,-.4,0];
+const tiltedSeat=featureCenter(wire,feature);
+wire.pieces[0].profiles[1].rotation[2]+=.5;
+assert.notDeepEqual(featureCenter(wire,feature),tiltedSeat,'Twisting a section carries an off-center rod attachment');
+wire.pieces[0].profiles.splice(1,1);
+assert.throws(()=>checkedGrammar(wire),/profile|attachment/);
+const originalWidth=piece.profiles[1].width;
+editor.operations.profile({id:middleId,width:originalWidth*1.5});
+editor.operations.insertProfile({id:middleId});
+const expanded=editor.read().grammar;
+assert.equal(expanded.pieces[0].profiles.length,4);
+assert.equal(expanded.pieces[0].profiles[1].width,originalWidth*1.5);
+assert.deepEqual(checkedGrammar(JSON.parse(JSON.stringify(expanded))),expanded);
+edits.undo();
+assert.equal(editor.read().grammar.pieces[0].profiles.length,3);
 await editor.dispose();
 
 // Moving focus from a tool button to the canvas is part of the same gesture.
