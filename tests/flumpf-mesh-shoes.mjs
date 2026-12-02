@@ -238,3 +238,63 @@ test('two fine raised contacts release separate packets over a single coarse flo
   }
   assert.ok(f.parcels.every(p=>p.y<=.318),'fine raised scrape loft should scale with receiver pitch');
 });
+
+test('mesh contact retains local sliding, distinguishes a turn and leaves missing teeth clean',()=>{
+  const geometry=bakeUnderside(brokenComb());
+  const bed=()=>{
+    const field=createFlumpf({rail:null,floorHistory:true});
+    field.add('floor',.32,.32,.06*.64**2,0);
+    return field;
+  };
+  const slide=(field,a,b)=>field.sweep(a,b,geometry.radius,shoeSweep(geometry,a,b,0));
+  const sample=(field,x,z)=>{
+    const h=field.floorHistory.sample(x,z);
+    const k=(Math.floor(x/field.pitch*4)%4)+(Math.floor(z/field.pitch*4)%4)*4;
+    return [0,1].map(c=>(h?.imprint?.shear?.[2*k+c]??0)*(h?.strength??0));
+  };
+  const f=bed(),segmented=bed(),p=[.32,.042,.14],q=[.32,.042,.46];
+  slide(f,[p[0],.2,p[2]],p);
+  assert.deepEqual(sample(f,.2025,.1425),[0,0],'a vertical press has no sliding work');
+  slide(f,p,q);
+  const [zz,cross]=sample(f,.2025,.3025);
+  assert.ok(zz<-.85 && Math.abs(cross)<1e-5,'the foot leaves lengthwise grain');
+  assert.deepEqual(sample(f,.3625,.3025),[0,0],'intact missing tooth');
+  for(let i=0;i<16;i++)slide(segmented,[p[0],p[1],p[2]+i*.02],[p[0],p[1],p[2]+(i+1)*.02]);
+  assert.ok(Math.abs(sample(segmented,.2025,.3025)[0]-zz)<1e-5,'work follows contact distance across event boundaries');
+  slide(f,q,[.52,.042,.46]);
+  assert.ok(sample(f,.3925,.4625)[0]>.55,'second leg leaves crosswise grain');
+  assert.ok(sample(f,.2025,.3025)[0]<-.85,'earlier leg retains its direction');
+  f.add('floor',.2025,.3025,.02*f.pitch**2,5);
+  assert.ok(Math.abs(sample(f,.2025,.3025)[0])<1e-8,'new ash buries the visible grain');
+});
+
+test('brief and partial mesh contact earns only its own rubbing distance',()=>{
+  const f=createFlumpf({rail:null,floorHistory:true});
+  f.add('floor',.32,.32,.06*.64**2,0);
+  const m=bakeUnderside(brokenComb()), a=[.327,.06,.30],b=[.327,.06,.301];
+  f.sweep(a,b,m.radius,shoeSweep(m,a,b,0));
+  const s=f.floorHistory.sample(.18,.30)?.imprint?.shear;
+  assert.ok(s,'a millimetre of sliding is recorded');
+  assert.ok(Math.min(...s)<-.035 && Math.min(...s)>-.041,'work is limited by the one-millimetre motion');
+  assert.ok(s.some((v,k)=>k%2===0 && v===0),'uncontacted subsamples in the same cell stay clean');
+});
+
+test('sliding under a stepped sole survives the same exposure at different drag event rates',()=>{
+  const tool=new Group();
+  for (const [z,bottom] of [[-.025,0],[.025,.002]]) {
+    const foot=new Mesh(new BoxGeometry(.09,.02,.05));
+    foot.position.set(0,bottom+.01,z);tool.add(foot);
+  }
+  const map=bakeUnderside(tool);
+  function rubbed(steps){
+    const f=createFlumpf({rail:null,floorHistory:true});
+    f.add('floor',.32,.32,.06*.64**2,0);
+    const dz=.24/steps;
+    for(let t=0;t<steps;t++){
+      const a=[.32,.055,.20+t*dz], b=[.32,.055,.20+(t+1)*dz];
+      f.sweep(a,b,map.radius,shoeSweep(map,a,b,0));
+    }
+    return f.floorHistory.sample(.3225,.3225).imprint.shear[0];
+  }
+  assert.ok(Math.abs(rubbed(1)-rubbed(12))<1e-5,'the leading high pad and trailing low pad work the same skin');
+});

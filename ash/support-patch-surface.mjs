@@ -2,11 +2,12 @@ import {BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMateria
 
 import {coatingFraction,coatingHeight,remainingCeiling} from './mesh-imprint.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
+import {scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
 const cornersUV=[[0,0],[1,0],[0,1],[1,1]];
 function makeFootprintSurface(surface,showHistory) {
-  const positions = [], indices = [], colors=[];
+  const positions = [], indices = [], colors=[], shear=[];
   for (const cell of surface.occupied()) {
     const quad=surface.coating(cell),corners=quad.positions;
     if (!showHistory) {
@@ -28,13 +29,17 @@ function makeFootprintSurface(surface,showHistory) {
         positions.push(corners[0]+u*(corners[3]-corners[0]),coatingHeight(quad,u,v,fraction),
           corners[2]+v*(corners[8]-corners[2]));
         colors.push(value,value,value);
+        shear.push((imprint?.shear?.[2*k]??0)*(mark?.strength??0),(imprint?.shear?.[2*k+1]??0)*(mark?.strength??0));
       }
       indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
     }
   }
   if (!indices.length) return null;
   const geometry=geometryFor({positions,indices});
-  if (showHistory) geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
+  if (showHistory) {
+    geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
+    geometry.setAttribute('scrapeShear',new Float32BufferAttribute(shear,2));
+  }
   return geometry;
 }
 
@@ -67,8 +72,11 @@ export function createSupportPatchSurface() {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = new MeshStandardMaterial({color: 0xb4a99a, roughness: .95});
-  const footprintMaterial=material.clone();
-  footprintMaterial.vertexColors=true;
+  const footprintMaterials=new Map();
+  function footprintMaterial(pitch){
+    if(!footprintMaterials.has(pitch)) footprintMaterials.set(pitch,scrapeGrainMaterial(material,null,pitch));
+    return footprintMaterials.get(pitch);
+  }
   const tiles = new Map();
   const floorMaterials = createFloorHistoryMaterials(material);
   let rebuilds = 0;
@@ -94,9 +102,9 @@ export function createSupportPatchSurface() {
         } else if (previous) {
           previous.geometry.dispose();
           previous.geometry = geometry;
-          previous.material = field.floorHistory ? footprintMaterial : material;
+          previous.material = field.floorHistory ? footprintMaterial(surface.pitch) : material;
         } else {
-          const mesh = new Mesh(geometry, field.floorHistory ? footprintMaterial : material);
+          const mesh = new Mesh(geometry, field.floorHistory ? footprintMaterial(surface.pitch) : material);
           mesh.receiveShadow = true;
           root.add(mesh);
           tiles.set(key,mesh);
@@ -129,6 +137,6 @@ export function createSupportPatchSurface() {
       return work.size;
     },
     read() {return {surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},
-    dispose() {this.clear();material.dispose();footprintMaterial.dispose();},
+    dispose() {this.clear();material.dispose();for(const m of footprintMaterials.values()) m.dispose();footprintMaterials.clear();},
   };
 }

@@ -43,19 +43,57 @@ export function bakeUnderside(root, pose = new Matrix4()) {
   }
   if (!hits) throw Error('Tool has no sampled underside');
   const radius=Math.hypot(Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x)),Math.max(Math.abs(bounds.min.z),Math.abs(bounds.max.z)));
-  return {n,values,rows,columns,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
+  // Cache sections where just the lowest texels can touch the exposed bed.
+  const rowWidths=new Uint8Array(n), columnWidths=new Uint8Array(n);
+  const rowNext=rows.slice().fill(empty), columnNext=columns.slice().fill(empty);
+  for(let j=0;j<n;j++) for(let i=0;i<n;i++){
+    const q=values[j*n+i];
+    if(q===empty) continue;
+    if(q===rows[j]) rowWidths[j]++; else rowNext[j]=Math.min(rowNext[j],q);
+    if(q===columns[i]) columnWidths[i]++; else columnNext[i]=Math.min(columnNext[i],q);
+  }
+  return {n,values,rows,columns,rowWidths,columnWidths,rowNext,columnNext,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
+}
+
+// Carry = surviving old direction. Weight = the direction acquired on this
+// sweep. Sliding works the exposed skin while a cut uncovers fresh material.
+// Both rates integrate over distance so splitting a drag preserves the result.
+function rub(contact,travel,continuousCut=0) {
+  const work=travel/.025, decay=work+continuousCut/.012;
+  if (decay<=0) return;
+  const retained=Math.exp(-decay);
+  contact.keep*=retained;
+  contact.weight=contact.weight*retained+(work/decay)*-Math.expm1(-decay);
+}
+
+function uncover(contact,cut) {
+  if (cut<=1e-8) return;
+  const retained=Math.exp(-cut/.012);
+  contact.keep*=retained;
+  contact.weight*=retained;
 }
 
 // Clip a receiver sample's path through the tool-local grid. Full-length
 // level sweeps along either map axis reduce to a single cross-section lookup.
 // Short strokes, ends and oblique sweeps visit just the intersected texels.
-export function shoeSweep(map,from,to,yaw) {
+export function shoeSweep(map,from,to,yaw,yawStep=0) {
   const {n,values,rows,columns,stepX,stepZ,minX,minZ,minY,unitY}=map;
   const c=Math.cos(yaw),s=Math.sin(yaw);
   const dx=from[0]-to[0], dz=from[2]-to[2];
   const du=(c*dx-s*dz)/stepX, dv=(s*dx+c*dz)/stepZ, dy=to[1]-from[1];
   const decode=(q,y)=>q===empty ? Infinity : y+minY+q*unitY;
-  function height(x,z) {
+  const translation=Math.hypot(dx,dz);
+  function height(x,z,contact,ashTop=Infinity) {
+    let speed=translation;
+    if (contact) {
+      // This step is evaluated at its midpoint orientation. Rigid twist
+      // contributes local tangential travel even when the pivot is fixed.
+      contact.dx=-dx+yawStep*(z-(from[2]+to[2])*.5);
+      contact.dz=-dz-yawStep*(x-(from[0]+to[0])*.5);
+      contact.keep=1;
+      contact.weight=0;
+      if (yawStep) speed=Math.hypot(contact.dx,contact.dz);
+    }
     const rx=x-from[0],rz=z-from[2];
     const u=(c*rx-s*rz-minX)/stepX, v=(s*rx+c*rz-minZ)/stepZ;
     let enter=0,leave=1;
@@ -71,8 +109,20 @@ export function shoeSweep(map,from,to,yaw) {
     }
     if (enter>=leave) return Infinity;
     if (dy===0) {
-      if (Math.abs(du)<1e-10 && Math.abs(dv)*(leave-enter)>=n-1e-8) return decode(columns[Math.floor(u)],from[1]);
-      if (Math.abs(dv)<1e-10 && Math.abs(du)*(leave-enter)>=n-1e-8) return decode(rows[Math.floor(v)],from[1]);
+      const alongZ=Math.abs(du)<1e-10 && Math.abs(dv)*(leave-enter)>=n-1e-8;
+      const alongX=Math.abs(dv)<1e-10 && Math.abs(du)*(leave-enter)>=n-1e-8;
+      if (alongX || alongZ) {
+        const index=Math.floor(alongZ ? u : v);
+        const bottom=decode((alongZ ? columns : rows)[index],from[1]);
+        if (!contact || bottom>ashTop+1e-8) return bottom;
+        const next=(alongZ ? map.columnNext : map.rowNext)[index];
+        if (next===empty || decode(next,from[1])>ashTop+1e-8) {
+          uncover(contact,ashTop-bottom);
+          const occupied=(alongZ ? map.columnWidths : map.rowWidths)[index];
+          rub(contact,speed*occupied/Math.abs(alongZ ? dv : du));
+          return bottom;
+        }
+      }
     }
     let t=enter, lowest=Infinity;
     while (t<leave) {
@@ -82,7 +132,18 @@ export function shoeSweep(map,from,to,yaw) {
       const endU=Math.abs(du)<1e-10 ? Infinity : ((du>0?i+1:i)-u)/du;
       const endV=Math.abs(dv)<1e-10 ? Infinity : ((dv>0?j+1:j)-v)/dv;
       const next=Math.min(leave,endU,endV);
-      lowest=Math.min(lowest,decode(values[j*n+i],from[1]+dy*(dy<0?next:t)));
+      const q=values[j*n+i],bottom=decode(q,from[1]+dy*(dy<0?next:t));
+      const surface=Math.min(ashTop,lowest);
+      if (contact && q!==empty && bottom<=surface+1e-8) {
+        const entry=decode(q,from[1]+dy*t);
+        uncover(contact,surface-entry);
+        if (dy===0) rub(contact,speed*(next-t));
+        if (dy<0) {
+          const begins=t+Math.max(0,(entry-surface)/-dy);
+          rub(contact,speed*Math.max(0,next-begins),Math.max(0,Math.min(entry,surface)-bottom));
+        }
+      }
+      lowest=Math.min(lowest,bottom);
       if (next<=t) break;
       t=next;
     }

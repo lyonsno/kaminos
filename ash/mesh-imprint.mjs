@@ -37,7 +37,8 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   const low=quad ? Math.min(...quad.bare) : base;
   const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let contact=false, removed=0, cutTop=-Infinity;
+  let contact=false, removed=0, cutTop=-Infinity, shear=null;
+  const slip={dx:0,dz:0,keep:1,weight:0};
   const exposure=previous?.strength ?? 0;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
   // A raised receiver shares its four vertices with neighboring cells. Keep
@@ -52,11 +53,26 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
       ceilings[k]=remainingCeiling(previous,thickness,k);
       top=coatingHeight(quad,u,v,coatingFraction(quad,k,ceilings[k]));
     }
-    const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch);
+    slip.keep=1; slip.weight=0;
+    const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch,slip,top);
     const touches=bottom<=top+1e-8;
     contact ||= touches;
     const excess=top-Math.max(localBase,bottom);
     const cut=excess>1e-8 ? Math.min(depth,excess) : 0;
+    if (depth-cut>1e-8 && (slip.weight>0 || old?.shear)) {
+      // Two doubled-angle moments carry both axial direction and strength.
+      // Crossing work blends by rubbing distance; fresh excavation erases
+      // the previous working skin while a resting press adds no direction.
+      const carry=slip.keep*exposure;
+      const distance2=slip.dx*slip.dx+slip.dz*slip.dz;
+      const gain=distance2>0 ? slip.weight/distance2 : 0;
+      const a=(old?.shear?.[2*k]??0)*carry+gain*(slip.dx**2-slip.dz**2);
+      const b=(old?.shear?.[2*k+1]??0)*carry+gain*2*slip.dx*slip.dz;
+      if (a!==0 || b!==0) {
+        shear??=new Float32Array(2*count);
+        shear[2*k]=a;shear[2*k+1]=b;
+      }
+    }
     if (ceilings && touches) ceilings[k]=Math.min(ceilings[k],Math.max(localBase,bottom));
     if (cut>0) cutTop=Math.max(cutTop,top);
     removed+=cut;
@@ -72,6 +88,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
     peak=Math.max(peak,depths[k]);
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
+  if (shear) imprint.shear=shear;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
   return {mean,removed:removed/count,cutTop,imprint};
 }

@@ -1,5 +1,7 @@
 import {DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat} from '../lib/three.core.js';
 
+import {scrapeGrainMaterial} from './scrape-grain-material.mjs';
+
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
 const grainSamples = 8;
@@ -26,16 +28,15 @@ export function createFloorHistoryMaterials(baseMaterial) {
     const tile = tiles.get(id);
     if (tile) {tile.texture.dispose(); tile.material.dispose(); tiles.delete(id);}
   }
-  function allocate(id,side) {
-    const pixels = new Uint8Array(side*side*4).fill(255);
+  function allocate(id,side,pitch) {
+    const pixels = new Uint8Array(side*side*4);
+    const clean=[255,128,128,255];
+    for(let i=0;i<pixels.length;i+=4) pixels.set(clean,i);
     const texture = new DataTexture(pixels,side,side,RGBAFormat);
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
-    const material = baseMaterial.clone();
-    material.map = texture;
-    material.bumpMap = texture;
-    material.bumpScale = .0018;
+    const material = scrapeGrainMaterial(baseMaterial,texture,pitch);
     const tile = {texture,material,pixels,visible:new Set()};
     tiles.set(id,tile);
     return tile;
@@ -52,15 +53,21 @@ export function createFloorHistoryMaterials(baseMaterial) {
         const x = i*field.tileSize+ix*field.pitch, z = j*field.tileSize+iz*field.pitch;
         const mark = history.sample(x+field.pitch/2,z+field.pitch/2);
         if (mark?.strength > 0) {
-          tile ??= allocate(id,side);
+          tile ??= allocate(id,side,field.pitch);
           tile.visible.add(index);
         } else if (!tile?.visible.delete(index)) continue;
+        const strength=mark?.strength??0;
+        const imprint=mark?.imprint, shear=imprint?.shear;
+        const n=shear ? Math.sqrt(imprint.worked.length) : 0;
         for (let sz=0;sz<grainSamples;sz++) for (let sx=0;sx<grainSamples;sx++) {
           const value = mark?.strength > 0
             ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch)
             : 255;
           const offset = 4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
-          tile.pixels.fill(value,offset,offset+3);
+          const k=Math.floor(sz*n/grainSamples)*n+Math.floor(sx*n/grainSamples);
+          tile.pixels[offset]=value;
+          tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??0)*strength);
+          tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??0)*strength);
         }
       }
       if (tile?.visible.size) tile.texture.needsUpdate = true;

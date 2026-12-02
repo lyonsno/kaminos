@@ -98,7 +98,7 @@ export function moveShoe(field,tool,base) {
   let from=last.position,removed=0,raisedRemoved=0,packets=0;
   for (let i=1;i<=count;i++) {
     const t=i/count, to=next.position.map((v,k)=>last.position[k]+(v-last.position[k])*t);
-    const sweep=shoeSweep(map,from,to,last.yaw+yawStep*(i-.5)/count);
+    const sweep=shoeSweep(map,from,to,last.yaw+yawStep*(i-.5)/count,yawStep/count);
     const result=field.sweep(from,to,map.radius,sweep);
     removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
     from=to;
@@ -111,7 +111,7 @@ export function moveShoe(field,tool,base) {
   return {shoe:tool.id,removed,raisedRemoved,packets};
 }
 
-export function prepareShoes(field,study,selected,pressOnly=false) {
+export function prepareShoes(field,study,selected,mode='drag') {
   fillCrossedBeds(field);
   const {tools,base,receiver}=study;
   for (const [i,t] of tools.entries()) {
@@ -124,6 +124,17 @@ export function prepareShoes(field,study,selected,pressOnly=false) {
     const x=receiver.minX+(i+.5)*receiver.pitch,z=receiver.minZ+(j+.5)*receiver.pitch;
     if (field.footprints[0].locate(x,z)) field.depositColumn(x,z,.012*receiver.pitch**2,study.bounds.max.y+.1);
   }
+  if(mode==='turn') {
+    // The same shoe presses on the left and changes heading on the right.
+    // A shallow stroke keeps the working layer exposed when the lips settle.
+    const h=.051, map=selected.map;
+    const press=[-.64,h,0], from=[.40,h,-.30],corner=[.40,h,.15],end=[.90,h,.15];
+    for(const [a,b] of [[[press[0],.16,press[2]],press],[from,corner],[corner,end]]) {
+      field.sweep(a,b,map.radius,shoeSweep(map,a,b,0));
+    }
+    return;
+  }
+  const pressOnly=mode==='press';
   for (const [x,t] of [[-.64,tools[0]],[.64,selected]]) {
     const from=pressOnly ? [x,.15,0] : [x,.037,-.32];
     const to=[x,.037,pressOnly ? 0 : .32];
