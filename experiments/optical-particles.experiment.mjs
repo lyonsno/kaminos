@@ -287,10 +287,11 @@ export default {
   if(packetSettings.enabled)try{await setPacketLighting(packetSettings);}catch(error){stop();packetOwner?.dispose();await session.dispose();throw error;}
   return {read,operations,snapshotInputs,mount({root,document,invoke}){panel=root;let controlRoot=root;
    function section(label){const fieldset=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;fieldset.style.cssText='min-width:0;border:1px solid #555;border-radius:6px;padding:8px;margin:12px 0';fieldset.append(legend);root.append(fieldset);controlRoot=fieldset;}
-   section('Live source cohort');cohortCockpit.mount(controlRoot,invoke);
-   control('Neighborhood radius (Fine cells)','cohortRadiusCells','Half-width of the fresh gather box and of the next seed acquisition, in Fine-grid cell widths. Original membership keeps the radius it was acquired with. Supports can overlap this box from outside it.',{step:.05,digits:3,min:.001});
-   control('Cohort footprint scale','cohortFootprintScale','Scale the displayed footprints of cohort members about their centers. Spreads the same projected emission and extinction over a different area. Gather support and membership are unchanged.',{step:.1,digits:2,min:.01});
-   control('Live GPU timings','liveTimings','Sample GPU pass intervals from ordinary presented frames. Read the sampled step, settings and whether the scene was held. Individual intervals include waits.');
+   section('Live source cohort');cohortCockpit.mount(controlRoot,invoke,()=>{
+    control('Neighborhood radius (Fine cells)','cohortRadiusCells','Half-width of the fresh gather box and of the next seed acquisition, in Fine-grid cell widths. Original membership keeps the radius it was acquired with. Supports can overlap this box from outside it.',{step:.05,digits:3,min:.001});
+    control('Cohort footprint scale','cohortFootprintScale','Scale the displayed footprints of cohort members about their centers. Spreads the same projected emission and extinction over a different area. Gather support and membership are unchanged.',{step:.1,digits:2,min:.01});
+    control('Live GPU timings','liveTimings','Sample GPU pass intervals from ordinary presented frames. Read the sampled step, settings and whether the scene was held. Individual intervals include waits.');
+   });
    lightSlice.mount(root,document,invoke);
    section('Whole-volume light history');
    for(const [key,label,choices] of [['mode','History',[['off','Off'],['held','Held light'],['advected','Carried light']]],['presentation','Show',[['smoke','Lit smoke only'],['flame','Flame and lit smoke']]],['attenuation','Extinction',[['seed','Hold seed'],['fine','Culled particles'],['fixed-grid','Fixed particle grid']]]]){

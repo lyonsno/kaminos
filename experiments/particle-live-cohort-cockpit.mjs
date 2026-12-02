@@ -129,7 +129,7 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
  const listeners={pointerdown:onDown,pointerup:onUp,pointercancel:onCancel,lostpointercapture:onCancel,click:onClick};
  return {
   update, operations:{setLiveCohortView,pickLiveCohort,reseedLiveCohort},
-  mount(root,invoke){
+  mount(root,invoke,mountTuning){
    const pick=document.createElement('button'), reseed=document.createElement('button'),view=document.createElement('select'), status=document.createElement('p'),cost=document.createElement('p');
    pick.type=reseed.type='button';
    reseed.textContent='Reseed here';
@@ -157,7 +157,9 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
    cost.dataset.sourceCohortTiming='';
    cost.title='Sampled GPU intervals can include scheduling waits. These figures do not sum to whole-frame time.';
    cost.style.cssText='margin:8px 0 0;font-size:.8em;white-space:pre-line;font-variant-numeric:tabular-nums;';
-   root.append(pick,reseed,view,status,cost);
+   root.append(pick,reseed,view);
+   mountTuning();
+   root.append(status,cost);
    const marker=document.createElement('span');
    marker.style.cssText='position:absolute;z-index:6;pointer-events:none;width:13px;height:13px;'+
     'transform:translate(-50%,-50%);border:1px solid white;border-radius:50%;box-shadow:0 0 0 1px #202124;';
