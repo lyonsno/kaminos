@@ -7,7 +7,7 @@ const tokens = 5, offset = 3, rank = 3, alpha = 2;
 const {hiddenSize: C, queryHeads: Q, kvHeads: K, headDim: D, rotaryDim: R} = layout;
 export const layerFixtureIdentity = Object.freeze({...layout, tokens, offset, rank, alpha});
 
-export async function runQwenAttentionLayerCase(jax, backend, implementation) {
+export function qwenLayerFixture(jax, backend) {
   const np = jax.numpy;
   const tensor = (data, shape) => np.array(Float32Array.from(data), {device: backend}).reshape(shape);
   const signal = (n, phase, norm) => Array.from({length: n}, (_, i) => norm + 0.28 * Math.sin(i * 0.23 + phase));
@@ -28,6 +28,12 @@ export async function runQwenAttentionLayerCase(jax, backend, implementation) {
   }
   const base = {projections, inputNorm: tensor(signal(C, 0.7, 1), [C]), qNorm: tensor(signal(D, 1.4, 1), [D]),
     kNorm: tensor(signal(D, 2.1, 1), [D]), postNorm: tensor(signal(C, 2.8, 1), [C])};
+  return {layout, hidden, cotangent, factors, base, adapters, dense, tensor};
+}
+
+export async function runQwenAttentionLayerCase(jax, backend, implementation) {
+  const {hidden, cotangent, factors, base, adapters, dense, tensor} = qwenLayerFixture(jax, backend);
+  const np = jax.numpy;
   const refs = tree => jax.tree.map(x => x.ref, tree);
   const encode = async array => {
     if (array.device !== backend) throw new Error('Qwen layer result on wrong backend');
@@ -105,11 +111,14 @@ export function validateLayerCase(result, implementation) {
     if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== count || expected.length !== count) {
       throw new Error('incomplete Qwen layer ' + name);
     }
-    let max = 0;
+    let max = 0, actualMagnitude = 0, expectedMagnitude = 0;
     for (let i = 0; i < count; i++) {
       if (!Number.isFinite(actual[i]) || !Number.isFinite(expected[i])) throw new Error('nonfinite Qwen layer ' + name);
       max = Math.max(max, Math.abs(actual[i] - expected[i]));
+      actualMagnitude = Math.max(actualMagnitude, Math.abs(actual[i]));
+      expectedMagnitude = Math.max(expectedMagnitude, Math.abs(expected[i]));
     }
+    if (actualMagnitude <= 1e-6 || expectedMagnitude <= 1e-6) throw new Error('blank Qwen layer ' + name);
     if (max > 2e-5) throw new Error('Qwen layer ' + name + ' max absolute error ' + max);
     return [name, max];
   }));

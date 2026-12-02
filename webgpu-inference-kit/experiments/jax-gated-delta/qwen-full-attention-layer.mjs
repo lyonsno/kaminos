@@ -22,14 +22,39 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
     throw new Error('invalid Qwen attention block layout');
   }
   const np = jax.numpy;
-  const retain = tree => jax.tree.map(x => x.ref, tree);
-  const select = (tree, names) => retain(Object.fromEntries(names.map(name => [name, tree[name]])));
-  const projects = Object.fromEntries(Object.entries(projectionDimensions(layout)).map(([name, [columns, rows]]) => [
+  const retain = jax.tree.ref;
+  const select = (tree, names) => Object.fromEntries(names.map(name => [name, tree[name]]));
+  const dimensions = projectionDimensions(layout);
+  const projects = Object.fromEntries(Object.entries(dimensions).map(([name, [columns, rows]]) => [
     name, createQ4LoraProjection({...adapterLayouts[name], columns, rows}, {implementation, runtime: jax}),
   ]));
   function rms(x, weight) {
     const scale = np.sqrt(np.square(x.ref).mean(-1, {keepdims: true}).add(epsilon));
     return x.mul(weight).div(scale);
+  }
+
+  // Trace each stage with all resources as explicit arguments. A failed trace
+  // cannot strand eager partial tensors. jax-js can reject before consuming its
+  // argument refs, so roll back only the refs created by this synchronous call.
+  async function runStage(fn, ...args) {
+    const run = jax.jit(fn);
+    const counts = new Map(jax.tree.leaves(args).map(array => [array, array.refCount]));
+    let result;
+    try {
+      try {
+        result = run(...args.map(retain));
+      } catch (error) {
+        for (const [array, count] of counts) while (array.refCount > count) array.dispose();
+        throw error;
+      }
+      await jax.blockUntilReady(result);
+      return result;
+    } catch (error) {
+      if (result) jax.tree.dispose(result);
+      throw error;
+    } finally {
+      run.dispose();
+    }
   }
 
   // Borrow hidden, factors, and base. The returned closure owns the retained
@@ -41,53 +66,67 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
         || !Number.isSafeInteger(blockSize) || blockSize < 1) throw new Error('invalid Qwen layer input');
     const hiddenShape = [batch, tokens, width];
     const device = hidden.device;
-    for (const [name, size] of [['inputNorm', width], ['postNorm', width], ['qNorm', headDim], ['kNorm', headDim]]) {
-      const weight = base[name];
-      if (weight?.shape.length !== 1 || weight.shape[0] !== size || weight.dtype !== jax.DType.Float32 || weight.device !== device) {
-        throw new Error('invalid Qwen layer ' + name);
+    function checkTensor(name, tensor, shape, dtype = jax.DType.Float32) {
+      if (tensor?.shape?.length !== shape.length || shape.some((size, axis) => tensor.shape[axis] !== size)) {
+        throw new Error('invalid Qwen layer ' + name + ' shape');
       }
+      if (tensor.dtype !== dtype || tensor.device !== device) throw new Error('invalid Qwen layer ' + name + ' dtype or device');
+    }
+    for (const [name, size] of [['inputNorm', width], ['postNorm', width], ['qNorm', headDim], ['kNorm', headDim]]) {
+      checkTensor(name, base[name], [size]);
+    }
+    for (const [name, [columns, rows]] of Object.entries(dimensions)) {
+      const {rank, groupSize = 64} = adapterLayouts[name];
+      checkTensor(name + ' a', factors[name]?.a, [rank, columns]);
+      checkTensor(name + ' b', factors[name]?.b, [rows, rank]);
+      checkTensor(name + ' packed', base.projections[name]?.packed, [rows, columns / 8], jax.DType.Uint32);
+      checkTensor(name + ' scales', base.projections[name]?.scales, [rows, columns / groupSize]);
+      checkTensor(name + ' biases', base.projections[name]?.biases, [rows, columns / groupSize]);
     }
     const half = rotaryDim / 2;
     const angles = Float32Array.from({length: tokens * half}, (_, i) =>
       (positionOffset + Math.floor(i / half)) * ropeTheta ** (-(i % half) / half));
     const trig = f => np.array(Float32Array.from(angles, f), {device}).reshape([1, tokens, 1, half]);
     const owned = {hidden: hidden.ref, factors: retain(factors), base: retain(base), cos: trig(Math.cos), sin: trig(Math.sin)};
-    const project = (input, name, factors) => {
+    const project = (input, name, factors, weights) => {
       const size = input.shape.at(-1);
-      return projects[name]({input: input.reshape([batch * tokens, size]), ...factors[name]}, retain(owned.base.projections[name]))
+      return projects[name]({input: input.reshape([batch * tokens, size]), ...factors[name]}, weights[name])
         .reshape([batch, tokens, -1]);
     };
-    function rotary(x) {
+    function rotary(x, cos, sin) {
       const a = x.ref.slice([], [], [], [0, half]);
       const b = x.ref.slice([], [], [], [half, rotaryDim]);
-      const first = a.ref.mul(owned.cos.ref).sub(b.ref.mul(owned.sin.ref));
-      const second = b.mul(owned.cos.ref).add(a.mul(owned.sin.ref));
+      const first = a.ref.mul(cos.ref).sub(b.ref.mul(sin.ref));
+      const second = b.mul(cos).add(a.mul(sin));
       if (rotaryDim === headDim) {
         x.dispose();
         return np.concatenate([first, second], -1);
       }
       return np.concatenate([first, second, x.slice([], [], [], [rotaryDim, headDim])], -1);
     }
-    function prepare({hidden, factors}) {
-      const normalized = rms(hidden, owned.base.inputNorm.ref);
-      const query = project(normalized.ref, 'q', factors).reshape([batch, tokens, queryHeads, 2 * headDim]);
-      const q = rotary(rms(query.ref.slice([], [], [], [0, headDim]), owned.base.qNorm.ref));
+    function prepare({hidden, factors}, {inputNorm, qNorm, kNorm, projections, cos, sin}) {
+      const normalized = rms(hidden, inputNorm);
+      const query = project(normalized.ref, 'q', factors, projections).reshape([batch, tokens, queryHeads, 2 * headDim]);
+      const q = rotary(rms(query.ref.slice([], [], [], [0, headDim]), qNorm), cos.ref, sin.ref);
       const gate = query.slice([], [], [], [headDim, 2 * headDim]);
-      const k = rotary(rms(project(normalized.ref, 'k', factors).reshape([batch, tokens, kvHeads, headDim]), owned.base.kNorm.ref));
-      const v = project(normalized, 'v', factors).reshape([batch, tokens, kvHeads, headDim]);
+      const k = rotary(rms(project(normalized.ref, 'k', factors, projections).reshape([batch, tokens, kvHeads, headDim]), kNorm), cos, sin);
+      const v = project(normalized, 'v', factors, projections).reshape([batch, tokens, kvHeads, headDim]);
       return {q, k, v, gate};
     }
-    function finish({hidden, factors, gate, attention}) {
+    function finish({hidden, factors, gate, attention}, {postNorm, projections}) {
       const gated = attention.mul(jax.nn.sigmoid(gate)).reshape([batch, tokens, queryHeads * headDim]);
-      const residual = hidden.add(project(gated, 'out', factors));
-      const normalized = rms(residual.ref, owned.base.postNorm.ref);
-      const gateUp = project(normalized.ref, 'gate', factors);
-      const swiglu = gateUp.ref.mul(jax.nn.sigmoid(gateUp)).mul(project(normalized, 'up', factors));
-      return residual.add(project(swiglu, 'down', factors));
+      const residual = hidden.add(project(gated, 'out', factors, projections));
+      const normalized = rms(residual.ref, postNorm);
+      const gateUp = project(normalized.ref, 'gate', factors, projections);
+      const swiglu = gateUp.ref.mul(jax.nn.sigmoid(gateUp)).mul(project(normalized, 'up', factors, projections));
+      return residual.add(project(swiglu, 'down', factors, projections));
     }
-    const early = () => ({hidden: owned.hidden.ref, factors: select(owned.factors, preNames)});
+    const early = {hidden: owned.hidden, factors: select(owned.factors, preNames)};
+    const preBase = {...select(owned.base, ['inputNorm', 'qNorm', 'kNorm']), cos: owned.cos, sin: owned.sin,
+      projections: select(owned.base.projections, preNames)};
+    const postBase = {postNorm: owned.base.postNorm, projections: select(owned.base.projections, postNames)};
     const late = () => ({
-      hidden: owned.hidden.ref, factors: select(owned.factors, postNames), gate: prepared.gate.ref, attention: attention.output.ref,
+      hidden: owned.hidden, factors: select(owned.factors, postNames), gate: prepared.gate, attention: attention.output,
     });
     let prepared, attention, output;
     const release = () => {
@@ -95,10 +134,9 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
       jax.tree.dispose([owned, prepared, attention?.output].filter(Boolean));
     };
     try {
-      prepared = prepare(early());
+      prepared = await runStage(prepare, early, preBase);
       attention = await blockwiseCausalAttention(jax, prepared, {blockSize});
-      output = finish(late());
-      await jax.blockUntilReady(output);
+      output = await runStage(finish, late(), postBase);
     } catch (error) {
       output?.dispose();
       release();
@@ -116,13 +154,15 @@ export function createQwenFullAttentionLayer(jax, layout, adapterLayouts, {imple
         open = false;
         let post, qkv, pre, result;
         try {
-          post = jax.grad(input => finish(input).mul(cotangent.ref).sum())(late());
+          const lateGradient = jax.grad((input, base, ct) => finish(input, base).mul(ct).sum());
+          post = await runStage(lateGradient, late(), postBase, cotangent);
           qkv = await attention.backward(post.attention);
-          pre = jax.grad(input => {
-            const outputs = prepare(input);
-            return outputs.q.mul(qkv.q.ref).sum().add(outputs.k.mul(qkv.k.ref).sum())
-              .add(outputs.v.mul(qkv.v.ref).sum()).add(outputs.gate.mul(post.gate.ref).sum());
-          })(early());
+          const earlyGradient = jax.grad((input, base, ct) => {
+            const outputs = prepare(input, base);
+            return outputs.q.mul(ct.q).sum().add(outputs.k.mul(ct.k).sum())
+              .add(outputs.v.mul(ct.v).sum()).add(outputs.gate.mul(ct.gate).sum());
+          });
+          pre = await runStage(earlyGradient, early, preBase, {...qkv, gate: post.gate});
           result = {hidden: pre.hidden.ref.add(post.hidden.ref), factors: retain({...pre.factors, ...post.factors})};
           await jax.blockUntilReady(result);
           return result;
