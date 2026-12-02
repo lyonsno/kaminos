@@ -36,6 +36,11 @@ async function sameFile(a,b) {
   const [left,right]=await Promise.all([statIfPresent(a),statIfPresent(b)]);
   return left&&right&&left.dev===right.dev&&left.ino===right.ino;
 }
+async function ensureCheckpointDestination(file) {
+  for(const candidate of [output,...inputs.map(({value})=>value)]){
+    if(await sameFile(file,candidate))throw new Error('checkpoint output aliases an input/report');
+  }
+}
 for(const {name,value} of inputs){
   if(await sameFile(output,value))throw new Error('report output aliases --'+name);
 }
@@ -51,9 +56,7 @@ try{
   if(argumentError)throw argumentError;
   report.invocation=args['invocation-id']??randomUUID();
   checkpointFile=path.resolve(args['checkpoint-out']??path.join(path.dirname(output),path.parse(output).name+'-checkpoint.json'));
-  for(const file of [output,...inputs.map(({value})=>value)]){
-    if(await sameFile(checkpointFile,file))throw new Error('checkpoint output aliases an input/report');
-  }
+  await ensureCheckpointDestination(checkpointFile);
   report.phase='manifest';await persist();
   const manifestBytes=await fs.readFile(args.manifest),run=validateRun(JSON.parse(manifestBytes));
   report.manifest={path:path.resolve(args.manifest),sha256:hash(manifestBytes),runIdentity:await runIdentity(run)};
@@ -148,13 +151,10 @@ try{
       report.phase='checkpoint';await persist();
       const state=await trainerPage.evaluate(()=>window.training.snapshot());
       await validateCheckpoint(run,state);
-      const file=checkpointFile;
-      for(const input of [output,args.manifest,args.resume,args['jax-module']].filter(Boolean)){
-        if(await canonical(file)===await canonical(input))throw new Error('checkpoint output aliases an input/report');
-      }
-      await atomic(file,{schema:'kaminos.training-checkpoint.v1',source:report.source,route:{backend:'webgpu',vendor:args['expected-vendor']},state});
-      const bytes=await fs.readFile(file);await validateCheckpoint(run,JSON.parse(bytes).state);
-      report.checkpoint={path:file,sha256:hash(bytes),update:state.update};report.progress={...report.progress,update:state.update};
+      await ensureCheckpointDestination(checkpointFile);
+      await atomic(checkpointFile,{schema:'kaminos.training-checkpoint.v1',source:report.source,route:{backend:'webgpu',vendor:args['expected-vendor']},state});
+      const bytes=await fs.readFile(checkpointFile);await validateCheckpoint(run,JSON.parse(bytes).state);
+      report.checkpoint={path:checkpointFile,sha256:hash(bytes),update:state.update};report.progress={...report.progress,update:state.update};
       report.phase='release';await persist();
       await trainerPage.evaluate(()=>window.training.dispose());
       report.status=state.update===run.updates?'completed':'checkpointed';break;
