@@ -120,7 +120,7 @@ export default {
     };
     number('Weave direction °','angle',-360,360,1);number('White light azimuth °','lightAzimuth',-360,360,1);number('White light polar °','lightPolar',0,89,.5);
     const play=document.createElement('button');play.type='button';play.onclick=()=>changed({playing:!settings.playing});panel.append(play);
-    const note=document.createElement('p');note.textContent='Orbit or rotate the weave to see the color change. The gallery room approximates the lighting in the published photograph.';panel.append(note);
+    const note=document.createElement('p');note.textContent='Orbit or rotate the weave to see the color change. The gallery room approximates the lighting in the published render.';panel.append(note);
     const heading=document.createElement('h3');heading.textContent='Conventional material';panel.append(heading);
     for(const key of Object.keys(silkDefaults.pbr)){
      if(typeof silkDefaults.pbr[key]==='string'){
