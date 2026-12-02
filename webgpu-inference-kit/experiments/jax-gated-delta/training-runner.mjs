@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
+import {once} from 'node:events';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -68,8 +69,10 @@ try{
     if(!file.startsWith(root+path.sep))return res.writeHead(403).end();
     try{res.setHeader('Content-Type','text/javascript');res.end(await fs.readFile(file));}catch{res.writeHead(404).end();}
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  report.phase='server-start';await persist();
+  await once(server.listen(0,'127.0.0.1'),'listening');
   report.servedRoute='http://127.0.0.1:'+server.address().port+'/';
+  report.phase='browser-launch';await persist();
   const {default:puppeteer}=await import('puppeteer-core');
   browser=await puppeteer.launch({executablePath:executable,headless:true,userDataDir:profile,protocolTimeout:0,args:['--enable-unsafe-webgpu','--use-mock-keychain','--password-store=basic']});
   report.browserPid=browser.process().pid;report.browserVersion=await browser.version();

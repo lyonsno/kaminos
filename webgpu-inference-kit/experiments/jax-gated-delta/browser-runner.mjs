@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
+import {once} from 'node:events';
 import os from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
@@ -16,12 +17,32 @@ if(!args.out)throw new Error('--out must name the caller-owned report');
 const root=path.resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const prefix='/experiments/jax-gated-delta/';
 const output=path.resolve(args.out),nonce=randomUUID();
+// Check before the first report write, including symlinks and hard links.
+async function statIfPresent(file) {
+  try { return await fs.stat(file, {bigint:true}); }
+  catch (error) { if (error.code==='ENOENT') return null; throw error; }
+}
+const outputStat=await statIfPresent(output);
+for (const name of ['jax-module','checks-module','fixture','chrome']) {
+  if (!args[name]) continue;
+  const inputStat=await statIfPresent(args[name]);
+  if (output===path.resolve(args[name])
+      || (outputStat && inputStat && outputStat.dev===inputStat.dev && outputStat.ino===inputStat.ino)) {
+    throw new Error('report output aliases --'+name);
+  }
+}
+
 const report={status:'failed',phase:'preflight',nonce,requested:{backend:'webgpu',vendor:args['expected-vendor'],chrome:args.chrome},
   workload:'tiny deterministic conformance; largest input 48 FP32 elements; no weights or performance comparison',cases:[],errors:[],cleanup:{}};
 let browser,server;
 let config={};
 const external=new Map();let packedExpected;
-const persist=async()=>{await fs.mkdir(path.dirname(output),{recursive:true});await fs.writeFile(output,JSON.stringify(report,null,2)+'\n');};
+const persist=async()=>{
+  await fs.mkdir(path.dirname(output),{recursive:true});
+  const temporary=output+'.'+nonce+'.tmp';
+  await fs.writeFile(temporary,JSON.stringify(report,null,2)+'\n',{flag:'wx'});
+  await fs.rename(temporary,output);
+};
 try{
   await persist();
   if(!['recurrence','q4-lora','packed-affine4','gdn-checkpoint'].includes(args.experiment))throw new Error('unknown experiment');
@@ -76,7 +97,8 @@ try{
     if(!file.startsWith(root+path.sep))return res.writeHead(403).end();
     try{res.setHeader('Content-Type',/\.m?js$/.test(file)?'text/javascript':'application/json');res.end(await fs.readFile(file));}catch{res.writeHead(404).end();}
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  report.phase='server-start';await persist();
+  await once(server.listen(0,'127.0.0.1'),'listening');
   report.requestedRoute='http://127.0.0.1:'+server.address().port+'/';
   report.profile=await fs.mkdtemp(path.join(os.tmpdir(),'eventual-jax-gdn-'));
   report.phase='browser-launch';await persist();
