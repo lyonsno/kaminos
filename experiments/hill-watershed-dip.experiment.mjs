@@ -28,6 +28,12 @@ function mount({panel,document,invoke,section,map,root,redraw}){
   const option=document.createElement('option');option.value=value;option.textContent=name;select.append(option);
  }
  label.append(select);panel.append(label);
+ const stage=document.createElement('select'),stageLabel=document.createElement('label');
+ stageLabel.textContent='Rock stage ';stage.setAttribute('aria-label','Rock stage');
+ for(const [value,name] of [['rockfall','Live rockfall'],['deposit','Formed deposit']]){
+  const option=document.createElement('option');option.value=value;option.textContent=name;stage.append(option);
+ }
+ stageLabel.append(stage);panel.append(stageLabel);
  const summary=document.createElement('p'),status=document.createElement('p');
  summary.setAttribute('role','status');panel.append(summary);
  const mapLabel=document.createElement('label'),mapInput=document.createElement('input'),legend=document.createElement('small');
@@ -47,6 +53,8 @@ function mount({panel,document,invoke,section,map,root,redraw}){
  const sectionLabel=document.createElement('label'),range=document.createElement('input');
  range.type='range';range.setAttribute('aria-label','Section position');range.value=0;
  sectionLabel.textContent='West–east section ';sectionLabel.append(range);panel.append(sectionLabel,graph);
+ const restart=document.createElement('button');restart.type='button';restart.textContent='Restart rockfall';
+ restart.addEventListener('click',()=>invoke('reset').catch(e=>{summary.textContent=e.message;}));panel.append(restart);
  const key=document.createElement('small');key.textContent='Ochre · resistant bed     Green · cover     Brown · weaker rock';panel.append(key);
  const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xdec5a0,transparent:true,opacity:.65}));
  line.name='Geological section trace';line.raycast=()=>{};root.add(line);
@@ -66,9 +74,9 @@ function mount({panel,document,invoke,section,map,root,redraw}){
   line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(positions);redraw();
  }
  const traceLabel=document.createElement('label'),traceInput=document.createElement('input');
- traceInput.type='checkbox';traceLabel.append(traceInput,document.createTextNode(' Trace featured loose block'));panel.append(traceLabel);
+ traceInput.type='checkbox';const traceCaption=document.createTextNode(' Trace featured loose block');traceLabel.append(traceInput,traceCaption);panel.append(traceLabel);
  const trace=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xf3a947}));
- trace.name='Formation path of the largest local block';trace.raycast=()=>{};root.add(trace);
+ trace.name='Featured rock source';trace.raycast=()=>{};root.add(trace);
  function drawTrace(){
   const {ground:g,account:a}=section(),lot=a.liveLots.find(l=>l.id===a.focusId);
   const points=lot.path.map((i,k)=>new THREE.Vector3(g.x0+i%g.n*g.dx,
@@ -79,14 +87,25 @@ function mount({panel,document,invoke,section,map,root,redraw}){
  traceInput.addEventListener('change',drawTrace);
  const sync=()=>{
   const s=section(),a=s.account,g=s.ground;
+  const releasing=a.stage==='rockfall';stage.value=a.stage;restart.hidden=!releasing;
+  traceCaption.textContent=releasing?' Mark featured release site':' Trace featured loose block';
   select.value=String(a.dipDegrees);mapInput.checked=map();legend.hidden=!map();
   if(!range.hasAttribute('max')){range.min=0;range.max=g.n-1;range.step=1;range.value=Math.round(.57*(g.n-1));}
-  summary.textContent=a.releaseCount+' released blocks · '+a.bodyIds.length+' live at this deposit · '+(a.valleyFineMass/1000).toFixed(1)+' t of fines on the valley apron';
+  if(releasing)summary.textContent=a.bodyIds.length+' loose rocks across the watershed · fines awaiting transport';
+  else summary.textContent=a.releaseCount+' released blocks · '+a.bodyIds.length+' live at this deposit · '+(a.valleyFineMass/1000).toFixed(1)+' t of fines on the valley apron';
   draw();drawTrace();
  };
+ stage.addEventListener('change',async()=>{
+  const next=stage.value;stage.disabled=true;select.disabled=true;
+  try{
+   await invoke('setFormation',{stage:next});
+   if(next==='rockfall')await invoke('frameDeposit');
+  }catch(e){summary.textContent=e.message;stage.value=section().account.stage;}
+  finally{stage.disabled=false;select.disabled=false;}
+ });
  select.addEventListener('change',async()=>{
-  const dipDegrees=Number(select.value);select.disabled=true;summary.textContent='Forming watershed…';
-  try{await invoke('setFormation',{dipDegrees});}catch(e){summary.textContent=e.message;select.value=String(section().account.dipDegrees);}finally{select.disabled=false;}
+  const dipDegrees=Number(select.value);select.disabled=true;stage.disabled=true;summary.textContent='Forming watershed…';
+  try{await invoke('setFormation',{dipDegrees});}catch(e){summary.textContent=e.message;select.value=String(section().account.dipDegrees);}finally{select.disabled=false;stage.disabled=false;}
  });
  range.addEventListener('input',draw);
  panel.append(status);
@@ -110,6 +129,9 @@ function drawSurface(g,isMap){
 }
 
 export default {id,title,create:options=>volume.create({...options,watershed:{
- id,title,geometry:drawSurface,map:true,prepare:config=>prepare({dipDegrees:12,...config}),recipe:s=>({dipDegrees:s.account.dipDegrees}),
- settings:['dipDegrees'],basinView,focusView,column,mount
+ id,title,geometry:drawSurface,map:true,
+ prepare:config=>prepare({stage:config.dipDegrees!==undefined||options.inputs?.formationMap?'deposit':'rockfall',dipDegrees:12,...config}),
+ recipe:s=>({dipDegrees:s.account.dipDegrees,stage:s.account.stage}),
+ initialView:s=>s.account.stage==='rockfall'&&!options.inputs?.formationMap?focusView(s):basinView,
+ settings:['dipDegrees','stage'],basinView,focusView,column,mount
 }})};

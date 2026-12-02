@@ -115,16 +115,17 @@ function sourcePlanes(lot,g,dipDegrees){
  return planes;
 }
 
-function looseBlock(lot,x,y,z){
+function looseBlock(lot,x,y,z,atSource=false){
  const shape=buildConvexRock(lot.planes),reference=rockMoments(shape,stoneDensity);
  const planes=shape.planes.map(([a,b,c,d])=>[a,b,c,d-a*reference.center[0]-b*reference.center[1]-c*reference.center[2]]);
  const solid=buildConvexRock(planes),moments=rockMoments(solid,stoneDensity);
  const bottom=Math.min(...solid.positions.filter((_,i)=>i%3===1));
  return {id:lot.id,source:lot.source,bed:1,solid,mass:moments.mass,volume:moments.volume,inertia:moments.inertia,
-  position:[x,y-bottom,z],rotation:[0,0,0,1],velocity:[0,0,0],omega:[0,0,0],anchored:false};
+  position:atSource?[x+reference.center[0],y+reference.center[1],z+reference.center[2]]:[x,y-bottom,z],rotation:[0,0,0,1],velocity:[0,0,0],omega:[0,0,0],anchored:false};
 }
 
-export function formDippingWatershed(formation,{dipDegrees}){
+export function formDippingWatershed(formation,{dipDegrees,stage='deposit'}){
+ if(!['rockfall','deposit'].includes(stage))throw Error('Choose the live rockfall or the formed deposit');
  if(![-12,12].includes(dipDegrees))throw Error('Choose east or west dip (12 degrees)');
  const c=formation.config,n=c.resolution,N=n*n,dx=c.width*scale/(n-1),dz=c.length*scale/(n-1),area=dx*dz;
  const x0=-c.width*scale/2,z0=-c.length*scale/2;
@@ -178,6 +179,30 @@ export function formDippingWatershed(formation,{dipDegrees}){
    joints.get(key).push({i,toe,mass:capMass});
   }
  }
+ const lots=connectedLots(joints,n);
+ for(const lot of lots)lot.planes=sourcePlanes(lot,g,dipDegrees);
+ g.finesBySource=deposits;
+ g.buriedCoarseDepth=new Float64Array(N);
+ if(stage==='rockfall'){
+  // Freeze incision just before loose material is transported. The origin of
+  // each polyhedron is the lower corner of its first contributing column.
+  const bodies=lots.map(lot=>{
+   const first=lot.sourceCells[0][0],x=xAt(first)-dx/2,z=zAt(first)-dz/2;
+   const body=looseBlock(lot,x,bedColumn(geology,x).bottom,z,true);
+   lot.live=true;lot.rest=lot.release;lot.path=[lot.release];lot.travel=0;
+   lot.releaseCenterY=body.position[1];
+   return body;
+  });
+  for(const unit of layers)accounts[unit].fineInTransit=fines[unit].reduce((a,b)=>a+b,0);
+  accounts.cap.localBodies=accounts.cap.coarse;
+  // Frame a cluster containing substantial neighbours for direct manipulation.
+  const weights=bodies.map(b=>bodies.reduce((w,other)=>{
+   const distance=Math.hypot(b.position[0]-other.position[0],b.position[2]-other.position[2]);
+   return w+Math.min(b.mass,other.mass)*Math.max(0,1-distance/2);
+  },0));
+  const focus=lots[weights.indexOf(Math.max(...weights))];
+  return finish(focus,bodies,lots,0);
+ }
  const route=flow(g,c);
  // Route a finite load by source over the eroded surface. Fines split at
  // drainage branches and settle over a longer distance on steeper reaches.
@@ -196,17 +221,15 @@ export function formDippingWatershed(formation,{dipDegrees}){
   }
  }
  spreadFines(g,Object.values(deposits),c.repose);
- g.finesBySource=deposits;
  for(let i=0;i<N;i++){g.cover[i]+=g.fineDeposit[i];g.heights[i]=g.bedrock[i]+g.cover[i];}
  // In this staged episode fines reach the bank first. A waiting piece can
  // be buried in place. Its maximum gravitational potential comes from the
  // bed where it broke, even when newly arrived fines stand above that bed.
- const transport=flow(g,c),lots=connectedLots(joints,n),landed=[];
+ const transport=flow(g,c),landed=[];
  const distance=(i,j)=>Math.hypot(xAt(i)-xAt(j),zAt(i)-zAt(j));
- const buriedDepth=g.buriedCoarseDepth=new Float64Array(N);
+ const buriedDepth=g.buriedCoarseDepth;
  const footprints=new Map();
  for(const lot of lots){
-  lot.planes=sourcePlanes(lot,g,dipDegrees);
   const shape=buildConvexRock(lot.planes),moments=rockMoments(shape,stoneDensity);
   const base=bedColumn(geology,xAt(lot.sourceCells[0][0])-.5*dx).bottom;
   lot.releaseCenterY=base+moments.center[1];
@@ -268,27 +291,31 @@ export function formDippingWatershed(formation,{dipDegrees}){
   accounts.cap.coarseStored-=lot.mass;accounts.cap.localBodies+=lot.mass;
  }
  if(!focus)throw Error('No exposed runout deposit for the live watershed comparison');
- const fx=xAt(focus.rest),fz=zAt(focus.rest);
- const inPatch=i=>Math.max(Math.abs(xAt(i)-fx),Math.abs(zAt(i)-fz));
- const localDepth=new Float64Array(N);
- let low=Infinity,high=-Infinity;
- for(let i=0;i<N;i++){
-  const surface=g.bedrock[i]+g.cover[i]+g.coarseDepth[i];
-  const fraction=clamp((1.95-inPatch(i))/.5,0,1);
-  localDepth[i]=g.cover[i]*fraction;
-  g.heights[i]=surface-localDepth[i];
-  if(fraction){low=Math.min(low,g.heights[i]);high=Math.max(high,surface);}
-  const top=tops[i%n];g.exposed[i]=g.bedrock[i]<=top&&g.bedrock[i]>=top-thickness?1:0;
+ return finish(focus,bodies,liveLots,landed.length-liveLots.length);
+
+ function finish(focus,bodies,liveLots,storedLots){
+  const fx=xAt(focus.rest),fz=zAt(focus.rest);
+  const inPatch=i=>Math.max(Math.abs(xAt(i)-fx),Math.abs(zAt(i)-fz));
+  const localDepth=new Float64Array(N);
+  let low=Infinity,high=-Infinity;
+  for(let i=0;i<N;i++){
+   const surface=g.bedrock[i]+g.cover[i]+g.coarseDepth[i];
+   const fraction=clamp((1.95-inPatch(i))/.5,0,1);
+   localDepth[i]=g.cover[i]*fraction;
+   g.heights[i]=surface-localDepth[i];
+   if(fraction){low=Math.min(low,g.heights[i]);high=Math.max(high,surface);}
+   const top=tops[i%n];g.exposed[i]=g.bedrock[i]<=top&&g.bedrock[i]>=top-thickness?1:0;
+  }
+  const looseSurface={...g,heights:localDepth};
+  const topOfCover=(x,z)=>terrainHeight(g,x,z)+terrainHeight(looseSurface,x,z);
+
+  const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
+  const particles=materializeSoil(g,localDepth,config);
+  const account={stage,dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
+   sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,focusId:focus.id,releaseCount:lots.length,storedLots,
+   exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
+  for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;
+  g.lots=lots;
+  return {ground:g,account,model:{config,bodies,particles,ground:g,weatheredMass:0,history:[],conditioning:{kind:stage==='rockfall'?'released at eroded source':'erosion and gravitational deposition'},source:'pastoral-dipping-watershed'}};
  }
- const looseSurface={...g,heights:localDepth};
- const topOfCover=(x,z)=>terrainHeight(g,x,z)+terrainHeight(looseSurface,x,z);
- for(const body of bodies)high=Math.max(high,body.position[1]+.5);
- const cell=.16,config=volumeConfig({cell,spacing:.10,dimensions:[34,Math.max(16,Math.ceil((high-low+2.4)/cell)),34],origin:[fx-17*cell,low-.8,fz-17*cell]});
- const particles=materializeSoil(g,localDepth,config);
- const account={dipDegrees,geology,jointSpacing,forcing:{seed:c.seed,episodes,incision:c.incision,outlet:'pastoral south boundary'},
-  sources:accounts,bodyIds:bodies.map(b=>b.id),liveLots,focusId:focus.id,releaseCount:lots.length,storedLots:landed.length-liveLots.length,
-  exposedArea:g.exposed.reduce((a,v,i)=>a+(v&&g.cover[i]<.04?1:0),0)*area,focus:[fx,topOfCover(fx,fz),fz],valleyFineMass:0};
- for(let i=0;i<N;i++)if(Math.floor(i/n)/(n-1)>=1-c.apron)account.valleyFineMass+=g.fineDeposit[i]*soilDensity*area;
- g.lots=lots;
- return {ground:g,account,model:{config,bodies,particles,ground:g,weatheredMass:0,history:[],conditioning:{kind:'erosion and gravitational deposition'},source:'pastoral-dipping-watershed'}};
 }

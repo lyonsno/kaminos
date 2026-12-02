@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {decodeFormation} from '../experiments/hill-terrain/formation.mjs';
+import {volumeSpatialConfig} from '../experiments/hill-terrain/volume-spatial.mjs';
+import {packVolumeBodies} from '../experiments/hill-terrain/volume-model.mjs';
 import {makeWatershed} from '../experiments/hill-terrain/watershed.mjs';
 
 const bytes=readFileSync(new URL('../experiments/hill-terrain/cache/pastoral-hill-tors.hill',import.meta.url));
@@ -101,4 +103,33 @@ test('later fines cannot elevate a released slab or give its first reach free gr
   }
  }
  assert.ok(inverted>0 && moving>0);
+});
+
+test('at release every shed remnant enters hillside-wide pile contact once at its source',()=>{
+ for(const dipDegrees of [12,-12]){
+  const {account,model,ground:g}=makeWatershed(formation,{dipDegrees,stage:'rockfall'});
+  assert.ok(model.bodies.length>=100,'the live hillside should use the pile solver population');
+  assert.equal(model.bodies.length,account.releaseCount);
+  assert.equal(account.stage,'rockfall');
+  assert.equal(model.config.collision,'convex');
+  const bins=volumeSpatialConfig(model,packVolumeBodies(model.bodies));
+  for(const [axis,spacing] of [[0,g.dx],[2,g.dz]])assert.ok(bins.dimensions[axis]*bins.width>=(g.n-1)*spacing);
+  const ids=new Set(model.bodies.map(b=>b.id));
+  assert.equal(ids.size,account.releaseCount);
+  const rockMass=model.bodies.reduce((s,b)=>s+b.mass,0);
+  assert.ok(Math.abs(rockMass-account.sources.cap.coarse)<1e-6);
+  assert.equal(account.sources.cap.coarseStored,0);
+  for(const [i,b] of model.bodies.entries()){
+   const l=account.liveLots[i];assert.equal(b.id,l.id);
+   assert.equal(l.travel,0);assert.deepEqual(l.path,[l.release]);assert.equal(b.anchored,false);
+   assert.ok(b.solid.faces.length>=4);
+   const xs=l.sourceCells.map(([i])=>g.x0+i%g.n*g.dx),zs=l.sourceCells.map(([i])=>g.z0+Math.floor(i/g.n)*g.dz);
+   const points=b.solid.faces.flatMap(f=>f.vertices);
+   for(const [axis,coords,delta] of [[0,xs,g.dx],[2,zs,g.dz]]){
+    assert.ok(Math.abs(Math.min(...points.map(p=>p[axis]+b.position[axis]))-(Math.min(...coords)-delta/2))<1e-5);
+   }
+  }
+  for(const a of Object.values(account.sources))assert.ok(Math.abs(a.eroded-a.localBodies-a.fineInTransit)<1e-5);
+  assert.ok(model.particles.length>0);
+ }
 });

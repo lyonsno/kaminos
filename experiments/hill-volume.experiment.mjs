@@ -77,7 +77,7 @@ export default {
   try{asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:model.source,type:'experiment'}});}catch(e){floor.geometry.dispose();floor.material.dispose();await session.dispose();throw e;}
   const sectionView=()=>({position:[4.8,6.9,6.2],target:[.2,3.55,.8],fov:42});
   const basinView=()=>({position:[25,20,29],target:[4,3,-3],fov:42});
-  const defaultView=()=>watershed?.basinView?watershed.basinView:watershed?sectionView():model.config.scale?{position:[model.config.scale.width*1.12,Math.max(5,model.config.scale.height*1.16),model.config.scale.depth*1.11],target:[0,.8,0],fov:42}:model.config.fixture==='hundred-rocks'?{position:[7.5,5.0,8.5],target:[0,.8,0],fov:42}:{position:[4.5,3.1,5.0],target:[0,.55,.45],fov:42};session.setView(inputs.view??defaultView());
+  const defaultView=()=>watershed?.initialView?watershed.initialView(section):watershed?.basinView?watershed.basinView:watershed?sectionView():model.config.scale?{position:[model.config.scale.width*1.12,Math.max(5,model.config.scale.height*1.16),model.config.scale.depth*1.11],target:[0,.8,0],fov:42}:model.config.fixture==='hundred-rocks'?{position:[7.5,5.0,8.5],target:[0,.8,0],fov:42}:{position:[4.5,3.1,5.0],target:[0,.55,.45],fov:42};session.setView(inputs.view??defaultView());
   async function requireSolver(){await starting;if(!solver)throw Error(error||'Material source is not mounted');if(disposed)throw Error('Specimen disposed');return solver;}
   async function runSteps(n,playbackBatch=false){if(!Number.isSafeInteger(n)||n<0)throw Error('Choose a nonnegative physical step count');const s=await requireSolver();if(advancing)throw Error('A material operation is pending');advancing=true;sync();try{if(playbackBatch){await s.advance(n);session.redraw();}else{let remaining=n;while(remaining>0){const batch=playback.plan(remaining),started=performance.now();await s.advance(batch);playback.observe(batch,(performance.now()-started)/1000);remaining-=batch;session.redraw();}}}catch(e){error=e.message;playing=false;throw e;}finally{advancing=false;if(playbackBatch)playback.complete();sync();}return playbackBatch?undefined:read();}
   const stopFrame=session.onFrame(({deltaSeconds})=>{
@@ -114,7 +114,7 @@ export default {
   if(watershed){
    operations.setFormation=async patch=>{
     if(!patch||Object.keys(patch).some(k=>!(watershed.settings??['jointSpacing','exposure']).includes(k)))throw Error('Unknown watershed setting');
-    return resetInitial({...initialConfig,...patch});
+    return resetInitial({...initialConfig,...watershed.recipe?.(section),...patch});
    };
    if(watershed.focusView)operations.frameDeposit=()=>{if(formationMap)operations.setFormationMap(false);session.setView(watershed.focusView(section));session.redraw();return read();};
    if(watershed.map)operations.setFormationMap=value=>{
