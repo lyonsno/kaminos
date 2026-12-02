@@ -51,10 +51,10 @@ function assertRootReadmeCombustionBoundaries(rootReadme) {
   assert.doesNotMatch(rootReadme, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
   // UniMate's browser demo carries a hardware-qualified M4 Max frame-rate note;
   // keep the rest of README.md (including combustion copy) free of fps claims.
-  const withoutUnimateSection = rootReadme.replace(
-    /^## Authored skeletons can steer and animate generated creatures\s*$[\s\S]*?(?=^##\s|$)/m,
-    "",
-  );
+  const withoutUnimateSection = rootReadme
+    .split(/\n(?=##\s)/)
+    .filter((section) => !section.startsWith("## Authored skeletons can steer and animate generated creatures"))
+    .join("\n");
   assert.doesNotMatch(withoutUnimateSection, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
 }
 
