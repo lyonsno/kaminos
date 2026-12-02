@@ -44,3 +44,23 @@ test('the layered paint field occupies neighboring periods with identical materi
   assert.ok(moved>12,'several material sites actually lift');
   assert.ok(acrossBoundary>0,'at least one intact plate crosses a period edge');
 });
+
+test('seated paint conforms to the traced oxide within and between vertices at rest and under load',async()=>{
+  const {createCoatingField}=await import('../experiments/coating-field/source.mjs');
+  const {buildTriangleVisibility}=await import('../scene-light-visibility.mjs');
+  for(const cycle of [0,1,2]){
+    const field=createCoatingField({cycle,repeat:false});
+    const ground=buildTriangleVisibility(field.triangles.filter(t=>t.surface==='oxide'));
+    const attached=field.triangles.filter(t=>t.surface==='underside'&&
+      [t.a,t.b,t.c].every((p,i)=>p.every((x,k)=>Math.abs(x-t.rest[i][k])<1e-11)));
+    assert.ok(attached.length>500);
+    for(const t of attached){
+      for(const weights of [[.2,.3,.5],[.96,.02,.02],[.01,.96,.03],[.015,.015,.97]]){
+        const [x,y,z]=t.a.map((_,j)=>[t.a,t.b,t.c].reduce((s,v,i)=>s+weights[i]*v[j],0));
+        if(Math.max(Math.abs(x),Math.abs(z))>.999)continue;
+        const hit=ground.trace([x,1,z],[0,-1,0]);assert.ok(hit,'every attached film sample has backing');
+        assert.ok(Math.abs(y-hit.position[1]-.0008)<1e-8,'triangle interiors retain the prescribed mating clearance');
+      }
+    }
+  }
+});

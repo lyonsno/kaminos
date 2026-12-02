@@ -58,7 +58,7 @@ function cellBoundary(index) {
   return ring.filter((p,i)=>Math.hypot(p[0]-ring[(i+1)%ring.length][0],p[1]-ring[(i+1)%ring.length][1])>1e-9);
 }
 function freeEdge(index) {
-  const [cx,cz]=sites[index], ring=cellBoundary(index), points=[];
+  const [cx,cz]=sites[index], ring=cellBoundary(index), points=[], boundary=[];
   const erosion=[.033,.11,.025,.04,.048,.09,.045,.065,.028,.04,.13,.16,.09,.19][index];
   for(let i=0;i<ring.length;i++){
     const a=ring[i],b=ring[(i+1)%ring.length];
@@ -67,13 +67,14 @@ function freeEdge(index) {
       const x=mix(a[0],b[0],j/segments),z=mix(a[1],b[1],j/segments);
       const chip=erosion*(.48+1.15*noise(x+.13*index,z,17));
       points.push(warp([mix(x,cx,chip),mix(z,cz,chip)]));
+      boundary.push(warp([x,z]));
     }
   }
-  return points;
+  return {edge:points,boundary};
 }
 
 const templates=sites.map((_,id)=>{
-  const center=warp(sites[id]), edge=freeEdge(id),angle=tau*hash(id,7);
+  const center=warp(sites[id]), {edge,boundary}=freeEdge(id),angle=tau*hash(id,7);
   const dx=Math.cos(angle),dz=Math.sin(angle);
   const axial=edge.map(([x,z])=>(x-center[0])*dx+(z-center[1])*dz);
   const tip=Math.max(...axial),span=tip-Math.min(...axial);
@@ -81,7 +82,7 @@ const templates=sites.map((_,id)=>{
   // Several enamel islands beyond it stay nearly seated at the same global load.
   const exposure=[.70,.35,.43,.86,.96,.85,1,.55,.35,.46,.82,.95,.99,.72][id];
   const moment=(.19+.075*hash(id,5))*exposure,rigidity=.038+.021*hash(id,8);
-  return {id,center,edge,dx,dz,tip,span,moment,rigidity};
+  return {id,center,edge,boundary,dx,dz,tip,span,moment,rigidity};
 });
 const rings=[.23,.43,.60,.72,.82,.90,.96,1];
 const thickness=(x,z)=>.010+.006*noise(x,z,21);
@@ -159,29 +160,37 @@ function layerPatch(out,t,cycle,peakLoad) {
   }
   return {flake:t.id,peelLength:state.peelLength};
 }
-function bedMesh(out) {
-  const n=30,vertices=[];
-  for(let z=0;z<=n;z++){
-    const row=[];
-    for(let x=0;x<=n;x++){
-      const u=-1+period*x/n,v=-1+period*z/n,p=base(u,v);
-      // A continuous periodic grain chart carries detail over both ground seams.
-      const a=Math.PI*u,b=Math.PI*v;
-      row.push({p,rest:p,n:surfaceNormal(base,u,v),oxide:oxide(weather(u,v)),
-        uv:[.46*Math.sin(a)+.18*Math.sin(a+b+.8),.48*Math.sin(b+.63)+.17*Math.cos(a-b)]});
+// The baked oxide and seated underside share every triangle over a flake's
+// footprint. A ring of exposed oxide closes the space to the shared fracture.
+// This preserves contact over face interiors as well as at their vertices.
+function bedVertex(x,z) {
+  const p=base(x,z),a=Math.PI*x,b=Math.PI*z;
+  return {p,rest:p,n:surfaceNormal(base,x,z),oxide:oxide(weather(x,z)),
+    uv:[.46*Math.sin(a)+.18*Math.sin(a+b+.8),.48*Math.sin(b+.63)+.17*Math.cos(a-b)]};
+}
+function bedMesh(out,t) {
+  const [cx,cz]=t.center, count=t.edge.length;
+  let last=[bedVertex(cx,cz)];
+  for(const [ri,r] of [...rings,null].entries()) {
+    const next=r===null?t.boundary.map(([x,z])=>bedVertex(x,z)):
+      t.edge.map(([x,z])=>bedVertex(mix(cx,x,r),mix(cz,z,r)));
+    for(let i=0;i<count;i++){
+      const j=(i+1)%count,id='bed/'+t.id+'/'+ri+'/'+i;
+      if(ri===0)tri(out,id+'/0','oxide',[last[0],next[j],next[i]],'oxide');
+      else{
+        tri(out,id+'/0','oxide',[last[i],next[j],next[i]],'oxide');
+        tri(out,id+'/1','oxide',[last[i],last[j],next[j]],'oxide');
+      }
     }
-    vertices.push(row);
-  }
-  for(let z=0;z<n;z++)for(let x=0;x<n;x++){
-    const a=vertices[z][x],b=vertices[z+1][x],c=vertices[z+1][x+1],d=vertices[z][x+1],id='bed/'+x+'/'+z;
-    tri(out,id+'/0','oxide',[a,b,c],'oxide');tri(out,id+'/1','oxide',[a,c,d],'oxide');
+    last=next;
   }
 }
 export function createCoatingField({cycle=1,repeat=true,peakLoad=1}={}) {
   if(!Number.isFinite(cycle)||cycle<0||cycle>2)throw Error('Load cycle must be in [0, 2]');
   if(!Number.isFinite(peakLoad)||peakLoad<0||peakLoad>1)throw Error('Peak load must be in [0, 1]');
   if(typeof repeat!=='boolean')throw Error('Repeated field must be true or false');
-  const tile=[];bedMesh(tile);
+  const tile=[];
+  for(const t of templates)bedMesh(tile,t);
   const flakes=templates.map(t=>layerPatch(tile,t,cycle,peakLoad));
   tile.sort((a,b)=>a.materialIndex-b.materialIndex);
   const offsets=repeat?[-1,0,1]:[0],triangles=[];
