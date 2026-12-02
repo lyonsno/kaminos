@@ -11,12 +11,14 @@ const words=(...n)=>bytes(...n.map(u32));
 const box=(name,...p)=>{const payload=bytes(...p);return bytes(u32(payload.length+8),utf8(name),payload);};
 const full=(name,v,flags,...p)=>box(name,new Uint8Array([v,flags>>16&255,flags>>8&255,flags&255]),...p);
 const matrix=words(0x10000,0,0,0,0x10000,0,0,0,0x40000000);
-export function muxAvcMp4({width,height,fps,samples,description}){
+export function muxAvcMp4({width,height,fps,samples,description,sourceDurationMs}){
  if(!samples.length||!description?.byteLength)throw Error('MP4 needs encoded frames and the encoder AVC configuration');
  if(width>65535||height>65535)throw Error('AVC sample entry cannot describe these dimensions');
- const timescale=1000000,duration=Math.round(samples.length*timescale/fps);
- const durations=samples.map((s,i)=>Math.round((i+1)*timescale/fps)-Math.round(i*timescale/fps));
- if(durations.some(n=>n<1||n>0xffffffff))throw Error('Frame duration cannot be represented by the MP4 timescale');
+ const timescale=1000000;
+ const timestamp=i=>sourceDurationMs===undefined?Math.round(i*timescale/fps):samples[i]?.timestamp;
+ const duration=sourceDurationMs===undefined?timestamp(samples.length):Math.round(sourceDurationMs*1000);
+ const durations=samples.map((sample,i)=>(timestamp(i+1)??duration)-timestamp(i));
+ if(timestamp(0)!==0||durations.some(n=>!Number.isInteger(n)||n<1||n>0xffffffff))throw Error('Frame duration cannot be represented by the MP4 timescale');
  const groups=[];for(const d of durations){if(groups.at(-1)?.[1]===d)groups.at(-1)[0]++;else groups.push([1,d]);}
  const ftyp=box('ftyp',utf8('isom'),u32(512),utf8('isomiso2avc1mp41'));
  const total=samples.reduce((n,s)=>n+s.data.byteLength,0),header=total+8<=0xffffffff?bytes(u32(total+8),utf8('mdat')):bytes(u32(1),utf8('mdat'),u64(total+16));
@@ -42,8 +44,8 @@ export async function createRecordingSink({settings,pixels,document=globalThis.d
  const base={width:pixels.width,height:pixels.height,framerate:settings.fps,bitrate:Math.round(pixels.width*pixels.height*settings.fps*.14),latencyMode:'realtime',avc:{format:'avc'}};
  let config;for(const codec of ['avc1.42003e','avc1.420034','avc1.42002a']){try{const tested=await VideoEncoder.isConfigSupported({...base,codec});if(tested.supported){config=tested.config;break;}}catch{}}
  if(!config)throw Error('AVC encoding is unavailable at this size/FPS. Choose PNG filmstrip or another output size.');
- let failure=null,description=null,submitted=0;const samples=[];
+ let failure=null,description=null,submitted=0;const samples=[],timestamps=[];
  const encoder=new VideoEncoder({error:error=>{failure=error;},output(chunk,metadata){const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);samples.push({data,key:chunk.type==='key',timestamp:chunk.timestamp});if(metadata?.decoderConfig?.description)description=new Uint8Array(metadata.decoderConfig.description).slice();}});
  encoder.configure(config);
- return {add(canvas,index){if(failure)throw failure;const timestamp=Math.round(index*1000000/settings.fps),duration=Math.round((index+1)*1000000/settings.fps)-timestamp;const frame=new VideoFrame(canvas,{timestamp,duration});try{encoder.encode(frame,{keyFrame:index===0||index%Math.max(1,Math.round(settings.fps*2))===0});submitted++;}finally{frame.close();}},async finish(count){await encoder.flush();if(failure)throw failure;if(samples.length!==count||count!==submitted)throw Error('AVC encoder returned an incomplete sequence');if(samples.some((s,i)=>s.timestamp!==Math.round(i*1000000/settings.fps)))throw Error('AVC encoder reordered frames; this MP4 path requires realtime presentation order');return {blob:muxAvcMp4({...pixels,fps:settings.fps,samples,description}),frameCount:count,codec:config.codec,width:pixels.width,height:pixels.height};},dispose(){if(encoder.state!=='closed')encoder.close();samples.length=0;}};
+ return {add(canvas,index,elapsedMs){if(failure)throw failure;const timestamp=elapsedMs===undefined?Math.round(index*1000000/settings.fps):Math.round(elapsedMs*1000);const duration=Math.round(1000000/settings.fps);timestamps.push(timestamp);const frame=new VideoFrame(canvas,{timestamp,duration});try{encoder.encode(frame,{keyFrame:index===0||index%Math.max(1,Math.round(settings.fps*2))===0});submitted++;}finally{frame.close();}},async finish(count,{sourceDurationMs}={}){await encoder.flush();if(failure)throw failure;if(samples.length!==count||count!==submitted)throw Error('AVC encoder returned an incomplete sequence');if(samples.some((s,i)=>s.timestamp!==timestamps[i]))throw Error('AVC encoder reordered frames; this MP4 path requires realtime presentation order');return {blob:muxAvcMp4({...pixels,fps:settings.fps,samples,description,sourceDurationMs}),frameCount:count,codec:config.codec,width:pixels.width,height:pixels.height};},dispose(){if(encoder.state!=='closed')encoder.close();samples.length=0;}};
 }

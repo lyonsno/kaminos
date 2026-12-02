@@ -37,6 +37,7 @@ export async function installHandProposal({host, session, placeView, isPlaceEdit
   hud.dataset.handProposal = '';
   hud.style.cssText = 'position:absolute;pointer-events:none;z-index:7;transform:translate(-50%,8px);padding:4px 7px;background:#251c13e8;color:#ffe9cc;border-radius:3px;font:12px system-ui;white-space:nowrap';
   const cursor = doc.createElement('div');
+  cursor.dataset.handProposalAim = '';
   cursor.style.cssText = 'position:absolute;pointer-events:none;z-index:7;width:12px;height:12px;box-sizing:border-box;border:2px solid #ffdb9f;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 3px #332013';
   canvas.parentElement.append(hud, cursor);
 

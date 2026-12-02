@@ -4648,6 +4648,9 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_klein_weight(urlparse(self.path).path)
         return super().do_HEAD()
 
+    def hand_clip_source(self):
+        return volume_settings_server_source()
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == '/api/hand-input':

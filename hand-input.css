@@ -27,3 +27,13 @@
 .hand-input-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @keyframes hand-input-sweep{to{transform:translateX(233%)}}
 @media(prefers-reduced-motion:reduce){.hand-input-load:not([value])::after{animation:none;width:100%;opacity:.4}}
+
+#authoring-header .hand-input-clip{display:flex;align-items:center;justify-content:center;gap:4px;padding:5px 7px;min-width:47px;font-size:10px;font-variant-numeric:tabular-nums;box-shadow:inset 1px 0 #383b3e}
+.hand-input-clip::before{content:'';width:7px;height:7px;border:1px solid #bf8b88;border-radius:50%;box-sizing:border-box}
+#authoring-header .hand-input-clip[data-phase=recording]{color:#f4c0b9;background:#47292a}
+.hand-input-clip[data-phase=recording]::before{background:#eb8583;border:0;border-radius:1px}
+#authoring-header .hand-input-clip[data-phase=saved]{color:#99d7c1}
+#authoring-header .hand-input-clip[data-phase=error]{color:#ecb59e}
+#authoring-header .hand-input-clip:disabled{cursor:wait;opacity:.75}
+.hand-input-clip-details{margin:8px 0 0;color:#c1c6ca;font-size:11px;overflow-wrap:anywhere}
+.hand-input-clip-details a{color:#aed0f1}

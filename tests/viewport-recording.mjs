@@ -9,3 +9,31 @@ test('failure after acquisition and cancellation during acquisition restore exac
 test('invalid settings refuse before changing host and codec errors cannot publish success',async()=>{for(const v of [{frames:0},{frames:1.2},{fps:0},{fps:Infinity},{format:'fake'},{columns:0},{tileWidth:0}])assert.throws(()=>checkedRecording(v));let released=0,frame;const rec=createViewportRecording({host:{begin:async()=>({subscribe(fn){frame=fn;return ()=>{};},capture(){throw Error('fire route changed');},release(){released++;}})},makeSink:async()=>({dispose(){}})});const p=rec.start({frames:1});await new Promise(setImmediate);frame();await assert.rejects(p,/fire route changed/);assert.equal(released,1);});
 
 test('recording profiles validate their own options and filename while still capture refuses them',async()=>{const {checkedRenderOutput,captureStill}=await import('../render-output.mjs');const profile=checkedRenderOutput({kind:'recording',filename:'take.mp4',recording:{frames:12,fps:6,format:'mp4'}});assert.equal(profile.filename,'take.mp4');assert.equal(checkedRecording(profile).frames,12);assert.equal(checkedRecording({...profile,filename:'take.png'}).filename,'take.mp4');assert.throws(()=>checkedRenderOutput({...profile,recording:{frames:0}}));await assert.rejects(captureStill({begin(){throw Error('must not enter');}})(profile),/Use viewport recording/);});
+
+test('a diagnostic clip finishes by elapsed time and preserves the actual frame times', async()=>{
+ let listener, stop, elapsed=0;
+ const captured=[];
+ const recorder=createViewportRecording({
+  now:()=>elapsed,
+  scheduleStop(callback,ms){assert.equal(ms,8000);stop=callback;return ()=>{stop=null;};},
+  host:{async begin({liveViewport}){assert.equal(liveViewport,true);return {
+   subscribe(fn){listener=fn;return ()=>{listener=null;};},capture:()=>({canvas:{},receipt:{backend:'webgpu'}}),release(){},
+  };}},
+  makeSink:async()=>({add(canvas,i,ms){captured.push(ms);},finish(count,timing){
+   assert.equal(timing.sourceDurationMs,8000);
+   return {blob:new Blob(['movie']),frameCount:count};
+  },dispose(){}}),
+ });
+ const result=recorder.start({frames:192,fps:24},{durationMs:8000,liveViewport:true});
+ await new Promise(setImmediate);
+ assert.equal(typeof stop,'function');
+ listener();
+ elapsed=160;listener();
+ elapsed=8000;stop();
+ const clip=await result;
+ assert.deepEqual(captured,[0,160]);
+ assert.equal(clip.durationSeconds,8);
+ assert.equal(clip.frameCount,2);
+ assert.equal(listener,null);
+ assert.equal(stop,null);
+});

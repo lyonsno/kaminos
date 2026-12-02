@@ -3399,6 +3399,7 @@ import { installLegacyRangeFields } from './legacy-range-field.mjs';
 import { bindSceneHierarchyRows } from './scene-hierarchy-interaction.mjs';
 import { installAuthoringWorkspace } from './authoring-workspace.mjs';
 import {installHandInput} from './hand-input.mjs';
+import {drawHandClipCues,handClipFrame} from './hand-quick-clip.mjs';
 import {installSceneVisibility,sceneItemVisible as itemVisible,withViewportVisibility,withViewportVisibilityAsync,borrowViewportVisibility} from './scene-visibility.mjs';
 import {checkedRepetition,repetitionDefaults,repetitionMatrices,repetitionCount,withoutRepetitionCopies,disposeRepetitionCopy} from './scene-repetition.mjs';
 import {createSceneRepetitionController,canRepeatSceneObject} from './scene-repetition-controller.mjs';
@@ -3554,7 +3555,7 @@ function syncViewportDisplayControls() {
 // Viewport Preview: the scene at device pixel ratio 1 and the fire's raymarch
 // on the runtime ladder's preview tier (see preview-quality.mjs). Applied
 // when the preference changes; the simulation is not touched.
-let outputCaptureExtent=null,outputCaptureFrame=null,recordingExtent=null,recordingFrameSink=null;
+let outputCaptureExtent=null,outputCaptureFrame=null,recordingExtent=null,recordingFrameSink=null,liveRecordingNextAt=null;
 let appliedViewportQuality=null;
 function syncViewportQuality(syncRendererSize) {
  if(outputCaptureExtent||recordingExtent)return;
@@ -12196,7 +12197,7 @@ async function initScene() {
     };
   };
   installSharedWorkbench();
-  window.kaminosHands=installHandInput({document,scene,camera,onFrame:workbenchSceneFrames.onFrame,redraw:()=>window._kaminosDirty?.(),getGpu:()=>window.kaminosAppGpu()});
+  window.kaminosHands=installHandInput({document,scene,camera,onFrame:workbenchSceneFrames.onFrame,redraw:()=>window._kaminosDirty?.(),getGpu:()=>window.kaminosAppGpu(),clip:{getRecorder:()=>window.kaminosRenderOutput?.recording,getViewport:()=>renderer.domElement}});
 
   let ordinaryDepthEnabled = fireLightFieldRouteParams().get('volume_light_field_scene_depth') === '1'
     || isAuthoredKilnCollisionRoute();
@@ -12400,6 +12401,7 @@ async function initScene() {
     viewProjection?.update();
     syncAuthoredWaterFlameTransport();
     const frameNowMs=performance.now();
+    if(liveRecordingNextAt!==null&&frameNowMs>=liveRecordingNextAt)needsRender=true;
     if(typeof ensureSimFramePlan==='function')ensureSimFramePlan(frameNowMs);
     updateAutomaticFineCoverage(frameNowMs/1000);
     for(const [id,unit] of authoredFireUnits){
@@ -12588,7 +12590,7 @@ async function initScene() {
   };
   const outputProfiles=createOutputProfiles({controller:createUserPreferences()});
   const renderOutput=captureStill({async begin({settings,pixels,signal}){
-    const busy=recordingExtent?'A viewport recording is running':vantageBusy();if(busy)throw Error(busy);
+    const busy=recordingExtent||liveRecordingNextAt!==null?'A viewport recording is running':vantageBusy();if(busy)throw Error(busy);
     if(sceneDocument.state().blocked)throw Error('Restore the scene before rendering output');
     if(workingScene.objects.some(item=>item.type==='splat'))throw Error('Splat overlay output is not supported by the mesh/flame capture');
     const limit=renderer.backend.device?.limits?.maxTextureDimension2D;
@@ -12660,7 +12662,7 @@ async function initScene() {
       }};
     }catch(error){await release();throw error;}
   }});
-  const viewportRecording=createViewportRecording({makeSink:createRecordingSink,host:{async begin({settings,pixels,signal}){
+  const viewportRecording=createViewportRecording({makeSink:createRecordingSink,host:{async begin({settings,pixels,signal,liveViewport}){
     const busy=vantageBusy();if(busy)throw Error(busy);
     if(vantageCaptureHeld||outputCaptureExtent||recordingExtent)throw Error('Another output operation is running');
     if(sceneDocument.state().blocked)throw Error('Restore the scene before recording');
@@ -12675,7 +12677,9 @@ async function initScene() {
     // may borrow rendering quality without replacing them with cockpit inputs.
     const renderingControls=quality=>{const controls=readVolumeControls({quality});return Object.fromEntries(['raySteps','renderScale','adaptiveRays','occupancySkip','viewportPreview'].filter(key=>Object.hasOwn(controls,key)).map(key=>[key,controls[key]]));};
     let released=false,frame=null;
-    const release=()=>{if(released)return;released=true;recordingFrameSink=null;recordingExtent=null;
+    const release=()=>{if(released)return;released=true;recordingFrameSink=null;liveRecordingNextAt=null;
+      if(liveViewport)return;
+      recordingExtent=null;
       // Keep the view reached by navigating a viewport recording. A borrowed
       // scene-camera view goes back to the preceding authoring view.
       if(record){viewProjection.setOrthographic(snapshot.projection.orthographic,{auto:snapshot.projection.auto});camera.zoom=snapshot.zoom;sceneCameras.restoreViewport(snapshot.cameraViewport);sceneCameras.restoreFrameLayout(snapshot.cameraLayout);if(snapshot.cameraViewport.mode!=='camera')writeAuthoredCameraView(snapshot.view);}
@@ -12688,11 +12692,18 @@ async function initScene() {
       if(!d?.active||d.error||d.capturePaused)throw Error(d?.error||'Flame presentation is inactive');
     }};
     try{
-      checkFire();signal.throwIfAborted();recordingExtent=pixels;
-      if(record){sceneCameras.leave({continueFromCamera:true});viewProjection.setOrthographic(false);camera.zoom=1;writeAuthoredCameraView(cameraViewFromRecord(record,pixels.width/pixels.height));}
-      renderer.setPixelRatio(1);syncViewportRendererSize();camera.updateProjectionMatrix();sceneGI.resetHistory('recording-size');
-      volumePrototype?.setControls(renderingControls(settings.quality==='scene'?viewportDisplay.quality:settings.quality));markDirty();
-      return {release,subscribe(listener){recordingFrameSink=value=>{frame=value;listener();};return ()=>{recordingFrameSink=null;};},capture(){
+      checkFire();signal.throwIfAborted();
+      if(!liveViewport){
+        recordingExtent=pixels;
+        if(record){sceneCameras.leave({continueFromCamera:true});viewProjection.setOrthographic(false);camera.zoom=1;writeAuthoredCameraView(cameraViewFromRecord(record,pixels.width/pixels.height));}
+        renderer.setPixelRatio(1);syncViewportRendererSize();camera.updateProjectionMatrix();sceneGI.resetHistory('recording-size');
+        volumePrototype?.setControls(renderingControls(settings.quality==='scene'?viewportDisplay.quality:settings.quality));markDirty();
+      }
+      return {release,subscribe(listener){
+        recordingFrameSink=value=>{frame=value;listener();};
+        if(liveViewport)liveRecordingNextAt=performance.now();
+        return ()=>{recordingFrameSink=null;liveRecordingNextAt=null;};
+      },capture(){
         if(frame?.error)throw frame.error;checkFire();
         const visible=!!activeSceneComposition&&isSceneItemVisible('flame-field');
         if(visible&&!frame?.fire)throw Error('A complete flame frame was not presented');
@@ -12700,7 +12711,15 @@ async function initScene() {
         const ctx=canvas.getContext('2d');ctx.drawImage(host,0,0,canvas.width,canvas.height);
         if(visible&&frame.fire.presentation!=='host-composed'){const volume=frame.fire.canvas;ctx.drawImage(volume,0,0,canvas.width,canvas.height);}
         const overlay=transformControls?.getOverlay?.();if(overlay&&overlay.style.display!=='none'&&overlay.width&&overlay.height)ctx.drawImage(overlay,0,0,canvas.width,canvas.height);
-        return {canvas,receipt:{backend:'webgpu',sceneFrameCount,camera:readAuthoredCameraView(),layers:visible?['mesh','ordinary-emissive-volume',...(frame.fire.presentation==='host-composed'?['authored-water-volume-transport']:[])]:['mesh'],fire:visible?{...frame.fire,canvas:undefined}:null,water:waterFeature.host?{frameCount:waterFeature.host.state().frameCount,paused:!!waterFeature.host.paused}:null}};
+        let diagnostic={};
+        if(liveViewport){
+          liveRecordingNextAt=performance.now()+1000/settings.fps;
+          const cues=drawHandClipCues({document,canvas,viewport:host});
+          diagnostic=handClipFrame(window.kaminosHands,window.kaminosWorkbenchExperiments?.state()?.id??null,cues);
+        }
+        const layers=visible?['mesh','ordinary-emissive-volume',...(frame.fire.presentation==='host-composed'?['authored-water-volume-transport']:[])]:['mesh'];
+        if(diagnostic.cues)layers.push('hand-proposal-cues');
+        return {canvas,receipt:{backend:'webgpu',sceneFrameCount,camera:readAuthoredCameraView(),layers,fire:visible?{...frame.fire,canvas:undefined}:null,water:waterFeature.host?{frameCount:waterFeature.host.state().frameCount,paused:!!waterFeature.host.paused}:null,...diagnostic}};
       }};
     }catch(error){release();throw error;}
   }}});
@@ -12715,7 +12734,7 @@ async function initScene() {
   // listener runs before document-level handlers. Releases are delivered, so a gesture begun before the
   // picture still ends. Dialogs, toolbars and the sub panel keep working. Selection, box selection and
   // framing also check the flag themselves.
-  const holdViewportForVantage=()=>{if(authoringBusy)throw new Error('A scene document action is running');if(vantageCaptureHeld)throw new Error('Another vantage capture is in progress');vantageCaptureHeld=true;const button=document.getElementById('composition-capture');button.disabled=true;const types=['pointerdown','mousedown','click','dblclick'],wait=event=>{const target=event.target;if(target?.tagName==='CANVAS'&&viewportEl.contains(target)&&!target.closest?.('[data-vantage-ignore]')){event.preventDefault();event.stopImmediatePropagation();}};for(const type of types)window.addEventListener(type,wait,{capture:true});return ()=>{for(const type of types)window.removeEventListener(type,wait,{capture:true});vantageCaptureHeld=false;button.disabled=false;};};
+  const holdViewportForVantage=()=>{if(liveRecordingNextAt!==null)throw new Error('A hand clip is recording');if(authoringBusy)throw new Error('A scene document action is running');if(vantageCaptureHeld)throw new Error('Another vantage capture is in progress');vantageCaptureHeld=true;const button=document.getElementById('composition-capture');button.disabled=true;const types=['pointerdown','mousedown','click','dblclick'],wait=event=>{const target=event.target;if(target?.tagName==='CANVAS'&&viewportEl.contains(target)&&!target.closest?.('[data-vantage-ignore]')){event.preventDefault();event.stopImmediatePropagation();}};for(const type of types)window.addEventListener(type,wait,{capture:true});return ()=>{for(const type of types)window.removeEventListener(type,wait,{capture:true});vantageCaptureHeld=false;button.disabled=false;};};
   const vantageCameraMatrices=()=>{camera.updateMatrixWorld();return {projection:camera.projectionMatrix.toArray(),viewInverse:camera.matrixWorldInverse.toArray(),near:camera.near,far:camera.far,coordinateSystem:camera.coordinateSystem,reversedDepth:!!camera.reversedDepth};};
   const vantageTargets=()=>activeSceneComposition&&flameDomainGuide?.box&&!flameDomainGuide.box.isEmpty()?[{id:'flame-field',label:'Fire & smoke',type:'simulation-domain',bounds:{min:flameDomainGuide.box.min.toArray(),max:flameDomainGuide.box.max.toArray()}}]:[];
   try{

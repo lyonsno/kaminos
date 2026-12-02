@@ -1,5 +1,6 @@
 import {createHandInput} from './hand-input-state.mjs';
 import {mountHandInput} from './hand-input-ui.mjs';
+import {mountHandClip} from './hand-quick-clip.mjs';
 import {createHandInputView} from './hand-input-view.mjs';
 import {createHandMeshApp} from './models/mobrecon/hand-mesh-app.js';
 import {readNdjsonResult} from './ndjson-result.mjs';
@@ -19,7 +20,7 @@ async function api(action,body,signal,onProgress) {
   if(!response.ok||value.error)throw Error(value.error??`Hand input HTTP ${response.status}`);
   return value;
 }
-export function installHandInput({document,scene,camera,onFrame,redraw,getGpu}) {
+export function installHandInput({document,scene,camera,onFrame,redraw,getGpu,clip}) {
   const view=createHandInputView({scene,camera,onFrame,redraw});
   let backend=null,retention=null,sessionId=null,config=null;
   const record={
@@ -97,7 +98,8 @@ export function installHandInput({document,scene,camera,onFrame,redraw,getGpu}) 
     present:result=>view.present(result,backend?.faces),clear:()=>view.clear(),
   });
   const ui=mountHandInput({document,input,before:document.getElementById('authoring-search')});
-  const gone=()=>{void input.dispose();};document.defaultView.addEventListener('pagehide',gone,{once:true});
+  const stopClip=clip&&mountHandClip({document,root:ui.root,...clip});
+  const gone=()=>{stopClip?.();void input.dispose();};document.defaultView.addEventListener('pagehide',gone,{once:true});
   return {...input,openSettings:ui.open,closeSettings:ui.close,visualization:view.read,palmFrame:view.palmFrame,
-    async dispose(){document.defaultView.removeEventListener('pagehide',gone);await input.dispose();ui.dispose();view.dispose();}};
+    async dispose(){document.defaultView.removeEventListener('pagehide',gone);stopClip?.();await input.dispose();ui.dispose();view.dispose();}};
 }

@@ -16,6 +16,15 @@ uncalibrated camera-plane presentation,
 not physical world registration. Contextual authoring gestures remain with the
 consuming tool.
 
+Use the **8s** control beside Hands to record a short diagnostic clip of the
+live viewport. Press the same control during recording to stop early. The clip
+includes the rendered hand and the Stockroom aim and grip cues when visible.
+It uses the current viewport without reshaping it and preserves the timing
+between presented frames. The configured evidence folder receives
+`clips/<clip-id>/clip.mp4` and `report.json` together. The report links video
+frames to the already-retained hand capture IDs. The Hands menu also offers
+the last recorded clip as a download.
+
 ## Existing installations
 
 `serve.py` reads `~/.config/kaminos/hands.json`, or the explicit

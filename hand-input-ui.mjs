@@ -88,5 +88,5 @@ export function mountHandInput({document,input,before}) {
     }
     status.dataset.error=String(!!state.error);
   });
-  return {open:()=>open(true),close:()=>open(false),dispose(){unsubscribe();if(tick!==null)win.cancelAnimationFrame(tick);document.removeEventListener('pointerdown',outside);root.remove();}};
+  return {root,open:()=>open(true),close:()=>open(false),dispose(){unsubscribe();if(tick!==null)win.cancelAnimationFrame(tick);document.removeEventListener('pointerdown',outside);root.remove();}};
 }

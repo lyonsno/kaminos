@@ -6,11 +6,13 @@ native weights are referenced in place; capture output belongs to evidenceRoot.
 import atexit
 import base64
 import json
+import math
 import hashlib
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import threading
 import uuid
 
@@ -126,6 +128,49 @@ class HandInputService:
         value={**previous,**payload,'request':request,'source':source}
         metadata.write_text(json.dumps(value,allow_nan=False)+'\n')
         return {'retained':True,'sessionId':payload['sessionId'],'captureId':capture,'source':source}
+    def retain_clip(self, payload, source):
+        clip_id=payload.get('clipId')
+        if not isinstance(clip_id,str) or str(uuid.UUID(clip_id))!=clip_id:
+            raise ValueError('Invalid hand clip ID')
+        frames=payload.get('frames')
+        count=payload.get('frameCount')
+        duration=payload.get('durationSeconds')
+        if not isinstance(frames,list) or type(count) is not int or count<1 or len(frames)!=count:
+            raise ValueError('Hand clip needs every recorded frame receipt')
+        if type(duration) not in (int,float) or not math.isfinite(duration) or duration<=0:
+            raise ValueError('Hand clip needs a positive duration')
+        last=-1
+        for frame in frames:
+            at=frame.get('atMs') if isinstance(frame,dict) else None
+            if type(at) not in (int,float) or not math.isfinite(at) or at<=last or (last==-1 and at!=0):
+                raise ValueError('Hand clip frame times must start at zero and increase')
+            last=at
+        if last>=duration*1000:
+            raise ValueError('Hand clip ends before its final frame')
+        video=base64.b64decode(payload['video'],validate=True)
+        if len(video)<16 or video[4:8]!=b'ftyp' or not 16<=int.from_bytes(video[:4],'big')<=len(video):
+            raise ValueError('Expected a hand clip MP4')
+        root=self.evidence('clips')
+        target=root/clip_id
+        receipt={'clipId':clip_id,'videoPath':str(target/'clip.mp4'),
+                 'reportPath':str(target/'report.json'),'sha256':hashlib.sha256(video).hexdigest()}
+        report={**receipt,'schema':'kaminos.hand-clip.v1','source':source,
+                'startedAt':payload.get('startedAt'),'durationSeconds':duration,
+                'pixels':payload.get('pixels'),'frameCount':count,'frames':frames}
+        encoded_report=json.dumps(report,allow_nan=False,sort_keys=True,indent=2)+'\n'
+        with tempfile.TemporaryDirectory(prefix='.upload-',dir=root) as stage:
+            pending=Path(stage)/'clip'
+            pending.mkdir()
+            (pending/'clip.mp4').write_bytes(video)
+            (pending/'report.json').write_text(encoded_report)
+            try:
+                pending.rename(target)
+            except OSError:
+                if not target.is_dir():
+                    raise
+                if (target/'report.json').read_text()!=encoded_report or (target/'clip.mp4').read_bytes()!=video:
+                    raise ValueError('Clip ID already names different evidence')
+        return receipt
     def open(self, session, on_progress=None):
         identifier(session)
         if not self.status()['wilor']['available']:raise ValueError('WiLoR installation is unavailable')
@@ -203,6 +248,7 @@ def handle(handler, action):
             session=identifier(payload.get('sessionId'))
             return stream_open(handler,owner,session)
         if action=='record':result=owner.retain(payload)
+        elif action=='clip':result=owner.retain_clip(payload,handler.hand_clip_source())
         elif action=='open':result=owner.open(payload.get('sessionId'))
         elif action=='infer':result=owner.infer(payload)
         elif action=='close':result=owner.close(payload.get('sessionId'))

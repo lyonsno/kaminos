@@ -128,3 +128,39 @@ class HandInputFailures(unittest.TestCase):
             self.assertEqual(result['image'],image,'native inference consumes the retained exact source')
 
 if __name__=='__main__':unittest.main()
+
+class HandClipTests(unittest.TestCase):
+    module=HandInputFailures.module
+    def test_clip_retains_video_and_correlated_frames_with_server_identity(self):
+        import base64
+        import hashlib
+        import io
+        module=self.module()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);config=root/'hands.json'
+            config.write_text(json.dumps({'schema':module.SCHEMA,'evidenceRoot':str(root/'evidence')}))
+            module._service=module.HandInputService(config)
+            class Handler:
+                def send_json(self,value,status=200):self.result=status,value
+                def hand_clip_source(self):return {'commit':'served-build'}
+            def post(payload):
+                data=json.dumps(payload).encode()
+                handler=Handler();handler.rfile=io.BytesIO(data);handler.headers={'Content-Length':str(len(data))}
+                module.handle(handler,'clip')
+                return handler.result
+            video=b'\x00\x00\x00\x18ftypisom'+bytes(12)
+            clip={'clipId':'ad6775f7-69be-49d8-aa6e-99982ef99af8',
+                  'video':base64.b64encode(video).decode(),
+                  'frameCount':1,'durationSeconds':.2,
+                  'frames':[{'atMs':0,'hand':{'captureId':'run_4'}}]}
+            status,saved=post(clip)
+            self.assertEqual(status,200)
+            self.assertEqual(Path(saved['videoPath']).read_bytes(),video)
+            self.assertEqual(saved['sha256'],hashlib.sha256(video).hexdigest())
+            report=json.loads(Path(saved['reportPath']).read_text())
+            self.assertEqual(report['source']['commit'],'served-build')
+            self.assertEqual(report['frames'][0]['hand']['captureId'],'run_4')
+            self.assertEqual(post(clip), (200,saved))
+            self.assertEqual(post({**clip,'durationSeconds':.3})[0],400)
+            self.assertEqual(post({**clip,'clipId':'../outside'})[0],400)
+            self.assertEqual(post({**clip,'frameCount':2})[0],400)
