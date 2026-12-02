@@ -80,21 +80,26 @@ test('fallout lands on the rendered pipe coating beyond the bare pipe footprint'
   assert.ok(Math.abs(hit.y-hits[0].point.y)<1e-6);
   const dust=.0000002;
   const total=field.volume()+dust;
-  const previousCoating=field.patches('rail').reduce((sum,p)=>sum+p.volume,0);
   field.emit({x,y:.8,z,volume:dust});
+  for(let i=0;i<120&&!field.parcels.some(p=>p.slide);i++)field.advance(1/30);
+  assert.ok(field.parcels.some(p=>p.slide),'the downward packet contacts the coated flank before shedding');
+  assert.equal(field.patchCount('floor'),0);
   for(let i=0;i<120&&field.active();i++)field.advance(1/30);
   assert.equal(field.active(),false);
-  assert.equal(field.patchCount('floor'),0);
-  close(field.patches('rail').reduce((sum,p)=>sum+p.volume,0),previousCoating+dust);
   close(field.volume(),total);
+  // Restore the seeded contact geometry for the separate upward capture check.
+  const supported=createFlumpf({rail});
+  for(let i=-39;i<39;i++)for(let j=-5;j<=4;j++){
+   supported.add('rail',(i+.5)*supported.pitch,(j+.5)*supported.pitch,.005*supported.pitch**2);
+  }
   const below=hit.y-.004;
-  assert.equal(field.column(x,z,below).support,'floor');
-  field.emit({x,y:below,z,volume:.00001});
-  field.advance(1/30);
-  assert.equal(field.parcels.length,1);
-  for(let i=0;i<120&&field.active();i++)field.advance(1/30);
-  close(field.patches('floor').reduce((sum,p)=>sum+p.volume,0),.00001);
-  close(field.volume(),total+.00001);
+  assert.equal(supported.column(x,z,below).support,'floor');
+  supported.emit({x,y:below,z,volume:.00001});
+  supported.advance(1/30);
+  assert.equal(supported.parcels.length,1);
+  for(let i=0;i<120&&supported.active();i++)supported.advance(1/30);
+  close(supported.patches('floor').reduce((sum,p)=>sum+p.volume,0),.00001);
+  close(supported.volume(),total-dust+.00001);
  } finally {surface.dispose();}
 });
 
@@ -137,7 +142,7 @@ test('sustained fallout leaves a pipe coating and sheds the surplus through the 
  }
  assert.equal(field.active(),false);
  assert.ok(field.patches('rail').length>0,'thin coating remains on the pipe');
- assert.ok(Math.max(...field.patches('rail').map(p=>p.height))<.02,'coating cannot grow into a fin');
+ assert.ok(Math.max(...field.patches('rail').map(p=>p.height))<rail.radius,'coating cannot grow into a fin');
  assert.ok(fellBelowPipe,'excess becomes airborne below the pipe before settling');
  close(field.settlement().railShedVolume,field.patches('floor').reduce((sum,p)=>sum+p.volume,0));
  for(const side of [-1,1]){
@@ -156,4 +161,55 @@ test('ordinary fallout wakes floor slumping at the landing footprint',()=>{
  assert.ok(field.height('floor',x,z)<volume/(size*size));
  assert.ok(field.patches('floor').some(p=>p.u>=.08||p.v>=-.08));
  close(field.volume(),volume);
+});
+
+test('pipe crown depth scales with the local receiving footprint',()=>{
+ function coatedHeight(radius) {
+  const rail={x:0,y:.44,z:.52,radius,length:1.6};
+  const field=createFlumpf({rail});
+  for(let i=0;i<70;i++)field.emit({x:.21,z:rail.z+.002,y:.95,volume:.000016});
+  for(let i=0;i<240&&field.active();i++)field.advance(1/30);
+  close(field.volume(),70*.000016);
+  return Math.max(...field.patches('rail').map(p=>p.height));
+ }
+ const narrow=coatedHeight(.043), wide=coatedHeight(.16);
+ assert.ok(wide>2*narrow,'a wider crown needs to hold a deeper pile');
+ assert.ok(wide<.16,'crown depth stays inside the support scale');
+});
+
+test('sampled roofs keep a pile scaled to their footprint and excess skitters off the edge',()=>{
+ const receivers=[
+  {id:'narrow',pitch:.04,minX:-.4,minZ:0,width:20,depth:3,sample:()=>.6},
+  {id:'wide',pitch:.04,minX:1,minZ:0,width:20,depth:11,sample:()=>.7},
+ ];
+ const field=createFlumpf({receivers});
+ for(const [x,z] of [[.02,.06],[1.42,.22]])for(let i=0;i<60;i++)field.emit({x,z,y:1.1,volume:.00004});
+ let skitter=false, fall=false;
+ for(let i=0;i<360&&field.active();i++){
+  field.advance(1/30);
+  skitter ||= field.parcels.some(p=>p.glide&&p.y>.6);
+  fall ||= field.parcels.some(p=>!p.glide&&Math.abs(p.vz)>0&&p.y<.6);
+ }
+ assert.equal(field.active(),false);
+ assert.equal(field.column(.02,.06,1.1).support,'footprint','narrow geometry receives fallout');
+ const [narrow,wide]=field.footprints.map(surface=>Math.max(...surface.occupied().map(cell=>cell.thickness)));
+ assert.ok(narrow>0 && wide>narrow,'a wide roof needs to hold a deeper pile');
+ assert.ok(narrow<=.06&&wide<=.22,'no column grows taller than its local footprint radius');
+ assert.ok(skitter&&fall,'overflow moves over the support before entering free fall');
+ assert.ok(field.patchCount('floor')>0);
+ close(field.volume(),120*.00004);
+});
+
+test('ash in a pocket with a high lip drains after the lip is reached',()=>{
+ const pitch=.035,start=3*pitch,end=6*pitch,center=(start+end)/2;
+ const field=createFlumpf({rail:null,receivers:[{
+  id:'pocket',pitch,minX:0,minZ:0,width:9,depth:9,
+  sample:(x,z)=>x>start&&x<end&&z>start&&z<end ? .55 : .61,
+ }]});
+ const count=80,volume=.000054;
+ for(let i=0;i<count;i++)field.emit({x:center,z:center,y:.8,volume});
+ for(let i=0;i<420&&field.active();i++)field.advance(1/30);
+ assert.equal(field.active(),false,'overflow cannot keep returning to the same pocket');
+ assert.ok(field.patchCount('floor')>0);
+ close(field.volume(),count*volume);
 });

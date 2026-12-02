@@ -8,7 +8,6 @@ const rail = {x: 0, y: .44, z: -.62, radius: .063, length: 1.6};
 const toolRadius = .16;
 const start = [-1.28, .045, .25];
 const dt = 1 / 30;
-const makeField = () => createFlumpf({rail});
 
 function prime(field) {
   const stride = 2 * field.pitch;
@@ -33,7 +32,21 @@ export default {
     const session = await host.scene.open();
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
-    fixture.name = 'Pipe and ash bed';
+    const kilnField = inputs.fixture === 'kilns';
+    fixture.name = kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
+    let kilnScene;
+    if (kilnField) {
+      try {
+        const {makeKilnFixture} = await import('./flumpf-kiln-fixture.mjs');
+        kilnScene = await makeKilnFixture(fixture);
+      } catch (error) {
+        await session.dispose();
+        throw error;
+      }
+    }
+    const makeField = () => kilnField
+      ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4})
+      : createFlumpf({rail});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
@@ -46,10 +59,15 @@ export default {
       fixture.add(mesh);
       return mesh;
     };
-    supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
-    const pipe = supportMesh(new CylinderGeometry(rail.radius, rail.radius, rail.length, 32), supportMaterial, rail.x, rail.y, rail.z);
-    pipe.rotation.z = Math.PI / 2;
-    for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
+    if (kilnField) {
+      supportMesh(new BoxGeometry(13, .055, 7.2), plateMaterial, 0, -.0275, 0);
+      supportMaterial.dispose();
+    } else {
+      supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
+      const pipe = supportMesh(new CylinderGeometry(rail.radius, rail.radius, rail.length, 32), supportMaterial, rail.x, rail.y, rail.z);
+      pipe.rotation.z = Math.PI / 2;
+      for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
+    }
     const surface = createSupportPatchSurface();
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
@@ -60,20 +78,25 @@ export default {
     tool.name = 'Scraper · drag across the ash';
     tool.position.set(start[0], base + start[1], start[2]);
     let field = makeField();
-    if (inputs.seeded !== false) prime(field);
+    if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
     let status, falloutButton;
+    let intensity = 1;
     const read = () => ({
       route: 'support-local thickness and ballistic packets',
       fixtureId: fixtureAsset.id, toolId: toolAsset.id, tool: last.slice(), fallout,
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
+      ...(kilnField && {
+        kilnCount:kilnScene.kilnCount, partCount:kilnScene.partCount, kilnAsset:kilnScene.kilnAsset,
+        footprintPatches:field.footprints.reduce((sum,support)=>sum+support.count,0), intensity,
+      }),
       ...surface.read(), view: session.readView(),
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     const sync = () => {
-      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${field.patchCount('rail')} pipe patches · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
+      if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
     const redraw = () => {
@@ -112,7 +135,15 @@ export default {
       return k - Math.floor(k);
     };
     const step = () => {
-      if (fallout) {
+      if (fallout && kilnField) {
+        for (const region of kilnScene.emission) for (let i = 0; i < intensity; i++) {
+          const n = emissionTick++;
+          field.emit({
+            x:region.minX + sample(n * 2) * region.width, z:region.minZ + sample(n * 2 + 1) * region.depth,
+            y:region.y, volume:.00011, floorLevel:4,
+          });
+        }
+      } else if (fallout) {
         for (let i = 0; i < 18; i++) {
           const n = emissionTick++;
           const x = (sample(n * 3) - .5) * 1.76;
@@ -127,7 +158,9 @@ export default {
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
       toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView({position:[2.45,base+2.05,3.35], target:[0,base+.16,-.06]});
+      session.setView(kilnField
+        ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
+        : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]});
       redraw();
       session.onFrame(({deltaSeconds}) => {
         const moved = applyMove(position());
@@ -148,6 +181,12 @@ export default {
     }
 
     const operations = {
+      ...(kilnField && {setIntensity(value) {
+        if (!Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive number of parcels per object per step');
+        intensity = value;
+        record({kind:'flumpf.falloutIntensity',phase:'applied',effective:value});
+        return read();
+      }}),
       setFallout(value) {
         if (typeof value !== 'boolean') throw Error('Expected a fallout switch');
         fallout = value;
@@ -170,7 +209,7 @@ export default {
         last = [...start];
         lastScrape = null;
         field = makeField();
-        if (inputs.seeded !== false) prime(field);
+        if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
         tool.position.set(start[0], base + start[1], start[2]);
         host.scene.refreshPresentation(toolAsset);
@@ -183,7 +222,9 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
+        intro.textContent = kilnField
+          ? 'Start fallout and compare what gathers on the small and large kilns, timber, trough and elbow. Increase fallout intensity to put more parcels in flight.'
+          : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
         status.setAttribute('role', 'status');
         const button = (label, run) => {
@@ -194,7 +235,22 @@ export default {
           return b;
         };
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
-        root.append(intro, falloutButton, button('Reset fixture', () => invoke('reset')), status);
+        root.append(intro, falloutButton, button('Reset fixture', () => invoke('reset')));
+        if (kilnField) {
+          const label = document.createElement('label');
+          label.textContent = 'Fallout intensity ';
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '1';
+          input.value = String(intensity);
+          input.addEventListener('change', () => invoke('setIntensity',input.valueAsNumber).catch(error => {
+            input.value = String(intensity);
+            status.textContent = error.message;
+          }));
+          label.append(input);
+          root.append(label);
+        }
+        root.append(status);
         sync();
       },
       async dispose() {

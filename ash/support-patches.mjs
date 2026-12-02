@@ -1,3 +1,4 @@
+import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
 import {intersectRailTile, supportPatchTile} from './support-patch-geometry.mjs';
 
 const tileId = (i, j) => `${i},${j}`;
@@ -52,14 +53,14 @@ function pathContact(x, z, from, to) {
 }
 
 export function createFlumpf({
-  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55},
+  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55}, receivers = [],
 } = {}) {
   if (!(tileSize > 0 && Number.isFinite(tileSize)) || !Number.isSafeInteger(depth) || depth < 0 || depth > 16 ||
-      !rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
-      rail.radius <= 0 || rail.length <= 0 || rail.y < 0) throw Error('Invalid Flumpf supports');
-  rail = Object.freeze({...rail});
-  const railU = rail.length / 2, railV = rail.radius * Math.PI / 2;
-  const crownDepth = Math.min(.018, rail.radius / 4);
+      (rail !== null && (!rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
+      rail.radius <= 0 || rail.length <= 0 || rail.y < 0))) throw Error('Invalid Flumpf supports');
+  rail = rail && Object.freeze({...rail});
+  const railU = (rail?.length ?? 0) / 2, railV = (rail?.radius ?? 0) * Math.PI / 2;
+  const footprints = receivers.map(createFootprintSurface);
   const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
     Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
   const measuredHeight = (support, node, u, v, size) => {
@@ -76,6 +77,7 @@ export function createFlumpf({
   let slopeWork = new Set();
   let slumpedVolume = 0;
   let railShedVolume = 0;
+  let footprintShedVolume = 0;
 
   function wakeSlope(i, j) {
     slopeWork.add(tileId(i, j));
@@ -145,8 +147,18 @@ export function createFlumpf({
 
   function column(x, z, ceiling = Infinity) {
     const floor = height('floor', x, z);
-    const u = x - rail.x;
-    if (Math.abs(u) < railU && ceiling >= rail.y) {
+    let result = {support:'floor', u:x, v:z, y:floor};
+    for (const surface of footprints) {
+      const cell = surface.locate(x,z);
+      if (!cell || cell.y > ceiling) continue;
+      const top = cell.y + cell.thickness;
+      // A packet beginning inside its cell's coat lands at the bare support
+      // below it, rather than tunneling straight through a raised roof.
+      const y = top <= ceiling ? top : cell.y;
+      if (y >= result.y) result = {support:'footprint', surface, cell, y, x, z};
+    }
+    const u = x - (rail?.x ?? 0);
+    if (rail && Math.abs(u) < railU && ceiling >= rail.y) {
       const i = Math.floor(u / tileSize);
       const axial = [i];
       // The rendered endpoints are rounded to f32. At the shared endpoint,
@@ -167,16 +179,17 @@ export function createFlumpf({
           if (hit && (!top || hit.y > top.y)) top = hit;
         }
       }
-      if (top && top.y >= floor) {
+      if (top && top.y >= result.y) {
         return {support: 'rail', ...top, v: clamp(top.v, -railV + 1e-12, railV - 1e-12)};
       }
     }
-    return {support: 'floor', u: x, v: z, y: floor};
+    return result;
   }
 
   function depositColumn(x, z, volume, ceiling = Infinity, floorLevel = depth) {
     const hit = column(x, z, ceiling);
-    add(hit.support, hit.u, hit.v, volume, hit.support === 'rail' ? depth : floorLevel);
+    if (hit.support === 'footprint') landOnFootprint(hit, {volume, floorLevel});
+    else add(hit.support, hit.u, hit.v, volume, hit.support === 'rail' ? depth : floorLevel);
     return hit;
   }
 
@@ -260,9 +273,8 @@ export function createFlumpf({
     const v0 = Math.floor(v / pitch) * pitch;
     const area = railArea(u0, v0, pitch);
     const midArc = (Math.max(v0, -railV) + Math.min(v0 + pitch, railV)) / 2;
-    // A loose coating can hold more at the crown than on a steep flank.
-    // This is a material approximation. Overflow stays in the simulation.
-    const holdingDepth = crownDepth * (.35 + .65 * Math.cos(midArc / rail.radius));
+    const midAxial = (Math.max(u0, -railU) + Math.min(u0 + pitch, railU)) / 2;
+    const holdingDepth = pipeFootprintDepth(railU - Math.abs(midAxial), rail.radius, midArc / rail.radius);
     const overflow = Math.max(0, area * (height('rail', u, v) - holdingDepth) + parcel.volume);
     const retained = parcel.volume - overflow;
     if (retained !== 0) addAt('rail', u, v, retained, depth);
@@ -284,17 +296,65 @@ export function createFlumpf({
     const nextSpeed = speed + gravity * Math.sin(angle) * dt;
     const nextAngle = angle + (speed + nextSpeed) * .5 * dt / radius;
     if (nextAngle < Math.PI / 2) {
+      const clearance = railU - Math.abs(parcel.x - rail.x);
+      const surfaceRadius = rail.radius + Math.min(radius - rail.radius, pipeFootprintDepth(clearance, rail.radius, nextAngle));
       return {
-        ...parcel, y: rail.y + radius * Math.cos(nextAngle), z: rail.z + side * radius * Math.sin(nextAngle),
+        ...parcel, y: Math.min(parcel.y, rail.y + surfaceRadius * Math.cos(nextAngle)),
+        z: rail.z + side * surfaceRadius * Math.sin(nextAngle),
         slide: {...parcel.slide, angle: nextAngle, speed: nextSpeed},
       };
     }
     // Detach on the downhill side, below the pipe's upward receiving surface.
     const fall = Math.max(0, dt - (Math.PI / 2 - angle) * radius / ((speed + nextSpeed) * .5));
     return {
-      x: parcel.x, y: rail.y - nextSpeed * fall - 1e-7, z: rail.z + side * (radius + .045 * fall),
+      x: parcel.x, y: rail.y - nextSpeed * fall - 1e-7, z: rail.z + side * (rail.radius + .045 * fall),
       vx: 0, vy: -nextSpeed, vz: side * .045, volume: parcel.volume, floorLevel: parcel.floorLevel,
     };
+  }
+
+  function landOnFootprint(hit, parcel) {
+    const {surface, cell, x, z} = hit;
+    const retained = surface.land(cell, parcel.volume);
+    settledVolume += retained;
+    const excess = parcel.volume - retained;
+    if (excess > 0) {
+      airborne.push({
+        x, z, y:cell.y + cell.thickness, volume:excess, floorLevel:parcel.floorLevel,
+        glide:{surface, cell},
+      });
+    }
+    return retained;
+  }
+
+  function glideOnFootprint(parcel, dt, pending, landings) {
+    const {surface,cell} = parcel.glide;
+    const next = cell.next;
+    const dx = next.x - parcel.x, dz = next.z - parcel.z;
+    const remaining = Math.hypot(dx,dz);
+    const stride = .8 * dt;
+    const y = cell.drop || next.i === undefined ? cell.y : next.y + next.thickness;
+    if (remaining > stride) {
+      const fraction = stride / remaining;
+      pending.push({
+        ...parcel, x:parcel.x + dx * fraction, z:parcel.z + dz * fraction,
+        y:parcel.y + (y - parcel.y) * fraction,
+      });
+    } else if (cell.drop) {
+      pending.push({
+        x:next.x, z:next.z, y:cell.y - 1e-7,
+        vx:0, vy:-.08, vz:0, volume:parcel.volume, floorLevel:parcel.floorLevel,
+      });
+    } else if (next.i !== undefined) {
+      landings.push({hit:{support:'footprint',surface,cell:next,x:next.x,z:next.z}, parcel});
+    } else {
+      const exitX = next.x - cell.x, exitZ = next.z - cell.z;
+      footprintShedVolume += parcel.volume;
+      pending.push({
+        x:next.x, z:next.z, y:cell.y - 1e-7, volume:parcel.volume,
+        vx:.25 * exitX / surface.pitch, vz:.25 * exitZ / surface.pitch, vy:-.08,
+        floorLevel:parcel.floorLevel,
+      });
+    }
   }
 
   function wakeLanding(u, v, level) {
@@ -322,6 +382,10 @@ export function createFlumpf({
     const landings = [];
     let landed = 0;
     for (const parcel of airborne) {
+      if (parcel.glide) {
+        glideOnFootprint(parcel, dt, pending, landings);
+        continue;
+      }
       if (parcel.slide) {
         pending.push(slideOnRail(parcel, dt));
         continue;
@@ -340,6 +404,8 @@ export function createFlumpf({
     for (const {hit, parcel} of landings) {
       if (hit.support === 'rail') {
         landed += landOnRail(hit, parcel);
+      } else if (hit.support === 'footprint') {
+        landed += landOnFootprint(hit, parcel);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel);
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
@@ -391,9 +457,9 @@ export function createFlumpf({
   }
 
   return {
-    tileSize, pitch, rail, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
+    tileSize, pitch, rail, footprints, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
     active() {return airborne.length > 0 || slopeWork.size > 0;},
-    settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume};},
+    settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume, footprintShedVolume};},
     patchCount(support) {map(support);return totals[support];},
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
     get parcels() {return airborne;},
