@@ -8,11 +8,18 @@ import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const options = { report: { type: 'string' } };
-// Find the caller's destination even when strict validation will reject
-// another argument. A missing value must not turn the next flag into a path.
-const { tokens } = parseArgs({ options, strict: false, tokens: true });
-const reportPath = tokens.findLast(token => token.kind === 'option' && token.name === 'report' &&
-  token.value && (token.inlineValue || !/^-.+/.test(token.value)))?.value;
+const args = process.argv.slice(2);
+// Recover the last usable destination before strict validation. Scan raw
+// arguments so a bare --report never consumes a following report option.
+let reportPath;
+for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+  const arg = args[i];
+  if (arg.startsWith('--report=') && arg.length > '--report='.length) {
+    reportPath = arg.slice('--report='.length);
+  } else if (arg === '--report' && args[i + 1] && !/^-.+/.test(args[i + 1])) {
+    reportPath = args[++i];
+  }
+}
 const root = await realpath(fileURLToPath(new URL('..', import.meta.url)));
 const output = reportPath
   ? resolve(reportPath) : join(await mkdtemp(join(tmpdir(), 'kaminos-flame-birth-light-')), 'report.json');
@@ -127,7 +134,7 @@ async function chromium(route) {
 }
 
 try {
-  parseArgs({ options });
+  parseArgs({ args, options });
   report.phase = 'source';
   const { sourceIdentity } = await import('../models/flux2-klein/cdp-harness.mjs');
   const { verifyEmitterBirthLight } = await import('../tests/helpers/particle-emitter-fixture.mjs');

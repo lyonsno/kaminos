@@ -45,23 +45,29 @@ test('the Flame birth-light oracle detects a refreshed cache and a displaced old
   assert.throws(() => verifyEmitterBirthLight(displaced), /step 2, slot 0: older cohort did not retain its slot/);
 });
 
-for (const priorPass of [false, true]) {
-  test(`invalid CLI arguments write a failure report ${priorPass ? 'over an old pass' : 'at a fresh path'}`, async () => {
-    const scratch = await mkdtemp(join(tmpdir(), 'flame-birth-argument-test-'));
-    try {
-      const output = join(scratch, 'report.json');
-      if (priorPass) await writeFile(output, '{"ok":true,"phase":"verdict","routes":{"chromium":{"ok":true}}}');
-      const cli = fileURLToPath(new URL('../tools/test-flame-birth-light.mjs', import.meta.url));
-      const args = priorPass ? [`--report=${output}`] : ['--report', output];
-      const result = spawnSync(process.execPath, [cli, ...args, '--unknown-option'], { encoding: 'utf8' });
-      assert.equal(result.status, 1, result.stderr);
-      const report = JSON.parse(await readFile(output, 'utf8'));
-      assert.equal(report.ok, false);
-      assert.equal(report.phase, 'arguments');
-      assert.match(report.error, /Unknown option/);
-      assert.deepEqual(report.routes, {});
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
-  });
+const invalidInvocations = [
+  ['unknown option', output => ['--report', output, '--unknown-option'], /Unknown option/],
+  ['missing value before an inline destination', output => ['--report', `--report=${output}`], /argument is ambiguous/],
+  ['missing value before a separate destination', output => ['--report', '--report', output], /argument is ambiguous/],
+];
+for (const [fault, argumentsFor, diagnostic] of invalidInvocations) {
+  for (const priorPass of [false, true]) {
+    test(`${fault} writes a failure report ${priorPass ? 'over an old pass' : 'at a fresh path'}`, async () => {
+      const scratch = await mkdtemp(join(tmpdir(), 'flame-birth-argument-test-'));
+      try {
+        const output = join(scratch, 'report.json');
+        if (priorPass) await writeFile(output, '{"ok":true,"phase":"verdict","routes":{"chromium":{"ok":true}}}');
+        const cli = fileURLToPath(new URL('../tools/test-flame-birth-light.mjs', import.meta.url));
+        const result = spawnSync(process.execPath, [cli, ...argumentsFor(output)], { encoding: 'utf8', env: { ...process.env, TMPDIR: scratch } });
+        assert.equal(result.status, 1, result.stderr);
+        const report = JSON.parse(await readFile(output, 'utf8'));
+        assert.equal(report.ok, false);
+        assert.equal(report.phase, 'arguments');
+        assert.match(report.error, diagnostic);
+        assert.deepEqual(report.routes, {});
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    });
+  }
 }
