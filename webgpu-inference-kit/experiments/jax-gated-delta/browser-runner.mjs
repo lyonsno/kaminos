@@ -59,6 +59,7 @@ try{
   if(report.browserExecutable.includes('/Google Chrome.app/'))throw new Error('installed GUI Chrome is not an automation executable');
   report.sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
   report.sourceDirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim();
+  report.sourceSha256={};
   const checkpointed=args.experiment==='gdn-checkpoint';
   const attention=args.experiment==='blockwise-attention';
   const layer=args.experiment==='qwen-attention-layer';
@@ -87,7 +88,6 @@ try{
     report.sourceSha256[route]=createHash('sha256').update(bytes).digest('hex');
     report.workload='tiny five-token Qwen-shaped full attention block; seven packed projections with rank-3 adapters; no full weights or performance comparison';
   }
-  report.sourceSha256={};
   if(args.experiment==='packed-affine4'){
     for(const [flag,url]of [['jax-module','/_packed/jax.mjs'],['checks-module','/_packed/checks.mjs']]){
       const file=await fs.realpath(args[flag]),bytes=await fs.readFile(file);external.set(url,bytes);

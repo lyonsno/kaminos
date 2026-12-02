@@ -1,6 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,6 +46,9 @@ test('both browser witnesses retain startup identity and cause when loopback bin
   const dir = await scratch(t);
   const preload = path.join(dir, 'deny-loopback.mjs');
   const manifest = path.join(dir, 'manifest.json');
+  const bundle = path.join(dir, 'jax.mjs');
+  const bundleBytes = 'export const runtime = "disposable";\n';
+  await fs.writeFile(bundle, bundleBytes);
   await fs.writeFile(preload, `
     import {Server} from 'node:net';
     Server.prototype.listen = function () {
@@ -54,23 +58,27 @@ test('both browser witnesses retain startup identity and cause when loopback bin
     };
   `);
   await fs.writeFile(manifest, JSON.stringify(await makeTrainingRun({fixtures: [q4Fixture()], updates: 1})));
-  for (const [runner, args] of [
-    ['browser-runner.mjs', ['--experiment', 'gdn-checkpoint']],
-    ['training-runner.mjs', ['--manifest', manifest]],
+  for (const [label, runner, args] of [
+    ['gdn-checkpoint', 'browser-runner.mjs', ['--experiment', 'gdn-checkpoint']],
+    ['qwen-attention-layer', 'browser-runner.mjs', ['--experiment', 'qwen-attention-layer', '--jax-module', bundle]],
+    ['trainer', 'training-runner.mjs', ['--manifest', manifest]],
   ]) {
-    const output = path.join(dir, runner + '.json');
+    const output = path.join(dir, label + '.json');
     const child = run(runner, ['--out', output, '--chrome', process.execPath, ...args], preload);
     assert.equal(child.status, 1, child.stderr);
     const report = JSON.parse(await fs.readFile(output, 'utf8'));
     assert.equal(report.status, 'failed');
-    assert.equal(report.phase, 'server-start', runner);
+    assert.equal(report.phase, 'server-start', label);
     assert.match(report.error.message, /controlled loopback bind failure/);
     assert.equal(report.cleanup.serverClosed, true);
     assert.equal(report.browserPid, undefined);
     if (runner === 'browser-runner.mjs') {
-      assert.equal(report.requested.experiment, 'gdn-checkpoint');
+      assert.equal(report.requested.experiment, label);
       assert.match(report.sourceCommit, /^[a-f0-9]{40}$/);
       assert.ok(Object.keys(report.sourceSha256).length);
+      if (label === 'qwen-attention-layer') {
+        assert.equal(report.sourceSha256['/_packed/jax.mjs'], createHash('sha256').update(bundleBytes).digest('hex'));
+      }
     } else {
       assert.match(report.source.commit, /^[a-f0-9]{40}$/);
       assert.match(report.manifest.sha256, /^[a-f0-9]{64}$/);
