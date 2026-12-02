@@ -80,7 +80,7 @@ export default {
         face.position.y = height / 2;
         back = new Mesh(new BoxGeometry(width + .06, height + .06, .22),
           new MeshStandardMaterial({ color: 0x252d32, roughness: .84 }));
-        back.position.set(0, height / 2, -.112);
+        back.position.set(0, height / 2, -.18);
       } catch (cause) {
         solver?.dispose();
         renderer._attributes.delete(attribute);
