@@ -1,3 +1,4 @@
+import {createFloorHistory} from './floor-surface-history.mjs';
 import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
 import {intersectRailTile, supportPatchTile} from './support-patch-geometry.mjs';
 
@@ -53,7 +54,7 @@ function pathContact(x, z, from, to) {
 }
 
 export function createFlumpf({
-  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55}, receivers = [],
+  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55}, receivers = [], floorHistory = false,
 } = {}) {
   if (!(tileSize > 0 && Number.isFinite(tileSize)) || !Number.isSafeInteger(depth) || depth < 0 || depth > 16 ||
       (rail !== null && (!rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
@@ -68,6 +69,7 @@ export function createFlumpf({
     return support === 'rail' ? node.volume / railArea(u, v, size) : thickness(node, size);
   };
   const pitch = tileSize / 2 ** depth;
+  const history = floorHistory ? createFloorHistory(tileSize,pitch,height) : null;
   const supports = {floor: new Map(), rail: new Map()};
   const totals = {floor: 0, rail: 0};
   const dirty = new Map();
@@ -119,6 +121,7 @@ export function createFlumpf({
     const i = Math.floor(u / tileSize), j = Math.floor(v / tileSize);
     write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
       support === 'rail' ? railArea : null));
+    if (history && support === 'floor') history.materialChanged(u,v,tileSize / 2 ** level);
   }
 
   function height(support, u, v) {
@@ -208,13 +211,16 @@ export function createFlumpf({
     let removed = 0;
     let visited = 0;
 
+    const dx = to[0] - from[0], dz = to[2] - from[2];
+    const span = Math.hypot(dx,dz);
     function cut(node, x, z, size, level) {
       if (!node) return node;
       visited++;
       const u = x + size / 2, v = z + size / 2;
       const contact = pathContact(u, v, from, to);
       if (contact.distance > radius + size * Math.SQRT1_2) return node;
-      if (!node.children && thickness(node, size) <= Math.max(0, Math.min(from[1], to[1]))) return node;
+      const bottom = Math.max(0,Math.min(from[1],to[1]));
+      if (!node.children && thickness(node,size) <= bottom - (history ? 1e-8 : 0)) return node;
       if (level > 0) {
         const half = size / 2;
         const children = branch(node);
@@ -225,9 +231,19 @@ export function createFlumpf({
       if (contact.distance >= radius) return node;
       const retained = Math.min(node.volume, contact.bottom * size * size);
       const volume = node.volume - retained;
+      if (history && contact.bottom <= thickness(node,size) + 1e-8) {
+        const h = retained / (size*size);
+        if (span > 0) {
+          const along = ((u-from[0])*dx+(v-from[2])*dz)/span;
+          const perpendicular = ((v-from[2])*dx-(u-from[0])*dz)/span;
+          const chord = Math.sqrt(Math.max(0,radius*radius-perpendicular*perpendicular));
+          const travel = Math.max(0,Math.min(span,along+chord)-Math.max(0,along-chord));
+          history.record(u,v,h,dx/span,dz/span,travel / .025);
+        } else if (volume > 0) {
+          history.erode(u,v,h);
+        }
+      }
       if (volume <= 0) return node;
-      const dx = to[0] - from[0], dz = to[2] - from[2];
-      const span = Math.hypot(dx, dz);
       const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
       const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
       // The tool pushes the removed layer to the lip. Aggregate packets by
@@ -236,7 +252,12 @@ export function createFlumpf({
       const px = contact.cx + nx * reach, pz = contact.cz + nz * reach;
       const key = tileId(Math.floor(px / landingPitch), Math.floor(pz / landingPitch));
       const previous = displaced.get(key);
-      if (previous) previous.volume += volume;
+      if (previous) {
+        const fraction = volume/(previous.volume+volume);
+        previous.vx += fraction*(nx*.09-previous.vx);
+        previous.vz += fraction*(nz*.09-previous.vz);
+        previous.volume += volume;
+      }
       else displaced.set(key, {x: px, z: pz, y: 0, volume, vx: nx * .09, vz: nz * .09});
       removed += volume;
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
@@ -257,7 +278,7 @@ export function createFlumpf({
     }
     for (const parcel of displaced.values()) {
       parcel.y = height('floor', parcel.x, parcel.z) + .045;
-      emit({...parcel, vy: .2, floorLevel: landingLevel});
+      airborne.push({...parcel, vy: .2, floorLevel: landingLevel, fromScrape:true});
     }
     return {removed, tiles, visited, packets: displaced.size};
   }
@@ -404,6 +425,7 @@ export function createFlumpf({
         landed += landOnFootprint(hit, parcel);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel);
+        if (history && parcel.fromScrape) markLip(hit,parcel);
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
         landed += parcel.volume;
       }
@@ -414,6 +436,21 @@ export function createFlumpf({
     });
     relaxSlopes();
     return landed;
+  }
+
+  // Scrape ejecta only span one or two floor cells on each axis. Their
+  // horizontal landing velocity gives the lip a new direction of its own.
+  function markLip(hit,parcel) {
+    const speed = Math.hypot(parcel.vx,parcel.vz);
+    if (!speed) return;
+    const size = tileSize / 2**parcel.floorLevel;
+    const count = Math.round(size/pitch);
+    const work = (parcel.volume/(size*size))/.012 * speed/.09;
+    const ux = Math.floor(hit.u/size)*size, uz = Math.floor(hit.v/size)*size;
+    for (let j=0;j<count;j++) for (let i=0;i<count;i++) {
+      const x = ux + (i+.5)*pitch, z = uz + (j+.5)*pitch;
+      history.record(x,z,height('floor',x,z),parcel.vx/speed,parcel.vz/speed,work);
+    }
   }
 
   function relaxSlopes() {
@@ -461,7 +498,7 @@ export function createFlumpf({
   }
 
   return {
-    tileSize, pitch, rail, footprints, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
+    tileSize, pitch, rail, footprints, floorHistory:history, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
     active,
     settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume, footprintShedVolume};},
     patchCount(support) {map(support);return totals[support];},

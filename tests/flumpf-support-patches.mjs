@@ -285,3 +285,61 @@ test('on a sloped receiver a falling packet crosses the rendered coating before 
   close(field.volume(),deposit+incoming);
  }finally{surface.dispose();}
 });
+
+test('crossed strokes remember the last contact, burial follows thickness, and bare floor clears it', () => {
+  function crossed(reverse) {
+    const f = createFlumpf({rail:null, depth:4, floorHistory:true});
+    f.add('floor', .32, .32, .08 * .64 ** 2, 0);
+    const cx = .30, cz = .30;
+    const east = [[.08,.05,cz],[.54,.05,cz]];
+    const north = [[cx,.05,.08],[cx,.05,.54]];
+    for (const segment of reverse ? [north,east] : [east,north]) f.sweep(...segment,.105);
+    return f;
+  }
+  const a = crossed(false), b = crossed(true);
+  const x = .30, z = .30;
+  const mark = f => f.floorHistory?.sample(x,z);
+  assert.deepEqual(mark(a)?.direction,[0,1], 'north stroke should remain on the surface');
+  assert.deepEqual(mark(b)?.direction,[1,0]);
+  close(a.height('floor',x,z), b.height('floor',x,z));
+  const initial = mark(a).strength;
+  a.sweep([x,.10,z-.12],[x,.10,z+.12],.12);
+  close(mark(a).strength,initial);
+  a.depositColumn(x,z,.003*a.pitch**2,.3);
+  assert.ok(mark(a).strength > 0 && mark(a).strength < initial);
+  a.depositColumn(x,z,.04*a.pitch**2,.3);
+  assert.equal(mark(a).strength,0);
+  a.sweep([x-.11,0,z],[x+.11,0,z],.12);
+  a.add('floor',x,z,.05*a.pitch**2);
+  assert.equal(mark(a),null);
+  close(b.volume(),.08*.64**2);
+});
+
+test('short drags accumulate the same exposed shear as a continuous pass, including a change of direction', () => {
+  const rub = steps => {
+    const f = createFlumpf({rail:null,tileSize:1,depth:4,floorHistory:true});
+    const c = .40625;
+    f.add('floor',c,c,.08,0);
+    f.sweep([c-.1,.05,c],[c+.1,.05,c],.14);
+    for (let i=0;i<steps;i++) f.sweep([c,.05,c+i*.03/steps],[c,.05,c+(i+1)*.03/steps],.14);
+    return f.floorHistory.sample(c,c);
+  };
+  const one = rub(1), many = rub(8);
+  close(one.strength,many.strength);
+  assert.ok(one.strength < .99 && one.strength > 0,'a short crossing works the previous impression progressively');
+});
+
+test('the scraper lip receives a lateral mark from displaced packets when they land', () => {
+  const f = createFlumpf({rail:null,tileSize:.64,depth:5,floorHistory:true});
+  f.add('floor',.32,.32,.05*.64**2,0);
+  f.sweep([.12,.034,.30],[.50,.034,.30],.09);
+  let steps = 0;
+  while(f.parcels.length && steps++<100) f.advance(1/30);
+  assert.equal(f.parcels.length,0);
+  const samples = [];
+  for (let ix=8;ix<=22;ix++) for(let iz=0;iz<32;iz++) {
+    const x=(ix+.5)*f.pitch,z=(iz+.5)*f.pitch;
+    if(Math.abs(z-.30)>.09) samples.push(f.floorHistory.sample(x,z));
+  }
+  assert.ok(samples.some(mark=>mark?.strength>0 && Math.abs(mark.direction[1])>.9),'a transferred lip should record transverse motion');
+});
