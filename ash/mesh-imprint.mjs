@@ -1,5 +1,7 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
+import {skinSide} from './mesh-contact-contour.mjs';
+const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
 export const imprintSide = 4;
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
@@ -32,7 +34,7 @@ export function coatingHeight(quad,u,v,fraction) {
   return base+(top-base)*fraction;
 }
 
-export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
+export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad ? Math.min(...quad.bare) : base;
   const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
@@ -79,7 +81,13 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
     depths[k]=depth-cut;
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
   }
-  if (!contact) return null;
+  const detailed=detailFloor && !quad && sweep.floorSkin;
+  let skin=detailed && detailed(x,z,pitch,thickness,old,exposure,gain);
+  if (!contact && !skin) return null;
+  if(detailed && !skin){
+    skin=old?.skin??clearFloorSkin;
+    if(exposure<1 && old?.skin) skin={...skin,strength:Uint8Array.from(skin.strength,v=>Math.round(v*exposure))};
+  }
   const mean=Math.max(0,thickness-removed/count);
   let depression=0,peak=0;
   for (let k=0;k<count;k++) {
@@ -88,6 +96,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
     peak=Math.max(peak,depths[k]);
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
+  if (skin) imprint.skin=skin;
   if (shear) imprint.shear=shear;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
   return {mean,removed:removed/count,cutTop,imprint};

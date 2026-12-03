@@ -290,7 +290,7 @@ export function createFlumpf({
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
       if (shoe) {
-        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v));
+        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
         if (!pressed) return node;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;

@@ -37,8 +37,15 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false) {
     material.bumpMap=map;
     material.bumpScale=.0018;
     const packed=texture(map);
-    tone=packed.r;
-    moment=packed.gb.mul(255).sub(128).div(127);
+    // Alpha is geometric area coverage of the retained swept sole. Resolve
+    // its half-coverage contour at pixel scale; keep the mip area at distance.
+    const area=packed.a;
+    const width=fwidth(area).mul(.5).clamp(.025,.49);
+    const edge=smoothstep(float(.5).sub(width),float(.5).add(width),area);
+    const texelSpan=fwidth(positionLocal.xz.div(pitch).mul(8)).length();
+    const coverage=mix(edge,area,smoothstep(.5,1.5,texelSpan));
+    tone=mix(1,packed.r,coverage);
+    moment=packed.gb.mul(255).sub(128).div(127).mul(coverage);
   } else {
     material.vertexColors=true;
     moment=attribute('scrapeShear','vec2');

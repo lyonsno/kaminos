@@ -1,6 +1,8 @@
 import {Box3, DoubleSide, Matrix4, Ray, Vector3} from '../lib/three.core.js';
 import {MeshBVH} from '../lib/three-mesh-bvh.module.js';
 
+import {floorContourSweep} from './mesh-contact-contour.mjs';
+
 const trees = new WeakMap();
 const resolution = 32;
 const empty = 255;
@@ -18,7 +20,7 @@ export function bakeUnderside(root, pose = new Matrix4()) {
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     const frame = pose.clone().multiply(inverseRoot).multiply(node.matrixWorld);
     bounds.union(geometry.boundingBox.clone().applyMatrix4(frame));
-    meshes.push({tree:trees.get(geometry),frame,inverse:frame.clone().invert()});
+    meshes.push({geometry,tree:trees.get(geometry),frame,inverse:frame.clone().invert()});
   });
   const size = bounds.getSize(new Vector3());
   if (!meshes.length || !(size.x>0 && size.z>0)) throw Error('Tool has no projected contact area');
@@ -52,7 +54,8 @@ export function bakeUnderside(root, pose = new Matrix4()) {
     if(q===rows[j]) rowWidths[j]++; else rowNext[j]=Math.min(rowNext[j],q);
     if(q===columns[i]) columnWidths[i]++; else columnNext[i]=Math.min(columnNext[i],q);
   }
-  return {n,values,rows,columns,sampledMinY:bounds.min.y+Math.min(...rows)*size.y/254,rowWidths,columnWidths,rowNext,columnNext,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
+  const floorContour=(from,to,yaw,pitch)=>floorContourSweep(meshes,from,to,yaw,pitch);
+  return {floorContour,n,values,rows,columns,sampledMinY:bounds.min.y+Math.min(...rows)*size.y/254,rowWidths,columnWidths,rowNext,columnNext,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
 }
 
 // Carry = surviving old direction. Weight = the direction acquired on this
@@ -171,5 +174,10 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
     } else y=height(x,z)-Math.min(from[1],to[1]);
     return Number.isFinite(y) ? y : (map.sampledMinY??minY);
   }
-  return {radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
+  let contour;
+  const floorSkin=map.floorContour && ((x,z,pitch,...state)=>{
+    contour??=map.floorContour(from,to,yaw,pitch);
+    return contour(x,z,pitch,...state);
+  });
+  return {floorSkin,radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
 }

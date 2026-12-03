@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
+import {BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
@@ -297,4 +297,46 @@ test('sliding under a stepped sole survives the same exposure at different drag 
     return f.floorHistory.sample(.3225,.3225).imprint.shear[0];
   }
   assert.ok(Math.abs(rubbed(1)-rubbed(12))<1e-5,'the leading high pad and trailing low pad work the same skin');
+});
+
+test('the floor material resolves a curved footprint and the gap between two feet inside a coarse sole texel', () => {
+  const tool=new Group();
+  const slab=new Mesh(new BoxGeometry(.64,.012,.10));
+  slab.position.y=.09;tool.add(slab);
+  const radius=.027, gap=.006, z=.297;
+  for(const x of [-1,1]){
+    const foot=new Mesh(new CylinderGeometry(radius,radius,.04,64));
+    foot.position.set(x*(radius+gap/2),.02,0);tool.add(foot);
+  }
+  const field=createFlumpf({rail:null,floorHistory:true});
+  field.add('floor',.32,.32,.06*.64**2,0);
+  const map=bakeUnderside(tool),point=[.31,.053,z];
+  field.sweep(point,point,map.radius,shoeSweep(map,point,point,0));
+  const display=createSupportPatchSurface();
+  try {
+    display.update(field);
+    const mesh=display.root.children.find(m=>m.material.map);
+    assert.ok(mesh,'an exposed floor mark must reach the renderer');
+    const {data,width}=mesh.material.map.image, texel=.64/width;
+    const mask=(x,v)=>data[4*(Math.floor(v/texel)*width+Math.floor(x/texel))+3]/255;
+    assert.ok(mask(.31,z)<.05,'the six-millimetre open slot must be clear even where the coarse underside bridges it');
+    assert.ok(mask(.30,z)>.95 && mask(.32,z)>.95,'ash under both feet is worked');
+    let partial=0, comparisons=0;
+    for(let j=0;j<width;j++) for(let i=0;i<width;i++){
+      const x=(i+.5)*texel,v=(j+.5)*texel;
+      if(Math.abs(x-point[0])>.065 || Math.abs(v-z)>.034)continue;
+      const value=mask(x,v);
+      if(value>0 && value<1)partial++;
+      const distance=Math.hypot(Math.abs(x-point[0])-(gap/2+radius),v-z);
+      if(Math.abs(distance-radius) > texel){
+        assert.equal(value,distance<radius?1:0,'coverage must follow the two actual round soles');
+        comparisons++;
+      }
+    }
+    assert.ok(partial>15 && comparisons>100,'curved boundaries have partial coverage across texels');
+    const saved=new Uint8Array(data);
+    display.clear();display.update(field);
+    const restored=display.root.children.find(m=>m.material.map).material.map.image.data;
+    assert.deepEqual(restored,saved,'the same retained mark must reconstruct on revisit');
+  } finally {display.dispose();}
 });

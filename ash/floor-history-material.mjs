@@ -4,7 +4,7 @@ import {scrapeGrainMaterial} from './scrape-grain-material.mjs';
 
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
-const grainSamples = 8;
+import {skinSide as grainSamples,coveredFraction} from './mesh-contact-contour.mjs';
 function grain(x,z,mark,pitch) {
   if (mark.imprint) {
     const {relief,worked}=mark.imprint;
@@ -30,7 +30,7 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
   }
   function allocate(id,side,pitch,packing) {
     const pixels = new Uint8Array(side*side*4);
-    const clean=[255,128,128,255];
+    const clean=[255,128,128,0];
     for(let i=0;i<pixels.length;i+=4) pixels.set(clean,i);
     const texture = new DataTexture(pixels,side,side,RGBAFormat);
     texture.magFilter = LinearFilter;
@@ -60,12 +60,13 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
         const imprint=mark?.imprint, shear=imprint?.shear;
         const n=shear ? Math.sqrt(imprint.worked.length) : 0;
         for (let sz=0;sz<grainSamples;sz++) for (let sx=0;sx<grainSamples;sx++) {
-          const value = mark?.strength > 0
-            ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch)
-            : 255;
           const offset = 4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
           const k=Math.floor(sz*n/grainSamples)*n+Math.floor(sx*n/grainSamples);
-          tile.pixels[offset]=value;
+          const skin=imprint?.skin, sk=sz*grainSamples+sx;
+          const worked=skin ? skin.strength[sk]/255*strength : strength;
+          tile.pixels[offset]=skin ? Math.round(255*(1-worked*(.11+Math.min(.30,skin.cut[sk]/field.pitch))))
+            : strength ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch) : 255;
+          tile.pixels[offset+3]=skin ? Math.round(255*coveredFraction(skin.mask[sk])) : mark ? 255 : 0;
           tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??0)*strength);
           tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??0)*strength);
         }
