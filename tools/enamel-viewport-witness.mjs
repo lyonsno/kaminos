@@ -58,16 +58,21 @@ try {
     for (const variant of [...modes, 'compare']) {
       report.phase = group+' '+variant;
       await mode.selectOption(variant);
-      await page.waitForFunction(async variant => {
-        const s = await kaminosWorkbenchExperiments.read();
-        return s.failure || (s.mode === variant && (s.teacherSamples === null || s.teacherSamples >= 12));
+      const s = await page.evaluate(async variant => {
+        const deadline = performance.now() + 60000;
+        while (true) {
+          const state = await kaminosWorkbenchExperiments.read();
+          if (state.failure) throw Error(state.failure);
+          if (state.mode === variant && (state.teacherSamples === null || state.teacherSamples >= 12)) return state;
+          if (performance.now() > deadline) throw Error('Timed out observing '+variant+'; last effective mode '+state.mode);
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
       }, variant);
-      const s = await state();
-      assert.equal(s.failure, null);
+      assert.equal(s.mode, variant);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const name = group+'-'+variant;
       images[variant] = decodePng(await canvas.screenshot({path:join(directory,name+'.png')}));
-      report.frames[name] = {route:s.route, blocks:s.modelBlocks, curved:s.curvedBlocks, samples:s.teacherSamples};
+      report.frames[name] = {mode:s.mode, route:s.route, blocks:s.modelBlocks, curved:s.curvedBlocks, samples:s.teacherSamples};
     }
     const crops = comparisonCrops(images.compare.width, modes.length);
     const scores = crops.map(c => modes.map(m => difference(images.compare, images[m], c)));
