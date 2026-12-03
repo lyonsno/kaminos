@@ -650,6 +650,7 @@ body[data-workspace=authoring].has-assets-panel:has(#authoring-assets[data-exper
 .conditioning-pose{display:grid;grid-template-columns:auto auto;gap:3px;max-width:125px;}
 .conditioning-pose img{width:100%;aspect-ratio:1;object-fit:contain;grid-column:span 2;border-radius:3px;}
 .conditioning-pose strong{grid-column:span 2;}
+.conditioning-poses a,.experiment-heading a{color:#b5d9ff;}
 .conditioning-feedback,.conditioning-poses a{font-size:12px;line-height:1.4;}
 .conditioning-feedback:not(:empty){margin-top:6px;}
 
@@ -663,3 +664,11 @@ body[data-workspace=authoring].has-assets-panel:has(#asset-generate[data-author-
 .conditioning-strip{align-items:stretch;}
 .conditioning-pose{max-width:155px;flex:1 1 115px;}
 @media(max-width:800px){#asset-generate[data-author-poses=true]:not([hidden]){grid-template-columns:minmax(0,1fr);}}
+#asset-generate[data-author-poses=true]:not([hidden]){grid-template-rows:minmax(0,1fr);align-content:stretch;}
+#asset-generate[data-author-poses=true]>:not(#asset-step-image):not(.conditioning-poses){display:none;}
+#asset-generate[data-author-poses=true]>#asset-step-image{grid-area:1 / 1;}
+#asset-generate[data-author-poses=true]>.conditioning-poses{grid-area:1 / 2;}
+#asset-generate[data-author-poses=true] #asset-step-image>h3>span{display:none;}
+#asset-generate[data-author-poses=true] .conditioning-pose{max-width:225px;}
+.conditioning-result-label{grid-column:span 2;font-size:12px;color:#c9cdd0;}
+@media(max-width:800px){#asset-generate[data-author-poses=true]:not([hidden]){grid-template-rows:auto auto;}#asset-generate[data-author-poses=true]>.conditioning-poses{grid-area:2 / 1;}}

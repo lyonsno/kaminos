@@ -28865,7 +28865,7 @@ function setupAuthoringAssets(){
   window.kaminosAssets.conditioningPoses=conditioningPoses;
   const experimentParams=new URLSearchParams(location.search);
   if(experimentParams.has('author_conditioning')||experimentParams.has('conditioning_flight'))workbenchViewerReady.then(openConditioningGenerate).catch(error=>console.error(error));
-  else if(experimentParams.has('image_experiment'))imageExperimentsUI.open(experimentParams.get('image_experiment')).catch(error=>{document.getElementById('asset-status').textContent=error.message;});
+  else if(experimentParams.has('image_experiment'))workbenchViewerReady.then(()=>imageExperimentsUI.open(experimentParams.get('image_experiment'))).catch(error=>{document.getElementById('asset-status').textContent=error.message;});
   else if(experimentParams.get('asset_collection')==='image-experiments')authoringAssetsUI.open('browse').then(()=>authoringAssets.browse('image-experiments'));
 }
 

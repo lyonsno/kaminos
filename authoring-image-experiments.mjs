@@ -104,7 +104,13 @@ export function installImageExperiments({document,controller,assets,assetsUI,his
  addSelect.onfocus=()=>run(loadOptions);
  async function loadOptions(){const data=await experimentRequest('/api/image-experiments');const prior=addSelect.value;addSelect.replaceChildren(node('option','Choose experiment…'),...data.entries.map(doc=>{const e=node('option',doc.title);e.value=doc.id;return e;}));addSelect.firstChild.value='';if(prior)addSelect.value=prior;addOptionsLoaded=true;}
  function captions(m){const p=m.entry?.provenance;if(p?.schema==='kaminos.image-conditioning.v1')return `Shape conditioning · form ${p.conditioning.settings.form} · boundary ${p.conditioning.settings.boundary}`;return p?`${p.model} · seed ${p.seed} · ${p.width} × ${p.height}`:m.role==='reference'?'Reference image':'No generation recipe recorded';}
- async function open(id){await assetsUI.open('browse',{refresh:false});if(!await assets.refresh({browse:false}))throw Error(assets.read().error||'Asset collections are unavailable');await assets.browse('image-experiments');const doc=await controller.open(id);if(doc)address(id);return doc;}
+ async function open(id){
+  await assetsUI.open('browse',{refresh:false});
+  // The native document can be opened while its sibling thumbnails are indexed.
+  if(assets.read().root!=='image-experiments')void assets.browse('image-experiments');
+  void assets.refresh({browse:false});
+  const doc=await controller.open(id);if(doc)address(id);return doc;
+ }
  document.addEventListener('kaminos-assets-mode-change',event=>{
   const doc=controller.read().document;
   if(event.detail.mode==='generate'&&doc&&!busy()){const draft=recipe.read();if(!draft.parent&&!draft.imageParent)run(()=>recipe.joinExperiment({id:doc.id,title:doc.title},{preserveRecipe:true}));}

@@ -37,7 +37,7 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
       const remove=button('Remove',()=>{draft.poses.splice(i,1);invalidate();});remove.setAttribute('aria-label','Remove '+name);
       reopen.disabled=remove.disabled=busy;item.append(image,caption,reopen,remove);
       const result=results.find(row=>row.id==='pose-'+(i+1)+'-s1');
-      if(result){const img=doc.createElement('img');img.src=result.source;img.alt=name+' FLUX result';item.append(img);}
+      if(result){const img=doc.createElement('img');img.src=result.source;img.alt=name+' FLUX result';const label=doc.createElement('span');label.textContent='FLUX.3 result';label.className='conditioning-result-label';item.append(label,img);}
       strip.append(item);
     });
   }
@@ -93,6 +93,6 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
   mode(address.searchParams.has('conditioning_flight')||address.searchParams.has('author_conditioning'));
   paint();
   const flight=address.searchParams.get('conditioning_flight');
-  if(flight||draft.flight)void follow(flight||draft.flight,!!flight);
+  if(flight||draft.flight)void follow(flight||draft.flight,true);
   return {capture};
 }
