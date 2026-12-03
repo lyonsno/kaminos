@@ -1,4 +1,5 @@
 // Capture the additional two-dimensional directions on the exact baseline teacher.
+import {runReported} from './angular-enamel-receipt.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -7,20 +8,16 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {training,held,rayAt} from '../experiments/coating-field/angular-sampling.mjs';
 import {pilot,admitPilot,chartAddress} from '../experiments/coating-field/tracked-fit.mjs';
-const [oldDir,out]=process.argv.slice(2),root=fileURLToPath(new URL('../',import.meta.url));
+const [oldDir,out,failure]=process.argv.slice(2),root=fileURLToPath(new URL('../',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
-await fs.mkdir(out,{recursive:true});
 const receipt={schema:'kaminos.angular-enamel-capture.v1',phase:'admission',job:process.env.GREENROOM_JOB_ID,frames:[],training,held};
-const file=path.join(out,'angular-capture.json');
-await fs.writeFile(file,JSON.stringify(receipt),{flag:'wx'});
-async function save(){await fs.writeFile(file+'.part',JSON.stringify(receipt,null,2));await fs.rename(file+'.part',file);}
 async function writeBlock(name,array){
   if(!array.every(Number.isFinite))throw Error('Nonfinite '+name);
   const b=Buffer.from(array.buffer),file=name+'.f32';await fs.writeFile(path.join(out,file),b);
   return {file,words:array.length,sha256:sha(b)};
 }
-try{
+await runReported(receipt,out,'angular-capture.json',failure,async save=>{
   assert.ok(receipt.job,'Requires a Greenroom allocation');
   const source=admitPilot(JSON.parse(await fs.readFile(path.join(oldDir,'capture.json'))));
   assert.equal(source.fieldRevision,pilot.fieldRevision);receipt.revision=git('rev-parse','HEAD');
@@ -83,5 +80,4 @@ try{
     }
   },{onEvidence:e=>{receipt.effective=e;}});
   assert.equal(receipt.effective.route,'hardware');receipt.phase='complete';delete receipt.active;
-}catch(e){receipt.error=String(e.stack??e);process.exitCode=1;}
-await save();
+});

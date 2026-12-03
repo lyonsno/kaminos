@@ -1,4 +1,5 @@
 // Train and score the alternative on the hardware teacher's captured linear RGB.
+import {runReported} from './angular-enamel-receipt.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -7,10 +8,9 @@ import {training,held} from '../experiments/coating-field/angular-sampling.mjs';
 import {fitDirections,queryCurved} from '../experiments/coating-field/curved-fit.mjs';
 import {pilot,admitPilot,openModel,queryBasis} from '../experiments/coating-field/tracked-fit.mjs';
 import {packChart} from '../experiments/coating-field/live-chart.mjs';
-const [capture,baseline,out]=process.argv.slice(2);
+const [capture,baseline,out,failure]=process.argv.slice(2);
 const start=Date.now(),sha=b=>createHash('sha256').update(b).digest('hex');
 const report={phase:'admission',job:process.env.GREENROOM_JOB_ID,models:{},scores:[],totals:{}};
-await fs.mkdir(out,{recursive:true});
 async function json(dir,name){return JSON.parse(await fs.readFile(path.join(dir,name)));}
 async function block(dir,descriptor,words){
   const {file,sha256}=descriptor;
@@ -20,7 +20,7 @@ async function block(dir,descriptor,words){
   const values=new Float32Array(bytes.buffer,bytes.byteOffset,words);assert.ok(values.every(Number.isFinite));return values;
 }
 async function save(name,obj){await fs.writeFile(path.join(out,name+'.tmp'),JSON.stringify(obj,null,2));await fs.rename(path.join(out,name+'.tmp'),path.join(out,name));}
-try{
+await runReported(report,out,'fit-report.json',failure,async()=>{
   assert.ok(report.job,'Requires a Greenroom allocation');
   const raw=await json(capture,'angular-capture.json'),old=admitPilot(await json(baseline,'manifest.json'));
   assert.equal(raw.schema,'kaminos.angular-enamel-capture.v1');assert.equal(raw.phase,'complete');assert.equal(raw.effective.route,'hardware');assert.equal(raw.baselineRevision,old.captureRevision);
@@ -65,6 +65,5 @@ try{
     }
   }
   report.totals={compared:samples,skipped,rmse:Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,Math.sqrt(v/(3*samples))]))};
-  report.seconds=(Date.now()-start)/1000;report.phase='complete';await save('manifest.json',manifest);
-}catch(e){report.error=String(e.stack??e);process.exitCode=1;}
-await save('fit-report.json',report);
+  report.seconds=(Date.now()-start)/1000;report.phase='publish weights';await save('manifest.json',manifest);report.phase='complete';
+});
