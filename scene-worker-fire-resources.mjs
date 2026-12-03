@@ -1,6 +1,7 @@
+import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authoring.mjs';
 import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneWorkerFireSettingsLoader} from './scene-worker-fire-settings.mjs';
-import {flameSourceInputs,checkedFireSourceRecord} from './scene-fire-domain.mjs';
+import {fireControlOwner,flameSourceInputs,checkedFireSourceRecord} from './scene-fire-domain.mjs';
 import {FLAME_EMITTER_TYPE,createFlameEmitterHandle} from './scene-flame-emitter.mjs';
 import {applySceneObjectTransformState} from './scene-object-state.mjs';
 import {checkedFireRendering} from './scene-fire-render-settings.mjs';
@@ -76,6 +77,64 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    worldSources:controls.worldSmoke==='on'&&controls.emitterSourceLaw==='immersed-source'}):[];
   const key=JSON.stringify(values);if(key!==sourceSignature){volume.setImmersedSources(values);sourceSignature=key;}
  }
+ // The ordinary transform inspector owns emitter pose. Allocation and transport
+ // changes need the grid editor's validation, separate from live scalar edits.
+ const fieldKeys=new Set(FLAME_PROPERTY_GROUPS.filter(group=>['look','motion'].includes(group.view)).flatMap(group=>group.fields.map(([key])=>key)));
+ const emitterKeys=new Set([...FLAME_PROPERTY_GROUPS.filter(group=>group.scope==='emitter'),...FLAME_EMITTER_QUICK_GROUPS].flatMap(group=>group.fields.map(([key])=>key)));
+ function inspectorValues(id){
+  if(!prepared||!documentData)throw Error('Load an authored fire scene before editing');
+  const source=id==='flame-field'?null:ordinary.workingScene.objects.find(row=>row.id===id&&row.type===FLAME_EMITTER_TYPE);
+  if(id!=='flame-field'&&!source)throw Error('Flame source is absent: '+id);
+  const settings={};
+  for(const key of source?emitterKeys:fieldKeys){
+   const entry=(source&&fireControlOwner(key)==='source'?source.emission?.settings?.[key]:null)??prepared.settings.domControls[key];
+   if(entry)settings[key]=entry;
+  }
+  return {source,settings};
+ }
+ const fireInspector={
+  inspect(id){return {id,generation:ordinary.workingScene.generation,settings:structuredClone(inspectorValues(id).settings)};},
+  value(id,key){
+   const {settings}=inspectorValues(id);
+   if(!Object.hasOwn(settings,key))throw Error('Control is unavailable for this fire selection: '+key);
+   return {id,key,value:settings[key].value};
+  },
+  write({id,key,value},ctx){
+   check(ctx);const {source,settings}=inspectorValues(id);
+   if(!Object.hasOwn(settings,key))throw Error('Control is unavailable for this fire selection: '+key);
+   const definition=definitions[key],type=definition.type;
+   if(['range','number'].includes(type)&&(!Number.isFinite(value)||definition.min!==''&&value<Number(definition.min)||key!=='volume-immersed-radius'&&definition.max!==''&&value>Number(definition.max))
+     ||type==='select-one'&&!definition.options.includes(value)
+     ||type==='checkbox'&&typeof value!=='boolean')throw Error('Invalid fire control value: '+key);
+   if(key==='volume-emitter-source-law'&&!['inflow-boundary','immersed-source'].includes(value))throw Error('Reactant fire requires an inflow or immersed source');
+   if(key==='emitter-assay-family'&&value==='cluster')throw Error('Cluster basins cannot be placed as a flame source');
+   shell.authoring.capture(); // Preserve the existing guard against unowned runtime writes.
+   const saved=structuredClone(prepared.settings),local=source&&fireControlOwner(key)==='source';
+   const descriptor={...settings[key],value};
+   if(Object.hasOwn(descriptor,'rawValue'))descriptor.rawValue=String(value);
+   saved.domControls[key]=descriptor;
+   const mapped=loader.mapEdit(saved,plan);
+   if(mapped.clamps.some(entry=>entry.id===key))throw Error('Fire setting would be clamped: '+key);
+   const sources=records(),primary=sources.find(row=>row.id==='flame-emitter')??sources[0];
+   const target=local?sources.find(row=>row.id===id):null;
+   if(target){
+    target.emission??={domainId:'flame-field',settings:{}};
+    target.emission.settings[key]=mapped.settings.domControls[key];
+   }
+   const shared=!local||id===primary?.id;
+   checkSources({...plan,flameSources:sources},shared?mapped:prepared);
+   const previous=prepared,oldEmission=source?.emission;
+   try{
+    if(shared){applyFlameControls(mapped.controls,ctx);prepared={...prepared,...mapped};}
+    if(target)source.emission=target.emission;
+    syncSources();
+   }catch(error){
+    if(target)source.emission=oldEmission;
+    if(shared){applyFlameControls(previous.controls,ctx);prepared=previous;}
+    sourceSignature=null;syncSources();throw error;
+   }
+  },
+ };
  function configure(){
   if(!volume)return;
   const primitives=plan?.volumePrimitives?.primitives??[];
@@ -178,6 +237,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    async afterReplace(data,next,meta){check(meta.context);documentData=data;plan=next;configure();if(volume){await volume.setActive(present()&&ordinary.visible('flame-field'));check(meta.context);await mount(meta.context);}if(waterFeature.setup)await waterOperation(meta.context,()=>waterFeature.restore());},
   },
   authoring:{
+   fireInspector,
    fields:()=>[...(present()?[{id:'flame-field',label:'Fire & smoke'}]:[]),...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[])],
    checkTransform(row,pose){
     if(row.type===FLAME_EMITTER_TYPE){checkedFireSourceRecord({...ordinary.authored.records.serialize(row),transform:pose});return;}
@@ -201,7 +261,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'water.pause'({paused}={},ctx){check(ctx);if(typeof paused!=='boolean')throw Error('Water pause requires a Boolean');if(!waterFeature.host)throw Error('Release water before changing playback');waterFeature.setPaused(paused);return {ui:{water:readWater()}};},
    'water.reset'(_input,ctx){check(ctx);if(!waterFeature.setup)throw Error('Add a water source');waterSignature=null;waterFeature.reset();syncTransport();return {ui:{water:readWater()}};},
   },
-  commands:{'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
+  commands:{'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)await volume.setActive(false);await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };
  return shell;

@@ -206,3 +206,31 @@ test('Workbench playback follows the active volume and can hold and release it',
  }
  await f.resources.retire(f.ctx);
 });
+
+test('worker inspector applies and reopens shared glow and source-owned inlet edits',async()=>{
+ const f=fixture({realLoader:true});await f.resources.initialize(f.ctx);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.loaders.flame(f.plan.flameSources[0],{context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ const inspector=f.resources.authoring.fireInspector;
+ assert.ok(inspector,'the worker must expose authored fire properties');
+ assert.ok(inspector.inspect('flame-field').settings['volume-physical-thermal']);
+ assert.equal(inspector.inspect('flame-field').settings['volume-immersed-fuel'],undefined);
+ inspector.write({id:'flame-field',key:'volume-physical-thermal',value:0.01},f.ctx);
+ assert.equal(f.input.readFlameControls().physicalThermalStrength,0.01);
+ inspector.write({id:'source',key:'volume-immersed-fuel',value:0.37},f.ctx);
+ assert.equal(f.calls.findLast(row=>row[0]==='sources')[1][0].controls.immersedFuel,0.37);
+ const second=structuredClone(f.plan.flameSources[0]);second.id='second';
+ await f.resources.loaders.flame(second,{context:f.ctx});
+ inspector.write({id:'second',key:'volume-immersed-fuel',value:0.51},f.ctx);
+ assert.deepEqual(f.calls.findLast(row=>row[0]==='sources')[1].map(s=>s.controls.immersedFuel),[0.37,0.51]);
+ assert.equal(f.input.readFlameControls().immersedFuel,0.37);
+ assert.throws(()=>inspector.write({id:'source',key:'volume-emitter-source-law',value:'legacy-volume'},f.ctx));
+ const data=buildSceneDocument({...f.resources.authoring.capture(),objects:f.ordinary.workingScene.objects.map(row=>f.ordinary.authored.records.serialize(row))});
+ const restored=planSceneRestore(data);
+ assert.equal(Number(restored.fireSettings.domControls['volume-physical-thermal'].value),0.01);
+ assert.equal(Number(restored.flameSources[0].emission.settings['volume-immersed-fuel'].value),0.37);
+ assert.throws(()=>inspector.write({id:'flame-field',key:'volume-immersed-fuel',value:1},f.ctx));
+ assert.throws(()=>inspector.write({id:'source',key:'volume-immersed-fuel',value:NaN},f.ctx));
+ await f.resources.retire(f.ctx);
+});

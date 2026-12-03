@@ -85,7 +85,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   },
   onPhase(value){
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
-   if(value==='active')report(ui?.fireSettingsWarning??'Scene loaded');
+   if(value==='active'){report(ui?.fireSettingsWarning??'Scene loaded');editor?.render(ui);}
    if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});

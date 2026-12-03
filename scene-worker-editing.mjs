@@ -4,7 +4,7 @@ import {createSceneMaterialOperations} from './scene-material-operations.mjs';
 // One ordered semantic operation may prepare resources asynchronously. Only
 // its live writes enter the existing synchronous foreground service. The page
 // and asset drawer consume the same commands and accepted scene projection.
-export function createSceneWorkerEditing({ordinary,edits,projection,materialDefinitions=[]}) {
+export function createSceneWorkerEditing({ordinary,edits,projection,fireInspector=null,materialDefinitions=[]}) {
  const {workingScene:scene,authored}=ordinary;
  let context=null,lastReceipt=null,insideCommit=false,materialGesture=null;
  const current=()=>{if(!context)throw Error('Scene editing requires its ordered operation context');context.assertCurrent();};
@@ -27,6 +27,14 @@ export function createSceneWorkerEditing({ordinary,edits,projection,materialDefi
    if(!context||insideCommit)return ordinary.materials.write(value);
    return (async()=>{await prepare(()=>ordinary.materials.prepare(value));return commit(()=>ordinary.materials.write(value));})();
   }});
+ let activeFireKey=null;
+ const fireTarget='@fire-inspector';
+ if(fireInspector)edits.register(fireTarget,{
+  read:()=>fireInspector.value(activeFireKey.id,activeFireKey.key),
+  readForReplay:({id,key})=>fireInspector.value(id,key),
+  check:value=>value,
+  write:value=>write(()=>fireInspector.write(value,context)),
+ });
  const materialOperations=createSceneMaterialOperations({materials:ordinary.materials,definitions:materialDefinitions,
   selected:id=>scene.find(id??scene.selection.activeId),assertAvailable:current,prepare,
   apply:(value,label)=>commit(()=>{
@@ -91,6 +99,19 @@ export function createSceneWorkerEditing({ordinary,edits,projection,materialDefi
   }finally{prepared?.dispose();}
  }
  const commands={
+  ...(fireInspector?{'fire.edit':(input,ctx)=>operation(ctx,async()=>{
+   const {id,key}=input;
+   await commit(()=>{
+    if(scene.selection.ids.length!==1||scene.selection.activeId!==id)throw Error('Select this fire object before editing it');
+    if(input.generation!==scene.generation)throw Error('The selected fire scene changed before this edit');
+    if(edits.state().active)throw Error('Finish the active scene edit first');
+    edits.assertCanRecordApplied(fireTarget);
+    const before=fireInspector.value(id,key);
+    fireInspector.write(input,ctx);activeFireKey={id,key};
+    edits.recordApplied(fireTarget,before,fireInspector.value(id,key),'Edit '+key);
+   });
+   return fireInspector.inspect(id);
+  })}:{}),
   'scene.importAsset':(input,ctx)=>operation(ctx,()=>insert(sourceRecord(input))),
   'scene.remove':(input,ctx)=>operation(ctx,async()=>{
    const id=input?.id??scene.selection.activeId;

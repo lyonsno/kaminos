@@ -62,10 +62,10 @@ export function prepareSceneWorkerFireSettings(saved,{schema,definitions,mapping
 // document's fire records own every saved coefficient. Never replace those
 // records with the current basin or publish an applied-scene marker here.
 export function createSceneWorkerFireSettingsLoader({definitions,mappingOptions,fetch:request=globalThis.fetch}={}){
- let schemaPromise=null;const receipts=new Map();
+ let canonicalSchema=null,schemaPromise=null;const receipts=new Map();
  const schema=()=>schemaPromise??=(async()=>{
   const response=await request('/volume-settings-preset-schema-v2.json',{cache:'no-store'});
-  if(!response.ok)throw Error('Fire settings schema lookup failed');return response.json();
+  if(!response.ok)throw Error('Fire settings schema lookup failed');return canonicalSchema=await response.json();
  })().catch(error=>{schemaPromise=null;throw error;});
  async function readReceipt(presetRef,canonical,context){
   let pending=receipts.get(presetRef);
@@ -80,7 +80,11 @@ export function createSceneWorkerFireSettingsLoader({definitions,mappingOptions,
   if(receipt.preset.domControls['emitter-assay-family']?.value==='cluster')throw Error('Cluster basins have no placeable flame source; use Workbench for that route');
   return receipt;
  }
- return Object.freeze({async prepare(plan,context){
+ return Object.freeze({mapEdit(saved,plan){
+  if(!canonicalSchema)throw Error('Load authored fire settings before editing');
+  const options=typeof mappingOptions==='function'?mappingOptions(plan):mappingOptions;
+  return prepareSceneWorkerFireSettings(saved,{schema:canonicalSchema,definitions,mappingOptions:options,volumeSceneRequested:saved.volumeSceneRequested});
+ },async prepare(plan,context){
   context.assertCurrent();if(!plan.composition&&!plan.fireSettings)return null;
   const canonical=await schema();context.assertCurrent();
   let receipt=null;const presetId=plan.composition?.flame?.presetId;

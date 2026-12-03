@@ -7,7 +7,7 @@ import {createSceneWorkerEditing} from './scene-worker-editing.mjs';
 
 // Authored state stays with the real worker registry. The page receives plain
 // records only, and these synchronous edits use the existing Kit boundaries.
-export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],checkTransform=()=>{},changed=()=>{},editing=false,materialDefinitions=[]}){
+export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],checkTransform=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
  const scene=ordinary.workingScene;
  let workflow=null;
  function entry(id){const row=scene.find(id);if(!row)throw Error('Scene object is absent: '+id);return row;}
@@ -23,7 +23,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],checkTr
   return {...snapshot,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
  }
  const reply=()=>({ui:projection()});
- if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
+ if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
  const commands={
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input});
    const target=assemblySelection({ids:id?[id]:[],activeId:id},scene.groups).activeId;
