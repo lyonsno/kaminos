@@ -220,3 +220,9 @@ changing its authored settings. Existing `postprocessing.ao` and browser-local
 settings remain supported, including legacy intensity-from-scale and
 falloff-from-farBlend restoration. GTAO/combined-GI shading keeps its existing
 rendering owner. Depth-of-field remains the existing placeholder.
+
+### Pick a surface point and compare viewing directions
+
+For a posed specimen mesh, import `createSurfaceViewPair` from `surface-view-pair.mjs`. Supply the mesh, active perspective camera, scene session's `readView` and `setView`, and a visibility callback for the registered specimen. Pass viewport NDC and a signed turn in degrees to `pick`. Calling `show('A')` or `show('B')` then centers the same local point. The camera moves around the specimen's local X axis, preserving the incoming unit ray's X component. The result reports the effective ray X and whether another part of the specimen hides the point.
+
+To expose it in a Workbench experiment, bind its normal operations for picking and showing a pose to `pickViewPair` and `showViewPair`. Mount `mountSurfaceViewPair` from `surface-view-pair-controls.mjs` with the control parent, document, renderer canvas, operation invocation, `read`, `observationState`, a per-frame subscription and an experiment setup link builder. Store `read()` alongside the source and lighting configuration. After rebuilding the same posed specimen, `restore(recipe)` checks the saved point and returns the active comparison. Call `clear()` when changing the source or pose in ways that change material correspondence. The marker responds to native visibility, transform, camera and projection edits. Visibility is evaluated against the registered specimen.
