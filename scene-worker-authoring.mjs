@@ -7,7 +7,7 @@ import {createSceneWorkerEditing} from './scene-worker-editing.mjs';
 
 // Authored state stays with the real worker registry. The page receives plain
 // records only, and these synchronous edits use the existing Kit boundaries.
-export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,checkTransform=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
+export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
  const scene=ordinary.workingScene;
  let workflow=null;
  function entry(id){const row=scene.find(id);if(!row)throw Error('Scene object is absent: '+id);return row;}
@@ -25,11 +25,16 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
  }
  const reply=()=>({ui:projection()});
  if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
+ const domainTarget='@flame-domain';
+ if(domainPlacement)edits.register(domainTarget,{
+  read:domainPlacement.read,check:value=>value,
+  write:value=>workflow?workflow.write(()=>domainPlacement.write(value)):domainPlacement.write(value),
+ });
  let placement=null;
  function settlePlacement(commit){
   if(!placement)return;
-  placement=null;
   if(commit)edits.commit();else edits.cancel();
+  placement=null;
  }
  const commands={
   'scene.placement'(input,ctx){
@@ -37,16 +42,23 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    const selected=scene.selection.ids.length===1&&scene.selection.activeId===id;
    if(phase==='begin'){
     if(!selected||edits.state().active)throw Error('Choose one object and finish the current edit');
-    const before=sceneObjectTransformState(entry(id).object);
+    const domain=id==='flame-field'&&domainPlacement;
+    const before=domain?domainPlacement.read():sceneObjectTransformState(entry(id).object);
     if(!['position','rotation','scale'].every(key=>before[key].every((v,i)=>v===input.before?.[key]?.[i])))throw Error('Object moved before placement began');
-    edits.begin(id,'Transform '+(entry(id).label??id));placement={id,token:crypto.randomUUID(),generation:scene.generation};
+    edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));placement={id,token:crypto.randomUUID(),generation:scene.generation};
     return {...reply(),token:placement.token};
    }
-   if(!placement||placement.token!==input.token||placement.id!==id||placement.generation!==scene.generation||edits.state().active?.id!==id)throw Error('Placement has ended');
+   if(!placement||placement.token!==input.token||placement.id!==id||placement.generation!==scene.generation||edits.state().active?.id!==(id==='flame-field'?domainTarget:id))throw Error('Placement has ended');
    if(!selected||phase==='cancel'){settlePlacement(false);return reply();}
    if(phase==='commit'){settlePlacement(true);return reply();}
    if(phase!=='preview')throw Error('Unknown placement operation');
-   try{edits.preview(validate(id,input.pose));}catch(error){settlePlacement(false);throw error;}
+   try{
+    if(id==='flame-field'){
+     const pose=checkedPose(input.pose),before=edits.state().active.before;
+     const moved=['position','scale','rotation'].some(key=>pose[key].some((v,i)=>v!==before[key][i]));
+     edits.preview({...pose,followSource:moved?false:before.followSource});
+    }else edits.preview(validate(id,input.pose));
+   }catch(error){settlePlacement(false);throw error;}
    return reply();
   },
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input,domainGuide});

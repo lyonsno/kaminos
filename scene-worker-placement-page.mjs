@@ -4,7 +4,7 @@ import {installScenePlacementTools} from './scene-placement-tools.mjs';
 // on the page. The worker owns previews, confirmation, cancellation and history.
 export function installWorkerPlacement({viewport,camera,controls,page,readUi,frameSelected,report}){
  let gesture=null,settlement=null,tools;
- const row=()=>{const ui=readUi();return ui?.selection?.ids.length===1?ui.objects?.find(obj=>obj.id===ui.selection.activeId):null;};
+ const row=()=>{const ui=readUi();return ui?.selection?.ids.length===1?(ui.objects?.find(obj=>obj.id===ui.selection.activeId)??ui.fields?.find(field=>field.id===ui.selection.activeId&&field.transform)):null;};
  const request=async input=>{const {output}=await page.request('scene.placement',input).completion;return output.value??output;};
  function begin(id){
   if(gesture||settlement)throw Error('Finish the current placement');

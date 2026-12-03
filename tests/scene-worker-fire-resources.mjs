@@ -306,3 +306,40 @@ test('scene-owned particle appearance restores and captures a live edit',async()
  assert.equal(boundary.widthWorld,null);
  await f.resources.retire(f.ctx);
 });
+
+test('placing the fire domain resizes the live volume and keeps emitter world placement',async()=>{
+ const f=fixture();await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.loaders.flame(f.plan.flameSources[0],{context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ const owner=f.resources.authoring,field=owner.fields().find(row=>row.id==='flame-field');
+ assert.deepEqual(field.transform,{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]});
+ const placed={...field.transform,scale:[2,2,2],followSource:false};
+ owner.domainPlacement.write(placed);
+ assert.deepEqual(f.calls.findLast(c=>c[0]==='domain'),['domain',[0,-1,0],[],2]);
+ assert.equal(f.calls.findLast(c=>c[0]==='sources')[1][0].controls.immersedCentreX,pose.position[0]/2);
+ assert.deepEqual(sceneObjectTransformState(f.ordinary.workingScene.objects[0].object),pose);
+ const saved=owner.capture();assert.deepEqual(saved.flameDomainTranslation,[0,-1,0]);assert.equal(saved.flameDomainScale,2);assert.equal(saved.flameDomainFollowSource,false);
+ assert.throws(()=>owner.domainPlacement.write({...placed,scale:[2,1,1]}),/uniform/);
+ assert.equal(owner.capture().flameDomainScale,2);
+});
+test('volume primitive keeps its authored world frame through domain placement, rollback and restore',async()=>{
+ const f=fixture(),primitive={id:'p1',transform:{position:[3,4,5],rotation:[0,.1,0],scale:[2,4,6]}};
+ f.document.volumePrimitives.primitives=[structuredClone(primitive)];
+ const domain=f.document.objects.find(row=>row.id==='flame-field');
+ domain.transform={position:[1,4,3],rotation:[0,0,0],scale:[2,2,2]};domain.simulation.followSource=false;
+ await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ const local=()=>f.calls.findLast(c=>c[0]==='domain')[2][0].transform;
+ assert.deepEqual(local(),{position:[1,1,1],scale:[1,2,3],rotation:[0,.1,0]});
+ await f.resources.document.afterReplace(f.document,planSceneRestore(f.document),{context:f.ctx});
+ await f.resources.loaders.flame(f.plan.flameSources[0],{context:f.ctx});f.resources.prepareFrame();
+ const owner=f.resources.authoring,placed={...owner.domainPlacement.read(),scale:[4,4,4]};
+ const setSources=f.volume.setImmersedSources;let reject=true;
+ f.volume.setImmersedSources=values=>{if(reject){reject=false;throw Error('source update refused');}setSources(values);};
+ assert.throws(()=>owner.domainPlacement.write(placed),/source update refused/);
+ assert.deepEqual(local().position,[1,1,1]);assert.equal(owner.capture().flameDomainScale,2);
+ owner.domainPlacement.write(placed);
+ assert.deepEqual(local(),{position:[.5,1,.5],scale:[.5,1,1.5],rotation:[0,.1,0]});
+ assert.deepEqual(owner.capture().volumePrimitives.primitives,[primitive]);
+ await f.volume.setActive(false);owner.domainPlacement.write({...placed,scale:[3,3,3]});
+ assert.equal(owner.capture().flameDomainScale,3);
+});

@@ -4,7 +4,8 @@ import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authorin
 import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneWorkerFireSettingsLoader} from './scene-worker-fire-settings.mjs';
 import {fireControlOwner,flameSourceInputs,checkedFireSourceRecord} from './scene-fire-domain.mjs';
-import {FLAME_EMITTER_TYPE,createFlameEmitterHandle} from './scene-flame-emitter.mjs';
+import {FLAME_EMITTER_TYPE,createFlameEmitterHandle,normalizeFlameDomainScale} from './scene-flame-emitter.mjs';
+import {checkedPose} from './scene-edit-session.mjs';
 import {applySceneObjectTransformState} from './scene-object-state.mjs';
 import {checkedFireRendering} from './scene-fire-render-settings.mjs';
 import {LOCAL_LIQUID_EMITTER_TYPE,normalizeLocalLiquidEmitter,normalizeLocalLiquidSetup} from './local-liquid-setup.mjs';
@@ -76,15 +77,55 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  }
  function refreshOrdinaryLighting(){ordinary.appearance.applyStudio();ordinary.rebuildDisplay();}
  function sourceRecords(){const live=records();return live.length||documentData?live:plan?.flameSources??[];}
- function syncSources(){
-  if(!volume||!plan?.composition)return;
+ function inputsForFrame(translation,scale){
   const sources=sourceRecords(),controls=readFlameControls();
   if(sources.length>1&&(controls.emitterSourceLaw!=='immersed-source'||sources.some(record=>(record.emission?.settings?.['volume-emitter-source-law']?.value??controls.emitterSourceLaw)!=='immersed-source')))throw Error('Multiple scene sources require the immersed source law');
   const immersed=sources.every(record=>(record.emission?.settings?.['volume-emitter-source-law']?.rawValue??record.emission?.settings?.['volume-emitter-source-law']?.value??controls.emitterSourceLaw)==='immersed-source');
-  const values=immersed?flameSourceInputs(sources,{controls,translation:plan.flameDomainTranslation??[0,0,0],scale:plan.flameDomainScale??1,visible:ordinary.visible,
+  return immersed?flameSourceInputs(sources,{controls,translation,scale,visible:ordinary.visible,
    worldSources:controls.worldSmoke==='on'&&controls.emitterSourceLaw==='immersed-source'}):[];
+ }
+ function setSources(values){
   const key=JSON.stringify(values);if(key!==sourceSignature){volume.setImmersedSources(values);sourceSignature=key;}
  }
+ function syncSources(){
+  if(volume&&plan?.composition)setSources(inputsForFrame(plan.flameDomainTranslation??[0,0,0],plan.flameDomainScale??1));
+ }
+ function localPrimitives(translation,scale){
+  return (plan?.volumePrimitives?.primitives??[]).map(primitive=>{
+   const transform=primitive?.transform??{};
+   const position=transform.position??[0,-.74,0],size=transform.scale??[.12,.12,.12];
+   return {...primitive,transform:{...transform,position:position.map((v,i)=>(v-translation[i])/scale),scale:size.map(v=>v/scale)}};
+  });
+ }
+ function domainPose(){
+  const [x,y,z]=plan?.flameDomainTranslation??[0,0,0],s=plan?.flameDomainScale??1;
+  return {position:[x,y+s,z],rotation:[0,0,0],scale:[s,s,s]};
+ }
+ const domainPlacement={
+  read(){
+   if(!volume||!plan||!present())throw Error('Load a fire domain before placing it');
+   return {...domainPose(),followSource:plan.flameDomainFollowSource??true};
+  },
+  write(value){
+   if(!volume||!plan||!present())throw Error('Load a fire domain before placing it');
+   const pose=checkedPose(value),scale=normalizeFlameDomainScale(pose.scale[0]);
+   if(pose.rotation.some(v=>v!==0)||pose.scale.some(v=>v!==scale))throw Error('The fire domain supports move and uniform scale');
+   const [x,y,z]=pose.position,translation=[x,y-scale,z];
+   const previous=plan.flameDomainTranslation??[0,0,0],oldScale=plan.flameDomainScale??1;
+   if(scale!==oldScale||translation.some((v,i)=>v!==previous[i])){
+    const sources=inputsForFrame(translation,scale);
+    try{
+     volume.relocateOrdinaryDomain(translation,localPrimitives(translation,scale),scale);
+     setSources(sources);
+    }catch(error){
+     volume.relocateOrdinaryDomain(previous,localPrimitives(previous,oldScale),oldScale);
+     sourceSignature=null;syncSources();throw error;
+    }
+    if(configured)Object.assign(configured,{translation,scale,primitives:localPrimitives(translation,scale)});
+   }
+   plan={...plan,flameDomainScale:scale,flameDomainTranslation:translation,flameDomainFollowSource:value.followSource};
+  },
+ };
  // The ordinary transform inspector owns emitter pose. Allocation and transport
  // changes need the grid editor's validation, separate from live scalar edits.
  const fieldKeys=new Set(FLAME_PROPERTY_GROUPS.filter(group=>['look','motion'].includes(group.view)).flatMap(group=>group.fields.map(([key])=>key)));
@@ -188,8 +229,9 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  };
  function configure(){
   if(!volume)return;
-  const primitives=plan?.volumePrimitives?.primitives??[];
-  const next={primitives,world:plan?.flameWorldFrame??null,translation:plan?.flameDomainTranslation??[0,0,0],scale:plan?.flameDomainScale??1};
+  const translation=plan?.flameDomainTranslation??[0,0,0],scale=plan?.flameDomainScale??1;
+  const primitives=localPrimitives(translation,scale);
+  const next={primitives,world:plan?.flameWorldFrame??null,translation,scale};
   if(configured===null||JSON.stringify(configured.primitives)!==JSON.stringify(primitives))volume.setVolumePrimitives(primitives);
   if(configured===null||JSON.stringify(configured.world)!==JSON.stringify(next.world))volume.restoreWorldFrame(next.world);
   if(configured===null||JSON.stringify(configured.translation)!==JSON.stringify(next.translation)||configured.scale!==next.scale)volume.relocateOrdinaryDomain(next.translation,primitives,next.scale);
@@ -345,8 +387,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   },
   authoring:{
    fireInspector,
-   domainGuide,
-   fields:()=>[...(present()?[{id:'flame-field',label:'Fire & smoke'}]:[]),...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[])],
+   domainGuide,domainPlacement,
+   fields:()=>[...(present()?[{id:'flame-field',label:'Fire & smoke',...(plan&&volume?{transform:domainPose()}:{})}]:[]),...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[])],
    checkTransform(row,pose){
     if(row.type===FLAME_EMITTER_TYPE){checkedFireSourceRecord({...ordinary.authored.records.serialize(row),transform:pose});return;}
     if(row.type===LOCAL_LIQUID_EMITTER_TYPE){normalizeLocalLiquidEmitter(row.localLiquidEmitter,pose);return;}
