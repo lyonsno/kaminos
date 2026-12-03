@@ -107,7 +107,7 @@ function previewWest(p,{id,z,reach},value){
   for(const {rect} of p.hatches){
    const pad=.12+p.pitch/2,left=rect[0]-west-.12;
    const low=Math.max(a,(rect[1]-pad-r.center[1])/r.half[1]),high=Math.min(b,(rect[3]+pad-r.center[1])/r.half[1]);
-   if(low>high||rect[2]<west||rect[0]>r.center[0]+r.half[0])continue;
+   if(low>high||rect[0]>r.center[0]+r.half[0])continue;
    for(const t of [low,high,...ts.filter(t=>t>low&&t<high)]){
     const weight=profileAt(shoulder,t);if(weight>0)cap=Math.min(cap,Math.max(0,left-profileAt(r.west,t))/weight);
    }

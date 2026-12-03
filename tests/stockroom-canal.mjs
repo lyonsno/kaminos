@@ -38,4 +38,15 @@ a.back();
 assert.deepEqual(a.model().hatches[0],hatch);
 assert.equal(westAt(west(),.4),-3.05);
 assert.throws(()=>checkedPlace({...seed,canalStock:'unknown'}),/stock/i);
+
+a.reset();
+start(0);a.preview(-.95);a.commit();
+const grownId=a.cutHatch([-3.8,-.23,-3.23,.23]);
+a.begin({kind:'swingHatch',id:grownId,edge:'west'});a.preview(Math.PI/4);a.commit();
+const grownHatch=a.model().hatches[0];
+start(0);a.preview(.8);
+assert.ok(westAt(west(),0)<=-3.91999,'keep the rim of a hatch cut entirely into added decking');
+assert.equal(a.read().spanStop,'hatch');
+a.commit();
+assert.deepEqual(a.model().hatches[0],grownHatch);
 console.log('canal: bounded re-grab, retained hatch protection and planned stock seats');
