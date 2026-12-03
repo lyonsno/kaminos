@@ -229,7 +229,7 @@ export function createFlumpf({
     const floorCuts=shoe ? [] : null;
     const landingPitch = tileSize / 2 ** landingLevel;
     let removed = 0, compacted=0;
-    const packingRate=poreFraction ? strokePackingRate(from,to,shoe ? shoe.minY-Math.min(from[1],to[1]) : 0) : null;
+    const packingRate=poreFraction ? strokePackingRate(from,to,shoe?.soleOffsetAt) : null;
     let visited = 0, packets = 0;
 
     const dx = to[0] - from[0], dz = to[2] - from[2];

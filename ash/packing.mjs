@@ -25,14 +25,15 @@ export function partitionCut(bulk,cut,ratio,poreFraction,rate) {
 // Determine the loading rate at a fixed receiver location on the stroke line.
 // Cutting close to bare support lifts the material with little kneading.
 // Extending a straight stroke through more input events preserves this rate.
-export function strokePackingRate(from,to,soleOffset=0) {
+export function strokePackingRate(from,to,soleOffsetAt=null) {
   const dx=to[0]-from[0],dy=to[1]-from[1],dz=to[2]-from[2];
   const span=Math.hypot(dx,dz), down=Math.max(0,-dy);
   if (!span && dy) return ()=>Number(down>0);
   const normal=span ? down/(down+span) : 0;
-  const start=from[1]+soleOffset, rise=span ? dy/(span*span) : 0;
+  const rise=span ? dy/(span*span) : 0;
   return (x,z,base,pitch)=>{
-    const clearance=start+((x-from[0])*dx+(z-from[2])*dz)*rise-base;
+    const sole=soleOffsetAt ? soleOffsetAt(x,z) : 0;
+    const clearance=from[1]+sole+((x-from[0])*dx+(z-from[2])*dz)*rise-base;
     const brush=Math.max(0,Math.min(1,clearance/pitch))*.25;
     return normal+(1-normal)*brush;
   };

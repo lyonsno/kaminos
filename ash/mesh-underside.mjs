@@ -52,7 +52,7 @@ export function bakeUnderside(root, pose = new Matrix4()) {
     if(q===rows[j]) rowWidths[j]++; else rowNext[j]=Math.min(rowNext[j],q);
     if(q===columns[i]) columnWidths[i]++; else columnNext[i]=Math.min(columnNext[i],q);
   }
-  return {n,values,rows,columns,rowWidths,columnWidths,rowNext,columnNext,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
+  return {n,values,rows,columns,sampledMinY:bounds.min.y+Math.min(...rows)*size.y/254,rowWidths,columnWidths,rowNext,columnNext,stepX,stepZ,minX:bounds.min.x,minZ:bounds.min.z,minY:bounds.min.y,maxY:bounds.max.y,unitY:size.y/254,radius,hits};
 }
 
 // Carry = surviving old direction. Weight = the direction acquired on this
@@ -149,5 +149,27 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
     }
     return lowest;
   }
-  return {radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height};
+  // Loading uses the sampled underside along this contact lane. The broad
+  // phase uses transformed mesh bounds, which may extend below every foot.
+  let section;
+  function soleOffsetAt(x,z) {
+    let y;
+    if (translation>0) {
+      // Project onto the cross-section through the pivot. The same line has
+      // the same section if the host delivers the stroke in smaller pieces.
+      const ux=-dx/translation,uz=-dz/translation;
+      const across=(z-from[2])*ux-(x-from[0])*uz;
+      const wx=-uz*across,wz=ux*across;
+      const u=(c*wx-s*wz-minX)/stepX,v=(s*wx+c*wz-minZ)/stepZ;
+      if (Math.abs(dv)<1e-9*translation/stepZ) y=decode(rows[Math.floor(v)]??empty,0);
+      else if (Math.abs(du)<1e-9*translation/stepX) y=decode(columns[Math.floor(u)]??empty,0);
+      else {
+        const r=map.radius+Math.max(stepX,stepZ);
+        section??=shoeSweep(map,[-ux*r,0,-uz*r],[ux*r,0,uz*r],yaw);
+        y=section.height(wx,wz);
+      }
+    } else y=height(x,z)-Math.min(from[1],to[1]);
+    return Number.isFinite(y) ? y : (map.sampledMinY??minY);
+  }
+  return {radius:map.radius,minY:Math.min(from[1],to[1])+minY,maxY:Math.max(from[1],to[1])+map.maxY,height,soleOffsetAt};
 }

@@ -115,3 +115,15 @@ test('splitting one diagonal tool motion preserves the carried state and the nex
   const whole=run(1), subdivided=run(32);
   whole.forEach((v,i)=>near(v,subdivided[i]));
 });
+
+test('a raised runner compacts the bed even when another foot reaches bare ground',()=>{
+  const tool=new Mesh(new BoxGeometry(.12,.02,.038).translate(0,.01,-.08));
+  tool.add(new Mesh(new BoxGeometry(.12,.02,.038).translate(0,.04,.08)));
+  const map=bakeUnderside(tool);
+  const f=createFlumpf({tileSize:.16,depth:3,rail:null,poreFraction:.25});
+  for(let i=-6;i<6;i++) for(let j=-6;j<6;j++) f.add('floor',(i+.5)*.02,(j+.5)*.02,.04*.02**2);
+  const from=[-.24,0,0],to=[.24,0,0];
+  f.sweep(from,to,map.radius,shoeSweep(map,from,to,0));
+  near(f.height('floor',.01,-.07),0);
+  assert.ok(f.packingAt('floor',.01,.07)>0,'the shallow runner kneads the ash beneath its own path');
+});
