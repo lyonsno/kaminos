@@ -1,3 +1,4 @@
+import {pointerHitsBoxOutline} from './scene-selection.mjs';
 import {prepareNavigationGeometry} from './scene-navigation.mjs';
 import {visibleSceneIntersections} from './scene-visible-picking.mjs';
 import {presentedSurface} from './scene-presented-surface.mjs';
@@ -5,7 +6,7 @@ import {applySceneWorkerCameraSnapshot} from './scene-worker-view.mjs';
 
 // The actual registered roots stay in the worker. This synchronous query can
 // run inside its existing Kit foreground boundary without waiting on a model.
-export function pickSceneWorkerObject({THREE,ordinary,input}){
+export function pickSceneWorkerObject({THREE,ordinary,input,domainGuide=()=>null}){
  const {ndc,viewport,camera:cameraSnapshot}=input??{};
  if(!ndc||![ndc.x,ndc.y].every(value=>Number.isFinite(value)&&Math.abs(value)<=1)
   ||!viewport||![viewport.width,viewport.height].every(value=>Number.isFinite(value)&&value>0))throw Error('Picking requires finite canvas coordinates and a positive CSS extent');
@@ -28,5 +29,11 @@ export function pickSceneWorkerObject({THREE,ordinary,input}){
  const hits=visibleSceneIntersections({raycaster,roots:queryRoots,camera,viewport});
  const recordFor=hit=>{const object=lods?.interactiveOwner(hit.object)??hit.object;return rows.find(row=>{for(let node=object;node;node=node.parent)if(node===row.object)return true;return false;});};
  const records=hits.map(recordFor).filter(Boolean);
- return (records.find(row=>['flame-emitter','local-liquid-emitter'].includes(row.type))??records[0])?.id??null;
+ const object=records.find(row=>['flame-emitter','local-liquid-emitter'].includes(row.type))??records[0];
+ if(object)return object.id;
+ const guide=domainGuide();
+ if(!guide?.visible)return null;
+ const box=new THREE.Box3(new THREE.Vector3(...guide.min),new THREE.Vector3(...guide.max));
+ const pointer={x:(ndc.x+1)*viewport.width/2,y:(1-ndc.y)*viewport.height/2};
+ return pointerHitsBoxOutline(box,camera,pointer,{...viewport,left:0,top:0},Math.max(6,guide.width/2))?guide.id:null;
 }

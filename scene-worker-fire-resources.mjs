@@ -67,6 +67,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const params=route(next),shadow=params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):{};
   return checkedFireRendering({...('directions'in shadow?{'rendering-angular-samples':shadow.directions}:{}),...('angularPattern'in shadow?{'rendering-angular-pattern':shadow.angularPattern}:{}),...data.postprocessing?.fireLighting});
  }
+ function domainGuide(){
+  const display=ordinary.editorDisplay;
+  if(!present()||!volume||!display)return null;
+  const visible=ordinary.visible('flame-field')&&display.overlays&&display.helpers&&display.domains&&display.domainOpacity>0;
+  return {id:'flame-field',...volume.fineDomainBounds(),visible,width:display.domainWidth,opacity:display.domainOpacity};
+ }
  function refreshOrdinaryLighting(){ordinary.appearance.applyStudio();ordinary.rebuildDisplay();}
  function sourceRecords(){const live=records();return live.length||documentData?live:plan?.flameSources??[];}
  function syncSources(){
@@ -248,7 +254,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
   readRouteParams:route,
   readDrawResources:()=>({waterFeature}),
-  readUi:()=>({firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},fireSettingsWarning:prepared?.warning??null,water:readWater(),fireLighting:structuredClone(lightingStatus),surfaces:{volume:{visible:!transport}}}),
+  readUi:()=>({domainGuide:domainGuide(),firePlayback:{active:Boolean(volume?.isActive()),paused:volume?.isActive()?volume.isSimulationPaused():null},fireSettingsWarning:prepared?.warning??null,water:readWater(),fireLighting:structuredClone(lightingStatus),surfaces:{volume:{visible:!transport}}}),
   createFireLightReceiver:(base,depth,normal)=>createSceneFireLightReceiver({THREE,sharedGpu:readGpu(),renderer:renderResources.renderer,scene,camera,sceneGiProxies:ordinary.giProxies,routeParams:route(),
    readLightField:()=>volume?.fireIrradianceLightField()??null,createFireLightFieldShadow,createFireShadowCasters,renderFireShadowBatch,retain:owner=>receiverOwners.add(owner)},base,depth,normal),
   drawOperations:{beforeDraw(){},syncProxies(){},readPhysicalCamera:()=>volume?.emissiveCameraState(),renderFlameHDR(frame){
@@ -277,6 +283,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   },
   authoring:{
    fireInspector,
+   domainGuide,
    fields:()=>[...(present()?[{id:'flame-field',label:'Fire & smoke'}]:[]),...(waterFeature.setup?[{id:'water-field',label:'Water simulation'}]:[])],
    checkTransform(row,pose){
     if(row.type===FLAME_EMITTER_TYPE){checkedFireSourceRecord({...ordinary.authored.records.serialize(row),transform:pose});return;}

@@ -30,6 +30,7 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
  }
  const edits={begin,preview,commit:()=>end(true),cancel:()=>end(false),state:()=>({active:gesture})};
  tools=installScenePlacementTools({viewport,camera,controls,placementEdits:edits,
+  domainGuide:()=>{const ui=readUi(),guide=ui?.domainGuide;return guide?.visible?{...guide,selected:ui.selection?.ids.includes(guide.id)}:null;},
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
  return {active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};

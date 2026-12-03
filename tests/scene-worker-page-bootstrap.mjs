@@ -20,13 +20,13 @@ function fixture({retireFailure=false,sceneInput={data:{camera:{position:[1,2,3]
  const document={getElementById:id=>elements.get(id),createElement:element};
  const window={devicePixelRatio:2,location:{href,search:new URL(href).search,hash:new URL(href).hash},navigator:{platform:'MacIntel'},localStorage:{getItem(){return null;},setItem(){}},
   addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:key=>listeners.delete(key)};
- let input,disposed=0,navDisposed=0,config;const requests=[];
+ let input,disposed=0,navDisposed=0,config,framed;const requests=[];
  const instance=module.mountSceneWorkerPage({document,window,THREE,admission:sceneInput,preferences,readFlameControls:()=>({resolution:16}),
   createControls:camera=>({target:new THREE.Vector3(),update(){camera.lookAt(this.target);},dispose(){disposed++;}}),
-  installNavigation:value=>{input=value;return {state:()=>({inputMode:value.inputMode()}),dispose(){navDisposed++;}};},frameBox:()=>true,
+  installNavigation:value=>{input=value;return {state:()=>({inputMode:value.inputMode()}),dispose(){navDisposed++;}};},frameBox:box=>{framed={min:box.min.toArray(),max:box.max.toArray()};return true;},
   createPage:value=>{config=value;return {request:(name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{}})};},start:()=>Promise.resolve({output:{initialized:true}}),read:()=>({phase:'active'}),holdFrames(){},
    retire:async()=>{if(retireFailure){retireFailure=false;throw Error('GPU still held');}return {output:{retired:true}};}};}});
- return {instance,elements,listeners,input,config,requests,disposed:()=>({controls:disposed,navigation:navDisposed})};
+ return {instance,elements,listeners,input,config,requests,framed:()=>framed,disposed:()=>({controls:disposed,navigation:navDisposed})};
 }
 test('actual mount captures saved camera and clock inputs without creating a page renderer or scene copy',async()=>{
  const f=fixture();assert.equal(f.elements.size,5);assert.equal(f.config.entryUrl,'/scene-worker.entry.bundle.mjs');
@@ -92,4 +92,14 @@ test('actual page mount sends click geometry and its current camera, while drags
   down({button:0,pointerId:3,pointerType:'touch',clientX:50,clientY:40});up({button:0,pointerId:3,pointerType:'touch',clientX:50,clientY:40});assert.equal(f.requests.length,1);
   down({button:0,pointerId:4,pointerType:'mouse',clientX:50,clientY:40});f.config.onPhase('held');f.config.onPhase('active');up({button:0,pointerId:4,pointerType:'mouse',clientX:50,clientY:40});assert.equal(f.requests.length,1,'a retired click cannot select in a later active scene');
  }finally{await f.instance.retire();}assert.equal(canvas.events.size,0);
+});
+
+test('Frame Selected includes live domain bounds even when its outline is hidden',async()=>{
+ const f=fixture();try{
+  const guide={id:'flame-field',min:[1,2,3],max:[3,6,5],visible:false};
+  f.config.applyUi({selection:{ids:['flame-field'],activeId:'flame-field'},domainGuide:guide,selectionBounds:null});
+  assert.ok(f.instance.frameSelected());assert.deepEqual(f.framed(),{min:guide.min,max:guide.max});
+  f.config.applyUi({domainGuide:{...guide,max:[3,10,5]},selection:{ids:['mesh','flame-field'],activeId:'mesh'},selectionBounds:{min:[-2,3,3],max:[2,4,5]}});
+  assert.ok(f.instance.frameSelected());assert.deepEqual(f.framed(),{min:[-2,2,3],max:[3,10,5]});
+ }finally{await f.instance.retire();}
 });

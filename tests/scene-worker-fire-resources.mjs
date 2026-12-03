@@ -133,9 +133,17 @@ test('ordinary and fire replacements update the actual inactive volume surface p
  const volume=createKaminosVolumePrototype({THREE,camera:f.input.camera,getControls:()=>({resolution:16}),presentationSurface:surface,...r.volumeOptions,frameScheduleOwner:'host',frameScheduler:{requestAnimationFrame(){throw Error('Unexpected frame admission');},cancelAnimationFrame(){}}});
  try{
   await r.prepareVolume({volume,context:f.ctx});assert.equal(transparent,false);assert.equal(volume.isActive(),false);
+  f.ordinary.editorDisplay={overlays:true,helpers:true,domains:true,domainWidth:2,domainOpacity:.6};
   const ordinary={version:8,objects:[],groups:[]};
   for(const [data,expected]of [[f.document,true],[ordinary,false],[f.document,true]]){
    const next=planSceneRestore(data,{allowEmpty:true});await r.document.prepareDocument(data,next,{context:f.ctx});await r.document.beforeReplace(data,next,{context:f.ctx});
+   if(expected){
+    volume.relocateOrdinaryDomain([1,2,3],[],.5);
+    const guide=r.authoring.domainGuide();assert.deepEqual(guide.min,[.5,1.5,2.5]);assert.equal(guide.max[0],1.5);
+    assert.deepEqual(guide.max,volume.fireIrradianceLightField().worldMax);
+    assert.deepEqual(guide,r.readUi().domainGuide);assert.equal(guide.opacity,.6);
+    for(const flag of ['overlays','helpers','domains']){f.ordinary.editorDisplay[flag]=false;assert.deepEqual(r.authoring.domainGuide(),{...guide,visible:false});f.ordinary.editorDisplay[flag]=true;}
+   }else assert.equal(r.authoring.domainGuide(),null);
    assert.equal(volume.isActive(),false);assert.equal(transparent,expected);assert.equal(volume.debugState().sceneCompositionPresentation.transparentCanvas,expected);
   }
  }finally{await r.retire(f.ctx);await volume.dispose();}

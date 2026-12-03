@@ -174,7 +174,7 @@ export function createSceneWorkerSceneResources(context){
   get appearance(){return appearance;},get lighting(){return lighting();},get display(){return display;},get frames(){return frames;},get authored(){return authored;},get document(){return document;},get materials(){return materials;},get beautyLods(){return beautyLods;},get giProxies(){return giProxies;},
   get bloom(){return sceneBloom;},decorateOutput:node=>selection.output(node),
   get lightingPreparation(){return lightingPreparation;},get surfaceLighting(){return lighting()?.sceneGI.surfaceLighting;},
-  get output(){return output;},get coordinator(){return coordinator;},readSettings:settings,applySettings,visible,
+  get output(){return output;},get coordinator(){return coordinator;},readSettings:settings,get editorDisplay(){return editorDisplay;},applySettings,visible,
   get startup(){return startup;},
   readBounds(){const box=new THREE.Box3();for(const row of workingScene.objects)if(row.object&&row.type!=='light'&&row.type!=='camera')box.expandByObject(row.object);return box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()};},
   rebuildDisplay:()=>display.rebuild(),registerSceneObject:(...args)=>authored.registerSceneObject(...args),
@@ -239,7 +239,7 @@ export function createSceneWorkerSceneResources(context){
      async beforeReplace(data,plan,meta){authoring?.clear();applySettings(data,meta.context);return domains.document.beforeReplace(data,plan,meta);},
      async afterReplace(data,plan,meta){materials.write(plan.materialLibrary??{recipes:[],bindings:[]});await giProxies.whenIdle();await Promise.all(workingScene.objects.map(row=>prepareNavigationGeometry(row.object)));current(meta.context);await domains.document.afterReplace(data,plan,meta);appearance.applyEnvironment();documentTemplate=structuredClone(data);},
      documentServices:{post:services.postSceneDocument??(body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body})),restoreUrl:(_data,filename,address)=>savedSceneLocation(address.href,filename),readAddress:()=>{const url=new URL(payload.location?.href??payload.location);return {href:url.href,origin:url.origin,search:url.search,hash:url.hash};},...domains.documentServices}});
-    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],checkTransform:(row,pose)=>{if(!domains.authoring?.checkTransform)throw Error('Transform owner is not mounted: '+row.type);domains.authoring.checkTransform(row,pose);}});
+    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),checkTransform:(row,pose)=>{if(!domains.authoring?.checkTransform)throw Error('Transform owner is not mounted: '+row.type);domains.authoring.checkTransform(row,pose);}});
     await domains.initialize(ctx);current(ctx);
     if(startup.startupDefaults.defaults){assertOrdinarySupport(startup.startupDefaults.defaults,{});applySettings(startup.startupDefaults.defaults,ctx);await domains.applyPreferences?.(startup,ctx);}
     replanAppearance();await appearance.initialize(ctx);current(ctx);

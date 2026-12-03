@@ -59,15 +59,21 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   if(![value.min,value.max].every(row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite)))throw Error('Worker scene bounds are malformed');
   return frameBox(new THREE.Box3(new THREE.Vector3(...value.min),new THREE.Vector3(...value.max)),camera,controls);
  }
+ function frameSelected(){
+  const guide=ui?.domainGuide,objects=ui?.selectionBounds;
+  if(!guide||!ui?.selection?.ids.includes(guide.id))return boundsFrame(objects);
+  if(!objects)return boundsFrame(guide);
+  return boundsFrame({min:guide.min.map((v,i)=>Math.min(v,objects.min[i])),max:guide.max.map((v,i)=>Math.max(v,objects.max[i]))});
+ }
  navigation=installNavigation({canvas:canvases.scene,viewport,camera,controls,roots:()=>[],
-  frameAll:()=>boundsFrame(ui?.bounds),frameSelected:()=>boundsFrame(ui?.selectionBounds),inputMode:()=>navigationInput.value,status:hint,document,window});
+  frameAll:()=>boundsFrame(ui?.bounds),frameSelected,inputMode:()=>navigationInput.value,status:hint,document,window});
  const navigationChanged=()=>{try{window.localStorage.setItem('kaminos.navigationInput',navigationInput.value);}catch{}hint('');navigationInput.blur();};
  navigationInput.addEventListener('change',navigationChanged);
  const page=createPage({entryUrl,...(createWorker?{createWorker}:{}),sceneCanvas:canvases.scene,volumeCanvas:canvases.volume,
   readViewport,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readFlameControls,
   initializePayload:{camera:captureSceneWorkerCamera(camera,controls.target),admission,preferences,location:{href:window.location.href,search:window.location.search,hash:window.location.hash}},
   validateInitialization:(reply,ui)=>assertSceneWorkerStartup(reply,{admission,preferences,ui}),
-  beforeFrame(){const size=readViewport();if(camera.aspect!==size.width/size.height){camera.aspect=size.width/size.height;camera.updateProjectionMatrix();}controls.update();},
+  beforeFrame(){const size=readViewport();if(camera.aspect!==size.width/size.height){camera.aspect=size.width/size.height;camera.updateProjectionMatrix();placement?.sync();}controls.update();},
   applyUi(value){
    const restored=value.camera==null?null:checkedCameraView(value.camera);
    const next=mergeSceneWorkerUi(ui,value);if(next.surfaces)applySceneWorkerSurfaces(canvases,next.surfaces);
@@ -81,7 +87,8 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    }
    if(value.environmentLoading){const state=value.environmentLoading,label=document.getElementById('env-loading');if(label){label.style.display=state.quality==='full'?'none':'block';label.textContent=state.pending?`${state.name??'Environment'} · lighting loading…`:`${state.name??'Environment'} · ${state.quality==='preview'?'preview lighting':'neutral fallback'} · full map unavailable`;}}
    if(value.fireSettingsWarning&&value.fireSettingsWarning!==ui?.fireSettingsWarning)report(value.fireSettingsWarning);
-   updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}waterControls?.render(ui);
+   const guideChanged='domainGuide' in value&&JSON.stringify(value.domainGuide)!==JSON.stringify(ui?.domainGuide);
+   updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}else if(guideChanged)placement?.sync();waterControls?.render(ui);
   },
   onPhase(value){
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
@@ -91,7 +98,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});
  if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
- placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected:()=>boundsFrame(ui?.selectionBounds),report});
+ placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,report});
  pointerSelection=installSceneWorkerPointerSelection({canvases,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
@@ -118,7 +125,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    return output.value;
   },
  });
- return Object.freeze({page,image,mesh,editor,flame,frameSelected:()=>boundsFrame(ui?.selectionBounds),camera,controls,navigation,canvases,
+ return Object.freeze({page,image,mesh,editor,flame,frameSelected,camera,controls,navigation,canvases,
   start:()=>page.start(),
   async retire(){const result=await page.retire();detach();window.removeEventListener('pagehide',pagehide);for(const canvas of Object.values(canvases))canvas.remove();return result;},
   read:()=>({worker:page.read(),ui,navigation:navigation.state()}),

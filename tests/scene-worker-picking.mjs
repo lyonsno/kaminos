@@ -6,12 +6,12 @@ import {createSceneWorkerAuthoring} from '../scene-worker-authoring.mjs';
 import {captureSceneWorkerCamera} from '../scene-worker-page.mjs';
 import {registerPresentedSurface} from '../scene-presented-surface.mjs';
 const ctx={assertCurrent(){}};
-function fixture(){
+function fixture(domainGuide=()=>null){
  const scene=createWorkingScene(),hidden=new Set(),camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.z=5;camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const meshes=[];for(const [id,z]of [['back',0],['front',1]]){const object=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());object.position.z=z;object.updateMatrixWorld(true);scene.put({id,type:'glb',object,label:id});meshes.push(object);}
  const ordinary={camera,workingScene:scene,visible:id=>!hidden.has(id),viewport:()=>({width:100,height:100,pixelRatio:1}),readBounds:()=>null,
   authored:{snapshot:()=>({objects:scene.objects.map(({id,type})=>({id,type})),groups:scene.groups,selection:scene.selection})}};
- const authoring=createSceneWorkerAuthoring({THREE,ordinary}),input={ndc:{x:0,y:0},viewport:{width:100,height:100},camera:captureSceneWorkerCamera(camera,new THREE.Vector3()),extend:false};
+ const authoring=createSceneWorkerAuthoring({THREE,ordinary,fields:()=>[{id:'flame-field',label:'Fire & smoke'}],domainGuide}),input={ndc:{x:0,y:0},viewport:{width:100,height:100},camera:captureSceneWorkerCamera(camera,new THREE.Vector3()),extend:false};
  return {scene,hidden,camera,ordinary,authoring,input,meshes,dispose(){for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}}};
 }
 function pick(f,patch={}){assert.equal(typeof f.authoring.commands['scene.pick'],'function','worker must pick actual registered geometry inside foreground admission');return f.authoring.commands['scene.pick']({...f.input,...patch},ctx);}
@@ -45,5 +45,18 @@ test('viewport and ordinary selection preserve authored assembly boundaries and 
   assert.deepEqual(pick(f,{extend:true}).ui.selection.ids,[]);
   assert.deepEqual(f.authoring.commands['scene.select']({ids:['front'],activeId:'front'},ctx).ui.selection.ids,['@group:burner']);
   f.hidden.add('front');assert.deepEqual(pick(f,{extend:true}).ui.selection.ids,['@group:burner','back']);
+ }finally{f.dispose();}
+});
+
+test('the worker selects the visible fire bounds by an edge while preserving geometry and empty space',()=>{
+ const guide={id:'flame-field',visible:true,min:[-1,-1,-1],max:[1,2,1],width:1,opacity:.82};
+ let visible=true;const f=fixture(()=>({...guide,visible}));
+ try{
+  const {x,y}=new THREE.Vector3(1,1,1).project(f.camera),edge={ndc:{x,y}};
+  assert.equal(pick(f,edge).pickedId,'flame-field');
+  assert.equal(pick(f,{...edge,extend:true}).ui.selection.activeId,null);
+  assert.equal(pick(f).pickedId,'front');
+  f.hidden.add('front');f.hidden.add('back');assert.equal(pick(f).pickedId,null);
+  visible=false;assert.equal(pick(f,edge).pickedId,null);
  }finally{f.dispose();}
 });

@@ -1,4 +1,5 @@
-import { Vector2, Vector3, Raycaster, Plane } from './lib/three.core.js';
+import {projectedBoxEdges} from './scene-selection.mjs';
+import { Box3, Vector2, Vector3, Raycaster, Plane } from './lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
 import { installRelativeNumberDrag } from './scene-control-history.mjs';
 import { createSceneEdits, transformPose, axisVector } from './scene-edit-session.mjs';
@@ -24,7 +25,7 @@ export function getPivotViewState(camera, point, width, height) {
 export function installScenePlacementTools({
   placementEdits=null, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
   allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {},
-  viewReference = () => null, overlaysVisible = () => true,
+  domainGuide = () => null, viewReference = () => null, overlaysVisible = () => true,
   settled = () => {}, captureContext = () => null, historyScopes = [], prepare=()=>{}, transformSettings=()=>({orientation:'world'}),localOrientation=()=>read(selected())?.rotation||[0,0,0],
 }) {
   const hud = document.createElement('div');
@@ -221,6 +222,13 @@ export function installScenePlacementTools({
     const width = viewport.clientWidth, height = viewport.clientHeight;
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     let lines = '';
+    const guide=domainGuide();
+    if(guide){
+      const box=new Box3(new Vector3(...guide.min),new Vector3(...guide.max));
+      const edges=projectedBoxEdges(box,camera,{left:0,top:0,width,height});
+      const path=edges.map(([ax,ay,bx,by])=>`M ${ax} ${ay} L ${bx} ${by}`).join(' ');
+      lines=`<path data-domain-outline="" d="${path}" fill="none" stroke="${guide.selected?'#ffc66d':'#5bd8f5'}" stroke-width="${guide.width+(guide.selected?1:0)}" opacity="${guide.opacity}"/>`;
+    }
     const line = (a, b, color, opacity = 1, dash = '') => {
       if ([a.x, a.y, b.x, b.y].every(Number.isFinite)) lines += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" opacity="${opacity}" stroke-width="1.3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
     };

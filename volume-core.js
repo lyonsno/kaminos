@@ -13335,11 +13335,17 @@ export function createKaminosVolumePrototype({
     return true;
   }
 
+  function fineDomainBounds() {
+    const box = raymarchDomainBox(gridSize, gridHeight);
+    const world = corner => corner.map((v, axis) => v * productTransform.scale + productTransform.translate[axis]);
+    return { min: world(box.min), max: world(box.max) };
+  }
+
   function fireIrradianceLightField() {
     const requested = fireLightFieldRequested();
     const atlasTilesY = Math.ceil(irradianceGridSize / FIRE_IRRADIANCE_ATLAS_TILES_X);
     // The bounds the camera actually samples (the raymarch box, report §34).
-    const domainBox = raymarchDomainBox(gridSize, gridHeight);
+    const bounds = fineDomainBounds();
     const base = {
       identity: FIRE_IRRADIANCE_ATLAS_IDENTITY,
       latticeIdentity: FIRE_IRRADIANCE_LATTICE_IDENTITY,
@@ -13353,10 +13359,10 @@ export function createKaminosVolumePrototype({
       atlasWidth: irradianceGridSize * FIRE_IRRADIANCE_ATLAS_TILES_X,
       atlasHeight: gridHeightForSize(irradianceGridSize) * atlasTilesY,
       gridY: gridHeightForSize(irradianceGridSize),
-      worldMin: domainBox.min.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
-      worldMax: domainBox.max.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
+      worldMin: bounds.min,
+      worldMax: bounds.max,
       worldBoundsAuthority: 'full-volume-domain-equal-cell-pitch-v1',
-      raymarchWorldMax: domainBox.max.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
+      raymarchWorldMax: [...bounds.max],
       generation: irradianceAtlasGeneration,
       builtFrame: state.fireLightFieldLastBuiltFrame ?? null,
       frameCount: state.fireLightFieldFrameCount || 0,
@@ -18452,6 +18458,7 @@ export function createKaminosVolumePrototype({
         simStepCount: state.simStepCount,
       };
     },
+    fineDomainBounds,
     previewGridShape(request = {}) {
       const width = normalizeGridSize(request.resolution ?? controlsSnapshot.resolution);
       const shape = resolveGridHeight({ gridHeightRatio: request.gridHeightRatio ?? controlsSnapshot.gridHeightRatio }, width);
