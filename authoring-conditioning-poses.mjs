@@ -15,7 +15,7 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
   entry.onclick=()=>run(async()=>{mode(true);await openStudio();});
   const el=q=>panel.querySelector(q),note=el('[role=status]'),submit=el('[data-submit]'),link=el('[data-results]');
   const address=new URL(win.location.href);
-  let draft={poses:[],flight:null}, busy=false, timer, results=[], sequence=0;
+  let draft={poses:[],flight:null}, busy=false, timer, results=[], sequence=0, restoringControls=null;
   try {const saved=JSON.parse(win.sessionStorage.getItem(key));if(Array.isArray(saved?.poses))draft=saved;} catch {}
   function save(){win.sessionStorage.setItem(key,JSON.stringify(draft));}
   function updateAddress(id,editing=true){
@@ -58,7 +58,7 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
       strip.append(item);
     });
   }
-  function invalidate(){updateAddress(null);sequence++;clearTimeout(timer);draft.flight=null;draft.pending=null;draft.accepted=null;results=[];save();link.hidden=true;note.textContent='';paint();}
+  function invalidate(){restoringControls=null;updateAddress(null);sequence++;clearTimeout(timer);draft.flight=null;draft.pending=null;draft.accepted=null;results=[];save();link.hidden=true;note.textContent='';paint();}
   async function run(action){
     if(busy)return;busy=true;paint();
     try{await action();}catch(error){note.textContent=error.message;}
@@ -80,8 +80,15 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
     try{
       const flight=await request('/api/conditioning-flights?id='+encodeURIComponent(id));
       if(ticket!==sequence)return;
-      if(restore){draft={poses:flight.poses,flight:id};save();configure();
-        for(const [control,value] of [['asset-prompt',flight.prompt],['asset-image-size',flight.size],['asset-seed',flight.seed]])doc.getElementById(control).value=value;}
+      if(restore){
+        const edited=restoringControls;
+        restoringControls=null;
+        draft={poses:flight.poses,flight:id};
+        if(!edited?.has('asset-image-model'))configure();
+        for(const [id,value] of [['asset-prompt',flight.prompt],['asset-image-size',flight.size],['asset-seed',flight.seed]]){
+          doc.getElementById(id).value=edited?.get(id)??value;
+        }
+      }
       draft.accepted={id,phase:flight.phase,signature:JSON.stringify({prompt:flight.prompt,seed:flight.seed,size:flight.size,poses:flight.poses})};
       save();results=flight.results;
       link.href='/?workspace=authoring&image_experiment='+encodeURIComponent(id);link.hidden=false;
@@ -104,7 +111,10 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
     draft.flight=id;draft.accepted={id,phase:'submitted',signature:draft.pending.signature};draft.pending=null;save();updateAddress(id);await follow(id);
   }
   el('[data-author]').onclick=()=>run(()=>openStudio());submit.onclick=()=>run(generate);
-  for(const name of ['input','change'])pane.addEventListener(name,syncSubmit);
+  for(const name of ['input','change'])pane.addEventListener(name,event=>{
+    if(restoringControls&&event.target.id)restoringControls.set(event.target.id,event.target.value);
+    syncSubmit();
+  });
   doc.getElementById('asset-prompt').addEventListener('keydown',event=>{
     if(pane.dataset.authorPoses==='true'&&event.key==='Enter'&&(event.metaKey||event.ctrlKey)){
       event.preventDefault();event.stopImmediatePropagation();if(draft.poses.length)void run(generate);
@@ -113,6 +123,9 @@ export function installConditioningPoses({document:doc, openStudio, openGenerate
   mode(address.searchParams.has('conditioning_flight')||address.searchParams.has('author_conditioning'));
   paint();
   const flight=address.searchParams.get('conditioning_flight');
-  if(flight||draft.flight)void follow(flight||draft.flight,true);
+  if(flight||draft.flight){
+    restoringControls=new Map();
+    void follow(flight||draft.flight,true);
+  }
   return {capture};
 }

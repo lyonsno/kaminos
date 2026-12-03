@@ -1,3 +1,4 @@
+# kaminos-test: python
 import json
 import sys
 import tempfile
@@ -24,7 +25,7 @@ class Admission(unittest.TestCase):
             def check(): return make_plan(payload,folder,dict(repoRoot=str(ROOT),commit='fixture'),lambda _:png)
             plan,_=check()
             self.assertEqual(plan['specs'][0]['seeds'],[11201])
-            for change in [dict(grammar={}),dict(placement={}),dict(view={}),dict(feature='missing')]:
+            for change in [dict(grammar={}),dict(placement={}),dict(view={}),dict(view={**view,'zoom':0}),dict(feature='missing')]:
                 with self.subTest(change=change), self.assertRaisesRegex(ValueError,'Pose 1'):
                     payload['poses'][0]['recipe']={**recipe,**change}
                     check()
