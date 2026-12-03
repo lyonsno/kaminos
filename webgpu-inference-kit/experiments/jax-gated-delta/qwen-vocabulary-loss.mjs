@@ -23,14 +23,8 @@ export async function vocabularyLossAndGradient(jax, hidden, labels, {vocabSize,
   }
   if (!supervisedTokens) throw new Error('vocabulary loss needs a supervised token');
 
-  const target = np.array(Int32Array.from(labels), {device}).reshape([tokens, 1]);
-  const active = np.notEqual(target.ref, -100).astype(np.float32).div(supervisedTokens);
-  let partition = {
-    maximum: np.full([tokens, 1], -Infinity, {device}),
-    sum: np.zeros([tokens, 1], {device}),
-    selected: np.zeros([tokens, 1], {device}),
-  };
-  let hiddenGradient;
+  let target, active, hiddenGradient;
+  let partition = {};
   const stage = (fn, ...args) => runQwenLayerStage(jax, fn, ...args);
   const columns = (start, end) => np.arange(start, end, 1, {device});
   const keepdims = {keepdims: true};
@@ -46,6 +40,12 @@ export async function vocabularyLossAndGradient(jax, hidden, labels, {vocabSize,
   }
 
   try {
+    target = np.array(Array.from(labels, label => [label]), {dtype: np.int32, device});
+    active = np.array(Array.from(labels, label => [label === -100 ? 0 : 1 / supervisedTokens]),
+      {dtype: np.float32, device});
+    partition.maximum = np.full([tokens, 1], -Infinity, {device});
+    partition.sum = np.zeros([tokens, 1], {device});
+    partition.selected = np.zeros([tokens, 1], {device});
     for (let start = 0; start < vocabSize; start += tileRows) {
       const end = Math.min(start + tileRows, vocabSize);
       const tile = await loadTile(start, end);

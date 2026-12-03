@@ -91,3 +91,43 @@ test('rejects bad labels before loading tiles and releases loaded weights when p
     jax.tree.dispose([hidden, correct, wrong]);
   }
 });
+
+test('initialization failure releases acquired tensors and preserves the borrowed hidden state', async () => {
+  const {vocabularyLossAndGradient} = await import('./qwen-vocabulary-loss.mjs');
+  const np = jax.numpy;
+  const hidden = np.array([[1, -1]]);
+  try {
+    for (const failingZero of [1, 2]) {
+      const acquired = [];
+      const track = array => {
+        acquired.push(array);
+        return array;
+      };
+      let zeroCalls = 0;
+      const runtime = {...jax, numpy: {
+        ...np,
+        array: (...args) => track(np.array(...args)),
+        full: (...args) => track(np.full(...args)),
+        zeros(...args) {
+          if (++zeroCalls === failingZero) throw new Error('injected initialization failure');
+          return track(np.zeros(...args));
+        },
+      }};
+      await assert.rejects(vocabularyLossAndGradient(runtime, hidden, [0], {
+        vocabSize: 2,
+        tileRows: 1,
+        loadTile() { assert.fail('tile loading must not run after initialization fails'); },
+      }), /injected initialization failure/);
+      try {
+        assert.ok(acquired.length >= failingZero + 1);
+        assert.deepEqual(acquired.map(array => array.refCount), acquired.map(() => 0));
+        assert.equal(hidden.refCount, 1);
+        assert.deepEqual(Array.from(await hidden.ref.data()), [1, -1]);
+      } finally {
+        for (const array of acquired) if (array.refCount > 0) array.dispose();
+      }
+    }
+  } finally {
+    hidden.dispose();
+  }
+});
