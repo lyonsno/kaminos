@@ -2,6 +2,7 @@
 // penn-graphics-research/TwoFieldMPM@79e4a15c3a3bcc2e30a0de2590c70c03a7e5c67c
 import {THERMAL_STONE_WGSL} from './material-law.mjs';
 import {LAYERED_GRID_WGSL} from './layered-grid.mjs';
+import {WINDOW_GRID_WGSL} from './window-grid.mjs';
 export const THERMAL_MPM_WGSL=THERMAL_STONE_WGSL+`
 struct Particle {
  x:vec4f, v:vec4f, f0:vec4f, f1:vec4f, f2:vec4f,
@@ -9,7 +10,7 @@ struct Particle {
 }
 struct Node {v:vec4f, damage:vec4f, normal:vec4f, phase:vec4f}
 struct Choice {norm:atomic<u32>, seed:atomic<u32>}
-struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f, front:vec4f, span:vec4u, exposure:vec4f, layer:vec4u, edges:vec4u}
+struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f, front:vec4f, span:vec4u, exposure:vec4f, layer:vec4u, edges:vec4u, refinement:vec4u}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read_write> acc:array<atomic<i32>>;
 @group(0) @binding(2) var<storage,read_write> nodes:array<Node>;
@@ -57,6 +58,7 @@ fn materialIndex(i:u32)->vec3u {
  return vec3u(i%width,(i/width)%height,i/(width*height));
 }
 ${LAYERED_GRID_WGSL}
+${WINDOW_GRID_WGSL}
 fn strengthAt(rest:vec3f)->f32 {
  let z=select(rest.z,3.25,planeStrain());
  if(params.edges.y!=0u){
@@ -71,7 +73,12 @@ fn particleC(p:Particle)->mat3x3f{return mat3x3f(p.c0.xyz,p.c1.xyz,p.c2.xyz);}
 @compute @workgroup_size(128) fn initialize(@builtin(global_invocation_id) id:vec3u) {
  let i=id.x;if(i>=params.dims.z){return;}
  let n=params.dims.y;let cell=materialCell(i);let coarse=cell.y<bulkLayers();let v=vec3f(cell);
- let center=3.+f32(n)*.25;let rest=vec3f(3.25)+v*.5+select(vec3f(0),vec3f(.25,0,.25),coarse);
+ let center=3.+f32(n)*.25;var rest=vec3f(3.25)+v*.5+select(vec3f(0),vec3f(.25,0,.25),coarse);
+ var widths=vec2f(select(.5,1.,coarse));
+ if(windowed && !coarse){
+  let ax=fineCell(cell.x,params.refinement.x);let az=fineCell(cell.z,params.refinement.y);
+  widths=vec2f(ax.y,az.y);rest.x=ax.x;rest.z=az.x;
+ }
  let centerOfSlab=vec3f(center,3.+f32(params.dims.w)*.25,3.+f32(params.span.y)*.25);
  let stretch=1.+params.init.x;
  let stretchXYZ=vec3f(stretch,stretch,select(stretch,1.,planeStrain()));
@@ -102,9 +109,9 @@ fn particleC(p:Particle)->mat3x3f{return mat3x3f(p.c0.xyz,p.c1.xyz,p.c2.xyz);}
  let velocity=rotation*select(vec3f(0),vec3f(select(-params.init.z,params.init.z,rest.x>=center),0,0),split);
  let strength=strengthAt(rest);
  // Two half-spacing depth samples per unit thickness in the full slab.
- let volume=select(select(.125,.25,reducedSection()),.5,coarse);
+ let volume=select(.5*widths.x*widths.y,.25,reducedSection());
  particles[i]=Particle(vec4f(x,volume),vec4f(velocity,1.),
-  vec4f(F[0],0),vec4f(F[1],0),vec4f(F[2],0),
+  vec4f(F[0],select(0.,widths.x*2.,windowed)),vec4f(F[1],0),vec4f(F[2],select(0.,widths.y*2.,windowed)),
   vec4f(0),vec4f(0),vec4f(0),vec4f(intact,0,volume,strength),vec4f(rest,1),vec4f(0));
 }
 
@@ -169,7 +176,7 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
  let i=gid.x;if(i>=params.dims.z||broken()){return;}
  if(atomicLoad(&heads[arrayLength(&heads)-1u])==0u){particles[i].grad=vec4f(0);return;}
  let p=particles[i];let cell=vec3i(floor(p.x.xyz));
- let ownWeight=select(1.,4.,p.history.z==.5);
+ let ownWeight=p.history.z*8.;
  var samples=DamageNeighborhood(ownWeight,ownWeight*(1.-p.history.x),vec3f(0),vec3f(0));
  let radius=select(2,0,reducedSection());
  for(var z=-radius;z<=radius;z++){for(var y=-2;y<=2;y++){for(var x=-2;x<=2;x++){
@@ -179,12 +186,12 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
    if(reducedSection()){
     // Integrate the same spherical kernel over the invariant half-spaced layers.
     for(var layer=-2;layer<=2;layer++){
-     addDamageNeighbor(&samples,vec3f(delta.xy,f32(layer)*.5),1.-q.history.x,select(1.,4.,q.history.z==.5));
+     addDamageNeighbor(&samples,vec3f(delta.xy,f32(layer)*.5),1.-q.history.x,q.history.z*8.);
     }
    }else if(j!=i){
     if(periodicXZ()){delta.x-=f32(c.x)-floor(q.x.x);delta.z-=f32(c.z)-floor(q.x.z);}
     if(planeStrain()){delta.z-=f32(c.z)-floor(q.x.z);}
-    addDamageNeighbor(&samples,delta,1.-q.history.x,select(1.,4.,q.history.z==.5));
+    addDamageNeighbor(&samples,delta,1.-q.history.x,q.history.z*8.);
    }
   }
  }}}
@@ -193,11 +200,13 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
  if(planeStrain()){g.z=0.;}
  particles[i].grad=vec4f(g,0);
  let base=vec3i(floor(p.x.xyz-.5));let magnitude=bitcast<u32>(dot(g,g));
+ if(windowed){prepareWindow(p.x.xyz);}
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){atomicMax(&choices[transfer(p.x.xyz,base,p.x.xyz-vec3f(base),vec3i(x,y,z)).id].norm,magnitude);}}}
 }
 @compute @workgroup_size(128) fn gradientSeeds(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}let p=particles[i];let base=vec3i(floor(p.x.xyz-.5));
  let magnitude=bitcast<u32>(dot(p.grad.xyz,p.grad.xyz));if(magnitude==0u){return;}
+ if(windowed){prepareWindow(p.x.xyz);}
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){let n=transfer(p.x.xyz,base,p.x.xyz-vec3f(base),vec3i(x,y,z)).id;if(atomicLoad(&choices[n].norm)==magnitude){atomicMax(&choices[n].seed,params.dims.z-i);}}}}
 }
 @compute @workgroup_size(128) fn deposit(@builtin(global_invocation_id) gid:vec3u){
@@ -211,6 +220,7 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
  let drive=max(0.,p.history.y-params.onset.x*p.history.w);
  let beta=4.*params.fracture.x*(1.-params.fracture.z)/(params.fracture.y*p.history.w);
  let base=vec3i(floor(p.x.xyz-.5));let f=p.x.xyz-vec3f(base);let C=particleC(p);
+ if(windowed){prepareWindow(p.x.xyz);}
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){
   let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);let n=sample.id;let j=(n*2u+side(p,n))*16u;let w=sample.w;let dw=sample.dw;let d=sample.delta;
   let m=p.x.w*w;var momentum=m*(p.v.xyz+C*d)-params.time.x*p.history.z*(stress*dw);
@@ -332,7 +342,8 @@ fn coarseFaceTemperature(fine:vec3u)->f32 {
  let strides=vec3u(1u,n,n*height);
  let extent=vec3u(n,height,params.span.y);
  var rate=0.;
- if(params.layer.x!=0u||periodicXZ()){
+ if(windowed){rate=windowHeatRate(coordinates,T);}
+ else if(params.layer.x!=0u||periodicXZ()){
   // Finite-volume flux on the reference material. A coarse horizontal face
   // shares its vertical flux equally across four fine neighbors.
   let pitch=select(1,2,coordinates.y<bulkLayers());
@@ -375,11 +386,13 @@ fn coarseFaceTemperature(fine:vec3u)->f32 {
 }
 @compute @workgroup_size(128) fn matrixGather(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}let p=particles[i];let base=vec3i(floor(p.x.xyz-.5));let f=p.x.xyz-vec3f(base);var g=vec3f(0);
+ if(windowed){prepareWindow(p.x.xyz);}
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);g+=sample.dw*cg[fieldFor(p,sample.id)].z;}}}
  gradients[i]=vec4f(g*(4.*params.fracture.x*params.fracture.x*p.history.z*determinant(particleF(p))),0);
 }
 @compute @workgroup_size(128) fn matrixScatter(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}let p=particles[i];let base=vec3i(floor(p.x.xyz-.5));let f=p.x.xyz-vec3f(base);
+ if(windowed){prepareWindow(p.x.xyz);}
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){
   let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);let v=dot(gradients[i].xyz,sample.dw);
   if(v!=0.){phaseAdd(&matrixAcc[fieldFor(p,sample.id)],v);}
@@ -442,6 +455,7 @@ fn writePhasePartial(lane:u32, group:u32, value:vec4f) {
 }
 @compute @workgroup_size(128) fn gather(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}var p=particles[i];let base=vec3i(floor(p.x.xyz-.5));let f=p.x.xyz-vec3f(base);
+ if(windowed){prepareWindow(p.x.xyz);}
  let invD=inverseMoment(base,f);var velocity=vec3f(0);var C=mat3x3f(vec3f(0),vec3f(0),vec3f(0));var L=C;let heat=thermalDelta[i];var damage=0.;
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){
   let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);let j=fieldFor(p,sample.id);let n=nodes[j];let w=sample.w;let dw=sample.dw;
@@ -457,7 +471,7 @@ fn writePhasePartial(lane:u32, group:u32, value:vec4f) {
  if(!validF(F)){atomicAdd(&diagnostics[0],1u);return;}
  let newBase=vec3i(floor(x-.5));if(!inside(newBase)||!inside(newBase+vec3i(2))){atomicAdd(&diagnostics[1],1u);return;}
  if(!(all(abs(velocity)<vec3f(3.4e38))&&abs(p.v.w+heat)<3.4e38)){atomicAdd(&diagnostics[2],1u);return;}
- p.x=vec4f(x,p.x.w);p.v=vec4f(velocity,p.v.w+heat);p.f0=vec4f(F[0],0);p.f1=vec4f(F[1],0);p.f2=vec4f(F[2],0);
+ p.x=vec4f(x,p.x.w);p.v=vec4f(velocity,p.v.w+heat);p.f0=vec4f(F[0],p.f0.w);p.f1=vec4f(F[1],0);p.f2=vec4f(F[2],p.f2.w);
  p.c0=vec4f(C[0],0);p.c1=vec4f(C[1],0);p.c2=vec4f(C[2],0);
  if(params.init.w>.5){p.history.x=stoneIntact(p.history.x,1.-damage);}particles[i]=p;
 }
