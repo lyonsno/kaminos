@@ -1,4 +1,4 @@
-import {partitionCut,pressDirection} from './packing.mjs';
+import {partitionCut,strokePackingRate} from './packing.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
@@ -229,7 +229,7 @@ export function createFlumpf({
     const floorCuts=shoe ? [] : null;
     const landingPitch = tileSize / 2 ** landingLevel;
     let removed = 0, compacted=0;
-    const normal=pressDirection(from,to);
+    const packingRate=poreFraction ? strokePackingRate(from,to,shoe ? shoe.minY-Math.min(from[1],to[1]) : 0) : null;
     let visited = 0, packets = 0;
 
     const dx = to[0] - from[0], dz = to[2] - from[2];
@@ -290,13 +290,11 @@ export function createFlumpf({
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
       if (shoe) {
-        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,poreFraction ? {fraction:poreFraction,ratio,normal} : null);
+        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v));
         if (!pressed) return node;
-        collapsed=pressed.collapsed*area;
-        carried=pressed.carried*area;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
-        contact.cutVolume=pressed.removed*size*size;
+        contact.cutVolume=pressed.removed*area;
         history?.impress(u,v,pressed.mean,pressed.imprint);
       }
       const volume = shoe ? Math.min(node.volume,contact.cutVolume) : Math.max(0,node.volume-contact.bottom*size*size);
@@ -313,8 +311,8 @@ export function createFlumpf({
         }
       }
       if (volume <= 0) return node;
-      if (!shoe && poreFraction) {
-        ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,normal));
+      if (packingRate) {
+        ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,packingRate(u,v,0,size)));
       }
       collapsed=Math.min(collapsed,volume);
       carried=clamp(carried,0,(node.closed??0)+collapsed);
@@ -349,7 +347,7 @@ export function createFlumpf({
         cuts.push({i:cell.i,j:cell.j,x:cell.x,z:cell.z,top,volume,closed});
         settledVolume-=volume+closed;
         raisedRemoved+=volume;
-      });
+      },packingRate);
       release(cuts,surface.pitch);
     }
     return {removed, compacted, raisedRemoved, tiles, visited, packets};

@@ -1,7 +1,10 @@
+// kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createFlumpf} from '../ash/support-patches.mjs';
-import {BoxGeometry, Mesh} from '../lib/three.core.js';
+import {moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
+import {preparePacking} from '../experiments/flumpf-packing-fixture.mjs';
+import {BoxGeometry,CylinderGeometry,Mesh} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 
 const sole=bakeUnderside(new Mesh(new BoxGeometry(.24,.02,.24).translate(0,.01,0)));
@@ -29,11 +32,11 @@ test('a fresh bed yields before it ejects mass, then a sideways pickup carries t
   near(f.patches('floor').reduce((sum,c)=>sum+c.closed,0),.0001);
   near(f.volume(),.0004);
 });
-import {preparePacking} from '../experiments/flumpf-packing-fixture.mjs';
 
 test('equal-height sources deliver equal mass, then the same intrusion distinguishes the landed samples',()=>{
   const field=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
-  const comparison=preparePacking(field,sole);
+  const disk=bakeUnderside(new Mesh(new CylinderGeometry(.16,.16,.072,48).translate(0,.036,0)));
+  const comparison=preparePacking(field,disk);
   const [left,right]=comparison.read().sourceHeights;
   near(left,right);
   const mass=field.volume();
@@ -53,7 +56,8 @@ test('equal-height sources deliver equal mass, then the same intrusion distingui
   const [a,b]=comparison.read().presses;
   near(a.intrusion,b.intrusion);
   assert.ok(a.compacted>0 && b.compacted<a.compacted*.02);
-  assert.ok(b.ejected>0 && a.ejected<b.ejected*.02);
+  assert.ok(b.ejected>0);
+  assert.equal(a.ejected,0,'a purely compacting press should release no airborne dust');
   near(field.volume(),mass);
   assert.throws(()=>comparison.transfer(),/Reset/);
 });
@@ -68,4 +72,46 @@ test('roof runoff and rail shedding retain the packing of a moving parcel',()=>{
   assert.ok(f.settlement().railShedVolume>0 && f.settlement().footprintShedVolume>0);
   near(patches.reduce((n,p)=>n+p.closed,0)+f.footprints[0].occupied().reduce((n,c)=>n+c.closed,0),.0004);
   near(f.volume(),.0016);
+});
+
+test('equal-height neighbors keep different packing, and a mixed deposit yields only its remaining room',()=>{
+  const f=createFlumpf({tileSize:.4,depth:1,rail:null,poreFraction:.25});
+  const pitch=f.pitch, area=pitch*pitch;
+  // Fill four siblings to the same bulk depth. Two are loose, one packed,
+  // and one is an equal-bulk mixture assembled by two independent landings.
+  for(const [x,z,ratio] of [[.1,.1,0],[.3,.1,1/3],[.1,.3,0],[.3,.3,0],[.3,.3,1/3]]) {
+    const bulk=(x===.3 && z===.3 ? .02 : .04)*area;
+    f.emit({x,z,y:.1,volume:bulk,closed:bulk*ratio});
+  }
+  while(f.active()) f.advance(1/60);
+  near(f.height('floor',.1,.1),f.height('floor',.3,.3));
+  near(f.packingAt('floor',.1,.1),0);
+  near(f.packingAt('floor',.3,.1),1);
+  near(f.packingAt('floor',.3,.3),.5);
+  assert.equal(f.patchCount('floor'),4);
+  const mass=f.volume();
+  const result=stroke(f,[.3,.06,.3],[.3,.03,.3]);
+  near(result.compacted,.005*area);
+  near(result.removed,.005*area);
+  near(f.volume(),mass);
+});
+
+test('splitting one diagonal tool motion preserves the carried state and the next press',()=>{
+  function run(segments) {
+    const f=createFlumpf({tileSize:.1,depth:0,rail:null,poreFraction:.25});
+    f.add('floor',.05,.05,.0004);
+    const root=new Mesh(new BoxGeometry(.24,.02,.24).translate(0,.01,0));
+    const map=bakeUnderside(root);
+    const start=[.04,.06,.05],end=[.06,.02,.05];
+    const tool={id:'flat',root,reference:map,map,pose:{position:start,yaw:0,pitch:0,roll:0,scale:[1,1,1]}};
+    for(let i=1;i<=segments;i++){
+      root.position.fromArray(start.map((v,k)=>v+(end[k]-v)*i/segments));
+      moveShoe(f,tool,0);
+    }
+    const retained=f.patches('floor')[0].closed, carried=f.parcels.reduce((v,p)=>v+p.closed,0);
+    const next=stroke(f,[.05,.06,.05],[.05,.019,.05]);
+    return [retained,carried,next.removed,next.compacted,f.volume()];
+  }
+  const whole=run(1), subdivided=run(32);
+  whole.forEach((v,i)=>near(v,subdivided[i]));
 });

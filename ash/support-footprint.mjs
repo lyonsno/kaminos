@@ -1,4 +1,4 @@
-import {pressDirection} from './packing.mjs';
+import {partitionCut} from './packing.mjs';
 import {coatingFraction,coatingHeight,imprintSide,pressCell,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
@@ -194,27 +194,29 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   return {
     id, pitch, area, poreFraction, neighbors, land, contact, relax,
-    press(sweep,from,to,displace) {
+    press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
       const x0=lo(from[0],to[0],minX),x1=hi(from[0],to[0],minX,width);
       const z0=lo(from[2],to[2],minZ),z1=hi(from[2],to[2],minZ,depth);
-      const touched=[],normal=pressDirection(from,to);
+      const touched=[];
       let compacted=0;
       for (let j=z0;j<=z1;j++) for (let i=x0;i<=x1;i++) {
         const cell=neighbors(i,j);
         if (!cell || !cell.thickness) continue;
-        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),geometry(cell),
-          poreFraction ? {fraction:poreFraction,ratio:cell.closed/(cell.thickness*area),normal} : null);
+        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),geometry(cell));
         if (result) touched.push({cell,result});
       }
       // Every collision in the stroke samples the same pre-contact surface.
       for (const {cell,result} of touched) {
-        change(cell,-result.removed,(result.collapsed-result.carried)*area);
-        compacted+=result.collapsed*area;
+        const cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
+        const part=packingRate ? partitionCut(cell.thickness*area,volume,cell.closed/(cell.thickness*area),poreFraction,
+          packingRate(cell.x,cell.z,cell.y,pitch)) : {collapsed:0,carried:0};
+        change(cell,-cutDepth,part.collapsed-part.carried);
+        compacted+=part.collapsed;
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         dirty=true;
-        if (result.removed>result.collapsed) displace(cell,(result.removed-result.collapsed)*area,result.cutTop,result.carried*area);
+        if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
       }
       return compacted;
     },

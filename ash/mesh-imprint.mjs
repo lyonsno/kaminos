@@ -1,6 +1,5 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
-import {partitionCut} from './packing.mjs';
 export const imprintSide = 4;
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
@@ -33,12 +32,11 @@ export function coatingHeight(quad,u,v,fraction) {
   return base+(top-base)*fraction;
 }
 
-export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,packing=null) {
+export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad ? Math.min(...quad.bare) : base;
   const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let collapsed=0,carried=0;
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
   const exposure=previous?.strength ?? 0;
@@ -77,11 +75,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,pack
     }
     if (ceilings && touches) ceilings[k]=Math.min(ceilings[k],Math.max(localBase,bottom));
     if (cut>0) cutTop=Math.max(cutTop,top);
-    if (packing && cut>0) {
-      const part=partitionCut(depth,cut,packing.ratio,packing.fraction,packing.normal);
-      collapsed+=part.collapsed;
-      carried+=part.carried;
-    }
     removed+=cut;
     depths[k]=depth-cut;
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
@@ -97,5 +90,5 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,pack
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (shear) imprint.shear=shear;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
-  return {mean,removed:removed/count,collapsed:collapsed/count,carried:carried/count,cutTop,imprint};
+  return {mean,removed:removed/count,cutTop,imprint};
 }
