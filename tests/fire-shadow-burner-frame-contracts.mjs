@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
+import {renderComparedViewport} from '../viewport-comparison.mjs';
 import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
 const source=process.argv[2]
   ? execFileSync('git',['show',`${process.argv[2]}:index.html`],{encoding:'utf8',maxBuffer:Infinity})
@@ -10,7 +11,7 @@ const source=process.argv[2]
 const body=source.match(/function drawSceneFrame\(\) \{([\s\S]*?)\n  \}/)[1];
 const calls=[];let mounted=false;
 const context={deviceRecoveryHeld:()=>false,sceneAssetPreparationActive:false,performance:{now:()=>100},document:{getElementById:()=>({value:'custom'})},THREE:{ACESFilmicToneMapping:1,AgXToneMapping:2},
- renderer:{},updateSelectionFeedback(){},updateAnnularBurnerFrame(){mounted=true;calls.push('burner');},
+ renderComparedViewport,scenePass:{},sceneGI:{source:{},beauty:{}},renderer:{},updateSelectionFeedback(){},updateAnnularBurnerFrame(){mounted=true;calls.push('burner');},
  fireLightFieldPass:{renderShadows(){assert.equal(mounted,true,'shadow draw must see current burner placement');calls.push('shadows');}},
  renderPipeline:{render(){calls.push('visible');}},sceneBeautyLods:{setPreparation(){},withFrame:(camera,options,draw)=>draw()},
  sceneExposureControls:null,sceneEmissiveCamera:null,waterFeature:{host:null},syncWaterProxy(){},syncFireProxy(){},

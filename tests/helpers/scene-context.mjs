@@ -239,3 +239,12 @@ export async function composePageSceneLifecycle(context,html){
  vm.runInContext(html.slice(a,b).replace('const sceneLifecycle=createPageSceneLifecycle();',''),context);
  context.sceneLifecycle=context.createPageSceneLifecycle();return context.sceneLifecycle;
 }
+
+// These tests execute the water arm of the native scene frame in a VM.
+// Stop at the arm's matching indentation, independent of its outer render wrappers.
+export function nativeWaterFrameArm(source) {
+  const frame=source.slice(source.indexOf('function drawSceneFrame()'));
+  const match=frame.match(/^([ \t]*)if \(waterFeature\.host\) \{[\s\S]*?^\1\}(?= else|\s*$)/m);
+  if (!match) throw Error('Native scene frame water branch was not found');
+  return match[0];
+}

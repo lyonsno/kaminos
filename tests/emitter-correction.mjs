@@ -1,5 +1,5 @@
 // kaminos-test: node
-import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
+import {nativeWaterFrameArm,sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
@@ -53,7 +53,7 @@ test('continuous water runtime receives visible sources without deleting hidden 
  assert.deepEqual(Array.from(context.localLiquidEmitterState().emitters,x=>x.id),['b']);assert.equal(objects.length,2);
 });
 test('a hidden water field submits neither solver nor water rendering work while ordinary scene keeps drawing',()=>{
- const start=html.indexOf('      if (waterFeature.host) {',html.indexOf('  function renderSceneFrame()')),end=html.indexOf('    })));',start),arm=html.slice(start,end);
+ const arm=nativeWaterFrameArm(html);
  let water=0,scene=0;const context={localLiquidHost:{render:()=>water++,state:()=>({clock:{paused:false,step:0,timeSeconds:0}})},isSceneItemVisible:()=>false,outputCaptureExtent:null,recordingFrameSink:null,ordinarySceneTransportFrame:null,
   authoredWaterControls:null,sharedWorkbench:null,console,localLiquidFailure:null,refreshLocalLiquidPerformance(){},setInfo(){},applySceneEmissiveCamera(){},renderPipeline:{render:()=>scene++},outlinedSceneOutput:{},outlinedCameraOutput:{},matchedCameraEffective:false};
  sceneContext(context);vm.runInContext(arm,context);assert.equal(water,0);assert.equal(scene,1);
