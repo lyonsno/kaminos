@@ -58,7 +58,9 @@ try{
   const channel='write'+name;
   await page.exposeFunction(channel,async e=>{
    await fs.appendFile(output,JSON.stringify(e)+'\n');
-   if(e.kind!=='motion')record.events.push(e);
+   if(e.kind==='motion'){
+    const cut=record.events.at(-1);(cut.motion??=[]).push([e.t,...e.poses]);
+   }else record.events.push(e);
    const {heights,poses,shapes,flow,...counts}=e;
    if(e.kind==='adapter')record.adapter=row.adapter=e;
    if(e.kind==='formation')row.formation=counts;
@@ -81,7 +83,14 @@ try{
    if(row.completed.length!==8||!row.completed.some(p=>p.steps>0)||row.formation.reach!==reach||row.formation.resolution!==97)throw Error('Incomplete coupled run');
    row.status='passed';
    await fs.writeFile(path.join(out,name+'.json.gz'),gzipSync(JSON.stringify(record)));
-  }catch(e){row.status='failed';row.error=e.stack;}
+  }catch(e){
+   row.status='failed';row.error=e.stack;
+   const last=record.events.at(-1);
+   if(last?.kind==='cut'&&last.motion?.length){
+    record.failure={reason:e.message.split('\n')[0],pulse:last.pulse,seconds:last.motion.at(-1)[0]};
+    await fs.writeFile(path.join(out,name+'-partial.json.gz'),gzipSync(JSON.stringify(record)));
+   }
+  }
   await save();
  }
  report.status=report.cases.every(c=>c.status==='passed')?'passed':'failed';report.phase='finished';
