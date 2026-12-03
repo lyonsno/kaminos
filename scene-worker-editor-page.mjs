@@ -6,7 +6,7 @@ import {createSceneWorkerFireInspector} from './scene-worker-fire-page.mjs';
 
 // The existing editor DOM renders a worker projection. No Three roots, GPU
 // resources, file parsing or canonical document construction live on the page.
-export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,report=()=>{},requestFileName=promptForFileName}){
+export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,readPlacement=()=>null,report=()=>{},requestFileName=promptForFileName}){
  const list=document.getElementById('scene-object-list'),empty=document.getElementById('scene-object-empty');
  const inspector=document.getElementById('transform-inspector'),fields=document.getElementById('transform-inspector-fields'),none=document.getElementById('transform-inspector-empty');
  const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
@@ -15,7 +15,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(closed)throw Error('Scene editor is closed');
   if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
   let request;
-  try{request=page.request(name,input);const reply=await request.completion;return reply.output?.value??reply.output;}
+  try{const settlement=readPlacement()?.settled();if(settlement)await settlement;request=page.request(name,input);const reply=await request.completion;return reply.output?.value??reply.output;}
   catch(error){
    if(typeof request?.requestId==='string')error.requestId=request.requestId;
    if(error.workerResult?.output?.mutationApplied===true)error.mutationApplied=true;
@@ -82,6 +82,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
  listen(window,'keydown',event=>{
+  if(readPlacement()?.active())return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}

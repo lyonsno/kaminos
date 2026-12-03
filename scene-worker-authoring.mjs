@@ -24,7 +24,30 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],checkTr
  }
  const reply=()=>({ui:projection()});
  if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
+ let placement=null;
+ function settlePlacement(commit){
+  if(!placement)return;
+  placement=null;
+  if(commit)edits.commit();else edits.cancel();
+ }
  const commands={
+  'scene.placement'(input,ctx){
+   ctx.assertCurrent();const {id,phase}=input;
+   const selected=scene.selection.ids.length===1&&scene.selection.activeId===id;
+   if(phase==='begin'){
+    if(!selected||edits.state().active)throw Error('Choose one object and finish the current edit');
+    const before=sceneObjectTransformState(entry(id).object);
+    if(!['position','rotation','scale'].every(key=>before[key].every((v,i)=>v===input.before?.[key]?.[i])))throw Error('Object moved before placement began');
+    edits.begin(id,'Transform '+(entry(id).label??id));placement={id,token:crypto.randomUUID(),generation:scene.generation};
+    return {...reply(),token:placement.token};
+   }
+   if(!placement||placement.token!==input.token||placement.id!==id||placement.generation!==scene.generation||edits.state().active?.id!==id)throw Error('Placement has ended');
+   if(!selected||phase==='cancel'){settlePlacement(false);return reply();}
+   if(phase==='commit'){settlePlacement(true);return reply();}
+   if(phase!=='preview')throw Error('Unknown placement operation');
+   try{edits.preview(validate(id,input.pose));}catch(error){settlePlacement(false);throw error;}
+   return reply();
+  },
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input});
    const target=assemblySelection({ids:id?[id]:[],activeId:id},scene.groups).activeId;
    const selected=!target&&input.extend?scene.selection:changeSelection(scene.selection,target,{extend:input.extend});
@@ -36,7 +59,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],checkTr
   'scene.redo'(_input,ctx){ctx.assertCurrent();edits.redo();return reply();},
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
- return Object.freeze({projection,clear(){edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+ return Object.freeze({projection,clear(){placement=null;edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),
   asyncCommands:workflow?.commands??{},commands:Object.freeze({...commands,...workflow?.foregroundCommands})});

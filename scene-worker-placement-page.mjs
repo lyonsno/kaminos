@@ -1,0 +1,36 @@
+import {installScenePlacementTools} from './scene-placement-tools.mjs';
+
+// Only the start pose, pending pointer destination and worker gesture token live
+// on the page. The worker owns previews, confirmation, cancellation and history.
+export function installWorkerPlacement({viewport,camera,controls,page,readUi,frameSelected,report}){
+ let gesture=null,settlement=null,tools;
+ const row=()=>{const ui=readUi();return ui?.selection?.ids.length===1?ui.objects?.find(obj=>obj.id===ui.selection.activeId):null;};
+ const request=async input=>{const {output}=await page.request('scene.placement',input).completion;return output.value??output;};
+ function begin(id){
+  if(gesture||settlement)throw Error('Finish the current placement');
+  const before=structuredClone(row().transform);
+  const g={id,before,next:null,token:null,running:null,error:null};gesture=g;
+  g.begin=request({id,before,phase:'begin'}).then(result=>{g.token=result.token;}).catch(error=>{g.error=error;});
+ }
+ function preview(pose){
+  const g=gesture;if(!g)return;
+  g.next=pose;
+  if(!g.running)g.running=(async()=>{
+   await g.begin;
+   while(!g.error&&g.next){const next=g.next;g.next=null;await request({phase:'preview',id:g.id,token:g.token,pose:next});}
+  })().catch(error=>{g.error=error;}).finally(()=>{g.running=null;if(g.error&&gesture===g)tools.finish(false);});
+ }
+ function end(commit){
+  const g=gesture;if(!g)return;
+  gesture=null;if(!commit)g.next=null;
+  settlement=(async()=>{
+   await g.begin;await g.running;
+   if(g.token)await request({phase:commit&&!g.error?'commit':'cancel',id:g.id,token:g.token});
+  })().catch(error=>{g.error??=error;}).finally(()=>{settlement=null;if(g.error)report(g.error.message);});
+ }
+ const edits={begin,preview,commit:()=>end(true),cancel:()=>end(false),state:()=>({active:gesture})};
+ tools=installScenePlacementTools({viewport,camera,controls,placementEdits:edits,
+  selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,
+  allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
+ return {active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
+}

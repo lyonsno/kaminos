@@ -1,6 +1,7 @@
 import * as THREE from './lib/three.webgpu.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {installSceneWorkerAssetsDrawer} from './scene-worker-assets-page.mjs';
+import {installWorkerPlacement} from './scene-worker-placement-page.mjs';
 import {mountSceneWorkerPage} from './scene-worker-page-bootstrap.mjs';
 import {installSceneNavigation} from './scene-navigation.mjs';
 import {frameBox} from './scene-frame-selected.mjs';
@@ -46,7 +47,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   const [data,preferences]=await Promise.all([sceneData,preferencesLoaded]);
   const admission={data,plan:data?planSceneRestore(data):null,sceneFile};
   window.kaminosStartup?.phase('Starting scene worker');
-  const owner=mountSceneWorkerPage({document,window,THREE,createControls:(camera,canvas)=>new OrbitControls(camera,canvas),installNavigation:installSceneNavigation,frameBox,
+  const owner=mountSceneWorkerPage({document,window,THREE,createControls:(camera,canvas)=>new OrbitControls(camera,canvas),installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,frameBox,
    admission,preferences,readFlameControls:()=>readSceneWorkerPageControls({document,location}),report,
    onProgress:event=>{const phase=event.value?.phase;if(typeof phase==='string')window.kaminosStartup?.phase(phase);}});
   window.kaminosSceneWorker=owner;

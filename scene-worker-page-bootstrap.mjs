@@ -16,7 +16,7 @@ export function assertSceneWorkerStartup(reply,{admission,preferences,ui=reply.o
 // Page presentation only. The actual worker entry supplies the domain graph,
 // saved-scene application, registry commands and their plain status projection.
 // The normal page route continues using its existing boot and editor setup.
-export function mountSceneWorkerPage({document,window,THREE,createControls,installNavigation,frameBox,
+export function mountSceneWorkerPage({document,window,THREE,createControls,installNavigation,installPlacement,frameBox,
  admission,preferences,readFlameControls,entryUrl='/scene-worker.entry.bundle.mjs',createWorker,
  report=()=>{},onProgress=()=>{},createPage=createSceneWorkerPage}={}){
  const viewport=document.getElementById('viewport');
@@ -28,7 +28,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   const current=playbackState();
   if(current.active!==previous.active||current.paused!==previous.paused)for(const listener of playbackListeners)listener();
  }
- const canvases={};let controls,navigation,editor,waterControls,pointerSelection;
+ const canvases={};let controls,navigation,editor,waterControls,pointerSelection,placement;
  try {
  for(const id of ['kaminos-host-renderer-canvas','kaminos-volume-canvas'])if(document.getElementById(id))throw Error(`Worker page canvas already mounted: ${id}`);
  for(const [name,id] of [['scene','kaminos-host-renderer-canvas'],['volume','kaminos-volume-canvas']]){
@@ -81,20 +81,21 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    }
    if(value.environmentLoading){const state=value.environmentLoading,label=document.getElementById('env-loading');if(label){label.style.display=state.quality==='full'?'none':'block';label.textContent=state.pending?`${state.name??'Environment'} · lighting loading…`:`${state.name??'Environment'} · ${state.quality==='preview'?'preview lighting':'neutral fallback'} · full map unavailable`;}}
    if(value.fireSettingsWarning&&value.fireSettingsWarning!==ui?.fireSettingsWarning)report(value.fireSettingsWarning);
-   updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key)))editor?.render(ui);waterControls?.render(ui);
+   updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}waterControls?.render(ui);
   },
   onPhase(value){
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
    if(value==='active'){report(ui?.fireSettingsWarning??'Scene loaded');editor?.render(ui);}
-   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
+   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});
- if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
+ if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
+ placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected:()=>boundsFrame(ui?.selectionBounds),report});
  pointerSelection=installSceneWorkerPointerSelection({canvases,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
- function detach(){if(closed)return;closed=true;pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}
+ function detach(){if(closed)return;closed=true;placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}
  const pagehide=()=>{page.holdFrames('Page leaving; resource retirement requested');void page.retire().then(detach,error=>report(`Worker cleanup held: ${error.message}`));};
  window.addEventListener('pagehide',pagehide,{once:true});
  const flame=Object.freeze({
@@ -112,5 +113,5 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   async retire(){const result=await page.retire();detach();window.removeEventListener('pagehide',pagehide);for(const canvas of Object.values(canvases))canvas.remove();return result;},
   read:()=>({worker:page.read(),ui,navigation:navigation.state()}),
  });
- }catch(error){pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation?.dispose();controls?.dispose();for(const canvas of Object.values(canvases))canvas.remove();throw error;}
+ }catch(error){placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation?.dispose();controls?.dispose();for(const canvas of Object.values(canvases))canvas.remove();throw error;}
 }

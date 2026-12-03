@@ -565,3 +565,22 @@ test('current restored preparation can retry before domain reattach while drawin
  await f.shell.reattachVolume({volume:{},context:f.ctx});assert.equal(f.shell.readUi().surfaces.scene.active,true);
  await f.shell.retire(f.ctx);await f.renderResources.retire();
 });
+
+test('keyboard placement previews, cancels and commits through worker object history',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});const id='mesh';
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const run=(key,input)=>f.shell.foregroundCommands[key](input,f.ctx);
+  const ui=run('scene.select',{ids:[id],activeId:id}).ui;
+  const base=ui.objects.find(row=>row.id===id).transform;
+  assert.equal(typeof f.shell.foregroundCommands['scene.placement'],'function','worker must accept modal placement');
+  for(const commit of [false,true]){
+   const start=run('scene.placement',{phase:'begin',id,before:base});
+   const g={id,token:start.token};const pose={...base,scale:base.scale.map(x=>x*2)};
+   assert.deepEqual(run('scene.placement',{...g,phase:'preview',pose}).ui.objects.find(row=>row.id===id).transform.scale,pose.scale);
+   const settled=run('scene.placement',{...g,phase:commit?'commit':'cancel'}).ui;
+   assert.deepEqual(settled.objects.find(row=>row.id===id).transform.scale,commit?pose.scale:base.scale);
+   assert.equal(settled.history.undoCount,commit?1:0);
+  }
+ }finally{await f.shell.retire(f.ctx);}
+});
