@@ -1,0 +1,41 @@
+// kaminos-test: node
+import assert from 'node:assert/strict';
+import {checkedPlace,createPlaceAuthoring,initialPlace,planPlace,westAt,westSpan} from '../stockroom-place-state.mjs';
+
+const seed=initialPlace();
+seed.realization='deck';
+seed.mode='work';
+seed.canalStock='canal-v1';
+seed.regions[0].west=[[-1,0],[1,0]];
+const a=createPlaceAuthoring(seed);
+const west=()=>a.model().regions[0];
+const start=(z,reach=.86)=>a.begin({kind:'span',id:'dock',z,reach});
+assert.equal(a.model().canalStock,'canal-v1','stock installation belongs to the saved dock');
+const base=planPlace(a.model());
+assert.equal(base.canalStock.threshold.length,6);
+assert.ok(base.frame.some(m=>m.id===base.canalStock.timber.id));
+start(0);a.preview(-.95);a.commit();
+const broad=planPlace(a.model());
+assert.ok(broad.canalStock.timber.position[0]<base.canalStock.timber.position[0]-.5);
+assert.deepEqual(base.canalStock.threshold,broad.canalStock.threshold);
+const [lo,,hi]=westSpan(west(),0,.86,{bounded:true});
+assert.ok(lo>-.6&&hi<.6,'the new nose is its own run; long does not cross its turn');
+const before=westAt(west(),.8);
+start(0);a.preview(-.25);a.commit();
+assert.equal(westAt(west(),.8),before,'a subsequent nose pull leaves the shoulder alone');
+
+a.reset();
+const id=a.cutHatch([-1.5,.17,-.45,.71]);
+a.begin({kind:'swingHatch',id,edge:'west'});a.preview(Math.PI/4);a.commit();
+const hatch=structuredClone(a.model().hatches[0]);
+start(.4);a.preview(2.9);
+assert.equal(a.read().spanStop,'hatch');
+assert.ok(westAt(west(),.4)<=-1.5-.11999);
+a.commit();
+assert.deepEqual(a.model().hatches[0],hatch);
+assert.deepEqual(checkedPlace(JSON.parse(JSON.stringify(a.model()))),a.model());
+a.back();
+assert.deepEqual(a.model().hatches[0],hatch);
+assert.equal(westAt(west(),.4),-3.05);
+assert.throws(()=>checkedPlace({...seed,canalStock:'unknown'}),/stock/i);
+console.log('canal: bounded re-grab, retained hatch protection and planned stock seats');

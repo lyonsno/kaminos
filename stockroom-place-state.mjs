@@ -24,7 +24,9 @@ export function checkedPlace(value){
  const height=finite(value.height,'deck height'),pitch=finite(value.pitch,'member pitch');if(height<=.4||pitch<=.06)throw Error('Deck height and member pitch must accommodate construction');
  const insert=copy(value.insert);insert.center=pair(insert.center,'insert center');insert.half=pair(insert.half,'insert size');
  if(insert.half.some(v=>v<=.04)||typeof insert.fitted!=='boolean'||finite(insert.clearance,'clearance')<0||finite(insert.angle,'angle')<0||insert.angle>Math.PI*.92)throw Error('A finite prepared insert and articulation are required');
- return {schema:value.schema,mode:value.mode,realization:value.realization,height,pitch,regions,hatches:checkedHatches(value.hatches),selected:ids.has(value.selected)?value.selected:null,insert,stage:'idle'};
+ if(value.canalStock!==undefined&&value.canalStock!=='canal-v1')throw Error('Unknown canal stock installation');
+ return {schema:value.schema,mode:value.mode,realization:value.realization,height,pitch,regions,hatches:checkedHatches(value.hatches),selected:ids.has(value.selected)?value.selected:null,insert,stage:'idle',
+  ...(value.canalStock?{canalStock:value.canalStock}:{})};
 }
 function profileAt(knots,t){
  if(t<=knots[0][0])return knots[0][1];
@@ -64,14 +66,30 @@ export function planPlace(model){
  }
  const insert={present:true,...copy(p.insert),height:h+.025,hostSupported:false};
  if(p.insert.fitted){const r=receiverRegion(p);insert.hostSupported=[[-1,-1],[-1,1],[1,-1],[1,1]].every(([x,z])=>samplePlace(p,r.center[0]+x*(r.half[0]+.08),r.center[1]+z*(r.half[1]+.08))<=0);}
- return cutDeck({bounds,boards,frame,edges,insert},p.hatches);
+ const result=cutDeck({bounds,boards,frame,edges,insert},p.hatches);
+ if(p.canalStock){
+  const dock=p.regions.find(r=>r.id==='dock');
+  const timber=frame.filter(m=>m.id.startsWith('post:')&&Math.abs(m.position[2])<1e-8).sort((a,b)=>a.position[0]-b.position[0])[0]??null;
+  const threshold=dock?Array.from({length:6},(_,i)=>({position:[dock.center[0]+dock.half[0]+.12,h-.05,dock.center[1]+(i-2.5)*dock.half[1]/3],size:[.24,.10,dock.half[1]/3-.012]})):[];
+  result.canalStock={timber,threshold};
+ }
+ return result;
 }
-export function westSpan(r,z,reach){
+export function westSpan(r,z,reach,{bounded=false}={}){
  const c=r.center[1],h=r.half[1];
- return [Math.max(c-h,z-reach),z,Math.min(c+h,z+reach)];
+ let first=c-h,last=c+h;
+ if(bounded&&r.west){
+  const points=r.west.map(([t,x])=>[c+t*h,x]);
+  for(let i=1;i<points.length-1;i++){
+   const [at,x]=points[i], [a,u]=points[i-1], [b,v]=points[i+1];
+   if(Math.abs(Math.atan2(v-x,b-at)-Math.atan2(x-u,at-a))<Math.PI/5)continue;
+   if(at<z)first=at;else{last=at;break;}
+  }
+ }
+ return [Math.max(first,z-reach),z,Math.min(last,z+reach)];
 }
 function previewWest(p,{id,z,reach},value){
- const r=p.regions.find(r=>r.id===id),[lo,mid,hi]=westSpan(r,z,reach);
+ const r=p.regions.find(r=>r.id===id),[lo,mid,hi]=westSpan(r,z,reach,{bounded:!!p.canalStock});
  const [a,c,b]=[lo,mid,hi].map(k=>(k-r.center[1])/r.half[1]);
  const shoulder=[[a,0],[(a+c)/2,1],[(b+c)/2,1],[b,0]];
  const ts=[...new Set([...r.west,...shoulder].map(k=>k[0]))].sort((x,y)=>x-y);
@@ -82,12 +100,27 @@ function previewWest(p,{id,z,reach},value){
   const hx=hole.center[0]-hole.half[0],hz=hole.center[1];
   if(hz+hole.half[1]>lo&&hz-hole.half[1]<hi&&hx>west&&hx<r.center[0]+r.half[0])limit=Math.min(limit,hx-west-.12);
  }
- if(value===0)return;
+ let stop=null;
+ if(value>0){
+  // Protect the continuous rim, including boards whose strips straddle it.
+  let cap=value;
+  for(const {rect} of p.hatches){
+   const pad=.12+p.pitch/2,left=rect[0]-west-.12;
+   const low=Math.max(a,(rect[1]-pad-r.center[1])/r.half[1]),high=Math.min(b,(rect[3]+pad-r.center[1])/r.half[1]);
+   if(low>high||rect[2]<west||rect[0]>r.center[0]+r.half[0])continue;
+   for(const t of [low,high,...ts.filter(t=>t>low&&t<high)]){
+    const weight=profileAt(shoulder,t);if(weight>0)cap=Math.min(cap,Math.max(0,left-profileAt(r.west,t))/weight);
+   }
+  }
+  if(cap<value){stop='hatch';value=cap;}
+ }
+ if(value===0)return stop;
  let moved=false;
  const knots=ts.map(t=>{const base=profileAt(r.west,t),weight=profileAt(shoulder,t);
   const next=base+(value<0?value*weight:Math.min(value*weight,Math.max(0,limit-base)));
   moved||=next!==base;return [t,next];});
  if(moved)r.west=knots;
+ return stop;
 }
 export function createPlaceAuthoring(input=initialPlace(), sharedHistory=null){
  const seed=checkedPlace(input);
@@ -99,7 +132,7 @@ export function createPlaceAuthoring(input=initialPlace(), sharedHistory=null){
   }else history.push(before);
  }
  const apply=fn=>{idle();const before=copy(model),next=copy(model);fn(next);model=checkedPlace(next);remember(before);return read();};
- const read=()=>({...copy(model),stage:gesture?.kind==='fit'?'fitting':gesture?'shaping':'idle',depth:sharedHistory?sharedHistory.depth():history.length});
+ const read=()=>({...copy(model),stage:gesture?.kind==='fit'?'fitting':gesture?'shaping':'idle',depth:sharedHistory?sharedHistory.depth():history.length,...(gesture?.spanStop?{spanStop:gesture.spanStop}:{})});
  const id=()=>{let n=1;while(model.regions.some(r=>r.id===`region:${n}`))n++;return `region:${n}`;};
  return {read,model:()=>copy(model),restore(value){model=checkedPlace(value);gesture=null;},
   cutHatch(rect){
@@ -113,7 +146,7 @@ export function createPlaceAuthoring(input=initialPlace(), sharedHistory=null){
   add(role,{center,half,shape='ellipse'}){const name=id();return apply(p=>{p.regions.push(region({id:name,role,center,half,shape}));p.selected=name;});},
   remove(value=model.selected){return apply(p=>{if(!p.regions.some(r=>r.id===value))throw Error('Unknown region');p.regions=p.regions.filter(r=>r.id!==value);p.selected=null;});},
   begin(spec){idle();if(['boundary','move'].includes(spec.kind)&&!model.regions.some(r=>r.id===spec.id))throw Error('Unknown region');if(['boundary','create'].includes(spec.kind)&&(![0,1].includes(spec.axis)||![-1,1].includes(spec.sign)))throw Error('An explicit region boundary is required');if(spec.kind==='create'){if(model.mode!=='establish')throw Error('Enter Establish to allocate a region');region({id:'preview',role:spec.role,shape:'ellipse',center:spec.center,half:[spec.radius,spec.radius]});}if(['fit','fold'].includes(spec.kind)&&model.mode!=='work')throw Error('Enter Work for fitting or articulation');if(spec.kind==='fold'&&!model.insert.fitted)throw Error('Fit the insert before articulating it');
-   if(spec.kind==='span'){const r=model.regions.find(r=>r.id===spec.id);if(!r?.west)throw Error('A prepared boundary is required');if(finite(spec.reach,'span reach')<=0)throw Error('Positive span reach required');if(Math.abs(finite(spec.z,'span center')-r.center[1])>=r.half[1])throw Error('Span center must be inside the prepared boundary');}
+   if(spec.kind==='span'){const r=model.regions.find(r=>r.id===spec.id);if(!r?.west)throw Error('A prepared boundary is required');if(finite(spec.reach,'span reach')<=0)throw Error('Positive span reach required');const [lo,z,hi]=westSpan(r,finite(spec.z,'span center'),spec.reach,{bounded:!!model.canalStock});if(z<=lo||z>=hi)throw Error('Span center must be inside the prepared boundary');}
    if(['moveHatch','swingHatch'].includes(spec.kind)){
     if(model.realization!=='deck'||!model.hatches.some(h=>h.id===spec.id))throw Error('Select an opening on the deck');
     if(spec.kind==='swingHatch'&&!hatchEdges.includes(spec.edge))throw Error('Pick a hatch edge');
@@ -132,7 +165,7 @@ export function createPlaceAuthoring(input=initialPlace(), sharedHistory=null){
    if(g.kind==='boundary'){finite(value,'boundary displacement');const r=p.regions.find(r=>r.id===g.id);r.half[g.axis]+=value/2;r.center[g.axis]+=g.sign*value/2;p.selected=r.id;}
    if(g.kind==='move'){const offset=pair(value,'move displacement'),r=p.regions.find(r=>r.id===g.id);r.center=r.center.map((v,i)=>v+offset[i]);p.selected=r.id;}
    if(g.kind==='fit'){p.insert.center=pair(value,'fit position');p.insert.fitted=true;p.insert.angle=0;const r=receiverRegion(p);if(![[-1,-1],[-1,1],[1,-1],[1,1]].every(([x,z])=>samplePlace(p,r.center[0]+x*r.half[0],r.center[1]+z*r.half[1],{materialOnly:true})<=0))throw Error('The prepared receiver needs host material around its four corners');}
-   if(g.kind==='span')previewWest(p,g,finite(value,'span displacement'));
+   if(g.kind==='span')g.spanStop=previewWest(p,g,finite(value,'span displacement'));
    if(g.kind==='fold')p.insert.angle=finite(value,'fold angle');model=checkedPlace(p);return read();},
   commit(){if(!gesture)return read();if(gesture.kind!=='span'||JSON.stringify(model.regions)!==JSON.stringify(gesture.before.regions))remember(gesture.before);gesture=null;return read();},
   cancel(){if(gesture){model=gesture.before;gesture=null;}return read();},

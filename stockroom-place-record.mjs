@@ -10,7 +10,10 @@ export const stockroomPlaceRecordDomain={
   async load(record,loaders,options){
     const {createPlaceView}=await import('./stockroom-place-view.mjs');
     const view=createPlaceView(),model=checkedPlace(record.stockroomPlace);
-    view.root.userData.stockroomPlace=model;view.update(model);loadedDockViews.set(view.root,view);
-    return loaders.constructed(view.root,record,options);
+    try{
+      if(model.canalStock)await view.loadCanalStock();
+      view.root.userData.stockroomPlace=model;view.update(model);loadedDockViews.set(view.root,view);
+      return await loaders.constructed(view.root,record,options);
+    }catch(error){view.dispose();throw error;}
   },
 };

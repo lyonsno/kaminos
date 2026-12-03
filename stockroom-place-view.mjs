@@ -11,7 +11,7 @@ export function createPlaceView({showRegionGuides=true,showInsert=true}={}){
  const timber=mat(0xb6b9b0),frame=mat(0x505957,.55,.5),ends=mat(0x8e978d),metal=mat(0x8e9b9d,.8,.27),bronze=mat(0xaa9876,.65,.4),proxyMaterial=mat(0x999d9b,0,.9);
  const pools=new Map(),markerMaterial=new T.MeshBasicMaterial({color:0xe6dfc9,depthTest:false}),emptyMaterial=new T.LineBasicMaterial({color:0x344c50,depthTest:false,transparent:true,opacity:.85});
  const pending=new T.Group();pending.name='Active region boundaries';pending.userData.kaminosEditorHelper=true;root.add(pending);
- const handles=new Map(),outlines=new Map();let model,plan,deckMeshes=[];
+ const handles=new Map(),outlines=new Map();let model,plan,deckMeshes=[],canal=null,stockLoad=null;
  function instances(name,items,material){let row=pools.get(name);if(!row||row.mesh.count!==items.length){const capacity=Math.max(1,items.length),mesh=new T.InstancedMesh(cube,material,capacity);mesh.name=name;mesh.castShadow=mesh.receiveShadow=true;mesh.userData.placeHost=true;if(row){row.mesh.removeFromParent();row.mesh.dispose();}root.add(mesh);row={mesh};pools.set(name,row);}
   row.mesh.count=items.length;row.mesh.userData.members=items.map(x=>x.id);items.forEach((item,i)=>{p.fromArray(item.position);s.fromArray(item.size);matrix.compose(p,q.identity(),s);row.mesh.setMatrixAt(i,matrix);if(name==='Deck boards')row.mesh.setColorAt(i,new T.Color().setScalar(item.tint??(.85+(i%5)*.035)));});
   row.mesh.instanceMatrix.needsUpdate=true;if(row.mesh.instanceColor)row.mesh.instanceColor.needsUpdate=true;row.mesh.computeBoundingBox();row.mesh.computeBoundingSphere();return row.mesh;
@@ -41,8 +41,11 @@ export function createPlaceView({showRegionGuides=true,showInsert=true}={}){
  }
  function update(value){model=structuredClone(value);plan=planPlace(value);const resolved=value.realization==='deck'?plan:planPlace({...value,regions:value.regions.filter(r=>r.role!=='material'||r.id==='dock')});
   hatches.update(value.realization==='deck'?plan.hatches:[],value.height);
-  deckMeshes=[instances('Deck boards',resolved.boards,timber),instances('Deck structure',resolved.frame,frame),instances('Member ends',resolved.edges,ends),proxy];unresolved(value);if(showRegionGuides)boundaries(value);
-  insert.visible=showInsert;insertHandle.visible=false;receiver.visible=false;if(!showInsert){root.updateMatrixWorld(true);return;}
+  const installed=canal&&value.realization==='deck'?plan.canalStock:null;
+  canal?.update(installed);
+  const structure=installed?.timber?resolved.frame.filter(m=>m.id!==installed.timber.id):resolved.frame;
+  deckMeshes=[instances('Deck boards',resolved.boards,timber),instances('Deck structure',structure,frame),instances('Member ends',resolved.edges,ends),proxy];unresolved(value);if(showRegionGuides&&!value.canalStock)boundaries(value);
+  insert.visible=showInsert&&!value.canalStock;insertHandle.visible=false;receiver.visible=false;if(!showInsert||value.canalStock){root.updateMatrixWorld(true);return;}
   const a=value.insert,x=a.half[0],z=a.half[1];insert.position.set(a.center[0]-x,value.height+.045,a.center[1]);insert.rotation.z=a.angle;panel.scale.set(2*x,.055,2*z);panel.position.set(x,0,0);pins.forEach((pin,i)=>pin.position.set(0,0,(i?1:-1)*z*.7));
   insertHandle.position.set(2*x,0,0).applyMatrix4(insert.matrix.clone().compose(insert.position,insert.quaternion,insert.scale));insertHandle.visible=value.mode==='work';
   receiver.visible=a.fitted;receiver.position.set(a.center[0],value.height-.015,a.center[1]);const r=receiverRegion(value),u=r.half[0],v=r.half[1];
@@ -50,6 +53,7 @@ export function createPlaceView({showRegionGuides=true,showInsert=true}={}){
  }
  function handlePoint(spec){if(spec.kind==='insert'||spec.kind==='fit'||spec.kind==='fold')return insertHandle.getWorldPosition(new T.Vector3()).toArray();return handles.get(spec.kind==='move'?`${spec.id}:move`:`${spec.id}:${spec.axis}:${spec.sign}`)?.getWorldPosition(new T.Vector3()).toArray();}
  return {root,update,hatches,handlePoint,plan:()=>structuredClone(plan),targets:()=>[...handles.values()].filter(m=>m.visible).concat(insertHandle.visible?[insertHandle,panel]:[]),hostTargets:()=>deckMeshes.filter(m=>m.visible),
+  loadCanalStock(){return stockLoad??=(async()=>{const module=await import('./stockroom-canal-stock-view.mjs');canal=await module.loadCanalStock(root);})();},
   foldPoint(angle){const a=model.insert;return root.localToWorld(new T.Vector3(a.center[0]-a.half[0]+2*a.half[0]*Math.cos(angle),model.height+.045+2*a.half[0]*Math.sin(angle),a.center[1])).toArray();},
   dispose(){hatches.dispose();extractor.geometry.dispose();},
  };
