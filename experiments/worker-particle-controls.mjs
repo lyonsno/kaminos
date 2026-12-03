@@ -11,8 +11,8 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
-  settings=await flame.setOpticalParticles({enabled:true,...inputs.particles},before.generation);
-  if(inputs.sharedLighting)lighting=await flame.setLighting(inputs.sharedLighting,before.generation);
+  if(!before.sceneOwnsSetup)settings=await flame.setOpticalParticles({enabled:true,...inputs.particles},before.generation);
+  if(!before.sceneOwnsSetup&&inputs.sharedLighting)lighting=await flame.setLighting(inputs.sharedLighting,before.generation);
  }catch(error){await flame.setOpticalParticles({enabled:before.settings.enabled,...support(before.settings)},before.generation);throw error;}
  let tail=Promise.resolve(),pending=0,gesture=null,stop=()=>{},popups,status,disposed=false;
  let generation=before.generation,revision=0,queuedPreview=null;
@@ -92,6 +92,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    disposed=true;stop();if(gesture)history.finish(false,support(before.settings));await tail;
    if(!flame.read().active||(await flame.readOpticalParticles()).generation!==generation)return;
    await send('release',null);
+   if(before.sceneOwnsSetup)return;
    if(lighting?.requested||priorLight?.requested)await flame.setLighting(priorLight?.requested??null,generation);
    await flame.setOpticalParticles({enabled:before.settings.enabled,...support(before.settings)},generation);
   }

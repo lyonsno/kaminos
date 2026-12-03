@@ -286,3 +286,23 @@ test('worker optical settings distinguish a request from the effective renderer'
   assert.equal(state.settings.enabled,true);assert.equal(state.effective,'off');assert.match(state.reason,/beauty/);
  }finally{await f.resources.retire(f.ctx);}
 });
+
+test('scene-owned particle appearance restores and captures a live edit',async()=>{
+ const f=fixture();let settings={enabled:false,radius:0.4};
+ f.document.opticalParticleSetup={particles:{enabled:true,radius:0.61},ambientBoundary:{widthWorld:15,exchangeTime:1,velocityDamping:0}};
+ let boundary={widthWorld:null,exchangeTime:2,velocityDamping:1};
+ f.volume.ambientBoundaryState=()=>({settings:boundary});
+ f.volume.setAmbientBoundary=value=>{boundary=value};
+ f.volume.opticalParticleSettings=()=>({...settings});
+ f.volume.setOpticalParticles=patch=>(settings={...settings,...patch});
+ await f.resources.initialize(f.ctx);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ assert.equal(settings.radius,0.61);
+ f.volume.setOpticalParticles({radius:0.7});
+ assert.equal(f.resources.authoring.capture().opticalParticleSetup.particles.radius,0.7);
+ const next={...f.document,opticalParticleSetup:null},plan=planSceneRestore(next),meta={context:f.ctx};
+ await f.resources.document.prepareDocument(next,plan,meta);await f.resources.document.beforeReplace(next,plan,meta);
+ assert.equal(boundary.widthWorld,null);
+ await f.resources.retire(f.ctx);
+});
