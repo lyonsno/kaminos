@@ -210,6 +210,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  };
  const read=()=>({route:'thermal-reference-heat-phase-field-mpm.webgpu.v1',
   mechanicalRoute:config.planeStrain?(config.depthPoints===1?'mpm-plane-strain-section':'mpm-plane-strain-periodic-slab'):config.fineLayers?'mpm-layered-volume':'mpm-volume',
+  tileableForcing:Boolean(config.periodicXZ||config.periodicPattern),
   horizontalBoundary:config.periodicXZ?'periodic-fixed-period':'finite',fineLayers:config.fineLayers,bulkLateralParticleSpacing:config.coarseRows?1:.5,bulkLateralGridSpacing:config.coarseRows?2:1,
   count:config.count,thermalRoute:config.frontSpeed>0?'reference-material-prescribed-front':'reference-material-six-neighbor-diffusion',materialPointSpacing:THERMAL_POINT_SPACING,mechanicalGridSpacing:1,blockWidth:config.particlesPerAxis*THERMAL_POINT_SPACING,blockHeight:config.heightPoints*THERMAL_POINT_SPACING,blockDepth:config.depthPoints*THERMAL_POINT_SPACING,submittedSteps:step,completedSteps:completed.step,time:completed.time,fault,config:{...config}});
  async function readBuffers(entries){

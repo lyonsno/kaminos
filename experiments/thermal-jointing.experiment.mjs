@@ -21,7 +21,7 @@ export default {
   if(!device){await session.dispose();throw Error('Thermal stone requires the shared WebGPU renderer');}
   const root=new Group();root.name='Cooling stone — persistent material';root.position.y=host.scene.ground().height;
   let tiled=inputs.tiled??inputs.material?.periodicXZ??false;
-  let tileControl,periodControl;
+  let tileControl,periodControl,patternControl;
   let solver,attribute,mesh,asset,status,playButton,viewControl,boxControl,baseControl,debounce,draft={},controls=[],fields=[],stop;
   let toCheckpoint=false,checkpointButton,matchLink;
   const remaining=()=>referenceTime===null?0:Math.round((referenceTime-(last?.time??0))/config.dt);
@@ -90,6 +90,7 @@ export default {
    if(viewControl)viewControl.value=String(viewMode);
    if(boxControl){boxControl.checked=config.boxWalls;boxControl.disabled=config.periodicXZ||config.fineLayers>0;}
    if(periodControl)periodControl.checked=config.periodicXZ;
+   if(patternControl){patternControl.checked=config.periodicPattern||config.periodicXZ;patternControl.disabled=config.periodicXZ;}
    if(tileControl){tileControl.checked=!!(tiled&&config.periodicXZ);tileControl.disabled=!config.periodicXZ;}
    if(baseControl)baseControl.value=config.fixedBase?'pinned':config.floor?'floor':'free';
    for(const [field,key,factor,loading] of fields){
@@ -158,7 +159,7 @@ export default {
      playing=false;pending=create(next);sync();
      try{await pending;operations.frame();}
      finally{pending=null;sync();}
-    }else if(next.planeStrain||next.initialLeanDegrees!==config.initialLeanDegrees||next.starterDepth!==config.starterDepth||next.gridPhase!==config.gridPhase){
+    }else if(next.planeStrain||next.periodicPattern!==config.periodicPattern||next.initialLeanDegrees!==config.initialLeanDegrees||next.starterDepth!==config.starterDepth||next.gridPhase!==config.gridPhase){
      await restart(patch);
     }else{solver.setOptions(patch);config=next;}
     persist();record({kind:'thermal.material',effective:thermalOptions(config)});sync();session.redraw();return read();
@@ -250,8 +251,11 @@ export default {
    field('Thickness (points, restarts)','thicknessPoints',1,0,'Material points from bottom to top. Zero matches the width.');
    if(!config.planeStrain){
     field('Fine top layers (0 = uniform; restarts)','fineLayers',1,0,'Keep this many upper material layers at full resolution. Deeper rock has twice the horizontal particle and grid spacing. The layer boundary stays at its starting height.');
+    patternControl=document.createElement('input');patternControl.type='checkbox';
+    patternControl.onchange=()=>invoke('setOptions',{periodicPattern:patternControl.checked}).catch(failed);
+    const pattern=document.createElement('label');pattern.append(patternControl,' Tileable cooling and strength (restarts)');pattern.title='Use matching material and cooling fields for the finite and periodic specimens.';panel.append(pattern);
     periodControl=document.createElement('input');periodControl.type='checkbox';
-    periodControl.onchange=()=>invoke('setOptions',{periodicXZ:periodControl.checked,boxWalls:false}).catch(failed);
+    periodControl.onchange=()=>invoke('setOptions',{periodicXZ:periodControl.checked,periodicPattern:true,boxWalls:false}).catch(failed);
     const label=document.createElement('label');label.append(periodControl,' Periodic X/Z (restarts)');label.title='Join opposite sides for heat, motion, and damage with a fixed horizontal period.';panel.append(label);
     tileControl=document.createElement('input');tileControl.type='checkbox';tileControl.onchange=()=>invoke('tile',tileControl.checked).catch(failed);
     const repeat=document.createElement('label');repeat.append(tileControl,' Show 2 × 2 repeat');panel.append(repeat);

@@ -73,3 +73,26 @@ test('heat and motion cross both periodic seams of the fine and coarse layers', 
   }
  });
 });
+test('mixed heat faces transfer normal heat and preserve an interior lateral temperature ramp',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const solver=await createThermalMpm({device,options:{...options,cooling:0,contraction:0,damage:false}});
+  try{
+   for(const horizontal of [true,false]){
+    solver.reset();const {particles}=await solver.snapshot();
+    for(let i=0;i<particles.length;i+=PARTICLE_WORDS){
+     particles[i+7]=horizontal?.25+.02*(particles[i+36]+particles[i+38]-6):Number(particles[i+37]<5);
+    }
+    device.queue.writeBuffer(solver.particles,0,particles);solver.advance(1);
+    const after=await solver.snapshot();assert.equal(after.state.fault,null);
+    let sampled=0;
+    for(let i=0;i<particles.length;i+=PARTICLE_WORDS){
+     if(particles[i+37]!==5.25||[36,38].some(k=>particles[i+k]<5||particles[i+k]>9))continue;
+     sampled++;
+     if(horizontal)assert.ok(Math.abs(after.particles[i+7]-particles[i+7])<1e-6);
+     else assert.ok(after.particles[i+7]>.001);
+    }
+    assert.ok(sampled>0);
+   }
+  }finally{solver.dispose();}
+ });
+});

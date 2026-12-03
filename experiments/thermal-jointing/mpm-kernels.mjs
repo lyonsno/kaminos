@@ -299,6 +299,24 @@ fn surfaceExposure(rest:vec2f)->f32 {
  let c=sin(dot(surface,vec2f(1.29,-1.11))+1.9);
  return 1.+params.pose.w*(a+b+c)/3.;
 }
+// Reconstruct the coarse cell temperature at the center of a fine subface.
+// Opposite offsets cancel exactly in the coarse face average. Limiting the
+// slopes flattens extrema and preserves a lateral affine field in the interior.
+fn coarseFaceTemperature(fine:vec3u)->f32 {
+ let center=vec3i(vec3u(fine.x&~1u,fine.y,fine.z&~1u));
+ let T=particles[materialId(vec3u(center))].v.w;
+ var result=T;
+ for(var axis=0;axis<=2;axis+=2){
+  let extent=select(i32(params.dims.y),i32(params.span.y),axis==2);
+  var left=center;var right=center;left[axis]-=2;right[axis]+=2;
+  if(periodicXZ()){left[axis]=wrapped(left[axis],extent);right[axis]=wrapped(right[axis],extent);}
+  else if(left[axis]<0||right[axis]>=extent){continue;}
+  let a=T-particles[materialId(vec3u(left))].v.w;
+  let b=particles[materialId(vec3u(right))].v.w-T;
+  if(a*b>0.){result+=select(-.25,.25,(fine[axis]&1u)==1u)*sign(a)*min(abs(a),abs(b));}
+ }
+ return result;
+}
 @compute @workgroup_size(128) fn heatStep(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}let n=params.dims.y;let height=params.dims.w;
  let coordinates=materialCell(i);
@@ -326,6 +344,8 @@ fn surfaceExposure(rest:vec2f)->f32 {
      for(var dz=0;dz<2;dz++){for(var dx=0;dx<2;dx++){
       rate+=params.heat.x*(particles[materialId(vec3u(c+vec3i(dx,0,dz)))].v.w-T);
      }}
+    }else if(pitch==1&&u32(c.y)<bulkLayers()){
+     rate+=4.*params.heat.x*(coarseFaceTemperature(vec3u(c))-T);
     }else{rate+=4.*params.heat.x*(particles[materialId(vec3u(c))].v.w-T);}
    }else{
     c[axis]+=pitch*sign;
