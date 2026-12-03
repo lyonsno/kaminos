@@ -29,17 +29,21 @@ fn rayTriangle(origin:vec3<f32>,direction:vec3<f32>,a:vec3<f32>,e1:vec3<f32>,e2:
  if(u<0.0||v<0.0||u+v>1.0||t<=0.00001){return vec3<f32>(-1.0);}
  return vec3<f32>(t,u,v);
 }
-fn trace(origin:vec3<f32>,direction:vec3<f32>,limit:f32)->Hit{
+fn traceInterval(origin:vec3<f32>,direction:vec3<f32>,interval:vec2<f32>)->Hit{
+ let limit=interval.y;
  var hit=Hit(limit,0xffffffffu,vec3<f32>(0.0),vec2<f32>(0.0));var node=0u;
  loop{if(node>=arrayLength(&nodes)){break;}let item=nodes[node];
   if(!rayBox(origin,direction,item.lo.xyz,item.hi.xyz,hit.t)){node=item.range.x;continue;}
   for(var i=0u;i<item.range.z;i++){
    let id=item.range.y+i;let tri=triangles[id];let sample=rayTriangle(origin,direction,tri.a.xyz,tri.e1.xyz,tri.e2.xyz);
-   if(sample.x>0.0&&sample.x<hit.t){var normal=normalize(cross(tri.e1.xyz,tri.e2.xyz));if(dot(normal,direction)>0.0){normal=-normal;}hit=Hit(sample.x,id,normal,sample.yz);}
+   if(sample.x>0.0&&sample.x>=interval.x&&(sample.x<hit.t||(hit.id==0xffffffffu&&sample.x==hit.t))){var normal=normalize(cross(tri.e1.xyz,tri.e2.xyz));if(dot(normal,direction)>0.0){normal=-normal;}hit=Hit(sample.x,id,normal,sample.yz);}
   }
   node++;
  }
  return hit;
+}
+fn trace(origin:vec3<f32>,direction:vec3<f32>,limit:f32)->Hit{
+ return traceInterval(origin,direction,vec2<f32>(0.0,limit));
 }
 fn tangentDirection(n:vec3<f32>,local:vec3<f32>)->vec3<f32>{
  let helper=select(vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,0.0,0.0),abs(n.y)>.99);let x=normalize(cross(helper,n));return normalize(x*local.x+cross(n,x)*local.y+n*local.z);
@@ -91,10 +95,10 @@ fn surfaceFinish(h:Hit,toEye:vec3<f32>)->Finish{
  m.color=vec4<f32>(clamp(albedo,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);
  return Finish(n,m);
 }
-fn pathTraceIncident(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool)->vec3<f32>{
+fn pathTraceIncident(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool,primaryInterval:vec2<f32>)->vec3<f32>{
  var o=origin;var d=direction;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previousPdf=0.0;var previousNormal=vec3<f32>(0.0);
  for(var bounce=0u;bounce<params.extent.w;bounce++){
-  let hit=trace(o,d,1e20);
+  let hit=traceInterval(o,d,select(vec2<f32>(0.0,1e20),primaryInterval,bounce==0u));
   if(hit.id==0xffffffffu){var weight=1.0;if(bounce>0u){weight=powerWeight(previousPdf,max(dot(previousNormal,d),0.0)/PI);}radiance+=throughput*params.knobs.z*weight;break;}
   let point=o+d*hit.t;let v=-d;let finish=surfaceFinish(hit,v);let n=finish.normal;let m=finish.material;let offset=point+hit.normal*0.0001;
   for(var i=0u;i<select(u32(params.knobs.w),1u,materialQuery);i++){
@@ -116,21 +120,31 @@ fn pathTraceIncident(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32
  }
  return radiance;
 }
-fn pathTrace(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>)->vec3<f32>{return pathTraceIncident(origin,direction,state,vec3<f32>(0.0,1.0,0.0),false);}
+fn pathTrace(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>)->vec3<f32>{return pathTraceIncident(origin,direction,state,vec3<f32>(0.0,1.0,0.0),false,vec2<f32>(0.0,1e20));}
 `;
 
 export const SURFACE_TEACHER_IMAGE_WGSL=SURFACE_TEACHER_COMMON_WGSL+/* wgsl */`
 @group(0) @binding(5) var raw:texture_storage_2d<rgba32float,write>;
 @group(0) @binding(6) var positions:texture_storage_2d<rgba32float,write>;
 @group(0) @binding(7) var normals:texture_storage_2d<rgba32float,write>;
-fn cameraRay(q:vec2<f32>)->vec3<f32>{let far=params.inverseVP*vec4<f32>(q.x*2.0-1.0,1.0-q.y*2.0,1.0,1.0);return normalize(far.xyz/far.w-params.camera.xyz);}
+struct CameraRay {direction:vec3<f32>, interval:vec2<f32>}
+fn cameraRay(q:vec2<f32>)->CameraRay {
+ let xy=vec2<f32>(2.0*q.x-1.0,1.0-2.0*q.y);
+ let near=params.inverseVP*vec4<f32>(xy,0.0,1.0);
+ let far=params.inverseVP*vec4<f32>(xy,1.0,1.0);
+ let origin=params.camera.xyz;
+ let fromEye=near.xyz/near.w-origin;
+ var last=1e20;
+ if(far.w!=0.0){last=length(far.xyz/far.w-origin);}
+ return CameraRay(normalize(fromEye),vec2<f32>(length(fromEye),last));
+}
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3<u32>){
  if(any(id.xy>=params.extent.xy)){return;}let pixel=vec2<i32>(id.xy);var state=(id.x+id.y*params.extent.x)*747796405u+(params.extent.z+1u)*2891336453u;
  let q=(vec2<f32>(id.xy)+vec2<f32>(random(&state),random(&state)))/vec2<f32>(params.extent.xy);
- let color=pathTrace(params.camera.xyz,cameraRay(q),&state);textureStore(raw,pixel,vec4<f32>(color,1.0));
- let centre=cameraRay((vec2<f32>(id.xy)+.5)/vec2<f32>(params.extent.xy));let hit=trace(params.camera.xyz,centre,1e20);
+ let ray=cameraRay(q);let color=pathTraceIncident(params.camera.xyz,ray.direction,&state,vec3<f32>(0.0,1.0,0.0),false,ray.interval);textureStore(raw,pixel,vec4<f32>(color,1.0));
+ let centre=cameraRay((vec2<f32>(id.xy)+.5)/vec2<f32>(params.extent.xy));let hit=traceInterval(params.camera.xyz,centre.direction,centre.interval);
  var point=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
- if(hit.id!=0xffffffffu){point=vec4<f32>(params.camera.xyz+centre*hit.t,1.0);normal=vec4<f32>(hit.normal,triangles[hit.id].a.w+1.0);}
+ if(hit.id!=0xffffffffu){point=vec4<f32>(params.camera.xyz+centre.direction*hit.t,1.0);normal=vec4<f32>(hit.normal,triangles[hit.id].a.w+1.0);}
  textureStore(positions,pixel,point);textureStore(normals,pixel,normal);
 }
 `;

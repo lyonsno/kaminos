@@ -84,3 +84,29 @@ test('production raw accumulation restarts at one after camera motion and then c
   }finally{teacher.dispose();}
  });
 });
+
+test('primary camera samples clip foreground and distant triangles before shading', async () => {
+  await withKaminosGpu(async ({device}) => {
+    const view = {position:[0,0,0],target:[0,0,-1],fov:50,near:1,far:3};
+    const pane = (depth,materialIndex) => ({
+      a:[-9,-9,-depth], b:[9,-9,-depth], c:[0,10,-depth], materialIndex,
+    });
+    // Three planes cover every subpixel. Only the middle, green one is in the frustum.
+    const colors = [[1,0,0],[0,1,0],[0,0,1]];
+    for (const [triangles,visible] of [
+      [[pane(.5,0),pane(2,1),pane(4,2)],true], [[pane(4,2)],false],
+    ]) {
+      const teacher = new SurfaceTeacher(device,{triangles,
+        materials:colors.map(color=>({color,roughness:1,metalness:0})),
+        lights:[{position:[1,0,.08],color:[5,5,5],type:'directional'}],environment:0,bounces:1});
+      try {
+        teacher.render({view,width:4,height:4,filter:false});
+        const rgb = await teacher.readLinear();
+        for (let i=0;i<rgb.length;i+=4) {
+          if (visible) assert.ok(rgb[i+1]>rgb[i]+.01,'The green plane inside both camera planes must own the sample');
+          else assert.deepEqual([...rgb.slice(i,i+3)],[0,0,0],'A plane beyond far must miss');
+        }
+      } finally { teacher.dispose(); }
+    }
+  });
+});

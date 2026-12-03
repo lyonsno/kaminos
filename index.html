@@ -12201,7 +12201,7 @@ async function initScene() {
   window.kaminosCameraViews={...cameraViews,open:()=>{authoringWorkspace.setMode('authoring');authoringWorkspace.setContext('camera');cameraViewsPanel.refresh();}};
   installSelectionInput();
   const sceneResourceConsumers=()=>[scene,...workingScene.retainedObjects().map(row=>row.object),...workingScene.suspendedObjects().map(row=>row.object)];
-  workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer}),
+  workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer,viewportShading:()=>viewportDisplay.shading}),
     loadAsset:(file,options)=>window.kaminosWorkbenchLoadAsset(file,options),
     registerObject:registerWorkbenchSceneObject,findObject:root=>workingScene.findRoot(root)??workingScene.suspendedObjects().find(row=>row.object===root),
     removeObject:handle=>sceneMembership.removeOwned(handle,
@@ -12352,7 +12352,7 @@ async function initScene() {
         ? new Set([polyEdit?.api?.read?.()?.objectId, workingScene?.selection?.activeId, ...(workingScene?.selection?.ids ?? [])].filter(Boolean))
         : null,
     };
-    const shadingReceipt = withViewportVisibility(viewportVisibilityObjects(),isSceneItemVisible,()=>sceneBeautyLods.withFrame(camera,beautyFrameOpts,()=>renderWithViewportShading(() => {
+    const drawNativeViewport = () => renderWithViewportShading(() => {
       if (waterFeature.host) {
         if(!isSceneItemVisible('water-field')) {
           applySceneEmissiveCamera(renderPipeline,outlinedSceneOutput,outlinedCameraOutput,matchedCameraEffective);
@@ -12378,8 +12378,12 @@ async function initScene() {
         sceneFlameHDR??=createSceneFlameHDR({renderer,camera,device:sharedGpu.device,bloom:sceneBloom,decorate:node=>selectionFeedback.output(node)});
         sceneFlameHDR.render({frame:ordinarySceneTransportFrame,input:rawSceneOutput,emissionInput:sceneEmissionSource,depthInput:activeSceneDepth,
           matched:document.getElementById('rendering-match-flame-camera').checked,physical:volumePrototype.emissiveCameraState()});
-      } else renderComparedViewport(renderer,()=>renderPipeline.render(),[scenePass, sceneGI.source, sceneGI.beauty]);
-    })));
+      } else renderPipeline.render();
+    });
+    const shadingReceipt = withViewportVisibility(viewportVisibilityObjects(),isSceneItemVisible,()=>sceneBeautyLods.withFrame(camera,beautyFrameOpts,()=>{
+      if(waterFeature.host || (authoredFlameHDRActive && ordinarySceneTransportFrame))return drawNativeViewport();
+      return renderComparedViewport(renderer,drawNativeViewport,[scenePass, sceneGI.source, sceneGI.beauty]);
+    }));
     if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout();
     // Copy the surface records this frame's step wrote; queue order puts the
     // copy after the step.

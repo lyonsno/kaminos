@@ -37,7 +37,8 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
       observationState:pair.observationState,onFrame:cb=>session.onFrame(cb)});
     comparisonUI.sync(comparisonResult);
   }
-  const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=true;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;comparisonDisplay?.sync();};
+  const showTeacherImage=()=>configuration.tracing && context.viewportShading?.()!=='wireframe';
+  const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=true;material.needsUpdate=true;}}if(screen)screen.visible=showTeacherImage();comparisonDisplay?.sync();};
   let geometryKey='',sceneKey='',failure=null,capturing=false,disposed=false,status,pending=null,fieldDocument;
   const fields=[];
   const syncControls=()=>{for(const {input,group,key}of fields){if(fieldDocument.activeElement===input&&input.type!=='checkbox')continue;const value=group==='source'?source.config[key]:configuration[key];if(input.type==='checkbox')input.checked=value;else input.value=String(value);}};
@@ -103,7 +104,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair);
    stop=session.onFrame(()=>{
     const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
-    if(!visible){screen.visible=false;return;}screen.visible=configuration.tracing;if(!configuration.tracing)return;
+    if(!visible){screen.visible=false;return;}screen.visible=showTeacherImage();if(!screen.visible)return;
     if(configuration.paused||capturing||failure||document.hidden||pending)return;
     try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });

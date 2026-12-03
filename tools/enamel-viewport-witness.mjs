@@ -64,7 +64,7 @@ try {
           const state = await kaminosWorkbenchExperiments.read();
           if (state.failure) throw Error(state.failure);
           if (state.mode === variant && (state.teacherSamples === null || state.teacherSamples >= 12)) return state;
-          if (performance.now() > deadline) throw Error('Timed out observing '+variant+'; last effective mode '+state.mode);
+          if (performance.now() > deadline) throw Error('Timed out observing '+variant+'; last effective mode '+state.mode+' samples '+state.teacherSamples);
           await new Promise(resolve => requestAnimationFrame(resolve));
         }
       }, variant);
@@ -97,6 +97,18 @@ try {
     assert.equal(actual?.kind,expected.kind);
     assert.equal(actual?.index,expected.index);
   }
+  report.phase = 'native Wire display';
+  await page.evaluate(() => kaminosPolyEdit.exit());
+  await page.locator('.viewport-shading [data-shading=wireframe]:visible').click();
+  const wireFrame = async name => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return decodePng(await canvas.screenshot({path:join(directory,name+'.png')}));
+  };
+  const allWire = await wireFrame('native-wire-compare');
+  await page.evaluate(() => kaminosWorkbenchExperiments.invoke('configure',{mode:'learned'}));
+  const singleWire = await wireFrame('native-wire-single');
+  report.nativeWire = comparisonCrops(allWire.width, modes.length).map(c => difference(allWire, singleWire, c));
+  assert.ok(report.nativeWire.every(d => d < 2), 'Native Wire crops differ from standalone Wire: '+report.nativeWire);
   assert.deepEqual(report.browserErrors, []);
   report.phase = 'complete';
 } catch (error) {

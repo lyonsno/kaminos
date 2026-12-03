@@ -106,7 +106,9 @@ export function renderComparedViewport(renderer, draw, scenePasses) {
   const prior = passes.map(pass => pass.updateBeforeType);
   try {
     for (const pass of passes) pass.updateBeforeType = 'render';
-    render(draw);
+    let receipt;
+    render(() => { receipt = draw(); });
+    return receipt;
   } finally {
     passes.forEach((pass, i) => { pass.updateBeforeType = prior[i]; });
   }
