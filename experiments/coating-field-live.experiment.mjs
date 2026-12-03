@@ -54,7 +54,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     scene=await experiment.create({host,record,inputs:{source:{cycle:settings.load,repeat:true},view:inputs.view??initialView,viewPair:inputs.viewPair,keyAngle:settings.key,
       bounces:pilot.bounces,environment:pilot.environment,scale:.65,tracing:traces(settings.mode)}});
   }catch(error){appearance.dispose();throw error;}
-  const controls=[],drags=[];let status,columnLabels;
+  const controls=[],drags=[];let status,columnLabels,labelLayout;
   const read=()=>{
     const s=scene.read();
     return {schema:'kaminos.live-trained-coating.v1',...settings,view:s.view,viewPair:s.viewPair,objectId:s.objectId,visibility:'current deformed triangles',capture:study.manifest.captureRevision,
@@ -112,9 +112,15 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     columnLabels.setAttribute('aria-hidden','true');
     for(const name of ['Original','Teacher','Two-angle']){const entry=document.createElement('span');entry.textContent=name;columnLabels.append(entry);}
     const canvas=host.scene.rendering().renderer.domElement;
-    canvas.parentElement.append(columnLabels);
+    const viewport=canvas.parentElement;
+    viewport.append(columnLabels);
+    const toolbar=viewport.querySelector('#authoring-viewport-tools');
+    if(toolbar){
+      const placeLabels=()=>{columnLabels.style.top=Math.max(8,toolbar.getBoundingClientRect().bottom-viewport.getBoundingClientRect().top+8)+'px';};
+      labelLayout=new ResizeObserver(placeLabels);labelLayout.observe(toolbar);labelLayout.observe(viewport);placeLabels();
+    }
     status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
     const details=document.createElement('details');const sum=document.createElement('summary');sum.textContent='What the fit follows';
     const note=document.createElement('p');note.textContent='Orbit and zoom freely. The original uses one camera component. The quadratic uses both horizontal components of the local view ray. Its 13 training directions reach 68° from the specimen normal. Both fits share three light angles and two peel loads. Compare all three shows the center crop at identical magnification and original oxide coordinates. U and V slide the oxide appearance in tile units. Each paint flake keeps its own address.';details.append(sum,note);panel.append(details);scene.mountComparison({root:panel,document,invoke},()=>({...settings}));sync();
-  },async dispose(){await chain;columnLabels?.remove();for(const drag of drags)drag?.dispose?.();try{await scene.dispose();}finally{appearance.dispose();}}};
+  },async dispose(){await chain;labelLayout?.disconnect();columnLabels?.remove();for(const drag of drags)drag?.dispose?.();try{await scene.dispose();}finally{appearance.dispose();}}};
 }};
