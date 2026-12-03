@@ -1,45 +1,63 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
-import {BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial} from '../lib/three.core.js';
+import {BufferGeometry, Float32BufferAttribute, Group, Mesh} from '../lib/three.core.js';
 
 import {coatingFraction,coatingHeight,remainingCeiling} from './mesh-imprint.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
-const cornersUV=[[0,0],[1,0],[0,1],[1,1]];
+import {applyDepositFringe,depthCoverage,footprintCoverage} from './deposit-fringe.mjs';
+
+const cornersUV = [[0,0],[1,0],[0,1],[1,1]];
+function appendQuad(indices,a,b,c,d,center) {
+  if (center === undefined) indices.push(a,c,b,b,c,d);
+  else indices.push(a,c,center,c,d,center,d,b,center,b,a,center);
+}
+
 function makeFootprintSurface(surface,showHistory) {
-  const positions = [], indices = [], colors=[], shear=[],packing=[];
+  const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
   for (const cell of surface.occupied()) {
-    const quad=surface.coating(cell),corners=quad.positions;
-    const degree=surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
-    if (!showHistory) {
-      if(surface.poreFraction) packing.push(degree,degree,degree,degree);
-      const offset=positions.length/3;
-      positions.push(...corners);
-      indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
-      continue;
-    }
-    const mark=surface.exposedMark(cell);
-    const imprint=mark?.strength>0 ? mark.imprint : null;
-    const n=imprint ? Math.sqrt(imprint.relief.length) : 1;
+    const center = depthCoverage(cell.thickness);
+    const sameLevel = (di,dj) => {
+      const n = surface.neighbors(cell.i+di,cell.j+dj);
+      return n && Math.abs(n.y-cell.y)<=.8*surface.pitch ? depthCoverage(n.thickness) : 0;
+    };
+    const west=sameLevel(-1,0), east=sameLevel(1,0), south=sameLevel(0,-1), north=sameLevel(0,1);
+    const rim = [(center+west+south+sameLevel(-1,-1))/4, (center+east+south+sameLevel(1,-1))/4,
+      (center+west+north+sameLevel(-1,1))/4, (center+east+north+sameLevel(1,1))/4];
+    const solid = rim.every(value => value === 255);
+    const quad = surface.coating(cell), corners = quad.positions;
+    const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
+    const mark = showHistory && surface.exposedMark(cell);
+    const imprint = mark?.strength>0 ? mark.imprint : null;
+    const n = imprint ? Math.sqrt(imprint.relief.length) : 1;
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
-      const offset=positions.length/3;
-      const k=j*n+i;
-      const fraction=coatingFraction(quad,k,remainingCeiling(mark,cell.thickness,k));
-      const value=imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
-      for (const [du,dv] of cornersUV) {
-        const u=(i+du)/n,v=(j+dv)/n;
-        positions.push(corners[0]+u*(corners[3]-corners[0]),coatingHeight(quad,u,v,fraction),
-          corners[2]+v*(corners[8]-corners[2]));
-        if(surface.poreFraction) packing.push(degree);
-        colors.push(value,value,value);
-        shear.push((imprint?.shear?.[2*k]??0)*(mark?.strength??0),(imprint?.shear?.[2*k+1]??0)*(mark?.strength??0));
-      }
-      indices.push(offset,offset+2,offset+1,offset+1,offset+2,offset+3);
+      const k = j*n+i;
+      const fraction = coatingFraction(quad,k,remainingCeiling(mark,cell.thickness,k));
+      if (!fraction) continue;
+      const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
+      const scale = fraction===1 ? 1 : depthCoverage(cell.thickness*fraction)/Math.max(1,center);
+      const vertex = (u,v) => {
+        positions.push(corners[0]+u*(corners[3]-corners[0]),coatingHeight(quad,u,v,fraction),corners[2]+v*(corners[8]-corners[2]));
+        const across = (1-v)*((1-u)*rim[0]+u*rim[1]) + v*((1-u)*rim[2]+u*rim[3]);
+        // Preserve a thin isolated coating at its own centre, taper to the shared corners.
+        const weight = 1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
+        coverage.push(Math.max(0,Math.min(255,(across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale)));
+        if (surface.poreFraction) packing.push(degree);
+        if (showHistory) {
+          colors.push(tint,tint,tint);
+          shear.push((imprint?.shear?.[2*k]??0)*(mark?.strength??0),(imprint?.shear?.[2*k+1]??0)*(mark?.strength??0));
+        }
+      };
+      const a = positions.length/3;
+      for (const [du,dv] of cornersUV) vertex((i+du)/n,(j+dv)/n);
+      const extra = !solid && n===1;
+      if (extra) vertex(.5,.5);
+      appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
     }
   }
   if (!indices.length) return null;
-  const geometry=geometryFor({positions,indices,packing:surface.poreFraction ? packing : null});
+  const geometry=geometryFor(positions,indices,coverage,surface.poreFraction ? packing : null);
   if (showHistory) {
     geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
     geometry.setAttribute('scrapeShear',new Float32BufferAttribute(shear,2));
@@ -47,36 +65,69 @@ function makeFootprintSurface(surface,showHistory) {
   return geometry;
 }
 
-function geometryFor(tile) {
+function geometryFor(positions,indices,coverage,packing) {
   const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new Float32BufferAttribute(tile.positions, 3));
-  if (tile.packing) geometry.setAttribute('ashPacking',new Float32BufferAttribute(tile.packing,1));
-  geometry.setIndex(tile.indices);
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('ashCoverage',new Float32BufferAttribute(Float32Array.from(coverage,value=>value/255),1));
+  if (packing) geometry.setAttribute('ashPacking',new Float32BufferAttribute(packing,1));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
 }
 
 function makeSurface(field, support, i, j) {
-  const tile = support === 'rail' ? field.railTile(i, j) : supportPatchTile(field, support, i, j);
+  const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j);
   if (!tile) return null;
-  const geometry = geometryFor(tile);
-  if (field.floorHistory && support === 'floor') {
-    const uv = new Float32Array((tile.nu+1)*(tile.nv+1)*2);
-    for (let v=0;v<=tile.nv;v++) for (let u=0;u<=tile.nu;u++) {
-      const offset = (v*(tile.nu+1)+u)*2;
-      uv[offset] = u/tile.nu;
-      uv[offset+1] = v/tile.nv;
-    }
-    geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
+  const {nu,nv,loU,loV,hiU,hiV} = tile;
+  const stride=nu+1, sampleStride=nu+4, du=(hiU-loU)/nu, dv=(hiV-loV)/nv;
+  const sampleIndex=(x,z)=>x+2+(z+2)*sampleStride;
+  const raw = new Uint8Array(sampleStride*(nv+4));
+  if (tile.depths) {
+    for (let k=0;k<raw.length;k++) raw[k]=depthCoverage(tile.depths[k]);
+  } else {
+    for (let z=-2;z<nv+2;z++) for (let x=-2;x<nu+2;x++)
+      raw[sampleIndex(x,z)]=depthCoverage(field.height(support,loU+(x+.5)*du,loV+(z+.5)*dv));
   }
+  const smooth = new Uint8Array(raw.length);
+  for (let z=-1;z<=nv;z++) for (let x=-1;x<=nu;x++) {
+    const k=sampleIndex(x,z);
+    smooth[k]=footprintCoverage(raw,sampleStride,k);
+  }
+  const positions=Array.from(tile.positions), packing=tile.packing?.slice(), uv=[], coverage=[], indices=[];
+  const history=field.floorHistory && support==='floor';
+  for (let z=0;z<=nv;z++) for (let x=0;x<=nu;x++) {
+    const k=sampleIndex(x,z);
+    coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4));
+    if (history) uv.push(x/nu,z/nv);
+  }
+  for (let offset=0;offset<tile.indices.length;offset+=6) {
+    const a=tile.indices[offset], b=a+1, c=a+stride, d=c+1;
+    const x=a%stride,z=Math.floor(a/stride),k=sampleIndex(x,z);
+    let mid;
+    // Resolve narrow strands and scraped channels that would vanish between
+    // shared corner samples. Ordinary mound triangles retain their original diagonal.
+    const narrowX=raw[k]>0 && raw[k-1]===0 && raw[k+1]===0;
+    const narrowZ=raw[k]>0 && raw[k-sampleStride]===0 && raw[k+sampleStride]===0;
+    const cut=raw[k]===0 && ((raw[k-1]>0 && raw[k+1]>0)||(raw[k-sampleStride]>0 && raw[k+sampleStride]>0));
+    if (narrowX || narrowZ || cut) {
+      mid=coverage.length;
+      coverage.push(raw[k]);
+      for (let axis=0;axis<3;axis++) positions.push((positions[3*b+axis]+positions[3*c+axis])/2);
+      if (history) uv.push((x+.5)/nu,(z+.5)/nv);
+      if (packing) packing.push((packing[b]+packing[c])/2);
+    }
+    appendQuad(indices,a,b,c,d,mid);
+  }
+  const geometry=geometryFor(positions,indices,coverage,packing);
+  if (history) geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
   return geometry;
 }
 
 export function createSupportPatchSurface() {
   const root = new Group();
   root.name = 'Accumulated ash';
-  const material = new MeshStandardMaterial({color: 0xb4a99a, roughness: .95});
+  const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
     const key=[pitch,packing].join('/');
@@ -100,7 +151,7 @@ export function createSupportPatchSurface() {
     update(field) {
       const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
-      if(field.poreFraction && !packedBase) packedBase=applyPacking(new MeshStandardNodeMaterial({color:material.color}),field.pitch);
+      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),field.pitch));
       for (const surface of field.footprints) {
         if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;

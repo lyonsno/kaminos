@@ -1,0 +1,39 @@
+// Optical coverage of a support-local deposit, sampled by every material that
+// draws it. Keep thickness and the contact solver in their original units.
+import {TSL} from '../lib/three.webgpu.js';
+
+export function depthCoverage(depth) {
+  const t = Math.max(0, Math.min(1, depth / .003));
+  return Math.round(255 * t * (2 - t));
+}
+
+// Smooth a stair-stepped outline over one cell in each axis. At an isolated
+// deposit or a narrow cleared track the actual centre remains an extra sample.
+export function footprintCoverage(raw, stride, index) {
+  const left = raw[index - 1], right = raw[index + 1];
+  const front = raw[index - stride], back = raw[index + stride];
+  const center = raw[index];
+  const diagonal = raw[index - stride - 1] + raw[index - stride + 1]
+    + raw[index + stride - 1] + raw[index + stride + 1];
+  return Math.round((4 * center + 2 * (left + right + front + back) + diagonal) / 16);
+}
+
+export function applyDepositFringe(material) {
+  const {attribute,positionLocal,Fn,If,bool,float,smoothstep,fwidth,mx_noise_float} = TSL;
+  const cover = attribute('ashCoverage','float');
+  material.maskNode = Fn(() => {
+    const keep = bool(true).toVar();
+    const span = fwidth(positionLocal).length().toVar();
+    If(cover.lessThan(.999), () => {
+      // Clumps set the lobes of the rim. Individual grains open small gaps.
+      // Both bands are anchored to the support and filtered by pixel width.
+      const clumps = mx_noise_float(positionLocal.mul(61)).mul(.43)
+        .mul(smoothstep(.004,.020,span).oneMinus());
+      const grains = mx_noise_float(positionLocal.mul(510)).mul(.65)
+        .mul(smoothstep(.0007,.003,span).oneMinus());
+      keep.assign(cover.greaterThan(float(.49).add(clumps).add(grains).clamp(.06,.94)));
+    });
+    return keep;
+  })();
+  return material;
+}

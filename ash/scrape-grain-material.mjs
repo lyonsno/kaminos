@@ -1,6 +1,7 @@
 // The stored moment is a doubled angle weighted by sliding work. Render two
 // spatial bands along that orientation; their footprint in screen pixels
 // controls filtering as the camera moves, without touching the simulation.
+import {applyDepositFringe} from './deposit-fringe.mjs';
 import {skinSide} from './mesh-contact-contour.mjs';
 import {MeshStandardNodeMaterial, TSL} from '../lib/three.webgpu.js';
 
@@ -80,5 +81,5 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null) 
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
   if (packing) applyPacking(material,pitch,moment);
-  return material;
+  return applyDepositFringe(material);
 }
