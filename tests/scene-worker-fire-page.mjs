@@ -16,7 +16,7 @@ class Element {
  get options(){return this.tagName==='SELECT'?this.children:undefined;}
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({call:request}={}){
+function fixture({call:request,particleQualityHost}={}){
  assert.equal(typeof module.createSceneWorkerFireInspector,'function','selected fire needs its worker inspector presentation');
  const root=new Element(),section=new Element('section'),sources=new Map(),calls=[],reports=[];
  const source=(id,type,value,extra={})=>{const field=new Element(type==='select-one'?'select':'input');Object.assign(field,{type,value,...extra});sources.set(id,field);return field;};
@@ -32,7 +32,7 @@ function fixture({call:request}={}){
  const document={defaultView:win,activeElement:null,addEventListener(){},removeEventListener(){},createElement:tag=>Object.assign(new Element(tag),{ownerDocument:document}),getElementById:id=>sources.get(id)??null};
  let ui={objects:[{id:'source-a',type:'flame-emitter',label:'Flame A'}],fields:[{id:'flame-field'}],selection:{ids:['source-a'],activeId:'source-a'},history:{undoCount:0,redoCount:0},document:{filename:'saved.kaminos.json'}};
  const settings={'volume-emitter-source-law':{value:'immersed-source'},'volume-immersed-fuel':{value:3},'volume-emitter-inlet-temperature':{value:2},'volume-physical-exposure':{value:1},'volume-render-scale':{value:.5},'volume-fast-bypass':{value:1},'volume-physical-knee':{value:1},'volume-tone-mapping':{value:'agx'}};
- const owner=module.createSceneWorkerFireInspector({document,root,section,readUi:()=>ui,call:(name,input,options)=>{calls.push({name,input,options});return request?request(name,input):Promise.resolve({id:input.id,settings:structuredClone(settings)});},report:value=>reports.push(value)});
+ const owner=module.createSceneWorkerFireInspector({document,root,section,particleQualityHost,readUi:()=>ui,call:(name,input,options)=>{calls.push({name,input,options});return request?request(name,input):Promise.resolve({id:input.id,settings:structuredClone(settings)});},report:value=>reports.push(value)});
  return {owner,root,section,sources,calls,reports,settings,setUi:value=>{ui=value;},ui:()=>ui,field:id=>root.all().find(row=>row.dataset.workerFireControl===id)};
 }
 test('ordinary emitter selection uses shared group labels, local source applicability and live descriptors',async()=>{
@@ -184,13 +184,13 @@ test('source actions respect the worker assembly boundary and reach a placeable 
 });
 
 test('fire domain keeps the Material, Flow and Quality views across asynchronous inspection',async()=>{
- const f=fixture(),ui=f.ui();f.setUi({...ui,selection:{ids:['flame-field'],activeId:'flame-field'}});
+ const particleMenu=new Element(),f=fixture({particleQualityHost:particleMenu}),ui=f.ui();f.setUi({...ui,selection:{ids:['flame-field'],activeId:'flame-field'}});
  f.owner.render();await tick();
  const tabs=f.root.all().filter(el=>el.attributes.role==='tab');
  assert.deepEqual(tabs.map(el=>el.textContent),['Material','Flow','Quality']);
  tabs[2].dispatch('click');
  const panel=f.root.all().find(el=>el.id===tabs[2].attributes['aria-controls']);
- assert.equal(panel.hidden,false);assert(panel.all().includes(f.field('volume-render-scale')));
+ assert.equal(panel.hidden,false);assert(panel.all().includes(f.field('volume-render-scale')));assert(panel.all().includes(particleMenu));
  const field=f.field('volume-render-scale');
  f.owner.refresh();f.owner.render();
  assert.equal(f.field('volume-render-scale'),field,'background inspection preserves the scrollable subtree');

@@ -76,7 +76,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   const gridHost=document.createElement('div');root.before(gridHost);
   const grids=mountWorkerGridEditor({document,host:gridHost,owner,report});
   window.addEventListener('pagehide',()=>grids.dispose(),{once:true});
-  void installOwnerExperimentEntry({document,root,worker:true,host:{flame:owner.flame},
+  void installOwnerExperimentEntry({document,root,worker:true,host:{flame:owner.flame,particleQualityHost:owner.editor?.particleQualityHost},
    discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
    onChange:({id,inputs})=>window.history.replaceState(window.history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
   }).then(async entry=>{

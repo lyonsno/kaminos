@@ -6,7 +6,7 @@ import {volumeControlTooltip} from './volume-control-descriptions.mjs';
 
 // Only accepted descriptors come from the worker. Original controls supply the
 // shared field grammar; their values and handlers never own these edits.
-export function createSceneWorkerFireInspector({document,root,section,readUi,call,busy=()=>false,available=()=>true,report=()=>{}}){
+export function createSceneWorkerFireInspector({document,root,section,particleQualityHost,readUi,call,busy=()=>false,available=()=>true,report=()=>{}}){
  let closed=false,selected=null,version=0,loading=false,editing=false,settings=null,observed=null,failed=false;
  const controls=[];
  const drafts=new WeakSet();
@@ -137,6 +137,7 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   if(domain){
    const views=createFlameViewTabs(document,'worker-flame',activate);
    panels=views.panels;
+   if(particleQualityHost)panels.get('quality').append(particleQualityHost);
    function activate(id){
     activeView=id;
     for(const [key,panel] of views.panels){

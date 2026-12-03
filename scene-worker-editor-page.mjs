@@ -10,6 +10,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const list=document.getElementById('scene-object-list'),empty=document.getElementById('scene-object-empty');
  const inspector=document.getElementById('transform-inspector'),fields=document.getElementById('transform-inspector-fields'),none=document.getElementById('transform-inspector-empty');
  const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
+ const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
  const call=async(name,input,{gesture=false,readOnly=false}={})=>{
   if(closed)throw Error('Scene editor is closed');
@@ -55,7 +56,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(materialRoot&&!materialInspector)materialInspector=createSceneWorkerMaterialInspector({document,root:materialRoot,readUi,call,busy:()=>pending>0,report});
   materialInspector?.render();
   const fireRoot=document.getElementById('selected-flame-fields'),fireSection=document.getElementById('selected-flame-properties');
-  if(fireRoot&&fireSection&&!fireInspector)fireInspector=createSceneWorkerFireInspector({document,root:fireRoot,section:fireSection,readUi,call,available:()=>page.read?.().initialized??true,busy:()=>pending+gesturePending>0||!!readUi()?.history?.active||!!readUi()?.history?.replaying,report});
+  if(fireRoot&&fireSection&&!fireInspector)fireInspector=createSceneWorkerFireInspector({document,root:fireRoot,section:fireSection,particleQualityHost,readUi,call,available:()=>page.read?.().initialized??true,busy:()=>pending+gesturePending>0||!!readUi()?.history?.active||!!readUi()?.history?.replaying,report});
   fireInspector?.render();
  }
  for(const input of inputs)listen(input,'change',()=>{const id=readUi()?.selection?.activeId,value=input.value.trim()?Number(input.value):NaN;if(!id||!Number.isFinite(value)){report('Enter a finite transform value');return;}void run(()=>call('scene.transformComponent',{id,field:input.dataset.transformField,value:input.dataset.transformField.startsWith('rotation.')?value*Math.PI/180:value}));});
@@ -82,14 +83,14 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
  listen(window,'keydown',event=>{
-  if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.grid-editor'))return;
+  if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate();}
  },true);
  render(null);
- return Object.freeze({render,save,load,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),
+ return Object.freeze({render,save,load,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

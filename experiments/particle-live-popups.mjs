@@ -3,11 +3,11 @@ import {bindParticleNumber} from '../particle-number-control.mjs';
 const SVG='http://www.w3.org/2000/svg';
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
-export function mountParticleLivePopups({document,root,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
+export function mountParticleLivePopups({document,root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
  const win=document.defaultView;
  const create=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
  const cleanups=[];
- function popup(id,title,key){
+ function popup(id,title,key,onToggle){
   const panel=create('section'),header=create('header'),name=create('strong',title),close=create('button','Close'),launcher=create('button',title+' · Alt-'+key);
   panel.id=id;panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-label',title);panel.tabIndex=-1;
   panel.style.cssText='position:fixed;z-index:180;top:60px;right:16px;width:min(370px,calc(100vw - 32px));box-sizing:border-box;max-height:calc(100vh - 76px);overflow:auto;padding:14px;border:1px solid #62788a;border-radius:12px;background:#1b2633;color:#ecf1f7;box-shadow:0 8px 28px #0009;font:13px system-ui';
@@ -17,6 +17,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
   header.append(name,close);panel.append(header);document.body.append(panel);root.append(launcher);
   const toggle=()=>{
    const opening=panel.hidden;panel.hidden=!opening;launcher.setAttribute('aria-expanded',String(opening));
+   onToggle?.(opening);
    if(opening){panel.focus({preventScroll:true});sync(true);}else{if(key==='P')finishCurve(false);if(panel.contains(document.activeElement))document.activeElement.blur();}
   };
   close.addEventListener('click',toggle);launcher.addEventListener('click',toggle);
@@ -24,20 +25,35 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  }
  const style=create('style');
  style.textContent=`
-  .particle-live-popup { color-scheme: dark }
-  .particle-live-popup :is(button,select,input[type=number]) {
+  :is(.particle-live-popup,.particle-coverage-controls) { color-scheme: dark }
+  :is(.particle-live-popup,.particle-coverage-controls) :is(button,select,input[type=number]) {
    background:#111a23;color:#ecf1f7;border:1px solid #506171;border-radius:4px;padding:2px 6px;font:inherit
   }
-  .particle-live-popup input[type=number] { width:100%;box-sizing:border-box;text-align:right;font-variant-numeric:tabular-nums }
+  :is(.particle-live-popup,.particle-coverage-controls) input[type=number] { width:100%;box-sizing:border-box;text-align:right;font-variant-numeric:tabular-nums }
   .particle-live-popup input[type=checkbox] { justify-self:start;accent-color:#8bd8f3 }
-  .particle-live-popup :focus-visible { outline:2px solid #8bd8f3;outline-offset:2px }
+  :is(.particle-live-popup,.particle-coverage-controls) :focus-visible { outline:2px solid #8bd8f3;outline-offset:2px }
  `;
  document.head.append(style);
  const light=popup('particle-live-lighting','Distributed lighting','F');
- const cover=popup('particle-live-coverage','Particle coverage','P');
+ const coverageBody=create('div');
+ const inline=particleQualityHost?create('details'):null;
+ const cover=popup('particle-live-coverage','Particle coverage','P',opening=>{
+  if(!inline)return;
+  finishCurve(false);
+  if(coverageBody.contains(document.activeElement))document.activeElement.blur();
+  (opening?cover.panel:inline).append(coverageBody);
+  inline.hidden=opening;
+ });
+ if(inline){
+  inline.className='flame-inspector-section';inline.open=true;
+  coverageBody.className='particle-coverage-controls';
+  inline.append(create('summary','Particle coverage'),coverageBody);particleQualityHost.append(inline);
+  inline.addEventListener('toggle',()=>{if(inline.open)sync(true);});
+ }else cover.panel.append(coverageBody);
  for(const [a,b] of [[light,cover],[cover,light]])a.panel.addEventListener('focusin',()=>{if(!b.panel.hidden)b.toggle();});
  const keyHandler=event=>{
   if(event.key==='Escape'){
+   if(coverageBody.contains(event.target)&&finishCurve(false)){event.preventDefault();event.stopPropagation();return;}
    const active=[cover,light].find(item=>!item.panel.hidden&&item.panel.contains(document.activeElement))
     ??[cover,light].find(item=>!item.panel.hidden);
    if(active?.panel.contains(event.target)&&event.target?.closest?.('input,textarea'))return;
@@ -97,7 +113,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  smokeFields.style.cssText='margin:10px 0 16px;padding:3px 10px 8px;min-width:0;border:1px solid #506171;border-radius:5px';
  smokeStatus.style.cssText='color:#b4cddd;margin:.5em 0';smokeStatus.setAttribute('role','status');
  smokeFields.append(create('legend','Drifting smoke footprint'),smokeStatus);
- cover.panel.append(smokeFields,curveError,basisRow.label,basisNote,create('p','Grab a point to move it, or click the graph to add one. Use Delete or Remove point to remove a selected interior point. 1× keeps the existing value.'));
+ coverageBody.append(smokeFields,curveError,basisRow.label,basisNote,create('p','Grab a point to move it, or click the graph to add one. Use Delete or Remove point to remove a selected interior point. 1× keeps the existing value.'));
 
  let draft=null,pending=0,gesture=null;
  const curveFailed=e=>{curveError.textContent=e.message;curveError.hidden=false;};
@@ -136,7 +152,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  basis.addEventListener('change',()=>{if(!oneEdit({...current(),basis:basis.value},'Change particle coverage axis'))redraw();});
  const numericHistory=new Map();
  const historyKey=event=>{
-  if(!edits||cover.panel.hidden||!cover.panel.contains(event.target)||!(event.metaKey||event.ctrlKey)||event.altKey||event.key.toLowerCase()!=='z')return;
+  if(!edits||!coverageBody.contains(event.target)||!(event.metaKey||event.ctrlKey)||event.altKey||event.key.toLowerCase()!=='z')return;
   const number=numericHistory.get(event.target);
   if(!number&&event.target.closest?.('input,textarea,[contenteditable]'))return;
   event.preventDefault();event.stopPropagation();
@@ -174,10 +190,10 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  const supportFields=[];
  for(const [key,name,step] of [['pixelFloor','Pixel floor',.05],['maxFootprint','Footprint ceiling (px)',.25]]){
   const input=create('input');input.type='number';input.min='0';input.step=String(step);
-  const {label,caption}=row(name,input);cover.panel.append(label);supportFields.push({key,input});
+  const {label,caption}=row(name,input);coverageBody.append(label);supportFields.push({key,input});
   bindCoverageNumber(input,caption,step,()=>readSupport()[key],v=>({[key]:v}),name);
  }
- const supportNote=create('p','If the footprint stops growing, raise the ceiling. Zero removes the ceiling.');supportNote.style.cssText='color:#b4cddd';cover.panel.append(supportNote);
+ const supportNote=create('p','If the footprint stops growing, raise the ceiling. Zero removes the ceiling.');supportNote.style.cssText='color:#b4cddd';coverageBody.append(supportNote);
  for(const [key,name,min,step,title] of [
   ['radius','Smoke radius multiplier',1,.1,'1× off. A larger footprint spreads the same optical weight.'],
   ['minExtinction','Minimum extinction',0,.05,'Local extinction before parcel weight. Growth eases in between this value and twice it.'],
@@ -202,7 +218,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
   chart.style.cssText='display:block;width:100%;height:100px;touch-action:none;background:#111a23;border:1px solid #506171;border-radius:5px;cursor:crosshair';
   grid.setAttribute('fill','none');grid.setAttribute('stroke','#354755');
   line.setAttribute('fill','none');line.setAttribute('stroke',color);line.setAttribute('stroke-width','2');
-  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(create('span','0%'),readout,create('span','100%'));cover.panel.append(top,description,chart,footer);
+  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(create('span','0%'),readout,create('span','100%'));coverageBody.append(top,description,chart,footer);
   let chosen=null,hovered=null,drag=null,upper=2;
   const px=x=>8+314*x,py=(y,limit)=>88-80*y/limit;
   function draw(){
@@ -277,7 +293,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  }
  let last=0,lastCoverage=null,lastSupport='';
  function sync(force=false){
-  if(!cover.panel.hidden){
+  if(!cover.panel.hidden||(inline&&(force||inline.isConnected&&inline.open&&!inline.closest('[hidden]')))){
    const coverage=readCoverage(),changed=lastCoverage!==coverage;
    if(changed){lastCoverage=coverage;redraw();}
    const smokeAvailable=readSmokeAvailable(),smokeNote=smokeAvailable?'Strong extinction and weak emission. Age eases in the spread. 1× off.':'Available with emitter births in the normal optical view.';
@@ -308,8 +324,9 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
   if(lightStatus.textContent!==status)lightStatus.textContent=status;
  }
  redraw();
+ if(inline)sync(true);
  return {sync,dispose(){
   finishCurve(false);document.removeEventListener('keydown',keyHandler,true);win.removeEventListener('keydown',historyKey,true);
-  cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();style.remove();
+  cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();inline?.remove();style.remove();
  }};
 }
