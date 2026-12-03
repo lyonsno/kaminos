@@ -377,7 +377,7 @@ export default {
    diagnostics.append(measure,timing);root.append(diagnostics);
    section('Display and output');
    control('Carriers shown (%)','visiblePercent','Display a stable fraction of live carriers at their original optical weights and footprints. The full population continues to evolve. Set to 100 to see all carriers.',{step:1,digits:2,min:0,max:100});
-   control('Gather neighbors while paused','showSeedNeighbors','With sparse seeds, pausing shows live carriers within the seed radius. Resume to return to the seeds. At 100% visibility, pause keeps the full optical image.');
+   control('Gather neighbors while paused','showSeedNeighbors','With sparse or phase-filtered seeds, pausing shows nearby carriers from all phases. At 100% visibility with all phases shown, pause keeps the full optical image.');
    control('Gather radius (fine cells)','seedRadiusCells','3D distance from the seed center in fine-grid cell widths. Reaction phase selects seeds. Gathered neighbors include all phases.',{min:.001,step:.25});
    const phaseRow=document.createElement('label'),phase=document.createElement('select'),phaseLabel=document.createElement('span');
    phaseLabel.textContent='Reaction phase';phase.dataset.particle='phaseFilter';phase.setAttribute('aria-label','Reaction phase');

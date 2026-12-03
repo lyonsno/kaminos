@@ -535,6 +535,10 @@ test('overdraw thinning + tight support compose cleanly with Play-2 volumetric d
      assert.deepEqual(paused,playing,'same material and camera must produce the same composited pixels across pause');
      const particlesOnly=await draw(0,{...look,showRaymarch:false},{inspectionPaused:true},backdrop);
      assert.notDeepEqual(particlesOnly,paused,'the colored underlay must contribute to the held frame');
+     const phaseSelected={...look,phaseFilter:1};
+     await draw(0,phaseSelected,{inspectionPaused:true},backdrop);
+     assert.equal(owner.read().seedNeighborhood,'paused-gather','phase-selected seeds still gather neighboring phases at full visibility');
+     assert.equal(owner.read().overdraw.thinning,'off');
      // showSeedNeighbors (paused) bypasses stochastic thinning so all neighbors stay visible
      await draw(0,{depthMode:0,visiblePercent:5,showSeedNeighbors:true,radius:1.0,overdrawTargetPx:10,tightSupportCutoff:.15},{inspectionPaused:true});
      assert.equal(owner.read().overdraw.thinning,'off');

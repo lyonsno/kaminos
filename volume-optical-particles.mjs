@@ -26,9 +26,9 @@ export {checkedOpticalPacketIncident} from './volume-particle-packet-incident.mj
 export {PARTICLE_OVERDRAW_MATH_WGSL};
 
 export function showingSeedNeighbors(settings,simulationPaused){
- // At full visibility every carrier is already a seed. Entering the gather
+ // At full visibility across all phases, every carrier is already a seed. Entering the gather
  // would only change the optical presentation of the frozen frame.
- return simulationPaused && settings.showParticles && settings.showSeedNeighbors && settings.visiblePercent<100;
+ return simulationPaused && settings.showParticles && settings.showSeedNeighbors && (settings.visiblePercent<100 || settings.phaseFilter>0);
 }
 export function opticalParticleSettings(input={}) {
  const s={enabled:false,refresh:.18,depthSupport:2,radius:.4,stretch:2,gain:1,opacity:1,
