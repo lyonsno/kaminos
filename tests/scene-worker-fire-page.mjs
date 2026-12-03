@@ -182,3 +182,35 @@ test('source actions respect the worker assembly boundary and reach a placeable 
  await buttons.find(el=>el.textContent.includes('loose')).dispatch('click');
  assert.equal(scene.selection.activeId,'loose');
 });
+
+test('fire domain keeps the Material, Flow and Quality views across asynchronous inspection',async()=>{
+ const f=fixture(),ui=f.ui();f.setUi({...ui,selection:{ids:['flame-field'],activeId:'flame-field'}});
+ f.owner.render();await tick();
+ const tabs=f.root.all().filter(el=>el.attributes.role==='tab');
+ assert.deepEqual(tabs.map(el=>el.textContent),['Material','Flow','Quality']);
+ tabs[2].dispatch('click');
+ const panel=f.root.all().find(el=>el.id===tabs[2].attributes['aria-controls']);
+ assert.equal(panel.hidden,false);assert(panel.all().includes(f.field('volume-render-scale')));
+ const field=f.field('volume-render-scale');
+ f.owner.refresh();f.owner.render();
+ assert.equal(f.field('volume-render-scale'),field,'background inspection preserves the scrollable subtree');
+ await tick();assert.equal(f.field('volume-render-scale'),field,'identical responses preserve the focused control');
+ assert.equal(tabs[2].attributes['aria-selected'],'true');f.owner.dispose();
+});
+
+test('a focused field follows undo unless it contains a local draft',async()=>{
+ const f=fixture();f.owner.render();await tick();
+ const input=f.field('volume-physical-exposure'),doc=input.ownerDocument;doc.activeElement=input;
+ f.settings['volume-physical-exposure'].value=2;f.owner.refresh();f.owner.render();await tick();
+ assert.equal(input.value,'2');
+ input.value='2.5';input.dispatch('input');f.settings['volume-physical-exposure'].value=3;
+ f.owner.refresh();f.owner.render();await tick();assert.equal(input.value,'2.5');
+ input.dispatch('blur');assert.equal(input.value,'3');f.owner.dispose();
+});
+
+test('a rejected numeric edit restores the accepted value on blur',async()=>{
+ const f=fixture();f.owner.render();await tick();const input=f.field('volume-physical-exposure');
+ input.value='27';input.validity={valid:false};input.dispatch('input');input.dispatch('change');input.dispatch('blur');
+ assert.equal(input.value,'1');assert.equal(f.calls.filter(call=>call.name==='fire.edit').length,0);
+ f.owner.dispose();
+});

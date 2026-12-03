@@ -634,7 +634,8 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(resetNeeded){lastStretch=null;lastLightStep=null;lastLightGeneration=null;lastLightAppearanceEdit=null;}
   const refreshDue=requestedDt>0&&s.lightRefreshEvery>0&&(lastLightStep===null||step-lastLightStep>=s.lightRefreshEvery);
   const refreshAppearance=incident?.appearanceEdit!=null&&incident.appearanceEdit!==lastLightAppearanceEdit;
-  const refreshThisDraw=!held&&!!incident&&(refreshDue||refreshAppearance);
+  // A deliberate lighting edit also relights stationary carriers in a held frame.
+  const refreshThisDraw=!!incident&&(refreshAppearance||(!held&&refreshDue));
   const initializeBirthLight=!!emitterPlan&&!!incident&&!refreshThisDraw;
   if((refreshThisDraw||initializeBirthLight)&&!refreshModule){
    refreshModule=device.createShaderModule({code:REFRESH_COMPUTE,label:'same-carrier shared incident light'});

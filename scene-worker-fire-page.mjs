@@ -1,4 +1,4 @@
-import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS,flamePropertyApplies,flameEmissionControlApplies,
+import {createFlameViewTabs,FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS,flamePropertyApplies,flameEmissionControlApplies,
  flamePropertyInputType,flameControlDisplayValue,flameControlSourceValue,authoredFlameShapeOptions} from './flame-authoring.mjs';
 import {installRelativeNumberDrag} from './scene-control-history.mjs';
 import {assemblySelection} from './scene-assembly.mjs';
@@ -9,12 +9,19 @@ import {volumeControlTooltip} from './volume-control-descriptions.mjs';
 export function createSceneWorkerFireInspector({document,root,section,readUi,call,busy=()=>false,available=()=>true,report=()=>{}}){
  let closed=false,selected=null,version=0,loading=false,editing=false,settings=null,observed=null,failed=false;
  const controls=[];
+ const drafts=new WeakSet();
  const openGroups=new Map();
  function clearControls(){
   for(const {drag} of controls)drag?.dispose();
   controls.length=0;
  }
- let generation,scrub=null;
+ let generation,scrub=null,activeView='look',layoutKey=null;
+ function sourceButtons(){
+  const {objects=[],groups=[]}=readUi();
+  return objects.filter(row=>row.type==='flame-emitter').map(({id,label})=>({
+   id,label,selectable:assemblySelection({ids:[id],activeId:id},groups).activeId===id
+  }));
+ }
  const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
  function selection(){
   const ui=readUi(),ids=ui?.selection?.ids??[],id=ui?.selection?.activeId;
@@ -31,28 +38,48 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   return structuredClone(result.settings);
  }
  const value=key=>{const descriptor=settings?.[key];return descriptor?.rawValue??descriptor?.value??descriptor?.checked;};
- function disabled(){for(const {input,descriptor}of controls)input.disabled=loading||editing||busy()||descriptor.disabled===true;}
+ function disabled(){for(const {input,descriptor}of controls)input.disabled=editing||busy()||descriptor.disabled===true;}
  function showFailure(error){
-  failed=true;report('Fire: '+error.message);clearControls();root.replaceChildren();
+  failed=true;layoutKey=null;report('Fire: '+error.message);clearControls();root.replaceChildren();
   const message=node('p',error.message);message.setAttribute('role','alert');const retry=node('button','Retry fire properties');retry.type='button';retry.onclick=()=>{refresh();render();};root.append(message,retry);
  }
+ function accept(result,id,committed=false){
+  const next=check(result,id),replaced=generation!==result.generation;
+  settings=next;generation=result.generation;observed=observation();failed=false;
+  // Descriptor limits and source membership change the controls themselves.
+  // Most replies only change values and should leave focus and scroll alone.
+  const shape=Object.entries(next).map(([key,{value,rawValue,checked,...schema}])=>[key,schema,typeof (rawValue??value??checked)]);
+  const visibility=['volume-tone-mapping','volume-world-smoke-intermediate','volume-boundary-sidecar-view','volume-reaction-live-view','volume-raymarch-mode','volume-flame-priority','volume-emitter-source-law'].map(value);
+  const key=JSON.stringify([shape,visibility,id==='flame-field'?sourceButtons():null]);
+  if(key!==layoutKey||replaced){layoutKey=key;paint();return;}
+  for(const {input,key} of controls){
+   if(!committed&&drafts.has(input)&&document.activeElement===input)continue;
+   updateField(input,key);
+  }
+ }
+ function updateField(input,key){
+  const accepted=value(key);
+  if(input.type==='checkbox')input.checked=typeof accepted==='boolean'?accepted:Number(accepted)>=.5;
+  else input.value=String(flameControlDisplayValue(key,accepted));
+ }
  async function inspect(id,ticket){
-  try{const result=await call('fire.inspect',{id},{readOnly:true});if(!current(id,ticket))return;settings=check(result,id);generation=result.generation;observed=observation();failed=false;paint();}
+  try{const result=await call('fire.inspect',{id},{readOnly:true});if(current(id,ticket))accept(result,id);}
   catch(error){if(current(id,ticket))showFailure(error);}
   finally{if(current(id,ticket)){loading=false;disabled();}}
  }
  async function edit(id,key,input,descriptor){
-  if(loading||editing||busy()||!settings||selection()!==id)return;
+  if(editing||busy()||!settings||selection()!==id)return;
   let next=input.type==='checkbox'?(typeof descriptor.checked==='boolean'||typeof descriptor.value==='boolean'?input.checked:input.checked?1:0)
    :input.tagName==='SELECT'?input.value:flameControlSourceValue(key,input.value);
   if(input.type==='number'){
-   if(!input.value.trim()||!Number.isFinite(Number(next))||input.validity?.valid===false){report('Enter a valid finite value');return;}
+   if(!input.value.trim()||!Number.isFinite(Number(next))||input.validity?.valid===false){updateField(input,key);report('Enter a valid finite value');return;}
    next=Number(next);
    if(next===Number(value(key)))return;
   }
+  if(loading)refresh();
   editing=true;disabled();const ticket=version;
-  try{const result=await call('fire.edit',{id,key,value:next,...(generation!==undefined?{generation}:{})});if(!current(id,ticket))return;settings=check(result,id);generation=result.generation;observed=observation();failed=false;paint();}
-  catch(error){if(current(id,ticket)){report('Fire: '+error.message);paint();}}
+  try{const result=await call('fire.edit',{id,key,value:next,...(generation!==undefined?{generation}:{})});if(!current(id,ticket))return;accept(result,id,true);}
+  catch(error){if(current(id,ticket)){report('Fire: '+error.message);updateField(input,key);}}
   finally{editing=false;if(!closed){render();disabled();}}
  }
  // One outstanding worker edit and the latest pointer position. A slow
@@ -60,7 +87,8 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
  function previewScrub(id,key,input){
   if(!input.classList?.contains('scrubbing')||!current(id,version))return;
   if(!scrub){
-   if(busy()||editing||loading)return;
+   if(busy()||editing)return;
+   if(loading)refresh();
    scrub={input,id,key,generation,gestureId:crypto.randomUUID(),pending:null,running:null,ending:false};
   }
   const g=scrub;
@@ -90,10 +118,9 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   root.append(node('h3',domain?'Fire & smoke':'Flame emitter'));
   const scope=node('p',domain?'These settings control the shared fire simulation.':'Emitter & feed controls this source. Appearance, reaction and wind controls affect the shared fire simulation.');scope.className='flame-scope';root.append(scope);
   if(domain){
-   const {objects,groups=[]}=readUi();
-   for(const source of objects.filter(row=>row.type==='flame-emitter')){
+   for(const source of sourceButtons()){
     const target={ids:[source.id],activeId:source.id};
-    if(assemblySelection(target,groups).activeId!==source.id){
+    if(!source.selectable){
      root.append(node('p',(source.label||source.id)+' belongs to an assembly. Use assembly Edit Mode in the standard editor to place this emitter.'));
      continue;
     }
@@ -105,6 +132,20 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
     };
     root.append(select);
    }
+  }
+  let panels;
+  if(domain){
+   const views=createFlameViewTabs(document,'worker-flame',activate);
+   panels=views.panels;
+   function activate(id){
+    activeView=id;
+    for(const [key,panel] of views.panels){
+     const on=key===id,button=views.tabButtons.get(key);
+     panel.hidden=!on;button.tabIndex=on?0:-1;button.setAttribute('aria-selected',String(on));
+    }
+   }
+   const navigation=node('div');navigation.className='flame-inspector-navigation';
+   navigation.append(views.tabs);root.append(navigation,...panels.values());activate(activeView);
   }
   const groups=domain?FLAME_PROPERTY_GROUPS.filter(group=>group.scope!=='emitter'):[...FLAME_PROPERTY_GROUPS.filter(group=>group.scope==='emitter'),...FLAME_EMITTER_QUICK_GROUPS];
   const mode={toneMapping:value('volume-tone-mapping'),intermediateMode:value('volume-world-smoke-intermediate'),
@@ -131,20 +172,19 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
      for(const bound of ['min','max']){const raw=Object.hasOwn(bounds,bound)?bounds[bound]:source[bound];input[bound]=raw===null||raw===undefined||raw===''?'':String(flameControlDisplayValue(key,raw));}
      input.dataset.authoringDragStep=source.dataset.authoringDragStep||(source.step==='any'?'.01':source.step||'.01');
     }
-    const accepted=value(key);
-    if(input.type==='checkbox')input.checked=typeof accepted==='boolean'?accepted:Number(accepted)>=.5;
-    else input.value=String(flameControlDisplayValue(key,accepted));
-    const id=selected;input.addEventListener('change',()=>{if(scrub?.input===input)void finishScrub(scrub,false);else void edit(id,key,input,descriptor);});row.append(grip,input);details.append(row);
+    updateField(input,key);
+    const id=selected;input.addEventListener('change',()=>{drafts.delete(input);if(scrub?.input===input)void finishScrub(scrub,false);else void edit(id,key,input,descriptor);});row.append(grip,input);details.append(row);
     let drag;
     if(input.type==='number'){
-     input.addEventListener('input',()=>previewScrub(id,key,input));
-     input.addEventListener('pointercancel',()=>{if(scrub?.input===input)void finishScrub(scrub,true);input.value=String(flameControlDisplayValue(key,accepted));});
+     input.addEventListener('input',()=>{drafts.add(input);previewScrub(id,key,input);});
+     input.addEventListener('blur',()=>{if(drafts.delete(input)&&!scrub)updateField(input,key);});
+     input.addEventListener('pointercancel',()=>{if(scrub?.input===input)void finishScrub(scrub,true);drafts.delete(input);updateField(input,key);});
      drag=installRelativeNumberDrag({input,grip,step:Number(input.dataset.authoringDragStep)||.01});
      input.title=grip.title+' · '+input.title;
     }
-    controls.push({input,descriptor,drag});
+    controls.push({input,key,descriptor,drag});
    }
-   if(count)root.append(details);
+   if(count)(panels?.get(group.view)??root).append(details);
   }
   if(!controls.length)root.append(node('p','No editable fire settings are available for this selection.'));
   disabled();
@@ -153,13 +193,13 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   if(closed)return;const id=selection();
   section.hidden=!id;
   if(scrub){if(id!==scrub.id)void finishScrub(scrub,true);return;}
-  if(id!==selected){selected=id;version++;settings=null;observed=null;loading=false;failed=false;clearControls();root.replaceChildren();}
+  if(id!==selected){selected=id;version++;settings=null;layoutKey=null;observed=null;loading=false;failed=false;clearControls();root.replaceChildren();}
   if(!id)return;
   if(!available())return;
   if(loading&&!same(observed,observation())){version++;loading=false;}
   if(!loading&&!editing&&!same(observed,observation())){
    observed=observation();loading=true;failed=false;const ticket=++version;
-   clearControls();root.replaceChildren(node('p','Loading fire properties…'));void inspect(id,ticket);
+   if(!settings)root.replaceChildren(node('p','Loading fire properties…'));void inspect(id,ticket);
   }else if(!failed)disabled();
  }
  function refresh(){observed=null;version++;loading=false;}

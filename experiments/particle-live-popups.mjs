@@ -49,7 +49,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
   if(item){event.preventDefault();event.stopPropagation();const other=item===light?cover:light;if(item.panel.hidden&&!other.panel.hidden)other.toggle();item.toggle();sync(true);}
  };
  document.addEventListener('keydown',keyHandler,true);
- const lightNote=create('p','Editing a lighting value activates the refresh interval and holds the light between updates. Use scene settings restores the scene’s lighting cadence. The receiver grid stores incoming light. The transport grid holds emission and extinction.');
+ const lightNote=create('p','Light gain scales the distributed light reaching the smoke. Use scene settings restores the scene’s lighting cadence.');
  const lightStatus=create('p');lightStatus.setAttribute('role','status');lightStatus.style.cssText='min-height:2em;color:#b4cddd;margin-bottom:0';
  const useScene=create('button','Use scene settings');useScene.type='button';
  useScene.addEventListener('click',()=>{void Promise.resolve().then(()=>doLighting(null)).catch(lightFailed);});
@@ -63,7 +63,12 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
  const gridWidth=key=>key==='volumeGrid'||key==='sourceGrid';
  const qualityStep=(key,s)=>key==='directions'?2:gridWidth(key)?(s?.widthStep??1):null;
  const liveValues=s=>s?.requested??{enabled:true,intervalMs:250,...s?.native};
- const doLighting=patch=>{const next=setLighting(patch);lightError.hidden=true;sync(true);return next;};
+ let pendingLighting=0;
+ async function doLighting(patch){
+  pendingLighting++;
+  try{const result=await setLighting(patch);lightError.hidden=true;return result;}
+  finally{pendingLighting--;sync(true);}
+ }
  const lightFailed=e=>{lightError.hidden=false;lightError.textContent=e.message;};
  for(const [key,name,type,min,step,max] of [
   ['enabled','Distributed lighting','checkbox'],['intervalMs','Refresh interval (ms)','number',1,10],
@@ -282,12 +287,12 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
    const support=readSupport(),key=JSON.stringify(support);
    if(force||key!==lastSupport){lastSupport=key;for(const {key,input} of supportFields)if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(support[key]);}
   }
-  if(light.panel.hidden||(!force&&performance.now()-last<250))return;
+  if(light.panel.hidden||pendingLighting||(!force&&performance.now()-last<250))return;
   last=performance.now();
   const s=readLighting(),v=liveValues(s);
   useScene.hidden=!s?.requested&&!s?.restoreError;
   for(const {key,input} of lightFields){
-   input.disabled=!s;
+   input.disabled=!s||(key!=='enabled'&&v.enabled===false);
    if(gridWidth(key)){const step=String(qualityStep(key,s));if(input.step!==step)input.min=input.step=step;}
    if(input.type==='checkbox')input.checked=Boolean(v[key]);
    else if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=Number.isFinite(v[key])?String(v[key]):'';
@@ -297,7 +302,7 @@ export function mountParticleLivePopups({document,root,controls,readCoverage,cov
   lightQuality.hidden=!quality;
   if(lightQuality.textContent!==quality)lightQuality.textContent=quality;
   const status=!s?'This scene does not have the shared hybrid lighting route.':
-    s.restoreError?'Saved lighting settings were not applied to this scene: '+s.restoreError:s.error?'Lighting edit unavailable: '+s.error+(s.applied?' · holding the previous field.':''):s.requested?.enabled===false?'Off · no new distributed solves.':
+    s.restoreError?'Saved lighting settings were not applied to this scene: '+s.restoreError:s.error?'Lighting edit unavailable: '+s.error+(s.applied?' · holding the previous field.':''):s.requested?.enabled===false?'Distributed lighting is off. Turn it on to adjust light gain and refresh settings.':
     !s.requested?'Using scene defaults · edits enable paced refresh.':
     s.applied?(Object.entries(s.requested).every(([k,value])=>s.applied[k]===value)?'Holding the field':'Settings queued · holding the previous field')+' from source frame '+s.applied.frame+'.':'Waiting for the next lighting refresh.';
   if(lightStatus.textContent!==status)lightStatus.textContent=status;
