@@ -29,7 +29,7 @@ export function showingSeedNeighbors(settings,simulationPaused){
 }
 export function opticalParticleSettings(input={}) {
  const s={enabled:false,refresh:.18,depthSupport:2,radius:.4,stretch:2,gain:1,opacity:1,
-  shutterSteps:0,shutterFraction:1,shutterWidths:2,visiblePercent:100,showSeedNeighbors:false,seedRadiusCells:1,phaseFilter:0,phaseBurnThreshold:.1,phaseGlowThreshold:.05,
+  shutterStyle:0,shutterCore:.35,shutterHalo:.12,shutterHead:1,shutterTaper:.6,shutterSteps:0,shutterFraction:1,shutterWidths:2,visiblePercent:100,showSeedNeighbors:false,seedRadiusCells:1,phaseFilter:0,phaseBurnThreshold:.1,phaseGlowThreshold:.05,
   burnTime:8,cooling:10,heatRelease:.35,sootYield:.25,smokeLife:24,reactionSeedLength:1,reactionSupportCoupling:1,renewalDiagnostics:false,
   flow:1,rise:0,drag:4,expansion:0,spacing:1,maxAge:0,
   populationWidth:0,populationHeight:0,targetScale:1,fineAcquisition:0,flowAlignment:0,pixelFloor:.5,supportFloor:0,projection:1,
@@ -47,6 +47,7 @@ export function opticalParticleSettings(input={}) {
  if(![0,1].includes(s.projection)||s.flowAlignment>1||s.fineAcquisition>1||s.targetScale<=0)throw Error('Invalid particle projection, alignment or target scale');
  if(s.referenceEmission>1)throw Error('Reference march emission must be between zero and one');
  if(Math.fround(s.seedRadiusCells)<=0)throw Error('Seed neighborhood radius must be positive');
+ if(![0,1].includes(s.shutterStyle)||s.shutterCore<=0||s.shutterCore>1||s.shutterHalo>1||s.shutterHead>1||s.shutterTaper<=0||s.shutterTaper>1)throw Error('Invalid spark shutter profile');
  if(s.shutterSteps>2||s.shutterFraction<=0||s.shutterFraction>1)throw Error('Invalid emission shutter duration or fraction');
  if(s.visiblePercent>100)throw Error('Visible carrier percentage must be between 0 and 100');
  if(![0,1,2,3,4].includes(s.phaseFilter))throw Error('Unknown particle reaction phase filter');
@@ -424,7 +425,7 @@ override COHORT_VIEW:u32=0u;
 @group(0) @binding(16) var<storage,read> displayKeys:array<u32>;
 struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@location(1) @interpolate(flat) light:vec3<f32>,@location(2) @interpolate(flat) tau:f32, @location(5) @interpolate(flat) scatter:vec3<f32> ${trail?SHUTTER_FIELDS:""} DEPTH_VERTEX_FIELD DETAIL_VERTEX_FIELD}
 @vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Vertex{
- ${trail?`let group=instance/2u;let groups=bitcast<u32>(shutter.w);
+ ${trail?`let group=instance/2u;let groups=bitcast<u32>(shutter[0].w);
  let base=u.size.z/groups;let extra=u.size.z%groups;
  let members=base+select(0u,1u,group<extra);
  let i=group*base+min(group,extra)+hash32(group^0xb695ae19u)%members;`:'let i=instance;'}var out:Vertex;
@@ -558,7 +559,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
  const packetIncident=createPacketIncidentGather(device,OPTIONS,retire);
  const sliceView=createParticleLightSliceView(device,retire),volumeView=createParticleLightSliceView(device,retire);
  const history=createEmissionHistory(device,retire);
- const shutterParams=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+ const shutterParams=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
  const detailResources=createParticleDetailResources(device);
  let detailAdvectY=0;
  let residentOwner=null,residentKey=null,installedVolume=null;
@@ -685,7 +686,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const shutterActive=shutterRequested&&s.showParticles&&!s.debugView&&!s.extinctionView&&!s.lockIntegrationView&&!inspectionView&&!s.showSeedNeighbors&&cohortView==='off'&&!s.detailStrength&&s.depthMode!==2;
   const shutterBuffer=history.prepare(encoder,shutterActive,slots,resetNeeded,advancing);
   const shutterSlots=Math.max(1,Math.round(s.shutterFraction*slots));
-  if(shutterActive){const controls=new Float32Array([s.shutterSteps,s.shutterFraction,s.shutterWidths,0]);new Uint32Array(controls.buffer)[3]=shutterSlots;device.queue.writeBuffer(shutterParams,0,controls);}
+  if(shutterActive){const controls=new Float32Array([s.shutterSteps,s.shutterFraction,s.shutterWidths,0,s.shutterStyle,s.shutterCore,s.shutterHalo,s.shutterHead,s.shutterTaper,0,0,0]);new Uint32Array(controls.buffer)[3]=shutterSlots;device.queue.writeBuffer(shutterParams,0,controls);}
   statisticsResources={source,fine};
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),requireGrouping:false,profileWrites});
   stagedAcquisition=null;

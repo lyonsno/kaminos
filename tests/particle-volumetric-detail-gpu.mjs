@@ -1,7 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withKaminosGpu,withGpuErrorScopes} from '../tools/shader-herder.mjs';
+import {withKaminosGpu,withGpuErrorScopes,evalWgslBatch} from '../tools/shader-herder.mjs';
+import {SPARK_PROFILE_WGSL} from '../volume-emission-shutter.mjs';
 import {createOpticalParticles,opticalParticleSettings} from '../volume-optical-particles.mjs';
 import {bakeParticleDetailMips} from '../volume-particle-detail.mjs';
 
@@ -125,6 +126,40 @@ function lumaAt(pixels,width,x,y){
  return .2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2];
 }
 
+test('uniform spark capsules have finite nonnegative unit optical weight at zero and long travel',async()=>{
+ await withKaminosGpu(async ctx=>{
+  for(const [radius,travel] of [[1,0],[.35,1],[.35,12]]){
+   const r=2.5*radius,n=64,dx=(travel+2*r)/n,dy=2*r/n,inputs=[];
+   for(let y=0;y<n;y++)for(let x=0;x<n;x++)inputs.push([-r+(x+.5)*dx,-r+(y+.5)*dy,radius,travel]);
+   const samples=await evalWgslBatch(ctx,{preamble:SPARK_PROFILE_WGSL,argTypes:['f32','f32','f32','f32'],returnType:'f32',body:'let x=arg0-clamp(arg0,0.0,arg3);return sparkFootprint(vec2<f32>(x,arg1),arg2,arg3);',inputs});
+   let sum=0;for(const v of samples){const value=Number(v);assert.ok(Number.isFinite(value)&&value>=0);sum+=value;}
+   assert.ok(Math.abs(sum*dx*dy-1)<.002);
+  }
+ });
+});
+test('spark shutter changes the emission footprint without changing held material or smoke',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner})=>{
+  seed(makeBirthRow({pos:[-.35,0,0],pitch:.12}));
+  const s={shutterSteps:2,shutterWidths:6,flow:1,reactionEnabled:false,depthMode:1};
+  await draw(0,s);await draw(1,s);await draw(2,s);
+  const before=(await owner.sample()).records;
+  const neutral=await draw(2,s),spark=await draw(2,{...s,shutterStyle:1});
+  assert.notDeepEqual(spark,neutral,'spark treatment must change the production emission pixels');
+  assert.deepEqual((await owner.sample()).records,before);
+  for(const overrides of [{shutterCore:.7},{shutterHalo:.7},{shutterHead:0},{shutterTaper:.9}]){
+   assert.notDeepEqual(await draw(2,{...s,shutterStyle:1,...overrides}),spark);
+  }
+  assert.deepEqual(await draw(2,s),neutral,'the neutral baseline is recoverable on the same held state');
+  seed(makeBirthRow({pitch:.2,emission:[0,0,0]}));
+  await draw(0,s);const smoke=await draw(1,s);
+  assert.ok(smoke.some((v,i)=>i%4===3&&v>0));
+  assert.deepEqual(await draw(1,{...s,shutterStyle:1}),smoke,'spark treatment does not modify smoke');
+ },{width:64,height:32,velocity:[.16,0,0],transparent:true}));
+});
+test('spark appearance validates relative widths, envelope and profile selection',()=>{
+ assert.equal(opticalParticleSettings().shutterStyle,0);
+ for(const invalid of [{shutterStyle:2},{shutterCore:0},{shutterCore:2},{shutterHalo:2},{shutterHead:2},{shutterTaper:0},{shutterTaper:2}])assert.throws(()=>opticalParticleSettings(invalid),/spark shutter/);
+});
 test('emission shutter follows retained motion while current extinction and paused history stay fixed',async()=>{
  await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner,width})=>{
   seed(makeBirthRow({pos:[-.35,0,0],pitch:.08}));

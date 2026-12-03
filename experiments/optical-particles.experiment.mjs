@@ -445,9 +445,17 @@ export default {
    control('Quiet lifetime (reference steps)','lifeQuiet','Representation lifetime for material with little fuel, ignition-level heat or soot. Shorter values retire inactive carriers sooner without clearing active ones.',{step:1});
    control('Final fade fraction','lifeFade','Final fraction of the representation clock over which emission and extinction fade smoothly to zero. 0 retains the full contribution until retirement; 1 fades across the whole clock.',{step:.05});
    section('Camera emission shutter');
+   const shutterRow=document.createElement('label'),shutterStyle=document.createElement('select');
+   shutterRow.textContent='Trail appearance ';shutterStyle.dataset.particle='shutterStyle';shutterStyle.setAttribute('aria-label','Trail appearance');
+   for(const [value,label] of [[0,'Neutral exposure'],[1,'Authored spark']]){const o=document.createElement('option');o.value=String(value);o.textContent=label;shutterStyle.append(o);}
+   fields.set('shutterStyle',{input:shutterStyle,digits:0});shutterStyle.addEventListener('change',()=>invoke('setOptions',{shutterStyle:Number(shutterStyle.value)}).then(()=>{error=null;sync();}).catch(e=>{error=e.message;sync();}));shutterRow.append(shutterStyle);controlRoot.append(shutterRow);
    control('Shutter duration (reference steps)','shutterSteps','Integrate up to two retained observations. Zero disables trails. Camera only; smoke remains current.',{min:0,max:2,step:.05});
    control('Flame draw fraction','shutterFraction','Stable sample of intrinsic emission; smoke and simulation keep every carrier.',{min:.001,max:1,step:.01});
    control('Travel limit (footprint widths)','shutterWidths','Maximum screen travel for the exposed path, in particle widths.',{min:0,step:.1});
+   control('Spark core width','shutterCore','Core radius relative to the neutral footprint.',{min:.001,max:1,step:.01});
+   control('Spark halo fraction','shutterHalo','Fraction of spark emission assigned to its soft outer support.',{min:0,max:1,step:.01});
+   control('Spark head bias','shutterHead','Authored shutter weighting toward the current end. Zero uses uniform exposure.',{min:0,max:1,step:.01});
+   control('Spark tail width','shutterTaper','Oldest core radius relative to the current core.',{min:.001,max:1,step:.01});
    section('Optical support');
    control('Source depth support (cells)','depthSupport','Ray interval represented by a source observation, in the local material grid’s cell units. It controls optical path length, separately from the particle’s spatial radius.',{step:.25});
    control('Horizontal radius (source cells)','radius','World X/Z Gaussian radius in the material-cell units recorded at birth. Fine and coarse observations use their own cell size. One radius is one standard deviation; the drawn footprint extends to 2.5 radii. Editing this preserves the vertical radius.',{step:.01,min:.00001,operation:'setRadius'});

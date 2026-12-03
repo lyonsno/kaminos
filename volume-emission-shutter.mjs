@@ -34,11 +34,20 @@ export function createEmissionHistory(device,retire){
   dispose(){if(buffer)retire([buffer]);buffer=null;}
  };
 }
-export const SHUTTER_DECL=records+`
-@group(0) @binding(20) var<storage,read> history:array<ExposurePair>;
-@group(0) @binding(21) var<uniform> shutter:vec4<f32>;
+export const SPARK_PROFILE_WGSL=`
+// Exact normalization for a uniform-width compact capsule. Taper and head
+// bias below are an authored appearance, not a neutral shutter integral.
+fn sparkFootprint(q:vec2<f32>,radius:f32,travel:f32)->f32{
+ let r=q/radius;let edge=max(0.0,1.0-dot(r,r)/6.25);
+ let support=2.5*radius;
+ return edge*edge*edge/(travel*support*(32.0/35.0)+3.14159265359*support*support*.25);
+}
 `;
-export const SHUTTER_FIELDS=', @location(6) @interpolate(flat) sweep:vec2<f32>, @location(7) @interpolate(flat) oldLight:vec3<f32>';
+export const SHUTTER_DECL=records+SPARK_PROFILE_WGSL+`
+@group(0) @binding(20) var<storage,read> history:array<ExposurePair>;
+@group(0) @binding(21) var<uniform> shutter:array<vec4<f32>,3>;
+`;
+export const SHUTTER_FIELDS=', @location(6) @interpolate(flat) sweep:vec2<f32>, @location(7) @interpolate(flat) oldLight:vec3<f32>, @location(8) @interpolate(flat) exposurePhase:vec2<f32>';
 // Work in the ellipse's unit coordinates. Bound only this segment, oriented
 // along travel, and integrate translates of the original finite footprint.
 export const SHUTTER_GEOMETRY=`
@@ -48,7 +57,7 @@ export const SHUTTER_GEOMETRY=`
   b=pair.recent;c=b;
   if(pair.older.age>0 && pair.older.generation==now.generation && pair.older.age<b.age){c=pair.older;}
  }
- let window=min(shutter.x,now.age-c.age);
+ let window=min(shutter[0].x,now.age-c.age);
  if((instance&1u)!=0u){a=b;b=c;}
  let t0=now.age-a.age;let span=min(max(window-t0,0.0),a.age-b.age);
  var share=1.0;
@@ -74,7 +83,7 @@ export const SHUTTER_GEOMETRY=`
  let tail=(tailClip.xy/max(tailClip.w,.0001)-jointClip.xy/max(jointClip.w,.0001))*u.raster.xy*.5;
  let total=length(vec2<f32>(dot(joint,axis)/max(major,1e-5),dot(joint,perp)/max(minor,1e-5)))+
            length(vec2<f32>(dot(tail,axis)/max(major,1e-5),dot(tail,perp)/max(minor,1e-5)));
- let fraction=min(1.0,shutter.z*5.0/max(total,1e-6));
+ let fraction=min(1.0,shutter[0].z*5.0/max(total,1e-6));
  let origin=mix(center.xy/center.w,start.xy/start.w,fraction);
  sweep*=fraction;
  let len=length(sweep);var along=vec2<f32>(1,0);if(len>1e-5){along=sweep/len;}
@@ -86,6 +95,7 @@ export const SHUTTER_GEOMETRY=`
  let pixelOffset=(axis*coord.x*major+perp*coord.y*minor);
  center.xy=(origin+pixelOffset*2.0/u.raster.xy)*center.w;
  out.sweep=sweep;out.local=coord;
+ out.exposurePhase=vec2<f32>(0,1);if(window>1e-5){out.exposurePhase=vec2<f32>(t0,span)/window;}
  if(all(a.light==vec3<f32>(0))&&all(b.light==vec3<f32>(0))){out.clip=vec4<f32>(2,2,2,1);return out;}
  let g=share*f32(members)*shutterGain;
  out.light=a.light*g;out.oldLight=mix(a.light,b.light,t)*g;
@@ -94,9 +104,18 @@ export const SHUTTER_GEOMETRY=`
 // Each quadrature point carries a fraction of the exposure, even at a bend.
 export const SHUTTER_INTEGRATE=`
  var trailLight=vec3<f32>(0);
- for(var j=0u;j<4u;j++){
+ if(shutter[1].x>.5){
+   let travel=length(v.sweep);
+   let t=clamp(dot(v.local,v.sweep)/max(dot(v.sweep,v.sweep),1e-8),0.0,1.0);
+   let q=v.local-t*v.sweep;
+   let phase=v.exposurePhase.x+t*v.exposurePhase.y;
+   let radius=shutter[1].y*mix(1.0,shutter[2].x,phase);
+   let weight=mix(sparkFootprint(q,radius,travel),sparkFootprint(q,1.0,travel),shutter[1].z);
+   let exposure=mix(1.0,2.0*(1.0-phase),shutter[1].w);
+   trailLight=exposure*mix(v.light,v.oldLight,t)*weight;
+ }else{for(var j=0u;j<4u;j++){
   let t=(f32(j)+.5)*.25;let q=v.local-t*v.sweep;
   if(all(abs(q)<=vec2<f32>(2.5))){
    trailLight+=.25*mix(v.light,v.oldLight,t)*particleFootprint(q,u.kernelE.xyz,u.kernelT.w);
   }
- }`;
+ }}`;
