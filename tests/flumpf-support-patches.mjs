@@ -460,3 +460,46 @@ test('a one-cell tile updates both sides of the wider optical stencil', async ()
     assert.deepEqual(rim(draw),rim(fresh),'the live tile edge must match a full reconstruction');
   } finally {draw.dispose();fresh.dispose();}
 });
+
+test('the inside of an L-shaped deposit receives the same exposed corner on all three cells', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:null,receivers:[{id:'elbow',pitch:.04,minX:0,minZ:0,width:8,depth:8,sample:()=>.3}]});
+  for(const [x,z] of [[.10,.10],[.14,.10],[.10,.14]]) field.depositColumn(x,z,.005*.04**2,.8);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const {position,ashCoverage}=draw.root.children[0].geometry.attributes;
+    const missing=[];
+    for(let k=0;k<position.count;k++) {
+      if(Math.abs(position.getX(k)-.12)>1e-6 || Math.abs(position.getZ(k)-.12)>1e-6) continue;
+      const u=ashCoverage.getY(k),v=ashCoverage.getZ(k),flags=Math.round(255*ashCoverage.getW(k));
+      const sides=(u ? 2 : 1)|(v ? 8 : 4);
+      const corner=16 << (u+2*v);
+      missing.push(Boolean(flags & (sides|corner)));
+    }
+    assert.deepEqual(missing,[true,true,true],'all incident cells must see the missing roof quadrant');
+  } finally {draw.dispose();}
+});
+
+test('a clipped rail tile reconstructs the same optical rim as its full-size neighbor', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:{x:0,y:.4,z:0,radius:.05,length:.169},tileSize:.08,depth:2});
+  for(let j=-3;j<4;j++) field.add('rail',.07,(j+.5)*.02,.005*.02**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const shared=new Map();
+    for (const {geometry} of draw.root.children) {
+      const {position,ashCoverage}=geometry.attributes;
+      for(let k=0;k<position.count;k++) {
+        if(Math.abs(position.getX(k)-.08)>1e-6) continue;
+        const key=position.getZ(k);
+        if(!shared.has(key)) shared.set(key,[]);
+        shared.get(key).push(ashCoverage.getX(k));
+      }
+    }
+    const pairs=[...shared.values()].filter(values=>values.length>=2 && values[0]>0);
+    assert.ok(pairs.length>0);
+    for(const values of pairs) assert.ok(values.every(v=>v===values[0]),'rail tiles disagree on the optical frontier');
+  } finally {draw.dispose();}
+});
