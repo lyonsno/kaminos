@@ -13,6 +13,12 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
   function validSurface() {
     if (!pair) return false;
     const g=mesh.geometry;
+    // Workbench can attach an identity index asynchronously to a non-indexed mesh.
+    if (g===surface.geometry && !surface.index && g.index &&
+        g.index.count===surface.position.count && g.index.array.every((value,i)=>value===i)) {
+      surface.index=g.index;
+      surface.indexVersion=g.index.version;
+    }
     if (g!==surface.geometry || g.attributes.position!==surface.position ||
         g.index!==surface.index || g.attributes.position.version!==surface.positionVersion ||
         g.index?.version!==surface.indexVersion) pair=null;
