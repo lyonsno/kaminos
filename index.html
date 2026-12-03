@@ -2163,6 +2163,9 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
       <span class="slider-val" id="volume-reaction-law-val">reactant-v0</span>
     </div>
 <span class="slider-help">Fuel and oxygen burn together where the gas is hot enough; that burn determines fuel and oxygen loss, heat, soot production and expansion.</span>
+    <input type="hidden" id="volume-ambient-boundary-width" data-volume-settings-param="volume_ambient_boundary_width" value="">
+    <input type="hidden" id="volume-ambient-exchange-time" data-volume-settings-param="volume_ambient_exchange_time" value="0.6213349345596119">
+    <input type="hidden" id="volume-boundary-velocity-damping" data-volume-settings-param="volume_boundary_velocity_damping" value="1">
     <div class="slider-row">
       <span class="slider-label">Mixing time</span>
       <input type="range" id="volume-reactant-mixing-time" data-volume-settings-param="volume_reactant_mixing_time" min="0.01" max="30" step="any" value="3">
@@ -3419,7 +3422,7 @@ import {installViewPie} from './view-navigation-pie.mjs';
 import {installExperimentWorkspace} from './experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
-import {installOwnerExperimentEntry,readOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
+import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './scene-spot-light.mjs';
@@ -3462,6 +3465,7 @@ let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
 let sceneCameras=null,cameraAuthoring=null,cameraProjectionBase=null,viewPie=null;
 let sharedWorkbench=null,ownerExperimentEntry=null,workbenchSceneHost=null,sceneOwnerControls=null;
+let restoredOpticalParticleSetup=null;
 let resolveWorkbenchViewerReady,rejectWorkbenchViewerReady;
 const workbenchViewerReady=new Promise((resolve,reject)=>{resolveWorkbenchViewerReady=resolve;rejectWorkbenchViewerReady=reject;});
 workbenchViewerReady.catch(()=>{});
@@ -4305,7 +4309,10 @@ function createPageSceneDocumentSession(options = {}) {
     requests:sceneLoadRequests, records:sceneRecords, planRestore:(...args)=>planSceneRestore(...args),
     post:body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body}),
     readAddress:()=>({origin:location.origin,workspace:authoringWorkspace?.state().mode??null,owner:readOwnerExperimentAddress(location)}),
-    restoreUrl:(data,filename,address)=>compositionRestoreUrl(data.composition,filename,address.origin,address.workspace,address.owner),
+    restoreUrl:(data,filename,address)=>{
+      const owner=sceneOwnerExperimentAddress(data.opticalParticleSetup,data.opticalParticleSetup?null:address.owner);
+      return compositionRestoreUrl(data.composition,filename,address.origin,address.workspace??(data.opticalParticleSetup?'workbench':null),owner);
+    },
     apply:async(...args)=>{
       sceneDocumentFrameHolds++;
       let complete=false;
@@ -4321,10 +4328,11 @@ function createPageSceneDocumentSession(options = {}) {
         window._kaminosDirty?.();
       }
     },
-    requiresNavigation:(plan,{mounted})=>(plan.composition||isCompositionAuthoring())&&!mounted,
+    requiresNavigation:(plan,{mounted})=>(plan.composition||plan.opticalParticleSetup||isCompositionAuthoring())&&!mounted,
     navigate:url=>location.assign(url),
     assertSupported:plan=>{if(plan.objects.filter(record=>record.type===FLAME_EMITTER_TYPE).length>1&&volumePrototype&&typeof volumePrototype.setImmersedSources!=='function')throw Error('This flame runtime does not yet support multiple authored sources');},
-    bound:filename=>{
+    bound:(filename,savedDocument)=>{
+      if(savedDocument)restoredOpticalParticleSetup=savedDocument.opticalParticleSetup??null;
       const url=new URL(location.href),hash=new URLSearchParams(url.hash.slice(1));
       if(filename)history.replaceState(history.state,'',savedSceneLocation(location.href,filename));
       else {hash.delete('scene');url.hash=hash.toString();history.replaceState(history.state,'',url.href);}
@@ -10585,13 +10593,16 @@ window.removeSceneObject = function(id) {
 };
 
 function shouldIgnoreSceneObjectDeleteShortcut(e) {
-  if (polyEdit?.active()||sceneComponents?.ownsTransforms()) return true;
+  if (!(e.key === 'Delete' || e.key === 'Backspace')) return true;
+  if (e.defaultPrevented || polyEdit?.active() || sceneComponents?.ownsTransforms()) return true;
   const target = e.target;
+  const particleControls = '#experiment-owner-slot, .particle-live-popup';
+  if (target?.closest?.(particleControls) || document.activeElement?.closest?.(particleControls)) return true;
+  if (document.querySelector('#experiment-owner-slot [data-number-drag-active], .particle-live-popup [data-number-drag-active]')) return true;
   const tagName = target?.tagName;
   if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true;
   if (target?.isContentEditable || target?.closest?.('[contenteditable="true"]')) return true;
   if (e.metaKey || e.ctrlKey || e.altKey) return true;
-  if (!(e.key === 'Delete' || e.key === 'Backspace')) return true;
   if (greenroomPreviewIsActive() || splatCorrectionMode) return true;
   return !workingScene.selection.ids.length;
 }
@@ -12998,6 +13009,7 @@ function clearSceneTransient(registeredObjects){
   }
 }
 function projectClearedScene(){
+  restoredOpticalParticleSetup=null;
   sceneDocument.sceneCleared();
   currentMesh = null;
   glbSourceScene = null;
@@ -18411,6 +18423,7 @@ function readVolumeDomControlValue(el) {
   // it rather than migrating the basin to the shape it falls back to.
   if (el.id === 'volume-emitter-aperture-pattern') return volumeAperturePatternValue(el);
   if (el.type === 'checkbox') return Boolean(el.checked);
+  if (el.type === 'hidden' && el.value === '') return ''; // Optional automatic values differ from numeric zero.
   if (['color', 'text', 'url', 'search', 'password'].includes(el.type) || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') return el.value;
   const numericValue = Number(el.value);
   return Number.isFinite(numericValue) ? numericValue : el.value;
@@ -20012,6 +20025,9 @@ function readVolumeControls({quality=viewportDisplay.quality,document=globalThis
     ...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.key,f.type==='select-one'?document.getElementById(f.id).value:Number(document.getElementById(f.id).value)])),
     heatReleaseExpansion: parseFloat(document.getElementById('volume-heat-release-expansion').value),
     reactionLaw: 'reactant-v0',
+    ambientBoundaryWidth: document.getElementById('volume-ambient-boundary-width').value.trim()===''?null:Number(document.getElementById('volume-ambient-boundary-width').value),
+    ambientBoundaryExchangeTime: Number(document.getElementById('volume-ambient-exchange-time').value),
+    ambientBoundaryVelocityDamping: Number(document.getElementById('volume-boundary-velocity-damping').value),
     reactantMixingTime: parseFloat(document.getElementById('volume-reactant-mixing-time').value),
     reactantCoolingTime: parseFloat(document.getElementById('volume-reactant-cooling-time').value),
     reactantSootYield: parseFloat(document.getElementById('volume-reactant-soot-yield').value),
@@ -20456,7 +20472,7 @@ function syncPhysicsAppearanceCockpit(physics) {
 }
 function sceneViewerPlaybackState(s=volumePrototype?.debugState?.()) {
   const fire=!!s?.active,water=!!waterFeature.host,units=[...authoredFireUnits.values()].some(unit=>unit.owner.runtime.isActive());
-  const firePaused=Number(document.getElementById('volume-look-freeze')?.value)>=0.5||s?.integralEvaluation?.active===true;
+  const firePaused=s?.simulationPaused===true||Number(document.getElementById('volume-look-freeze')?.value)>=0.5||s?.integralEvaluation?.active===true;
   return {present:fire||water||units,paused:!(fire&&!firePaused||units&&sceneViewerPaused!==true||water&&!waterFeature.paused)};
 }
 function syncVolumeViewerPlay(s) {
@@ -20472,9 +20488,13 @@ function setSceneViewerPaused(paused){
   if(typeof paused!=='boolean')throw Error('Scene pause must be boolean');
   sceneViewerPaused=paused;
   const freeze=document.getElementById('volume-look-freeze');
-  if(freeze){freeze.value=paused?'1':'0';freeze.dispatchEvent(new Event('input',{bubbles:true}));freeze.dispatchEvent(new Event('change',{bubbles:true}));}
+  // Playback changes only playback. Re-reading the whole settings form here
+  // can recommit projected emitter controls and reset the held material.
+  if(freeze)freeze.value=paused?'1':'0';
+  volumePrototype?.setControls?.({lookFreeze:paused?1:0});
   if(waterFeature.host)window.kaminosPauseLocalLiquid(paused);
   sceneViewerPaused=paused;
+  volumePrototype?.setSimulationPaused?.(paused);
   for(const unit of authoredFireUnits.values())unit.owner.runtime.setSimulationPaused(paused);
   syncVolumeViewerPlay();window._kaminosDirty?.();return sceneViewerPlaybackState();
 }
@@ -21139,7 +21159,7 @@ async function initKaminosVolumeRoute() {
   // select shows the family shape the map falls back to, and the request is
   // kept beside it so the controls snapshot still sends it to the resolver and
   // the receipt names the fallback. Authoring a new pattern clears it.
-  const VOLUME_ROUTE_RESTORED_CONTROL_IDS = ['volume-emitter-fuel-fraction', 'volume-emitter-inlet-temperature', 'volume-emitter-aperture-pattern', 'volume-emitter-aperture-count', 'volume-emitter-aperture-ratio', 'volume-emitter-aperture-seed', 'volume-emitter-swirl', 'volume-emitter-line-weight', 'volume-emitter-jet-jitter', 'volume-emitter-inlet-turbulence', 'volume-emitter-inlet-turbulence-scale', 'volume-emitter-puff', 'volume-emitter-puff-period', 'volume-heat-release-expansion', 'volume-reaction-law', 'volume-reactant-mixing-time', 'volume-reactant-cooling-time', 'volume-reactant-soot-yield', 'volume-appearance-model', 'volume-velocity-staggering', 'volume-immersed-centre-x', 'volume-immersed-centre-y', 'volume-immersed-centre-z', 'volume-immersed-yaw', 'volume-immersed-pitch', 'volume-immersed-radius', 'volume-immersed-thickness', 'volume-immersed-speed', 'volume-immersed-fuel', 'volume-immersed-temperature', 'volume-immersed-momentum-gain', 'volume-immersed-cap-fraction', 'volume-immersed-back-wall', 'volume-grid-height-ratio', 'volume-wind-model', 'volume-wind-gust', 'volume-wind-gust-period', 'volume-wind-gust-veer'];
+  const VOLUME_ROUTE_RESTORED_CONTROL_IDS = ['volume-emitter-fuel-fraction', 'volume-emitter-inlet-temperature', 'volume-emitter-aperture-pattern', 'volume-emitter-aperture-count', 'volume-emitter-aperture-ratio', 'volume-emitter-aperture-seed', 'volume-emitter-swirl', 'volume-emitter-line-weight', 'volume-emitter-jet-jitter', 'volume-emitter-inlet-turbulence', 'volume-emitter-inlet-turbulence-scale', 'volume-emitter-puff', 'volume-emitter-puff-period', 'volume-heat-release-expansion', 'volume-reaction-law', 'volume-ambient-boundary-width', 'volume-ambient-exchange-time', 'volume-boundary-velocity-damping', 'volume-reactant-mixing-time', 'volume-reactant-cooling-time', 'volume-reactant-soot-yield', 'volume-appearance-model', 'volume-velocity-staggering', 'volume-immersed-centre-x', 'volume-immersed-centre-y', 'volume-immersed-centre-z', 'volume-immersed-yaw', 'volume-immersed-pitch', 'volume-immersed-radius', 'volume-immersed-thickness', 'volume-immersed-speed', 'volume-immersed-fuel', 'volume-immersed-temperature', 'volume-immersed-momentum-gain', 'volume-immersed-cap-fraction', 'volume-immersed-back-wall', 'volume-grid-height-ratio', 'volume-wind-model', 'volume-wind-gust', 'volume-wind-gust-period', 'volume-wind-gust-veer'];
   for (const id of VOLUME_ROUTE_RESTORED_CONTROL_IDS) {
     const param = document.getElementById(id)?.dataset.volumeSettingsParam;
     if (!param || !params.has(param)) continue;
@@ -21682,6 +21702,9 @@ async function initKaminosVolumeRoute() {
     'volume-emitter-puff-period',
     'volume-heat-release-expansion',
     'volume-reaction-law',
+    'volume-ambient-boundary-width',
+    'volume-ambient-exchange-time',
+    'volume-boundary-velocity-damping',
     'volume-reactant-mixing-time',
     'volume-reactant-cooling-time',
     'volume-reactant-soot-yield',
@@ -25879,13 +25902,15 @@ function editOwnedFireSettings(ownerId,kind,patch) {
 }
 
 function buildSceneData(capture = null) {
-  const objects = workingScene.objects.map(serializeSceneObject);
+  const transientObjectIds=workingScene.objects.filter(entry=>entry.object?.userData?.kaminosDocumentTransient===true).map(entry=>entry.id);
+  const transient=new Set(transientObjectIds);
+  const objects = workingScene.objects.filter(entry=>!transient.has(entry.id)).map(serializeSceneObject);
   const activeObject = objects.find(obj => obj.id === workingScene.activeObjectId) || objects[0] || null;
   const provenance = provenanceForSource(activeObject?.source || modelSourceUrl);
 
   const data = buildSceneDocument({
     timestamp: new Date().toISOString(),
-    objects,
+    objects,transientObjectIds,
     materialLibrary: sceneMaterials.document(),
     groups: serializeSceneGroups(),
     activeObjectId: workingScene.activeObjectId,
@@ -25895,6 +25920,7 @@ function buildSceneData(capture = null) {
     provenance,
     composition: activeSceneComposition,
     fireSettings: activeSceneComposition ? readVolumeSettingsValues() : null,
+    opticalParticleSetup: ownerExperimentEntry?.snapshotOpticalParticleSetup()??restoredOpticalParticleSetup,
     localLiquid: waterFeature.setup,
     capture,
     cameraViews:cameraViews?.read(),
@@ -27960,6 +27986,9 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
   } else {
     setInfo(waterFeature.failure ? `Scene loaded; water host unavailable: ${waterFeature.failure}` : 'Volume scene loaded');
   }
+  // Owner discovery and activation follow scene admission. Retain the saved
+  // tune even if the owner has not mounted yet or this runtime refuses it.
+  restoredOpticalParticleSetup=restorePlan.opticalParticleSetup??null;
   if (sceneTelemetryOp && typeof loadingTelemetry !== 'undefined') loadingTelemetry.complete('scene');
   return true;
   } finally {
@@ -28051,17 +28080,24 @@ initKaminosFingerJuiceHostRoute();
     sceneDocument.holdRestore();
     window.kaminosStartup?.phase('Checking saved scene');
     const plan = planSceneRestore(data);
+    const owner=plan.opticalParticleSetup?sceneOwnerExperimentAddress(plan.opticalParticleSetup,readOwnerExperimentAddress(location)):null;
+    const workspace=new URLSearchParams(location.search).get('workspace')??hash.get('workspace')??(plan.opticalParticleSetup?'workbench':null);
     if (plan.composition) {
       const preset = new URLSearchParams(location.search).get('settings_preset');
       if(preset!==plan.composition.flame.presetId){
         setInfo('Opening the saved flame recipe…');
-        location.replace(compositionRestoreUrl(plan.composition,sceneFile,location.origin,new URLSearchParams(location.search).get('workspace') ?? hash.get('workspace'),readOwnerExperimentAddress(location),
+        location.replace(compositionRestoreUrl(plan.composition,sceneFile,location.origin,workspace,owner??readOwnerExperimentAddress(location),
           {note:new URLSearchParams(location.search).get('note') ?? hash.get('note')}));
         return startupSceneRedirect;
       }
       const url=new URL(location.href),nextHash=new URLSearchParams(url.hash.slice(1));
       for(const [key,entry] of Object.entries(plan.composition.route))if(!nextHash.has(key))nextHash.set(key,entry);
       url.hash=nextHash.toString();history.replaceState(history.state,'',url);
+    }
+    if(owner?.id==='optical-particles'){
+      const url=new URL(writeOwnerExperimentAddress(location.href,{id:owner.id,inputs:JSON.parse(owner.inputsText)}));
+      if(workspace&&!url.searchParams.has('workspace')&&!new URLSearchParams(url.hash.slice(1)).has('workspace')){const fragment=new URLSearchParams(url.hash.slice(1));fragment.set('workspace',workspace);url.hash=fragment.toString();}
+      history.replaceState(history.state,'',url);
     }
     return {data, plan};
   });

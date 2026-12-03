@@ -63,13 +63,4 @@ test('every projection kernel that carries the front carries the sidecar', () =>
   assert.equal(sidecarCopies, frontCopies);
 });
 
-test('under the reactant law the fine-box top is a passive outflow for the material: no sponge, no oxygen source at the top', () => {
-  assert.match(mainKernel, /let materialVerticalWall = select\(verticalWall, mix\(-p\.y, -1\.0, floorExempt\), reactantOn\);/, 'the top drops out of the material wall sponge');
-  assert.match(mainKernel, /let materialHeatTopFade = select\(heatTopFade, 1\.0, reactantOn\);/);
-  assert.match(mainKernel, /let materialSmokeTopFade = select\(smokeTopFade, 1\.0, reactantOn\);/);
-  assert.match(mainKernel, /smoke = smoke \* stepRate\(mix\(0\.42, 1\.0, materialWallFade\) \* mix\(0\.72, 1\.0, materialSmokeTopFade\)\);/);
-  assert.match(mainKernel, /oxidizer = u\.reactant_combustion_c\.z - \(u\.reactant_combustion_c\.z - oxidizer\) \* stepRate\(mix\(0\.20, 1\.0, materialWallFade\) \* mix\(0\.58, 1\.0, materialHeatTopFade\)\);/);
-  assert.match(mainKernel, /vel = vel \* stepRate\(mix\(0\.55, 1\.0, materialWallFade\)\);/, 'the flow is not braked under the open top either, or material piles under it');
-});
-
 await assertCalibratedFireNumerics();

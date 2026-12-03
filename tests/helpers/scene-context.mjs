@@ -19,7 +19,7 @@ import {createSceneDocumentSession} from '../../scene-document-session.mjs';
 import {createSceneLoadRequests} from '../../scene-load-generation.mjs';
 import {planSceneRestore} from '../../scene-persistence-core.js';
 import {compositionRestoreUrl,savedSceneLocation} from '../../scene-authoring.mjs';
-import {readOwnerExperimentAddress} from '../../owner-experiment-entry.mjs';
+import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../owner-experiment-entry.mjs';
 import {readFileSync} from 'node:fs';
 import {releasePreparedRoot} from '../../scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../../scene-lod-budget.mjs';
@@ -168,6 +168,7 @@ export function composePageDocumentSession(context) {
   context.planSceneRestore??=planSceneRestore;
   context.compositionRestoreUrl??=compositionRestoreUrl;
   context.savedSceneLocation??=savedSceneLocation;
+  context.sceneOwnerExperimentAddress??=sceneOwnerExperimentAddress;
   context.readOwnerExperimentAddress??=readOwnerExperimentAddress;
   context.authoringWorkspace??=null;
   context.isCompositionAuthoring??=()=>false;

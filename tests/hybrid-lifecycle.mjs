@@ -311,3 +311,70 @@ try{
   delete globalThis.window;
 }
 
+
+const paced=mountDistributedSceneRadiance({renderer,scene,prototype,device,volumeGrid:2,smokeRefinement:1,pointCount:2,surfaceEnabled:false});
+try{
+ let finish;
+ device.queue.onSubmittedWorkDone=()=>new Promise(resolve=>{finish=resolve;});
+ consume({...field,domainIdentity:'a'});
+ const original=hostFrame;
+ assert.equal(original.heldPolicy,'paced-last-solve','the working scene field can survive the handoff to paced lighting');
+ paced.configureLiveLighting({enabled:true,intervalMs:1,gain:.6,directions:8,volumeGrid:4,sourceGrid:8});
+ paced.setGain(0);paced.setDirections(24);paced.setLightGrid(2);
+ assert.equal(hostFrame,original,'scene setting replay cannot blank the previous field');
+ assert.equal(paced.liveLightingState().requested.gain,.6,'scene setting replay must not reset an explicit popup gain');
+ assert.equal(paced.liveLightingState().requested.directions,8);
+ assert.equal(paced.liveLightingState().requested.volumeGrid,4);
+ assert.throws(()=>paced.configureLiveLighting({directions:3}),/even/);
+ assert.throws(()=>paced.configureLiveLighting({sourceGrid:1.5}),/integer/);
+ consume({...field,domainIdentity:'a',source:{...field.source,dimensions:[8,16,8]}});
+ assert.equal(paced.liveLightingState().applied.directions,8);
+ assert.equal(paced.liveLightingState().applied.volumeGrid,4);
+ assert.equal(paced.liveLightingState().applied.sourceGrid,8);
+ assert.deepEqual(paced.liveLightingState().applied.sourceDimensions,[8,16,8]);
+ assert.equal(hostFrame.volumeReceivers,128);
+ assert.equal(paced.liveLightingState().applied.gain,.6);
+ assert.equal(hostFrame.heldPolicy,'paced-last-solve');
+ assert.equal(hostFrame.domainIdentity,'a');
+ const generation=hostFrame.generation,work=passes.length;
+ field.source.generation++;
+ consume({...field,domainIdentity:'a'});
+ assert.equal(passes.length,work,'new frame cannot overlap the outstanding solve');
+ assert.equal(hostFrame.generation,generation,'held source retains its provenance');
+ paced.configureLiveLighting({enabled:false});
+ assert.equal(hostFrame,null,'off detaches the distributed field immediately');
+ assert.equal(paced.canRender(),true,'off keeps the host presentable');
+ consume({...field,domainIdentity:'a'});
+ assert.equal(passes.length,work,'off never submits lighting');
+ finish();await new Promise(resolve=>setImmediate(resolve));
+ paced.configureLiveLighting({enabled:true,gain:.8});
+ consume({...field,domainIdentity:'b',source:{...field.source,dimensions:[8,16,8]}});
+ assert.ok(passes.length>work);
+ assert.equal(hostFrame.generation,field.source.generation);
+ assert.equal(paced.liveLightingState().applied.gain,.8);
+ finish();await new Promise(resolve=>setImmediate(resolve));
+ const lastGood=hostFrame;
+ paced.configureLiveLighting({volumeGrid:6});
+ failPass='live distributed flame transport';
+ consume({...field,domainIdentity:'b',source:{...field.source,dimensions:[8,16,8]}});
+ assert.equal(hostFrame,lastGood,'failed receiver replacement holds last complete field');
+ assert.equal(paced.liveLightingState().applied.volumeGrid,4);
+ assert.match(paced.liveLightingState().error,/injected/);
+ assert.equal(paced.canRender(),true);
+ finish();await new Promise(resolve=>setImmediate(resolve));
+ failPass=null;
+ paced.configureLiveLighting({volumeGrid:6});
+ consume({...field,domainIdentity:'b',source:{...field.source,dimensions:[8,16,8]}});
+ assert.equal(paced.liveLightingState().applied.volumeGrid,6,'valid edit recovers from a failed replacement');
+ finish();await new Promise(resolve=>setImmediate(resolve));
+ const priorEdit=hostFrame.appearanceEdit;
+ paced.configureLiveLighting(null);
+ consume({...field,domainIdentity:'b'});
+ assert.equal(paced.liveLightingState().requested,null);
+ assert.equal(hostFrame.directions,24,'the restored solve uses Scene quality');
+ assert.ok(hostFrame.appearanceEdit>priorEdit,'restoring Scene defaults must refresh held camera-carrier illumination once');
+ const restoredEdit=hostFrame.appearanceEdit;
+ consume({...field,domainIdentity:'b'});
+ assert.equal(hostFrame.appearanceEdit,restoredEdit,'ordinary strict solves do not force refresh on every draw');
+
+}finally{failPass=null;delete device.queue.onSubmittedWorkDone;paced.dispose();}
