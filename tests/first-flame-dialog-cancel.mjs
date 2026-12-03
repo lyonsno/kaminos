@@ -72,6 +72,31 @@ function fixture({ holdActivation = false, coldBoot = false } = {}) {
     releaseActivation: () => releaseActivation() };
 }
 
+test('the Flame menu invokes shared field authoring and Independent Flame invokes unit authoring', async () => {
+  const menuStart = source.indexOf('const sceneAddMenu =');
+  const menuEnd = source.indexOf("document.getElementById('scene-mesh-file').onchange", menuStart);
+  const elements = new Map();
+  for (const id of ['scene-add-menu', 'scene-add-menu-trigger', 'scene-add-menu-popup']) {
+    elements.set(id, { setAttribute() {}, addEventListener(type, fn) { this[type] = fn; } });
+  }
+  const calls = [];
+  const context = sceneContext({
+    document: { getElementById: id => elements.get(id) },
+    GEOMETRY_DEFAULTS: {},
+    setInfo: message => assert.fail(message),
+    openFirstFlameFieldDialog: async ({ unit = false } = {}) => calls.push(unit),
+  });
+  runInContext(source.slice(menuStart, menuEnd), context);
+  const menuMarkup = source.slice(source.indexOf('id="scene-add-menu-popup"'), menuStart);
+  for (const [label, unit] of [['Flame', false], ['Independent Flame', true]]) {
+    const item = [...menuMarkup.matchAll(/data-scene-add="([^"]+)">([^<]+)<\/button>/g)]
+      .find(match => match[2] === label);
+    assert.ok(item, `Add menu has ${label}`);
+    elements.get('scene-add-menu-popup').click({ target: { closest: () => ({ dataset: { sceneAdd: item[1] } }) } });
+    assert.equal(calls.at(-1), unit);
+  }
+});
+
 test('selection change and a second Add cannot steal cancellation from pending activation', async () => {
   const f = fixture({ holdActivation: true });
   await f.context.openDialog(); f.select.value = 'saved-immersed-basin';

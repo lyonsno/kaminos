@@ -2524,7 +2524,8 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
         <button type="button" role="menuitem" data-scene-add="ash-source">Ash source</button>
         <button type="button" role="menuitem" data-scene-add="water-volume">Water volume</button>
         <button type="button" role="menuitem" data-scene-add="water-emitter">Water emitter</button>
-        <button type="button" role="menuitem" data-scene-add="fire-unit">Flame</button>
+        <button type="button" role="menuitem" data-scene-add="flame-emitter">Flame</button>
+        <button type="button" role="menuitem" data-scene-add="fire-unit">Independent Flame</button>
       </div>
     </div>
   </nav>
@@ -12162,7 +12163,8 @@ async function initScene() {
         command('add.ash-source','Add','Ash source',()=>addAuthoredAshSource(),{aliases:['emitter','fallout']}),
         command('add.ash','Add','Ash field',()=>addAshFromMenu(),{aliases:['deposition','simulation']}),
         command('add.water','Add','Water Emitter',()=>addLocalLiquidEmitter(),{aliases:['fluid','liquid','source']}),
-        command('add.fire','Add','Flame',()=>openFirstFlameFieldDialog({unit:true}),{aliases:['flame','emitter','volume','source','burner']}),
+        command('add.fire','Add','Flame',()=>openFirstFlameFieldDialog(),{aliases:['flame','emitter','volume','source','burner','collision']}),
+        command('add.fire-independent','Add','Independent Flame',()=>openFirstFlameFieldDialog({unit:true}),{aliases:['fire unit','separate simulation']}),
         command('add.import','Add','Import GLB…',()=>document.getElementById('scene-mesh-file').click(),{aliases:['mesh','model','asset']}),
         ...[['translate','Move','G'],['rotate','Rotate','R'],['scale','Scale','S']].map(([mode,label,shortcut])=>command('transform.'+mode,'Transform',label,()=>{if(!scenePlacementTools.start(mode))throw Error('Could not start transform');},{shortcut,aliases:mode==='translate'?['translate','grab']:mode==='rotate'?['rotation','turn']:['resize','size'],disabled:transformReason})),
         command('object.duplicate','Object','Duplicate',()=>duplicateSelectedSceneObjects({interactive:true}),{aliases:['copy'],shortcut:'Shift D',disabled:duplicateReason}),
