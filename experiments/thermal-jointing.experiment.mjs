@@ -1,15 +1,19 @@
+import {writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 import {sectionThermalHandoff} from './cooling-section/thermal-handoff.mjs';
 import {Group,InstancedMesh,BoxGeometry,Matrix4,StorageBufferAttribute,MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
 import {storage,wgslFn,instanceIndex,positionLocal,normalLocal,uniform,uint,transformNormalToView} from '../lib/three.tsl.js';
 import {createThermalMpm,sameThermalAllocation,thermalConfig,thermalOptions,validateThermalAllocation,PARTICLE_WORDS} from './thermal-jointing/mpm-solver.mjs';
 
-const pointPosition=wgslFn('fn thermal_position(i:u32,p:vec3f,n:f32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let F=mat3x3f((*data)[j+2u].xyz,(*data)[j+3u].xyz,(*data)[j+4u].xyz);return ((*data)[j].xyz+F*p-vec3f(3.+n*.25,3.,3.+n*.25))*.25;}');
+const pointPosition=wgslFn('fn thermal_position(i:u32,p:vec3f,n:f32,d:f32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let F=mat3x3f((*data)[j+2u].xyz,(*data)[j+3u].xyz,(*data)[j+4u].xyz);return ((*data)[j].xyz+F*p-vec3f(3.+n*.25,3.,3.+d*.25))*.25;}');
 const pointNormal=wgslFn('fn thermal_normal(i:u32,p:vec3f,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let a=(*data)[j+2u].xyz;let b=(*data)[j+3u].xyz;let c=(*data)[j+4u].xyz;return normalize(mat3x3f(cross(b,c),cross(c,a),cross(a,b))*p);}');
 const pointColor=wgslFn('fn thermal_color(i:u32,mode:u32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let T=clamp((*data)[j+1u].w,0.,1.);let d=1.-(*data)[j+8u].x;let H=(*data)[j+8u].y;if(mode==1u){return mix(vec3f(.035,.22,.8),vec3f(1.,.12,.015),T);}if(mode==2u){return mix(vec3f(.08,.35,.4),vec3f(1.,.035,.008),d);}if(mode==3u){return mix(vec3f(.015,.03,.08),vec3f(1.,.5,.015),1.-exp(-H*20.));}return mix(vec3f(.18,.2,.24),vec3f(.065,.075,.09),d);}');
 export default {
  id:'thermal-jointing',title:'Cooling stone — thermal fracture',
  async create({host,inputs={},record,updateInputs}){
   const reference=inputs.sectionHandoff===undefined?null:sectionThermalHandoff(inputs.sectionHandoff);
+  const matchedTime=inputs.matchedTime??null;
+  if(matchedTime!==null&&(!Number.isFinite(matchedTime)||matchedTime<0))throw Error('Matched time must be finite and nonnegative');
+  const referenceTime=matchedTime??reference?.sourceTime??null;
   let config=thermalConfig({...reference?.target,...inputs.material}),playing=false,batch=inputs.batch??2,viewMode=inputs.viewMode??1,disposed=false,pending=null,error=null,last=null;
   if(!Number.isSafeInteger(batch)||batch<1)throw Error('Positive integral batch required');
   if(!Number.isInteger(viewMode)||viewMode<0||viewMode>3)throw Error('Unknown thermal display');
@@ -17,11 +21,11 @@ export default {
   if(!device){await session.dispose();throw Error('Thermal stone requires the shared WebGPU renderer');}
   const root=new Group();root.name='Cooling stone — persistent material';root.position.y=host.scene.ground().height;
   let solver,attribute,mesh,asset,status,playButton,viewControl,boxControl,baseControl,debounce,draft={},controls=[],fields=[],stop;
-  let toCheckpoint=false,checkpointButton;
-  const remaining=()=>reference?Math.round((reference.sourceTime-(last?.time??0))/config.dt):0;
+  let toCheckpoint=false,checkpointButton,matchLink;
+  const remaining=()=>referenceTime===null?0:Math.round((referenceTime-(last?.time??0))/config.dt);
   const checkpoint=()=>(last?.completedSteps??0)+remaining();
   const mode=uniform(viewMode,'uint');
-  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode,...(reference?{sectionHandoff:reference.input}:{})});
+  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode,...(reference?{sectionHandoff:reference.input}:{}),...(matchedTime===null?{}:{matchedTime})});
   const release=()=>{
    solver?.dispose();
    if(attribute)renderer._attributes.delete(attribute);
@@ -42,7 +46,7 @@ export default {
     if(state.fault)throw Error(state.fault);
     const data=storage(nextAttribute,'vec4',next.count*11).toReadOnly();
     const material=new MeshStandardNodeMaterial({roughness:.85,metalness:0});
-    material.positionNode=pointPosition({i:instanceIndex,p:positionLocal,n:uniform(next.particlesPerAxis),data});
+    material.positionNode=pointPosition({i:instanceIndex,p:positionLocal,n:uniform(next.particlesPerAxis),d:uniform(next.depthPoints),data});
     material.normalNode=transformNormalToView(pointNormal({i:instanceIndex,p:normalLocal,data}));
     material.colorNode=pointColor({i:instanceIndex,mode,data});
     nextMesh=new InstancedMesh(new BoxGeometry(.49,.49,.49),material,next.count);
@@ -61,13 +65,25 @@ export default {
   const read=()=>({...last,...solver?.read(),objectId:asset?.id,playing,pending:!!pending,error,batch,viewMode,
    representation:'GPU-deformed material-point cells; experimental normalized solid, uncalibrated for basalt',
    continuation:'Inputs retain the starting recipe. Downloaded snapshots retain evolved material points; reloading a snapshot is not implemented.',
-   view:session.readView(),sectionHandoff:reference?.input??null,sectionCheckpoint:reference?checkpoint():null});
+   view:session.readView(),sectionHandoff:reference?.input??null,sectionCheckpoint:referenceTime===null?null:checkpoint(),matchedTime});
   const sync=()=>{
    const wallStops=Object.values(last?.wallStops??{}).reduce((total,count)=>total+count,0);
    const floorStops=config.floor&&!config.fixedBase?` · ${last?.floorStops??0} floor stops since reset`:'';
    if(status)status.textContent=error??((pending?'Advancing · ':playing?'Live · ':'Paused · ')+(last?.completedSteps??0)+' material steps · t '+(last?.time??0).toFixed(3)+' normalized · Δt '+config.dt+' per step · '+(last?.splitNodes??0)+' split grid nodes · '+wallStops+' wall stops since reset'+floorStops);
    if(playButton)playButton.textContent=playing?'Pause':'Run';
    if(checkpointButton)checkpointButton.disabled=remaining()<=0;
+   if(matchLink){
+    matchLink.hidden=!config.planeStrain||playing||!!pending||!!error||Object.keys(draft).length>0;
+    if(matchLink.hidden)matchLink.removeAttribute('href');
+    else{
+     const section=config.depthPoints===1;
+     matchLink.textContent=section?'Open matched slab':'Open matched section';
+     matchLink.href=writeOwnerExperimentAddress(matchLink.ownerDocument.URL,{
+      id:'thermal-jointing',inputs:{material:{...thermalOptions(config),transversePoints:section?6:1},
+       batch,viewMode,matchedTime:last?.time??0},
+     });
+    }
+   }
    if(viewControl)viewControl.value=String(viewMode);
    if(boxControl)boxControl.checked=config.boxWalls;
    if(baseControl)baseControl.value=config.fixedBase?'pinned':config.floor?'floor':'free';
@@ -96,7 +112,11 @@ export default {
   const operations={
    read,frame(){
     const width=config.particlesPerAxis*.125,height=config.heightPoints*.125;
-    const span=Math.max(width,height);
+    const span=Math.max(width,height,config.depthPoints*.125);
+    if(config.planeStrain&&config.depthPoints===1){
+     const y=height*.5+root.position.y;
+     return session.setView({position:[0,y,span*2.15],target:[0,y,0]});
+    }
     // Leave room on the side where an initially leaning pillar can land.
     const x=Math.sign(config.initialLeanDegrees)*height*.4;
     return session.setView({position:[x+span*2,span*1.3+height*.5+root.position.y,span*2.4],target:[x,height*.5+root.position.y,0]});
@@ -120,11 +140,12 @@ export default {
     while(pending)await pending.catch(()=>{});
     if(disposed)throw Error('Thermal scene disposed');
     const next=thermalConfig({...thermalOptions(config),...patch});
+    if(next.planeStrain&&Object.keys(patch).every(key=>next[key]===config[key]))return read();
     if(!sameThermalAllocation(next,config)){
      playing=false;pending=create(next);sync();
      try{await pending;operations.frame();}
      finally{pending=null;sync();}
-    }else if(next.initialLeanDegrees!==config.initialLeanDegrees){
+    }else if(next.planeStrain||next.initialLeanDegrees!==config.initialLeanDegrees||next.starterDepth!==config.starterDepth){
      await restart(patch);
     }else{solver.setOptions(patch);config=next;}
     persist();record({kind:'thermal.material',effective:thermalOptions(config)});sync();session.redraw();return read();
@@ -145,11 +166,27 @@ export default {
    });
   }catch(e){release();device.removeEventListener('uncapturederror',gpuFault);await session.dispose();throw e;}
   return {read,operations,mount({root:panel,document,invoke}){
-   const intro=document.createElement('p');intro.textContent='Cool the top of a hot solid. Temperature changes its stress-free size. Use Temperature and Damage to compare the cooling front with the damage bands.';panel.append(intro);
+   const intro=document.createElement('p');
+   intro.textContent=config.planeStrain
+    ? (config.depthPoints===1
+      ? 'Plane-strain section. Tune one grid layer with the 3D material law. Material edits restart the comparison.'
+      : 'Constrained periodic slab. The full stencil repeats through the depth, with transverse strain held at zero.')
+    : 'Cool the top of a hot solid. Use Temperature and Damage to compare the cooling front with the damage bands.';
+   panel.append(intro);
    const failed=e=>{error=e.message;playing=false;sync();};
    const button=(title,operation,arg)=>{const b=document.createElement('button');b.textContent=title;b.onclick=()=>invoke(operation,typeof arg==='function'?arg():arg).catch(failed);panel.append(b);return b;};
    playButton=button('Run','play',()=>!playing);button('Advance 20 steps','advance',{steps:20});button('Reset hot solid','reset');button('Frame stone','frame');
-   if(reference){
+   if(config.planeStrain){
+    matchLink=document.createElement('a');
+    matchLink.className='owner-experiment-launch';matchLink.target='_blank';matchLink.rel='noopener';
+    panel.append(matchLink);
+   }
+   if(matchedTime!==null){
+    const note=document.createElement('p');
+    note.textContent=`Matched comparison at t ${matchedTime.toFixed(3)}. This run starts hot.`;
+    panel.append(note);
+    if(matchedTime>0)checkpointButton=button('Run to matched time','runToSection');
+   }else if(reference){
     const note=document.createElement('p');
     note.textContent=`From Cooling Section · Reference t ${reference.sourceTime.toFixed(3)} · The transferred recipe starts intact with open sides.`;
     panel.append(note);
@@ -171,7 +208,7 @@ export default {
     input.oninput=()=>{
      if(!input.value.trim()||!input.validity.valid)return;const value=Number(input.value)/factor;if(!Number.isFinite(value))return;
      if(key==='batch'){invoke('batch',value).catch(failed);return;}
-     draft[key]=value;clearTimeout(debounce);if(status)status.textContent='Pending material settings…';
+     draft[key]=value;clearTimeout(debounce);sync();if(status)status.textContent='Pending material settings…';
      debounce=setTimeout(()=>{const patch=draft;draft={};invoke('setOptions',patch).catch(failed);},140);
     };
    };
@@ -183,6 +220,8 @@ export default {
    field('Matched front thickness','frontThickness',.04,.0001,'Thickness of the prescribed transition from cold to hot, in model lengths.',1,undefined,'front');
    field('Fracture toughness','toughness',.001,.000001,'Resistance to damage from tension. Lower values let damage grow under smaller loads.');
    field('Damage onset','damageOnset',.01,0,'Peak tensile energy required before local damage starts. Strength variation shifts this threshold.');
+   if(config.planeStrain)field('Starter cut depth','starterDepth',.1,0,
+    'Depth of the centered top cut, in material units. Editing it restarts the specimen.');
    field('Damage length','length',.025,.000001,'Length over which damage spreads, in mechanical grid cell widths. This sets the width of the damage band.');
    field('Strength variation (%)','variation',1,0,'Amplitude of the spatial variation in fracture resistance.',100);
    field('Damping','damping',.01,0,'Rate of velocity decay per normalized time unit. Higher values settle motion faster.');

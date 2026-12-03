@@ -122,3 +122,28 @@ The transferred reference time is available as a playback checkpoint. Current
 settings can be edited in the 3D bench and the link preserves the source recipe
 and any target overrides. See the Cooling Section README for the transfer
 assumptions and the comparison it supports.
+
+## Plane-strain section and matched slab
+
+Start the Workbench with `material.planeStrain: true` and
+`material.transversePoints: 1` in the experiment inputs. The section uses one
+grid layer and a 3×3 transfer stencil, with the transverse weights integrated
+out. **Open matched slab** carries the starting recipe and current material
+time into a fresh run with six particle layers and a full 3×3×3 transfer
+stencil on a periodic transverse grid. **Run to matched time** advances the
+fresh specimen to the paired checkpoint. Material edits restart a plane-strain
+specimen so its recipe can reproduce the history. View and batch edits keep
+the evolved material.
+
+Both runs hold total transverse stretch at one and zero out transverse shear
+and velocity. Constrained thermal contraction still contributes transverse
+elastic stress through the shared 3D constitutive law. The slab repeats the
+same cooling and strength along its periodic direction. Starter cut depth
+seeds a finite band of reduced intact fraction below the top center using the
+damage length. It keeps the original material and transfer support in place.
+
+`tests/thermal-plane-strain-native.mjs` compares actual GPU particle fields
+from the section and every slab layer under the same loading. This comparison
+checks the reduction in a prescribed transverse-invariant case. Variation
+along the transverse axis and the formation of columns require a further
+comparison with the transverse constraint released.
