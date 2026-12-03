@@ -3438,6 +3438,7 @@ import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoada
 import {applySceneEnvironmentBackground} from './scene-environment-background.mjs';
 import {readFireRendering,restoreFireRendering,checkedFireRendering} from './scene-fire-render-settings.mjs';
 import {createKilnRecipeStore} from './inference-kiln-selection.mjs';
+import {installConditioningPoses} from './authoring-conditioning-poses.mjs';
 import {installGenerateLayout} from './authoring-generate-layout.mjs';
 import {createImageIterationHistory,installImageIterationHistory} from './authoring-image-history.mjs';
 import {createImageRecipeIteration,installImageRecipeStatus} from './authoring-image-recipe.mjs';
@@ -3470,6 +3471,7 @@ import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,
 let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
 let sceneCameras=null,cameraAuthoring=null,cameraProjectionBase=null,viewPie=null;
+let ownerEntryInstallation;
 let sharedWorkbench=null,ownerExperimentEntry=null,workbenchSceneHost=null,sceneOwnerControls=null;
 let restoredOpticalParticleSetup=null;
 let resolveWorkbenchViewerReady,rejectWorkbenchViewerReady;
@@ -14104,7 +14106,10 @@ function installSharedWorkbench() {
   window.kaminosWorkbenchSetInvestigation=sharedWorkbench.setInvestigation;
   sharedWorkbench.setTool(window.__kaminosActiveTab());sharedWorkbench.setActive(authoringWorkspace.state().mode==='workbench');
 }
-async function installOwnerWorkbenchEntry() {
+function installOwnerWorkbenchEntry(){
+  return ownerEntryInstallation??=createOwnerWorkbenchEntry().catch(error=>{ownerEntryInstallation=null;throw error;});
+}
+async function createOwnerWorkbenchEntry() {
   if(ownerExperimentEntry)return;
   sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   const host={controls:{document,installNumberDrag:installRelativeNumberDrag,mountObject:sceneOwnerControls.mount,transformSettings:()=>({...transformPreferences}),components:{register:(id,adapter)=>sceneComponents.register(id,adapter)}},fluid:{
@@ -28846,8 +28851,21 @@ function setupAuthoringAssets(){
     conditioning:imageConditioning,experiments:{...imageExperiments,open:id=>imageExperimentsUI.open(id),runs:imageRunExecutor},
     promptExpansion:authoringPromptExpansion,expandPrompt:()=>authoringPromptUI.expand(),generationFlame:authoringGenerateLayout.ceremony};
   addEventListener('pagehide',()=>{const active=imageRunExecutor.read();if(active){authoringImageGenerator.stop();navigator.sendBeacon?.('/api/image-experiments',new Blob([JSON.stringify({action:'stop-run',id:active.experimentId,runId:active.runId})],{type:'application/json'}));}});
+  const openConditioningGenerate=async()=>{
+    if(authoringWorkspace.state().mode!=='authoring'&&!authoringWorkspace.setMode('authoring'))throw Error('Finish the current edit before returning to Generate.');
+    await authoringAssetsUI.open('generate',{refresh:false});
+  };
+  const conditioningPoses=installConditioningPoses({document,readRequest:()=>authoringImageUI.readRequest(),openGenerate:openConditioningGenerate,
+    openStudio:async inputs=>{
+      if(authoringWorkspace.state().mode!=='workbench'&&!authoringWorkspace.setMode('workbench'))throw Error('Finish the current edit before opening the studio.');
+      await workbenchViewerReady;
+      await installOwnerWorkbenchEntry();
+      if(inputs||ownerExperimentEntry.state().id!=='mothergrammar')await ownerExperimentEntry.open('mothergrammar',inputs??{example:'lifting-door'});
+    }});
+  window.kaminosAssets.conditioningPoses=conditioningPoses;
   const experimentParams=new URLSearchParams(location.search);
-  if(experimentParams.has('image_experiment'))imageExperimentsUI.open(experimentParams.get('image_experiment')).catch(error=>{document.getElementById('asset-status').textContent=error.message;});
+  if(experimentParams.has('author_conditioning')||experimentParams.has('conditioning_flight'))workbenchViewerReady.then(openConditioningGenerate).catch(error=>console.error(error));
+  else if(experimentParams.has('image_experiment'))imageExperimentsUI.open(experimentParams.get('image_experiment')).catch(error=>{document.getElementById('asset-status').textContent=error.message;});
   else if(experimentParams.get('asset_collection')==='image-experiments')authoringAssetsUI.open('browse').then(()=>authoringAssets.browse('image-experiments'));
 }
 

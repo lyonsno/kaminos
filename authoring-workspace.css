@@ -642,3 +642,24 @@ body[data-workspace=authoring].has-assets-panel:has(#authoring-assets[data-exper
 .experiment-run-grid { table-layout:fixed; }
 .experiment-run-grid th,.experiment-run-grid td { overflow-wrap:anywhere; }
 .experiment-main { min-width:0; }
+
+.conditioning-poses{margin:8px 0;padding:8px 0;border-block:1px solid #454849;}
+.conditioning-tools,.conditioning-strip{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;}
+.conditioning-tools button:first-child,.mg-actions .mg-capture{border-color:#b68c50;color:#ffda9c;}
+.conditioning-strip:not(:empty){margin-top:8px;}
+.conditioning-pose{display:grid;grid-template-columns:auto auto;gap:3px;max-width:125px;}
+.conditioning-pose img{width:100%;aspect-ratio:1;object-fit:contain;grid-column:span 2;border-radius:3px;}
+.conditioning-pose strong{grid-column:span 2;}
+.conditioning-feedback,.conditioning-poses a{font-size:12px;line-height:1.4;}
+.conditioning-feedback:not(:empty){margin-top:6px;}
+
+#asset-generate[data-author-poses=true]:not([hidden]){grid-template-columns:minmax(210px,.8fr) minmax(275px,1.6fr);overflow:auto;align-content:start;}
+#asset-generate[data-author-poses=true] :is(#asset-step-mesh,#asset-step-results,#asset-text-run,.generation-kiln,#asset-reference-control,#asset-image-author){display:none;}
+#asset-generate[data-author-poses=true] #asset-step-image>p.asset-help,#asset-generate[data-author-poses=true] label:has(#asset-seed-auto){display:none;}
+#asset-generate[data-author-poses=true] #asset-prompt{flex:none;min-height:6em;}
+body[data-workspace=authoring].has-assets-panel:has(#asset-generate[data-author-poses=true]:not([hidden])){grid-template-rows:42px minmax(140px,1fr) min(62vh,calc(100vh - 182px));}
+#asset-generate[data-author-poses=true] .conditioning-poses{margin:0;padding:10px;border:1px solid #454849;border-radius:5px;min-width:0;overflow:auto;}
+.conditioning-poses h3{margin:0 0 8px;font-size:13px;}
+.conditioning-strip{align-items:stretch;}
+.conditioning-pose{max-width:155px;flex:1 1 115px;}
+@media(max-width:800px){#asset-generate[data-author-poses=true]:not([hidden]){grid-template-columns:minmax(0,1fr);}}

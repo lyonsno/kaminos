@@ -211,6 +211,7 @@ export default {
       connection(value){if(structureFeature(model,selected))throw Error('Choose a piston to adjust its connection.');const next=checkedGrammar(model);pistonBody(next,splitFeature(selected).piston).occupancy=value;return writeStudy(next,'Change connection strength');},
       frame(){host.scene.frame([root]);paint();return read();},
       save(){const data=recipe();updateInputs(data);record({kind:'mothergrammar.save',phase:'applied',effective:data});return data;},
+      capture(){paint();return {recipe:recipe(),png:canvas.toDataURL('image/png')};},
       image(){paint();return canvas.toDataURL('image/png');}
     };
     return {read,operations,dispose,mount({root:panel,invoke}){ui=mountStudio({panel,doc,canvas,read,invoke});ui.sync();}};

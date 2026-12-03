@@ -71,6 +71,12 @@ export function mountStudio({panel,doc,canvas,read,invoke}){
   const radius=slider(fields,'Ring radius',.005,.5,.005,radius=>act('section',{id:scoped(lastSection),radius}));
   const strength=slider(el.querySelector('.mg-strength'),'Connection strength',0,1,.01,v=>act('connection',v));
   const actions=el.querySelector('.mg-actions');
+  const captureButton=button(actions,'Add pose to Generate',async()=>{
+    captureButton.disabled=true;
+    try{const pose=await act('capture');if(pose)await doc.defaultView.kaminosAssets.conditioningPoses.capture(pose);}
+    catch(error){status.textContent=error.message;}finally{captureButton.disabled=false;}
+  });
+  captureButton.classList.add('mg-capture');
   button(actions,'Frame study',()=>act('frame'));
   button(actions,'Save link',async()=>{
     if(!await act('save'))return;

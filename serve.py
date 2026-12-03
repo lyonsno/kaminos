@@ -2764,6 +2764,7 @@ def runtime_config(*, startup=False):
         pup = {"keepLoadedDefault": MODEL_INSTALLATIONS.pup_keep_loaded_default()} if MODEL_INSTALLATIONS.root("pup") else None
         return {
             "schema": "kaminos.startup-config.v0",
+            "imageGenerationAuthor": {"kind":"person", "id":page_author, "label":page_author},
             "hybridSplatOverlayModuleUrl": module_url or None,
             "sam3": sam,
             "pup": pup,
@@ -4713,6 +4714,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_klein_weight(parsed.path)
         if parsed.path == '/api/image-conditioning':
             self.handle_image_conditioning(parse_qs(parsed.query))
+        elif parsed.path == '/api/conditioning-flights':
+            self.handle_conditioning_flight(parse_qs(parsed.query))
         elif parsed.path == '/api/image-experiments':
             self.handle_image_experiments(parse_qs(parsed.query))
         elif parsed.path == "/api/workbench-experiments":
@@ -4848,6 +4851,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == '/api/image-conditioning':
             self.handle_image_conditioning(parse_qs(parsed.query),write=True)
+        elif parsed.path == '/api/conditioning-flights':
+            self.handle_conditioning_flight(parse_qs(parsed.query), write=True)
         elif parsed.path == '/api/image-experiments':
             self.handle_image_experiments(parse_qs(parsed.query),write=True)
         elif parsed.path == '/api/preferences':
@@ -5863,6 +5868,32 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         except (ValueError,TypeError,KeyError) as error:self.send_json({'error':str(error)},400)
         except OSError as error:self.send_json({'error':str(error),'phase':'conditioning-persistence'},500)
 
+    def handle_conditioning_flight(self, params, write=False):
+        import conditioning_flights as flights
+        folder = IMAGE_EXPERIMENTS_DIR / 'conditioning-flights'
+        try:
+            if write:
+                if self.headers.get_content_type() != 'application/json':
+                    raise ValueError('A JSON conditioning recipe is required')
+                origin = f'http://127.0.0.1:{self.server.server_port}'
+                if self.headers.get('Origin') not in (None, origin, origin.replace('127.0.0.1','localhost')):
+                    raise PermissionError('Start conditioning flights from this Kaminos server')
+                payload = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+                from kaminos_notes import default_page_author
+                person = default_page_author()
+                result = flights.start(folder, payload, source=volume_settings_server_source(),
+                    resolve=_resolve_api_read_source, experiments=image_experiment_store(), queue=greenroom_lease_config(),
+                    author={'kind':'person','id':person,'label':person},
+                    python=os.environ.get('KAMINOS_FLUX_GREENROOM_PYTHON',sys.executable),
+                    chrome=os.environ.get('KAMINOS_FLUX_CHROMIUM'), origin=origin)
+            else:
+                result = flights.status(folder,params.get('id',[None])[0])
+            self.send_json(result)
+        except PermissionError as error: self.send_json({'error':str(error)},403)
+        except FileNotFoundError as error: self.send_json({'error':str(error)},404)
+        except (ValueError, TypeError, KeyError) as error: self.send_json({'error':str(error)},400)
+        except OSError as error: self.send_json({'error':str(error)},500)
+
     def handle_image_experiments(self,params,write=False):
         from image_experiments import Conflict
         try:
@@ -5873,6 +5904,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             else:
                 id=params.get('id',[None])[0]
                 result=store.get(id) if id else store.list()
+                if id and (IMAGE_EXPERIMENTS_DIR / "conditioning-flights" / id / "request.json").is_file():
+                    result["conditioningFlight"] = id
             self.send_json(result)
         except Conflict as error:self.send_json({'error':str(error)},409)
         except (ValueError,TypeError,KeyError) as error:self.send_json({'error':str(error)},400)

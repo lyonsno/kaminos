@@ -185,7 +185,7 @@ class Batch:
     def render(self, unit, receipt):
         image = self.send({
             'action': 'render', 'unit': unit, 'experiment': self.plan['experiment'],
-            'author': {'kind': 'agent', 'id': receipt['owner'], 'label': receipt['owner']},
+            'author': self.plan.get('author') or {'kind': 'agent', 'id': receipt['owner'], 'label': receipt['owner']},
             'planSha256': receipt['planSha256'],
         })
         source = source_path(image['source'])

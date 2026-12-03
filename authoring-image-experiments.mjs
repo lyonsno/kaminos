@@ -73,7 +73,8 @@ export function installImageExperiments({document,controller,assets,assetsUI,his
  const refresh=button('Refresh',()=>controller.open(controller.read().document.id));
  const details=button('Edit details',()=>showForm(true));
  const start=button('New recipe',async()=>{const doc=controller.read().document;recipe.joinExperiment({id:doc.id,title:doc.title});await assetsUI.open('generate',{refresh:false});by('asset-prompt').focus();});start.id='asset-experiment-new-recipe';
- bar.append(back,title,meta,branches,start,details,refresh);host.append(bar,description,status);
+ const authored=node('a','Open authored poses');authored.hidden=true;
+ bar.append(back,title,meta,branches,start,details,refresh,authored);host.append(bar,description,status);
  const body=node('div',null,'experiment-body'),grid=node('div',null,'experiment-groups'),inspector=node('aside',null,'experiment-selection');
  const runsHost=node('section'),main=node('div',null,'experiment-main');const runsUI=runs?.install(runsHost);main.append(runsHost,grid);
  body.append(main,inspector);host.append(body);by('asset-browse').append(host);
@@ -119,6 +120,8 @@ export function installImageExperiments({document,controller,assets,assetsUI,his
   const membership=recipe.read().experiment??doc;returnBar.hidden=!membership;returnButton.textContent=membership?`← Back to ${membership.title}`:'Back to experiment';
   addBar.hidden=assets.read().selected?.kind!=='image'||assetWithheld(assets.read().selected);if(!addBar.hidden&&!addOptionsLoaded){addOptionsLoaded=true;loadOptions().catch(()=>{addOptionsLoaded=false;});}
   if(!doc)return;
+  authored.hidden=!doc.conditioningFlight;
+  if(doc.conditioningFlight)authored.href='/?workspace=authoring&conditioning_flight='+encodeURIComponent(doc.conditioningFlight);
   runsUI?.render();
   title.textContent=doc.title;description.textContent=doc.description;meta.textContent=`${doc.members.length} ${doc.members.length===1?'image':'images'}${doc.agent?' · '+doc.agent.label:''}`;start.disabled=busy();
   branches.setAttribute('aria-pressed',String(branchView));
