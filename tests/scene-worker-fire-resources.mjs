@@ -217,6 +217,11 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
  assert.ok(inspector.inspect('flame-field').settings['volume-physical-thermal']);
  assert.equal(inspector.inspect('flame-field').settings['volume-immersed-fuel'],undefined);
  assert.ok(inspector.inspect('flame-field').settings['volume-steps']);
+ const grid=inspector.gridValues();
+ const resolution=grid.resolution===48?32:48;
+ f.volume.validateGridControls=()=>{};
+ inspector.writeGrid({...grid,resolution},f.ctx);
+ assert.equal(f.input.readFlameControls().resolution,resolution);
  inspector.write({id:'flame-field',key:'volume-steps',value:96},f.ctx);
  assert.equal(f.input.readFlameControls().raySteps,96);
  inspector.write({id:'flame-field',key:'volume-physical-thermal',value:0.01},f.ctx);
@@ -231,6 +236,7 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
  assert.throws(()=>inspector.write({id:'source',key:'volume-emitter-source-law',value:'legacy-volume'},f.ctx));
  const data=buildSceneDocument({...f.resources.authoring.capture(),objects:f.ordinary.workingScene.objects.map(row=>f.ordinary.authored.records.serialize(row))});
  const restored=planSceneRestore(data);
+ assert.equal(Number(restored.fireSettings.domControls['volume-resolution'].value),resolution);
  assert.equal(Number(restored.fireSettings.domControls['volume-physical-thermal'].value),0.01);
  assert.equal(Number(restored.flameSources[0].emission.settings['volume-immersed-fuel'].value),0.37);
  assert.throws(()=>inspector.write({id:'flame-field',key:'volume-immersed-fuel',value:1},f.ctx));
@@ -263,7 +269,11 @@ test('worker optical settings distinguish a request from the effective renderer'
   const write=f.resources.foregroundCommands['fire.setOpticalParticles'];
   assert.equal(typeof write,'function','the active worker must own optical settings');
   assert.throws(()=>write({enabled:true,burnTime:4},f.ctx),/toggle/);
-  write({enabled:true},f.ctx);
+  f.ordinary.workingScene.generation=3;
+  assert.throws(()=>write({generation:2,patch:{enabled:true}},f.ctx),/scene changed/);
+  assert.equal(settings.enabled,false);
+  write({generation:3,patch:{enabled:true,pixelFloor:2.25}},f.ctx);
+  assert.equal(settings.pixelFloor,2.25);
   const state=f.resources.commands['fire.readOpticalParticles']({},f.ctx);
   assert.equal(state.settings.enabled,true);assert.equal(state.effective,'off');assert.match(state.reason,/beauty/);
  }finally{await f.resources.retire(f.ctx);}

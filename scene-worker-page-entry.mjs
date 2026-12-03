@@ -1,6 +1,7 @@
 import * as THREE from './lib/three.webgpu.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {installSceneWorkerAssetsDrawer} from './scene-worker-assets-page.mjs';
+import {mountWorkerGridEditor} from './scene-worker-grid-page.mjs';
 import {installWorkerPlacement} from './scene-worker-placement-page.mjs';
 import {mountSceneWorkerPage} from './scene-worker-page-bootstrap.mjs';
 import {installSceneNavigation} from './scene-navigation.mjs';
@@ -72,6 +73,9 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   // A failed catalogue fetch must leave the scene usable.
   const root=document.createElement('div');
   document.querySelector('#sidebar .tab-bar').before(root);
+  const gridHost=document.createElement('div');root.before(gridHost);
+  const grids=mountWorkerGridEditor({document,host:gridHost,owner,report});
+  window.addEventListener('pagehide',()=>grids.dispose(),{once:true});
   void installOwnerExperimentEntry({document,root,worker:true,host:{flame:owner.flame},
    discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
    onChange:({id,inputs})=>window.history.replaceState(window.history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),

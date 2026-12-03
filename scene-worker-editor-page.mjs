@@ -82,7 +82,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
  listen(window,'keydown',event=>{
-  if(readPlacement()?.active())return;
+  if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}

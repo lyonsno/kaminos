@@ -1,3 +1,4 @@
+import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
 import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authoring.mjs';
 import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneWorkerFireSettingsLoader} from './scene-worker-fire-settings.mjs';
@@ -93,7 +94,44 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   }
   return {source,settings};
  }
+ function scenePatch(input){
+  if(!input||!Object.hasOwn(input,'generation'))return input;
+  if(input.generation!==ordinary.workingScene.generation)throw Error('The fire scene changed before the edit applied');
+  return input.patch;
+ }
  const fireInspector={
+  readCoverage(){
+   const {pixelFloor,maxFootprint,coverage}=volume.opticalParticleSettings();
+   return {pixelFloor,maxFootprint,coverage};
+  },
+  writeCoverage(settings){
+   if(!volume?.isActive()||Object.keys(settings).some(k=>!['coverage','pixelFloor','maxFootprint'].includes(k)))throw Error('Invalid particle coverage edit');
+   volume.setOpticalParticles(settings);
+  },
+  grid(){
+   if(!prepared||!volume?.isActive())throw Error('Load an authored fire scene to edit its grids');
+   const controls=readFlameControls();
+   return {generation:ordinary.workingScene.generation,controls:structuredClone(controls)};
+  },
+  gridValues(){
+   const {controls}=this.grid();
+   return Object.fromEntries(GRID_TUNING_FIELDS.map(([key])=>[key,controls[key]]));
+  },
+  writeGrid(patch,ctx){
+   check(ctx);shell.authoring.capture();
+   const saved=structuredClone(prepared.settings);
+   for(const [key,id] of GRID_TUNING_FIELDS){
+    const descriptor=saved.domControls[id],value=patch[key];
+    if(!descriptor||value==null)throw Error('Missing simulation grid setting '+key);
+    descriptor.value=descriptor.tagName==='SELECT'?String(value):value;
+    if('rawValue' in descriptor)descriptor.rawValue=String(value);
+   }
+   const mapped=loader.mapEdit(saved,plan);
+   for(const [key] of GRID_TUNING_FIELDS)if(String(mapped.controls[key])!==String(patch[key]))throw Error('Unsupported grid value for '+key);
+   volume.validateGridControls(mapped.controls);
+   checkSources(plan,mapped);applyFlameControls(mapped.controls,ctx);
+   prepared={...prepared,...mapped};
+  },
   inspect(id){return {id,generation:ordinary.workingScene.generation,settings:structuredClone(inspectorValues(id).settings)};},
   value(id,key){
    const {settings}=inspectorValues(id);
@@ -253,10 +291,15 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    },
   },
   foregroundCommands:{
+   'fire.configureLighting'(patch,ctx){
+    check(ctx);if(!radiance?.configureLiveLighting)throw Error('Distributed flame lighting is unavailable in this scene');
+    radiance.configureLiveLighting(scenePatch(patch));return radiance.liveLightingState();
+   },
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
-    if(typeof settings?.enabled!=='boolean'||Object.keys(settings).length!==1)throw Error('Expected a Boolean particle integrator toggle');
-    return volume.setOpticalParticles({enabled:settings.enabled});
+    settings=scenePatch(settings);
+    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint'].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
+    return volume.setOpticalParticles(settings);
    },
    'fire.pause'({paused}={},ctx){
     check(ctx);
@@ -267,10 +310,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'water.pause'({paused}={},ctx){check(ctx);if(typeof paused!=='boolean')throw Error('Water pause requires a Boolean');if(!waterFeature.host)throw Error('Release water before changing playback');waterFeature.setPaused(paused);return {ui:{water:readWater()}};},
    'water.reset'(_input,ctx){check(ctx);if(!waterFeature.setup)throw Error('Add a water source');waterSignature=null;waterFeature.reset();syncTransport();return {ui:{water:readWater()}};},
   },
-  commands:{'fire.readOpticalParticles'(_input,ctx){
+  commands:{'fire.grid'(_input,ctx){check(ctx);return fireInspector.grid();},
+   'fire.liveLighting'(_input,ctx){check(ctx);return radiance?.liveLightingState?.()??null;},
+   'fire.readOpticalParticles'(_input,ctx){
    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
    const {effective,reason}=volume.opticalParticleState();
-   return {settings:volume.opticalParticleSettings(),effective,reason};
+   return {settings:volume.opticalParticleSettings(),effective,reason,generation:ordinary.workingScene.generation};
   },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)await volume.setActive(false);await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };

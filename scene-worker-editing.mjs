@@ -35,6 +35,11 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   check:value=>value,
   write:value=>write(()=>fireInspector.write(value,context)),
  });
+ const coverageTarget='@fire-particle-coverage';
+ let coverageToken=null;
+ if(fireInspector?.readCoverage)edits.register(coverageTarget,{read:fireInspector.readCoverage,check:value=>value,write:value=>write(()=>fireInspector.writeCoverage(value))});
+ const gridTarget='@fire-grids';
+ if(fireInspector?.gridValues)edits.register(gridTarget,{read:()=>fireInspector.gridValues(),check:value=>value,write:value=>write(()=>fireInspector.writeGrid(value,context))});
  const materialOperations=createSceneMaterialOperations({materials:ordinary.materials,definitions:materialDefinitions,
   selected:id=>scene.find(id??scene.selection.activeId),assertAvailable:current,prepare,
   apply:(value,label)=>commit(()=>{
@@ -99,6 +104,32 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   }finally{prepared?.dispose();}
  }
  const commands={
+  ...(fireInspector?.readCoverage?{'fire.coverageGesture':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   if(input.generation!==scene.generation)throw Error('Particle scene changed');
+   if(input.phase==='release'){
+    edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});coverageToken=null;return;
+   }
+   if(input.phase==='begin'){
+    edits.begin(coverageTarget,input.label);coverageToken=input.token;return;
+   }
+   if(!coverageToken||coverageToken!==input.token||edits.state().active?.id!==coverageTarget)throw Error('Particle coverage edit is no longer active');
+   if(input.phase==='preview'){
+    try{edits.preview(input.patch);}catch(error){edits.cancel();coverageToken=null;throw error;}
+   }else if(input.phase==='commit'||input.phase==='cancel'){
+    input.phase==='commit'?edits.commit():edits.cancel();coverageToken=null;
+   }else throw Error('Unknown coverage gesture');
+  }))}:{}),
+  ...(fireInspector?.gridValues?{'fire.applyGrid':(input,ctx)=>operation(ctx,async()=>{
+   await commit(()=>{
+    if(scene.generation!==input.generation)throw Error('Scene changed while the grid editor was open');
+    const before=fireInspector.gridValues();
+    if(Object.keys(before).some(key=>before[key]!==input.expected?.[key]))throw Error('Simulation grids changed. Reopen the grid editor to reload them.');
+    edits.assertCanRecordApplied(gridTarget);
+    fireInspector.writeGrid(input.values,ctx);
+    edits.recordApplied(gridTarget,before,fireInspector.gridValues(),'Change simulation grids');
+   });
+   return fireInspector.grid();
+  })}:{}),
   ...(fireInspector?{'fire.edit':(input,ctx)=>operation(ctx,async()=>{
    const {id,key}=input;
    await commit(()=>{

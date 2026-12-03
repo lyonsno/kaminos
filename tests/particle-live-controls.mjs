@@ -98,3 +98,20 @@ test('untouched numeric controls preserve accepted precision and one edit publis
 test('connected-field and cost gates share the live authoring path and preserve the population',async()=>{const x=await mounted();try{for(const key of ['exchangeEnabled','groupingEnabled','acquisitionEnabled','birthsEnabled','updateEnabled','reactionEnabled','transportEnabled','liveTimings','hud']){const input=x.field(key);assert.ok(input,key);assert.equal(input.type,'checkbox');input.checked=false;input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],false,key);}for(const [key,v] of [['exchangeHeat',20],['exchangeRate',100],['exchangeEvery',4],['acquisitionEvery',3],['exchangeSpacing',.125],['maxFootprint',1],['opticalCutoff',.001]]){const input=x.field(key);assert.ok(input,key);input.classList.add('scrubbing');input.value=String(v);input.fire('input');await Promise.resolve();assert.equal(x.accepted()[key],v,key);}assert.equal(x.trace.reset.length,0,'live work controls cannot clear material');}finally{await x.dispose();}});
 
 test('HUD visibility responds immediately to explicit controls inside the frame throttle window',async t=>{let clock=1000;t.mock.method(Date,'now',()=>clock);const x=await mounted({viewport:true});try{const hud=x.document.body.children[0];assert.equal(hud.style.display,'block');clock++;x.owner.operations.setOptions({hud:false});assert.equal(hud.style.display,'none');clock++;x.owner.operations.setOptions({hud:true});assert.equal(hud.style.display,'block');}finally{await x.dispose();}});
+
+test('Escape cancels a typed particle number before the drag helper blurs the input',async()=>{
+ const {bindParticleNumber}=await import('../particle-number-control.mjs');
+ const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const document=new EventTarget(),input=new EventTarget(),accepted=[];
+ document.defaultView=new EventTarget();document.activeElement=input;
+ Object.assign(input,{ownerDocument:document,value:'1',style:{},classList:{contains:()=>false,add(){},remove(){}},
+  blur(){this.dispatchEvent(new Event('blur'));}});
+ const binding=bindParticleNumber({input,read:()=>1,typedCommit:'finish',apply:v=>accepted.push(v),onError:assert.fail,onAccepted(){}});
+ const drag=installRelativeNumberDrag({input,grip:input,step:.05});
+ try{
+  input.value='3.25';input.dispatchEvent(new Event('input'));
+  document.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Escape'}));
+  assert.deepEqual(accepted,[]);assert.equal(input.value,'1');
+  input.value='2.25';input.dispatchEvent(new Event('input'));input.blur();assert.deepEqual(accepted,[2.25]);
+ }finally{drag.dispose();binding.dispose();}
+});

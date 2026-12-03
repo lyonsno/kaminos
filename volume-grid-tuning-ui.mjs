@@ -3,7 +3,7 @@ import {volumeControlTooltip,INTERMEDIATE_GRID_MODE_DESCRIPTIONS} from './volume
 import {installRelativeNumberDrag} from './scene-control-history.mjs';
 import {GRID_TUNING_GROUPS,GRID_TUNING_FIELDS,gridTuningSummary,intermediateCoverageChoices} from './volume-grid-tuning.mjs';
 
-export function createGridTuningInspector({document,host,read,validate,apply,live,calibration,bindLiveField,installNumberDrag=installRelativeNumberDrag,idPrefix='',isEnabled=()=>true}) {
+export function createGridTuningInspector({document,host,read,validate,apply,live,calibration,bindLiveField,installNumberDrag=installRelativeNumberDrag,idPrefix='',onOpen=null,iterationsOnApply=false,isEnabled=()=>true}) {
  const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
  const root=element('section','flame-grid-tuning');root.id='flame-grid-tuning';
  const openButton=element('button','btn','Edit simulation grids · Alt G');openButton.type='button';openButton.id='grid-tuning-open';root.append(openButton);host.prepend(root);
@@ -14,7 +14,7 @@ export function createGridTuningInspector({document,host,read,validate,apply,liv
  const reset=element('button','btn','Discard draft');reset.type='button';reset.id='grid-tuning-reset';
  const close=element('button','btn','Close · Esc');close.type='button';close.id='grid-tuning-close';toolbar.append(applyButton,reset,close);panel.append(toolbar);
  const status=element('p','grid-editor-status');status.id='grid-tuning-status';status.setAttribute('role','status');panel.append(status);
- const intro=element('p','flame-scope','Material holds detail; velocity carries motion; pressure corrects flow. Cell counts grow cubically. Apply dimension changes together; iterations update live.');panel.append(intro);
+ const intro=element('p','flame-scope',iterationsOnApply?'Edit the grid dimensions and pressure iterations together, then Apply.':'Material holds detail; velocity carries motion; pressure corrects flow. Cell counts grow cubically. Apply dimension changes together; iterations update live.');panel.append(intro);
  let syncCalibration=()=>{},calibrationDrag=null,calibrationHistory=null;
  if(calibration){
   const area=element('div','grid-editor-calibration'),toggle=element('select','transform-input'),width=element('input','transform-input'),capture=element('button','btn','Use current tuning as reference'),description=element('p','flame-scope');
@@ -64,7 +64,7 @@ export function createGridTuningInspector({document,host,read,validate,apply,liv
  }
  const shape=element('label','grid-editor-shape');shape.append(element('span',null,'Fine height / width'),field('gridHeightRatio','Fine height / width'));panel.append(shape);
  const table=element('table','grid-editor-table');const head=element('thead'),headRow=element('tr');
- for(const name of ['Region','Coverage × Fine','Material','Velocity','Pressure','Iterations · live'])headRow.append(element('th',null,name));head.append(headRow);table.append(head);
+ for(const name of ['Region','Coverage × Fine','Material','Velocity','Pressure',iterationsOnApply?'Iterations':'Iterations · live'])headRow.append(element('th',null,name));head.append(headRow);table.append(head);
  const body=element('tbody');
  const keys=[['resolution','fineVelocity','finePressure','pressureSolverIterations'],['intermediateMaterial','intermediateFlow','intermediatePressure','intermediateIterations'],['worldSmokeMaterial','worldSmokeFlow','worldSmokePressure','worldSmokeIterations']];
  for(const [i,group] of GRID_TUNING_GROUPS.entries()){
@@ -85,7 +85,7 @@ export function createGridTuningInspector({document,host,read,validate,apply,liv
  const canvas=element('canvas','grid-editor-preview');canvas.width=720;canvas.height=240;canvas.setAttribute('aria-label','Orthographic region coverage and selected cell spacing');panel.append(canvas);
  const details=element('details','grid-editor-details');details.append(element('summary',null,'Dimensions and estimated work'));
  for(const name of ['Fine','Intermediate','World']){const out=element('p','flame-grid-summary');summaries.set(name,out);details.append(out);}panel.append(details);
- panel.append(element('p','flame-scope','Dimension changes restart affected fields. Iterations update immediately and keep the field. Escape closes this editor and retains the draft. Zero velocity/pressure follows its parent.'));
+ panel.append(element('p','flame-scope','Dimension changes restart affected fields. Iteration changes keep the field. Escape closes this editor and retains the draft. Zero velocity/pressure follows its parent.'));
  (document.body||root).append(panel);
  const bindings=calibrationHistory?[calibrationHistory]:[];for(const [key,input] of fields){if(input.tagName==='INPUT'){bindings.push(installNumberDrag({input,grip:input,step:Number(input.step)||.01}));if(key.endsWith('Iterations')&&bindLiveField)bindings.push(bindLiveField(input));}}bindings.push(installNumberDrag({input:reach,grip:reach,step:.01}));
  function draw(plan){
@@ -123,9 +123,22 @@ export function createGridTuningInspector({document,host,read,validate,apply,liv
  function open(){if(!isEnabled()||openButton.disabled)return false;panel.hidden=false;sync();fields.get('resolution').focus?.();}
  function hide(){for(const binding of bindings)binding.commit?.();panel.hidden=true;openButton.focus?.();}
  reset.onclick=()=>{dirty=false;for(const input of fields.values())if(document.activeElement===input)input.blur?.();sync();};
- applyButton.onclick=()=>{if(applyButton.disabled)return;try{applying=true;apply({...draft});dirty=false;}catch(e){status.textContent=`${e.message}. Draft retained.`;return;}finally{applying=false;}sync();};
- openButton.onclick=open;close.onclick=hide;
- const keyboard=e=>{if(!isEnabled()&&panel.hidden)return;if(e.altKey&&e.code==='KeyG'){e.preventDefault();open();}else if(!panel.hidden&&e.key==='Escape'){e.preventDefault();hide();}else if(!panel.hidden&&(e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();applyButton.onclick();}};
+ applyButton.onclick=async()=>{
+  if(applyButton.disabled)return;
+  try{
+   applying=true;applyButton.disabled=true;
+   for(const field of [...fields.values(),reach,reset])field.disabled=true;
+   const result=apply({...draft});
+   if(result?.then)await result;
+   dirty=false;
+  }catch(error){
+   applying=false;refresh();status.textContent=error.message+'. Draft retained.';return;
+  }finally{applying=false;}
+  sync();
+ };
+ const requestOpen=onOpen??open;
+ openButton.onclick=requestOpen;close.onclick=hide;
+ const keyboard=e=>{if(!isEnabled()&&panel.hidden)return;if(!e.repeat&&e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&e.code==='KeyG'){e.preventDefault();requestOpen();}else if(!panel.hidden&&e.key==='Escape'){e.preventDefault();hide();}else if(!panel.hidden&&(e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();applyButton.onclick();}};
  document.addEventListener?.('keydown',keyboard);
  if(idPrefix){for(const parent of [root,panel]){if(parent.id)parent.id=idPrefix+parent.id;for(const node of parent.querySelectorAll?.('[id]')??[])node.id=idPrefix+node.id;}}
  sync();return {sync,root,open,close:hide,dispose(){calibrationDrag?.dispose?.();bindings.forEach(b=>b?.dispose?.());document.removeEventListener?.('keydown',keyboard);panel.remove?.();}};
