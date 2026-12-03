@@ -1,12 +1,13 @@
 import {bankSourceDigest} from './bank-record.mjs';
-import {createBank,cutBank} from './connected-bank.mjs';
+import {createBank,cutBank,depositLoad} from './connected-bank.mjs';
 import {reaches,experimentPulses,runBankHistory} from './connected-history.mjs';
 
-self.onmessage=async({data:{name,solve}})=>{
+self.onmessage=async({data:{name,solve,pile}})=>{
  let device;
  try{
   if(!Object.hasOwn(reaches,name))throw Error('Unknown headland reach');
   const reach=reaches[name];
+  if(solve&&pile==='removed')throw Error('Native rockfall requires keeping the released rocks');
   if(solve){
    const adapter=await navigator.gpu?.requestAdapter();
    if(!adapter)throw Error('The rockfall requires WebGPU');
@@ -29,6 +30,17 @@ self.onmessage=async({data:{name,solve}})=>{
   const formation={kind:'formation',reach,resolution:g.n,pulses:experimentPulses,
    ground:{n:g.n,dx:g.dx,dz:g.dz,x0:g.x0,z0:g.z0},heights:bank.initial};
   self.postMessage({event:formation});
+  if(pile==='removed'){
+   for(let pulse=1;pulse<=experimentPulses;pulse++){
+    const {released,...cut}=cutBank(bank,reach);
+    const shapes=released.map(b=>({id:b.id,vertices:b.solid.positions}));
+    self.postMessage({event:{kind:'cut',pulse,...cut,scar:g.scar,heights:g.heights,shapes,
+     poses:released.map(b=>[b.id,...b.position,...b.rotation])}});
+    const {flow,...fines}=depositLoad(bank);
+    self.postMessage({event:{kind:'deposit',pulse,heights:g.heights,poses:[],flow,fines}});
+   }
+   self.postMessage({done:true,stageOnly:true,source:'Rocks removed at release · computed runoff'});return;
+  }
   const response=await fetch(new URL('./cache/connected-bank-'+name+'.json.gz',import.meta.url));
   if(response.ok){
    const blob=await response.blob();
