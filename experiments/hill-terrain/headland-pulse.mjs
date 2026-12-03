@@ -88,7 +88,7 @@ export function runPulse(section,poses,exported,includePile,bankLip){
    }
   }
  }
- return {obstruction,area:route.area.map(a=>16*a),receiver:route.receiver,sections:crossings(g,route,bankLip),deposit,sources};
+ return {obstruction,blocked,area:route.area.map(a=>16*a),receiver:route.receiver,sections:crossings(g,route,bankLip),deposit,sources};
 }
 
 export function comparePulses(g,pile,control){

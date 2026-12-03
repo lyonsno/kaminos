@@ -11,6 +11,7 @@ export async function settleHeadland(device,section,onSample=()=>{}){
  let advanceMs=0,snapshotMs=0;
  const ids=model.bodies.map(b=>b.id),radii=model.bodies.map(b=>Math.max(...b.solid.faces.flatMap(f=>f.vertices.map(v=>Math.hypot(...v)))));
  const frames=[],window=[],minBed=Math.min(...g.heights);
+ const retired=new Set();
  const initial=model.bodies.map(b=>[...b.position,...b.rotation]);
  const trajectory={route:solver.read().route,backend:solver.read().backend,dt,ids,frames};
  frames.push({t:0,poses:initial});window.push(frames[0]);
@@ -23,7 +24,10 @@ export async function settleHeadland(device,section,onSample=()=>{}){
    const {bodies,identity}=await solver.snapshot(),t=identity.seconds;
    snapshotMs+=performance.now()-advanced;
    const poses=ids.map((id,i)=>{const j=i*BODY_WORDS;return [...bodies.slice(j,j+3),...bodies.slice(j+4,j+8)];});
-   const exported=poses.map(([x,y,z],i)=>y+radii[i]<minBed&&(x+radii[i]<g.x0||x-radii[i]>-g.x0||z+radii[i]<g.z0||z-radii[i]>-g.z0));
+   const exported=poses.map(([x,y,z],i)=>y+radii[i]<minBed&&(x+radii[i]<g.x0||x-radii[i]>g.x0+(g.n-1)*g.dx||z+radii[i]<g.z0||z-radii[i]>g.z0+(g.n-1)*g.dz));
+   for(let i=0;i<exported.length;i++){
+    if(exported[i]&&!retired.has(i)&&!model.particles.length){solver.retireExportedRock(i);retired.add(i);}
+   }
    const frame={t,poses};frames.push(frame);window.push(frame);
    while(window.length>2 && t-window[1].t>=quietSeconds)window.shift();
    const travel=poses.map((p,i)=>Math.max(...window.map(f=>surfaceTravel(p,f.poses[i],radii[i]))));

@@ -79,7 +79,7 @@ fn make_contact(ai:u32,bi:u32,a:Body,b:Body,frame:vec4f)->Contact{
 }
 @compute @workgroup_size(64) fn generate_contacts(@builtin(workgroup_id) group:vec3u,@builtin(num_workgroups) groups:vec3u,@builtin(local_invocation_index) lane:u32){
  let i=group.x+groups.x*(group.y+groups.y*group.z);if(i>=arrayLength(&bodies)){return;}
- if(lane==0u){satBody=bodies[i];}let a=workgroupUniformLoad(&satBody);
+ if(lane==0u){satBody=bodies[i];}let a=workgroupUniformLoad(&satBody);if(a.rest.w!=0.){return;}
  let extent=a.size.x+spatial.origin.w*.5;let lo=bucket(a.p.xyz-vec3f(extent));let hi=bucket(a.p.xyz+vec3f(extent));
  for(var x=lo.x;x<=hi.x;x++){for(var y=lo.y;y<=hi.y;y++){for(var z=lo.z;z<=hi.z;z++){
   if(lane==0u){satHead=atomicLoad(&bodyHeads[bucket_index(vec3i(x,y,z))]);}var link=workgroupUniformLoad(&satHead);
@@ -183,7 +183,7 @@ var<workgroup> graphSumQ:array<vec4f,64>;
 @compute @workgroup_size(64) fn gather_contacts(@builtin(workgroup_id) group:vec3u,@builtin(num_workgroups) groups:vec3u,@builtin(local_invocation_index) lane:u32){
  let i=group.x+groups.x*(group.y+groups.y*group.z);if(i>=arrayLength(&bodies)){return;}
  if(lane==0u){satBody=bodies[i];satHead=atomicLoad(&graph.heads[i]);graphBroken=atomicLoad(&graph.header[1]);}let original=workgroupUniformLoad(&satBody);var link=workgroupUniformLoad(&satHead);
- let broken=workgroupUniformLoad(&graphBroken);if(original.p.w==0.||broken>0u){if(lane==0u){nextBodies[i]=original;}return;}
+ let broken=workgroupUniformLoad(&graphBroken);if(original.rest.w!=0.||original.p.w==0.||broken>0u){if(lane==0u){nextBodies[i]=original;}return;}
  var dv=vec3f(0.);var dw=vec3f(0.);var dp=vec3f(0.);var dq=vec3f(0.);
  while(link>0u){
   if(lane==0u){var current=link;for(var k=0u;k<64u;k++){graphLinks[k]=current;if(current>0u){let ids=graph.contacts[current-1u].ids;current=select(ids.w,ids.z,ids.x==i);}}graphContinuation=current;}
@@ -200,10 +200,30 @@ var<workgroup> graphSumQ:array<vec4f,64>;
   
   // worldFeatures describe the integrated pose, so floor position is corrected
   // from local source vertices instead of reading stale transformed supports.
-${watershed?`  var depth=0.;var point=b.p.xyz;var normal=vec3f(0.,1.,0.);
-  for(var k=0u;k<u32(b.i1.w);k++){let p=b.p.xyz+rot(b.q,convexData[u32(b.i0.w)+k].xyz);let bed=bed_sample(p);
-   if(-bed.w>depth){depth=-bed.w;point=p;normal=bed.xyz;}}
-  if(depth>0.){b=contact_body(b,normal,depth,point,vec3f(0.));}`:`  var lowest=vec3f(0.,1e30,0.);
+${watershed?`  // Resolve each supporting vertex against its terrain triangle. Split pose
+  // correction carries angular response without adding impact energy.
+  for(var k=0u;k<u32(b.i1.w);k++){
+   let arm=rot(b.q,convexData[u32(b.i0.w)+k].xyz);
+   let bed=bed_sample(b.p.xyz+arm);let n=bed.xyz;
+   // One timestep of gravity closes this contact margin; separated vertices
+   // may still approach by their remaining gap before receiving an impulse.
+   let dt=cfg.forces.x;
+   if(bed.w>cfg.forces.y*dt*dt+1e-6){continue;}
+   let kn=b.p.w+dot(n,cross(inverse_inertia(b,cross(arm,n)),arm));
+   let vn=dot(n,b.v.xyz+cross(b.w.xyz,arm));
+   let jn=max(0.,-vn-max(0.,bed.w)/dt)/kn;
+   let j=n*jn;b.v=vec4f(b.v.xyz+j*b.p.w,0.);b.w=vec4f(b.w.xyz+inverse_inertia(b,cross(arm,j)),0.);
+   let rel=b.v.xyz+cross(b.w.xyz,arm);let tang=rel-dot(rel,n)*n;let speed=length(tang);
+   if(speed>1e-8&&jn>0.){
+    let t=tang/speed;let kt=b.p.w+dot(t,cross(inverse_inertia(b,cross(arm,t)),arm));
+    let f=-t*min(speed/kt,cfg.forces.z*jn);
+    b.v=vec4f(b.v.xyz+f*b.p.w,0.);b.w=vec4f(b.w.xyz+inverse_inertia(b,cross(arm,f)),0.);
+   }
+   let correction=n*(max(0.,-bed.w)/kn);
+   b.p=vec4f(b.p.xyz+correction*b.p.w,b.p.w);
+   let spin=inverse_inertia(b,cross(arm,correction));let q0=b.q;
+   b.q=normalize(q0+.5*vec4f(cross(spin,q0.xyz)+q0.w*spin,-dot(spin,q0.xyz)));
+  }`:`  var lowest=vec3f(0.,1e30,0.);
   ${spherePairs?`for(var k=0u;k<2u;k++){let l=world_lobe(i,k,b);let p=l.xyz-vec3f(0.,l.w,0.);if(p.y<lowest.y){lowest=p;}}`:`for(var k=0u;k<u32(b.i1.w);k++){let p=b.p.xyz+rot(b.q,convexData[u32(b.i0.w)+k].xyz);if(p.y<lowest.y){lowest=p;}}`}
   let influence=exp(-dot(lowest.xz,lowest.xz)/.75);let floor=cfg.drive.x*influence;
   if(lowest.y<floor){b=contact_body(b,vec3f(0,1,0),floor-lowest.y,lowest,vec3f(0.,cfg.drive.y*influence,0.));}`}

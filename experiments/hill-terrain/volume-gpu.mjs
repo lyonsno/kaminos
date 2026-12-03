@@ -95,7 +95,13 @@ export async function createVolumeGPU({device,model,display={}}){
     try{device.queue.writeBuffer(resources.pickRay,0,new Float32Array([...o,0,...d,0]));const e=device.createCommandEncoder(),p=e.beginComputePass();p.setPipeline(kernels.pick.pipeline);p.setBindGroup(0,kernels.pick.group);p.dispatchWorkgroups(1);p.end();e.copyBufferToBuffer(resources.pickHit,0,rb,0,48);device.queue.submit([e.finish()]);await rb.mapAsync(GPUMapMode.READ);const h=new Float32Array(rb.getMappedRange());return h[0]>0?{rock:h[0]-1,distance:h[1],released:h[2]>0,inverseMass:h[2],point:Array.from(h.slice(4,7)),localPoint:Array.from(h.slice(8,11))}:null;}finally{rb.destroy();owned.splice(owned.indexOf(rb),1);}
    });picking=task.catch(()=>{});return task;
   }
-  return{resources,advance,snapshot,read,pickRay,done:()=>Promise.all([pending,picking]),
+  return{resources,advance,snapshot,read,pickRay,
+   // Headland history keeps a fixed ID/pose slot after the body's entire
+   // bounding sphere has cleared the basin. Exclude it from further dynamics.
+   retireExportedRock(i){
+    if(!watershed||count||!Number.isInteger(i)||!model.bodies[i]||busy||disposed)throw Error('Expected an idle, dry watershed rock');
+    device.queue.writeBuffer(resources.bodies,(i*BODY_WORDS+39)*4,new Float32Array([1]));
+   },done:()=>Promise.all([pending,picking]),
    release(index){if(!Number.isInteger(index)||!model.bodies[index])throw Error('Choose a represented rock');if(c.conditionContacts===false)throw Error('Unconditioned authored poses overlap; enable starting contact preparation before release');const b=model.bodies[index];b.anchored=false;device.queue.writeBuffer(resources.bodies,index*BODY_WORDS*4+12,new Float32Array([1/b.mass]));},
    push(action){if(!action||![action.center,action.velocity].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||!Number.isFinite(action.radius)||action.radius<=0)throw Error('Invalid material impulse');impulse=structuredClone(action);},
    pushRock(index,velocity,point,{bodyLocal=false}={}){if(!Number.isInteger(index)||!model.bodies[index]||model.bodies[index].anchored||!Array.isArray(velocity)||velocity.length!==3||!velocity.every(Number.isFinite))throw Error('Choose the released rock and a finite velocity impulse');if(point!==undefined&&(!Array.isArray(point)||point.length!==3||!point.every(Number.isFinite)))throw Error('Invalid contact point');impulse={kind:'rock',index,velocity:[...velocity],...(point?{point:[...point],bodyLocal}:{})};},

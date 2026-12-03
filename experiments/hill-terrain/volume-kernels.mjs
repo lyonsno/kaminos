@@ -35,7 +35,7 @@ fn reaction_add(index:u32,value:f32){
  loop{let result=atomicCompareExchangeWeak(&reactions[index],old,bitcast<u32>(bitcast<f32>(old)+value));if(result.exchanged){break;}old=result.old_value;}
 }
 @compute @workgroup_size(64) fn build_body_grid(@builtin(global_invocation_id) id:vec3u){
- if(id.x>=arrayLength(&bodies)){return;}bodyLinks[id.x]=atomicExchange(&bodyHeads[bucket_index(bucket(bodies[id.x].p.xyz))],id.x+1u);
+ if(id.x>=arrayLength(&bodies)||bodies[id.x].rest.w!=0.){return;}bodyLinks[id.x]=atomicExchange(&bodyHeads[bucket_index(bucket(bodies[id.x].p.xyz))],id.x+1u);
 }
 @compute @workgroup_size(64) fn transform_features(@builtin(global_invocation_id) id:vec3u){
  if(id.x>=arrayLength(&convexData)){return;}let b=bodies[featureOwners[id.x]];var p=rot(b.q,convexData[id.x].xyz);if(id.x<u32(b.i0.w+b.i1.w)){p+=b.p.xyz;}worldFeatures[id.x]=vec4f(p,0.);
@@ -210,7 +210,7 @@ fn contact_body(inputBody:Body,normal:vec3f,depth:f32,point:vec3f,supportVelocit
  if(cfg.impulse.w<1.){return;}let i=u32(cfg.impulse.w)-1u;if(i>=arrayLength(&bodies)||bodies[i].p.w==0.){return;}var b=bodies[i];b.v=vec4f(b.v.xyz+cfg.impulse.xyz,0.);if(cfg.action.w>0.){let arm=select(cfg.action.xyz-b.p.xyz,rot(b.q,cfg.action.xyz),cfg.action.w==2.);b.w=vec4f(b.w.xyz+inverse_inertia(b,cross(arm,cfg.impulse.xyz/b.p.w)),0.);}bodies[i]=b;
 }
 @compute @workgroup_size(64) fn integrate_rigid(@builtin(global_invocation_id) id:vec3u){
- let i=id.x;if(i>=arrayLength(&bodies)){return;}var b=bodies[i];
+ let i=id.x;if(i>=arrayLength(&bodies)){return;}var b=bodies[i];if(b.rest.w!=0.){return;}
  let J=vec3f(bitcast<f32>(atomicLoad(&reactions[i*8u])),bitcast<f32>(atomicLoad(&reactions[i*8u+1u])),bitcast<f32>(atomicLoad(&reactions[i*8u+2u])));
  let T=vec3f(bitcast<f32>(atomicLoad(&reactions[i*8u+3u])),bitcast<f32>(atomicLoad(&reactions[i*8u+4u])),bitcast<f32>(atomicLoad(&reactions[i*8u+5u])));
  if(b.p.w==0.){let influence=exp(-dot(b.rest.xz,b.rest.xz)/.75);b.p.y=b.rest.y+cfg.drive.x*influence;b.v.y=cfg.drive.y*influence;bodies[i]=b;return;}

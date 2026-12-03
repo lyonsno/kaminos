@@ -158,12 +158,61 @@ export function cutBank(bank,reach){
  return {released,weakKg,capKg,checkedCells,checkedRuns,checkedPlates:changed.size,cutRows};
 }
 
+// Only sediment delivered by this storm can avalanche here. A rock face
+// can sustain a steeper grade than the loose material resting on it.
+function relaxFreshFill(g,base,fill,pulse,friction){
+ const {n,dx,dz}=g;
+ const neighbors=[[-1,0,dx],[1,0,dx],[0,-1,dz],[0,1,dz],
+  [-1,-1,Math.hypot(dx,dz)],[-1,1,Math.hypot(dx,dz)],[1,-1,Math.hypot(dx,dz)],[1,1,Math.hypot(dx,dz)]];
+ const floor=base.map((v,i)=>v+pulse.obstruction[i]);
+ // Stop at ten micrometres of excess relief, above the float terrain's
+ // rounding error. Each transfer moves equal volume between equal-area cells.
+ let unsettled=true,reverse=false;
+ while(unsettled){
+  unsettled=false;reverse=!reverse;
+  for(let k=0;k<fill.length;k++){
+   const i=reverse?fill.length-1-k:k;
+   if(fill[i]<=0)continue;
+   const x=i%n,z=Math.floor(i/n);
+   for(const [ox,oz,run] of neighbors){
+    const xx=x+ox,zz=z+oz;
+    if(xx<0||xx>=n||zz<0||zz>=n)continue;
+    const j=zz*n+xx;
+    if(pulse.blocked[j]===1)continue;
+    const excess=floor[i]+fill[i]-floor[j]-fill[j]-friction*run;
+    if(excess<=.00001)continue;
+    const transfer=Math.min(fill[i],excess*.5);
+    fill[i]-=transfer;fill[j]+=transfer;unsettled=true;
+    if(fill[i]===0)break;
+   }
+  }
+ }
+}
+
 export function depositLoad(bank){
- const pulse=water(bank),g=bank.ground;
- for(let i=0;i<pulse.deposit.length;i++){g.cover[i]+=pulse.deposit[i];g.heights[i]+=pulse.deposit[i];}
- bank.model.ground=bankSurface(g,g.scar);
- for(const a of Object.values(g.pendingFines))a.fill(0);
+ const g=bank.ground,base=g.heights.slice(),fill=new Float64Array(base.length);
  const total={available:0,stored:0,exported:0};
- for(const a of Object.values(pulse.sources))for(const key of Object.keys(total))total[key]+=a[key];
- return {...total,flow:pulse.area};
+ const friction=bank.model.config.friction;
+ const increment=Math.min(g.dx,g.dz)*friction;
+ let remaining=1,pulse;
+ while(remaining>0){
+  pulse=water(bank);
+  let peak=0;
+  for(const d of pulse.deposit)peak=Math.max(peak,d);
+  // Route a fraction of the original load on this bed. Recompute drainage
+  // when new material can reverse a one-cell friction slope.
+  const fraction=peak>0?Math.min(remaining,increment/peak):remaining;
+  for(const source of Object.values(pulse.sources)){
+   for(const key of Object.keys(total))total[key]+=fraction*source[key];
+  }
+  for(let i=0;i<fill.length;i++)fill[i]+=fraction*pulse.deposit[i];
+  if(peak>0)relaxFreshFill(g,base,fill,pulse,friction);
+  for(let i=0;i<fill.length;i++)g.heights[i]=base[i]+fill[i];
+  if(bank.model.bodies.length)bank.model.ground=bankSurface(g,g.scar);
+  remaining-=fraction;
+ }
+ for(let i=0;i<fill.length;i++)g.cover[i]+=fill[i];
+ if(!bank.model.bodies.length)bank.model.ground=bankSurface(g,g.scar);
+ for(const inventory of Object.values(g.pendingFines))inventory.fill(0);
+ return {...total,flow:water(bank).area};
 }
