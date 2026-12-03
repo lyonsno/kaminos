@@ -32,5 +32,12 @@ let selected=null,visible=false;const bounds=new T.BoxHelper(undefined,0xffd385)
   if(operation==='duplicate'){const copy=structuredClone(parent.children[i]);const renew=o=>{o.uuid=T.MathUtils.generateUUID();o.children?.forEach(renew);};renew(copy);copy.name=(copy.name||'Shape')+' copy';parent.children.push(copy);nextPart={...part,path:[...part.path.slice(0,-1),parent.children.length-1],name:copy.name};}
   else {parent.children.splice(i,1);let meshes=0;const count=o=>{if(o.geometry)meshes++;o.children?.forEach(count);};count(item.object.object);if(!meshes)throw Error('Keep at least one shape in this body');}
   return {packet:{schema:packet.schema,bodies:packet.bodies.map(b=>b===body?item:b)},part:nextPart};
- },select(part){object(part);selected=structuredClone(part);refresh();},pick(mesh){const body=view.bodySelection(mesh).id;selected={body,path:partPath(view.bodyObject(body),mesh),name:mesh.name||'Shape'};refresh();},clear(){selected=null;refresh();},state(){try{return selected?read():null;}catch{return null;}},target(){if(!selected)return null;let value;try{value=read();}catch{return null;}proxy.position.fromArray(value.position);proxy.quaternion.setFromEuler(new T.Euler(...value.rotation));proxy.scale.fromArray(value.scale);proxy.updateMatrixWorld(true);return {id:targetId,type:'body-shape',label:value.part.name||'Body shape',object:proxy,read,frameObjects:[object(selected)],localOrientation:value.rotation};}};
+ },select(part){object(part);selected=structuredClone(part);refresh();},pick(mesh){const body=view.bodySelection(mesh).id;selected={body,path:partPath(view.bodyObject(body),mesh),name:mesh.name||'Shape'};refresh();},clear(){selected=null;refresh();},state(){try{return selected?read():null;}catch{return null;}},target(){if(!selected)return null;let value;try{value=read();}catch{return null;}// During a gesture, TransformControls owns the proxy until preview consumes it.
+  if(edits.state().active?.id!==targetId){
+   proxy.position.fromArray(value.position);
+   proxy.quaternion.setFromEuler(new T.Euler(...value.rotation));
+   proxy.scale.fromArray(value.scale);
+   proxy.updateMatrixWorld(true);
+  }
+  return {id:targetId,type:'body-shape',label:value.part.name||'Body shape',object:proxy,read,frameObjects:[object(selected)],localOrientation:value.rotation};}};
 }

@@ -1,3 +1,4 @@
+import {mechanismModes,mechanismActions,markToolButton} from './link-workshop/tool-icons.mjs';
 import {createShapeEditor} from './link-workshop/shape-editor.mjs';
 import {createSettlingMonitor} from './link-workshop/settling.mjs';
 import {defaultHydraulics,captureCounterbalance} from './link-workshop/body-dynamics.mjs';
@@ -82,7 +83,7 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   if(g.active&&pistonStart!==null){from=markers[pistonStart]?.position.toArray();to=hoverJoint!==null?markers[hoverJoint]?.position.toArray():hoverPoint;}
   if(draw){states=markers.map((_,i)=>i===hoverJoint?'hover':i===selected?'start':'valid');if(hoverPoint&&hoverJoint===null&&!hoverShift&&selected>=0){from=markers[selected].position.toArray();to=hoverPoint;}}
   constructionGuide.update({active:g.active||draw,states,markers,from,to,valid:g.active?g.valid:true});
-  if(modeNotice){modeNotice.hidden=!active;modeNotice.textContent=tool==='shape'?'SHAPE PARTS · Click a constituent · G move · R turn · S scale · Posing moves its whole body':editingConnection?`SEATING · ${mode==='build'?'Build':`Pose ${mode}`} · G slides · R turns about normal · Tab returns`:tool==='mirror'?'MIRROR SHAPES · Click a body · Shift-click adds/removes · Place mirror plane, then copy · Esc exits':tool==='connect'?'CONNECT · Pick two surfaces or joints · Esc cancels':g.active?g.message:draw?(hoverJoint!==null?`DRAW LINKS · Click joint ${hoverJoint+1} to branch from it`:hoverShift||selected<0?'DRAW LINKS · Click to place a fixed anchor · Esc exits':`DRAW LINKS · Click to extend joint ${selected+1} · Shift: new anchor · Esc exits`):`SELECT / MOVE · ${mode==='build'?'Build':`Pose ${mode}`} · G / R / S · Tab leaves joint editing`;}
+  if(modeNotice){modeNotice.hidden=!active;modeNotice.textContent=tool==='shape'?'SHAPE PARTS · Click a constituent · G move · R turn · S scale · Posing moves its whole body':editingConnection?`SEATING · ${mode==='build'?'Build':`Pose ${mode}`} · G slides · R turns about normal · Tab returns`:tool==='mirror'?'MIRROR SHAPES · Click a body · Shift-click adds/removes · Place mirror plane, then copy · Esc exits':tool==='connect'?'CONNECT · Pick two surfaces or joints · Esc cancels':['mount','snap','fasten','mount-piston'].includes(tool)?mechanismModes[tool].label+' · '+mechanismModes[tool].hint:g.active?g.message:draw?(hoverJoint!==null?`DRAW LINKS · Click joint ${hoverJoint+1} to branch from it`:hoverShift||selected<0?'DRAW LINKS · Click to place a fixed anchor · Esc exits':`DRAW LINKS · Click to extend joint ${selected+1} · Shift: new anchor · Esc exits`):`SELECT / MOVE · ${mode==='build'?'Build':`Pose ${mode}`} · G / R / S · Tab leaves joint editing`;}
  }
  function pointerAt(event,{camera,canvas}){
   if(!event)return {joint:null,point:null};
@@ -295,7 +296,7 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   move({joint=selected,point,mode:requested=mode}){return apply(moveJoint(model,joint,point,requested),'Move joint');},
   reach({joint=selected,point,mode:requested=mode}){apply(moveJoint(model,joint,point,requested,{reach:true}),'Reach joint');const result=reached(model,joint,point,requested);refresh();return {...read(),reach:result};},
   piston({a,b}){return apply(connectPiston(model,a,b),'Connect piston');},
-  mode({value}){if(!['build','A','B'].includes(value))throw Error('Unknown mode');seat.changed(()=>{edits.cancel();pause();clearConnection();mode=value;if(value!=='build'&&model.nodes[selected]?.parent===null){const moving=model.nodes.findIndex(n=>n.parent!==null);if(moving>=0)selected=moving;}cycle=value==='B'?.5:0;t=value==='B'?1:0;pistonStart=null;putProxy();update();});return read();},
+  mode({value}){if(!['build','A','B'].includes(value))throw Error('Unknown mode');seat.changed(()=>{edits.cancel();pause();clearConnection();if((value!=='build'&&mechanismModes[tool]?.buildOnly)||tool==='connect'){tool='select';connectionStart=null;hoverJoint=null;hoverPoint=null;}mode=value;if(value!=='build'&&model.nodes[selected]?.parent===null){const moving=model.nodes.findIndex(n=>n.parent!==null);if(moving>=0)selected=moving;}cycle=value==='B'?.5:0;t=value==='B'?1:0;pistonStart=null;putProxy();update();});return read();},
   tool({value}){if(editingConnection)seat.back?.();if(!['draw','select','shape','connect','piston','mirror','mount','snap','fasten','mount-piston'].includes(value))throw Error('Unknown tool');ensure();operations.cancelPreview();clearConnection();tool=value;if(value!=='mirror')mirror?.clear();pistonStart=null;connectionStart=null;hoverJoint=null;hoverPoint=null;if(value==='connect'){pause();showOverlays=true;connectionDraft={ends:[],kind:null,error:null};}host.scene.select?.(asset.id);win.kaminosSelection?.set?.([asset.id],asset.id);seat.enter?.();update();connectionHistory.changed();return read();},
   cancel(){cancelConstruction();return read();},
   mirrorSelect({selections}){const result=mirror.select(selections);refresh();return result;},
@@ -321,22 +322,44 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   panel.innerHTML='<h3>Link workshop</h3><p>Select the workshop and press <b>Tab</b>. Choose <b>Draw links</b> to place a fixed anchor, then click to extend links. Click an existing joint to branch from it. Shift-click starts another fixed anchor.</p><p>Choose <b>Select / move</b> to adjust joints with G / R / S. G reaches a joint through its ancestor chain without stretching links. R turns one hinge. In Build, S explicitly changes link length. Delete removes the selected branch, mount or piston; ⌘/Ctrl Z undoes, Shift ⌘/Ctrl Z redoes. Tab returns to whole-object placement.</p>';
   const properties=document.createElement('section'),playback=document.createElement('div'),top=document.createElement('div'),transport=document.createElement('div');
   properties.innerHTML='<h3>Mechanism</h3>';playback.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:35';
-  for(const el of [top,transport]){el.style.cssText='position:absolute;left:16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px;background:#18272dd9;border:1px solid #485d67;border-radius:6px;pointer-events:auto;max-width:calc(100% - 32px);box-sizing:border-box;font-size:12px';playback.append(el);}top.style.top='56px';transport.style.bottom='80px';
+  for(const el of [top,transport]){el.style.cssText='position:absolute;left:16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px;background:#18272dd9;border:1px solid #485d67;border-radius:6px;pointer-events:auto;max-width:calc(100% - 32px);box-sizing:border-box;font-size:12px';playback.append(el);}top.style.top='56px';top.style.maxHeight='calc(100% - 145px)';top.style.overflowY='auto';transport.style.bottom='80px';
   status=document.createElement('p');status.setAttribute('role','status');const buttons=[];
   const replace=(el,...items)=>el.replaceChildren?el.replaceChildren(...items):(el.children=[],el.append(...items));
   const opt=(text,value)=>{const o=document.createElement('option');o.textContent=text;o.value=value;return o;};
   const button=(parent,label,fn,active)=>{const b=document.createElement('button');b.textContent=label;b.type='button';b.className='btn';b.style.margin='2px';b.onclick=()=>Promise.resolve().then(fn).catch(e=>status.textContent=e.message);parent.append(b);buttons.push({b,active});return b;};
+  const toolButtons=[];
+  const modeButton=(parent,id)=>{
+   const spec=mechanismModes[id];
+   const b=button(parent,spec.label,()=>invoke('tool',{value:id==='shape'&&tool==='shape'?'select':id}),()=>editing&&tool===id);
+   toolButtons.push({b,spec});return markToolButton(document,b,id,spec);
+  };
+  const actionButton=(parent,id,fn,active)=>{const spec=mechanismActions[id];return markToolButton(document,button(parent,spec.label,fn??(()=>invoke(id)),active),id,spec,'action');};
+  const toolStyle=document.createElement('style');playback.append(toolStyle);
+  toolStyle.textContent=`
+    .mechanism-tool.btn{display:inline-flex;align-items:center;justify-content:flex-start;gap:5px;min-height:32px;white-space:normal;text-align:left;line-height:1.15}
+    .mechanism-tool-glyph{display:inline-flex;order:-1;flex:none;color:#a5dcd4}
+    .mechanism-tool[aria-pressed="true"]{box-shadow:inset 0 -3px #76f0d4}
+    .mechanism-tool[aria-pressed="true"] .mechanism-tool-glyph{color:white}
+    .mechanism-tool:disabled{opacity:.63}
+    .mechanism-tool:focus-visible{outline:2px solid #f5cc82;outline-offset:1px}
+    .mechanism-tool-shelf,.mechanism-build-tools{display:flex;align-items:center;flex-wrap:wrap;gap:2px}
+    .mechanism-tool-shelf{order:1;flex-basis:100%;border-top:1px solid #4b5c61;padding-top:3px}
+    .mechanism-build-tools{border-left:1px solid #5b7278;padding-left:6px;margin-left:3px}
+    .mechanism-build-caption{font-size:11px;color:#cad7da;margin:0 3px}
+  `;
   const modes=document.createElement('div');modes.style.cssText='display:flex;align-items:center;gap:2px';top.append(modes);for(const [label,value]of [['Build','build'],['Pose A','A'],['Pose B','B']])button(modes,label,()=>invoke('mode',{value}),()=>mode===value);
-  const tools=document.createElement('div');tools.style.cssText='display:flex;align-items:center;gap:2px';top.append(tools);for(const [label,value]of [['Select / move','select'],['Draw links','draw'],['Connect…','connect']])button(tools,label,()=>invoke('tool',{value}),()=>tool===value);
-  button(top,'Shape parts',()=>invoke('tool',{value:tool==='shape'?'select':'shape'}),()=>tool==='shape');
-  modeNotice=document.createElement('div');modeNotice.setAttribute('role','status');modeNotice.setAttribute('aria-label','Construction mode');modeNotice.style.cssText='padding:2px 8px;border-left:3px solid #50e3be;color:#e4fff6;background:#102e2eb3;font-weight:600;font-size:11px;border-radius:3px';top.append(modeNotice);
+  const tools=document.createElement('div');tools.className='mechanism-tool-shelf';tools.setAttribute('role','group');tools.setAttribute('aria-label','Mechanism tools');top.append(tools);
+  for(const id of ['select','shape','mirror'])modeButton(tools,id);
+  const buildTools=document.createElement('div'),buildCaption=document.createElement('span');buildTools.className='mechanism-build-tools';buildCaption.className='mechanism-build-caption';buildCaption.textContent='In Build';tools.append(buildTools);buildTools.append(buildCaption);
+  for(const id of ['draw','piston','connect'])modeButton(buildTools,id);
+  modeNotice=document.createElement('div');modeNotice.setAttribute('role','status');modeNotice.setAttribute('aria-label','Construction mode');modeNotice.style.cssText='padding:2px 8px;border-left:3px solid #50e3be;color:#e4fff6;background:#102e2eb3;font-weight:600;font-size:11px;border-radius:3px';modeNotice.style.order='2';top.append(modeNotice);
 
-  const draftBar=document.createElement('div');draftBar.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 4px;max-width:560px';top.append(draftBar);
+  const draftBar=document.createElement('div');draftBar.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 4px;max-width:560px';draftBar.style.order='3';top.append(draftBar);
   const draftText=document.createElement('div');draftText.style.cssText='font-size:13px;line-height:1.4;width:100%';draftText.setAttribute('role','status');
   const alternatives=document.createElement('div');alternatives.style.cssText='display:flex;gap:4px';draftBar.append(alternatives);
-  const fastenChoice=button(alternatives,'Fasten together',()=>invoke('previewConnection',{kind:'fasten'}),()=>connectionDraft?.kind==='fasten');
-  const hingeChoice=button(alternatives,'Hinge together',()=>invoke('previewConnection',{kind:'hinge'}),()=>connectionDraft?.kind==='hinge');
-  const pistonChoice=button(alternatives,'Add piston',()=>invoke('previewConnection',{kind:'piston'}),()=>connectionDraft?.kind==='piston');
+  const fastenChoice=actionButton(alternatives,'fasten',()=>invoke('previewConnection',{kind:'fasten'}),()=>connectionDraft?.kind==='fasten');
+  const hingeChoice=actionButton(alternatives,'hinge',()=>invoke('previewConnection',{kind:'hinge'}),()=>connectionDraft?.kind==='hinge');
+  const pistonChoice=actionButton(alternatives,'piston',()=>invoke('previewConnection',{kind:'piston'}),()=>connectionDraft?.kind==='piston');
   // Choice controls stay above changing explanation text; hover/focus never select intent.
   const unavailable=document.createElement('div');unavailable.style.cssText='font-size:12px;color:#edc58c;width:100%';draftBar.append(unavailable,draftText);
   const setText=(element,text)=>{if(element.textContent!==text)element.textContent=text;};
@@ -344,7 +367,7 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   button(draftBar,'Start over',()=>invoke('restartConnection'));
   button(draftBar,'Cancel',()=>invoke('tool',{value:'select'}));
   const connectionPicker=document.createElement('div');connectionPicker.style.cssText='margin:6px 0';properties.append(connectionPicker);let connectionPickerKey='';
-  const connectionBar=document.createElement('div');connectionBar.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:4px';top.append(connectionBar);
+  const connectionBar=document.createElement('div');connectionBar.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:4px';connectionBar.style.order='3';top.append(connectionBar);
   const connectionText=document.createElement('span');connectionText.style.cssText='font-weight:600;padding:0 4px';connectionBar.append(connectionText);
   const contactLegend=document.createElement('div');contactLegend.style.cssText='font-size:12px;padding:4px 0;color:#b8cbd2';properties.append(contactLegend);
   const editConnection=button(connectionBar,'Edit seating · Tab',()=>invoke('editConnection'));
@@ -361,11 +384,11 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   const shapeSection=document.createElement('section');properties.append(shapeSection);const shapeTitle=document.createElement('h4');shapeTitle.textContent='Body shapes';shapeSection.append(shapeTitle);
   const shapeHint=document.createElement('p');shapeHint.textContent='Shape parts edits walls, lips and details within their rigid body. G moves, R turns, S scales. Pose the whole body with Select / move.';shapeSection.append(shapeHint);
   const shapePicker=document.createElement('select');shapePicker.setAttribute('aria-label','Body shape');shapeSection.append(shapePicker);let shapeChoices=[],shapeChoiceKey='';shapePicker.onchange=()=>invoke('selectShape',shapeChoices[Number(shapePicker.value)]);
-  const shapeActions=document.createElement('div');shapeSection.append(shapeActions);button(shapeActions,'Duplicate shape',()=>invoke('duplicateShape'));button(shapeActions,'Remove shape',()=>invoke('removeShape'));
+  const shapeActions=document.createElement('div');shapeSection.append(shapeActions);actionButton(shapeActions,'duplicateShape');actionButton(shapeActions,'removeShape');
   const mechanicsSection=document.createElement('section'),mechanicsTitle=document.createElement('h4');mechanicsTitle.textContent='Mechanical drag';mechanicsSection.append(mechanicsTitle);properties.append(mechanicsSection);
   button(mechanicsSection,'Dynamic posing',()=>invoke('dynamics',{enabled:!(model.mechanics?.enabled&&model.mechanics?.model==='bodies')}),()=>!!model.mechanics?.enabled&&model.mechanics?.model==='bodies');
   const bodyControls=document.createElement('div');mechanicsSection.append(bodyControls);button(bodyControls,'Settle after placing',()=>invoke('dynamics',{settleAfterRelease:!model.mechanics?.settleAfterRelease}),()=>!!model.mechanics?.settleAfterRelease);button(bodyControls,'Hydraulic response',()=>invoke('dynamics',{hydraulicsEnabled:model.mechanics?.hydraulicsEnabled===false}),()=>model.mechanics?.hydraulicsEnabled!==false);
-  button(bodyControls,'Balance this pose',()=>invoke('balancePose'));
+  actionButton(bodyControls,'balancePose');
   const clearBalance=button(bodyControls,'Remove counterbalance',()=>invoke('clearCounterbalance'));
   const springControls=document.createElement('div');bodyControls.append(springControls);
   number(springControls,'Hinge spring · Nm/rad',()=>model.nodes[selected]?.counterbalance?.stiffness??0,value=>invoke('counterbalance',{stiffness:value}),1);
@@ -386,36 +409,36 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   number(cylinderSection,'Cylinder damping · Ns/m',()=>model.pistons[selectedPiston?.index]?.mechanics?.damping??35,value=>invoke('actuator',{damping:value}),1);
   const mechanicalInfo=document.createElement('p');mechanicalInfo.setAttribute('role','status');mechanicsSection.append(mechanicalInfo);
   const surfaceSection=document.createElement('section');properties.append(surfaceSection);const surfaceTitle=document.createElement('h4');surfaceTitle.textContent='Surface articulation';surfaceSection.append(surfaceTitle);const surfaceInfo=document.createElement('p');surfaceSection.append(surfaceInfo);
-  const cutButton=button(surfaceSection,'Place two seams',()=>invoke('surfacePreview'));
+  const cutButton=actionButton(surfaceSection,'surfacePreview');
   const seamActions=document.createElement('div');surfaceSection.append(seamActions);
   for(let i=0;i<2;i++)number(seamActions,`Seam ${i+1} position`,()=>surfaceTool.state()?.cuts[i]??0,v=>invoke('seam',{index:i,position:v}),.01);
-  button(seamActions,'Divide surface · hinge seams',()=>invoke('divideSurface'));button(seamActions,'Cancel seams',()=>invoke('cancelSeams'));
-  const actuatorButton=button(surfaceSection,'Add hinge cylinders & horns',()=>invoke('actuateSurface'));
-  button(surfaceSection,'Anatomy overlay',()=>invoke('anatomy',{enabled:!showAnatomy}),()=>showAnatomy);
+  actionButton(seamActions,'divideSurface');button(seamActions,'Cancel seams',()=>invoke('cancelSeams'));
+  const actuatorButton=actionButton(surfaceSection,'actuateSurface');
+  actionButton(surfaceSection,'anatomy',()=>invoke('anatomy',{enabled:!showAnatomy}),()=>showAnatomy);
   number(properties,'Cycle seconds',()=>model.period,v=>invoke('period',{seconds:v}),.1);
   number(properties,'Phase offset',()=>model.phase??0,v=>invoke('phase',{value:v}),.01);
   const play=button(transport,'Play',()=>invoke(playing?'pause':'play'),()=>playing);button(transport,'Return to pose',()=>invoke('reset'));
   number(transport,'Cycle position',()=>cycle,v=>invoke('seek',{cycle:v}),.01);
   const mountingDetails=document.createElement('details'),mountingSummary=document.createElement('summary');mountingSummary.textContent='Mounting points · advanced';mountingDetails.append(mountingSummary);properties.append(mountingDetails);const mountSection=document.createElement('section');mountingDetails.append(mountSection);
-  button(mountSection,'Place mounting point',()=>invoke('tool',{value:'mount'}));
+  for(const id of ['mount','snap','fasten','mount-piston'])modeButton(mountSection,id);
   const mountOwner=document.createElement('select');mountOwner.setAttribute('aria-label','Mount owner');mountSection.append(mountOwner);
-  button(mountSection,'Add mount',()=>invoke('mount',mountOwner.value?{objectId:mountOwner.value}:{joint:selected}));
+  actionButton(mountSection,'mount',()=>invoke('mount',mountOwner.value?{objectId:mountOwner.value}:{joint:selected}));
   const mountChoices=document.createElement('select');mountChoices.setAttribute('aria-label','Selected mount');mountChoices.onchange=()=>invoke('selectMount',{id:mountChoices.value});mountSection.append(mountChoices);
   const destination=document.createElement('select');destination.setAttribute('aria-label','Destination mount');mountSection.append(destination);
-  button(mountSection,'Snap to mount',()=>invoke('snap',{target:destination.value}));button(mountSection,'Preview fastening',()=>invoke('previewFasten',{target:destination.value}));button(mountSection,'Piston to mount',()=>invoke('mountPiston',{target:destination.value}));
+  actionButton(mountSection,'snap',()=>invoke('snap',{target:destination.value}));actionButton(mountSection,'previewFasten',()=>invoke('previewFasten',{target:destination.value}));actionButton(mountSection,'mountPiston',()=>invoke('mountPiston',{target:destination.value}));
   for(const select of [mountOwner,mountChoices,destination])select.style.cssText='display:block;width:100%;box-sizing:border-box;background:#24272b;color:#ddd;border:1px solid #555;padding:5px;margin:4px 0';
   const travelLabel=document.createElement('label'),travelToggle=document.createElement('input');travelToggle.type='checkbox';travelToggle.onchange=()=>invoke('previewTravel',{enabled:travelToggle.checked});travelLabel.append(travelToggle,' Preview piston travel');mountSection.append(travelLabel);
   const mountInfo=document.createElement('p');mountInfo.style.fontSize='12px';mountSection.append(mountInfo);let mountKey='',ownerKey='';
   const attachmentTitle=document.createElement('h4');attachmentTitle.textContent='Attach at selected joint';mountingDetails.append(attachmentTitle);
   const choices=document.createElement('select');choices.setAttribute('aria-label','Object to attach');choices.style.cssText='max-width:100%;background:#24272b;color:#ddd;border:1px solid #555;padding:5px';mountingDetails.append(choices);
-  button(mountingDetails,'Attach object',()=>invoke('attach',{objectId:choices.value}));
+  actionButton(mountingDetails,'attach',()=>invoke('attach',{objectId:choices.value}));
   const attached=document.createElement('div');mountingDetails.append(attached);let choiceKey='',attachedKey='';
   button(properties,'Save scene…',()=>win.saveScene());button(properties,'Open saved scene…',()=>win.openSavedScene());
   if(win.kaminosMechanisms)button(properties,'Add another mechanism',()=>win.kaminosMechanisms.add());
   const bodyDetails=document.createElement('details'),bodySummary=document.createElement('summary');bodySummary.textContent='Bodies & motion space';bodyDetails.append(bodySummary);properties.append(bodyDetails);
-  button(bodyDetails,'Mirror shapes',()=>invoke('tool',{value:'mirror'}),()=>tool==='mirror');
-  const mirrorActions=document.createElement('div');bodyDetails.append(mirrorActions);button(mirrorActions,'Place / select mirror plane',()=>invoke('mirrorPlane'));button(mirrorActions,'Copy shapes across plane',()=>invoke('mirrorCopy'));
-  button(bodyDetails,'Reserve motion space',()=>invoke('motionSpace'));
+  modeButton(bodyDetails,'mirror');
+  const mirrorActions=document.createElement('div');mirrorActions.style.order='2';top.append(mirrorActions);actionButton(mirrorActions,'mirrorPlane');actionButton(mirrorActions,'mirrorCopy');
+  actionButton(bodyDetails,'motionSpace');
   button(bodyDetails,'Export motion guide…',async()=>{const packet=await invoke('exportMotionSpace'),url=URL.createObjectURL(new Blob([JSON.stringify(packet)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mechanism.motion-space.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);});
   button(bodyDetails,'Export body geometry…',async()=>{const packet=await invoke('exportBodies'),url=URL.createObjectURL(new Blob([JSON.stringify(packet)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mechanism.bodies.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);});
   const geometryFile=document.createElement('input');geometryFile.type='file';geometryFile.accept='.json';geometryFile.hidden=true;geometryFile.setAttribute('aria-label','Replace body geometry');geometryFile.onchange=async()=>{try{if(geometryFile.files[0])await invoke('importBodies',JSON.parse(await geometryFile.files[0].text()));}catch(e){status.textContent=e.message;}finally{geometryFile.value='';}};button(bodyDetails,'Replace body geometry…',()=>geometryFile.click());bodyDetails.append(geometryFile);
@@ -435,7 +458,7 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
    const ends=connectionDraft?.ends??[],needsObject=ends.length===2&&!ends[0].owner.objectId;
    fastenChoice.disabled=hingeChoice.disabled=needsObject;
    const restriction=needsObject?(ends[1]?.owner.objectId?'Pick the separate object first, then the link or surface it should follow.':'Fastening or hinging two links is not supported yet. Pick a separate object first.'):'';
-   setText(unavailable,restriction);unavailable.hidden=!restriction;fastenChoice.title=hingeChoice.title=restriction;fastenChoice.style.opacity=hingeChoice.style.opacity=needsObject?'.45':'';
+   setText(unavailable,restriction);unavailable.hidden=!restriction;fastenChoice.title=restriction||mechanismActions.fasten.hint;hingeChoice.title=restriction||mechanismActions.hinge.hint;fastenChoice.style.opacity=hingeChoice.style.opacity=needsObject?'.45':'';
    setText(commitDraft,connectionDraft?.kind==='piston'?'Create this piston':connectionDraft?.kind==='hinge'?'Hinge here':connectionDraft?.kind==='fasten'?'Fasten here':'Choose a connection');
    setText(draftText,connectionDraft?.error??(ends.length===0?'1 · Click a surface on the object to connect, or a joint for a piston.':ends.length===1?`1 · ${ends[0].label} picked. Now click the receiving surface or joint.`:connectionDraft.kind==='fasten'?`${ends[0].label} moves to ${ends[1].label} and follows it. The ghost shows where.`:connectionDraft.kind==='hinge'?`${ends[0].label} seats on ${ends[1].label} and hinges around its contact normal in Pose A / B.`:connectionDraft.kind==='piston'?`A piston spans ${ends[0].label} and ${ends[1].label}. Both objects stay in place.`:`${ends[0].label} → ${ends[1].label}. Choose what connects them.`));
    const bindings=(model.attachments??[]).filter(a=>a.targetMount),pickerKey=JSON.stringify(bindings.map(a=>[a.objectId,a.targetMount,Array.isArray(a.hinge),objects().find(e=>e.id===a.objectId)?.label,model.mounts.find(m=>m.id===a.targetMount)?.label]));
@@ -450,7 +473,8 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
    hint.textContent=tool==='shape'?(shape?`${shape.part.name} · G move · R turn · S scale · edits remain on ${shape.part.body}`:'Click a wall, lip or detail to shape it · G / R / S'):editingConnection?(Array.isArray(activeBinding?.hinge)?`G slides on the contact plane · R sets ${mode==='build'?'base seating':'Pose '+mode+' hinge angle'} · Tab returns · Esc cancels`:'G slides on the mounting plane · R turns about its normal · Tab returns · Esc cancels a drag'):selectedConnection?'Both contact frames are highlighted · Tab edits seating · Ctrl-Tab leaves this level':connectionDraft?'Numbered ends mark your picks · Esc cancels':seatingPreview?'Translucent copy shows the seating · Fasten here commits · Esc cancels':connectionStart?'Choose destination mount · Esc cancels':tool==='mount'?'Tab to edit · Click a link or object to place a mount':(['snap','fasten','mount-piston'].includes(tool)?'Tab to edit · Choose source mount, then destination':null)??(pistonStart!==null?'Choose the second joint · Esc cancels':!editing?'Tab enters joint editing':mode!=='build'?'G reaches along the chain · R turns one hinge · planar XY · lengths stay fixed':tool==='draw'?'Click to extend · click a joint to branch · Shift-click a new anchor':tool==='piston'?'Click two joints to connect a piston':'G reaches along the chain · R turns a hinge · S changes construction length · Delete removes · ⌘/Ctrl Z undo');
    const infoBar=document.getElementById?.('info-bar');if(infoBar&&(editing||selectedConnection||connectionDraft||seatingPreview)&&!edits.state().active)infoBar.textContent=hint.textContent;
    const motion=hasMotion();
-   tools.hidden=!!editingConnection||(motion&&mode!=='build');tools.style.display=tools.hidden?'none':'flex';
+   tools.hidden=!!editingConnection;tools.style.display=tools.hidden?'none':'flex';
+   for(const {b,spec} of toolButtons){const locked=!!spec.buildOnly&&mode!=='build';b.disabled=locked;b.title=locked?'Switch to Build. '+spec.hint:spec.hint;}
    modes.hidden=!!connectionDraft||!motion;modes.style.display=modes.hidden?'none':'flex';
    transport.hidden=!motion||!!connectionDraft;transport.style.display=transport.hidden?'none':'flex';
    mirrorActions.hidden=tool!=='mirror';

@@ -14,11 +14,39 @@ host.controls.installNumberDrag=()=>({dispose(){}});host.controls.mountObject=m=
 runtime.mount({root:new El('div'),document:doc,invoke:(op,args)=>Promise.resolve(runtime.operations[op](args))});runtime.operations.mode({value:'B'});
 const find=(el,label)=>el?.textContent===label?el:el?.children?.map(n=>find(n,label)).find(Boolean);const button=find(mounted.playback,'Shape parts');assert.ok(button);const path=(el,target)=>el===target?[el]:el.children?.map(c=>path(c,target)).filter(Boolean).map(p=>[el,...p])[0];assert.ok(path(mounted.playback,button).every(e=>!e.hidden&&e.style.display!=='none'),'Shape parts must be reachable in Pose B, where the fixture starts');
 
+// Tool identity, visible instructions and the invoked mode stay together across poses.
+const byTool=(el,id)=>el?.attributes?.['data-mechanism-tool']===id?el:el?.children?.map(n=>byTool(n,id)).find(Boolean);
+const visible=(el)=>path(mounted.playback,el)?.every(n=>!n.hidden&&n.style.display!=='none');
+for(const id of ['select','shape','draw','connect','piston','mirror']){
+ const toolButton=byTool(mounted.playback,id);
+ assert.ok(toolButton&&visible(toolButton),`A labeled ${id} tool is discoverable from the starting pose`);
+ assert.ok(toolButton.attributes['aria-label']&&toolButton.title&&toolButton.children.some(c=>c.attributes?.['aria-hidden']==='true'),`The ${id} icon has a name and usage hint`);
+}
+assert.equal(byTool(mounted.playback,'draw').disabled,true);
+await byTool(mounted.playback,'shape').onclick();
+assert.equal(runtime.read().tool,'shape');
+assert.equal(byTool(mounted.playback,'shape').attributes['aria-pressed'],'true');
+await byTool(mounted.playback,'select').onclick();
+assert.equal(runtime.read().tool,'select');
+runtime.operations.mode({value:'build'});
+assert.equal(byTool(mounted.playback,'draw').disabled,false);
+await byTool(mounted.playback,'piston').onclick();
+assert.equal(runtime.read().tool,'piston');
+runtime.operations.mode({value:'B'});
+assert.equal(runtime.read().tool,'select','Leaving Build exits a build-only tool');
+
 assert.equal(typeof runtime.operations.selectShape,'function','Each body constituent needs native shape selection');
 const choices=runtime.operations.shapes();const wall=choices.find(s=>s.name==='Roof shell');assert.ok(wall);
 runtime.operations.selectShape(wall);let handle=adapter.target(),before=handle.read();
 const boundsHelper=scene.children.find(o=>o.userData.bodyShapeBounds);assert.ok(boundsHelper?.visible,'The selected constituent must have actual visible bounds, not just a framing target');
 assert.equal(handle.type,'body-shape');assert.equal(handle.frameObjects.length,1,'Selected constituent supplies visible native bounds');
+// TransformControls changes its proxy, then the host asks for the current target
+// before forwarding that transform to preview. A target lookup must preserve it.
+edits.begin(handle.id);
+handle.object.position.x+=0.25;
+assert.ok(Math.abs(adapter.target().object.position.x-before.position[0]-.25)<1e-8,
+ 'Looking up the active shape target must preserve the pending gizmo delta');
+edits.cancel();
 let parses=0;const parse=T.ObjectLoader.prototype.parse;T.ObjectLoader.prototype.parse=function(...a){parses++;return parse.apply(this,a);};
 try{
  edits.begin(handle.id);for(const amount of [.1,.2,.3])edits.preview({...before,...transformPose(before,{operation:'translate',axis:'y',amount})});edits.commit();
