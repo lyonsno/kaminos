@@ -57,3 +57,12 @@ test('the recorded line of sight expires on native scene edits even when the cam
   mesh.geometry.attributes.position.needsUpdate=true;
   assert.equal(tool.observationState(),'empty');
 });
+test('background navigation indexing preserves a picked point when triangle order is identical',()=>{
+  const {tool,mesh}=setup();
+  mesh.geometry=mesh.geometry.toNonIndexed();
+  tool.pick({ndc:[0,0]});
+  mesh.geometry.setIndex(Array.from({length:mesh.geometry.attributes.position.count},(_,i)=>i));
+  assert.equal(tool.observationState(),'fixed');
+  mesh.geometry.index.needsUpdate=true;
+  assert.equal(tool.observationState(),'empty');
+});
