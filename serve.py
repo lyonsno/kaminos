@@ -4676,7 +4676,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"error": "Expected a checkpoint digest"}, 400)
         try:
             self.send_json(checkpoint_workspace(greenroom_lease_config, requested))
-        except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+        except (KeyError, AttributeError, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
             self.send_json({"error": str(error)}, 409)
 
     def do_GET(self):

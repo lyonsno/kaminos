@@ -16,11 +16,20 @@ class WorkspaceTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.run = self.ref("manifest", {"updates": 12, "fixtures": [{}, {}], "optimizer": {"name": "adamw"}})
-        self.run["runIdentity"] = "c" * 64
+        a, b = [0] * 64, [0]
+        example = {"base": {"packed": [0] * 8, "scales": [1], "biases": [0]},
+                   "dims": {"columns": 64, "groupSize": 64, "alpha": 1, "rows": 1, "rank": 1, "tokens": 1},
+                   "params": {"input": a, "a": a, "b": b}, "target": [1]}
+        manifest = {"updates": 12, "seed": 17, "schema": "kaminos.q4-training.v1", "backend": "webgpu",
+                    "fixtures": [example, example], "optimizer": {"name": "adamw", "learningRate": 0.01,
+                    "weightDecay": 0, "beta1": 0.9, "beta2": 0.99, "epsilon": 0.001}}
+        self.run = self.ref("manifest", manifest)
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        self.run["runIdentity"] = hashlib.sha256(canonical).hexdigest()
         self.source = {"commit": "a" * 40}
         self.state = {"schema": "kaminos.q4-training-state.v1", "runIdentity": self.run["runIdentity"],
-                      "cursor": 0, "epoch": 1, "update": 2, "lastLoss": .006}
+                      "cursor": 0, "epoch": 1, "update": 2, "lastLoss": .006, "order": [0, 1], "rng": 17,
+                      **{key: {"a": a, "b": b} for key in ("params", "m", "v")}}
         self.checkpoint = self.ref("checkpoint", {"schema": "kaminos.training-checkpoint.v1",
             "source": self.source, "state": self.state, "route": {"backend": "webgpu", "vendor": "apple"}})
         self.report = {"schema": "kaminos.training-report.v1", "status": "checkpointed",
@@ -59,10 +68,14 @@ class WorkspaceTest(unittest.TestCase):
         queue = self.root / "queue"
         config = lambda: {"greenroomBin": "gpu-greenroom", "queueDir": str(queue)}
 
+        self.submission_fails = False
+
         def submit(argv, **kwargs):
             self.assertIn("--cooperative-checkpoint", argv)
             self.assertEqual(argv[argv.index("--resume") + 1], self.checkpoint["path"])
             self.assertEqual(argv[argv.index("--manifest") + 1], self.run["path"])
+            if self.submission_fails:
+                raise PermissionError("Greenroom executable rejected")
             (queue / "pending" / "abc").mkdir(parents=True)
             return workspace.subprocess.CompletedProcess(argv, 0, '{"job_id":"abc"}', "")
 
@@ -77,6 +90,28 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(second["run"]["status"], "pending")
             runner.assert_called_once()
 
+            self.submission_fails = True
+            workspace.write(profile, dict(workspace.read(profile), outputRoot=str(self.root / "retry")))
+            failed = workspace.checkpoint_workspace(config, self.checkpoint["sha256"])
+            self.assertEqual(failed["run"]["status"], "failed")
+            self.assertIn("executable rejected", failed["run"]["error"])
+
+    def test_malformed_persisted_record_returns_json(self):
+        from email.message import Message
+        import serve
+        from unittest.mock import Mock
+        handler = Mock()
+        handler.headers = Message()
+        handler.headers["Host"] = "localhost:8090"
+        handler.client_address = ("127.0.0.1", 1337)
+        invalid = self.root / "profile"
+        invalid.write_text("[]")
+        with patch.dict(workspace.os.environ, {"KAMINOS_TRAIN_PROFILE": str(invalid)}):
+            serve.KaminosHandler.handle_training_workspace(handler)
+        payload, status = handler.send_json.call_args.args
+        self.assertEqual(status, 409)
+        self.assertIn("object", payload["error"])
+
     def queue_fixture(self):
         queue = self.root / "queue"
         directory = self.root / self.checkpoint["sha256"]
@@ -88,6 +123,27 @@ class WorkspaceTest(unittest.TestCase):
         workspace.write(terminal / "receipt.json", {
             "job_id": job, "status": "done", "exit_code": 0, "output_dir": str(directory)})
         return directory
+
+    def test_registered_handoff_must_resume_selected_input(self):
+        directory = self.queue_fixture()
+        browser = directory / "training-report-browser.json"
+        workspace.write(browser, dict(self.report, resumedFrom={"sha256": "f" * 64}))
+        workspace.write(directory / "training-report.json", {"phase": "continuation-registered",
+            "status": "checkpointed", "memory_released": True, "browser_report": str(browser), "next_job_id": "a234"})
+        with self.assertRaisesRegex(ValueError, "Continuation resume source"):
+            workspace.run_status(directory)
+
+    def test_reconcile_interrupted_submission_with_queue_request(self):
+        directory = self.queue_fixture()
+        queue = self.root / "queue"
+        state = {"status": "submitting", "queueDir": str(queue), "argv": ["trainer", "--resume", "saved"]}
+        workspace.write(directory / "submission.json", state)
+        self.assertEqual(workspace.run_status(directory)["status"], "unverified")
+        job = "a123"
+        workspace.write(queue / "done" / job / "request.json", {"job_id": job, "output_dir": str(directory),
+            "command_argv": state["argv"], "agent_id": "kaminos-train-tab", "route_identity": "kaminos/q4-training-resume"})
+        self.assertEqual(workspace.run_status(directory)["jobId"], job)
+        self.assertEqual(workspace.read(directory / "submission.json")["jobId"], job)
 
     def test_missing_training_result_never_completes(self):
         directory = self.queue_fixture()

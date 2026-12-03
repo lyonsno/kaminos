@@ -13,7 +13,10 @@ TRAINER = Path("webgpu-inference-kit/experiments/jax-gated-delta")
 
 
 def read(path):
-    return json.loads(Path(path).read_bytes())
+    value = json.loads(Path(path).read_bytes())
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {Path(path).name}")
+    return value
 
 
 def write(path, value):
@@ -26,7 +29,10 @@ def checked_json(ref, label):
     raw = Path(ref["path"]).read_bytes()
     if hashlib.sha256(raw).hexdigest() != ref["sha256"]:
         raise ValueError(f"{label} digest changed")
-    return json.loads(raw)
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected {label} JSON object")
+    return value
 
 
 def inspect_report(report):
@@ -64,6 +70,8 @@ def validate_runtime(profile, report):
     head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
     if source["commit"] != head:
         raise ValueError("The checkpoint requires trainer revision " + source["commit"])
+    if not isinstance(source["files"], dict) or "training.mjs" not in source["files"]:
+        raise ValueError("Expected trainer source file digests")
     for name, digest in source["files"].items():
         if Path(name).name != name or hashlib.sha256((base / name).read_bytes()).hexdigest() != digest:
             raise ValueError("Trainer source differs for " + name)
@@ -82,14 +90,52 @@ def validate_runtime(profile, report):
     if not (base / "node_modules/puppeteer-core/package.json").is_file():
         raise ValueError("Install the trainer dependencies with npm ci in " + str(base))
 
+    checker = Path(__file__).with_name("tools") / "validate-training-checkpoint.mjs"
+    result = subprocess.run([profile.get("node", "node"), str(checker), str(base / "training.mjs"),
+                             report["manifest"]["path"], report["checkpoint"]["path"]], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError("Trainer rejected checkpoint: " + result.stderr.strip())
 
-def run_status(directory):
+
+def reconcile_submission(directory, state):
+    queue = Path(state["queueDir"])
+    for bucket in ("pending", "deferred", "running", "done", "failed", "cancelled"):
+        for request_path in (queue / bucket).glob("*/request.json"):
+            try:
+                request = read(request_path)
+            except FileNotFoundError:
+                continue  # Greenroom moved the job between buckets during inspection.
+            if (request.get("output_dir") == str(directory) and request.get("agent_id") == "kaminos-train-tab"
+                    and request.get("route_identity") == "kaminos/q4-training-resume"
+                    and request.get("command_argv") == state.get("argv")
+                    and request.get("job_id") == request_path.parent.name):
+                return dict(state, status="queued", jobId=request["job_id"])
+    return dict(state, status="unverified", error="Queue admission is unconfirmed. Check the Greenroom queue before retrying.")
+
+
+def run_status(directory, *, locked=False):
     record = directory / "submission.json"
     if not record.exists():
         return None
     result = read(record)
     if not result.get("jobId"):
-        return result
+        if result["status"] not in {"submitting", "unverified"}:
+            return result
+        if locked:
+            result = reconcile_submission(directory, result)
+            write(record, result)
+        else:
+            with (directory / "submit.lock").open("a+") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return {"status": "submitting"}
+                result = read(record)
+                if not result.get("jobId") and result["status"] in {"submitting", "unverified"}:
+                    result = reconcile_submission(directory, result)
+                    write(record, result)
+        if not result.get("jobId"):
+            return result
     job = result["jobId"]
     report = directory / "training-report.json"
     queue = Path(result["queueDir"])
@@ -155,12 +201,14 @@ def checkpoint_workspace(configure_queue, requested=None):
     checkpoint = inspect_report(report)
     directory = Path(profile["outputRoot"]).resolve() / checkpoint["digest"]
     result = {"checkpoint": checkpoint, "run": run_status(directory), "resumeIssue": None}
-    if requested is None and (result["run"] or checkpoint["status"] == "completed"):
+    if requested is None and result["run"]:
         return result
     try:
         if requested is not None and (requested != checkpoint["digest"] or checkpoint["status"] != "checkpointed"):
             raise ValueError("Selected checkpoint has changed or finished training")
         validate_runtime(profile, report)
+        if requested is None and checkpoint["status"] == "completed":
+            return result
         config = configure_queue()
         if not config:
             raise ValueError("Configure a Greenroom queue to resume training")
@@ -174,7 +222,7 @@ def checkpoint_workspace(configure_queue, requested=None):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "submit.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        existing = run_status(directory)
+        existing = run_status(directory, locked=True)
         if existing:
             return dict(result, run=existing)
         root = Path(profile["trainerRoot"]).resolve()
@@ -190,14 +238,22 @@ def checkpoint_workspace(configure_queue, requested=None):
         cmd = [config["greenroomBin"], "--queue-dir", config["queueDir"], "submit-command", "--agent-id",
                "kaminos-train-tab", "--repo-root", str(root), "--cwd", str(root), "--output-dir", str(directory),
                "--output-class", "final", "--cooperative-checkpoint", "--route-identity", "kaminos/q4-training-resume", "--", *argv]
-        receipt = {"status": "submitting", "queueDir": config["queueDir"]}
+        receipt = {"status": "submitting", "queueDir": config["queueDir"], "argv": argv}
         write(directory / "submission.json", receipt)
-        submitted = subprocess.run(cmd, capture_output=True, text=True)
-        if submitted.returncode:
-            receipt.update(status="failed", error=submitted.stderr.strip() or submitted.stdout.strip())
+        try:
+            submitted = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as error:
+            receipt.update(status="failed", error=str(error))
         else:
-            job = json.loads(submitted.stdout)["job_id"]
-            receipt.update(status="queued", jobId=job)
+            try:
+                job = json.loads(submitted.stdout)["job_id"]
+                if submitted.returncode or not isinstance(job, str) or not job.isalnum():
+                    raise ValueError("Missing successful queue receipt")
+                receipt.update(status="queued", jobId=job)
+            except (TypeError, ValueError, KeyError):
+                receipt = reconcile_submission(directory, receipt)
+                if submitted.stderr.strip():
+                    receipt["error"] = submitted.stderr.strip()
         write(directory / "submission.json", receipt)
         return dict(result, run=receipt)
 

@@ -32,7 +32,7 @@ async function refresh(resume = false) {
     }
     const shown = run?.checkpoint ?? checkpoint;
     selected = checkpoint.digest;
-    byId('registration').textContent = shown.status === 'completed' ? 'Training complete' : 'Saved at an optimizer boundary';
+    byId('registration').textContent = resumeIssue ? 'Checkpoint requires attention' : shown.status === 'completed' ? 'Training complete' : 'Saved at an optimizer boundary';
     byId('facts').replaceChildren(...facts({
       Projection: shown.projection, Runtime: [shown.backend, shown.vendor].join(' · '),
       Optimizer: shown.optimizer, Examples: shown.examples, 'Saved updates': [shown.update, shown.total].join(' / '),
