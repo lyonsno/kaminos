@@ -51,9 +51,18 @@ export function createPlaceView({showRegionGuides=true,showInsert=true}={}){
   receiver.visible=a.fitted;receiver.position.set(a.center[0],value.height-.015,a.center[1]);const r=receiverRegion(value),u=r.half[0],v=r.half[1];
   [[2*u+.16,.09,.08,0,0,-v-.04],[2*u+.16,.09,.08,0,0,v+.04],[.08,.09,2*v,-u-.04,0,0],[.08,.09,2*v,u+.04,0,0]].forEach((b,i)=>{rim[i].scale.set(...b.slice(0,3));rim[i].position.set(...b.slice(3));});root.updateMatrixWorld(true);
  }
+ function inPlankJoint([x,z]){
+  let below=-Infinity,above=Infinity;
+  for(const {position:[cx,,cz],size:[w,,d]} of plan.boards){
+   if(Math.abs(x-cx)>w/2)continue;
+   if(cz+d/2<=z)below=Math.max(below,cz+d/2);
+   if(cz-d/2>=z)above=Math.min(above,cz-d/2);
+  }
+  return above-below<=.012001;
+ }
  function handlePoint(spec){if(spec.kind==='insert'||spec.kind==='fit'||spec.kind==='fold')return insertHandle.getWorldPosition(new T.Vector3()).toArray();return handles.get(spec.kind==='move'?`${spec.id}:move`:`${spec.id}:${spec.axis}:${spec.sign}`)?.getWorldPosition(new T.Vector3()).toArray();}
  return {root,update,hatches,handlePoint,plan:()=>structuredClone(plan),targets:()=>[...handles.values()].filter(m=>m.visible).concat(insertHandle.visible?[insertHandle,panel]:[]),hostTargets:()=>deckMeshes.filter(m=>m.visible),
-  loadCanalStock(){return stockLoad??=(async()=>{const module=await import('./stockroom-canal-stock-view.mjs');canal=await module.loadCanalStock(root);})();},
+  inPlankJoint,loadCanalStock(){return stockLoad??=(async()=>{const module=await import('./stockroom-canal-stock-view.mjs');canal=await module.loadCanalStock(root);})();},
   foldPoint(angle){const a=model.insert;return root.localToWorld(new T.Vector3(a.center[0]-a.half[0]+2*a.half[0]*Math.cos(angle),model.height+.045+2*a.half[0]*Math.sin(angle),a.center[1])).toArray();},
   dispose(){hatches.dispose();extractor.geometry.dispose();},
  };

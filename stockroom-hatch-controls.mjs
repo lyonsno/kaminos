@@ -38,6 +38,12 @@ export function installHatchGestures({host,view,asset,author,canvas,point,ray,pr
       if(tool()==='cutHatch'){
         const local=view.root.worldToLocal(first.point.clone());
         if(view.hostTargets().includes(first.object) && first.object.name==='Deck boards' && Math.abs(local.y-m.height)<.002)return {kind:'cut'};
+        // The tool cuts a continuous deck, even where the ray sees the side
+        // of a plank through a joint. Never reach through a foreground hit.
+        if(local.y<m.height && view.root.worldToLocal(r.ray.origin.clone()).y>m.height){
+          const at=point(event);
+          if(at && view.inPlankJoint(at))return {kind:'cut'};
+        }
         return null;
       }
       if(feature)return feature;
@@ -61,7 +67,11 @@ export function installHatchGestures({host,view,asset,author,canvas,point,ray,pr
   }
   function begin(event,hit){
     const m=author.model(),start=point(event);
-    if(!start||!hit)return false;
+    if(!start||!hit){
+      if(tool()==='cutHatch')error.textContent='Start the cut on the top of the deck.';
+      return false;
+    }
+    error.textContent='';
     const hatch=m.hatches.find(h=>h.id===hit.id);
     const kind=hit.kind==='cut'?'cut':hit.kind==='rim'&&hatch.edge?'moveHatch':'swingHatch';
     const edge=hatch?.edge??hit.edge;

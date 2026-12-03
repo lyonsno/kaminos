@@ -15,7 +15,7 @@ class Element {
  removeEventListener(name,fn){this.listeners.set(name,(this.listeners.get(name)??[]).filter(row=>row.fn!==fn));}
  append(...nodes){this.children.push(...nodes);for(const node of nodes)node.parentElement=this;}
  setAttribute(){} contains(node){return this===node||this.children.some(child=>child.contains(node));} remove(){}
- setPointerCapture(){} releasePointerCapture(){}
+ setPointerCapture(){} releasePointerCapture(){} hasPointerCapture(){return false;}
  getBoundingClientRect(){return {left:0,top:0,width:1000,height:800,bottom:800};}
  dispatch(name,values={}){
   const e={button:0,buttons:0,pointerId:1,pointerType:'mouse',target:this,...values,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;}};
@@ -36,6 +36,7 @@ function fixture({native=false,edits,canal=false}={}){
  const inputs=initialPlace();inputs.mode='work';inputs.realization='deck';inputs.insert.center=[0,0];inputs.insert.fitted=true;
  if(canal){inputs.canalStock='canal-v1';inputs.regions[0].west=[[-1,0],[1,0]];inputs.insert.fitted=false;}
  const view=createPlaceView(),scene=new T.Scene();scene.add(view.root);
+ host.scene.objects=()=>[{id:'fixture',object:view.root}];
  let gizmo;
  if(native){gizmo=new SceneTransformControls(camera,canvas);scene.add(gizmo.getHelper());gizmo.attach(view.root);gizmo.addEventListener('mouseDown',()=>active=true);gizmo.addEventListener('mouseUp',()=>active=false);}
  const ctl=installPlaceControls({host,session,view,asset:{id:'fixture',root:view.root},inputs,record(){}});scene.updateMatrixWorld(true);tick();
@@ -74,6 +75,18 @@ test('modified selection clicks retain the native viewport route',()=>{
   const point={...f.at([1,1.2,.8]),shiftKey:true};
   for(const name of ['pointerdown','pointerup','click'])f.canvas.dispatch(name,point);
   assert.deepEqual(seen,['pointerdown','pointerup','click']);assert.equal(f.ctl.read().interaction.stage,'idle');
+ }finally{f.dispose();}
+});
+
+test('a cut pressed in the joint between deck boards takes the whole drag',()=>{
+ const f=fixture({canal:true});try{
+  const board=f.ctl.read().plan.boards[4],z=board.position[2]+board.size[2]/2+.006;
+  f.ctl.operations.hatchTool({value:'cutHatch'});
+  const start=f.at([-1.72,1.2,z]),end=f.at([-.8,1.2,z+.48]);
+  f.canvas.dispatch('pointerdown',start);f.move(end.clientX,end.clientY);f.canvas.dispatch('pointerup',end);
+  assert.equal(f.ctl.read().place.hatches.length,1);
+  assert.equal(f.view.inPlankJoint([-1.24,z+.2]),false,'a real opening is not a plank joint');
+  assert.equal(f.view.inPlankJoint([-6,z]),false,'air beyond the board ends stays empty');
  }finally{f.dispose();}
 });
 
