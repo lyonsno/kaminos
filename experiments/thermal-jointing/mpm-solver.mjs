@@ -61,7 +61,9 @@ export function thermalConfig(input={}) {
  if(c.planeStrain&&c.depthPoints!==1&&(c.depthPoints<6||c.depthPoints%2!==0)){
   throw Error('Plane strain requires one transverse point for the section or at least six transverse points in pairs for a periodic slab');
  }
- if(c.starterDepth>=c.heightPoints*THERMAL_POINT_SPACING)throw Error('Starter cut must end above the base');
+ const gpuStarterDepth=Math.fround(c.starterDepth);
+ if(c.starterDepth>0&&gpuStarterDepth<=0)throw Error('Starter cut depth is too small to represent on the GPU');
+ if(gpuStarterDepth>=c.heightPoints*THERMAL_POINT_SPACING)throw Error('Starter cut must end above the base');
  c.count=c.particlesPerAxis*c.heightPoints*c.depthPoints;
  const gridExtent=points=>Math.ceil(points*.5*(1+c.prestrain))+8+2*c.gridPadding;
  c.gridSize=gridExtent(c.particlesPerAxis);

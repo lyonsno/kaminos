@@ -140,7 +140,9 @@ export default {
     while(pending)await pending.catch(()=>{});
     if(disposed)throw Error('Thermal scene disposed');
     const next=thermalConfig({...thermalOptions(config),...patch});
-    if(next.planeStrain&&Object.keys(patch).every(key=>next[key]===config[key]))return read();
+    if(next.planeStrain&&Object.keys(patch).every(key=>next[key]===config[key])){
+     sync();return read();
+    }
     if(!sameThermalAllocation(next,config)){
      playing=false;pending=create(next);sync();
      try{await pending;operations.frame();}
@@ -229,13 +231,15 @@ export default {
    field('Initial lean (°, restarts)','initialLeanDegrees',.25,-90,'Tilt the starting material points over their low edge while the simulation floor stays level. Positive leans toward +X.',1,90);
    field('Phase iterations','phaseIterations',1,1,'Solver iterations for the damage field per material step. More iterations propagate corrections farther without advancing time.');
    field('Steps per batch','batch',1,1,'Steps submitted before the next status update. Lower values return control sooner. See the status line for time per step.');
-   field('Width (points, restarts)','particlesPerAxis',1,4,'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');
+   field('Width (points, restarts)','particlesPerAxis',1,4,config.planeStrain?'Material points across the section. Increasing this preserves the transverse depth and point spacing.':'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');
    field('Thickness (points, restarts)','thicknessPoints',1,0,'Material points from bottom to top. Zero matches the width.');
    field('Grid padding (cells, restarts)','gridPadding',1,0,'Extra grid space on every side. Open motion can continue while all material transfer neighborhoods remain in that space.');
    boxControl=document.createElement('input');boxControl.type='checkbox';
    boxControl.onchange=()=>invoke('setOptions',{boxWalls:boxControl.checked}).catch(failed);
    const boxLabel=document.createElement('label');
-   boxLabel.title='Stop outward motion at the six faces of the original box. The faces stay in place when grid padding changes.';
+   boxLabel.title=config.planeStrain
+    ? 'Stop outward motion at the four in-plane faces of the original specimen. The transverse direction is periodic.'
+    : 'Stop outward motion at the six faces of the original box. The faces stay in place when grid padding changes.';
    boxControl.setAttribute('aria-description',boxLabel.title);boxLabel.append(boxControl,' Box walls');panel.append(boxLabel);
    baseControl=document.createElement('select');baseControl.setAttribute('aria-label','Base support');
    baseControl.title='Pinned holds the lower grid layers in all directions. Sliding floor stops downward motion there and allows lift, with adjustable friction while in contact.';

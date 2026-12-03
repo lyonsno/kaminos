@@ -22,9 +22,11 @@ test('the reduced section and full periodic slab allocate distinct particle and 
   assert.equal(slab.count, 6 * section.count);
   assert.equal(slab.gridNodes, 3 * section.gridNodes);
   assert.throws(() => thermalConfig({ ...specimen, transversePoints: 5 }), /transverse/);
+  assert.throws(() => thermalConfig({ ...specimen, starterDepth: 1e-46 }), /[Ss]tarter cut/);
+  assert.throws(() => thermalConfig({ ...specimen, starterDepth: 3 - 1e-9 }), /[Ss]tarter cut/);
 });
 
-test('the section reproduces the constrained slab under the same cut and cooling', async () => {
+test('the section reproduces the slab under diffuse thermal softening', async () => {
   await withKaminosGpu(async ({ device }) => {
     const section=await createThermalMpm({device,options:specimen});
     let slab;
@@ -63,7 +65,7 @@ test('the section reproduces the constrained slab under the same cut and cooling
           }
         }
       }
-      for (const index of bottomCut) assert.ok(a.particles[index] < .35, 'damage reaches below the starter band');
+      for (const index of bottomCut) assert.ok(a.particles[index] < .35, 'diffuse loading damages points below the starter band');
       assert.ok(a.particles.some((value,index)=>index%PARTICLE_WORDS===7&&value<.3));
       assert.ok(a.particles.some((value,index)=>index%PARTICLE_WORDS===33&&value>.5));
     } finally {
