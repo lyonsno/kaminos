@@ -162,3 +162,23 @@ test('fire field inspector selects the requested emitter for placement, includin
  assert.ok(select,'the inspector must offer the second source');await select.dispatch('click');
  assert.deepEqual(f.calls.at(-1).input,{ids:['source-b'],activeId:'source-b'});
 });
+
+test('source actions respect the worker assembly boundary and reach a placeable ordinary source',async()=>{
+ const THREE=await import('../lib/three.webgpu.js');
+ const {createWorkingScene}=await import('../working-scene.mjs');
+ const {createSceneWorkerAuthoring}=await import('../scene-worker-authoring.mjs');
+ const scene=createWorkingScene();
+ for(const id of ['loose','outlet'])scene.put({id,type:'flame-emitter',label:id,object:new THREE.Group()});
+ scene.setGroups([{id:'burner',label:'Burner',objectIds:['outlet'],assembly:{kind:'burner',roles:{outlet:'outlet'}}}]);
+ const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({objects:scene.objects.map(({id,type,label})=>({id,type,label})),groups:scene.groups,selection:scene.selection})}};
+ const owner=createSceneWorkerAuthoring({THREE,ordinary,fields:()=>[{id:'flame-field'}]});
+ const ctx={assertCurrent(){}},select=input=>owner.commands['scene.select'](input,ctx);
+ assert.equal(select({ids:['outlet']}).ui.selection.activeId,'@group:burner');
+ const f=fixture({call:async(name,input)=>name==='fire.inspect'?{id:input.id,settings:{}}:select(input)});
+ f.setUi(select({ids:['flame-field']}).ui);f.owner.render();await tick();
+ const buttons=f.root.all().filter(el=>el.tagName==='BUTTON');
+ assert.ok(!buttons.some(el=>el.textContent.includes('outlet')),'group selection cannot start a source gesture');
+ assert.ok(f.root.all().some(el=>el.textContent?.includes('Edit Mode')&&el.textContent.includes('outlet')));
+ await buttons.find(el=>el.textContent.includes('loose')).dispatch('click');
+ assert.equal(scene.selection.activeId,'loose');
+});

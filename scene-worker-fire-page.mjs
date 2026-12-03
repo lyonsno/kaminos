@@ -1,6 +1,7 @@
 import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS,flamePropertyApplies,flameEmissionControlApplies,
  flamePropertyInputType,flameControlDisplayValue,flameControlSourceValue,authoredFlameShapeOptions} from './flame-authoring.mjs';
 import {installRelativeNumberDrag} from './scene-control-history.mjs';
+import {assemblySelection} from './scene-assembly.mjs';
 import {volumeControlTooltip} from './volume-control-descriptions.mjs';
 
 // Only accepted descriptors come from the worker. Original controls supply the
@@ -89,12 +90,18 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   root.append(node('h3',domain?'Fire & smoke':'Flame emitter'));
   const scope=node('p',domain?'These settings control the shared fire simulation.':'Emitter & feed controls this source. Appearance, reaction and wind controls affect the shared fire simulation.');scope.className='flame-scope';root.append(scope);
   if(domain){
-   for(const source of readUi().objects.filter(row=>row.type==='flame-emitter')){
+   const {objects,groups=[]}=readUi();
+   for(const source of objects.filter(row=>row.type==='flame-emitter')){
+    const target={ids:[source.id],activeId:source.id};
+    if(assemblySelection(target,groups).activeId!==source.id){
+     root.append(node('p',(source.label||source.id)+' belongs to an assembly. Use assembly Edit Mode in the standard editor to place this emitter.'));
+     continue;
+    }
     const select=node('button','Select emitter · '+(source.label||source.id));
     select.className='btn';select.type='button';select.title='Select this source, then press G to move or S to scale';
     select.onclick=async()=>{
      if(busy()||selection()!=='flame-field')return;
-     try{await call('scene.select',{ids:[source.id],activeId:source.id});}catch(error){report(error.message);}
+     try{await call('scene.select',target);}catch(error){report(error.message);}
     };
     root.append(select);
    }
