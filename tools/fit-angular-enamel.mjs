@@ -34,7 +34,7 @@ await runReported(report,out,'fit-report.json',failure,async()=>{
     const dir=f.reused?raw.baselineCapture:capture,n=pilot.resolution**2*(role==='train'?4:1);assert.equal(f.labels.length,3);
     return {direction:f.direction,geometry:await block(dir,f.geometry,8*n),labels:await Promise.all(f.labels.map(d=>block(dir,d,3*n)))};
   }
-  const sums={baseline:0,control:0,curved:0};let samples=0,skipped=0;
+  const sums={baseline:0,control:0,curved:0};let samples=0,skipped=0,background=0;
   for(const load of pilot.trainLoads){
     assert.match(raw.tileDigests[load],/^[a-f0-9]{64}$/);
     report.phase='fit endpoint '+load;
@@ -51,6 +51,7 @@ await runReported(report,out,'fit-report.json',failure,async()=>{
       const per={baseline:0,control:0,curved:0};let compared=0,missing=0;
       for(let i=0;i<f.geometry.length/8;i++){
         const addr=f.geometry.subarray(i*8,i*8+4);
+        if(addr[0]===-1){background++;continue;}
         for(let k=0;k<pilot.trainKeys.length;k++){
           const key=pilot.trainKeys[k];
           const values={baseline:queryBasis(original,addr,basis,key),control:queryBasis(curved.control,addr,basis,key),curved:queryCurved(curved,addr,d.direction,key)};
@@ -64,6 +65,6 @@ await runReported(report,out,'fit-report.json',failure,async()=>{
       report.scores.push({load,id:d.id,compared,missing,rmse});
     }
   }
-  report.totals={compared:samples,skipped,rmse:Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,Math.sqrt(v/(3*samples))]))};
+  report.totals={compared:samples,skipped,backgroundRays:background,rmse:Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,Math.sqrt(v/(3*samples))]))};
   report.seconds=(Date.now()-start)/1000;report.phase='publish weights';await save('manifest.json',manifest);report.phase='complete';
 });

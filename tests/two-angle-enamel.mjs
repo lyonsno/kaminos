@@ -39,3 +39,9 @@ test('capture directions tolerate numeric transport precision and reject a chang
     assert.equal(matchesDirections(values,sampling.training),perturbation<1e-9);
   }
 });
+test('an actual background ray contributes no coefficients to an enamel owner',async()=>{
+  const {fitDirections}=await import('../experiments/coating-field/curved-fit.mjs');
+  const geometry=new Float32Array([-1,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0]);
+  const records=sampling.training.map(({direction})=>({direction,geometry,labels:Array.from({length:3},()=>new Float32Array([9,9,9,.3,.4,.5]))}));
+  assert.deepEqual([...fitDirections(records).owners.keys()],[0]);
+});

@@ -40,6 +40,7 @@ export function fitDirections(records,n=pilot.chartResolution,withControl=false)
     const products=b.flatMap(v=>b.map(q=>v*q));
     for(let i=0;i<geometry.length/8;i++){
       const address=geometry.subarray(8*i,8*i+4),owner=address[0];
+      if(owner===-1)continue;
       for(const [x,z,w] of corners(address,n)){
         if(w<=0)continue;
         const key=owner+'/'+x+'/'+z;
