@@ -153,3 +153,12 @@ test('a held numeric scrub previews before release and Escape cancels the worker
  assert.equal(edits.at(-1).input.phase,'cancel');assert.equal(edits.at(-1).input.gestureId,edits[0].input.gestureId);
  f.owner.dispose();
 });
+
+test('fire field inspector selects the requested emitter for placement, including scenes with multiple sources',async()=>{
+ const f=fixture();const ui=f.ui();
+ f.setUi({...ui,selection:{ids:['flame-field'],activeId:'flame-field'},objects:[...ui.objects,{id:'source-b',type:'flame-emitter',label:'Torch B'}]});
+ f.owner.render();await tick();
+ const select=f.root.all().find(el=>el.tagName==='BUTTON'&&el.textContent.includes('Torch B'));
+ assert.ok(select,'the inspector must offer the second source');await select.dispatch('click');
+ assert.deepEqual(f.calls.at(-1).input,{ids:['source-b'],activeId:'source-b'});
+});

@@ -224,8 +224,7 @@ export function installScenePlacementTools({
     const line = (a, b, color, opacity = 1, dash = '') => {
       if ([a.x, a.y, b.x, b.y].every(Number.isFinite)) lines += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" opacity="${opacity}" stroke-width="1.3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
     };
-    if (overlaysVisible() && target && (pivotState?.state === 'visible'||reference)) {
-      target.updateWorldMatrix(true, true);
+    if (overlaysVisible() && (pivotState?.state === 'visible'||reference)) {
       const origin = new Vector2(pivotState.x, pivotState.y);
       if(!reference)for (const [a, b] of [[[0, -5], [5, 0]], [[5, 0], [0, 5]], [[0, 5], [-5, 0]], [[-5, 0], [0, -5]]]) line(origin.clone().add(new Vector2(...a)), origin.clone().add(new Vector2(...b)), '#efa544');
       if (current?.axis) {

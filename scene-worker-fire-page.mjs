@@ -88,6 +88,17 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   const domain=selected==='flame-field';
   root.append(node('h3',domain?'Fire & smoke':'Flame emitter'));
   const scope=node('p',domain?'These settings control the shared fire simulation.':'Emitter & feed controls this source. Appearance, reaction and wind controls affect the shared fire simulation.');scope.className='flame-scope';root.append(scope);
+  if(domain){
+   for(const source of readUi().objects.filter(row=>row.type==='flame-emitter')){
+    const select=node('button','Select emitter · '+(source.label||source.id));
+    select.className='btn';select.type='button';select.title='Select this source, then press G to move or S to scale';
+    select.onclick=async()=>{
+     if(busy()||selection()!=='flame-field')return;
+     try{await call('scene.select',{ids:[source.id],activeId:source.id});}catch(error){report(error.message);}
+    };
+    root.append(select);
+   }
+  }
   const groups=domain?FLAME_PROPERTY_GROUPS.filter(group=>group.scope!=='emitter'):[...FLAME_PROPERTY_GROUPS.filter(group=>group.scope==='emitter'),...FLAME_EMITTER_QUICK_GROUPS];
   const mode={toneMapping:value('volume-tone-mapping'),intermediateMode:value('volume-world-smoke-intermediate'),
    supportActive:!!settings&&(['volume-boundary-sidecar-view','volume-reaction-live-view'].some(key=>value(key)!==undefined&&!['off','boundary_fire'].includes(value(key)))||value('volume-raymarch-mode')==='numerical'&&Number(value('volume-flame-priority'))>0)};
