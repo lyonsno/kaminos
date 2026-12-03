@@ -4,7 +4,7 @@ import {rotate} from './volume-model.mjs';
 
 // Each ray intersects the actual rotated half spaces. A connected stack can
 // block shallow runoff. Water can pass under a slab with a clear basal opening.
-function bedObstruction(g,bodies,poses,exported,contact){
+export function bedObstruction(g,bodies,poses,exported,contact){
  const columns=new Map(),N=g.n*g.n,obstruction=new Float64Array(N),blocked=new Float64Array(N);
  for(const [b,body] of bodies.entries()){
   if(exported[b])continue;
