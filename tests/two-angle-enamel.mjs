@@ -31,3 +31,11 @@ test('six learned terms recover an off-center peak and distinguish equal-X rays'
   const v=z=>f.queryCurved(model,[0,0,0,0],[.2,-Math.sqrt(.96-z*z),z],0)[0];
   assert.ok(v(-.15)>v(.4) && v(-.15)>v(-.5));
 });
+test('capture directions tolerate numeric transport precision and reject a changed direction',async()=>{
+  const {matchesDirections}=await import('../experiments/coating-field/angular-sampling.mjs');
+  for(const perturbation of [1e-15,.01]){
+    const values=structuredClone(sampling.training);
+    values[3].direction[0]+=perturbation;
+    assert.equal(matchesDirections(values,sampling.training),perturbation<1e-9);
+  }
+});

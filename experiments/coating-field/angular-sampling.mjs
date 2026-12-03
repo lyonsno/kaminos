@@ -15,3 +15,11 @@ export function rayAt(x,z,direction){
   const h=1.2,t=-h/direction[1];
   return {origin:[x-t*direction[0],h,z-t*direction[2]],direction};
 }
+
+// Chromium and Node can differ in the last bit of their trig implementations.
+export function matchesDirections(actual,design){
+  return Array.isArray(actual)&&actual.length===design.length&&design.every((d,i)=>{
+    const a=actual[i];return a?.id===d.id && a.legacyTilt===d.legacyTilt &&
+      Array.isArray(a.direction)&&a.direction.length===3&&d.direction.every((v,j)=>Number.isFinite(a.direction[j])&&Math.abs(v-a.direction[j])<1e-9);
+  });
+}

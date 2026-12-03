@@ -18,7 +18,6 @@ function checked(settings){
 }
 export default {id,title,async create({host,inputs={},record,updateInputs}){
   let settings=checked(Object.fromEntries(Object.keys(defaults).map(k=>[k,inputs[k]??defaults[k]])));
-  if(settings.mode==='compare'){settings.u=0;settings.v=0;}
   const study=await loadPilot('/assets/tracked-coating-pilot/manifest.json');
   if(study.manifest.fieldRevision!==pilot.fieldRevision)throw Error('The learned viewport requires the corrected coating geometry');
   const original=createLiveAppearance(await Promise.all([0,1].map(load=>study.model('tracked',load))));
@@ -33,7 +32,11 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     get material(){return active==='curved'?curved.material:original.material;},
     attachAttributes:original.attachAttributes,
     mountComparisonDisplay(context){return mountComparisonMeshes(context,this);},
-    update(state){active=state.mode;original.update(state);curved?.update(state);},
+    update(state){
+      active=state.mode;
+      const effective=active==='compare'?{...state,u:0,v:0}:state;
+      original.update(effective);curved?.update(effective);
+    },
     dispose(){original.dispose();curved?.dispose();}
   };
   try{await ensure(active);appearance.update(settings);}catch(error){appearance.dispose();throw error;}
@@ -51,26 +54,26 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     scene=await experiment.create({host,record,inputs:{source:{cycle:settings.load,repeat:true},view:inputs.view??initialView,viewPair:inputs.viewPair,keyAngle:settings.key,
       bounces:pilot.bounces,environment:pilot.environment,scale:.65,tracing:traces(settings.mode)}});
   }catch(error){appearance.dispose();throw error;}
-  const controls=[],drags=[];let status;
+  const controls=[],drags=[];let status,columnLabels;
   const read=()=>{
     const s=scene.read();
     return {schema:'kaminos.live-trained-coating.v1',...settings,view:s.view,viewPair:s.viewPair,objectId:s.objectId,visibility:'current deformed triangles',capture:study.manifest.captureRevision,
       modelBlocks:settings.mode==='curved'?curvedStudy.manifest.model.map(r=>r.sha256):settings.mode==='teacher'?[]:[0,1].map(l=>study.manifest.model['tracked-'+l].sha256),
-      ...(settings.mode==='compare'?{curvedBlocks:curvedStudy.manifest.model.map(r=>r.sha256)}:{}),
+      ...(settings.mode==='compare'?{effectiveOxideShift:[0,0],curvedBlocks:curvedStudy.manifest.model.map(r=>r.sha256)}:{}),
       route:{learned:'live GPU material-address regression',teacher:'four-bounce path tracer',curved:'two-angle quadratic GPU regression',compare:'original | four-bounce teacher | two-angle quadratic'}[settings.mode],
       teacherSamples:s.configuration.tracing?(s.effective?.samples??0):null,failure:s.failure};
   };
   function sync(){
     for(const [k,input] of controls){
-      if(document.activeElement!==input || input.tagName==='SELECT')input.value=settings[k];
+      if(document.activeElement!==input || input.tagName==='SELECT')input.value=traces(settings.mode)&&(k==='u'||k==='v')?0:settings[k];
       if(k==='u'||k==='v')input.disabled=traces(settings.mode);
     }
+    if(columnLabels)columnLabels.hidden=settings.mode!=='compare';
     if(status)status.textContent={teacher:'Four-bounce teacher · original oxide coordinates',learned:'One-angle linear fit',curved:'Two-angle quadratic fit',compare:'Left: original · Center: teacher · Right: two-angle. Orbit or drag the key to move all three.'}[settings.mode];
   }
   async function configure(patch){
     if(!patch||Object.keys(patch).some(k=>!(k in defaults)))throw Error('Unknown live coating setting');
     const next=checked({...settings,...patch});
-    if(next.mode==='compare'){next.u=0;next.v=0;}
     await ensure(next.mode);
     if(next.load!==settings.load)await scene.operations.source({cycle:next.load});
     appearance.update(next);
@@ -87,7 +90,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     chain=op.catch(()=>{});return op;
   }
   return {read,operations:{firstHits:scene.operations.firstHits,query:scene.operations.query,pickViewPair:args=>{
-    if(settings.mode==='compare' && args?.ndc){const [x,y]=args.ndc;args={...args,ndc:[x+(x<-1/3?2/3:x>=1/3?-2/3:0),y]};}
+    if(settings.mode==='compare' && args?.ndc?.length===2 && Math.abs(args.ndc[0])<=1){const [x,y]=args.ndc;args={...args,ndc:[x+(x<-1/3?2/3:x>=1/3?-2/3:0),y]};}
     return compare('pickViewPair',args);},showViewPair:args=>compare('showViewPair',args),configure:apply,frame:()=>scene.operations.frame()},mount({root,document,invoke}){
     const panel=document.createElement('section');panel.className='coating-fit-controls';
     const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./coating-field/fit.css',import.meta.url).href;root.append(style,panel);
@@ -105,8 +108,13 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       input.oninput=()=>{if(input.value.trim()&&input.validity.valid)change({[name]:input.valueAsNumber});};input.onblur=sync;
       row.append(grip,input);panel.append(row);controls.push([name,input]);drags.push(host.controls.installNumberDrag({input,grip,step}));
     }
+    columnLabels=document.createElement('div');columnLabels.className='coating-compare-legend';
+    columnLabels.setAttribute('aria-hidden','true');
+    for(const name of ['Original','Teacher','Two-angle']){const entry=document.createElement('span');entry.textContent=name;columnLabels.append(entry);}
+    const canvas=host.scene.rendering().renderer.domElement;
+    canvas.parentElement.append(columnLabels);
     status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
     const details=document.createElement('details');const sum=document.createElement('summary');sum.textContent='What the fit follows';
     const note=document.createElement('p');note.textContent='Orbit and zoom freely. The original uses one camera component. The quadratic uses both horizontal components of the local view ray. Its 13 training directions reach 68° from the specimen normal. Both fits share three light angles and two peel loads. Compare all three shows the center crop at identical magnification and original oxide coordinates. U and V slide the oxide appearance in tile units. Each paint flake keeps its own address.';details.append(sum,note);panel.append(details);scene.mountComparison({root:panel,document,invoke},()=>({...settings}));sync();
-  },async dispose(){await chain;for(const drag of drags)drag?.dispose?.();try{await scene.dispose();}finally{appearance.dispose();}}};
+  },async dispose(){await chain;columnLabels?.remove();for(const drag of drags)drag?.dispose?.();try{await scene.dispose();}finally{appearance.dispose();}}};
 }};

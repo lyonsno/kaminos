@@ -1,4 +1,4 @@
-import {training,held} from './angular-sampling.mjs';
+import {training,held,matchesDirections} from './angular-sampling.mjs';
 import {pilot,admitPilot,openModel,queryLocal} from './tracked-fit.mjs';
 
 function loadBlocks(url){
@@ -29,7 +29,7 @@ export async function loadCurved(manifestURL,original){
   if(m.schema!=='kaminos.curved-enamel.v1'||m.phase!=='complete'||m.route!=='hardware'||
     m.fieldRevision!==original.fieldRevision||m.baselineRevision!==original.captureRevision||
     JSON.stringify(m.baselineBlocks)!==JSON.stringify(baseline)||m.chartResolution!==pilot.chartResolution||
-    JSON.stringify(m.training)!==JSON.stringify(training)||JSON.stringify(m.held)!==JSON.stringify(held)||
+    !matchesDirections(m.training,training)||!matchesDirections(m.held,held)||
     !Array.isArray(m.model)||m.model.length!==2||m.model[0]?.file===m.model[1]?.file)throw Error('Two-angle weights do not match the live enamel experiment');
   const block=loadBlocks(url);
   return {manifest:m,models:await Promise.all(m.model.map(async row=>openModel(await block(row),m.chartResolution,6)))};
