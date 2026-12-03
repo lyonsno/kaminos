@@ -31,6 +31,14 @@ try {
 }
 ```
 
+## Coarse fluid grids can drive subgrid optical flame
+
+Live fire and smoke run out of resolution quickly on an interactive Eulerian grid, and learned models have not held up well for flame dynamics here. Instead of asking a neural model to invent fire, Kaminos pairs the live Eulerian combustion and velocity grid with a continuously refreshed reactive Lagrangian optical integrator ([`docs/reactive-lagrangian-optical-integrator.md`](docs/reactive-lagrangian-optical-integrator.md)). Local observations seed optical carriers with emission, extinction, and support; the carriers ride the coarse flow field and evolve between refreshes so fine soot curls and flame detail survive without stepping the whole fluid grid at high resolution.
+
+![Side-by-side comparison inside the same live fire and smoke domain box: on the left, the Eulerian grid baseline blurs into diffuse haze and stippled glow; on the right, the reactive Lagrangian optical integrator preserves crisp billowing dark smoke curls, internal amber illumination, and a bright combustion core.](docs/readme-assets/flame-integrator-ab.jpg)
+
+*Same live fluid domain compared across integrators in the workbench: Eulerian grid baseline (left) versus the reactive Lagrangian optical integrator (right). Subgrid super-resolution applies to the optical representation riding the coarse velocity field rather than claiming a higher-resolution fluid solve.*
+
 ## Rough geometry can steer generation across whole art styles
 
 Prompting a 3D model from text alone rarely puts ports, slots, or clearances where a real scene needs them. Conditioning image generation on minimal CAD blockouts lets a few authored features survive a complete change of visual world.
@@ -45,15 +53,19 @@ Even sparser guides work when only the openings matter. Two gray rings with a bl
 
 *Minimal ring guides fixing intake and exhaust openings while the model invents the surrounding housing.*
 
-## Offline integrals train live materials, and simulation drives them
+## Offline path-traced teachers can train live WebGPU materials
 
-Some surface behavior is too expensive to path-trace on every interactive frame, like dense micro-geometry, multi-bounce scattering, or weathered coatings. Kaminos runs offline path-traced teachers over explicit geometry, fits compact neural appearance networks ([`docs/neumip.md`](docs/neumip.md)), and evaluates them live in WebGPU under ordinary point, spot, and directional scene lights on curved carriers.
-
-The loop also runs in the opposite direction. Coarse live simulations of fire, smoke, granular soil, and water can drive cheap learned surfaces and optical carriers ([`docs/reactive-lagrangian-optical-integrator.md`](docs/reactive-lagrangian-optical-integrator.md)), while surface-splat assets ([`docs/surface-splat-assets.md`](docs/surface-splat-assets.md)) split dense optical rendering from simpler triangle proxies that handle physics, shadows, and editing. Keeping offline teachers, neural shaders, procedural GPU controls, and live solvers in one workbench makes it possible to measure where one representation can feed the next.
+Some surface behavior is too expensive to path-trace on every interactive frame, like dense micro-geometry, multi-bounce under-lip scattering, or weathered coatings. Kaminos runs offline path-traced teachers over explicit geometry, fits compact neural appearance networks ([`docs/neumip.md`](docs/neumip.md)), and evaluates them live in WebGPU under moving scene lights on curved or deforming carriers.
 
 ![Four panels showing a 720-blade path-traced grass ribbon teacher patch on the left, followed by three dark-lit views of a live WebGPU NeuMIP grass shader evaluated on a sphere under two light angles and wrapped onto a folded surface.](docs/readme-assets/neural-grass-strip.jpg)
 
 *Left: a 720-blade path-traced grass teacher patch in the workbench. Right: an early WebGPU NeuMIP shader trained from the grass-ribbon teacher, evaluated on a curved sphere under shifting directional light and wrapped onto a folded carrier.*
+
+The same teacher-to-live-shader loop extends to layered, deforming surfaces. For peeling turquoise enamel over rusted oxide, each paint flake keeps its own tracked surface coordinates on the posed mesh while a trained WebGPU coating replaces the four-bounce path-traced light integral across light angles, peel loads, and sliding oxide coordinates.
+
+![A 2 by 2 comparison of turquoise enamel flakes curling off rusted oxide steel: four-bounce path-traced teacher on the left versus the live trained WebGPU coating on the right, shown at minus 60 degrees with full peel load on the top row and plus 60 degrees grazing angle with interpolated 0.785 peel load on the bottom row.](docs/readme-assets/peeling-enamel-2x2.jpg)
+
+*Four-bounce path-traced teacher (left) versus live trained WebGPU coating with tracked per-flake coordinates (right), compared at `-60°` / full peel load `1.0` (top) and `+60°` grazing light / interpolated peel load `0.785` (bottom).*
 
 ## Generated geometry can go back into working mechanisms
 
@@ -85,11 +97,11 @@ SHADER_HERDER_STRICT_METAL=1 npm test -- --only tests/volume-flow-reconstruction
 
 ## Across the workbench
 
-![A 2 by 5 contact strip of Kaminos workbench studies showing a piston-linked iron kiln, reactive optical fire, MLS water colliding with live flame, NeuMIP rock on a generated kiln, a burning bear, live creature skeleton articulation, surfel grass terraces, Grand Staircase rock benches, articulated burner arms, and live WebGPU SSGI reflections.](docs/readme-assets/workbench-banner.jpg)
+![A 2 by 5 contact strip of Kaminos workbench studies showing MLS water colliding with live flame, live adaptive Grist granular soil, an 18-sample path-traced Grist whole-tray integral, Flumpf ash settling on Gothic kilns, phase-field MPM cooling-front thermal cracks, NeuMIP rock on a generated kiln, a burning bear, live creature skeleton articulation, Grand Staircase rock benches, and live WebGPU SSGI reflections.](docs/readme-assets/workbench-banner.jpg)
 
-*Top row: piston-linked iron kiln, reactive optical fire, MLS water hitting live flame, NeuMIP rock on a generated kiln, and a burning bear. Bottom row: live creature skeleton articulation, surfel grass terraces, Grand Staircase live GPU geology, articulated burner arms, and live WebGPU SSGI reflections.*
+*Top row: MLS water hitting live flame, live adaptive Grist granular soil, an 18-sample path-traced Grist whole-tray integral, Flumpf ash settling on Gothic kilns, and phase-field MPM cooling-front thermal cracks. Bottom row: NeuMIP rock on a generated kiln, a burning bear, live creature skeleton articulation, Grand Staircase live GPU geology, and live WebGPU SSGI reflections.*
 
-All of these studies run in the same WebGPU scene and on the same device. Outputs from one experiment become inputs to another, so generated meshes take neural relief or live combustion, water jets collide with active fire, and procedural landscapes sit beside rigged creatures and reconstructed parts. Pieces that survive those handoffs graduate into standalone packages.
+All of these studies share the same WebGPU workbench and scene architecture. Outputs from one experiment become inputs to another, so generated meshes take neural relief or live combustion, water jets collide with active fire, surface-splat assets ([`docs/surface-splat-assets.md`](docs/surface-splat-assets.md)) pair dense optical rendering with triangle proxies, and granular soil or cooling rock sit beside rigged creatures and reconstructed parts. Pieces that survive those handoffs graduate into standalone packages.
 
 ## Run locally
 
