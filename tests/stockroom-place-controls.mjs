@@ -24,7 +24,7 @@ class Element {
   return e;
  }
 }
-function fixture({native=false,edits}={}){
+function fixture({native=false,edits,canal=false}={}){
  const win=new Element(),queue=new Map();let serial=0,tick,active=false;
  win.requestAnimationFrame=fn=>{queue.set(++serial,fn);return serial;};win.cancelAnimationFrame=id=>queue.delete(id);
  win.kaminosSceneEdits=edits??{state:()=>({active})};
@@ -34,6 +34,7 @@ function fixture({native=false,edits}={}){
  const session={redraw(){},onFrame(fn){tick=fn;return ()=>{};},readView(){return {};}};
  const host={controls:{document:doc},scene:{renderer:()=>({domElement:canvas}),camera:()=>camera,navigation:()=>({state:()=>({gesture:null}),cancel(){}})}};
  const inputs=initialPlace();inputs.mode='work';inputs.realization='deck';inputs.insert.center=[0,0];inputs.insert.fitted=true;
+ if(canal){inputs.canalStock='canal-v1';inputs.regions[0].west=[[-1,0],[1,0]];inputs.insert.fitted=false;}
  const view=createPlaceView(),scene=new T.Scene();scene.add(view.root);
  let gizmo;
  if(native){gizmo=new SceneTransformControls(camera,canvas);scene.add(gizmo.getHelper());gizmo.attach(view.root);gizmo.addEventListener('mouseDown',()=>active=true);gizmo.addEventListener('mouseUp',()=>active=false);}
@@ -73,6 +74,19 @@ test('modified selection clicks retain the native viewport route',()=>{
   const point={...f.at([1,1.2,.8]),shiftKey:true};
   for(const name of ['pointerdown','pointerup','click'])f.canvas.dispatch(name,point);
   assert.deepEqual(seen,['pointerdown','pointerup','click']);assert.equal(f.ctl.read().interaction.stage,'idle');
+ }finally{f.dispose();}
+});
+
+test('Escape out of a canal hatch tool does not arm the hidden insert',()=>{
+ const f=fixture({canal:true});try{
+  f.ctl.operations.hatchTool({value:'cutHatch'});
+  f.win.dispatch('keydown',{key:'Escape'});
+  const before=f.ctl.read().place;
+  const onDeck=f.at([.1,1.2,0]);f.canvas.dispatch('pointerdown',onDeck);
+  assert.equal(f.ctl.read().interaction.stage,'idle','ordinary deck press is not an invisible fit');
+  assert.deepEqual(f.ctl.read().place,before);
+  const onRun=f.at([-3.05,1.2,0]);f.move(onRun.clientX,onRun.clientY);
+  assert.ok(f.ctl.read().interaction.span,'Escape returns to the visible pull tool');
  }finally{f.dispose();}
 });
 

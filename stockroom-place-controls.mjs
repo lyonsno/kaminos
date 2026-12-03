@@ -9,6 +9,7 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
  const shared=edits?.register ? {depth:()=>edits.state().undoCount,undo:()=>edits.undo(),
   record:(before,after)=>edits.recordApplied(historyId,before,after,'Edit Stockroom dock')}:null;
  const author=createPlaceAuthoring(inputs,shared);
+ const canal=!!author.model().canalStock;
  const listeners=[],listen=(node,name,fn,opts)=>{node.addEventListener(name,fn,opts);listeners.push(()=>node.removeEventListener(name,fn,opts));};
  let tool=entryTool??'material',reach=.48,drag=null,secondary=null,middle=false,hover=null,lastCamera='',pendingEvent=null,raf=null,domainPress=false;
  const overlay=document.createElement('div');overlay.dataset.sceneOwnerOverlay='';overlay.dataset.placeOverlay='';overlay.style.cssText='position:absolute;pointer-events:none;z-index:6;overflow:hidden';viewport.append(overlay);
@@ -67,6 +68,7 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
  function left(event){
   if(span.enabled()){span.down(event);return;}
   if(hatch.down(event)||hatch.enabled())return;
+  if(canal)return;
   if(event.button===0)domainPress=false;
   if(window.kaminosSceneEdits.state().active){if(drag){drag.start=null;drag.screen=null;}return;}
   if(event.button!==0||event.target!==canvas||event.shiftKey||navigation.state().gesture)return;act(()=>{flush();if(drag){if(!drag.valid)throw Error('Return to a valid preview before accepting');operations.commit();}
@@ -85,7 +87,7 @@ export function installPlaceControls({host,session,view,asset,record,inputs,entr
  listen(viewport,'contextmenu',event=>{if(event.target===canvas||overlay.contains(event.target)){event.preventDefault();event.stopImmediatePropagation();}},true);
  listen(window,'keydown',event=>{if(event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;if(span.busy()&&(event.key==='Escape'||((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'))){event.preventDefault();event.stopImmediatePropagation();span.cancel();return;}if(hatch.enabled() && (event.ctrlKey||event.metaKey) && event.key.toLowerCase()==='z' && !event.shiftKey && (hatch.busy()||(!shared && author.read().depth))){
   event.preventDefault();event.stopImmediatePropagation();if(hatch.busy())hatch.cancel();else goBack();return;
- }if(event.key==='Escape'&&hatch.busy()){event.preventDefault();hatch.cancel();return;}if(event.key==='Escape'){event.preventDefault();if(hatch.enabled()){hatch.cancel();tool='fit';sync();}else goBack();}if(event.key==='Tab'&&drag){event.preventDefault();event.stopImmediatePropagation();}},true);
+ }if(event.key==='Escape'&&hatch.busy()){event.preventDefault();hatch.cancel();return;}if(event.key==='Escape'){event.preventDefault();if(hatch.enabled()){hatch.cancel();tool=canal?'spanLong':'fit';sync();}else goBack();}if(event.key==='Tab'&&drag){event.preventDefault();event.stopImmediatePropagation();}},true);
  const unsubscribe=session.onFrame(()=>{view.root.updateWorldMatrix(true,false);const key=[...camera.matrixWorld.elements,...camera.projectionMatrix.elements,...view.root.matrixWorld.elements].join(',');if(key!==lastCamera){lastCamera=key;if(drag){drag.start=null;drag.screen=null;}if(span.enabled()){span.cancel();span.clear();}gizmo.visible=false;}layout();});
  const operations={hatchTool({value}){
    if(!['cutHatch','workHatch'].includes(value))throw Error('Choose a hatch tool');
