@@ -4,6 +4,36 @@ import {PARTICLE_WORK_FLAGS} from '../volume-particle-work.mjs';
 import {bindParticleNumber} from '../particle-number-control.mjs';
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
 export default {
+ async createWorker({host,inputs={},updateInputs}){
+  const flame=host.flame;
+  if(Object.keys(inputs).some(key=>key!=='particles')||
+   Object.keys(inputs.particles??{}).some(key=>key!=='enabled'))throw Error('The worker comparison supports the particle integrator toggle only');
+  const before=await flame.readOpticalParticles();
+  let enabled=inputs.particles?.enabled??true;
+  await flame.setOpticalParticles({enabled});
+  let stop=()=>{};
+  async function setEnabled(value){
+   await flame.setOpticalParticles({enabled:value});enabled=value;updateInputs({particles:{enabled}});return enabled;
+  }
+  return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setPaused:flame.setPaused},
+   mount({root,document,invoke}){
+    const label=document.createElement('label'),toggle=document.createElement('input'),status=document.createElement('p');
+    toggle.type='checkbox';toggle.checked=enabled;
+    label.append(toggle,' Use particle integrator');root.append(label,status);
+    let disposed=false,timeout;
+    async function refresh(){
+     try{const {effective,reason}=await flame.readOpticalParticles();if(!disposed)status.textContent=effective==='world-optical-particles'?'Rendering with optical particles':reason??effective;}
+     catch(error){if(!disposed)status.textContent=error.message;}
+     if(!disposed)timeout=setTimeout(refresh,1000);
+    }
+    toggle.onchange=async()=>{toggle.disabled=true;try{await invoke('setEnabled',toggle.checked);}
+     catch(error){toggle.checked=enabled;status.textContent=error.message;}finally{toggle.disabled=false;}};
+    void refresh();stop=()=>{disposed=true;clearTimeout(timeout);};
+   },
+   async dispose(){stop();if(flame.read().active)await flame.setOpticalParticles({enabled:before.settings.enabled});}
+  };
+ },
+
  id:'optical-particles',title:'A Reactive Lagrangian Optical Integrator for Subgrid Flame Super-Resolution',
  async create({host,inputs={},record,updateInputs}){
   let settings=opticalParticleSettings({enabled:true,...inputs.particles});

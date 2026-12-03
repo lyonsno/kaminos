@@ -1,15 +1,19 @@
 import { CIE_1931_2DEG } from './cie-1931-observer.mjs';
 
+const radiationConstant = 6.62607015e-34 * 299792458 / 1.380649e-23;
+const wavelengths = CIE_1931_2DEG.map(([nm, x, y, z]) => {
+  const meters = nm * 1e-9;
+  return {meters, metersToFifth: meters ** 5, x, y, z};
+});
+
 // Planck spectral radiance integrated against the complete CIE 1931 observer.
 // Relative XYZ: the common 2hc² factor cancels on luminance normalization.
 // This is thermal chromaticity, NOT a calibrated combustion temperature/energy model.
 export function blackbodyXYZ(kelvin) {
   if (!Number.isFinite(kelvin) || kelvin <= 0) throw new Error('invalid blackbody temperature');
   const xyz = [0, 0, 0];
-  const c2 = 6.62607015e-34 * 299792458 / 1.380649e-23;
-  for (const [nm, x, y, z] of CIE_1931_2DEG) {
-    const m = nm * 1e-9;
-    const power = 1 / (m ** 5 * Math.expm1(c2 / (m * kelvin)));
+  for (const {meters, metersToFifth, x, y, z} of wavelengths) {
+    const power = 1 / (metersToFifth * Math.expm1(radiationConstant / (meters * kelvin)));
     xyz[0] += power * x; xyz[1] += power * y; xyz[2] += power * z;
   }
   return xyz;
@@ -18,7 +22,9 @@ export const linearLuminance = rgb => rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2]
 export const srgbToLinear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 export const linearToSrgb = v => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
 export function thermalLinearRGB(kelvin) {
-  const xyz = blackbodyXYZ(kelvin);
+  return relativeLinearRGB(blackbodyXYZ(kelvin));
+}
+function relativeLinearRGB(xyz) {
   const [x, y, z] = xyz.map(v => v / xyz[1]);
   const rgb = [3.2406*x - 1.5372*y - 0.4986*z, -0.9689*x + 1.8758*y + 0.0415*z, 0.0557*x - 0.2040*y + 1.0570*z];
   const luminance = linearLuminance(rgb);
@@ -35,7 +41,8 @@ const referencePower = blackbodyXYZ(1900)[1];
 // RGB retains the mode-1 ABI; w preserves actual relative power for mode 2.
 export const THERMAL_LUT = new Float32Array(Array.from({ length: THERMAL_LUT_COUNT }, (_, i) => {
   const kelvin = THERMAL_LUT_MIN + i * THERMAL_LUT_STEP;
-  return [...thermalLinearRGB(kelvin), blackbodyXYZ(kelvin)[1] / referencePower];
+  const xyz = blackbodyXYZ(kelvin);
+  return [...relativeLinearRGB(xyz), xyz[1] / referencePower];
 }).flat());
 export function sampleThermalLUT(kelvin) {
   const position = (Math.max(THERMAL_LUT_MIN, Math.min(THERMAL_LUT_MAX, kelvin)) - THERMAL_LUT_MIN) / THERMAL_LUT_STEP;

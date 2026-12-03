@@ -251,3 +251,20 @@ test('changing selection between fire preview and release restores the original 
  await assert.rejects(fire('commit'),/Select this fire object/);
  assert.equal(value,6);assert.equal(edits.state().active,null);assert.equal(edits.state().undoCount,0);
 });
+
+test('worker optical settings distinguish a request from the effective renderer',async()=>{
+ const f=fixture();let settings={enabled:false};
+ f.volume.opticalParticleSettings=()=>settings;
+ f.volume.setOpticalParticles=patch=>(settings={...settings,...patch});
+ f.volume.opticalParticleState=()=>({effective:'off',reason:'requires-ordinary-emissive-beauty'});
+ await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ try{
+  const write=f.resources.foregroundCommands['fire.setOpticalParticles'];
+  assert.equal(typeof write,'function','the active worker must own optical settings');
+  assert.throws(()=>write({enabled:true,burnTime:4},f.ctx),/toggle/);
+  write({enabled:true},f.ctx);
+  const state=f.resources.commands['fire.readOpticalParticles']({},f.ctx);
+  assert.equal(state.settings.enabled,true);assert.equal(state.effective,'off');assert.match(state.reason,/beauty/);
+ }finally{await f.resources.retire(f.ctx);}
+});

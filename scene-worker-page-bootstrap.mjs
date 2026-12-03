@@ -101,6 +101,12 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
  const flame=Object.freeze({
   read:()=>({...playbackState()}),
   subscribe(listener){playbackListeners.add(listener);return ()=>playbackListeners.delete(listener);},
+  async readOpticalParticles(){
+   return (await page.request('fire.readOpticalParticles',{}).completion).output;
+  },
+  async setOpticalParticles(settings){
+   return (await page.request('fire.setOpticalParticles',settings).completion).output.value;
+  },
   async setPaused(paused){
    if(page.read().phase!=='active')throw Error('Worker scene playback is unavailable');
    const {output}=await page.request('fire.pause',{paused}).completion;

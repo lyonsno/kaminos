@@ -253,6 +253,11 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    },
   },
   foregroundCommands:{
+   'fire.setOpticalParticles'(settings,ctx){
+    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
+    if(typeof settings?.enabled!=='boolean'||Object.keys(settings).length!==1)throw Error('Expected a Boolean particle integrator toggle');
+    return volume.setOpticalParticles({enabled:settings.enabled});
+   },
    'fire.pause'({paused}={},ctx){
     check(ctx);
     if(typeof paused!=='boolean')throw Error('Fire playback requires a Boolean');
@@ -262,7 +267,11 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'water.pause'({paused}={},ctx){check(ctx);if(typeof paused!=='boolean')throw Error('Water pause requires a Boolean');if(!waterFeature.host)throw Error('Release water before changing playback');waterFeature.setPaused(paused);return {ui:{water:readWater()}};},
    'water.reset'(_input,ctx){check(ctx);if(!waterFeature.setup)throw Error('Add a water source');waterSignature=null;waterFeature.reset();syncTransport();return {ui:{water:readWater()}};},
   },
-  commands:{'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
+  commands:{'fire.readOpticalParticles'(_input,ctx){
+   check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
+   const {effective,reason}=volume.opticalParticleState();
+   return {settings:volume.opticalParticleSettings(),effective,reason};
+  },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
   async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)await volume.setActive(false);await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };
  return shell;
