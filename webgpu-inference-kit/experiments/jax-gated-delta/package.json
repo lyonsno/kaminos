@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test.mjs q4-test.mjs training-test.mjs training-runner-test.mjs packed-test.mjs checkpointed-recurrence-test.mjs browser-runner-test.mjs blockwise-attention-test.mjs qwen-layer-test.mjs qwen-vocabulary-loss-test.mjs"
+    "test": "node --test test.mjs q4-test.mjs training-test.mjs training-runner-test.mjs packed-test.mjs checkpointed-recurrence-test.mjs browser-runner-test.mjs blockwise-attention-test.mjs qwen-layer-test.mjs qwen-vocabulary-loss-test.mjs qwen-adapter-step-test.mjs"
   },
   "dependencies": {
     "@jax-js/jax": "0.1.27"

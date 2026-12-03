@@ -63,7 +63,7 @@ try{
   report.requested={backend:'webgpu',vendor:args['expected-vendor'],projection:run.projection??'reference'};
   report.phase='source';await persist();
   const customJax=args['jax-module']?await fs.readFile(args['jax-module']):null;
-  const names=['training.mjs','q4-lora.mjs','q4-checks.mjs','q4-reference.mjs','reference.mjs'];
+  const names=['training.mjs','adamw.mjs','q4-lora.mjs','q4-checks.mjs','q4-reference.mjs','reference.mjs'];
   report.source={commit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),files:{},jax:customJax?{kind:'bundle',sha256:hash(customJax)}:JSON.parse(await fs.readFile(path.join(root,'node_modules/@jax-js/jax/package.json'))).version};
   for(const name of [...names,'training-runner.mjs'])report.source.files[name]=hash(await fs.readFile(path.join(root,name)));
   let resume;

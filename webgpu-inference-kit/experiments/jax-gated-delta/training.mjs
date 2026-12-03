@@ -1,3 +1,4 @@
+import {adamWTreeUpdate} from './adamw.mjs';
 import {createQ4LoraProjection} from './q4-lora.mjs';
 import {q4Arrays} from './q4-checks.mjs';
 
@@ -79,14 +80,8 @@ export async function createQ4Trainer(jax,run,backend,resume){
   const gradient=jax.valueAndGrad(loss),o=run.optimizer;
   const update=jax.jit((p,m,v,input,base,target,c1,c2)=>{
     const [value,g]=gradient({input,a:p.a.ref,b:p.b.ref},base,target);
-    g.input.dispose();const next={params:{},m:{},v:{},value};
-    for(const k of ['a','b']){
-      const mm=m[k].mul(o.beta1).add(g[k].ref.mul(1-o.beta1));
-      const vv=v[k].mul(o.beta2).add(np.square(g[k]).mul(1-o.beta2));
-      const delta=mm.ref.div(c1.ref).div(np.sqrt(vv.ref.div(c2.ref)).add(o.epsilon)).mul(o.learningRate);
-      next.params[k]=p[k].mul(1-o.learningRate*o.weightDecay).sub(delta);next.m[k]=mm;next.v[k]=vv;
-    }
-    c1.dispose();c2.dispose();return next;
+    g.input.dispose();
+    return {...adamWTreeUpdate(jax,p,m,v,{a:g.a,b:g.b},c1,c2,o),value};
   });
   const check=()=>require(!disposed,'trainer disposed');
   const read=async a=>{require(a.device===backend,'effective backend mismatch');const out=Array.from(await a.data());require(out.every(finite),'nonfinite training values');return out;};
