@@ -48,7 +48,12 @@ export function applyDepositFringe(material) {
         .mul(smoothstep(.004,.020,span).oneMinus());
       const grains = mx_noise_float(positionLocal.mul(510)).mul(.65)
         .mul(smoothstep(.0007,.003,span).oneMinus());
-      keep.assign(cover.greaterThan(float(.49).add(clumps).add(grains).clamp(.06,.94)));
+      const resolved = float(.49).add(clumps).add(grains).clamp(.06,.94);
+      // Once the grains are subpixel, distribute their mean coverage over
+      // pixels. A constant cutoff here would erase a whole thin coat at once.
+      const subpixel = TSL.interleavedGradientNoise(TSL.screenCoordinate.xy);
+      const threshold = TSL.mix(resolved,subpixel,smoothstep(.003,.018,span));
+      keep.assign(cover.greaterThan(threshold));
     });
     return keep;
   })();
