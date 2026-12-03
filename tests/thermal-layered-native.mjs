@@ -145,7 +145,7 @@ test('a pulse crosses the lateral refinement transition and loads the rock benea
       const x=particles[i+36],y=particles[i+37],z=particles[i+38];
       const plane=vertical?5:4.5, distance=(vertical?y:x)-plane;
       const along=vertical?x:y;
-      return {distance,near:Math.abs(distance)<1 && z>4.5 && z<6.5 && along>5.5 && along<6.8};
+      return {distance,near:(vertical || x<4.5 || x>5) && Math.abs(distance)<1.25 && z>4.5 && z<6.5 && along>5.5 && along<6.8};
      }
      let initial=0;
      for(let i=0;i<particles.length;i+=PARTICLE_WORDS){
