@@ -37,13 +37,16 @@ export default {
     const fixture = new Group();
     const kilnField = inputs.fixture === 'kilns';
     const shoes=inputs.fixture==='shoes';
+    const packing=shoes && inputs.packing===true;
+    let comparison,preparePacking,transferButton,pressButton;
     const crossings = inputs.fixture === 'crossings' || shoes;
     let study, shoeAPI, selected, compared, comparisonMode='drag';
     if (shoes) {
       try {
+        if (packing) ({preparePacking}=await import('./flumpf-packing-fixture.mjs'));
         shoeAPI=await import('./flumpf-shoe-fixture.mjs');
         study=await shoeAPI.makeShoeFixture(fixture,base);
-        selected=study.tools.find(t=>t.id==='comb');
+        selected=study.tools.find(t=>t.id===(packing ? 'bear' : 'comb'));
       } catch(error) {await session.dispose();throw error;}
     }
     fixture.name = crossings ? 'Matched ash beds' : kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
@@ -59,7 +62,7 @@ export default {
     }
     const makeField = () => kilnField
       ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4})
-      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings, receivers:study ? [study.receiver] : []});
+      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings,poreFraction:packing ? .25 : 0, receivers:study ? [study.receiver] : []});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
@@ -96,7 +99,12 @@ export default {
       tool.position.set(start[0], base + start[1], start[2]);
     }
     let field = makeField();
-    if (shoes) {shoeAPI.prepareShoes(field,study,selected);compared=selected;}
+    function prepareBeds() {
+      shoeAPI.prepareShoes(field,study,selected,packing ? 'packing' : comparisonMode);
+      if (packing) comparison=preparePacking(field,study.tools[0].map);
+      compared=selected;
+    }
+    if (shoes) prepareBeds();
     else if (crossings) prepareCrossings(field,toolRadius);
     else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
@@ -119,6 +127,7 @@ export default {
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
+      ...(packing && {packing:comparison.read()}),
       ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
         timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].area,0)}),
@@ -144,7 +153,13 @@ export default {
         });
         context.putImageData(pixels,0,0);
       }
-      if (status && shoes) {
+      if (status && packing) {
+        const {stage,presses}=comparison.read();
+        status.textContent=presses ? presses.map((r,i)=>(i?'Packed':'Loose')+' pad · '+(r.compacted*1e6).toFixed(0)+' cm³ compressed · '+(r.ejected*1e6).toFixed(0)+' cm³ displaced').join(' / ')
+          : stage==='transferred' ? (field.active() ? 'Samples falling and settling' : 'Equal amounts of ash landed. Both pads can now be pressed.') : 'Left bed loose · right bed prepressed · equal starting height';
+        if (transferButton) transferButton.disabled=stage!=='prepared';
+        if (pressButton) pressButton.disabled=stage!=='transferred'||field.active();
+      } else if (status && shoes) {
         status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.removed*1e6).toFixed(1)+' × 10⁻⁶ volume displaced on last contact' : (comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right');
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
@@ -189,7 +204,7 @@ export default {
         const result=shoeAPI.moveShoe(field,t,base);
         if (!result) continue;
         moved=true;
-        if (result.removed>0) {
+        if (result.removed>0 || result.compacted>0) {
           lastScrape=result;
           record({kind:'flumpf.shoeScrape',phase:'applied',effective:result});
         }
@@ -261,6 +276,10 @@ export default {
     }
 
     const operations = {
+      ...(packing && {
+        transferSamples(){comparison.transfer();redraw();return read();},
+        pressDeposits(){comparison.press();redraw();return read();},
+      }),
       ...(shoes && {
         selectShoe(id) {
           const next=study.tools.find(t=>t.id===id);
@@ -334,7 +353,7 @@ export default {
         lastScrape = null;
         field = makeField();
         chooseRoofs();
-        if (shoes) {shoeAPI.prepareShoes(field,study,selected,comparisonMode);compared=selected;}
+        if (shoes) prepareBeds();
         else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
@@ -355,7 +374,7 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
+        intro.textContent = packing ? 'The back beds start at the same height. Drag the bear through either bed, or transfer equal amounts onto the clean front pads and press them with the same flat shoe.' : shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
           ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
@@ -371,7 +390,7 @@ export default {
         root.append(intro);
         if (shoes) {
           const label=document.createElement('label'), select=document.createElement('select');
-          label.textContent='Right-hand shoe ';
+          label.textContent=packing ? 'Contact mesh ' : 'Right-hand shoe ';
           for (const t of study.tools) {
             const opt=document.createElement('option');opt.value=t.id;opt.textContent=t.label;select.append(opt);
           }
@@ -384,9 +403,13 @@ export default {
           const caption=document.createElement('figcaption');caption.textContent='Underside · dark touches first';
           preview.style.cssText='display:flex;gap:8px;align-items:center;margin:6px 0';
           preview.append(undersideView,caption);
-          root.append(label,preview,button('Compare on fresh beds',()=>invoke('reset')),button('Compare presses',()=>invoke('reset','press')),button('Compare press and turn',()=>invoke('reset','turn')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
+          if (packing) {
+            transferButton=button('Transfer equal samples',()=>invoke('transferSamples'));
+            pressButton=button('Press both deposits',()=>invoke('pressDeposits'));
+            root.append(label,preview,transferButton,pressButton,button('Reset packing beds',()=>invoke('reset')));
+          } else root.append(label,preview,button('Compare on fresh beds',()=>invoke('reset')),button('Compare presses',()=>invoke('reset','press')),button('Compare press and turn',()=>invoke('reset','turn')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
         }
-        if (crossings) {
+        if (crossings && !packing) {
           const label = document.createElement('label');
           label.textContent = 'Dusting depth ';
           const depth = document.createElement('input');
@@ -394,7 +417,7 @@ export default {
           depth.min = '.001'; depth.step = '.001'; depth.value = '.004';
           label.append(depth);
           root.append(label,button('Dust front halves', () => invoke('dust',depth.valueAsNumber)));
-        } else root.append(falloutButton);
+        } else if (!packing) root.append(falloutButton);
         if (!shoes) root.append(button('Reset fixture', () => invoke('reset')));
         if (kilnField) {
           const patternLabel = document.createElement('label');

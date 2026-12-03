@@ -1,3 +1,4 @@
+import {pressDirection} from './packing.mjs';
 import {coatingFraction,coatingHeight,imprintSide,pressCell,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
@@ -9,7 +10,7 @@ export function pipeFootprintDepth(axialClearance, radius, angle) {
   return ashRepose * Math.max(0, Math.min(axialClearance, radius * (1 - Math.abs(Math.sin(angle)))));
 }
 
-export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample}) {
+export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample},poreFraction=0) {
   if (typeof id !== 'string' || !id || !Number.isFinite(pitch) || pitch <= 0 ||
       ![minX,minZ].every(Number.isFinite) || ![width,depth].every(n => Number.isSafeInteger(n) && n > 0) ||
       typeof sample !== 'function') throw Error('Invalid ash receiving footprint');
@@ -27,7 +28,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
     const y = sample(x, z);
-    if (Number.isFinite(y)) cells[i + j * width] = {i, j, x, z, y, thickness:0, distance:Infinity, next:null};
+    if (Number.isFinite(y)) cells[i + j * width] = {i, j, x, z, y, thickness:0, closed:0, distance:Infinity, next:null};
   }
 
   function canTraverse(from, to, di, dj) {
@@ -74,8 +75,9 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
-  function change(cell, delta) {
-    if (!delta) return;
+  function change(cell, delta, closed=0) {
+    if (!delta && !closed) return;
+    cell.closed=Math.max(0,cell.closed+closed);
     cell.thickness += delta;
     if (cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
@@ -152,7 +154,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return hit;
   }
 
-  function land(cell, volume) {
+  function land(cell, volume, closed=0) {
     let limit = ashRepose * cell.distance;
     if (cell.next.i !== undefined && !cell.drop) {
       const neighborTop = cell.next.y + cell.next.thickness;
@@ -161,7 +163,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
     const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
-    change(cell,retained / area);
+    change(cell,retained / area,closed*(retained/volume));
     return retained;
   }
 
@@ -175,10 +177,11 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const excess = cell.y+cell.thickness-neighbor.y-neighbor.thickness-ashRepose*pitch;
         if (excess <= .001) continue;
         const depth = Math.min(cell.thickness,excess*.5);
-        change(cell,-depth);
-        const volume = depth*area;
-        const retained = land(neighbor,volume);
-        if (volume > retained) spill(neighbor,volume-retained);
+        const closed=cell.closed*(depth/cell.thickness);
+        change(cell,-depth,-closed);
+        const volume=depth*area;
+        const retained=land(neighbor,volume,closed);
+        if (volume>retained) spill(neighbor,volume-retained,closed*((volume-retained)/volume));
       }
     }
   }
@@ -190,26 +193,30 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, area, neighbors, land, contact, relax,
+    id, pitch, area, poreFraction, neighbors, land, contact, relax,
     press(sweep,from,to,displace) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
       const x0=lo(from[0],to[0],minX),x1=hi(from[0],to[0],minX,width);
       const z0=lo(from[2],to[2],minZ),z1=hi(from[2],to[2],minZ,depth);
-      const touched=[];
+      const touched=[],normal=pressDirection(from,to);
+      let compacted=0;
       for (let j=z0;j<=z1;j++) for (let i=x0;i<=x1;i++) {
         const cell=neighbors(i,j);
         if (!cell || !cell.thickness) continue;
-        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),geometry(cell));
+        const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),geometry(cell),
+          poreFraction ? {fraction:poreFraction,ratio:cell.closed/(cell.thickness*area),normal} : null);
         if (result) touched.push({cell,result});
       }
       // Every collision in the stroke samples the same pre-contact surface.
       for (const {cell,result} of touched) {
-        change(cell,-result.removed);
+        change(cell,-result.removed,(result.collapsed-result.carried)*area);
+        compacted+=result.collapsed*area;
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         dirty=true;
-        if (result.removed>0) displace(cell,result.removed*area,result.cutTop);
+        if (result.removed>result.collapsed) displace(cell,(result.removed-result.collapsed)*area,result.cutTop,result.carried*area);
       }
+      return compacted;
     },
     exposedMark, coating:geometry,
     quad(cell) {return geometry(cell).positions;},

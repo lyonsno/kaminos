@@ -1,3 +1,4 @@
+import {partitionCut,pressDirection} from './packing.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
@@ -18,32 +19,33 @@ function quadrant(u, v, x, z, half) {
 
 function replace(children, merge = true) {
   const volume = children.reduce((sum, child) => sum + (child?.volume ?? 0), 0);
+  const closed=children.reduce((sum,c)=>sum+(c?.closed??0),0);
   if (volume === 0) return undefined;
-  if (merge && children.every(child => child && !child.children && Math.abs(child.volume - volume / 4) <= volume * 1e-12)) {
-    return {volume};
+  if (merge && children.every(child => child && !child.children && Math.abs(child.volume - volume / 4) <= volume * 1e-12 && Math.abs((child.closed??0)-closed/4)<=volume*1e-12)) {
+    return {volume,closed};
   }
-  return {volume, leaves: children.reduce((sum, child) => sum + (child?.leaves ?? Number(Boolean(child))), 0), children};
+  return {volume, closed, leaves: children.reduce((sum, child) => sum + (child?.leaves ?? Number(Boolean(child))), 0), children};
 }
 
 function branch(node) {
-  return node?.children?.slice() ?? Array.from({length: 4}, () => node && {volume: node.volume / 4});
+  return node?.children?.slice() ?? Array.from({length: 4}, () => node && {volume: node.volume / 4, closed:(node.closed??0)/4});
 }
 
-function addMass(node, x, z, size, depth, u, v, volume, area) {
-  if (depth === 0) return uniformAdd(node, volume);
+function addMass(node, x, z, size, depth, u, v, volume, area, closed) {
+  if (depth === 0) return uniformAdd(node, volume, closed);
   const half = size / 2;
   const hit = quadrant(u, v, x, z, half);
   const children = branch(node);
-  children[hit.index] = addMass(children[hit.index], hit.x, hit.z, half, depth - 1, u, v, volume, area);
+  children[hit.index] = addMass(children[hit.index], hit.x, hit.z, half, depth - 1, u, v, volume, area, closed);
   return replace(children, !area || area(x, z, size) >= size * size * (1 - 1e-12));
 }
 
-function uniformAdd(node, volume) {
+function uniformAdd(node, volume, closed) {
   if (!node?.children) {
     const next = (node?.volume ?? 0) + volume;
-    return next > 0 ? {volume: next} : undefined;
+    return next > 0 ? {volume: next,closed:Math.max(0,(node?.closed??0)+closed)} : undefined;
   }
-  return replace(node.children.map(child => uniformAdd(child, volume / 4)));
+  return replace(node.children.map(child => uniformAdd(child, volume / 4, closed/4)));
 }
 
 function pathContact(x, z, from, to) {
@@ -56,14 +58,15 @@ function pathContact(x, z, from, to) {
 }
 
 export function createFlumpf({
-  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55}, receivers = [], floorHistory = false,
+  tileSize = .64, depth = 5, rail = {x: 0, y: .45, z: .52, radius: .065, length: 1.55}, receivers = [], floorHistory = false, poreFraction = 0,
 } = {}) {
   if (!(tileSize > 0 && Number.isFinite(tileSize)) || !Number.isSafeInteger(depth) || depth < 0 || depth > 16 ||
       (rail !== null && (!rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
       rail.radius <= 0 || rail.length <= 0 || rail.y < 0))) throw Error('Invalid Flumpf supports');
+  if (!Number.isFinite(poreFraction) || poreFraction<0 || poreFraction>=1) throw Error('Invalid ash pore fraction');
   rail = rail && Object.freeze({...rail});
   const railU = (rail?.length ?? 0) / 2, railV = (rail?.radius ?? 0) * Math.PI / 2;
-  const footprints = receivers.map(createFootprintSurface);
+  const footprints = receivers.map(receiver=>createFootprintSurface(receiver,poreFraction));
   const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
     Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
   const measuredHeight = (support, node, u, v, size) => {
@@ -101,7 +104,7 @@ export function createFlumpf({
     if (node) tiles.set(id, node);
     else tiles.delete(id);
     totals[support] += (node?.leaves ?? Number(Boolean(node))) - (old?.leaves ?? Number(Boolean(old)));
-    settledVolume += (node?.volume ?? 0) - (old?.volume ?? 0);
+    settledVolume += (node?.volume ?? 0) - (old?.volume ?? 0) + (node?.closed??0) - (old?.closed??0);
     dirty.set(`${support}/${id}`, {support, i, j});
     if (support === 'rail') {
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) railGeometry.delete(tileId(i + dx, j + dz));
@@ -119,15 +122,18 @@ export function createFlumpf({
     addAt(support, u, v, volume, level, tiles);
   }
 
-  function addAt(support, u, v, volume, level, tiles = map(support)) {
+  function addAt(support, u, v, volume, level, tiles = map(support), closed=0) {
     const i = Math.floor(u / tileSize), j = Math.floor(v / tileSize);
     write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
-      support === 'rail' ? railArea : null));
+      support === 'rail' ? railArea : null,closed));
     if (history && support === 'floor') history.materialChanged(u,v,tileSize / 2 ** level);
   }
 
-  function height(support, u, v) {
-    if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV)) return 0;
+  function height(support, u, v, readRatio=false) {
+    if (support === 'rail' && (Math.abs(u) >= railU || Math.abs(v) >= railV)) {
+      if (readRatio && typeof readRatio==='object') readRatio.closedDepth=0;
+      return 0;
+    }
     const i = Math.floor(u / tileSize);
     const j = Math.floor(v / tileSize);
     let x = i * tileSize;
@@ -141,12 +147,15 @@ export function createFlumpf({
       z = next.z;
       node = node.children[next.index];
     }
-    return measuredHeight(support, node, x, z, size);
+    if (readRatio===true) return node?.volume ? node.closed/node.volume : 0;
+    const h=measuredHeight(support,node,x,z,size);
+    if (readRatio) readRatio.closedDepth=node?.volume ? h*node.closed/node.volume : 0;
+    return h;
   }
 
   function railTile(i, j) {
     const id = tileId(i, j);
-    if (!railGeometry.has(id)) railGeometry.set(id, supportPatchTile({tileSize, pitch, rail, height}, 'rail', i, j));
+    if (!railGeometry.has(id)) railGeometry.set(id, supportPatchTile({tileSize, pitch, rail, height,poreFraction}, 'rail', i, j));
     return railGeometry.get(id);
   }
 
@@ -193,10 +202,10 @@ export function createFlumpf({
     return hit;
   }
 
-  function emit({x, y, z, volume, vx = 0, vy = -.08, vz = 0, floorLevel = depth}) {
-    if (![x, y, z, volume, vx, vy, vz].every(Number.isFinite) || y < 0 || volume <= 0 ||
+  function emit({x, y, z, volume, closed=0, vx = 0, vy = -.08, vz = 0, floorLevel = depth}) {
+    if (![x, y, z, volume, vx, vy, vz].every(Number.isFinite) || !Number.isFinite(closed) || closed<0 || closed>volume*poreFraction/(1-poreFraction)+volume*1e-10 || y < 0 || volume <= 0 ||
         !Number.isInteger(floorLevel) || floorLevel < 0 || floorLevel > depth) throw Error('Invalid airborne ash');
-    airborne.push({x, y, z, volume, vx, vy, vz, floorLevel});
+    airborne.push({x, y, z, volume, closed, vx, vy, vz, floorLevel});
   }
 
   function sweep(from, to, radius, shoe = null) {
@@ -219,34 +228,36 @@ export function createFlumpf({
     const landingLevel = shoe ? depth : Math.max(depth - 1, 0);
     const floorCuts=shoe ? [] : null;
     const landingPitch = tileSize / 2 ** landingLevel;
-    let removed = 0;
+    let removed = 0, compacted=0;
+    const normal=pressDirection(from,to);
     let visited = 0, packets = 0;
 
     const dx = to[0] - from[0], dz = to[2] - from[2];
     const span = Math.hypot(dx,dz);
-    function displace(contact,u,v,top,volume) {
+    function displace(contact,u,v,top,volume,closed) {
       const nx = contact.distance > 1e-10 ? (u - contact.cx) / contact.distance : span > 0 ? -dz / span : 1;
       const nz = contact.distance > 1e-10 ? (v - contact.cz) / contact.distance : span > 0 ? dx / span : 0;
       const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
-      packet(contact.cx+nx*reach,contact.cz+nz*reach,top,volume,nx*.09,nz*.09,landingPitch);
+      packet(contact.cx+nx*reach,contact.cz+nz*reach,top,volume,nx*.09,nz*.09,landingPitch,closed);
     }
-    function packet(px,pz,top,volume,vx,vz,binPitch) {
+    function packet(px,pz,top,volume,vx,vz,binPitch,closed) {
       const key = tileId(Math.floor(px/binPitch),Math.floor(pz/binPitch));
       const previous = displaced.get(key);
       if (previous) {
-        const fraction = volume/(previous.volume+volume);
+        const fraction = (volume+closed)/(previous.volume+previous.closed+volume+closed);
         previous.vx += fraction*(vx-previous.vx);
         previous.vz += fraction*(vz-previous.vz);
         previous.y = Math.max(previous.y,top);
         previous.volume += volume;
+        previous.closed += closed;
       }
-      else displaced.set(key, {x: px, z: pz, y: top, volume, vx, vz});
+      else displaced.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz});
       removed += volume;
     }
     function release(cuts,cellPitch) {
       const speed=.24*Math.sqrt(gravity*cellPitch);
-      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz)=>{
-        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch);
+      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed)=>{
+        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed);
       });
       emitPackets(.25*cellPitch,.25*Math.sqrt(gravity*cellPitch));
     }
@@ -276,9 +287,13 @@ export function createFlumpf({
         return replace(next);
       }
       if (contact.distance >= radius + (shoe ? size*Math.SQRT1_2 : 0)) return node;
+      const area=size*size, ratio=(node.closed??0)/node.volume;
+      let collapsed=0, carried=0;
       if (shoe) {
-        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v));
+        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,poreFraction ? {fraction:poreFraction,ratio,normal} : null);
         if (!pressed) return node;
+        collapsed=pressed.collapsed*area;
+        carried=pressed.carried*area;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
         contact.cutVolume=pressed.removed*size*size;
@@ -298,10 +313,19 @@ export function createFlumpf({
         }
       }
       if (volume <= 0) return node;
-      if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume});
-      else displace(contact,u,v,0,volume);
+      if (!shoe && poreFraction) {
+        ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,normal));
+      }
+      collapsed=Math.min(collapsed,volume);
+      carried=clamp(carried,0,(node.closed??0)+collapsed);
+      const eject=volume-collapsed;
+      compacted+=collapsed;
+      if (eject>0) {
+        if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume:eject,closed:carried});
+        else displace(contact,u,v,0,eject,carried);
+      }
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
-      return retained > 0 ? {volume: retained} : undefined;
+      return retained > 0 ? {volume: retained, closed:(node.closed??0)+collapsed-carried} : undefined;
     }
 
     function process(i, j, node) {
@@ -321,14 +345,14 @@ export function createFlumpf({
     else emitPackets(.045,.2);
     if (shoe) for (const surface of footprints) {
       const cuts=[];
-      surface.press(shoe,from,to,(cell,volume,top)=>{
-        cuts.push({i:cell.i,j:cell.j,x:cell.x,z:cell.z,top,volume});
-        settledVolume-=volume;
+      compacted+=surface.press(shoe,from,to,(cell,volume,top,closed)=>{
+        cuts.push({i:cell.i,j:cell.j,x:cell.x,z:cell.z,top,volume,closed});
+        settledVolume-=volume+closed;
         raisedRemoved+=volume;
       });
       release(cuts,surface.pitch);
     }
-    return {removed, raisedRemoved, tiles, visited, packets};
+    return {removed, compacted, raisedRemoved, tiles, visited, packets};
   }
 
   function landOnRail(hit, parcel) {
@@ -341,14 +365,17 @@ export function createFlumpf({
     const holdingDepth = pipeFootprintDepth(railU - Math.abs(midAxial), rail.radius, midArc / rail.radius);
     const overflow = Math.max(0, area * (height('rail', u, v) - holdingDepth) + parcel.volume);
     const retained = parcel.volume - overflow;
-    if (retained !== 0) addAt('rail', u, v, retained, depth);
+    const oldBulk=area*height('rail',u,v);
+    const mixedRatio=((parcel.closed??0)+oldBulk*height('rail',u,v,true))/(oldBulk+parcel.volume);
+    const spillClosed=overflow*mixedRatio, closedDelta=(parcel.closed??0)-spillClosed;
+    if (retained !== 0 || closedDelta!==0) addAt('rail',u,v,retained,depth,supports.rail,closedDelta);
     if (overflow > 0) {
       railShedVolume += overflow;
       const angle = Math.abs(v) / rail.radius;
       const side = Math.sign(v) || Math.sign(parcel.vz) || 1;
       airborne.push({
         x: rail.x + u, y: hit.y, z: rail.z + side * (rail.radius + holdingDepth) * Math.sin(angle),
-        volume: overflow, floorLevel: parcel.floorLevel,
+        volume: overflow, closed:spillClosed, floorLevel: parcel.floorLevel,
         slide: {angle, side, radius: rail.radius + holdingDepth, speed: .16},
       });
     }
@@ -372,23 +399,24 @@ export function createFlumpf({
     const fall = Math.max(0, dt - (Math.PI / 2 - angle) * radius / ((speed + nextSpeed) * .5));
     return {
       x: parcel.x, y: rail.y - nextSpeed * fall - 1e-7, z: rail.z + side * (rail.radius + .045 * fall),
-      vx: 0, vy: -nextSpeed, vz: side * .045, volume: parcel.volume, floorLevel: parcel.floorLevel,
+      vx: 0, vy: -nextSpeed, vz: side * .045, volume: parcel.volume, closed:parcel.closed, floorLevel: parcel.floorLevel,
     };
   }
 
   function landOnFootprint(hit, parcel) {
     const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell, parcel.volume);
-    settledVolume += retained;
+    const retained = surface.land(cell, parcel.volume,parcel.closed);
+    const ratio=(parcel.closed??0)/parcel.volume;
+    settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel);
+      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,excess*ratio);
     }
     return retained;
   }
 
-  function startFootprintGlide(surface,cell,x,z,volume,floorLevel) {
-    airborne.push({x,z,y:cell.y+cell.thickness,volume,floorLevel,glide:{surface,cell}});
+  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed) {
+    airborne.push({x,z,y:cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell}});
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {
@@ -407,7 +435,7 @@ export function createFlumpf({
     } else if (cell.drop) {
       pending.push({
         x:next.x, z:next.z, y:cell.y - 1e-7,
-        vx:0, vy:-.08, vz:0, volume:parcel.volume, floorLevel:parcel.floorLevel,
+        vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
       });
     } else if (next.i !== undefined) {
       landings.push({hit:{support:'footprint',surface,cell:next,x:next.x,z:next.z}, parcel});
@@ -415,7 +443,7 @@ export function createFlumpf({
       const exitX = next.x - cell.x, exitZ = next.z - cell.z;
       footprintShedVolume += parcel.volume;
       pending.push({
-        x:next.x, z:next.z, y:cell.y - 1e-7, volume:parcel.volume,
+        x:next.x, z:next.z, y:cell.y - 1e-7, volume:parcel.volume,closed:parcel.closed,
         vx:.25 * exitX / surface.pitch, vz:.25 * exitZ / surface.pitch, vy:-.08,
         floorLevel:parcel.floorLevel,
       });
@@ -472,15 +500,15 @@ export function createFlumpf({
       } else if (hit.support === 'footprint') {
         landed += landOnFootprint(hit, parcel);
       } else {
-        addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel);
+        addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
         if (history && parcel.fromScrape) markLip(hit,parcel);
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
         landed += parcel.volume;
       }
     }
-    for (const surface of footprints) surface.relax((cell,volume)=>{
-      settledVolume -= volume;
-      startFootprintGlide(surface,cell,cell.x,cell.z,volume,depth);
+    for (const surface of footprints) surface.relax((cell,volume,closed)=>{
+      settledVolume -= volume+closed;
+      startFootprintGlide(surface,cell,cell.x,cell.z,volume,depth,closed);
     });
     relaxSlopes();
     return landed;
@@ -516,8 +544,9 @@ export function createFlumpf({
         if (difference <= .001) continue;
         const dh = difference * .5;
         const volume = dh * pitch * pitch;
-        addAt('floor', u, v, -volume, depth);
-        addAt('floor', x, z, volume, depth);
+        const carried=poreFraction ? volume*height('floor',u,v,true) : 0;
+        addAt('floor',u,v,-volume,depth,supports.floor,-carried);
+        addAt('floor',x,z,volume,depth,supports.floor,carried);
         wakeSlope(i, j);
         wakeSlope(i + di, j + dj);
         slumpedVolume += volume;
@@ -530,7 +559,7 @@ export function createFlumpf({
     const out = [];
     function visit(node, u, v, size) {
       if (!node) return;
-      if (!node.children) {out.push({u, v, size, volume: node.volume, height: measuredHeight(support, node, u, v, size)});return;}
+      if (!node.children) {out.push({u, v, size, volume: node.volume, ...(poreFraction && {closed:node.closed}), height: measuredHeight(support, node, u, v, size)});return;}
       const half = size / 2;
       node.children.forEach((child, n) => visit(child, u + (n % 2) * half, v + Math.floor(n / 2) * half, half));
     }
@@ -546,13 +575,14 @@ export function createFlumpf({
   }
 
   return {
-    tileSize, pitch, rail, footprints, get floorHistory() {return history;}, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
+    tileSize,pitch,poreFraction,rail,footprints,
+    packingAt(support,u,v) {return poreFraction ? height(support,u,v,true)*(1-poreFraction)/poreFraction : 0;}, get floorHistory() {return history;}, railTile, add, column, depositColumn, height, patches, emit, sweep, advance,
     active,
     settlement() {return {queuedSlopeCells: slopeWork.size, slumpedVolume, railShedVolume, footprintShedVolume};},
     patchCount(support) {map(support);return totals[support];},
     hasTile(support, i, j) {return map(support).has(tileId(i, j));},
     get parcels() {return airborne;},
-    volume: () => settledVolume + airborne.reduce((sum, p) => sum + p.volume, 0),
+    volume: () => settledVolume + airborne.reduce((sum, p) => sum + p.volume+(p.closed??0), 0),
     takeDirty(includeRetained = false) {
       if (includeRetained) {
         for (const [support, tiles] of Object.entries(supports)) {

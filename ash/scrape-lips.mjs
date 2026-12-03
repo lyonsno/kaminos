@@ -25,14 +25,15 @@ export function releaseScrapeLips(cells,pitch,release) {
   for (let i=wave.length-1;i>=0;i--) {
     const cell=wave[i];
     const outward=n=>(n?.distance ?? -1)===cell.distance-1;
-    const share=cell.volume/cell.neighbors.filter(outward).length;
+    const exits=cell.neighbors.filter(outward).length;
+    const share=cell.volume/exits, closed=(cell.closed??0)/exits;
     for (let k=0;k<offsets.length;k++) {
       const n=cell.neighbors[k];
       if (!outward(n)) continue;
-      if (n) n.volume+=share;
+      if (n) {n.volume+=share; n.closed=(n.closed??0)+closed;}
       else {
         const [dx,dz]=offsets[k];
-        release(cell.x+dx*pitch*.51,cell.z+dz*pitch*.51,cell.top,share,dx,dz);
+        release(cell.x+dx*pitch*.51,cell.z+dz*pitch*.51,cell.top,share,dx,dz,closed);
       }
     }
   }

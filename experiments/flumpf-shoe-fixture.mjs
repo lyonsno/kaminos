@@ -95,24 +95,23 @@ export function moveShoe(field,tool,base) {
   // Translate continuously at each orientation. Split a turn where the outer
   // edge moves a contact texel, including turns made without translating.
   const count=Math.max(1,Math.ceil(Math.abs(yawStep)*map.radius/Math.min(map.stepX,map.stepZ)));
-  let from=last.position,removed=0,raisedRemoved=0,packets=0;
+  let from=last.position,removed=0,raisedRemoved=0,compacted=0,packets=0;
   for (let i=1;i<=count;i++) {
     const t=i/count, to=next.position.map((v,k)=>last.position[k]+(v-last.position[k])*t);
     const sweep=shoeSweep(map,from,to,last.yaw+yawStep*(i-.5)/count,yawStep/count);
     const result=field.sweep(from,to,map.radius,sweep);
-    removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
     from=to;
   }
   if (Math.abs(yawStep)>1e-7) {
     const result=field.sweep(from,from,map.radius,shoeSweep(map,from,from,next.yaw));
-    removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
   }
   tool.pose=next;
-  return {shoe:tool.id,removed,raisedRemoved,packets};
+  return {shoe:tool.id,removed,raisedRemoved,compacted,packets};
 }
 
 export function prepareShoes(field,study,selected,mode='drag') {
-  fillCrossedBeds(field);
   const {tools,base,receiver}=study;
   for (const [i,t] of tools.entries()) {
     const [x,y,z]=park(i);
@@ -120,6 +119,8 @@ export function prepareShoes(field,study,selected,mode='drag') {
     t.root.quaternion.identity(); t.root.scale.setScalar(1);
     t.map=t.reference;t.pose=poseOf(t.root,base);
   }
+  if(mode==='packing') return;
+  fillCrossedBeds(field);
   for(let j=0;j<receiver.depth;j++) for(let i=0;i<receiver.width;i++) {
     const x=receiver.minX+(i+.5)*receiver.pitch,z=receiver.minZ+(j+.5)*receiver.pitch;
     if (field.footprints[0].locate(x,z)) field.depositColumn(x,z,.012*receiver.pitch**2,study.bounds.max.y+.1);

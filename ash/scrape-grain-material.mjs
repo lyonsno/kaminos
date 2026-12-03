@@ -10,7 +10,26 @@ function furrow(cycles) {
   return cos(cycles.mul(2*Math.PI)).mul(visible);
 }
 
-export function scrapeGrainMaterial(base, map, pitch) {
+// Relief stays in receiver coordinates and is filtered when a pixel covers
+// several grains. Packing changes the lighting even on a freshly landed pad.
+export function applyPacking(material,pitch,moment=null) {
+  const p=attribute('ashPacking','float').clamp(0,1);
+  material.roughnessNode=mix(.96,.59,p);
+  const coord=positionLocal.xz.div(pitch);
+  const a=coord.x.mul(2.31).add(coord.y.mul(1.73));
+  const b=coord.y.mul(3.17).sub(coord.x.mul(1.23));
+  let slope=vec2(furrow(a),furrow(b)).mul(mix(.19,.038,p));
+  if (moment) {
+    const angle=atan(moment.y,moment.x.add(moment.length().lessThan(.001).select(1,0))).mul(.5);
+    const cross=vec2(sin(angle).negate(),cos(angle));
+    slope=slope.add(cross.mul(moment.length().min(1)).mul(.13).mul(furrow(coord.dot(cross).mul(2.4))));
+  }
+  const perturb=TSL.modelViewMatrix.mul(TSL.vec4(slope.x,0,slope.y,0)).xyz;
+  material.normalNode=TSL.materialNormal.add(perturb).normalize();
+  return material;
+}
+
+export function scrapeGrainMaterial(base, map, pitch, packing=false) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
   let moment, tone=float(1);
   if (map) {
@@ -39,5 +58,6 @@ export function scrapeGrainMaterial(base, map, pitch) {
     .add(cos(along.mul(1.29).sub(across.mul(2.37))).mul(.22)).add(.51);
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
+  if (packing) applyPacking(material,pitch,moment);
   return material;
 }

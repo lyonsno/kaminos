@@ -22,13 +22,13 @@ function grain(x,z,mark,pitch) {
   return Math.round(255*(1-mark.strength*(.075+.23*furrow)));
 }
 
-export function createFloorHistoryMaterials(baseMaterial) {
+export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMaterial) {
   const tiles = new Map();
   function release(id) {
     const tile = tiles.get(id);
     if (tile) {tile.texture.dispose(); tile.material.dispose(); tiles.delete(id);}
   }
-  function allocate(id,side,pitch) {
+  function allocate(id,side,pitch,packing) {
     const pixels = new Uint8Array(side*side*4);
     const clean=[255,128,128,255];
     for(let i=0;i<pixels.length;i+=4) pixels.set(clean,i);
@@ -36,7 +36,7 @@ export function createFloorHistoryMaterials(baseMaterial) {
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
-    const material = scrapeGrainMaterial(baseMaterial,texture,pitch);
+    const material = scrapeGrainMaterial(baseMaterial,texture,pitch,packing);
     const tile = {texture,material,pixels,visible:new Set()};
     tiles.set(id,tile);
     return tile;
@@ -53,7 +53,7 @@ export function createFloorHistoryMaterials(baseMaterial) {
         const x = i*field.tileSize+ix*field.pitch, z = j*field.tileSize+iz*field.pitch;
         const mark = history.sample(x+field.pitch/2,z+field.pitch/2);
         if (mark?.strength > 0) {
-          tile ??= allocate(id,side,field.pitch);
+          tile ??= allocate(id,side,field.pitch,Boolean(field.poreFraction));
           tile.visible.add(index);
         } else if (!tile?.visible.delete(index)) continue;
         const strength=mark?.strength??0;
@@ -76,6 +76,6 @@ export function createFloorHistoryMaterials(baseMaterial) {
       if (mesh) mesh.material = get(id);
     }
   }
-  function get(id) {return tiles.get(id)?.material ?? baseMaterial;}
+  function get(id) {return tiles.get(id)?.material ?? getBase();}
   return {get,update,clear() {for (const id of tiles.keys()) release(id);}};
 }

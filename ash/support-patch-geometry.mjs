@@ -10,12 +10,17 @@ export function supportPatchTile(field, support, i, j) {
   const nu = Math.ceil((hiU - loU) / field.pitch - 1e-8);
   const nv = Math.ceil((hiV - loV) / field.pitch - 1e-8);
   const stride = nu + 1, half = .49999 * field.pitch;
-  const heights = [];
+  const heights = [], packing=field.poreFraction ? [] : null;
+  const sample=packing ? {closedDepth:0} : null;
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
     const u = loU + (hiU - loU) * i / nu;
     const v = loV + (hiV - loV) * j / nv;
-    let h = 0;
-    for (const du of [-half, half]) for (const dv of [-half, half]) h += field.height(support, u + du, v + dv) / 4;
+    let h=0, closed=0;
+    for (const du of [-half,half]) for (const dv of [-half,half]) {
+      h+=field.height(support,u+du,v+dv,sample)/4;
+      if (sample) closed+=sample.closedDepth/4;
+    }
+    if (packing) packing.push(h ? (closed/h)*(1-field.poreFraction)/field.poreFraction : 0);
     heights.push(h);
     if (rail) {
       const angle = v / rail.radius, radius = rail.radius + h + .00015;
@@ -30,7 +35,7 @@ export function supportPatchTile(field, support, i, j) {
     if (Math.max(heights[a], heights[b], heights[c], heights[d]) >= .0008) indices.push(a, c, b, b, c, d);
   }
   if (!indices.length) return null;
-  return {positions: Float32Array.from(positions), indices, heights, loU, hiU, loV, hiV, nu, nv, minZ, maxZ};
+  return {positions: Float32Array.from(positions), indices, heights, packing, loU, hiU, loV, hiV, nu, nv, minZ, maxZ};
 }
 
 // Slice the same two triangles used by the renderer at the query's axial X.
