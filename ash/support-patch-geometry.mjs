@@ -12,11 +12,27 @@ export function supportPatchTile(field, support, i, j) {
   const stride = nu + 1, half = .49999 * field.pitch;
   const heights = [], packing=field.poreFraction ? [] : null;
   const sample=packing ? {closedDepth:0} : null;
+  // Floor vertices all share the same four centre samples as their neighbors.
+  // Fetch the patch tree once per cell, including the halo used by the visible rim.
+  const halo = 2, sampleStride = nu + 2 * halo;
+  const depths = rail ? null : new Float64Array(sampleStride * (nv + 2 * halo));
+  const closedDepths = depths && packing ? new Float64Array(depths.length) : null;
+  if (depths) {
+    for (let z = -halo; z < nv + halo; z++) for (let x = -halo; x < nu + halo; x++) {
+      const k = x + halo + (z + halo) * sampleStride;
+      depths[k] = field.height(support, loU + (x+.5)*field.pitch, loV + (z+.5)*field.pitch, sample);
+      if (closedDepths) closedDepths[k] = sample.closedDepth;
+    }
+  }
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
     const u = loU + (hiU - loU) * i / nu;
     const v = loV + (hiV - loV) * j / nv;
     let h=0, closed=0;
-    for (const du of [-half,half]) for (const dv of [-half,half]) {
+    if (depths) {
+      const k = i + halo + (j + halo) * sampleStride;
+      h = (depths[k] + depths[k-1] + depths[k-sampleStride] + depths[k-sampleStride-1]) / 4;
+      if (closedDepths) closed = (closedDepths[k] + closedDepths[k-1] + closedDepths[k-sampleStride] + closedDepths[k-sampleStride-1]) / 4;
+    } else for (const du of [-half,half]) for (const dv of [-half,half]) {
       h+=field.height(support,u+du,v+dv,sample)/4;
       if (sample) closed+=sample.closedDepth/4;
     }
@@ -32,10 +48,11 @@ export function supportPatchTile(field, support, i, j) {
   }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const a = i + j * stride, b = a + 1, c = a + stride, d = c + 1;
-    if (Math.max(heights[a], heights[b], heights[c], heights[d]) >= .0008) indices.push(a, c, b, b, c, d);
+    const peak = Math.max(heights[a], heights[b], heights[c], heights[d]);
+    if (peak > 0) indices.push(a, c, b, b, c, d);
   }
   if (!indices.length) return null;
-  return {positions: Float32Array.from(positions), indices, heights, packing, loU, hiU, loV, hiV, nu, nv, minZ, maxZ};
+  return {positions: Float32Array.from(positions), indices, heights, packing, depths, loU, hiU, loV, hiV, nu, nv, minZ, maxZ};
 }
 
 // Slice the same two triangles used by the renderer at the query's axial X.
@@ -55,7 +72,7 @@ export function intersectRailTile(tile, x, z, ceiling) {
   let hit = null;
   for (let j = 0; j < nv; j++) {
     const a = col + j * stride, b = a + 1, c = a + stride, d = c + 1;
-    if (Math.max(heights[a], heights[b], heights[c], heights[d]) < .0008) continue;
+    if (Math.max(heights[a], heights[b], heights[c], heights[d]) <= 0) continue;
     const za = coordinate(a, b, 2), zb = coordinate(c, b, 2), zc = coordinate(c, d, 2);
     const v0 = mix(loV, hiV, j / nv), v1 = mix(loV, hiV, (j + 1) / nv);
     const vm = mix(v1, v0, fraction);

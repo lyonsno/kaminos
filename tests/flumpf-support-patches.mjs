@@ -379,3 +379,48 @@ test('rebuilding the display restores exposed floor marks from an idle field', a
     assert.equal(surface.update(field),0);
   } finally {surface.dispose();}
 });
+
+test('a sparse deposit supplies fragment-scale coverage from the material on each side of a tile seam', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const f=createFlumpf({rail:null,tileSize:.08,depth:2});
+  f.add('floor',-.01,.03,.018*f.pitch**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);
+    const deposits=draw.root.children.map(mesh=>mesh.geometry);
+    // At x=0 two tiles describe the same transition from solid ash into bare floor.
+    const edges=[];
+    for (const g of deposits) {
+      const p=g.getAttribute('position'), coverage=g.getAttribute('ashCoverage');
+      assert.ok(coverage,'the renderer needs the physical coverage at each shared corner');
+      for (let i=0;i<p.count;i++) {
+        if (Math.abs(p.getX(i))<1e-7 && Math.abs(p.getZ(i)-.02)<1e-7) edges.push(coverage.getX(i));
+      }
+    }
+    assert.ok(edges.length>=2 && edges[0]>0 && edges[0]<1,'the rim straddles both tiles');
+    assert.ok(edges.every(value=>value===edges[0]),'neighboring tiles must reconstruct identical coverage');
+    assert.equal(draw.update(f),0,'a camera revisit needs no material or geometry rebuild');
+  } finally {draw.dispose();}
+});
+
+test('an isolated millimetre of floor dust gets a drawable footprint', async () => {
+  const {createSupportPatchSurface} = await import('../ash/support-patch-surface.mjs');
+  const field = createFlumpf({rail:null,tileSize:.08,depth:2});
+  field.add('floor',.03,.03,.001 * field.pitch**2);
+  const surface = createSupportPatchSurface();
+  try {
+    surface.update(field);
+    assert.ok(surface.root.children.some(mesh => mesh.geometry.index.count > 0), 'thin dust never reaches the material if its tile is dropped');
+  } finally {surface.dispose();}
+});
+
+test('a thin dusting can appear on the rail before it forms a mound', async () => {
+  const {createSupportPatchSurface} = await import('../ash/support-patch-surface.mjs');
+  const field = createFlumpf({tileSize:.08,depth:2});
+  field.add('rail',.03,.01,.001*field.pitch**2);
+  const surface = createSupportPatchSurface();
+  try {
+    surface.update(field);
+    assert.ok(surface.root.children.length,'the pipe lost its thin coat before shading');
+  } finally {surface.dispose();}
+});
