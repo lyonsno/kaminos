@@ -8,7 +8,7 @@ function checkedConfiguration(value){
  return value;
 }
 
-export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,describeSource,defaultTracing=true,defaultMaterials,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
+export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,describeSource,defaultTracing=true,defaultMaterials,liveAppearance,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
  id,title,
  async create({host,inputs={},record,updateInputs=()=>{}}){
   if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('Teacher inputs must be an object');
@@ -19,7 +19,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const {renderer,scene,camera}=context;
   const sourceMaterials=(source.materials??defaultMaterials).map(m=>new THREE.MeshStandardMaterial({color:new THREE.Color(...m.color),roughness:m.roughness,metalness:m.metalness,side:THREE.DoubleSide,colorWrite:!configuration.tracing,depthWrite:!configuration.tracing}));
   const root=new THREE.Mesh(new THREE.BufferGeometry(),sourceMaterials);root.name=label;root.castShadow=false;root.receiveShadow=false;
-  const presentationMode=()=>{for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;};
+  const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;};
   let geometryKey='',sceneKey='',failure=null,capturing=false,disposed=false,status,pending=null,fieldDocument;
   const fields=[];
   const syncControls=()=>{for(const {input,group,key}of fields){if(fieldDocument.activeElement===input&&input.type!=='checkbox')continue;const value=group==='source'?source.config[key]:configuration[key];if(input.type==='checkbox')input.checked=value;else input.value=String(value);}};
@@ -27,7 +27,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const gpuFailure=event=>{failure=event.error?.message??String(event.error);showStatus();};
   const replaceGeometry=()=>{
    const positions=new Float32Array(source.triangles.flatMap(t=>[...t.a,...t.b,...t.c]));
-   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));let start=0;for(let i=1;i<=source.triangles.length;i++){if(i===source.triangles.length||source.triangles[i].materialIndex!==source.triangles[start].materialIndex){geometry.addGroup(start*3,(i-start)*3,source.triangles[start].materialIndex);start=i;}}geometry.computeVertexNormals();geometry.computeBoundingSphere();const old=root.geometry;root.geometry=geometry;old.dispose();geometryKey='';sceneKey='';if(asset){host.scene.refreshPresentation(asset);void prepareNavigationGeometry(root);}
+   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));let start=0;for(let i=1;i<=source.triangles.length;i++){if(i===source.triangles.length||source.triangles[i].materialIndex!==source.triangles[start].materialIndex){geometry.addGroup(start*3,(i-start)*3,source.triangles[start].materialIndex);start=i;}}liveAppearance?.attachAttributes(geometry,source);geometry.computeVertexNormals();geometry.computeBoundingSphere();const old=root.geometry;root.geometry=geometry;old.dispose();geometryKey='';sceneKey='';if(asset){host.scene.refreshPresentation(asset);void prepareNavigationGeometry(root);}
   };
   const nativeLights=()=>{
    const lights=[];scene.updateMatrixWorld(true);
@@ -43,7 +43,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   };
   const syncScene=()=>{
    root.updateWorldMatrix(true,false);
-   const lights=sweepLight && !configuration.studioLights?sweepLight(configuration.keyAngle):nativeLights();
+   const lights=sweepLight && !configuration.studioLights?sweepLight(configuration.keyAngle,root):nativeLights();
    const materials=sourceMaterials.map((m,i)=>({color:m.color.toArray(),roughness:m.roughness,metalness:m.metalness,...(source.materials?.[i]?.grain?{grain:source.materials[i].grain}:{})}));
    const geometry=JSON.stringify([root.matrixWorld.elements,materials,root.visible]);
    const next=JSON.stringify([root.matrixWorld.elements,materials,lights,root.visible]);
@@ -75,7 +75,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   };
   try{
    renderer.backend.device.addEventListener('uncapturederror',gpuFailure);
-   replaceGeometry();asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:sourceURL,type:'experiment'}});
+   replaceGeometry();presentationMode();asset=await session.attach(root,{owned:true,metadata:{label:root.name,source:sourceURL,type:'experiment'}});
    screenMaterial=new THREE.MeshBasicNodeMaterial({depthTest:false,depthWrite:false});screenMaterial.lights=false;screenMaterial.vertexNode=THREE.TSL.vec4(THREE.TSL.positionGeometry.xy,0,1);
    screen=new THREE.Mesh(new THREE.PlaneGeometry(2,2),screenMaterial);screen.name='Surface teacher presentation';screen.frustumCulled=false;screen.renderOrder=900;screen.raycast=()=>{};screen.userData.kaminosSurfaceTeacherPresentation=true;screen.userData.kaminosAODepthUnsupported=true;
    await session.attach(screen,{owned:true,presentation:true,metadata:{source:'surface-teacher-presentation'}});
@@ -87,6 +87,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={
+    redraw(){session.redraw();},
     frame(){return session.setView(initialView);},
     async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs({source:source.config,view:session.readView(),...configuration});session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
     async configure(values){
@@ -120,7 +121,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     const frame=document.createElement('button');frame.textContent='Frame source';frame.onclick=()=>invoke('frame').catch(error=>{status.textContent=error.message;});status=document.createElement('p');status.setAttribute('role','status');
     const note=document.createElement('p');note.textContent='Frozen explicit geometry with real visibility and surface bounces. Orbit and use native selection and scene lights. Reconstruction off shows the raw accumulated estimate. '+boundary;
     panel.append(frame,status,note);showStatus();this.drags=drags;
-   },async dispose(){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();}};
+   },async dispose(){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();if(liveAppearance)for(const m of sourceMaterials)m.dispose();}};
   }catch(error){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);engine?.dispose();texture?.dispose();try{await session.dispose();}catch(cleanup){throw new AggregateError([error,cleanup],`Grass setup: ${error.message}; cleanup: ${cleanup.message}`);}throw error;}
  }
 };}

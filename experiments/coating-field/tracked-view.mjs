@@ -27,7 +27,7 @@ export async function loadPilot(manifestURL){
     }
     return modelCache.get(name);
   }
-  return {manifest:m,async frame({view,cycle,key,comparison}){
+  return {manifest:m,model,async frame({view,cycle,key,comparison}){
     if(!pilot.testViews.includes(view)||!pilot.loads.includes(cycle)||!pilot.testKeys.includes(key)||!['tracked','screen'].includes(comparison))throw Error('Choose a captured combination');
     const f=m.frames['load'+pilot.loads.indexOf(cycle)+'-view'+view],n=pilot.resolution*1.5;
     const need=cycle===0?[0]:cycle===1?[1]:[0,1];
