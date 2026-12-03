@@ -64,6 +64,11 @@ def make_plan(payload, folder, source, resolve):
         specs.append({'cell':f'pose-{number}', 'title':title, 'group':'Generated poses',
                       'size':size,'seeds':[seed],'finalPrompt':prompt,'ref':{'name':title,'source':url}})
         members.append({'name':title,'source':url,'role':'reference','group':'Authored poses'})
+    validator = Path(__file__).parent / 'experiments/mothergrammar/validate-poses.mjs'
+    checked = subprocess.run(['node', str(validator)], input=json.dumps([p['recipe'] for p in poses]),
+                             text=True, capture_output=True)
+    if checked.returncode:
+        raise ValueError(checked.stderr.strip() or 'The captured study cannot be reopened')
     return {'sourceRepo':source['repoRoot'],'sourceRevision':source['commit'],'outputDir':str(folder),
             'experiment':{'id':payload['id']},'referenceInputs':list(refs.values()),'specs':specs}, members
 
