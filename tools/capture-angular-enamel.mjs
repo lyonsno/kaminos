@@ -1,7 +1,7 @@
 // Capture the additional two-dimensional directions on the exact baseline teacher.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -24,7 +24,14 @@ try{
   assert.ok(receipt.job,'Requires a Greenroom allocation');
   const source=admitPilot(JSON.parse(await fs.readFile(path.join(oldDir,'capture.json'))));
   assert.equal(source.fieldRevision,pilot.fieldRevision);receipt.revision=git('rev-parse','HEAD');
-  for(const name of ['experiments/coating-field/source.mjs','experiments/coating-peel/source.mjs','surface-teacher-wgsl.mjs','surface-teacher.mjs']){
+  // The live source added an optional peak-load control after the baseline capture.
+  // Verify its complete default material and single-tile geometry at each fitted load.
+  for(const name of ['experiments/coating-field/source.mjs','experiments/coating-peel/source.mjs']){
+    const dest=path.join(out,'baseline-source',name);
+    await fs.mkdir(path.dirname(dest),{recursive:true});await fs.writeFile(dest,git('show',source.captureRevision+':'+name));
+  }
+  const original=await import(pathToFileURL(path.join(out,'baseline-source/experiments/coating-field/source.mjs')));
+  for(const name of ['surface-teacher-wgsl.mjs','surface-teacher.mjs']){
     assert.equal(git('rev-parse',source.captureRevision+':'+name),git('hash-object',name),'Physical teacher differs: '+name);
   }
   receipt.baselineRevision=source.captureRevision;receipt.baselineCapture=path.resolve(oldDir);
@@ -33,6 +40,12 @@ try{
   await withKaminosGpu(async({device,adapterInfo})=>{
     assert.equal(adapterInfo.isFallbackAdapter,false);receipt.adapter=adapterInfo;
     for(const load of pilot.trainLoads){
+      const tileDigest=fn=>{
+        const f=fn({cycle:load,repeat:false}),h=createHash('sha256');h.update(JSON.stringify(f.materials));
+        for(const t of f.triangles)h.update(JSON.stringify(t));return h.digest('hex');
+      };
+      const tile=tileDigest(createCoatingField);assert.equal(tile,tileDigest(original.createCoatingField));
+      (receipt.tileDigests??={})[load]=tile;
       const field=createCoatingField({cycle:load,repeat:true});
       assert.equal(field.mechanics.physicalTiles,9);
       const engine=new SurfaceTeacher(device,{...field,bounces:pilot.bounces,environment:pilot.environment});
