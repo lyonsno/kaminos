@@ -12,7 +12,7 @@ import readline from 'node:readline';
 import {validateRun,validateCheckpoint,runIdentity} from './training.mjs';
 
 const options={manifest:{type:'string'},out:{type:'string'},chrome:{type:'string'},resume:{type:'string'},
-  'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},
+  'validate-resume':{type:'boolean'},'checkpoint-out':{type:'string'},'invocation-id':{type:'string'},managed:{type:'boolean',default:false},
   'expected-vendor':{type:'string',default:'apple'},'jax-module':{type:'string'}};
 let parsed,argumentError;
 try {
@@ -51,7 +51,7 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function atomic(file,value){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});await fs.rename(temp,file);}
 const persist=()=>atomic(output,report);
 const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
-try{
+async function train(){
   await persist();
   if(argumentError)throw argumentError;
   report.invocation=args['invocation-id']??randomUUID();
@@ -74,6 +74,10 @@ try{
     if(envelope.route?.backend!=='webgpu'||envelope.route?.vendor!==args['expected-vendor'])throw new Error('checkpoint route identity mismatch');
     await validateCheckpoint(run,envelope.state);resume=envelope.state;
     report.resumedFrom={path:path.resolve(args.resume),sha256:hash(bytes),update:resume.update};
+  }
+  if(args['validate-resume']){
+    if(!resume)throw new Error('--validate-resume requires a checkpoint');
+    report.status='validated';report.phase='resume-validated';return;
   }
   report.phase='browser-launch';await persist();
   const executable=await fs.realpath(args.chrome);
@@ -167,7 +171,8 @@ try{
     report.progress=p;report.events.push({update:p.update,loss:p.lastLoss});
     if(errors.length)throw new Error('browser error: '+errors.join('; '));
   }
-}catch(error){report.error={message:error.message,stack:error.stack};report.status='failed';process.exitCode=1;}
+}
+try{await train();}catch(error){report.error={message:error.message,stack:error.stack};report.status='failed';process.exitCode=1;}
 finally{
   input?.close();
   try{if(browser)await browser.close();report.cleanup.browserClosed=true;}catch(e){report.cleanup.error=e.message;report.status='failed';process.exitCode=1;}

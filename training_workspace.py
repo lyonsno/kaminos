@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 
 TRAINER = Path("webgpu-inference-kit/experiments/jax-gated-delta")
@@ -66,21 +67,6 @@ def inspect_report(report):
 def validate_runtime(profile, report):
     root = Path(profile["trainerRoot"]).resolve(strict=True)
     base = root / TRAINER
-    source = report["source"]
-    head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-    if source["commit"] != head:
-        raise ValueError("The checkpoint requires trainer revision " + source["commit"])
-    if not isinstance(source["files"], dict) or "training.mjs" not in source["files"]:
-        raise ValueError("Expected trainer source file digests")
-    for name, digest in source["files"].items():
-        if Path(name).name != name or hashlib.sha256((base / name).read_bytes()).hexdigest() != digest:
-            raise ValueError("Trainer source differs for " + name)
-    if profile.get("jaxModule"):
-        expected = {"kind": "bundle", "sha256": hashlib.sha256(Path(profile["jaxModule"]).read_bytes()).hexdigest()}
-    else:
-        expected = read(base / "node_modules/@jax-js/jax/package.json")["version"]
-    if expected != source["jax"]:
-        raise ValueError("The checkpoint requires its original JAX runtime")
     chrome = Path(profile["chrome"]).resolve(strict=True)
     if "/Google Chrome.app/" in str(chrome) or not os.access(chrome, os.X_OK):
         raise ValueError("Configure a separate Chrome for Testing executable")
@@ -90,11 +76,37 @@ def validate_runtime(profile, report):
     if not (base / "node_modules/puppeteer-core/package.json").is_file():
         raise ValueError("Install the trainer dependencies with npm ci in " + str(base))
 
-    checker = Path(__file__).with_name("tools") / "validate-training-checkpoint.mjs"
-    result = subprocess.run([profile.get("node", "node"), str(checker), str(base / "training.mjs"),
-                             report["manifest"]["path"], report["checkpoint"]["path"]], capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError("Trainer rejected checkpoint: " + result.stderr.strip())
+    # Pinned historical runners predate --validate-resume. Their browser-launch
+    # boundary is reached only after validating the complete resume envelope.
+    with tempfile.TemporaryDirectory(prefix="kaminos-resume-check-") as scratch:
+        out = Path(scratch) / "report.json"
+        absent = Path(scratch) / "no-browser"
+        argv = [profile.get("node", "node"), str(base / "training-runner.mjs"), "--manifest", report["manifest"]["path"],
+                "--resume", report["checkpoint"]["path"], "--expected-vendor", report["backend"]["vendor"],
+                "--out", str(out), "--chrome", str(absent)]
+        if profile.get("jaxModule"):
+            argv.extend(["--jax-module", profile["jaxModule"]])
+
+        def probe(extra):
+            result = subprocess.run(argv + extra, capture_output=True, text=True)
+            if not out.exists():
+                raise ValueError("Trainer preflight failed: " + result.stderr.strip())
+            return read(out), result.returncode
+
+        proof, code = probe(["--validate-resume"])
+        message = proof.get("error", {}).get("message", "")
+        valid = code == 0 and proof.get("phase") == "resume-validated" and proof.get("status") == "validated"
+        if code == 1 and proof.get("phase") == "arguments" and "Unknown option '--validate-resume'" in message:
+            out.unlink()
+            proof, code = probe([])
+            message = proof.get("error", {}).get("message", "")
+            valid = (code == 1 and proof.get("phase") == "browser-launch" and "ENOENT" in message
+                     and str(absent) in message and "browserPid" not in proof)
+        selected = report["checkpoint"]
+        if (not valid or proof.get("resumedFrom", {}).get("sha256") != selected["sha256"]
+                or proof.get("resumedFrom", {}).get("update") != selected["update"]
+                or proof.get("manifest") != report["manifest"] or proof.get("source") != report["source"]):
+            raise ValueError("Trainer rejected checkpoint: " + (message or "preflight identity mismatch"))
 
 
 def reconcile_submission(directory, state):

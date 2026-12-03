@@ -109,3 +109,52 @@ test('custom runtime is identified before launch and protected from output alias
   const alias=spawnSync(process.execPath,['training-runner.mjs','--manifest',manifest,'--out',runtime,'--jax-module',runtime],{cwd:import.meta.dirname,encoding:'utf8'});
   assert.equal(alias.status,1);assert.match(alias.stderr,/output aliases/);assert.equal(await fs.readFile(runtime,'utf8'),bytes);
 });
+
+test('workspace registration uses the runner’s complete resume identity without opening a browser', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'training-registration-'));
+  t.after(() => fs.rm(dir, {recursive:true, force:true}));
+  const manifest = path.join(dir, 'run.json'), checkpoint = path.join(dir, 'checkpoint.json');
+  const output = path.join(dir, 'report.json'), cwd = import.meta.dirname;
+  const fixture = q4Fixture();
+  const run = await makeTrainingRun({fixtures:[fixture], updates:2});
+  await fs.writeFile(manifest, JSON.stringify(run));
+  await fs.writeFile(checkpoint, '{}');
+  const argv = ['training-runner.mjs', '--manifest', manifest, '--resume', checkpoint,
+    '--out', output, '--validate-resume'];
+  const probe = () => spawnSync(process.execPath, argv, {cwd, encoding:'utf8'});
+  assert.equal(probe().status, 1);
+  const observed = JSON.parse(await fs.readFile(output));
+  assert.equal(observed.phase, 'resume-validation');
+  const {a,b} = fixture.params;
+  const zeros = {a:a.map(()=>0), b:b.map(()=>0)};
+  const state = {schema:'kaminos.q4-training-state.v1', update:0, epoch:0, cursor:0, rng:run.seed,
+    order:[0], runIdentity:observed.manifest.runIdentity, params:{a,b}, m:zeros, v:zeros, lastLoss:null};
+  const envelope = {schema:'kaminos.training-checkpoint.v1', source:observed.source,
+    route:{backend:'webgpu', vendor:'apple'}, state};
+  const repo = path.resolve(cwd, '../../..');
+  const python = process.env.PYTHON || 'python3';
+  const {createHash} = await import('node:crypto');
+  for (const complete of [true, false]) {
+    if (!complete) delete envelope.source.files['q4-lora.mjs'];
+    const bytes = JSON.stringify(envelope);
+    await fs.writeFile(checkpoint, bytes);
+    const profile = {trainerRoot:repo, node:process.execPath, chrome:process.execPath, greenroomPython:python};
+    const report = {manifest:observed.manifest, backend:{vendor:'apple'}, source:envelope.source,
+      checkpoint:{path:checkpoint, update:0, sha256:createHash('sha256').update(bytes).digest('hex')}};
+    const registration = spawnSync(python, ['-c',
+      'import json,sys;from training_workspace import validate_runtime;validate_runtime(*json.load(sys.stdin))'],
+      {cwd:repo, encoding:'utf8', input:JSON.stringify([profile,report])});
+    const actual = probe();
+    const receipt = JSON.parse(await fs.readFile(output));
+    assert.equal(registration.status, actual.status, registration.stderr || actual.stderr);
+    assert.equal(actual.status, complete ? 0 : 1);
+    if (complete) {
+      assert.equal(receipt.phase, 'resume-validated');
+      assert.equal(receipt.status, 'validated');
+      assert.equal(receipt.browserPid, undefined);
+    } else {
+      assert.match(registration.stderr, /checkpoint source identity mismatch/);
+      assert.match(receipt.error.message, /checkpoint source identity mismatch/);
+    }
+  }
+});
