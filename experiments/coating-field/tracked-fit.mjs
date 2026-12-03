@@ -29,7 +29,7 @@ export function admitPilot(m){
   return m;
 }
 const radians=v=>v*Math.PI/180;
-function corners(address,n){
+export function corners(address,n){
   const [owner,x,,z]=address,fx=(x+1)*n/2,fz=(z+1)*n/2;
   const ix=Math.floor(fx),iz=Math.floor(fz),a=fx-ix,b=fz-iz;
   const folded=(k)=>owner===0?(k%n+n)%n:k;
@@ -72,25 +72,32 @@ export function trainLocal(records,n=pilot.chartResolution){
   }
   return openModel(rows,n);
 }
-export function openModel(rows,n=pilot.chartResolution){
-  if(!(rows instanceof Float32Array)||!rows.length||rows.length%21||!rows.every(Number.isFinite))throw Error('Incomplete fitted coefficient buffer');
+export function openModel(rows,n=pilot.chartResolution,terms=2){
+  if (![2,6].includes(terms))throw Error("Invalid coating response basis");
+  const stride=3+9*terms;
+  if(!(rows instanceof Float32Array)||!rows.length||rows.length%stride||!rows.every(Number.isFinite))throw Error('Incomplete fitted coefficient buffer');
   const nodes=new Map(),owners=new Map();
-  for(let i=0;i<rows.length;i+=21){
+  for(let i=0;i<rows.length;i+=stride){
     const [owner,x,z]=rows.subarray(i,i+3),key=nodeKey(owner,x,z);
     if(![owner,x,z].every(Number.isSafeInteger)||owner<0||nodes.has(key))throw Error('Invalid learned chart node');
-    const node=rows.subarray(i,i+21);nodes.set(key,node);
+    const node=rows.subarray(i,i+stride);nodes.set(key,node);
     if(!owners.has(owner))owners.set(owner,[]);owners.get(owner).push(node);
   }
-  return {n,rows,nodes,owners};
+  return {n,rows,nodes,owners,terms};
 }
 export function queryLocal(model,addr,view,key,audit){
-  const d=Math.sin(radians(view)),lo=key<=0?0:1,t=(key-pilot.trainKeys[lo])/60;
+  return queryBasis(model,addr,[1,Math.sin(radians(view))],key,audit);
+}
+export function queryBasis(model,addr,basis,key,audit){
+  const terms=basis.length;
+  if(terms!==model.terms)throw Error('Wrong angular basis for chart');
+  const lo=key<=0?0:1,t=(key-pilot.trainKeys[lo])/60;
   if(!(t>=0&&t<=1))throw Error('Outside captured light knots');
   const {n}=model,owner=addr[0],rgb=[0,0,0];let sum=0;
   function apply(node,w){
     for(let c=0;c<3;c++){
-      const j=3+lo*6+c*2;
-      rgb[c]+=w*((1-t)*(node[j]+d*node[j+1])+t*(node[j+6]+d*node[j+7]));
+      const j=3+(lo*3+c)*terms;
+      for(let k=0;k<terms;k++)rgb[c]+=w*basis[k]*((1-t)*node[j+k]+t*node[j+3*terms+k]);
     }
     sum+=w;
   }

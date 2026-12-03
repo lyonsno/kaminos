@@ -16,8 +16,9 @@ export function packChart(model) {
     for(const row of rows) {
       texels[grid+(row[2]-top)*width+row[1]-left][0]=texels.length;
       texels.push([row[1],row[2],0,0]);
-      for(let k=3;k<21;k+=6) {
-        texels.push([row[k],row[k+2],row[k+4],0],[row[k+1],row[k+3],row[k+5],0]);
+      const terms=model.terms;
+      for(let k=3;k<row.length;k+=3*terms){
+        for(let t=0;t<terms;t++)texels.push([row[k+t],row[k+t+terms],row[k+t+2*terms],0]);
       }
     }
   }
@@ -32,7 +33,14 @@ export const readTexelWGSL=`fn coatingTexel(t:texture_2d<f32>, offset:i32)->vec4
   return textureLoad(t,vec2<i32>(offset%w,offset/w),0);
 }`;
 
-export const queryChartWGSL=`fn queryCoating(t:texture_2d<f32>,addr:vec3<f32>,last:i32,d:f32,key:f32)->vec4<f32>{
+export function chartShaders(terms=2){
+  if(![2,6].includes(terms))throw Error('Unsupported angular basis');
+  const type=terms===2?'f32':'vec2<f32>';
+  const evaluate=terms===2?`return coatingTexel(t,j).rgb+d*coatingTexel(t,j+1).rgb;`:`
+  return coatingTexel(t,j).rgb+d.x*coatingTexel(t,j+1).rgb+d.y*coatingTexel(t,j+2).rgb
+    +d.x*d.x*coatingTexel(t,j+3).rgb+d.x*d.y*coatingTexel(t,j+4).rgb+d.y*d.y*coatingTexel(t,j+5).rgb;`;
+  const response=`fn angularRGB(t:texture_2d<f32>,j:i32,d:${type})->vec3<f32>{${evaluate}}`;
+  const query=`fn queryCoating(t:texture_2d<f32>,addr:vec3<f32>,last:i32,d:${type},key:f32)->vec4<f32>{
   let owner=i32(round(addr.z));
   if(owner<0 || owner>last){return vec4<f32>(0.0);}
   let box=vec4<i32>(coatingTexel(t,2*owner));
@@ -56,7 +64,7 @@ export const queryChartWGSL=`fn queryCoating(t:texture_2d<f32>,addr:vec3<f32>,la
   if(total==0.0){
     var best=1e30;
     for(var i=0;i<header.z;i++){
-      let rowPtr=header.y+7*i;var delta=abs(p-coatingTexel(t,rowPtr).xy);
+      let rowPtr=header.y+${1+3*terms}*i;var delta=abs(p-coatingTexel(t,rowPtr).xy);
       if(owner==0){delta=min(delta,vec2<f32>(f32(header.w))-delta);}
       let dist=dot(delta,delta);
       if(dist<best){best=dist;ids[0]=rowPtr;}
@@ -66,15 +74,14 @@ export const queryChartWGSL=`fn queryCoating(t:texture_2d<f32>,addr:vec3<f32>,la
   var rgb=vec3<f32>(0);
   for(var i=0;i<4;i++){
     if(weights[i]<=0.0){continue;}
-    let j=ids[i]+1+2*knot;
-    let a=coatingTexel(t,j).rgb+d*coatingTexel(t,j+1).rgb;
-    let b=coatingTexel(t,j+2).rgb+d*coatingTexel(t,j+3).rgb;
+    let j=ids[i]+1+${terms}*knot;
+    let a=angularRGB(t,j,d); let b=angularRGB(t,j+${terms},d);
     rgb+=weights[i]*mix(a,b,k);
   }
   return vec4<f32>(max(rgb/total,vec3<f32>(0)),1.0);
 }`;
 
-export const blendChartWGSL=`fn liveCoating(a:texture_2d<f32>,b:texture_2d<f32>,addr:vec3<f32>,limits:vec2<i32>,d:f32,key:f32,load:f32,shift:vec2<f32>)->vec3<f32>{
+  const blend=`fn liveCoating(a:texture_2d<f32>,b:texture_2d<f32>,addr:vec3<f32>,limits:vec2<i32>,d:${type},key:f32,load:f32,shift:vec2<f32>)->vec3<f32>{
   var p=addr;
   if(p.z<0.5){p=vec3<f32>(p.xy+2.0*shift,p.z);}
   if(load==0.0){return queryCoating(a,p,limits.x,d,key).rgb;}
@@ -85,3 +92,9 @@ export const blendChartWGSL=`fn liveCoating(a:texture_2d<f32>,b:texture_2d<f32>,
   if(last.w==0.0){return first.rgb;}
   return mix(first.rgb,last.rgb,load);
 }`;
+
+  return {response,query,blend};
+}
+const linear=chartShaders();
+// Combined raw WGSL for standalone native shader consumers.
+export const queryChartWGSL=linear.response+'\n'+linear.query,blendChartWGSL=linear.blend;

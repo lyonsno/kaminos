@@ -18,3 +18,16 @@ test('two-dimensional training and withheld directions use distinct downward uni
   }
   assert.equal(training.filter(v=>v.legacyTilt!==undefined).length,3);
 });
+test('six learned terms recover an off-center peak and distinguish equal-X rays',async()=>{
+  const f=await import('../experiments/coating-field/curved-fit.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
+  assert.equal(typeof f.fitDirections,'function','curved model is available');
+  const value=([x,,z])=>.6-.25*(x-.22)**2-.35*(z+.15)**2+.07*x*z;
+  const geometry=new Float32Array([0,0,0,0,0,0,0,0]);
+  const rows=sampling.training.map(({direction})=>({direction,geometry,labels:[0,1,2].map(()=>Float32Array.from([1,1,1],()=>value(direction)))}));
+  const model=f.fitDirections(rows);
+  for(const {direction} of sampling.held){
+    const rgb=f.queryCurved(model,[0,0,0,0],direction,0);assert.ok(Math.abs(rgb[0]-value(direction))<.002);
+  }
+  const v=z=>f.queryCurved(model,[0,0,0,0],[.2,-Math.sqrt(.96-z*z),z],0)[0];
+  assert.ok(v(-.15)>v(.4) && v(-.15)>v(-.5));
+});

@@ -22,7 +22,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const sourceMaterials=(source.materials??defaultMaterials).map(m=>new THREE.MeshStandardMaterial({color:new THREE.Color(...m.color),roughness:m.roughness,metalness:m.metalness,side:THREE.DoubleSide,colorWrite:!configuration.tracing,depthWrite:!configuration.tracing}));
   const root=new THREE.Mesh(new THREE.BufferGeometry(),sourceMaterials);root.name=label;root.castShadow=false;root.receiveShadow=false;
   const pair=createSurfaceViewPair({mesh:root,camera,readView:session.readView,setView:session.setView,isVisible:()=>root.visible && !!root.parent && host.scene.isVisible(asset.id)});
-  let comparisonUI, comparisonResult=null;
+  let comparisonUI, comparisonDisplay, comparisonResult=null;
   const pairInputs=()=>({source:source.config,...configuration,view:session.readView(),viewPair:pair.read()});
   function comparisonOperation(kind,args) {
     comparisonResult=kind==='pick'?pair.pick(args):pair.show(args.side,args.degrees);
@@ -37,7 +37,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
       observationState:pair.observationState,onFrame:cb=>session.onFrame(cb)});
     comparisonUI.sync(comparisonResult);
   }
-  const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;};
+  const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;comparisonDisplay?.sync();};
   let geometryKey='',sceneKey='',failure=null,capturing=false,disposed=false,status,pending=null,fieldDocument;
   const fields=[];
   const syncControls=()=>{for(const {input,group,key}of fields){if(fieldDocument.activeElement===input&&input.type!=='checkbox')continue;const value=group==='source'?source.config[key]:configuration[key];if(input.type==='checkbox')input.checked=value;else input.value=String(value);}};
@@ -97,11 +97,13 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    screenMaterial=new THREE.MeshBasicNodeMaterial({depthTest:false,depthWrite:false});screenMaterial.lights=false;screenMaterial.vertexNode=THREE.TSL.vec4(THREE.TSL.positionGeometry.xy,0,1);
    screen=new THREE.Mesh(new THREE.PlaneGeometry(2,2),screenMaterial);screen.name='Surface teacher presentation';screen.frustumCulled=false;screen.renderOrder=900;screen.raycast=()=>{};screen.userData.kaminosSurfaceTeacherPresentation=true;screen.userData.kaminosAODepthUnsupported=true;
    await session.attach(screen,{owned:true,presentation:true,metadata:{source:'surface-teacher-presentation'}});
+   comparisonDisplay=liveAppearance?.mountComparisonDisplay?.({scene,root,screenMaterial});
    presentationMode();
    session.setView(inputs.view??initialView);
    if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair);
    stop=session.onFrame(()=>{
-    if(!root.parent||!root.visible||!host.scene.isVisible(asset.id)||!camera.isPerspectiveCamera){screen.visible=false;return;}screen.visible=configuration.tracing;if(!configuration.tracing)return;
+    const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
+    comparisonDisplay?.frame(visible);if(!visible){screen.visible=false;return;}screen.visible=configuration.tracing;if(!configuration.tracing)return;
     if(configuration.paused||capturing||failure||document.hidden||pending)return;
     try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
@@ -142,7 +144,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     const frame=document.createElement('button');frame.textContent='Frame source';frame.onclick=()=>invoke('frame').catch(error=>{status.textContent=error.message;});status=document.createElement('p');status.setAttribute('role','status');
     const note=document.createElement('p');note.textContent='Frozen explicit geometry with real visibility and surface bounces. Orbit and use native selection and scene lights. Reconstruction off shows the raw accumulated estimate. '+boundary;
     panel.append(frame,status,note);mountComparison({root:panel,document,invoke});showStatus();this.drags=drags;
-   },async dispose(){disposed=true;comparisonUI?.dispose();stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();if(liveAppearance)for(const m of sourceMaterials)m.dispose();}};
-  }catch(error){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);engine?.dispose();texture?.dispose();try{await session.dispose();}catch(cleanup){throw new AggregateError([error,cleanup],`Grass setup: ${error.message}; cleanup: ${cleanup.message}`);}throw error;}
+   },async dispose(){disposed=true;comparisonDisplay?.dispose();comparisonUI?.dispose();stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();if(liveAppearance)for(const m of sourceMaterials)m.dispose();}};
+  }catch(error){disposed=true;comparisonDisplay?.dispose();stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);engine?.dispose();texture?.dispose();try{await session.dispose();}catch(cleanup){throw new AggregateError([error,cleanup],`Grass setup: ${error.message}; cleanup: ${cleanup.message}`);}throw error;}
  }
 };}
