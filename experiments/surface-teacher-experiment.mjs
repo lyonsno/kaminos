@@ -1,4 +1,6 @@
 import * as THREE from '../lib/three.webgpu.js';
+import {createSurfaceViewPair} from '../surface-view-pair.mjs';
+import {mountSurfaceViewPair} from '../surface-view-pair-controls.mjs';
 import {SurfaceTeacher} from '../surface-teacher.mjs';
 import {prepareNavigationGeometry} from '../scene-navigation.mjs';
 
@@ -19,6 +21,22 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
   const {renderer,scene,camera}=context;
   const sourceMaterials=(source.materials??defaultMaterials).map(m=>new THREE.MeshStandardMaterial({color:new THREE.Color(...m.color),roughness:m.roughness,metalness:m.metalness,side:THREE.DoubleSide,colorWrite:!configuration.tracing,depthWrite:!configuration.tracing}));
   const root=new THREE.Mesh(new THREE.BufferGeometry(),sourceMaterials);root.name=label;root.castShadow=false;root.receiveShadow=false;
+  const pair=createSurfaceViewPair({mesh:root,camera,readView:session.readView,setView:session.setView,isVisible:()=>root.visible && !!root.parent && host.scene.isVisible(asset.id)});
+  let comparisonUI, comparisonResult=null;
+  const pairInputs=()=>({source:source.config,...configuration,view:session.readView(),viewPair:pair.read()});
+  function comparisonOperation(kind,args) {
+    comparisonResult=kind==='pick'?pair.pick(args):pair.show(args.side,args.degrees);
+    comparisonUI?.sync(comparisonResult);
+    updateInputs(pairInputs());record({kind:'surface.view-pair',recipe:pair.read(),effective:comparisonResult});
+    return comparisonResult;
+  }
+  function mountComparison({root:parent,document,invoke},getInputs=pairInputs) {
+    comparisonUI=mountSurfaceViewPair({parent,document,canvas:renderer.domElement,invoke,read:pair.read,
+      setupLink(recipe){const url=new URL('/',document.location.href);url.searchParams.set('workspace','workbench');
+        url.searchParams.set('experiment',id);url.searchParams.set('experiment_inputs',JSON.stringify({...getInputs(),viewPair:recipe}));return url.href;},
+      onFrame:cb=>session.onFrame(()=>cb(session.readView))});
+    comparisonUI.sync(comparisonResult);
+  }
   const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;};
   let geometryKey='',sceneKey='',failure=null,capturing=false,disposed=false,status,pending=null,fieldDocument;
   const fields=[];
@@ -59,7 +77,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    engine.setTransport(configuration);
   };
   const teacherScene=()=>{if(!sceneKey)return null;const [matrixWorld,materials,lights,visible]=JSON.parse(sceneKey);return {matrixWorld,materials,lights,visible};};
-  const read=()=>({schema:readSchema,sourceSchema:source.schema,objectId:asset?.id,source:source.config,teacherScene:teacherScene(),...(describeSource?{sourceSummary:describeSource(source.config,source)}:{}),configuration:{...configuration},effective:engine?.state()??null,view:session.readView(),cameraFrame:cameraFrame(),failure,capturing,display:'shared Kaminos scene and camera; native selection/gizmos',displaySourceVisible:!!root.parent&&host.scene.isVisible(asset?.id),presentationLighting:screenMaterial?.lights===false?'lighting bypassed':'unverified',navigationIndexReady:!!root.geometry.boundsTree,supportedLights:'native directional, inverse-square point and spot; constant environment',boundary,deviceOwnership:'borrowed'});
+  const read=()=>({schema:readSchema,sourceSchema:source.schema,viewPair:pair.read(),objectId:asset?.id,source:source.config,teacherScene:teacherScene(),...(describeSource?{sourceSummary:describeSource(source.config,source)}:{}),configuration:{...configuration},effective:engine?.state()??null,view:session.readView(),cameraFrame:cameraFrame(),failure,capturing,display:'shared Kaminos scene and camera; native selection/gizmos',displaySourceVisible:!!root.parent&&host.scene.isVisible(asset?.id),presentationLighting:screenMaterial?.lights===false?'lighting bypassed':'unverified',navigationIndexReady:!!root.geometry.boundsTree,supportedLights:'native directional, inverse-square point and spot; constant environment',boundary,deviceOwnership:'borrowed'});
   const showStatus=()=>{if(status)status.textContent=failure?`Stopped: ${failure}`:capturing?'Capturing raw reference…':!configuration.tracing?'Native surface preview · path tracing off':`${configuration.paused?'Paused · ':''}${engine?.samples??0} samples · ${engine?.width??0} × ${engine?.height??0} · ${configuration.bounces} bounces`;};
   const render=({width,height,filter=configuration.reconstruction}={})=>{
    if(disposed)return;
@@ -81,18 +99,21 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    await session.attach(screen,{owned:true,presentation:true,metadata:{source:'surface-teacher-presentation'}});
    presentationMode();
    session.setView(inputs.view??initialView);
+   if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair);
    stop=session.onFrame(()=>{
     if(!root.parent||!root.visible||!host.scene.isVisible(asset.id)||!camera.isPerspectiveCamera){screen.visible=false;return;}screen.visible=configuration.tracing;if(!configuration.tracing)return;
     if(configuration.paused||capturing||failure||document.hidden||pending)return;
     try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={
+    pickViewPair:args=>comparisonOperation('pick',args),
+    showViewPair:args=>comparisonOperation('show',args),
     redraw(){session.redraw();},
     frame(){return session.setView(initialView);},
-    async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs({source:source.config,view:session.readView(),...configuration});session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
+    async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();pair.clear();comparisonResult=null;comparisonUI?.sync(null);if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
     async configure(values){
      const next=checkedConfiguration({...configuration,...values}),size=renderer.getDrawingBufferSize(new THREE.Vector2());if(Math.round(size.x*next.scale)>renderer.backend.device.limits.maxTextureDimension2D||Math.round(size.y*next.scale)>renderer.backend.device.limits.maxTextureDimension2D)throw Error('Image scale exceeds active device capacity');
-     await pending;configuration=next;presentationMode();if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs({source:source.config,view:session.readView(),...configuration});session.redraw();record({kind:'surface-teacher.configuration',phase:'applied',effective:{...configuration}});showStatus();return read();
+     await pending;configuration=next;presentationMode();if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.configuration',phase:'applied',effective:{...configuration}});showStatus();return read();
     },
     async capture({width,height,samples}={}){
      if(capturing)throw Error('A teacher capture is already active');if(![width,height,samples].every(v=>Number.isSafeInteger(v)&&v>0))throw Error('Explicit positive capture width, height and samples required');
@@ -113,15 +134,15 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     async firstHits({rays}){syncScene();return engine.firstHits(rays);},
     async query({rays,sample=0}){syncScene();return engine.evaluate(rays,{sample});},
    };
-   return {read,operations,mount({root:panel,document,invoke}){fieldDocument=document;
+   return {read,operations,mountComparison,mount({root:panel,document,invoke}){fieldDocument=document;
     const controls=[...(sweepLight?[['Key angle (°)','configure','keyAngle',1]]:[]),...sourceControls,['Path bounces','configure','bounces',1,1],['Environment radiance','configure','environment',.02,0],['Resolution scale','configure','scale',.005,.000001]];
     const drags=[];for(const [label,op,key,step,min]of controls){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label+' ';input.type='number';input.step='any';if(min!==undefined)input.min=String(min);input.value=String((op==='source'?source.config:configuration)[key]);input.className='transform-input';input.setAttribute('aria-label',label);input.addEventListener('input',()=>{if(input.value.trim()&&input.validity.valid)invoke(op,{[key]:Number(input.value)}).catch(error=>{status.textContent=error.message;});});input.addEventListener('blur',syncControls);fields.push({input,group:op==='source'?'source':'configuration',key});row.append(grip,input);panel.append(row);drags.push(host.controls.installNumberDrag({input,grip,step}));}
     for(const [label,key]of [...(sweepLight?[['Use studio lights','studioLights']]:[]),['Path-traced preview','tracing'],['Reconstruction','reconstruction'],['Pause tracing','paused']]){const row=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=configuration[key];input.onchange=()=>invoke('configure',{[key]:input.checked}).catch(error=>{status.textContent=error.message;syncControls();});fields.push({input,group:'configuration',key});row.append(input,label);panel.append(row);}
     for(const [label,key] of sourceToggles){const row=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=source.config[key];input.onchange=()=>invoke('source',{[key]:input.checked}).catch(error=>{status.textContent=error.message;syncControls();});fields.push({input,group:'source',key});row.append(input,label);panel.append(row);}
     const frame=document.createElement('button');frame.textContent='Frame source';frame.onclick=()=>invoke('frame').catch(error=>{status.textContent=error.message;});status=document.createElement('p');status.setAttribute('role','status');
     const note=document.createElement('p');note.textContent='Frozen explicit geometry with real visibility and surface bounces. Orbit and use native selection and scene lights. Reconstruction off shows the raw accumulated estimate. '+boundary;
-    panel.append(frame,status,note);showStatus();this.drags=drags;
-   },async dispose(){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();if(liveAppearance)for(const m of sourceMaterials)m.dispose();}};
+    panel.append(frame,status,note);mountComparison({root:panel,document,invoke});showStatus();this.drags=drags;
+   },async dispose(){disposed=true;comparisonUI?.dispose();stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);for(const drag of this.drags??[])drag?.dispose?.();engine?.dispose();texture?.dispose();await session.dispose();if(liveAppearance)for(const m of sourceMaterials)m.dispose();}};
   }catch(error){disposed=true;stop?.();renderer.backend.device.removeEventListener('uncapturederror',gpuFailure);engine?.dispose();texture?.dispose();try{await session.dispose();}catch(cleanup){throw new AggregateError([error,cleanup],`Grass setup: ${error.message}; cleanup: ${cleanup.message}`);}throw error;}
  }
 };}

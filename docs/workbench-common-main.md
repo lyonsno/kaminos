@@ -220,3 +220,9 @@ changing its authored settings. Existing `postprocessing.ao` and browser-local
 settings remain supported, including legacy intensity-from-scale and
 falloff-from-farBlend restoration. GTAO/combined-GI shading keeps its existing
 rendering owner. Depth-of-field remains the existing placeholder.
+
+## Compare two directions at one surface point
+
+In the coating, grass and ground surface-teacher experiments, choose **Pick a point** and click a feature. **View A** centers that feature from the original eye position. **View B** rotates the eye around the specimen's local X axis by the signed turn you enter. Both use the same material point and local eye distance. The ring marks the point when visible. Occlusion is checked against the specimen mesh. Compare responses by changing the experiment's renderer at either pose. **Link to this comparison** reopens the pair at the selected pose and current experiment settings.
+
+Other static posed-mesh experiments can import `createSurfaceViewPair` from `surface-view-pair.mjs`. Pass the specimen mesh, active perspective camera and scene session's `readView` and `setView`. The optional `isVisible` checks the owner's registration. Expose `pickViewPair({ndc,degrees})` and `showViewPair({side,degrees})` through Workbench operations. NDC is the WebGL viewport convention (center 0,0 and positive Y up). Save `read()` in the experiment setup, reconstruct the same source and call `restore(recipe)`. Replacing the geometry invalidates the pair. Call `clear()` when deforming positions in place. The shared controls in `surface-view-pair-controls.mjs` take these same operations, the renderer canvas and an owner-supplied setup link. See `experiments/surface-teacher-experiment.mjs` for the integration.

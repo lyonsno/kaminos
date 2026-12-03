@@ -31,13 +31,13 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   });
   let scene;
   try{
-    scene=await experiment.create({host,record,inputs:{source:{cycle:settings.load,repeat:true},view:inputs.view??initialView,keyAngle:settings.key,
+    scene=await experiment.create({host,record,inputs:{source:{cycle:settings.load,repeat:true},view:inputs.view??initialView,viewPair:inputs.viewPair,keyAngle:settings.key,
       bounces:pilot.bounces,environment:pilot.environment,scale:.65,tracing:settings.mode==='teacher'}});
   }catch(error){appearance.dispose();throw error;}
   const controls=[],drags=[];let status;
   const read=()=>{
     const s=scene.read();
-    return {schema:'kaminos.live-trained-coating.v1',...settings,view:s.view,objectId:s.objectId,visibility:'current deformed triangles',capture:study.manifest.captureRevision,
+    return {schema:'kaminos.live-trained-coating.v1',...settings,view:s.view,viewPair:s.viewPair,objectId:s.objectId,visibility:'current deformed triangles',capture:study.manifest.captureRevision,
       modelBlocks:[0,1].map(l=>study.manifest.model['tracked-'+l].sha256),route:s.configuration.tracing?'four-bounce path tracer':'live GPU material-address regression',
       teacherSamples:s.configuration.tracing?(s.effective?.samples??0):null,failure:s.failure};
   };
@@ -54,12 +54,16 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     if(next.load!==settings.load)await scene.operations.source({cycle:next.load});
     if(next.mode!==settings.mode||next.key!==settings.key)await scene.operations.configure({tracing:next.mode==='teacher',keyAngle:next.key});
     appearance.update(next);settings=next;scene.operations.redraw();
-    sync();const result=read();updateInputs({...settings,view:result.view});record({kind:'coating.live',effective:{...settings}});return result;
+    sync();const result=read();updateInputs({...settings,view:result.view,viewPair:result.viewPair});record({kind:'coating.live',effective:{...settings}});return result;
   }
   // Scrubbing can enqueue input faster than the teacher finishes its current GPU submission.
   let chain=Promise.resolve();
   function apply(patch){const applied=chain.then(()=>configure(patch));chain=applied.catch(()=>{});return applied;}
-  return {read,operations:{configure:apply,frame:()=>scene.operations.frame()},mount({root,document,invoke}){
+  function compare(name,args){
+    const op=chain.then(()=>{const r=scene.operations[name](args);const s=read();updateInputs({...settings,view:s.view,viewPair:s.viewPair});return r;});
+    chain=op.catch(()=>{});return op;
+  }
+  return {read,operations:{firstHits:scene.operations.firstHits,query:scene.operations.query,pickViewPair:args=>compare('pickViewPair',args),showViewPair:args=>compare('showViewPair',args),configure:apply,frame:()=>scene.operations.frame()},mount({root,document,invoke}){
     const panel=document.createElement('section');panel.className='coating-fit-controls';
     const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./coating-field/fit.css',import.meta.url).href;root.append(style,panel);
     const mode=document.createElement('select');mode.setAttribute('aria-label','Surface response');
@@ -78,6 +82,6 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     }
     status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
     const details=document.createElement('details');const sum=document.createElement('summary');sum.textContent='What the fit follows';
-    const note=document.createElement('p');note.textContent='Orbit and zoom freely. The fit learned camera tilt along one axis, three light angles and two peel loads. Sideways orbit changes visibility on the posed mesh. U and V slide the oxide appearance in tile units. Each paint flake keeps its own address.';details.append(sum,note);panel.append(details);sync();
+    const note=document.createElement('p');note.textContent='Orbit and zoom freely. The fit learned camera tilt along one axis, three light angles and two peel loads. Sideways orbit changes visibility on the posed mesh. U and V slide the oxide appearance in tile units. Each paint flake keeps its own address.';details.append(sum,note);panel.append(details);scene.mountComparison({root:panel,document,invoke},()=>({...settings}));sync();
   },async dispose(){await chain;for(const drag of drags)drag?.dispose?.();try{await scene.dispose();}finally{appearance.dispose();}}};
 }};
