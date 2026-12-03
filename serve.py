@@ -4654,8 +4654,35 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_klein_weight(urlparse(self.path).path)
         return super().do_HEAD()
 
+    def handle_training_workspace(self, resume=False):
+        from training_workspace import checkpoint_workspace
+        host = self.headers.get("Host", "")
+        if not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host) or self.client_address[0] not in {"127.0.0.1", "::1"}:
+            return self.send_json({"error": "Open Train on localhost"}, 403)
+        requested = None
+        if resume:
+            if self.headers.get("Origin") != "http://" + host or self.headers.get_content_type() != "application/json":
+                return self.send_json({"error": "Resume from the local Train tab"}, 403)
+            try:
+                # The only accepted body is one sha256 selector, never paths or commands.
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 256:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if set(data) != {"digest"} or not re.fullmatch(r"[a-f0-9]{64}", data["digest"]):
+                    raise ValueError()
+                requested = data["digest"]
+            except (TypeError, KeyError, ValueError):
+                return self.send_json({"error": "Expected a checkpoint digest"}, 400)
+        try:
+            self.send_json(checkpoint_workspace(greenroom_lease_config, requested))
+        except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+            self.send_json({"error": str(error)}, 409)
+
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/checkpoint":
+            return self.handle_training_workspace()
         if self.mounted_package(parsed.path):
             return self.send_klein_weight(parsed.path)
         if parsed.path == "/api/workbench-experiments":
@@ -4789,6 +4816,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/checkpoint":
+            return self.handle_training_workspace(resume=True)
         if parsed.path == '/api/preferences':
             self.handle_preferences(write=True)
         elif parsed.path == '/api/prepare-image':

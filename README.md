@@ -80,6 +80,7 @@ Open `http://127.0.0.1:8095/` in a WebGPU-capable Chromium browser (or `?kaminos
 | --- | --- |
 | Standalone WebGPU inference runtime and model catalog | [`webgpu-inference-kit/README.md`](webgpu-inference-kit/README.md) |
 | Browser text-to-motion for arbitrary skeletons (UniMate) | [`models/unimate/README.md`](models/unimate/README.md) |
+| Inspecting and resuming a local training checkpoint | [Train tab setup](docs/train-tab.md) |
 | Building an experiment in the shared scene | [`docs/workbench-common-main.md`](docs/workbench-common-main.md) |
 | Spatial Asset Kiln workbench architecture | [`docs/spatial-asset-kiln.md`](docs/spatial-asset-kiln.md) |
 | Generated part registration and rectification | [`docs/generated-part-authoring.md`](docs/generated-part-authoring.md) |

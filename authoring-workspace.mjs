@@ -29,7 +29,8 @@ export function installAuthoringWorkspace({ document, initialMode = 'workbench',
     <div class="authoring-header-spacer"></div>
     <button type="button" id="authoring-search" title="Search commands (Space over viewport or F3)">Search · F3</button>
     <button type="button" data-workbench-tab="assets" title="Import assets and browse the full workbench">Assets</button>
-    <button type="button" data-workbench-tab="generate">Generate</button>`;
+    <button type="button" data-workbench-tab="generate">Generate</button>
+    <button type="button" data-workbench-tab="train">Train</button>`;
   const hierarchy = document.createElement('aside');
   hierarchy.id = 'authoring-hierarchy'; hierarchy.setAttribute('aria-label', 'Scene hierarchy');
   hierarchy.innerHTML = `<div class="authoring-panel-heading"><h2 title="Click to select · Double-click to rename · Arrow folds children · × removes (Undo restores)">Outliner</h2><span id="authoring-object-count"></span><button type="button" id="authoring-group-selection" class="authoring-heading-action" title="Group selection" aria-label="Group selection"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4.2l1.3 1.6H14v7.4H2zM8 7.6v3.6M6.2 9.4h3.6"/></svg></button></div><div id="authoring-tree"></div>`;
@@ -208,7 +209,7 @@ export function installAuthoringWorkspace({ document, initialMode = 'workbench',
   header.querySelectorAll('[data-workspace-mode]').forEach(button => button.addEventListener('click', () => setMode(button.dataset.workspaceMode)));
   header.querySelectorAll('[data-workbench-tab]').forEach(button => button.addEventListener('click', () => {
     const assets=document.defaultView.kaminosAssets;
-    if(assets){
+    if(assets && button.dataset.workbenchTab !== 'train'){
       const next=button.dataset.workbenchTab==='generate'?'generate':'browse',panel=assets.panel();
       if(panel.open&&panel.mode===next)assets.close();else assets.open(next);
     }else if(setMode('workbench'))openWorkbenchTab(button.dataset.workbenchTab);

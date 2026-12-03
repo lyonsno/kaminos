@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Train · Kaminos</title>
+<style>
+:root{color-scheme:dark;font:15px/1.5 system-ui;color:#dfebe8;background:#191d20}*{box-sizing:border-box}
+main{max-width:44rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1{font-size:1.8rem;margin:0 0 1.4rem}h2{font-size:1rem;margin:0 0 .5rem}
+section{border-top:1px solid #424d50;padding:1rem 0}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.25rem 1rem;margin:.6rem 0 1rem}
+dt,small{color:#adbcb9}dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+button,input::file-selector-button{border:1px solid #586463;border-radius:.35rem;background:#303a3c;color:inherit;padding:.5rem .75rem;font:inherit;cursor:pointer}
+button:disabled{opacity:.48;cursor:default}button:not(:disabled):first-of-type{background:#305d52}button:focus-visible,input:focus-visible{outline:2px solid #98e1d0}
+progress{width:100%;accent-color:#84c9b4}p{margin:.65rem 0}input{max-width:100%}output{display:block;margin-top:.6rem}
+</style>
+<main>
+<h1>Training checkpoints</h1>
+<section><h2>Registered checkpoint</h2><p id="registration" role="status">Reading local training profile…</p>
+<div id="details" hidden><dl id="facts"></dl><progress id="progress" aria-label="Completed optimizer updates"></progress>
+<p><button id="resume" disabled>Resume training</button> <button disabled aria-describedby="chat-note">Try in chat</button></p>
+<details><summary>Checkpoint file</summary><code id="location" style="overflow-wrap:anywhere"></code></details>
+<small id="chat-note">This checkpoint trains one projection. Chat requires an adapter with weights mapped to the base model’s layers.</small></div>
+<output id="job" aria-live="polite"></output></section>
+<section><h2><label for="file">Inspect a local checkpoint</label></h2>
+<input type="file" id="file" accept=".json,application/json"><output id="preview" aria-live="polite"></output></section>
+</main><script type="module" src="./train-workspace.mjs"></script>
+</html>
