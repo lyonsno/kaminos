@@ -627,7 +627,8 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(s.debugView>0)s={...s,depthMode:0,fillExtinction:0,extinctionView:0};
   const inspectNeighbors=showingSeedNeighbors(s,inspectionPaused);
   const comparingCohorts=cohortView!=='off';
-  if(comparingCohorts||inspectNeighbors||s.visiblePercent<100||s.phaseFilter>0||s.debugView===9||s.lockIntegrationView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0};
+  if(comparingCohorts||s.visiblePercent<100||s.phaseFilter>0||s.debugView===9||s.lockIntegrationView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0};
+  if(inspectNeighbors)s={...s,fillExtinction:0,extinctionView:0};
   if(inspectionView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0,lockIntegrationView:true};
   const gridRequested=requested.fillExtinction>0||requested.extinctionView>0;let gridActive=gridRequested&&!comparingCohorts&&!inspectNeighbors&&s.visiblePercent===100&&s.debugView===0&&s.phaseFilter===0&&!s.lockIntegrationView,gridUnavailable=s.lockIntegrationView&&gridRequested?"Unlock the optical view to use the camera-aligned extinction assist":null;
   if(gridActive)try{validateParticleGridExtinction(gridExtinction,{viewProj:source.viewProj,dims});}catch(error){if(!allowUnavailableGridExtinction)throw error;gridUnavailable=error.message;gridActive=false;s={...s,fillExtinction:0,extinctionView:0};}

@@ -14102,7 +14102,7 @@ export function createKaminosVolumePrototype({
     pass.end();
     }
     let referenceReceipt=null;
-    if(particleSourceFrame&&particleSettings.showRaymarch&&!particleInspectionView&&!particleSettings.lockIntegrationView&&!particleSettings.phaseFilter&&particleSettings.visiblePercent===100&&!showingSeedNeighbors(particleSettings,simulationPaused)&&(opticalParticles?.liveCohortState().view??'off')==='off'&&particleSettings.debugView!==9){
+    if(particleSourceFrame&&particleSettings.showRaymarch&&!particleInspectionView&&!particleSettings.lockIntegrationView&&!particleSettings.phaseFilter&&particleSettings.visiblePercent===100&&(opticalParticles?.liveCohortState().view??'off')==='off'&&particleSettings.debugView!==9){
       const sourceReceipt={stepping:state.opticalStepping,split:state.splitIntegral};
       encodeDraw(encoder,view,label+' reference image',targetPipeline,{...options,particleReference:true,timestampWrites:null,referenceProfileWrites:activeParticleProfileWrites});
       referenceReceipt={stepping:state.opticalStepping,raySteps:controlsSnapshot.raySteps,extraDraw:true,mode:particleSettings.showParticles?'hybrid-underlay':'full-reference',intrinsicEmission:particleSettings.showParticles?particleSettings.referenceEmission:1};

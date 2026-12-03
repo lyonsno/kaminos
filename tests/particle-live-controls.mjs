@@ -6,7 +6,7 @@ import {bindParticleNumber} from "../particle-number-control.mjs";
 import {opticalParticleSettings} from '../volume-optical-particles.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
-async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false}={}){
+async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
@@ -23,7 +23,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  let sourceControls={renderScale:1,raySteps:8};
  let liveCohort={view:'off',phase:'off'};
  const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking'};return liveCohort;},opticalParticleState:()=>({liveCohort,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking'};return liveCohort;},opticalParticleState:()=>({liveCohort,seedNeighborhood:neighbors?'paused-gather':'off',effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
@@ -183,6 +183,15 @@ test('Fill exposes a small active strength and accepts an exact typed zero',asyn
  }finally{await x.dispose();}
 });
 
+test('paused neighbor inspection retains reference controls but keeps grid fill suspended',async()=>{
+ const x=await mounted({neighbors:true,inputs:{particles:{showRaymarch:true,showParticles:true,showSeedNeighbors:true,depthMode:1,fillExtinction:1}}});
+ try{
+  assert.equal(x.field('showRaymarch').disabled,false);
+  assert.equal(x.field('showRaymarch').checked,true);
+  assert.equal(x.field('referenceEmission').disabled,false);
+  assert.equal(x.field('fillExtinction').disabled,true);
+ }finally{await x.dispose();}
+});
 test('hybrid march emission is independently editable and full reference ignores it',async()=>{
  const x=await mounted({inputs:{particles:{showRaymarch:true,showParticles:true}}});
  try{
