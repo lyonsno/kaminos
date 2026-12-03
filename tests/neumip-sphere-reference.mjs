@@ -46,3 +46,23 @@ test('reference payload must match the selected capture bytes',async()=>{
  assert.deepEqual(await loadSphereReference(url,digest),source);
  await assert.rejects(loadSphereReference(url,'0'.repeat(64)),/SHA-256 mismatch/);
 });
+
+test('reflected sphere follows the learned tangent frame and minifies the source footprint',()=>{
+ const size=4,u=.125,v=.375;
+ const {normal,tangent}=sphereReferenceFrame(u,v);
+ const world=new Matrix4().makeScale(-1,1,1);
+ normal.transformDirection(world);
+ tangent.transformDirection(world);
+ const bitangent=normal.clone().cross(tangent);
+ const eye=normal.clone().addScaledVector(bitangent,.3).normalize().toArray();
+ const result=buildSphereReferenceQueries({size,matrix:world.toArray(),
+  viewDirection:eye,uvScale:4,lightingResolution:[64,64],maxLod:5,
+  projection:world.clone().invert().toArray(),extent:[32,32],lights:[
+   {type:'directional',position:eye},
+  ]});
+ const [batch]=result.batches,index=batch.pixels.indexOf(4);
+ assert.ok(index>=0,'reflected surface includes the expected texel');
+ close(batch.queries[index*8+3],-eye.reduce((sum,q,i)=>sum+q*bitangent.toArray()[i],0));
+ const lod=batch.queries[index*8+6];
+ assert.ok(lod>1&&lod<=5,`expected minification at reflected texel, got LOD ${lod}`);
+});

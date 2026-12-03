@@ -1,5 +1,5 @@
-import {ClampToEdgeWrapping,DataTexture,FloatType,Matrix3,Matrix4,MeshBasicMaterial,
-  NearestFilter,NoColorSpace,RepeatWrapping,RGBAFormat,Vector3} from '../lib/three.webgpu.js';
+import {ClampToEdgeWrapping,DataTexture,DataUtils,HalfFloatType,LinearFilter,Matrix3,Matrix4,MeshBasicMaterial,
+  NoColorSpace,RepeatWrapping,RGBAFormat,Vector2,Vector3} from '../lib/three.webgpu.js';
 import {SurfaceMaterialTeacher} from '../surface-material-teacher.mjs';
 
 const fract=x=>x-Math.floor(x);
@@ -21,7 +21,22 @@ function hemisphereXY(direction,tangent,bitangent){
  return [u*scale,v*scale];
 }
 
-export function buildSphereReferenceQueries({size,matrix,eye,viewDirection,lights,uvScale}){
+function materialLod(u,v,normal,projection,extent,uvScale,resolution,maxLod){
+ const epsilon=1e-5;
+ const origin=normal.clone().applyMatrix4(projection);
+ const uStep=sphereReferenceFrame(u+epsilon,v).normal.applyMatrix4(projection).sub(origin);
+ const vStep=sphereReferenceFrame(u,v+epsilon).normal.applyMatrix4(projection).sub(origin);
+ const ux=uStep.x*extent[0]/(2*epsilon),uy=uStep.y*extent[1]/(2*epsilon);
+ const vx=vStep.x*extent[0]/(2*epsilon),vy=vStep.y*extent[1]/(2*epsilon);
+ const determinant=Math.abs(ux*vy-uy*vx);
+ const width=uvScale*Math.hypot(vy*resolution[0],uy*resolution[0],
+   vx*resolution[1],ux*resolution[1])/(1.2*determinant);
+ return Number.isFinite(width)?Math.min(maxLod,Math.max(0,Math.log2(width))):maxLod;
+}
+
+export function buildSphereReferenceQueries({size,matrix,eye,viewDirection,lights,uvScale,
+ projection,extent,lightingResolution,maxLod}){
+ const localToClip=projection&&new Matrix4().fromArray(projection);
  const world=new Matrix4().fromArray(matrix),orientation=Math.sign(world.determinant());
  if(!orientation)throw Error('The sphere transform must be invertible');
  const normalMatrix=new Matrix3().getNormalMatrix(world);
@@ -31,13 +46,15 @@ export function buildSphereReferenceQueries({size,matrix,eye,viewDirection,light
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
   const {normal,tangent}=sphereReferenceFrame(u,v);
+  const localNormal=normal.clone();
   const point=normal.clone().applyMatrix4(world);
   normal.applyMatrix3(normalMatrix).normalize();
   tangent.transformDirection(world);
-  const bitangent=normal.clone().cross(tangent).normalize().multiplyScalar(orientation);
+  const bitangent=normal.clone().cross(tangent).normalize();
   const view=orthographicView??new Vector3(...eye).sub(point).normalize();
   if(normal.dot(view)<=0)continue;
   visibleTexels++;
+  const lod=localToClip?materialLod(u,v,localNormal,localToClip,extent,uvScale,lightingResolution,maxLod):0;
   const [vx,vy]=hemisphereXY(view,tangent,bitangent);
   for(const batch of batches){
    const {light}=batch;
@@ -61,7 +78,7 @@ export function buildSphereReferenceQueries({size,matrix,eye,viewDirection,light
    }
    if(attenuation===0)continue;
    const [lx,ly]=hemisphereXY(direction,tangent,bitangent);
-   batch.queries.push(fract(u*uvScale),fract(v*uvScale),vx,vy,lx,ly,0,0);
+   batch.queries.push(fract(u*uvScale),fract(v*uvScale),vx,vy,lx,ly,lod,0);
    batch.pixels.push(y*size+x);
    batch.weights.push(attenuation*cosine);
   }
@@ -104,16 +121,16 @@ export async function loadSphereReference(url,sha256,signal){
 
 export function createSphereReference({host,session,mesh,url,sha256,settings,present,size=128,samples=4}){
  const {renderer,scene,camera}=host.scene.rendering();
- const texture=new DataTexture(new Float32Array(size*size*4),size,size,RGBAFormat,FloatType);
+ const texture=new DataTexture(new Uint16Array(size*size*4),size,size,RGBAFormat,HalfFloatType);
  texture.colorSpace=NoColorSpace;
  texture.wrapS=RepeatWrapping;
  texture.wrapT=ClampToEdgeWrapping;
- texture.minFilter=texture.magFilter=NearestFilter;
+ texture.minFilter=texture.magFilter=LinearFilter;
  texture.generateMipmaps=false;
  const material=new MeshBasicMaterial({map:texture});
  const waiting=new MeshBasicMaterial({color:0x5c5149});
  const controller=new AbortController();
- let engine,task,enabled=false,disposed=false,desired='',stableSince=0;
+ let engine,task,enabled=false,disposed=false,desired='',stableSince=0,completedGeneration=0;
  let state={phase:'idle',size,samples,sha256};
  function setPhase(phase,presentation,extra={}){
   state={phase,size,samples,sha256,...extra};
@@ -121,10 +138,13 @@ export function createSphereReference({host,session,mesh,url,sha256,settings,pre
  }
  function snapshot(){
   mesh.updateWorldMatrix(true,false);
+  camera.updateWorldMatrix(true,false);
   const view=camera.isOrthographicCamera
    ?{viewDirection:camera.getWorldDirection(new Vector3()).negate().toArray()}
    :{eye:camera.getWorldPosition(new Vector3()).toArray()};
-  return {matrix:mesh.matrixWorld.toArray(),...view,lights:readLights(scene),...settings()};
+  const projection=camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+  const extent=renderer.getDrawingBufferSize(new Vector2()).toArray();
+  return {matrix:mesh.matrixWorld.toArray(),...view,projection:projection.toArray(),extent,lights:readLights(scene),...settings()};
  }
  async function render(frame,key){
   try{
@@ -148,9 +168,10 @@ export function createSphereReference({host,session,mesh,url,sha256,settings,pre
      rgb[pixels[i]*4+channel]+=values[i*3+channel]*light.color[channel]*weights[i]*frame.gain;
    }
    if(!enabled||disposed||key!==desired||key!==JSON.stringify(snapshot()))return;
-   texture.image.data.set(rgb);
+   for(let i=0;i<rgb.length;i++)texture.image.data[i]=DataUtils.toHalfFloat(Math.max(-65504,Math.min(65504,rgb[i])));
    texture.needsUpdate=true;
-   setPhase('ready',material,{visibleTexels,lightCount:batches.length});
+   setPhase('ready',material,{visibleTexels,lightCount:batches.length,completedGeneration:++completedGeneration,
+    sampledEye:frame.eye,sampledDirection:frame.viewDirection,extent:frame.extent});
   }catch(error){
    if(!disposed&&enabled&&key===desired)setPhase('failed',waiting,{failure:error.message});
   }

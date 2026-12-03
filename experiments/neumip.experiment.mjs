@@ -23,7 +23,7 @@ export default {
       throw Error('A sphere reference requires a source URL and SHA-256');
     if(inputs.display!==undefined&&(!['learned','source'].includes(inputs.display)||!hasReference))
       throw Error('The selected comparison display requires a sphere reference');
-    let display='learned',reference,referenceResolution;
+    let display='learned',reference,referenceSampling;
     const session=await host.scene.open();if(!host.scene.renderer().backend.isWebGPUBackend){await session.dispose();throw Error('Neural materials require native WebGPU');}
     let current,mesh,asset,disposed=false,generation=0,abort,pendingName=null,selector,scaleInput,gainInput,surfaceInput,displayInput,status,drag=[];
     const makeGeometry=kind=>{
@@ -58,7 +58,7 @@ export default {
       if(value==='source'){
         if(surface!=='sphere')changeSurface('sphere');
         reference??=createSphereReference({host,session,mesh,url:inputs.referenceURL,sha256:inputs.referenceSHA256,
-          settings:()=>({uvScale,gain,resolution:referenceResolution}),
+          settings:()=>({uvScale,gain,...referenceSampling}),
           present:material=>{if(!disposed&&display==='source'){mesh.material=material;sync();session.redraw();}}});
         display=value;
         reference.setEnabled(true);
@@ -76,7 +76,10 @@ export default {
         if(disposed)return;
         if(token!==generation)return read();
         const next=createNeumipMaterial(model,{uvScale,gain});
-        const previous=current;current=next;referenceResolution=model.mips[0].width;name=requested;if(mesh&&display==='learned')mesh.material=next.material;previous?.material.dispose();persist();session.redraw();
+        const previous=current;current=next;
+        const {width,height}=model.mips[0];
+        referenceSampling={resolution:width,lightingResolution:[width,height],maxLod:model.mips.length-1};
+        name=requested;if(mesh&&display==='learned')mesh.material=next.material;previous?.material.dispose();persist();session.redraw();
         record({kind:'neumip.material',phase:'applied',effective:{name,source:model.source}});return read();
       }catch(error){if(disposed||token!==generation)return;throw error;}finally{if(abort===controller){abort=null;pendingName=null;sync();}}
     };
