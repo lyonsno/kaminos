@@ -81,6 +81,12 @@ test('production raw accumulation restarts at one after camera motion and then c
    for(const view of [a,a,a,b,b])teacher.render({view,width:8,height:8,filter:true});
    const fresh=await teacher.readLinear();assert.equal(teacher.state().samples,1);assert.ok(fresh.every((v,i)=>i%4!==3||v===1));
    teacher.render({view:b,width:8,height:8,filter:true});const next=await teacher.readLinear();assert.equal(teacher.state().samples,2);assert.ok(next.every((v,i)=>i%4!==3||v===2));
+   const cameraFrame={viewProjection:new Matrix4().elements,position:b.position};
+   const renderShared=target=>teacher.render({view:{...b,target},cameraFrame,width:8,height:8,filter:true});
+   renderShared([.08,.07,.06]);renderShared([.08,.07,.06]);
+   renderShared([.07999999999999999,.06999999999999999,.06]);
+   assert.equal(teacher.state().samples,2,'Camera-control roundoff with identical GPU rays must keep accumulating');
+
   }finally{teacher.dispose();}
  });
 });

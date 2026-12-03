@@ -88,7 +88,10 @@ export class SurfaceTeacher {
    const camera=new PerspectiveCamera(view.fov??45,width/height,view.near??.01,view.far??100);camera.coordinateSystem=WebGPUCoordinateSystem;camera.zoom=view.zoom??1;camera.position.fromArray(view.position);camera.up.fromArray(view.up??[0,1,0]);camera.lookAt(...view.target);camera.updateMatrixWorld(true);camera.updateProjectionMatrix();
    vp=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);data.set(vp.clone().invert().elements,0);data.set((previousVP??vp).elements,16);data.set(view.position,32);
   }
-  words.set([width,height,frame,this.bounces],36);data.set([0,0,this.environment,this.lightCount],40);this.device.queue.writeBuffer(this.params,0,data);return vp;
+  words.set([width,height,frame,this.bounces],36);data.set([0,0,this.environment,this.lightCount],40);this.device.queue.writeBuffer(this.params,0,data);
+  // Match the inverse projection and origin that the primary-ray shader actually reads.
+  // OrbitControls may keep adjusting its target after those GPU inputs have settled.
+  return vp && {vp,rayKey:data.subarray(0,16).join(',')+'|'+data.subarray(32,35).join(',')};
  }
  async evaluate(queries,{sample=0}={}){
   return this.rayQueries(queries,sample,false);
@@ -137,9 +140,10 @@ export class SurfaceTeacher {
  }
  render({view,cameraFrame,width,height,filter=true}){
   if(this.disposed)throw Error('surface teacher is disposed');this.resize(width,height);
-  const key=JSON.stringify([view,cameraFrame]),moving=this.viewKey!==undefined&&key!==this.viewKey;
+  const {vp,rayKey:key}=this.writeParams({view,cameraFrame,width,height});
+  const moving=this.viewKey!==undefined&&key!==this.viewKey;
   if(this.wasMoving&&!moving)this.reset('camera settled');
-  const vp=this.writeParams({view,cameraFrame,width,height});const historyData=new Float32Array(20);historyData.set((this.previousVP??vp).elements);historyData.set([this.valid&&(!moving||filter)?1:0,moving&&filter?1:0,Math.max(.002,Math.hypot(...view.position)*4/height),0],16);this.device.queue.writeBuffer(this.historyParams,0,historyData);
+  const historyData=new Float32Array(20);historyData.set((this.previousVP??vp).elements);historyData.set([this.valid&&(!moving||filter)?1:0,moving&&filter?1:0,Math.max(.002,Math.hypot(...view.position)*4/height),0],16);this.device.queue.writeBuffer(this.historyParams,0,historyData);
   const i=this.index,j=1-i,encoder=this.device.createCommandEncoder({label:'surface teacher image and reconstruction'});
   const dispatch=(name,resources)=>{const pipeline=this.pipelines[name],pass=encoder.beginComputePass({label:`surface teacher ${name}`});pass.setPipeline(pipeline);pass.setBindGroup(0,this.group(pipeline,resources));pass.dispatchWorkgroups(Math.ceil(width/8),Math.ceil(height/8));pass.end();};
   dispatch('image',[...this.common(),this.raw,this.points[i],this.normals[i]]);
