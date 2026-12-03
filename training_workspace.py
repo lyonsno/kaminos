@@ -93,6 +93,7 @@ def run_status(directory):
     job = result["jobId"]
     report = directory / "training-report.json"
     queue = Path(result["queueDir"])
+    expected_digest = directory.name
     seen = set()
     while job not in seen:
         seen.add(job)
@@ -101,6 +102,13 @@ def run_status(directory):
         result.update(phase=current.get("phase"), progress=current.get("progress"))
         if current.get("next_job_id"):
             next_job = current["next_job_id"]
+            prior = read(current["browser_report"])
+            if prior.get("resumedFrom", {}).get("sha256") != expected_digest:
+                raise ValueError("Continuation resume source differs from the selected checkpoint")
+            boundary = inspect_report(prior)
+            if boundary["status"] != "checkpointed" or not current.get("memory_released"):
+                raise ValueError("Continuation has no released checkpoint")
+            expected_digest = boundary["digest"]
             registered = read(directory / (next_job + ".json"))
             if registered["job_id"] != next_job or Path(registered["queue_dir"]).resolve() != queue.resolve():
                 raise ValueError("Continuation identity differs from its registration")
@@ -125,6 +133,8 @@ def run_status(directory):
                               or "Missing successful training report or queue receipt")
             else:
                 browser = read(current["browser_report"])
+                if browser.get("resumedFrom", {}).get("sha256") != expected_digest:
+                    raise ValueError("Completed resume source differs from the selected checkpoint")
                 checkpoint = inspect_report(browser)
                 if checkpoint["status"] != "completed" or current["checkpoint"]["sha256"] != checkpoint["digest"]:
                     raise ValueError("Supervisor and browser disagree on the completed checkpoint")
