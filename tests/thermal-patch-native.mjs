@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createThermalMpm, PARTICLE_WORDS} from '../experiments/thermal-jointing/mpm-solver.mjs';
+import {createThermalMpm, thermalConfig, PARTICLE_WORDS} from '../experiments/thermal-jointing/mpm-solver.mjs';
 
 test('the cooling patch follows reference material when the transfer lattice shifts', async () => {
  const material={particlesPerAxis:8,thicknessPoints:5,boxWalls:false,fixedBase:false,
@@ -33,4 +33,33 @@ test('the cooling patch follows reference material when the transfer lattice shi
    assert.ok(Math.abs(a.cooled[i+7]-(1-.003*16*exposure))<2e-6);
   }
  });
+});
+
+test('a grid shift can place a leaning slab fully inside its transfer stencil',async ()=>{
+ const options={particlesPerAxis:8,thicknessPoints:10,initialLeanDegrees:-45,gridPhase:1,boxWalls:false};
+ assert.throws(()=>thermalConfig({...options,gridPhase:0}),/grid support/);
+ await withKaminosGpu(async ({device})=>{
+  const solver=await createThermalMpm({device,options});
+  try {
+   const {state,particles}=await solver.snapshot();
+   assert.equal(state.fault,null);
+   for(let i=3;i<particles.length;i+=PARTICLE_WORDS)assert.equal(particles[i],.125);
+   assert.throws(()=>solver.setOptions({gridPhase:.8}),/requires a reset/);
+   solver.setOptions({exposureOffsetZ:-1});
+   solver.advance(1);
+   assert.equal((await solver.status()).completedSteps,1);
+  }finally{solver.dispose();}
+ });
+});
+
+test('a shifted upright slab bounds its stretched height around its actual center',()=>{
+ assert.throws(()=>thermalConfig({particlesPerAxis:8,thicknessPoints:40,prestrain:.4,gridPhase:.5}),/grid support/);
+ assert.equal(thermalConfig({particlesPerAxis:8,thicknessPoints:40,prestrain:.4,gridPhase:.5,gridPadding:4}).count,2560);
+});
+
+test('cooling coordinates and lattice phase reject values the GPU cannot represent',()=>{
+ for(const patch of [{exposureScale:0},{exposureScale:1e-50},{exposureScale:1e45},{exposureOffsetX:1e48},{exposureOffsetZ:-1e48}])
+  assert.throws(()=>thermalConfig(patch),/Cooling coordinates/);
+ for(const patch of [{gridPhase:-.1},{gridPhase:1.1},{gridPhase:.5,planeStrain:true}])
+  assert.throws(()=>thermalConfig(patch),/Grid phase/);
 });

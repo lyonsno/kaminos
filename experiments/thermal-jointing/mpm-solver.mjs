@@ -18,7 +18,8 @@ function requireLeanSupport(c){
  const depthCenter=3+c.depthPoints*.25+c.gridPhase;
  const bottom=.25*stretch;
  const top=(c.heightPoints*.5-.25)*stretch;
- const footY=3+Math.abs(sine)*halfFace;
+ // Upright prestrain is centered in the slab. Leaning places the lowest face edge on the floor.
+ const footY=sine===0?3-c.heightPoints*.25*c.prestrain:3+Math.abs(sine)*halfFace;
  const axes=[
   [center-cosine*halfCenters+Math.min(sine*bottom,sine*top),center+cosine*halfCenters+Math.max(sine*bottom,sine*top),c.gridSize],
   [footY-Math.abs(sine)*halfCenters+cosine*bottom,footY+Math.abs(sine)*halfCenters+cosine*top,c.gridHeight],
@@ -26,7 +27,7 @@ function requireLeanSupport(c){
  ];
  for(const [low,high,extent] of axes){
   if(Math.fround(low)<.5-c.gridPadding||Math.fround(high)>=extent-c.gridPadding-1.5){
-   throw Error('Initial lean extends beyond grid support. Increase Grid padding or reduce Initial lean.');
+   throw Error('Initial pose extends beyond grid support. Increase Grid padding or reduce the initial lean, prestrain or grid phase.');
   }
  }
 }
