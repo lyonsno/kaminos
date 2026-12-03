@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {openExperiment} from '../workbench-experiments.mjs';
 import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
-class Element{constructor(){this.children=[];this.style={};this.value='';}append(...x){this.children.push(...x);}setAttribute(k,v){this[k]=String(v);}remove(){this.removed=true;}}
+import {Element,controlDocument} from './helpers/control-document.mjs';
 const nodes=n=>[n,...n.children.flatMap(nodes)];
 async function fixture(){
- const document={createElement:()=>new Element(),getElementById:()=>null},scene=new THREE.Scene();let seating;
+ const document=controlDocument(),scene=new THREE.Scene();let seating;
  const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I,tail:[0,1,0]}];
  const skin=sha=>({manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),source:{caseSha256:sha}});
  const heavy='a'.repeat(64),lean='d'.repeat(64),choices=[{cast:'heavy',label:'Heavy',attachment:'distributed',case:'heavy',case_sha256:heavy},{cast:'lean',label:'Lean',attachment:'distributed',case:'lean',case_sha256:lean}];
@@ -16,7 +16,7 @@ async function fixture(){
  const session={async attach(root){scene.add(root);return {id:'animal',root,owned:true};},onFrame(){throw Error('Paused property updates cannot rely on a frame callback');},redraw(){},readView:()=>({position:[4,2,4],target:[0,0,0]}),async dispose(){scene.clear();}};
  const host={controls:{document,mountObject:x=>(seating=x,{dispose(){},update(){}})},scene:{open:async()=>session}};
  const api=await openExperiment({id:'fixture/creature',title:'Creature',create:args=>createWalkingCreature(args,{loadSources:async()=>data,loadSkin:input=>input.case==='lean'?pending:Promise.resolve(skin(input.case_sha256))})},{host,inputs:{case:'heavy',case_sha256:heavy,choices,blend_frames:0},record(){}});
- const mount=await api.mount({root:new Element(),reopen:async()=>{}});const all=nodes(seating.properties),cast=all.find(n=>n['aria-label']==='Creature cast'),error=all.find(n=>n.role==='alert');
+ const mount=await api.mount({root:new Element(),reopen:async()=>{}});const all=nodes(seating.properties),cast=all.find(n=>n['aria-label']==='Creature cast'),error=all.find(n=>n['aria-label']==='Creature setup error');
  return {api,mount,cast,file:all.find(n=>n['aria-label']==='Open creature setup'),update:seating.onSelected,mode:all.find(n=>n['aria-label']==='Creature playback'),error,rejectLean,heavy,startLean(){cast.value='lean';return cast.onchange();}};
 }
 test('paused cast loading disables its controls immediately through the actual experiment mount',async()=>{
