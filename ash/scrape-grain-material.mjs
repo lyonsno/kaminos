@@ -1,6 +1,7 @@
 // The stored moment is a doubled angle weighted by sliding work. Render two
 // spatial bands along that orientation; their footprint in screen pixels
 // controls filtering as the camera moves, without touching the simulation.
+import {skinSide} from './mesh-contact-contour.mjs';
 import {MeshStandardNodeMaterial, TSL} from '../lib/three.webgpu.js';
 
 const {atan, attribute, cos, float, fwidth, mix, positionLocal, sin, smoothstep, texture, uniform, vec2}=TSL;
@@ -29,7 +30,7 @@ export function applyPacking(material,pitch,moment=null) {
   return material;
 }
 
-export function scrapeGrainMaterial(base, map, pitch, packing=false) {
+export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
   let moment, tone=float(1);
   if (map) {
@@ -41,11 +42,24 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false) {
     // its half-coverage contour at pixel scale; keep the mip area at distance.
     const area=packed.a;
     const width=fwidth(area).mul(.5).clamp(.025,.49);
-    const edge=smoothstep(float(.5).sub(width),float(.5).add(width),area);
-    const texelSpan=fwidth(positionLocal.xz.div(pitch).mul(8)).length();
+    let edge=smoothstep(float(.5).sub(width),float(.5).add(width),area);
+    const grid=positionLocal.xz.mul(skinSide/pitch);
+    if(edges){
+      // The endpoints are local to this texel; nearest sampling preserves
+      // their identity. Reconstruct the measured chord at the actual fragment.
+      const line=texture(edges),axis=line.zw.sub(line.xy),p=grid.fract().sub(line.xy);
+      const distance=axis.x.mul(p.y).sub(axis.y.mul(p.x));
+      const footprint=fwidth(grid);
+      const aa=axis.x.abs().mul(footprint.y).add(axis.y.abs().mul(footprint.x)).mul(.5).max(.00001);
+      edge=axis.dot(axis).greaterThan(0).select(smoothstep(aa.negate(),aa,distance),edge);
+    }
+    const texelSpan=fwidth(grid).length();
     const coverage=mix(edge,area,smoothstep(.5,1.5,texelSpan));
-    tone=mix(1,packed.r,coverage);
-    moment=packed.gb.mul(255).sub(128).div(127).mul(coverage);
+    // The sampled channels are premultiplied by worked area, so filtering
+    // across clean ash cannot wash out the material inside a measured edge.
+    const weight=coverage.div(area.max(1/255));
+    tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
+    moment=packed.gb.mul(255).sub(128).div(127).mul(weight);
   } else {
     material.vertexColors=true;
     moment=attribute('scrapeShear','vec2');

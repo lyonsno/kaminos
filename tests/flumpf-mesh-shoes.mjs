@@ -340,3 +340,22 @@ test('the floor material resolves a curved footprint and the gap between two fee
     assert.deepEqual(restored,saved,'the same retained mark must reconstruct on revisit');
   } finally {display.dispose();}
 });
+
+test('a measured sole edge moves within an unchanged coverage mask', () => {
+  const mesh=new Mesh(new BoxGeometry(.06,.05,.08).translate(-.03,.025,0));
+  const map=bakeUnderside(mesh), pitch=.02;
+  const measure=right=>{
+    const point=[right,.04,0];
+    return shoeSweep(map,point,point,0).floorSkin(0,0,pitch,.05,null,0,0);
+  };
+  const a=measure(.00303),b=measure(.00311);
+  assert.deepEqual(a.mask,b.mask,'the two positions fall between the same quadrature samples');
+  const k=8*3+5;
+  const edge=skin=>{
+    const endpoints=skin.line?.subarray(4*k,4*k+4);
+    assert.ok(endpoints?.length===4,'retain both measured crossings inside this texel');
+    assert.ok(Math.abs(endpoints[1]-endpoints[3])>250,'edge traverses the texel');
+    return -.01+(5+(endpoints[0]+endpoints[2])/(2*255))*pitch/8;
+  };
+  assert.ok(Math.abs(edge(a)-.00303)<.00001 && Math.abs(edge(b)-.00311)<.00001);
+});

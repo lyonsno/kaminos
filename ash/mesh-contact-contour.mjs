@@ -84,6 +84,57 @@ function containsCell(polygon,left,near,size) {
   return true;
 }
 
+// Intersect the union of clipped contact polygons with the four sides of a
+// texel. A single entering/leaving pair locates its contour below raster
+// precision. More complicated topology keeps its sampled area.
+function contourChord(polygons,x,z,size,mask) {
+  const corners=[{x,z},{x:x+size,z},{x:x+size,z:z+size},{x,z:z+size}];
+  let enter,exit;
+  for(let i=0;i<4;i++){
+    const a=corners[i],b=corners[(i+1)%4],intervals=[];
+    for(const polygon of polygons){
+      let lo=0,hi=1;
+      for(let j=0;j<polygon.length && lo<hi;j++){
+        const c=polygon[j],d=polygon[(j+1)%polygon.length];
+        const start=cross(c,d,a),end=cross(c,d,b);
+        if(start<0 && end<0){hi=0;break;}
+        if(start<0)lo=Math.max(lo,start/(start-end));
+        else if(end<0)hi=Math.min(hi,start/(start-end));
+      }
+      if(hi>lo)intervals.push([lo,hi]);
+    }
+    intervals.sort((p,q)=>p[0]-q[0]);
+    const point=t=>[(a.x+(b.x-a.x)*t-x)/size,(a.z+(b.z-a.z)*t-z)/size];
+    for(let j=0;j<intervals.length;j++){
+      const lo=intervals[j][0];let hi=intervals[j][1];
+      while(j+1<intervals.length && intervals[j+1][0]<hi+1e-8)hi=Math.max(hi,intervals[++j][1]);
+      if(lo>1e-8){if(enter)return null;enter=point(lo);}
+      if(hi<1-1e-8){if(exit)return null;exit=point(hi);}
+    }
+  }
+  if(!enter || !exit)return null;
+  const [ax,az]=exit,dx=enter[0]-ax,dz=enter[1]-az;
+  for(let j=0;j<samples;j++)for(let i=0;i<samples;i++){
+    const inside=dx*((j+.5)/samples-az)-dz*((i+.5)/samples-ax);
+    if(Math.abs(inside)>1e-8 && (inside>0)!==Boolean(mask & (1<<(j*samples+i))))return null;
+  }
+  return [...exit,...enter].map(v=>Math.round(255*v));
+}
+
+function priorPolygon(bytes,x,z,size) {
+  const [ax,az,bx,bz]=bytes,dx=bx-ax,dz=bz-az;
+  if(!dx && !dz)return null;
+  const square=[[0,0],[255,0],[255,255],[0,255]],p=[];
+  const add=(u,v)=>p.push({x:x+u*size/255,z:z+v*size/255});
+  for(let i=0;i<4;i++){
+    const [u,v]=square[i],[w,h]=square[(i+1)%4];
+    const a=dx*(v-az)-dz*(u-ax),b=dx*(h-az)-dz*(w-ax);
+    if(a>=0)add(u,v);
+    if(a*b<0){const t=a/(a-b);add(u+t*(w-u),v+t*(h-v));}
+  }
+  return p;
+}
+
 export function floorContourSweep(meshes,from,to,yaw,pitch) {
   const dx=to[0]-from[0],dy=to[1]-from[1],dz=to[2]-from[2];
   const pose=new Matrix4().makeRotationY(yaw).setPosition(...from);
@@ -149,7 +200,8 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
         return uniform(Math.max(0,thickness-Math.max(0,bottom)));
       }
     }
-    let any=false;
+    let any=false,line;
+    const retainLine=(k,bytes)=>{line??=new Uint8Array(4*mask.length);line.set(bytes,4*k);};
     for(let j=0;j<skinSide;j++) for(let i=0;i<skinSide;i++){
       const k=j*skinSide+i, coarse=(j>>1)*4+(i>>1);
       const top=thickness+(old?.relief[coarse]??0)*gain+1e-8;
@@ -183,6 +235,23 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       }
       // Old exposure fades with burial. Keep the old coverage for surviving
       // skin; intensity is tracked separately so a new contact cannot revive it.
+      const prior=prev?.mask[k] && Math.round(prev.strength[k]*exposure)>0 ? prev.mask[k] : 0;
+      const oldLine=prev?.line?.subarray(4*k,4*k+4);
+      if(!cover && prior && oldLine?.some(v=>v))retainLine(k,oldLine);
+      if(cover && (cover|prior)!==full){
+        const carried=prior && oldLine ? priorPolygon(oldLine,x0,z0,step) : null;
+        if(!prior || carried){
+          const polygons=[];
+          for(const f of list) {
+            if(f.minY>top || f.minX>=x0+step || f.maxX<=x0 || f.minZ>=z0+step || f.maxZ<=z0)continue;
+            const shape=below(f,top);
+            if(shape.length>=3)polygons.push(shape);
+          }
+          if(carried)polygons.push(carried);
+          const chord=contourChord(polygons,x0,z0,step,cover|prior);
+          if(chord)retainLine(k,chord);
+        }
+      }
       mask[k]=cover;
       cut[k]=cover ? Math.max(0,top-Math.max(0,lowest)-1e-8) : 0;
       any ||= cover!==0;
@@ -200,6 +269,6 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       }
       mask[k]=union;
     }
-    return {mask:mask.slice(),cut:cut.slice(),strength};
+    return {mask:mask.slice(),cut:cut.slice(),strength,line};
   };
 }
