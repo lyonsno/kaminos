@@ -147,7 +147,7 @@ export default {
      playing=false;pending=create(next);sync();
      try{await pending;operations.frame();}
      finally{pending=null;sync();}
-    }else if(next.planeStrain||next.initialLeanDegrees!==config.initialLeanDegrees||next.starterDepth!==config.starterDepth){
+    }else if(next.planeStrain||next.initialLeanDegrees!==config.initialLeanDegrees||next.starterDepth!==config.starterDepth||next.gridPhase!==config.gridPhase){
      await restart(patch);
     }else{solver.setOptions(patch);config=next;}
     persist();record({kind:'thermal.material',effective:thermalOptions(config)});sync();session.redraw();return read();
@@ -201,7 +201,7 @@ export default {
    viewControl.onchange=()=>invoke('display',Number(viewControl.value)).catch(failed);panel.append(viewControl);
    const field=(title,key,step,min,help,factor=1,max,loading)=>{
     const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=title;
-    input.type='number';input.min=String(min);input.step='any';input.className='transform-input';input.setAttribute('aria-label',title);label.append(grip,input);panel.append(label);fields.push([input,key,factor,loading]);
+    input.type='number';if(min!==undefined)input.min=String(min);input.step='any';input.className='transform-input';input.setAttribute('aria-label',title);label.append(grip,input);panel.append(label);fields.push([input,key,factor,loading]);
     if(max!==undefined)input.max=String(max);
     controls.push(host.controls.installNumberDrag({input,grip,step}));
     grip.title=help;
@@ -217,6 +217,10 @@ export default {
    field('Contraction (%)','contraction',.2,0,'Free shortening over the full hot-to-cold temperature range, before restraint.',100);
    field('Surface cooling','cooling',.2,0,'Rate at which the original top layer exchanges heat with the cold environment.',1,undefined,'diffusion');
    field('Surface cooling variation (%)','coolingVariation',1,0,'Spread of cooling rates across the exposed top. Zero exposes every point equally.',100,100,'diffusion');
+   field('Cooling pattern frequency','exposureScale',.05,.000001,'Spatial frequency of surface exposure per grid cell. Halving this doubles the width of each cooling patch.',1,undefined,'diffusion');
+   field('Cooling pattern X offset','exposureOffsetX',.1,undefined,'Shift the sampling window along X within the cooling pattern.',1,undefined,'diffusion');
+   field('Cooling pattern Z offset','exposureOffsetZ',.1,undefined,'Shift the sampling window along Z within the cooling pattern.',1,undefined,'diffusion');
+   if(!config.planeStrain)field('Grid phase (cells, restarts)','gridPhase',.05,0,'Move the entire specimen equally along X and Z relative to the transfer grid. The cooling pattern stays attached to the stone.',1,1);
    field('Heat diffusivity','diffusivity',.05,0,'Rate at which heat spreads between neighboring material points. Very high values exceed the stable timestep.',1,undefined,'diffusion');
    field('Matched front speed','frontSpeed',.04,.0001,'Depth advanced per normalized time unit by the prescribed cooling front.',1,undefined,'front');
    field('Matched front thickness','frontThickness',.04,.0001,'Thickness of the prescribed transition from cold to hot, in model lengths.',1,undefined,'front');

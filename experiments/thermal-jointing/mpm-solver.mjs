@@ -6,16 +6,16 @@ function leanRotation(degrees){
  return [Math.fround(Math.cos(angle)),Math.fround(Math.sin(angle))];
 }
 function requireLeanSupport(c){
- if(c.initialLeanDegrees===0)return;
+ if(c.initialLeanDegrees===0&&c.gridPhase===0)return;
  // Bound the rotated extreme particle centers. Each needs all three
  // quadratic stencil nodes per axis, including the nodes beyond the center.
  const [cosine,sine]=leanRotation(c.initialLeanDegrees);
  const stretch=1+c.prestrain;
- const center=3+c.particlesPerAxis*.25;
+ const center=3+c.particlesPerAxis*.25+c.gridPhase;
  const halfFace=c.particlesPerAxis*.25*stretch;
  const halfCenters=halfFace-.25*stretch;
  const depthHalfCenters=(c.depthPoints-1)*.25*stretch;
- const depthCenter=3+c.depthPoints*.25;
+ const depthCenter=3+c.depthPoints*.25+c.gridPhase;
  const bottom=.25*stretch;
  const top=(c.heightPoints*.5-.25)*stretch;
  const footY=3+Math.abs(sine)*halfFace;
@@ -33,6 +33,7 @@ function requireLeanSupport(c){
 export function thermalConfig(input={}) {
  const defaults={particlesPerAxis:16,thicknessPoints:0,transversePoints:0,planeStrain:false,gridPadding:0,boxWalls:true,floor:false,
   dt:.003,mu:20,bulk:50,contraction:.06,diffusivity:.6,cooling:5,coolingVariation:0,
+  exposureScale:1,exposureOffsetX:0,exposureOffsetZ:0,gridPhase:0,
   frontSpeed:0,frontThickness:0,ambient:0,fixedBase:true,length:.6,toughness:.025,damageOnset:0,residual:.00001,variation:.1,
   gravity:0,damping:.05,friction:.4,floorFriction:0,separation:.65,phaseIterations:8,
   prestrain:0,initialLeanDegrees:0,starterDepth:0,preparedSplit:false,splitVelocity:.2,damage:true,separationEnabled:true};
@@ -48,6 +49,9 @@ export function thermalConfig(input={}) {
  for(const k of ['diffusivity','cooling','damageOnset','damping','friction','floorFriction','splitVelocity','starterDepth'])if(c[k]<0)throw Error('Nonnegative thermal option required: '+k);
  if(Math.abs(c.initialLeanDegrees)>90)throw Error('Initial lean must be within 90 degrees of upright');
  for(const k of ['ambient','residual','variation','separation','coolingVariation'])if(c[k]<0||c[k]>1)throw Error('Unit interval thermal option required: '+k);
+ if(!(Math.fround(c.exposureScale)>0)||!Number.isFinite(Math.fround(c.exposureScale))
+    ||![c.exposureOffsetX,c.exposureOffsetZ].every(value=>Number.isFinite(Math.fround(value))))throw Error('Cooling coordinates must be representable on the GPU with positive exposure scale');
+ if(c.gridPhase<0||c.gridPhase>1||(c.planeStrain&&c.gridPhase!==0))throw Error('Grid phase requires a free 3D volume and a shift between zero and one cell');
  const front=[c.frontSpeed,c.frontThickness];
  const prescribed=front.every(value=>Math.fround(value)>0&&Number.isFinite(Math.fround(value)));
  if(!prescribed&&front.some(value=>value!==0))throw Error('A prescribed cooling front requires positive representable speed and thickness');
@@ -90,7 +94,7 @@ export function validateThermalAllocation(device,config) {
 const DIAGNOSTIC_BYTES=15*4;
 const WALL_FACES=['xLow','xHigh','yLow','yHigh','zLow','zHigh'];
 function uniforms(c) {
- const bytes=new ArrayBuffer(176),u=new Uint32Array(bytes),f=new Float32Array(bytes);
+ const bytes=new ArrayBuffer(192),u=new Uint32Array(bytes),f=new Float32Array(bytes);
  u.set([c.gridSize,c.particlesPerAxis,c.count,c.heightPoints]);
  f.set([c.dt,c.mu,c.bulk,c.contraction],4);
  f.set([c.diffusivity,c.cooling,c.ambient,c.fixedBase?1:0],8);
@@ -102,6 +106,7 @@ function uniforms(c) {
  f.set([c.damageOnset,c.starterDepth],32);
  f.set([c.frontSpeed,c.frontThickness],36);
  u.set([c.gridDepth,c.depthPoints,Number(c.planeStrain)],40);
+ f.set([c.exposureScale,c.exposureOffsetX,c.exposureOffsetZ,c.gridPhase],44);
  return bytes;
 }
 
@@ -113,7 +118,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  const storage=(size,label)=>make(size,U.STORAGE|U.COPY_SRC|U.COPY_DST,label);
  const particles=particleBuffer??storage(config.count*PARTICLE_WORDS*4,'Persistent thermal material points');
  if(particles.size!==config.count*PARTICLE_WORDS*4)throw Error('Thermal particle buffer size differs from effective resolution');
- const params=make(176,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
+ const params=make(192,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
  const resources={0:particles,1:storage(N*64,'Transfer atomics'),2:storage(N*64,'Two motion fields'),
   3:params,4:storage(config.gridNodes*8,'Damage gradient orientation'),5:storage(N*16,'Phase PCG'),
   6:storage(N*4,'Phase stiffness atomics'),7:storage(config.count*16,'Phase gradient'),
@@ -203,7 +208,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  }
  reset();
  return {particles,get config(){return {...config};},
-  setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','initialLeanDegrees','starterDepth','preparedSplit','splitVelocity'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a reset or new thermal solver');
+  setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','initialLeanDegrees','starterDepth','preparedSplit','splitVelocity','gridPhase'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a reset or new thermal solver');
    const strengthChanged=c.variation!==config.variation;config=c;device.queue.writeBuffer(params,0,uniforms(config));
    if(strengthChanged){const e=commands();e.dispatch('updateStrength',config.count);device.queue.submit([e.finish()]);}return read();},
   advance(steps=1){

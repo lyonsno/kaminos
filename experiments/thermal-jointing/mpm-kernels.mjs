@@ -8,7 +8,7 @@ struct Particle {
 }
 struct Node {v:vec4f, damage:vec4f, normal:vec4f, phase:vec4f}
 struct Choice {norm:atomic<u32>, seed:atomic<u32>}
-struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f, front:vec4f, span:vec4u}
+struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f, init:vec4f, domain:vec4u, pose:vec4f, onset:vec4f, front:vec4f, span:vec4u, exposure:vec4f}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read_write> acc:array<atomic<i32>>;
 @group(0) @binding(2) var<storage,read_write> nodes:array<Node>;
@@ -78,6 +78,7 @@ fn particleC(p:Particle)->mat3x3f{return mat3x3f(p.c0.xyz,p.c1.xyz,p.c2.xyz);}
   let base=vec3i(floor(x-.5));
   if(!inside(base)||!inside(base+vec3i(2))){atomicAdd(&diagnostics[1],1u);return;}
  }
+ x+=vec3f(params.exposure.w,0.,params.exposure.w);
  let F=mat3x3f(rotation[0]*stretchXYZ.x,rotation[1]*stretchXYZ.y,rotation[2]*stretchXYZ.z);
  let split=params.init.y>0.;
  var intact=select(1.,0.,split&&abs(rest.x-center)<.76);
@@ -269,7 +270,8 @@ fn surfaceExposure(rest:vec2f)->f32 {
  if(params.pose.w==0.){return 1.;}
  // Crossed waves give the boundary different cooling patches at a fixed
  // material scale, with no variation prescribed through the thickness.
- let surface=vec2f(rest.x,select(rest.y,3.25,planeStrain()));
+ let reference=vec2f(rest.x,select(rest.y,3.25,planeStrain()));
+ let surface=(reference-3.)*params.exposure.x+3.+params.exposure.yz;
  let a=sin(dot(surface,vec2f(1.87,.71)));
  let b=sin(dot(surface,vec2f(-.63,1.53))+.8);
  let c=sin(dot(surface,vec2f(1.29,-1.11))+1.9);
