@@ -44,6 +44,10 @@ async function initialize(mount) {
   });
   const residentId = crypto.randomUUID();
   const resident = { device, errors, pipeline, withPngProvenance, kleinImageName, readReferenceImage, mount, residentId };
+  resident.health = () => {
+    if (resident.lost || errors.length) throw Error('The resident FLUX.3 device is unavailable');
+    return resident.residentId;
+  };
   window.fluxBatch = resident;
   device.lost.then(info => { resident.lost = info.message || info.reason; });
   await pipeline.load(undefined, { runWarmup: async () => {} });
@@ -94,11 +98,10 @@ async function generateAndIngest({ unit, experiment, author, planSha256 }) {
 
 async function residentFence(parking) {
   const resident = window.fluxBatch;
-  if (resident.lost || resident.errors.length) throw Error('The resident FLUX.3 device is unavailable');
+  resident.health();
   if (parking) await resident.pipeline.sched.flush('warm-pause');
   await resident.device.queue.onSubmittedWorkDone();
-  if (resident.lost || resident.errors.length) throw Error('The resident FLUX.3 device is unavailable');
-  return resident.residentId;
+  return resident.health();
 }
 
 async function changeResidency(command) {
@@ -136,6 +139,10 @@ try {
         browser = null;
         disposed = true;
         response = { phase: 'disposed' };
+      }
+      else if (browser && command.action === 'inspect-parked' && parked) {
+        const residentId = await browser.evaluate('window.fluxBatch.health()');
+        response = { residentId, pid: browserReceipt.ownedBrowserPid, phase: 'parked' };
       }
       else if (browser && ['park', 'resume'].includes(command.action)) response = await changeResidency(command.action);
       else if (command.action === 'render' && browser && !parked) {

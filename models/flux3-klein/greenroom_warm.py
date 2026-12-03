@@ -34,6 +34,8 @@ class WarmLease:
         self.renderer = renderer
         self.stop = stop
         self.held = None
+        self.renewal = None
+        self.stop_renewal = Event()
 
     def check(self):
         if self.stop.is_set():
@@ -41,7 +43,7 @@ class WarmLease:
         if self.renderer.poll() is not None:
             raise RuntimeError('Resident FLUX renderer process exited')
 
-    def acquire(self, report, save):
+    def acquire(self, report, save, *, check_resident=None):
         lease_id = uuid4().hex
         report.update(phase='waiting', leaseId=lease_id, jobId=f'external-{lease_id}', queuePosition=None)
         save()
@@ -49,6 +51,8 @@ class WarmLease:
         try:
             while True:
                 self.check()
+                if check_resident is not None:
+                    check_resident()
                 attempted = True
                 result = self.admission.queued_claim(
                     self.queue, lease_id=lease_id, warm_pause=True,
@@ -102,9 +106,13 @@ class WarmLease:
                 or lease.lifecycle_state.value != 'active' or lease.pid != self.renderer.pid):
             raise RuntimeError('Warm FLUX no longer holds Greenroom execution authority')
 
-    def release(self, reason):
+    def end_renewal(self):
         self.stop_renewal.set()
-        self.renewal.join()
+        if self.renewal is not None and self.renewal.ident is not None:
+            self.renewal.join()
+
+    def release(self, reason):
+        self.end_renewal()
         self.queue.release_lease(self.held, released_by=self.owner, reason=reason)
         self.held = None
 
@@ -130,6 +138,11 @@ def run_warm(batch, plan_sha):
         report['phase'] = 'preflight'
         mount = batch.preflight()
         batch.native_experiment()
+
+        def verify_inputs():
+            if sha256(batch.args.plan.read_bytes()) != plan_sha or batch.preflight() != mount:
+                raise ValueError('The plan, mounted source or model manifests changed before execution')
+
         revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=RENDERER.parent, text=True).strip()
         report.update(mount=mount, producerRevision=revision, queueDir=str(batch.args.queue_dir))
         # Start an idle transport so the external lease is bound to the group that owns Chrome.
@@ -138,10 +151,15 @@ def run_warm(batch, plan_sha):
             lease = WarmLease(GPUQueue(batch.args.queue_dir), external_admission, report['owner'],
                               batch.renderer, stop)
             lease.acquire(report, save)
+            verify_inputs()
             report['phase'] = 'loading'
             save()
             resident = batch.start(mount)
             report['browser'] = resident
+
+            def check_parked():
+                require_resident(resident, batch.send({'action': 'inspect-parked'}), 'parked')
+
             for index, unit in enumerate(units):
                 lease.assert_active()
                 report.update(phase='generating', current=unit['id'])
@@ -173,13 +191,13 @@ def run_warm(batch, plan_sha):
                 save()
                 while (external_admission.warm_pause_requested(lease.queue, lease_id) or lease.queue.is_paused()):
                     lease.check()
+                    check_parked()
                     stop.wait(1)
 
                 lease.check()
-                if sha256(batch.args.plan.read_bytes()) != plan_sha or batch.preflight() != mount:
-                    raise ValueError('The plan, mounted source or model manifests changed during warm pause')
                 batch.verify_prefix(report['results'], batch.native_experiment())
-                lease.acquire(report, save)
+                lease.acquire(report, save, check_resident=check_parked)
+                verify_inputs()
                 resumed = batch.send({'action': 'resume'})
                 require_resident(resident, resumed, 'running')
                 pause.update(resumed=resumed, nextLeaseId=lease.held)
@@ -203,8 +221,7 @@ def run_warm(batch, plan_sha):
             report['cleanupError'] = str(cleanup_error)
         finally:
             if lease is not None and lease.held is not None:
-                lease.stop_renewal.set()
-                lease.renewal.join()
+                lease.end_renewal()
             try:
                 batch.quiesce()
             except Exception as cleanup_error:

@@ -1,10 +1,12 @@
 # kaminos-test: python
 from pathlib import Path
 import sys
+from threading import Event
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'models' / 'flux3-klein'))
-from greenroom_warm import require_resident
+from greenroom_warm import WarmLease, require_resident
 
 
 class ResidentContract(unittest.TestCase):
@@ -17,6 +19,18 @@ class ResidentContract(unittest.TestCase):
                          {**original, 'phase': 'parked'}):
             with self.subTest(observed=observed), self.assertRaisesRegex(ValueError, 'resident'):
                 require_resident(original, observed, 'running')
+
+    def test_lost_parked_model_stops_before_submitting_a_new_admission(self):
+        def unexpected(*args, **kwargs):
+            self.fail('A lost resident model must not queue another lease')
+
+        def lost():
+            raise RuntimeError('The resident FLUX.3 device is unavailable')
+
+        lease = WarmLease(None, SimpleNamespace(queued_claim=unexpected), 'fixture',
+                         SimpleNamespace(poll=lambda: None), Event())
+        with self.assertRaisesRegex(RuntimeError, 'device is unavailable'):
+            lease.acquire({'admissions': []}, lambda: None, check_resident=lost)
 
 
 if __name__ == '__main__':
