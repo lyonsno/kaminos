@@ -4,7 +4,7 @@ import {Group,InstancedMesh,BoxGeometry,Matrix4,StorageBufferAttribute,MeshStand
 import {storage,wgslFn,instanceIndex,positionLocal,normalLocal,uniform,uint,transformNormalToView} from '../lib/three.tsl.js';
 import {createThermalMpm,sameThermalAllocation,thermalConfig,thermalOptions,validateThermalAllocation,PARTICLE_WORDS} from './thermal-jointing/mpm-solver.mjs';
 
-const pointPosition=wgslFn('fn thermal_position(i:u32,p:vec3f,n:f32,d:f32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let F=mat3x3f((*data)[j+2u].xyz,(*data)[j+3u].xyz,(*data)[j+4u].xyz);return ((*data)[j].xyz+F*p-vec3f(3.+n*.25,3.,3.+d*.25))*.25;}');
+const pointPosition=wgslFn('fn thermal_position(i:u32,p:vec3f,n:f32,d:f32,count:u32,tiled:u32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=(i%count)*11u;let tile=i/count;let offset=select(vec2f(0),(vec2f(f32(tile%2u),f32(tile/2u))-.5)*vec2f(n,d)*.5,tiled!=0u);let lateral=select(1.,2.,(*data)[j+8u].z==.5);let F=mat3x3f((*data)[j+2u].xyz,(*data)[j+3u].xyz,(*data)[j+4u].xyz);return ((*data)[j].xyz+F*(p*vec3f(lateral,1.,lateral))+vec3f(offset.x,0.,offset.y)-vec3f(3.+n*.25,3.,3.+d*.25))*.25;}');
 const pointNormal=wgslFn('fn thermal_normal(i:u32,p:vec3f,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let a=(*data)[j+2u].xyz;let b=(*data)[j+3u].xyz;let c=(*data)[j+4u].xyz;return normalize(mat3x3f(cross(b,c),cross(c,a),cross(a,b))*p);}');
 const pointColor=wgslFn('fn thermal_color(i:u32,mode:u32,data:ptr<storage,array<vec4f>,read>)->vec3f {let j=i*11u;let T=clamp((*data)[j+1u].w,0.,1.);let d=1.-(*data)[j+8u].x;let H=(*data)[j+8u].y;if(mode==1u){return mix(vec3f(.035,.22,.8),vec3f(1.,.12,.015),T);}if(mode==2u){return mix(vec3f(.08,.35,.4),vec3f(1.,.035,.008),d);}if(mode==3u){return mix(vec3f(.015,.03,.08),vec3f(1.,.5,.015),1.-exp(-H*20.));}return mix(vec3f(.18,.2,.24),vec3f(.065,.075,.09),d);}');
 export default {
@@ -20,12 +20,14 @@ export default {
   const session=await host.scene.open(),renderer=host.scene.renderer(),device=renderer?.backend?.device;
   if(!device){await session.dispose();throw Error('Thermal stone requires the shared WebGPU renderer');}
   const root=new Group();root.name='Cooling stone — persistent material';root.position.y=host.scene.ground().height;
+  let tiled=inputs.tiled??inputs.material?.periodicXZ??false;
+  let tileControl,periodControl;
   let solver,attribute,mesh,asset,status,playButton,viewControl,boxControl,baseControl,debounce,draft={},controls=[],fields=[],stop;
   let toCheckpoint=false,checkpointButton,matchLink;
   const remaining=()=>referenceTime===null?0:Math.round((referenceTime-(last?.time??0))/config.dt);
   const checkpoint=()=>(last?.completedSteps??0)+remaining();
-  const mode=uniform(viewMode,'uint');
-  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode,...(reference?{sectionHandoff:reference.input}:{}),...(matchedTime===null?{}:{matchedTime})});
+  const mode=uniform(viewMode,'uint'),tileMode=uniform(0,'uint');
+  const persist=()=>updateInputs?.({material:thermalOptions(config),batch,viewMode,tiled,...(reference?{sectionHandoff:reference.input}:{}),...(matchedTime===null?{}:{matchedTime})});
   const release=()=>{
    solver?.dispose();
    if(attribute)renderer._attributes.delete(attribute);
@@ -46,12 +48,13 @@ export default {
     if(state.fault)throw Error(state.fault);
     const data=storage(nextAttribute,'vec4',next.count*11).toReadOnly();
     const material=new MeshStandardNodeMaterial({roughness:.85,metalness:0});
-    material.positionNode=pointPosition({i:instanceIndex,p:positionLocal,n:uniform(next.particlesPerAxis),d:uniform(next.depthPoints),data});
-    material.normalNode=transformNormalToView(pointNormal({i:instanceIndex,p:normalLocal,data}));
-    material.colorNode=pointColor({i:instanceIndex,mode,data});
-    nextMesh=new InstancedMesh(new BoxGeometry(.49,.49,.49),material,next.count);
+    material.positionNode=pointPosition({i:instanceIndex,p:positionLocal,n:uniform(next.particlesPerAxis),d:uniform(next.depthPoints),count:uint(next.count),tiled:tileMode,data});
+    material.normalNode=transformNormalToView(pointNormal({i:instanceIndex.mod(uint(next.count)),p:normalLocal,data}));
+    material.colorNode=pointColor({i:instanceIndex.mod(uint(next.count)),mode,data});
+    nextMesh=new InstancedMesh(new BoxGeometry(.49,.49,.49),material,next.count*(next.periodicXZ?4:1));
     nextMesh.name='Thermal material cells';nextMesh.frustumCulled=false;
-    const identity=new Matrix4();for(let i=0;i<next.count;i++)nextMesh.setMatrixAt(i,identity);
+    const identity=new Matrix4();for(let i=0;i<nextMesh.count;i++)nextMesh.setMatrixAt(i,identity);
+    tileMode.value=Number(tiled&&next.periodicXZ);nextMesh.count=next.count*(tileMode.value?4:1);
     nextMesh.instanceMatrix.needsUpdate=true;nextMesh.castShadow=true;nextMesh.receiveShadow=true;
     release();
     config=next;attribute=nextAttribute;solver=nextSolver;mesh=nextMesh;last=state;
@@ -62,7 +65,7 @@ export default {
    }
    root.add(mesh);error=null;session.redraw();
   };
-  const read=()=>({...last,...solver?.read(),objectId:asset?.id,playing,pending:!!pending,error,batch,viewMode,
+  const read=()=>({...last,...solver?.read(),objectId:asset?.id,playing,pending:!!pending,error,batch,viewMode,tiled:Boolean(tiled&&config.periodicXZ),
    representation:'GPU-deformed material-point cells; experimental normalized solid, uncalibrated for basalt',
    continuation:'Inputs retain the starting recipe. Downloaded snapshots retain evolved material points; reloading a snapshot is not implemented.',
    view:session.readView(),sectionHandoff:reference?.input??null,sectionCheckpoint:referenceTime===null?null:checkpoint(),matchedTime});
@@ -85,7 +88,9 @@ export default {
     }
    }
    if(viewControl)viewControl.value=String(viewMode);
-   if(boxControl)boxControl.checked=config.boxWalls;
+   if(boxControl){boxControl.checked=config.boxWalls;boxControl.disabled=config.periodicXZ||config.fineLayers>0;}
+   if(periodControl)periodControl.checked=config.periodicXZ;
+   if(tileControl){tileControl.checked=!!(tiled&&config.periodicXZ);tileControl.disabled=!config.periodicXZ;}
    if(baseControl)baseControl.value=config.fixedBase?'pinned':config.floor?'floor':'free';
    for(const [field,key,factor,loading] of fields){
     if(loading)field.closest('label').style.display=(loading==='front')===(config.frontSpeed>0)?'':'none';
@@ -112,7 +117,8 @@ export default {
   const operations={
    read,frame(){
     const width=config.particlesPerAxis*.125,height=config.heightPoints*.125;
-    const span=Math.max(width,height,config.depthPoints*.125);
+    const repeats=tiled&&config.periodicXZ?2:1;
+    const span=Math.max(width*repeats,height,config.depthPoints*.125*repeats);
     if(config.planeStrain&&config.depthPoints===1){
      const y=height*.5+root.position.y;
      return session.setView({position:[0,y,span*2.15],target:[0,y,0]});
@@ -120,6 +126,11 @@ export default {
     // Leave room on the side where an initially leaning pillar can land.
     const x=Math.sign(config.initialLeanDegrees)*height*.4;
     return session.setView({position:[x+span*2,span*1.3+height*.5+root.position.y,span*2.4],target:[x,height*.5+root.position.y,0]});
+   },
+   tile(value){
+    if(typeof value!=='boolean'||(value&&!config.periodicXZ))throw Error('A 2 × 2 repeat requires periodic horizontal neighbors');
+    tiled=value;tileMode.value=Number(value);mesh.count=config.count*(value?4:1);
+    persist();operations.frame();sync();session.redraw();return read();
    },
    play(value){if(typeof value!=='boolean')throw Error('Boolean playback required');if(error&&value)throw Error(error);toCheckpoint=false;playing=value;sync();session.redraw();return read();},
    async runToSection(){
@@ -210,7 +221,7 @@ export default {
     input.oninput=()=>{
      if(!input.value.trim()||!input.validity.valid)return;const value=Number(input.value)/factor;if(!Number.isFinite(value))return;
      if(key==='batch'){invoke('batch',value).catch(failed);return;}
-     draft[key]=value;clearTimeout(debounce);sync();if(status)status.textContent='Pending material settings…';
+     draft[key]=value;if(key==='fineLayers'&&value>0)draft.boxWalls=false;clearTimeout(debounce);sync();if(status)status.textContent='Pending material settings…';
      debounce=setTimeout(()=>{const patch=draft;draft={};invoke('setOptions',patch).catch(failed);},140);
     };
    };
@@ -237,6 +248,14 @@ export default {
    field('Steps per batch','batch',1,1,'Steps submitted before the next status update. Lower values return control sooner. See the status line for time per step.');
    field('Width (points, restarts)','particlesPerAxis',1,4,config.planeStrain?'Material points across the section. Increasing this preserves the transverse depth and point spacing.':'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');
    field('Thickness (points, restarts)','thicknessPoints',1,0,'Material points from bottom to top. Zero matches the width.');
+   if(!config.planeStrain){
+    field('Fine top layers (0 = uniform; restarts)','fineLayers',1,0,'Keep this many upper material layers at full resolution. Deeper rock has twice the horizontal particle and grid spacing. The layer boundary stays at its starting height.');
+    periodControl=document.createElement('input');periodControl.type='checkbox';
+    periodControl.onchange=()=>invoke('setOptions',{periodicXZ:periodControl.checked,boxWalls:false}).catch(failed);
+    const label=document.createElement('label');label.append(periodControl,' Periodic X/Z (restarts)');label.title='Join opposite sides for heat, motion, and damage with a fixed horizontal period.';panel.append(label);
+    tileControl=document.createElement('input');tileControl.type='checkbox';tileControl.onchange=()=>invoke('tile',tileControl.checked).catch(failed);
+    const repeat=document.createElement('label');repeat.append(tileControl,' Show 2 × 2 repeat');panel.append(repeat);
+   }
    field('Grid padding (cells, restarts)','gridPadding',1,0,'Extra grid space on every side. Open motion can continue while all material transfer neighborhoods remain in that space.');
    boxControl=document.createElement('input');boxControl.type='checkbox';
    boxControl.onchange=()=>invoke('setOptions',{boxWalls:boxControl.checked}).catch(failed);

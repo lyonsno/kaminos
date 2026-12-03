@@ -32,7 +32,7 @@ function requireLeanSupport(c){
  }
 }
 export function thermalConfig(input={}) {
- const defaults={particlesPerAxis:16,thicknessPoints:0,transversePoints:0,planeStrain:false,gridPadding:0,boxWalls:true,floor:false,
+ const defaults={particlesPerAxis:16,thicknessPoints:0,transversePoints:0,planeStrain:false,fineLayers:0,periodicXZ:false,periodicPattern:false,gridPadding:0,boxWalls:true,floor:false,
   dt:.003,mu:20,bulk:50,contraction:.06,diffusivity:.6,cooling:5,coolingVariation:0,
   exposureScale:1,exposureOffsetX:0,exposureOffsetZ:0,gridPhase:0,
   frontSpeed:0,frontThickness:0,ambient:0,fixedBase:true,length:.6,toughness:.025,damageOnset:0,residual:.00001,variation:.1,
@@ -69,21 +69,35 @@ export function thermalConfig(input={}) {
  const gpuStarterDepth=Math.fround(c.starterDepth);
  if(c.starterDepth>0&&gpuStarterDepth<=0)throw Error('Starter cut depth is too small to represent on the GPU');
  if(gpuStarterDepth>=c.heightPoints*THERMAL_POINT_SPACING)throw Error('Starter cut must end above the base');
- c.count=c.particlesPerAxis*c.heightPoints*c.depthPoints;
+ if(!Number.isSafeInteger(c.fineLayers)||c.fineLayers<0||c.fineLayers>c.heightPoints)throw Error('Fine layer depth must fit the slab thickness');
+ if(c.fineLayers||c.periodicXZ){
+  if(c.planeStrain||c.boxWalls||c.initialLeanDegrees||c.prestrain)throw Error('Layered or horizontally periodic slabs require an upright free-sided 3D reference');
+  const multiple=c.periodicXZ&&c.fineLayers?4:2;
+  if(c.particlesPerAxis%multiple||c.depthPoints%multiple)throw Error('Horizontal point counts must be multiples of '+multiple+' for this layout');
+ }
+ const bulk=c.fineLayers?c.heightPoints-c.fineLayers:0;
+ c.count=c.particlesPerAxis*c.depthPoints*(c.heightPoints-bulk+bulk/4);
  const gridExtent=points=>Math.ceil(points*.5*(1+c.prestrain))+8+2*c.gridPadding;
  c.gridSize=gridExtent(c.particlesPerAxis);
  c.gridHeight=gridExtent(c.heightPoints);
  c.gridDepth=c.planeStrain?Math.max(1,c.depthPoints/2):gridExtent(c.depthPoints);
- c.gridNodes=c.gridSize*c.gridHeight*c.gridDepth;
- requireLeanSupport(c);
+ if(c.periodicXZ){c.gridSize=c.particlesPerAxis/2;c.gridDepth=c.depthPoints/2;}
+ c.binNodes=c.gridSize*c.gridHeight*c.gridDepth;
+ // Each horizontal spline row is a single set of shared degrees of freedom.
+ // Lower rows have twice the pitch. Vertical support crosses the interface.
+ c.coarseRows=bulk?c.gridPadding+3+Math.ceil(bulk/2):0;
+ c.coarseWidth=c.periodicXZ?c.gridSize/2:Math.ceil(c.gridSize/2)+3;
+ c.coarseDepth=c.periodicXZ?c.gridDepth/2:Math.ceil(c.gridDepth/2)+3;
+ c.gridNodes=c.coarseRows*c.coarseWidth*c.coarseDepth+(c.gridHeight-c.coarseRows)*c.gridSize*c.gridDepth;
+ if(!c.periodicXZ)requireLeanSupport(c);
  return c;
 }
 export function thermalOptions(config) {
- const {heightPoints,depthPoints,count,gridSize,gridHeight,gridDepth,gridNodes,...options}=config;
+ const {heightPoints,depthPoints,count,gridSize,gridHeight,gridDepth,gridNodes,binNodes,coarseRows,coarseWidth,coarseDepth,...options}=config;
  return options;
 }
 export function sameThermalAllocation(a,b) {
- return ['particlesPerAxis','heightPoints','depthPoints','planeStrain','gridPadding','gridSize','gridHeight','gridDepth'].every(key=>a[key]===b[key]);
+ return ['particlesPerAxis','heightPoints','depthPoints','planeStrain','gridPadding','gridSize','gridHeight','gridDepth','fineLayers','periodicXZ'].every(key=>a[key]===b[key]);
 }
 export function validateThermalAllocation(device,config) {
  const capacity=Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize);
@@ -95,7 +109,7 @@ export function validateThermalAllocation(device,config) {
 const DIAGNOSTIC_BYTES=15*4;
 const WALL_FACES=['xLow','xHigh','yLow','yHigh','zLow','zHigh'];
 function uniforms(c) {
- const bytes=new ArrayBuffer(192),u=new Uint32Array(bytes),f=new Float32Array(bytes);
+ const bytes=new ArrayBuffer(224),u=new Uint32Array(bytes),f=new Float32Array(bytes);
  u.set([c.gridSize,c.particlesPerAxis,c.count,c.heightPoints]);
  f.set([c.dt,c.mu,c.bulk,c.contraction],4);
  f.set([c.diffusivity,c.cooling,c.ambient,c.fixedBase?1:0],8);
@@ -108,6 +122,8 @@ function uniforms(c) {
  f.set([c.frontSpeed,c.frontThickness],36);
  u.set([c.gridDepth,c.depthPoints,Number(c.planeStrain)],40);
  f.set([c.exposureScale,c.exposureOffsetX,c.exposureOffsetZ,c.gridPhase],44);
+ u.set([c.fineLayers,c.coarseRows,c.coarseWidth,c.coarseDepth],48);
+ u.set([Number(c.periodicXZ),Number(c.periodicPattern||c.periodicXZ),c.gridNodes],52);
  return bytes;
 }
 
@@ -119,12 +135,12 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  const storage=(size,label)=>make(size,U.STORAGE|U.COPY_SRC|U.COPY_DST,label);
  const particles=particleBuffer??storage(config.count*PARTICLE_WORDS*4,'Persistent thermal material points');
  if(particles.size!==config.count*PARTICLE_WORDS*4)throw Error('Thermal particle buffer size differs from effective resolution');
- const params=make(192,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
+ const params=make(224,U.UNIFORM|U.COPY_DST,'Thermal material parameters');
  const resources={0:particles,1:storage(N*64,'Transfer atomics'),2:storage(N*64,'Two motion fields'),
   3:params,4:storage(config.gridNodes*8,'Damage gradient orientation'),5:storage(N*16,'Phase PCG'),
   6:storage(N*4,'Phase stiffness atomics'),7:storage(config.count*16,'Phase gradient'),
   8:storage(Math.ceil(N/128)*16,'Phase reduction'),9:storage(32,'Phase and material clocks'),10:storage(config.count*4,'Persistent material heat increments'),
-  11:storage((config.gridNodes+1)*4,'Particle bin heads and damage presence'),12:storage(config.count*4,'Particle bin links'),
+  11:storage((config.binNodes+1)*4,'Particle bin heads and damage presence'),12:storage(config.count*4,'Particle bin links'),
   13:storage(DIAGNOSTIC_BYTES,'Material faults, steps and boundary counters')};
  device.queue.writeBuffer(params,0,uniforms(config));
  const module=device.createShaderModule({code:THERMAL_MPM_WGSL,label:'Thermal phase-field MPM'});
@@ -193,7 +209,8 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   e.clearBuffer(resources[9]);e.clearBuffer(resources[13]);e.dispatch('initialize',config.count);device.queue.submit([e.finish()]);step=0;completed={step:0,time:0};fault=null;
  };
  const read=()=>({route:'thermal-reference-heat-phase-field-mpm.webgpu.v1',
-  mechanicalRoute:config.planeStrain?(config.depthPoints===1?'mpm-plane-strain-section':'mpm-plane-strain-periodic-slab'):'mpm-volume',
+  mechanicalRoute:config.planeStrain?(config.depthPoints===1?'mpm-plane-strain-section':'mpm-plane-strain-periodic-slab'):config.fineLayers?'mpm-layered-volume':'mpm-volume',
+  horizontalBoundary:config.periodicXZ?'periodic-fixed-period':'finite',fineLayers:config.fineLayers,bulkLateralParticleSpacing:config.coarseRows?1:.5,bulkLateralGridSpacing:config.coarseRows?2:1,
   count:config.count,thermalRoute:config.frontSpeed>0?'reference-material-prescribed-front':'reference-material-six-neighbor-diffusion',materialPointSpacing:THERMAL_POINT_SPACING,mechanicalGridSpacing:1,blockWidth:config.particlesPerAxis*THERMAL_POINT_SPACING,blockHeight:config.heightPoints*THERMAL_POINT_SPACING,blockDepth:config.depthPoints*THERMAL_POINT_SPACING,submittedSteps:step,completedSteps:completed.step,time:completed.time,fault,config:{...config}});
  async function readBuffers(entries){
   const e=device.createCommandEncoder();const staging=entries.map(([buffer,bytes])=>{const b=device.createBuffer({size:bytes,usage:U.COPY_DST|U.MAP_READ});e.copyBufferToBuffer(buffer,0,b,0,bytes);return b;});
@@ -210,7 +227,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  reset();
  return {particles,get config(){return {...config};},
   setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','initialLeanDegrees','starterDepth','preparedSplit','splitVelocity','gridPhase'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a reset or new thermal solver');
-   const strengthChanged=c.variation!==config.variation;config=c;device.queue.writeBuffer(params,0,uniforms(config));
+   const strengthChanged=c.variation!==config.variation||c.periodicPattern!==config.periodicPattern;config=c;device.queue.writeBuffer(params,0,uniforms(config));
    if(strengthChanged){const e=commands();e.dispatch('updateStrength',config.count);device.queue.submit([e.finish()]);}return read();},
   advance(steps=1){
    ensure();if(!Number.isSafeInteger(steps)||steps<1)throw Error('Positive integral step count required');
