@@ -23,10 +23,13 @@ function makeFootprintSurface(surface,showHistory) {
       return n && Math.abs(n.y-cell.y)<=.8*surface.pitch ? depthCoverage(n.thickness) : 0;
     };
     const west=sameLevel(-1,0), east=sameLevel(1,0), south=sameLevel(0,-1), north=sameLevel(0,1);
-    const rim = [(center+west+south+sameLevel(-1,-1))/4, (center+east+south+sameLevel(1,-1))/4,
-      (center+west+north+sameLevel(-1,1))/4, (center+east+north+sameLevel(1,1))/4];
+    const sw=sameLevel(-1,-1), se=sameLevel(1,-1), nw=sameLevel(-1,1), ne=sameLevel(1,1);
+    const rim = [(center+west+south+sw)/4, (center+east+south+se)/4,
+      (center+west+north+nw)/4, (center+east+north+ne)/4];
     const solid = rim.every(value => value === 255);
-    const exposed = (west ? 0 : 1) | (east ? 0 : 2) | (south ? 0 : 4) | (north ? 0 : 8);
+    const exposed = (west ? 0 : 1) | (east ? 0 : 2) | (south ? 0 : 4) | (north ? 0 : 8)
+      | (west && south && !sw ? 16 : 0) | (east && south && !se ? 32 : 0)
+      | (west && north && !nw ? 64 : 0) | (east && north && !ne ? 128 : 0);
     const quad = surface.coating(cell), corners = quad.positions;
     const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = showHistory && surface.exposedMark(cell);
@@ -78,18 +81,34 @@ function geometryFor(positions,indices,coverage,packing) {
   return geometry;
 }
 
+// A truncated end tile has its own spacing. Sample each halo cell in the
+// tile that owns it so both sides reconstruct the same rail seam.
+function railSampleAxis(index, count, extent, field) {
+  const centers = [];
+  let first;
+  for (let t=index-2;t<=index+2;t++) {
+    const lo=Math.max(t*field.tileSize,-extent), hi=Math.min((t+1)*field.tileSize,extent);
+    if (t===index) first=centers.length;
+    const cells=Math.ceil((hi-lo)/field.pitch-1e-8);
+    for (let k=0;k<cells;k++) centers.push(lo+(k+.5)*(hi-lo)/cells);
+  }
+  return Array.from({length:count+4},(_,k)=>centers[first+k-2] ?? Infinity);
+}
+
 function makeSurface(field, support, i, j) {
   const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j);
   if (!tile) return null;
-  const {nu,nv,loU,loV,hiU,hiV} = tile;
-  const stride=nu+1, sampleStride=nu+4, du=(hiU-loU)/nu, dv=(hiV-loV)/nv;
+  const {nu,nv} = tile;
+  const stride=nu+1, sampleStride=nu+4;
   const sampleIndex=(x,z)=>x+2+(z+2)*sampleStride;
   const raw = new Uint8Array(sampleStride*(nv+4));
   if (tile.depths) {
     for (let k=0;k<raw.length;k++) raw[k]=depthCoverage(tile.depths[k]);
   } else {
-    for (let z=-2;z<nv+2;z++) for (let x=-2;x<nu+2;x++)
-      raw[sampleIndex(x,z)]=depthCoverage(field.height(support,loU+(x+.5)*du,loV+(z+.5)*dv));
+    const u=railSampleAxis(i,nu,field.rail.length/2,field);
+    const v=railSampleAxis(j,nv,field.rail.radius*Math.PI/2,field);
+    for (let z=0;z<v.length;z++) for (let x=0;x<u.length;x++)
+      raw[x+z*sampleStride]=depthCoverage(field.height(support,u[x],v[z]));
   }
   const smooth = new Uint8Array(raw.length);
   for (let z=-1;z<=nv;z++) for (let x=-1;x<=nu;x++) {

@@ -34,7 +34,13 @@ export function applyDepositFringe(material) {
         const x = side(1,data.y).min(side(2,data.y.oneMinus()));
         const z = side(4,data.z).min(side(8,data.z.oneMinus()));
         const inset = TSL.vec2(.46).sub(TSL.vec2(x,z)).max(0).length();
-        cover.mulAssign(smoothstep(0,.30,float(.46).sub(inset)));
+        const clearance = float(.46).sub(inset);
+        // In an L bend the diagonally opposite empty cell also owns an
+        // exposed corner. Its distance agrees with the two incident sides.
+        const east=data.y.greaterThan(.5), north=data.z.greaterThan(.5);
+        const quadrant=north.select(east.select(128,64),east.select(32,16)).toUint();
+        const cornerDistance=TSL.vec2(.5).sub(data.yz.sub(.5).abs()).length();
+        cover.mulAssign(smoothstep(0,.30,clearance.min(side(quadrant,cornerDistance))));
       });
       // Clumps set the lobes of the rim. Individual grains open small gaps.
       // Both bands are anchored to the support and filtered by pixel width.
