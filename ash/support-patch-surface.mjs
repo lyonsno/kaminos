@@ -1,5 +1,5 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
-import {BufferGeometry, Float32BufferAttribute, Group, Mesh} from '../lib/three.core.js';
+import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mesh} from '../lib/three.core.js';
 
 import {coatingFraction,coatingHeight,remainingCeiling} from './mesh-imprint.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
@@ -26,6 +26,7 @@ function makeFootprintSurface(surface,showHistory) {
     const rim = [(center+west+south+sameLevel(-1,-1))/4, (center+east+south+sameLevel(1,-1))/4,
       (center+west+north+sameLevel(-1,1))/4, (center+east+north+sameLevel(1,1))/4];
     const solid = rim.every(value => value === 255);
+    const exposed = (west ? 0 : 1) | (east ? 0 : 2) | (south ? 0 : 4) | (north ? 0 : 8);
     const quad = surface.coating(cell), corners = quad.positions;
     const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = showHistory && surface.exposedMark(cell);
@@ -42,7 +43,8 @@ function makeFootprintSurface(surface,showHistory) {
         const across = (1-v)*((1-u)*rim[0]+u*rim[1]) + v*((1-u)*rim[2]+u*rim[3]);
         // Preserve a thin isolated coating at its own centre, taper to the shared corners.
         const weight = 1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
-        coverage.push(Math.max(0,Math.min(255,(across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale)));
+        const density = (across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
+        coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
         if (surface.poreFraction) packing.push(degree);
         if (showHistory) {
           colors.push(tint,tint,tint);
@@ -68,7 +70,7 @@ function makeFootprintSurface(surface,showHistory) {
 function geometryFor(positions,indices,coverage,packing) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('ashCoverage',new Float32BufferAttribute(Float32Array.from(coverage,value=>value/255),1));
+  geometry.setAttribute('ashCoverage',new Uint8BufferAttribute(coverage,4,true));
   if (packing) geometry.setAttribute('ashPacking',new Float32BufferAttribute(packing,1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
@@ -98,7 +100,7 @@ function makeSurface(field, support, i, j) {
   const history=field.floorHistory && support==='floor';
   for (let z=0;z<=nv;z++) for (let x=0;x<=nu;x++) {
     const k=sampleIndex(x,z);
-    coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4));
+    coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4),0,0,0);
     if (history) uv.push(x/nu,z/nv);
   }
   for (let offset=0;offset<tile.indices.length;offset+=6) {
@@ -111,8 +113,8 @@ function makeSurface(field, support, i, j) {
     const narrowZ=raw[k]>0 && raw[k-sampleStride]===0 && raw[k+sampleStride]===0;
     const cut=raw[k]===0 && ((raw[k-1]>0 && raw[k+1]>0)||(raw[k-sampleStride]>0 && raw[k+sampleStride]>0));
     if (narrowX || narrowZ || cut) {
-      mid=coverage.length;
-      coverage.push(raw[k]);
+      mid=coverage.length/4;
+      coverage.push(raw[k],0,0,0);
       for (let axis=0;axis<3;axis++) positions.push((positions[3*b+axis]+positions[3*c+axis])/2);
       if (history) uv.push((x+.5)/nu,(z+.5)/nv);
       if (packing) packing.push((packing[b]+packing[c])/2);
@@ -173,9 +175,10 @@ export function createSupportPatchSurface() {
         rebuilds++;
       }
       const work = new Map();
+      const haloTiles = Math.ceil(2*field.pitch/field.tileSize);
       for (const {support, i, j} of field.takeDirty(reconstruct)) {
         // The surface stencil shares border samples between neighboring tiles.
-        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -haloTiles; dz <= haloTiles; dz++) for (let dx = -haloTiles; dx <= haloTiles; dx++) {
           work.set(`${support}/${i + dx},${j + dz}`, [support, i + dx, j + dz]);
         }
       }

@@ -20,11 +20,22 @@ export function footprintCoverage(raw, stride, index) {
 
 export function applyDepositFringe(material) {
   const {attribute,positionLocal,Fn,If,bool,float,smoothstep,fwidth,mx_noise_float} = TSL;
-  const cover = attribute('ashCoverage','float');
+  const data = attribute('ashCoverage','vec4');
   material.maskNode = Fn(() => {
     const keep = bool(true).toVar();
     const span = fwidth(positionLocal).length().toVar();
-    If(cover.lessThan(.999), () => {
+    If(data.x.lessThan(.999).or(data.w.greaterThan(0)), () => {
+      const cover = data.x.toVar();
+      If(data.w.greaterThan(0), () => {
+        // A coating ends inside its last supported cell. Fillet exposed
+        // corners in the fragment; two adjacent deposits share an open edge.
+        const flags = data.w.mul(255).round().toUint();
+        const side = (bit, distance) => flags.bitAnd(bit).notEqual(0).select(distance,1);
+        const x = side(1,data.y).min(side(2,data.y.oneMinus()));
+        const z = side(4,data.z).min(side(8,data.z.oneMinus()));
+        const inset = TSL.vec2(.46).sub(TSL.vec2(x,z)).max(0).length();
+        cover.mulAssign(smoothstep(0,.30,float(.46).sub(inset)));
+      });
       // Clumps set the lobes of the rim. Individual grains open small gaps.
       // Both bands are anchored to the support and filtered by pixel width.
       const clumps = mx_noise_float(positionLocal.mul(61)).mul(.43)

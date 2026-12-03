@@ -424,3 +424,39 @@ test('a thin dusting can appear on the rail before it forms a mound', async () =
     assert.ok(surface.root.children.length,'the pipe lost its thin coat before shading');
   } finally {surface.dispose();}
 });
+
+test('a roof deposit feathers into its exposed side without cutting the shared side', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const receiver={id:'ledge',pitch:.04,minX:0,minZ:0,width:7,depth:7,sample:()=>.3};
+  const field=createFlumpf({rail:null,receivers:[receiver]});
+  for (const x of [.10,.14]) field.depositColumn(x,.10,.005*.04**2,.8);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const g=draw.root.children[0].geometry;
+    const corners=g.getAttribute('ashCoverage');
+    assert.equal(corners.itemSize,4,'footprint fragments need their distance to exposed sides');
+    const p=g.getAttribute('position');
+    const flags=new Set();
+    for(let k=0;k<p.count;k++) if(Math.abs(p.getX(k)-.12)<1e-6) flags.add(Math.round(corners.getW(k)*255));
+    assert.deepEqual(flags,new Set([1|4|8,2|4|8]),'both cells share the inside edge and feather the outer three');
+  } finally {draw.dispose();}
+});
+
+test('a one-cell tile updates both sides of the wider optical stencil', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:null,tileSize:.1,depth:0});
+  const draw=createSupportPatchSurface(), fresh=createSupportPatchSurface();
+  const rim=surface=>surface.root.children.flatMap(({geometry:g})=>{
+    const p=g.attributes.position, cov=g.attributes.ashCoverage, values=[];
+    for (let k=0;k<p.count;k++) if(Math.abs(p.getX(k)-.2)<1e-6 && Math.abs(p.getZ(k))<1e-6) values.push(cov.getX(k));
+    return values;
+  }).sort();
+  try {
+    field.add('floor',.25,.05,.01*.1**2);
+    draw.update(field);
+    field.add('floor',.05,.05,.015*.1**2);
+    draw.update(field);fresh.update(field);
+    assert.deepEqual(rim(draw),rim(fresh),'the live tile edge must match a full reconstruction');
+  } finally {draw.dispose();fresh.dispose();}
+});
