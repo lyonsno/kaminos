@@ -34,7 +34,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     comparisonUI=mountSurfaceViewPair({parent,document,canvas:renderer.domElement,invoke,read:pair.read,
       setupLink(recipe){const url=new URL('/',document.location.href);url.searchParams.set('workspace','workbench');
         url.searchParams.set('experiment',id);url.searchParams.set('experiment_inputs',JSON.stringify({...getInputs(),viewPair:recipe}));return url.href;},
-      onFrame:cb=>session.onFrame(()=>cb(session.readView))});
+      observationState:pair.observationState,onFrame:cb=>session.onFrame(cb)});
     comparisonUI.sync(comparisonResult);
   }
   const presentationMode=()=>{root.material=(!configuration.tracing && liveAppearance)?liveAppearance.material:sourceMaterials;for(const material of sourceMaterials){if(material.colorWrite!==!configuration.tracing){material.colorWrite=!configuration.tracing;material.depthWrite=!configuration.tracing;material.needsUpdate=true;}}if(screen)screen.visible=configuration.tracing;};

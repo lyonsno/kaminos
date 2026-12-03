@@ -42,3 +42,18 @@ test('reports occlusion, rejects empty picks and invalidates a replaced surface'
   assert.equal(tool.read(),null);
   assert.throws(()=>tool.show('A'),/pick/i);
 });
+test('the recorded line of sight expires on native scene edits even when the camera stays put',()=>{
+  const {tool,mesh,camera}=setup();
+  tool.pick({ndc:[0,0]});
+  assert.equal(tool.observationState(),'fixed');
+  mesh.visible=false;
+  assert.equal(tool.observationState(),'hidden');
+  mesh.visible=true;mesh.position.x+=1;
+  assert.equal(tool.observationState(),'moved');
+  tool.show('A');
+  assert.equal(tool.observationState(),'fixed');
+  camera.near=50;camera.updateProjectionMatrix();
+  assert.equal(tool.observationState(),'free');
+  mesh.geometry.attributes.position.needsUpdate=true;
+  assert.equal(tool.observationState(),'empty');
+});

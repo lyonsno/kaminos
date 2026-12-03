@@ -8,11 +8,30 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
   const cast = new Raycaster();
   cast.firstHitOnly = true;
   let pair = null;
-  let geometry;
+  let surface;
+  let observation;
+  function validSurface() {
+    if (!pair) return false;
+    const g=mesh.geometry;
+    if (g!==surface.geometry || g.attributes.position!==surface.position ||
+        g.index!==surface.index || g.attributes.position.version!==surface.positionVersion ||
+        g.index?.version!==surface.indexVersion) pair=null;
+    return Boolean(pair);
+  }
+  function observationState() {
+    if (!validSurface() || !observation) return 'empty';
+    if (!isVisible()) return 'hidden';
+    mesh.updateWorldMatrix(true,false);
+    if (!mesh.matrixWorld.equals(observation.mesh)) return 'moved';
+    camera.updateWorldMatrix(true,false);
+    if (!camera.matrixWorld.equals(observation.camera) ||
+        !camera.projectionMatrix.equals(observation.projection)) return 'free';
+    return observation.specimenVisible ? 'fixed' : 'moved';
+  }
   let side = 'A';
 
   function read() {
-    if (mesh.geometry !== geometry) pair = null;
+    validSurface();
     return pair && structuredClone({...pair, side});
   }
   function hit() {
@@ -27,15 +46,17 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
     if (!offset.lengthSq() || Math.hypot(offset.y,offset.z) < offset.length()*1e-7
         || Math.abs(Math.sin(recipe.degrees*Math.PI/360)) < 1e-7) throw Error('Choose two distinct directions around local X');
     // Preserve the source camera projection. Both poses look directly at the same point.
-    const previous={pair,geometry,side,view:readView()};
+    const previous={pair,surface,observation,side,view:readView()};
     try {
       pair = structuredClone(recipe);
-      geometry = mesh.geometry;
+      const {geometry} = mesh;
+      const position=geometry.attributes.position,index=geometry.index;
+      surface={geometry,position,index,positionVersion:position.version,indexVersion:index?.version};
       const a=show('A');
       if(!a.visible)throw Error('The saved point is no longer visible on this specimen from A');
       return recipe.side==='B' ? show('B') : a;
     } catch(error) {
-      ({pair,geometry,side}=previous);
+      ({pair,surface,observation,side}=previous);
       setView(previous.view);
       throw error;
     }
@@ -80,8 +101,11 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
     const tolerance=Math.max(1e-8,offset.length()*1e-7);
     const visible=Boolean(first && mesh.worldToLocal(first.point.clone()).distanceTo(point)<=tolerance
       && actualEye.distanceTo(target)>=view.near && actualEye.distanceTo(target)<=view.far);
+    camera.updateWorldMatrix(true,false);
+    observation={mesh:mesh.matrixWorld.clone(),camera:camera.matrixWorld.clone(),
+      projection:camera.projectionMatrix.clone(),specimenVisible:isVisible()};
     side=next;pair.degrees=turn;
     return {side,visible,view,rayX:localRay.x,point:point.toArray(),degrees:turn};
   }
-  return {pick,show,restore,read,clear(){pair=null;}};
+  return {pick,show,restore,read,observationState,clear(){pair=null;}};
 }
