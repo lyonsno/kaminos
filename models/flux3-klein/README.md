@@ -73,3 +73,55 @@ weight host or standalone public demo.
         --out <report.json> [--te <text-encoder dir>] [--timing-size 512] [--profile]
 
 The reference export needs diffusers with FLUX.3 support (main after 0.41.0) and torchvision.
+
+## Pause a reference-conditioned experiment batch
+
+Use `greenroom_batch.py` with the local Kaminos server that serves the installed
+reference-capable FLUX.3 package and exposes `/api/image-experiments`. Create the
+native experiment first. Pass its Hotwet-style plan JSON with `sourceRepo`,
+`sourceRevision`, `outputDir`, `experiment.id`, `referenceInputs` (mounted `source`
+and `sha256`), and ordered `specs` (unique `cell`, `title`, optional `group`, square
+`size`, `seeds`, `finalPrompt`, and `ref.name` and `ref.source`). Give the plan its
+own output directory and keep its bytes stable throughout the run.
+
+```sh
+gpu-greenroom submit-command --cooperative-checkpoint --agent-id "$OWNER" \
+  --repo-root "$PWD" --cwd "$PWD" --output-dir "$OUTPUT_DIR" \
+  --route-identity flux3-klein.reference.webgpu.greenroom.v1 --output-class witness \
+  -- "$GREENROOM_PYTHON" "$PWD/models/flux3-klein/greenroom_batch.py" "$PLAN" \
+  --origin "$KAMINOS_ORIGIN" --chrome "$CHROME_FOR_TESTING" --steps 4
+```
+
+Use a Python interpreter with the worker-compatible `gpu_queue` package. Match
+`--steps` to the mounted sampling recipe. Use `--residency all` to keep the text
+encoder and transformer resident together within a job segment. The default
+`lean` mode reuses loaded weights and prompt embeddings where the pipeline can.
+
+Pause lets generation, PNG ingest and native experiment registration finish for
+the current image. Greenroom holds the continuation after the worker verifies
+process-group exit. Enable **Let queued jobs run** to admit other work during the
+hold. Resume the held continuation from the monitor. It verifies the completed
+native members and saved PNG hashes, reloads the model, and starts at the first
+unfinished recipe. `greenroom-batch.json` records the completed image IDs,
+hashes and effective mount along with the next job ID at a handoff.
+
+### Keep FLUX resident during Pause
+
+Use a Greenroom monitor and Python package that support warm external pauses.
+Start the producer directly with an explicit queue. It submits its own external
+admission tickets to that queue.
+
+```sh
+"$GREENROOM_PYTHON" "$PWD/models/flux3-klein/greenroom_batch.py" "$PLAN" \
+  --warm-pause --queue-dir "$GREENROOM_QUEUE" --agent-id "$OWNER" \
+  --origin "$KAMINOS_ORIGIN" --chrome "$CHROME_FOR_TESTING" --steps 4
+```
+
+Use **Pause** on the resident batch control in the Greenroom monitor. Once the
+current image is registered and the WebGPU fence settles, the batch releases the
+lease while Chrome keeps the same model. Other jobs can run. **Resume** queues a
+fresh admission. The batch verifies the previous PNGs and the resident identity
+before rendering the next image. Warm mode defaults to `--residency all`.
+Keep the producer process alive while paused. Send it SIGTERM or Ctrl-C to
+stop the batch. The report records the two admissions, the next recipe and the
+browser/pipeline identities across the handoff.
