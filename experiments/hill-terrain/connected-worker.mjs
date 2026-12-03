@@ -36,9 +36,9 @@ self.onmessage=async({data:{name,solve}})=>{
    const bytes=first[0]===31&&first[1]===139?blob.stream().pipeThrough(new DecompressionStream('gzip')):blob.stream();
    const record=await new Response(bytes).json();
    const digest=await bankSourceDigest(new URL('./connected-history.mjs',import.meta.url));
-   validateHistory(record,name,formation,bank,digest);
+   const stageOnly=validateHistory(record,name,formation,bank,digest);
    for(const e of record.events)if(e.kind==='cut'||e.kind==='deposit')self.postMessage({event:e});
-   self.postMessage({done:true,source:record.failure?'Recorded fall failed · pulse '+record.failure.pulse+' · '+record.failure.reason+' · last finite sample '+record.failure.seconds+' s':'Recorded native WebGPU history · '+record.revision.slice(0,9)});return;
+   self.postMessage({done:true,stageOnly,source:stageOnly?'Recorded stages only · motion samples unavailable':record.failure?'Recorded fall failed · pulse '+record.failure.pulse+' · '+record.failure.reason+' · last finite sample '+record.failure.seconds+' s':'Recorded native WebGPU history · '+record.revision.slice(0,9)});return;
   }
   if(response.status!==404)throw Error('Reading the recorded formation returned HTTP '+response.status);
   const {released,...cut}=cutBank(bank,reach);
@@ -103,9 +103,13 @@ function validateHistory(record,name,formation,bank,digest){
    e.poses.some(p=>!available.has(p[0])||p.length!==8||!p.slice(1).every(Number.isFinite)||Math.abs(Math.hypot(...p.slice(4))-1)>.001))
    throw Error('Incomplete or invalid poses');
  }
+ const activeCuts=stages.filter(e=>e.kind==='cut'&&e.activeBodies>0);
+ const stageOnly=!record.failure&&activeCuts.length>0&&activeCuts.every(e=>e.motion===undefined);
+ if(!stageOnly&&activeCuts.some(e=>!e.motion?.length))throw Error('Missing recorded motion samples');
  if(record.failure){
   const last=stages.at(-1);
   if(!record.failure.reason||last.kind!=='cut'||last.pulse!==record.failure.pulse||
    !last.motion?.length||last.motion.at(-1)[0]!==record.failure.seconds)throw Error('Unverified partial rockfall');
  }
+ return stageOnly;
 }

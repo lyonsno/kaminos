@@ -20,6 +20,24 @@ test('the history plays measured poses, pauses, seeks and stops on a reach switc
  worker.onmessage({data:{done:true,source:'recorded test'}});
  ops.seek(1);ops.play();clock({deltaSeconds:.13});assert.ok(ops.read().fallSeconds>=.12);
  ops.pause();let s=ops.read();clock({deltaSeconds:.1});assert.deepEqual(ops.read(),s);
+ ops.play();ops.stop();s=ops.read();assert.equal(s.playing,false);assert.equal(s.source,'recorded test');clock({deltaSeconds:.3});assert.deepEqual(ops.read(),s);
  ops.seek(2);assert.equal(ops.read().fallSeconds,0);ops.play();assert.equal(ops.read().frame,0);
  ops.setReach('short');assert.equal(ops.read().playing,false);assert.equal(ops.read().available,0);
+});
+
+test('a complete native recording cannot lose the moving rock samples silently',async t=>{
+ const {readFile}=await import('node:fs/promises');
+ const {gunzipSync}=await import('node:zlib');
+ const file=new URL('../experiments/hill-terrain/cache/connected-bank-short.json.gz',import.meta.url);
+ const record=JSON.parse(gunzipSync(await readFile(file)));
+ delete record.events.find(e=>e.kind==='cut').motion;
+ t.mock.method(globalThis,'fetch',async url=>new Response(String(url).endsWith('.gz')?JSON.stringify(record):await readFile(url)));
+ const saved=globalThis.self,messages=[];globalThis.self={postMessage:m=>messages.push(m)};
+ t.after(()=>{if(saved)globalThis.self=saved;else delete globalThis.self;});
+ await import('../experiments/hill-terrain/connected-worker.mjs');
+ await self.onmessage({data:{name:'short'}});
+ assert.match(messages.at(-1).error??'',/motion samples/);
+ for(const e of record.events)delete e.motion;
+ await self.onmessage({data:{name:'short'}});
+ assert.equal(messages.at(-1).stageOnly,true);assert.match(messages.at(-1).source,/stages only/);
 });

@@ -11,7 +11,7 @@ export default {id,title,async create({host,inputs={}}){
  const floor=new THREE.Mesh(new THREE.BufferGeometry(),floorMat);floor.receiveShadow=true;root.add(floor);
  const rocks=new Map(),rockGroup=new THREE.Group();root.add(rockGroup);
  let name=Object.hasOwn(reaches,inputs.reach)?inputs.reach:'long',frames=[],current=0,worker=null;
- let playing=false,elapsed=0,fallSeconds=0,sample=-1;
+ let stageOnly=false,playing=false,elapsed=0,fallSeconds=0,sample=-1;
  let source='',issue='',initial=null,highInitial=null,busy=false,map=inputs.map==='change'?'change':'relief',sync=()=>{},desired=inputs.frame;
  const relief=new THREE.Color(0xb9b2a4),cut=new THREE.Color(0x964f31),fill=new THREE.Color(0x638471),col=new THREE.Color();
  function pose(mesh,p,offset){
@@ -68,7 +68,7 @@ export default {id,title,async create({host,inputs={}}){
   frames.push(e);if(follow||frames.length===1)show(frames.length-1);else sync();
  }
  function start(solve=false){
-  playing=false;elapsed=0;fallSeconds=0;sample=-1;worker?.terminate();
+  stageOnly=false;playing=false;elapsed=0;fallSeconds=0;sample=-1;worker?.terminate();
   for(const r of rocks.values()){r.geometry.dispose();rockGroup.remove(r);}
   rocks.clear();frames=[];current=0;initial=null;floor.visible=false;busy=true;issue='';
   source=solve?'Solving on this device':'Loading formation';sync();
@@ -85,7 +85,7 @@ export default {id,title,async create({host,inputs={}}){
    if(data.event){if(data.event.kind==='formation')floor.visible=true;add(data.event,solve);}
    if(data.motion&&frames.at(-1)?.kind==='cut')frames.at(-1).motion=data.motion;
    if(data.progress){const p=data.progress;source='Pulse '+p.pulse+' · '+p.t.toFixed(1)+' s of fall · '+p.moving+' moving';sync();}
-   if(data.done){source=data.source;finish();}
+   if(data.done){stageOnly=Boolean(data.stageOnly);source=data.source;finish();}
   };
   w.postMessage({name,solve});
  }
@@ -101,7 +101,7 @@ export default {id,title,async create({host,inputs={}}){
   playing=true;session.redraw();sync();return read();
  },pause(){playing=false;sync();return read();},
  setMap(v){if(!['change','relief'].includes(v))throw Error('Unknown surface');map=v;draw();return read();},
- solve(){if(busy)throw Error('History still loading');desired=null;start(true);return read();},stop(){worker?.terminate();worker=null;busy=false;source='Stopped at last completed stage';sync();return read();},frame};
+ solve(){if(busy)throw Error('History still loading');desired=null;start(true);return read();},stop(){playing=false;if(worker){worker.terminate();worker=null;source='Stopped · '+source;}busy=false;sync();return read();},frame};
  await session.attach(root,{owned:true,metadata:{label:title,type:'experiment',source:id}});
  if(inputs.view)session.setView(inputs.view);else frame();start();
  return {read,operations:ops,dispose(){playing=false;removeFrame();worker?.terminate();floor.geometry.dispose();floorMat.dispose();rockMat.dispose();for(const r of rocks.values())r.geometry.dispose();return session.dispose();},
@@ -124,7 +124,7 @@ export default {id,title,async create({host,inputs={}}){
     'Pulse '+e.pulse+' · '+e.poses.length+' rocks in the reach · '+e.fines.stored.toFixed(1)+' kg of fine sediment deposited';
    if(e?.kind==='cut'&&fallSeconds>0)detail.textContent='Pulse '+e.pulse+' · rockfall '+fallSeconds.toFixed(2)+' simulated s'+(elapsed>3?' · 128× settling':' · 1×');
    if(map==='change'&&e?.kind==='deposit')detail.textContent+=' · green = fill, rust = erosion';
-   play.textContent=playing?'Pause history':'Play history';play.disabled=busy||frames.length<2;
+   play.textContent=playing?'Pause history':stageOnly?'Play stages':'Play history';play.disabled=busy||frames.length<2;
    button.textContent=busy?'Stop':'Recompute on GPU';
   };sync();
  }};
