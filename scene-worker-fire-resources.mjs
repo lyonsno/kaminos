@@ -80,6 +80,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  // The ordinary transform inspector owns emitter pose. Allocation and transport
  // changes need the grid editor's validation, separate from live scalar edits.
  const fieldKeys=new Set(FLAME_PROPERTY_GROUPS.filter(group=>['look','motion'].includes(group.view)).flatMap(group=>group.fields.map(([key])=>key)));
+ fieldKeys.add('volume-steps');
  const emitterKeys=new Set([...FLAME_PROPERTY_GROUPS.filter(group=>group.scope==='emitter'),...FLAME_EMITTER_QUICK_GROUPS].flatMap(group=>group.fields.map(([key])=>key)));
  function inspectorValues(id){
   if(!prepared||!documentData)throw Error('Load an authored fire scene before editing');

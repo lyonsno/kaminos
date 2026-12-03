@@ -27,7 +27,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
    if(!context||insideCommit)return ordinary.materials.write(value);
    return (async()=>{await prepare(()=>ordinary.materials.prepare(value));return commit(()=>ordinary.materials.write(value));})();
   }});
- let activeFireKey=null;
+ let activeFireKey=null,fireGesture=null;
  const fireTarget='@fire-inspector';
  if(fireInspector)edits.register(fireTarget,{
   read:()=>fireInspector.value(activeFireKey.id,activeFireKey.key),
@@ -102,8 +102,30 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   ...(fireInspector?{'fire.edit':(input,ctx)=>operation(ctx,async()=>{
    const {id,key}=input;
    await commit(()=>{
-    if(scene.selection.ids.length!==1||scene.selection.activeId!==id)throw Error('Select this fire object before editing it');
     if(input.generation!==scene.generation)throw Error('The selected fire scene changed before this edit');
+    const ownsGesture=fireGesture&&edits.state().active?.id===fireTarget&&input.gestureId===fireGesture.token&&id===activeFireKey.id&&key===activeFireKey.key;
+    if(input.phase==='cancel'){
+     if(ownsGesture){edits.cancel();fireGesture=null;}
+     return;
+    }
+    if(scene.selection.ids.length!==1||scene.selection.activeId!==id){
+     if(ownsGesture){edits.cancel();fireGesture=null;}
+     throw Error('Select this fire object before editing it');
+    }
+    if(input.phase==='commit'){
+     if(!ownsGesture)throw Error('The fire scrub has ended');
+     edits.commit();fireGesture=null;return;
+    }
+    if(input.phase==='preview'){
+     if(!ownsGesture){
+      if(edits.state().active||!input.gestureId)throw Error('Another edit owns the active scrub');
+      activeFireKey={id,key};edits.begin(fireTarget,'Edit '+key);fireGesture={token:input.gestureId};
+     }
+     try{edits.preview({value:input.value});}
+     catch(error){edits.cancel();fireGesture=null;throw error;}
+     return;
+    }
+    if(input.phase!==undefined)throw Error('Unknown fire scrub operation');
     if(edits.state().active)throw Error('Finish the active scene edit first');
     edits.assertCanRecordApplied(fireTarget);
     const before=fireInspector.value(id,key);

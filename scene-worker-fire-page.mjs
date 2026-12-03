@@ -1,5 +1,6 @@
 import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS,flamePropertyApplies,flameEmissionControlApplies,
  flamePropertyInputType,flameControlDisplayValue,flameControlSourceValue,authoredFlameShapeOptions} from './flame-authoring.mjs';
+import {installRelativeNumberDrag} from './scene-control-history.mjs';
 import {volumeControlTooltip} from './volume-control-descriptions.mjs';
 
 // Only accepted descriptors come from the worker. Original controls supply the
@@ -7,7 +8,12 @@ import {volumeControlTooltip} from './volume-control-descriptions.mjs';
 export function createSceneWorkerFireInspector({document,root,section,readUi,call,busy=()=>false,available=()=>true,report=()=>{}}){
  let closed=false,selected=null,version=0,loading=false,editing=false,settings=null,observed=null,failed=false;
  const controls=[];
- let generation;
+ const openGroups=new Map();
+ function clearControls(){
+  for(const {drag} of controls)drag?.dispose();
+  controls.length=0;
+ }
+ let generation,scrub=null;
  const node=(tag,text)=>{const value=document.createElement(tag);if(text!==undefined)value.textContent=text;return value;};
  function selection(){
   const ui=readUi(),ids=ui?.selection?.ids??[],id=ui?.selection?.activeId;
@@ -26,7 +32,7 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
  const value=key=>{const descriptor=settings?.[key];return descriptor?.rawValue??descriptor?.value??descriptor?.checked;};
  function disabled(){for(const {input,descriptor}of controls)input.disabled=loading||editing||busy()||descriptor.disabled===true;}
  function showFailure(error){
-  failed=true;report('Fire: '+error.message);root.replaceChildren();controls.length=0;
+  failed=true;report('Fire: '+error.message);clearControls();root.replaceChildren();
   const message=node('p',error.message);message.setAttribute('role','alert');const retry=node('button','Retry fire properties');retry.type='button';retry.onclick=()=>{refresh();render();};root.append(message,retry);
  }
  async function inspect(id,ticket){
@@ -41,14 +47,44 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
   if(input.type==='number'){
    if(!input.value.trim()||!Number.isFinite(Number(next))||input.validity?.valid===false){report('Enter a valid finite value');return;}
    next=Number(next);
+   if(next===Number(value(key)))return;
   }
   editing=true;disabled();const ticket=version;
   try{const result=await call('fire.edit',{id,key,value:next,...(generation!==undefined?{generation}:{})});if(!current(id,ticket))return;settings=check(result,id);generation=result.generation;observed=observation();failed=false;paint();}
   catch(error){if(current(id,ticket)){report('Fire: '+error.message);paint();}}
   finally{editing=false;if(!closed){render();disabled();}}
  }
+ // One outstanding worker edit and the latest pointer position. A slow
+ // frame must not leave a backlog of intermediate pointer positions.
+ function previewScrub(id,key,input){
+  if(!input.classList?.contains('scrubbing')||!current(id,version))return;
+  if(!scrub){
+   if(busy()||editing||loading)return;
+   scrub={input,id,key,generation,gestureId:crypto.randomUUID(),pending:null,running:null,ending:false};
+  }
+  const g=scrub;
+  if(g.input!==input||g.ending)return;
+  g.pending=Number(flameControlSourceValue(key,input.value));
+  if(g.running)return;
+  g.running=(async()=>{
+   while(g.pending!==null){
+    const next=g.pending;g.pending=null;
+    await call('fire.edit',{id,key,generation:g.generation,gestureId:g.gestureId,phase:'preview',value:next},{gesture:true});
+   }
+  })().catch(error=>{g.error=error;g.pending=null;}).finally(()=>{g.running=null;});
+ }
+ async function finishScrub(g,cancel){
+  if(g.ending)return;
+  g.ending=true;if(cancel)g.pending=null;
+  try{
+   await g.running;
+   await call('fire.edit',{id:g.id,key:g.key,generation:g.generation,gestureId:g.gestureId,phase:g.error||cancel?'cancel':'commit'},{gesture:true});
+   if(g.error)throw g.error;
+  }catch(error){report('Fire: '+error.message);}
+  finally{if(scrub===g){scrub=null;refresh();render();}}
+ }
  function paint(){
-  if(closed||!selected||!settings)return;root.replaceChildren();controls.length=0;
+  if(closed||!selected||!settings)return;clearControls();root.replaceChildren();
   const domain=selected==='flame-field';
   root.append(node('h3',domain?'Fire & smoke':'Flame emitter'));
   const scope=node('p',domain?'These settings control the shared fire simulation.':'Emitter & feed controls this source. Appearance, reaction and wind controls affect the shared fire simulation.');scope.className='flame-scope';root.append(scope);
@@ -57,7 +93,7 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
    supportActive:!!settings&&(['volume-boundary-sidecar-view','volume-reaction-live-view'].some(key=>value(key)!==undefined&&!['off','boundary_fire'].includes(value(key)))||value('volume-raymarch-mode')==='numerical'&&Number(value('volume-flame-priority'))>0)};
   const used=new Set();
   for(const group of groups){
-   const details=node('details');details.className='flame-inspector-section';details.open=!!group.open;details.dataset.flameGroup=group.name;details.append(node('summary',group.name));
+   const details=node('details');details.className='flame-inspector-section';const groupId=selected+'|'+group.name;details.open=openGroups.get(groupId)??!!group.open;details.addEventListener('toggle',()=>{if(details.isConnected)openGroups.set(groupId,details.open);});details.dataset.flameGroup=group.name;details.append(node('summary',group.name));
    if(group.scope&&group.scope!=='emitter'){const note=node('p',group.scope);note.className='flame-scope';details.append(note);}
    let count=0;
    for(const [key,label]of group.fields){
@@ -80,7 +116,15 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
     const accepted=value(key);
     if(input.type==='checkbox')input.checked=typeof accepted==='boolean'?accepted:Number(accepted)>=.5;
     else input.value=String(flameControlDisplayValue(key,accepted));
-    const id=selected;input.addEventListener('change',()=>{void edit(id,key,input,descriptor);});controls.push({input,descriptor});row.append(grip,input);details.append(row);
+    const id=selected;input.addEventListener('change',()=>{if(scrub?.input===input)void finishScrub(scrub,false);else void edit(id,key,input,descriptor);});row.append(grip,input);details.append(row);
+    let drag;
+    if(input.type==='number'){
+     input.addEventListener('input',()=>previewScrub(id,key,input));
+     input.addEventListener('pointercancel',()=>{if(scrub?.input===input)void finishScrub(scrub,true);input.value=String(flameControlDisplayValue(key,accepted));});
+     drag=installRelativeNumberDrag({input,grip,step:Number(input.dataset.authoringDragStep)||.01});
+     input.title=grip.title+' · '+input.title;
+    }
+    controls.push({input,descriptor,drag});
    }
    if(count)root.append(details);
   }
@@ -90,15 +134,16 @@ export function createSceneWorkerFireInspector({document,root,section,readUi,cal
  function render(){
   if(closed)return;const id=selection();
   section.hidden=!id;
-  if(id!==selected){selected=id;version++;settings=null;observed=null;loading=false;failed=false;root.replaceChildren();controls.length=0;}
+  if(scrub){if(id!==scrub.id)void finishScrub(scrub,true);return;}
+  if(id!==selected){selected=id;version++;settings=null;observed=null;loading=false;failed=false;clearControls();root.replaceChildren();}
   if(!id)return;
   if(!available())return;
   if(loading&&!same(observed,observation())){version++;loading=false;}
   if(!loading&&!editing&&!same(observed,observation())){
    observed=observation();loading=true;failed=false;const ticket=++version;
-   root.replaceChildren(node('p','Loading fire properties…'));controls.length=0;void inspect(id,ticket);
+   clearControls();root.replaceChildren(node('p','Loading fire properties…'));void inspect(id,ticket);
   }else if(!failed)disabled();
  }
  function refresh(){observed=null;version++;loading=false;}
- return Object.freeze({render,refresh,dispose(){closed=true;version++;settings=null;controls.length=0;root.replaceChildren();section.hidden=true;}});
+ return Object.freeze({render,refresh,dispose(){closed=true;if(scrub)void finishScrub(scrub,true);version++;settings=null;clearControls();root.replaceChildren();section.hidden=true;}});
 }

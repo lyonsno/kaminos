@@ -216,6 +216,9 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
  assert.ok(inspector,'the worker must expose authored fire properties');
  assert.ok(inspector.inspect('flame-field').settings['volume-physical-thermal']);
  assert.equal(inspector.inspect('flame-field').settings['volume-immersed-fuel'],undefined);
+ assert.ok(inspector.inspect('flame-field').settings['volume-steps']);
+ inspector.write({id:'flame-field',key:'volume-steps',value:96},f.ctx);
+ assert.equal(f.input.readFlameControls().raySteps,96);
  inspector.write({id:'flame-field',key:'volume-physical-thermal',value:0.01},f.ctx);
  assert.equal(f.input.readFlameControls().physicalThermalStrength,0.01);
  inspector.write({id:'source',key:'volume-immersed-fuel',value:0.37},f.ctx);
@@ -233,4 +236,18 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
  assert.throws(()=>inspector.write({id:'flame-field',key:'volume-immersed-fuel',value:1},f.ctx));
  assert.throws(()=>inspector.write({id:'source',key:'volume-immersed-fuel',value:NaN},f.ctx));
  await f.resources.retire(f.ctx);
+});
+
+test('changing selection between fire preview and release restores the original value and frees history',async()=>{
+ const {createSceneEdits}=await import('../scene-edit-session.mjs');
+ const {createSceneWorkerEditing}=await import('../scene-worker-editing.mjs');
+ const id='flame-field',key='volume-steps',scene={selection:{ids:[id],activeId:id},generation:1};
+ let value=6;const edits=createSceneEdits({});
+ const inspector={value:()=>({id,key,value}),write:next=>{value=next.value;},inspect:()=>({id,settings:{[key]:{value}}})};
+ const editor=createSceneWorkerEditing({ordinary:{workingScene:scene,authored:{},materials:{read:()=>({}),write(){}}},edits,projection:()=>({}),fireInspector:inspector});
+ const ctx={assertCurrent(){},commitForeground:async run=>({value:run()})},args={id,key,generation:1,gestureId:'scrub'};
+ const fire=(phase,next)=>editor.commands['fire.edit']({...args,phase,value:next},ctx);
+ await fire('preview',31);scene.selection={ids:['mesh'],activeId:'mesh'};
+ await assert.rejects(fire('commit'),/Select this fire object/);
+ assert.equal(value,6);assert.equal(edits.state().active,null);assert.equal(edits.state().undoCount,0);
 });

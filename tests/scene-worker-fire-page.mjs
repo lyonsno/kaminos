@@ -28,7 +28,8 @@ function fixture({call:request}={}){
  source('volume-render-scale','range','0.5',{min:'.1',max:'1',step:'.1'});
  source('volume-fast-bypass','range','1',{min:'0',max:'1',step:'1'});
  source('volume-physical-knee','number','1');source('volume-emitter-inlet-temperature','number','2');
- const document={activeElement:null,createElement:tag=>new Element(tag),getElementById:id=>sources.get(id)??null};
+ const win={addEventListener(){},removeEventListener(){}};
+ const document={defaultView:win,activeElement:null,addEventListener(){},removeEventListener(){},createElement:tag=>Object.assign(new Element(tag),{ownerDocument:document}),getElementById:id=>sources.get(id)??null};
  let ui={objects:[{id:'source-a',type:'flame-emitter',label:'Flame A'}],fields:[{id:'flame-field'}],selection:{ids:['source-a'],activeId:'source-a'},history:{undoCount:0,redoCount:0},document:{filename:'saved.kaminos.json'}};
  const settings={'volume-emitter-source-law':{value:'immersed-source'},'volume-immersed-fuel':{value:3},'volume-emitter-inlet-temperature':{value:2},'volume-physical-exposure':{value:1},'volume-render-scale':{value:.5},'volume-fast-bypass':{value:1},'volume-physical-knee':{value:1},'volume-tone-mapping':{value:'agx'}};
  const owner=module.createSceneWorkerFireInspector({document,root,section,readUi:()=>ui,call:(name,input,options)=>{calls.push({name,input,options});return request?request(name,input):Promise.resolve({id:input.id,settings:structuredClone(settings)});},report:value=>reports.push(value)});
@@ -93,7 +94,7 @@ test('a pending edit cannot leave a newly selected domain waiting for another UI
 test('page editor mounts the fire panel and read-only inspection does not count as a pending edit',async()=>{
  const {mountSceneWorkerEditor}=await import('../scene-worker-editor-page.mjs');
  const f=fixture(),root=f.root,section=f.section,nodes=new Map([['selected-flame-fields',root],['selected-flame-properties',section],['transform-inspector-name',new Element()],['transform-inspector-id',new Element()]]);f.owner.dispose();
- const document={activeElement:null,querySelectorAll:()=>[],createElement:tag=>new Element(tag),getElementById:id=>nodes.get(id)??f.sources.get(id)??null};
+ const document={defaultView:{addEventListener(){},removeEventListener(){}},activeElement:null,addEventListener(){},removeEventListener(){},querySelectorAll:()=>[],createElement:tag=>Object.assign(new Element(tag),{ownerDocument:document}),getElementById:id=>nodes.get(id)??f.sources.get(id)??null};
  const window={addEventListener(){},removeEventListener(){},history:{state:null,replaceState(){}}};
  const calls=[];let finish;
  const editor=mountSceneWorkerEditor({document,window,readCamera:()=>({}),readUi:f.ui,page:{request:(name,input)=>{calls.push({name,input});return {completion:new Promise(resolve=>{finish=resolve;})};}}});
@@ -133,4 +134,22 @@ test('a single valid flame field suppresses the irrelevant empty transform promp
  const editor=mountSceneWorkerEditor({document:{getElementById:id=>id==='transform-inspector-empty'?empty:null,querySelectorAll:()=>[]},window:{addEventListener(){},removeEventListener(){}},page:{request:()=>({completion:Promise.resolve({output:{}})})},readCamera:()=>({}),readUi:()=>ui});
  editor.render(ui);assert.equal(empty.hidden,true);
  ui={...ui,selection:{ids:[],activeId:null}};editor.render(ui);assert.equal(empty.hidden,false);assert.equal(empty.textContent,'No object selected');editor.dispose();
+});
+
+test('worker flame coefficients have the ordinary scrub grip and restore the accepted number on cancellation',async()=>{
+ const f=fixture();f.owner.render();await tick();
+ const fuel=f.field('volume-immersed-fuel');assert.equal(fuel.style.cursor,'ew-resize');
+ fuel.value='4';fuel.dispatch('pointercancel');assert.equal(fuel.value,'3');
+ assert.equal(f.calls.filter(x=>x.name==='fire.edit').length,0);
+ f.owner.dispose();
+});
+
+test('a held numeric scrub previews before release and Escape cancels the worker edit',async()=>{
+ const f=fixture();f.owner.render();await tick();
+ const fuel=f.field('volume-immersed-fuel');
+ fuel.classList={contains:name=>name==='scrubbing'};fuel.value='4';fuel.dispatch('input');await tick();
+ assert.equal(f.calls.at(-1).input.phase,'preview');assert.equal(f.calls.at(-1).input.value,4);
+ fuel.dispatch('pointercancel');await tick();const edits=f.calls.filter(c=>c.name==='fire.edit');
+ assert.equal(edits.at(-1).input.phase,'cancel');assert.equal(edits.at(-1).input.gestureId,edits[0].input.gestureId);
+ f.owner.dispose();
 });
