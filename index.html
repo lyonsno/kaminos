@@ -3441,6 +3441,7 @@ import {installGenerateLayout} from './authoring-generate-layout.mjs';
 import {createImageIterationHistory,installImageIterationHistory} from './authoring-image-history.mjs';
 import {installBrowseLayout} from './authoring-browse-layout.mjs';
 import {createAppFrameSource} from './app-frame-source.mjs';
+import {renderComparedViewport} from './viewport-comparison.mjs';
 import {createSceneFrameComposition} from './scene-frame-composition.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
 import {fireAtBoot,createFluidBoot} from './fire-boot.mjs';
@@ -12200,7 +12201,7 @@ async function initScene() {
   window.kaminosCameraViews={...cameraViews,open:()=>{authoringWorkspace.setMode('authoring');authoringWorkspace.setContext('camera');cameraViewsPanel.refresh();}};
   installSelectionInput();
   const sceneResourceConsumers=()=>[scene,...workingScene.retainedObjects().map(row=>row.object),...workingScene.suspendedObjects().map(row=>row.object)];
-  workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,
+  workbenchSceneHost=createWorkbenchSceneHost({scene,camera,controls,resourceConsumers:sceneResourceConsumers,renderContext:()=>({renderer}),
     loadAsset:(file,options)=>window.kaminosWorkbenchLoadAsset(file,options),
     registerObject:registerWorkbenchSceneObject,findObject:root=>workingScene.findRoot(root)??workingScene.suspendedObjects().find(row=>row.object===root),
     removeObject:handle=>sceneMembership.removeOwned(handle,
@@ -12377,7 +12378,7 @@ async function initScene() {
         sceneFlameHDR??=createSceneFlameHDR({renderer,camera,device:sharedGpu.device,bloom:sceneBloom,decorate:node=>selectionFeedback.output(node)});
         sceneFlameHDR.render({frame:ordinarySceneTransportFrame,input:rawSceneOutput,emissionInput:sceneEmissionSource,depthInput:activeSceneDepth,
           matched:document.getElementById('rendering-match-flame-camera').checked,physical:volumePrototype.emissiveCameraState()});
-      } else renderPipeline.render();
+      } else renderComparedViewport(renderer,()=>renderPipeline.render(),[scenePass, sceneGI.source, sceneGI.beauty]);
     })));
     if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout();
     // Copy the surface records this frame's step wrote; queue order puts the
@@ -14112,6 +14113,8 @@ async function installOwnerWorkbenchEntry() {
   },scene:{
     async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
+    rendering:()=>workbenchSceneHost.rendering(),
+    isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
     materials:{create:options=>materialInspector.create(options),edit:(id,patch)=>materialInspector.edit(id,patch),read:()=>sceneMaterials.read(),subscribe:fn=>scenePlacementTools.edits.subscribe(fn)},
     ground:()=>({center:[groundPlane.position.x,groundPlane.position.y,groundPlane.position.z],height:groundPlane.position.y,radius:5,visible:groundPlane.visible}),

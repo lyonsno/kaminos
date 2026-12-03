@@ -1,0 +1,7 @@
+.coating-fit-controls { display:grid; gap:14px; color:#e2dfda; }
+.coating-fit-controls label { display:block; }
+.coating-fit-controls details { font-size:12px; line-height:1.5; }
+.coating-fit-controls a { color:#dfbf7b; }
+.coating-compare-legend {position:absolute;inset:10px 0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));justify-items:center;pointer-events:none;z-index:3;}
+.coating-compare-legend[hidden] {display:none;}
+.coating-compare-legend span {color:#fff;background:#181a1cd9;padding:3px 8px;border-radius:4px;font:12px/1.4 system-ui,sans-serif;}

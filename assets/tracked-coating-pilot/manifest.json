@@ -1,0 +1,80 @@
+{
+  "schema": "kaminos.coating-address-pilot.v1",
+  "fieldRevision": "5c7fd2856957d1dc54decf02af6ea172416fd95a",
+  "period": 2,
+  "resolution": 80,
+  "chartResolution": 64,
+  "trainViews": [
+    -46,
+    0,
+    46
+  ],
+  "testViews": [
+    -24,
+    24
+  ],
+  "trainKeys": [
+    -60,
+    0,
+    60
+  ],
+  "testKeys": [
+    -60,
+    -30,
+    0,
+    30,
+    60
+  ],
+  "trainLoads": [
+    0,
+    1
+  ],
+  "loads": [
+    0,
+    0.65,
+    1
+  ],
+  "footprints": [
+    [
+      -0.25,
+      -0.25
+    ],
+    [
+      0.25,
+      -0.25
+    ],
+    [
+      -0.25,
+      0.25
+    ],
+    [
+      0.25,
+      0.25
+    ]
+  ],
+  "paths": 2,
+  "bounces": 4,
+  "environment": 0.18,
+  "keyZ": 0.34,
+  "keyColor": [
+    2,
+    1.96,
+    1.88
+  ],
+  "phase": "complete",
+  "route": "hardware",
+  "physicalTiles": 9,
+  "captureRevision": "a696a7b42820280a52231dbbd231c6e767d96fc4",
+  "model": {
+    "tracked-0": {
+      "file": "tracked-0-775335a4f75b56bf.f32",
+      "words": 185976,
+      "sha256": "775335a4f75b56bf399bc999fc3e87b995585314375bd6b0832a1ad32a1b943b"
+    },
+    "tracked-1": {
+      "file": "tracked-1-ed6785c80688bba8.f32",
+      "words": 201096,
+      "sha256": "ed6785c80688bba8fc3b72510d3a435cde92b71c729aa878956fef2124169a5d"
+    }
+  }
+}

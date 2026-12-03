@@ -220,3 +220,27 @@ changing its authored settings. Existing `postprocessing.ao` and browser-local
 settings remain supported, including legacy intensity-from-scale and
 falloff-from-farBlend restoration. GTAO/combined-GI shading keeps its existing
 rendering owner. Depth-of-field remains the existing placeholder.
+
+## Compare live materials at the same feature
+
+Open **Peeling enamel · live trained material** in Workbench and choose **Compare all three**. Orbit a lifted flake or drag **Key angle**. The original one-angle fit, four-bounce path tracer and two-angle fit show the same center crop, at the same magnification and instant of peel. Switch to any single response to see the wider neighborhood. Tab shows the editor triangles on the same specimen. Edge position comes from the shared mesh. Brightness under the lifted lip can differ even when every vertex agrees.
+
+**Pick a point** on the enamel, then use **View A** and **View B** to revisit that material point from two directions with the same local ray X. The signed turn changes elevation around the local X axis. The point can disappear behind a flake. **Link to this comparison** saves the point, both poses, active response, light and peel load.
+
+For another experiment, use the native scene and camera. Register a comparison while its multi-pane mode is active and release it when the mode exits or the experiment unmounts. Each callback temporarily installs one appearance, renders synchronously, and restores the shared scene even if drawing throws.
+
+```js
+const stop = registerViewportComparison(renderer, variants.length, (index, draw) => {
+  const previous = mesh.material;
+  try {
+    mesh.material = variants[index];
+    draw();
+  } finally {
+    mesh.material = previous;
+  }
+});
+```
+
+The ordinary WebGPU scene pipeline renders each variant and copies its center pixels after the editor overlays and display transform. It costs one native scene render per pane. The rest of the application ticks once. The crop mapping also supplies canvas picks and drag deltas. Keep HTML controls outside the repeated image. Check a visually distinctive feature in each pane against that variant rendered alone, with edit wires both off and on. Shared outlines alone cannot tell whether two variants accidentally sampled the same cached color.
+
+The enamel implementation shows how to include an accumulated path-traced reference. The reusable point and camera controls accept a mesh, a perspective camera, the session's view accessors, and an owner-supplied setup link. Save the pair with the experiment inputs, and clear it when the source geometry changes. [Viewport comparison](../viewport-comparison.mjs) · [Enamel example](../experiments/coating-field/live-comparison.mjs) · [Point and view pair](../surface-view-pair.mjs) · [Shared controls](../surface-view-pair-controls.mjs)
