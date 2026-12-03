@@ -251,8 +251,8 @@ export default {
    field('Width (points, restarts)','particlesPerAxis',1,4,config.planeStrain?'Material points across the section. Increasing this preserves the transverse depth and point spacing.':'Material points along each horizontal edge. Increasing this makes the slab wider at the same point spacing.');
    field('Thickness (points, restarts)','thicknessPoints',1,0,'Material points from bottom to top. Zero matches the width.');
    if(!config.planeStrain){
-    field('Fine top layers (0 = uniform; restarts)','fineLayers',1,0,'Keep this many upper material layers at full resolution. Deeper rock has twice the horizontal particle and grid spacing. The layer boundary stays at its starting height.');
-    field('Refinement width (cells; restarts)','windowCells',1,0,'Halve lateral pitch in the upper layer. Requires a periodic slab. The two strips crossing the square refine along one axis.');
+    field('Fine top layers (0 = full depth; restarts)','fineLayers',1,0,'Keep this many upper material layers at full resolution. Zero applies the upper resolution through the full depth. Deeper rock has twice the horizontal particle and grid spacing. The layer boundary stays at its starting height.');
+    field('Refinement width (cells; restarts)','windowCells',1,0,'Halve lateral pitch in the upper layer, or through the full depth when Fine top layers is zero. Requires a periodic slab. The two strips crossing the square refine along one axis.');
     field('Window start X (cells; restarts)','windowX',1,0,'Reference position in grid cells from the left edge.');
     field('Window start Z (cells; restarts)','windowZ',1,0,'Reference position in grid cells from the front edge.');
     patternControl=document.createElement('input');patternControl.type='checkbox';

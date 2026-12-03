@@ -131,3 +131,39 @@ test('a periodic refinement window adds unknowns only to upper rows and preserve
   }finally{solver.dispose();}
  });
 });
+
+test('a pulse crosses the lateral refinement transition and loads the rock beneath the window',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const solver=await createThermalMpm({device,options:{...options,windowX:2,windowZ:1,windowCells:3,
+   periodicXZ:true,damage:false,cooling:0,contraction:0,gravity:0,damping:0}});
+  try{
+   for(const vertical of [false,true]){
+    for(const reverse of [false,true]){
+     solver.reset();
+     const {particles}=await solver.snapshot();
+     function sample(i){
+      const x=particles[i+36],y=particles[i+37],z=particles[i+38];
+      const plane=vertical?5:4.5, distance=(vertical?y:x)-plane;
+      const along=vertical?x:y;
+      return {distance,near:Math.abs(distance)<1 && z>4.5 && z<6.5 && along>5.5 && along<6.8};
+     }
+     let initial=0;
+     for(let i=0;i<particles.length;i+=PARTICLE_WORDS){
+      const {distance,near}=sample(i);
+      if(near && (distance>0)===reverse){
+       particles[i+6]=.09;initial+=particles[i+3]*.09;
+      }
+     }
+     assert.ok(initial>.01);device.queue.writeBuffer(solver.particles,0,particles);
+     solver.advance(1);const {particles:a,state}=await solver.snapshot();assert.equal(state.fault,null);
+     let total=0,receiver=0;
+     for(let i=0;i<a.length;i+=PARTICLE_WORDS){
+      const momentum=a[i+3]*a[i+6],{distance,near}=sample(i);total+=momentum;
+      if(near && (distance>0)!==reverse)receiver+=momentum;
+     }
+     assert.ok(receiver>initial*.015);assert.ok(Math.abs(total-initial)<.0005);
+    }
+   }
+  }finally{solver.dispose();}
+ });
+});
