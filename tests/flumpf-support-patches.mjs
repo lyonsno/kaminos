@@ -503,3 +503,22 @@ test('a clipped rail tile reconstructs the same optical rim as its full-size nei
     for(const values of pairs) assert.ok(values.every(v=>v===values[0]),'rail tiles disagree on the optical frontier');
   } finally {draw.dispose();}
 });
+
+test('intact ash on a continuous roof shares its lighting normal along a sloped ridge', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const receiver={id:'roof',pitch:.04,minX:0,minZ:0,width:9,depth:9,sample:()=>.3};
+  const field=createFlumpf({rail:null,receivers:[receiver]});
+  for(let j=2;j<=6;j++) for(let i=2;i<=6;i++) {
+    const h=i<4 ? .004 : i===4 ? .013 : .021;
+    field.depositColumn((i+.5)*.04,(j+.5)*.04,h*.04**2,.8);
+  }
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const {position,normal}=draw.root.children[0].geometry.attributes;
+    const slopes=[];
+    for(let k=0;k<position.count;k++) if(Math.abs(position.getX(k)-.16)<1e-6 && Math.abs(position.getZ(k)-.16)<1e-6) slopes.push(normal.getX(k));
+    assert.ok(slopes.length>=2 && Math.abs(slopes[0])>.005);
+    assert.ok(Math.max(...slopes)-Math.min(...slopes)<1e-6,'adjacent unbroken coating quads shade as a single surface');
+  } finally {draw.dispose();}
+});

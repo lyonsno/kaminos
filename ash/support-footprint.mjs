@@ -193,7 +193,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, area, poreFraction, neighbors, land, contact, relax,
+    id, pitch, width, area, poreFraction, neighbors, land, contact, relax,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));

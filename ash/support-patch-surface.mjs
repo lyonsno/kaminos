@@ -14,7 +14,37 @@ function appendQuad(indices,a,b,c,d,center) {
   else indices.push(a,c,center,c,d,center,d,b,center,b,a,center);
 }
 
+// Adjacent cells keep separate optical attributes even at the same position.
+// Average lighting normals only across intact coating at the same elevation.
+function smoothCoatingCorners(geometry,corners) {
+  const {position,normal} = geometry.attributes;
+  for (const indices of corners.values()) {
+    if (indices.length < 2) continue;
+    for (let i=0;i<indices.length;i++) {
+      const first=indices[i];
+      if (first===-1) continue;
+      const y=position.getY(first);
+      let x=normal.getX(first), up=normal.getY(first), z=normal.getZ(first);
+      for (let j=i+1;j<indices.length;j++) {
+        const next=indices[j];
+        if (next!==-1 && position.getY(next)===y) {
+          x+=normal.getX(next); up+=normal.getY(next); z+=normal.getZ(next);
+        }
+      }
+      const length=Math.hypot(x,up,z) || 1;
+      for (let j=i;j<indices.length;j++) {
+        const next=indices[j];
+        if (next!==-1 && position.getY(next)===y) {
+          normal.setXYZ(next,x/length,up/length,z/length);
+          indices[j]=-1;
+        }
+      }
+    }
+  }
+}
+
 function makeFootprintSurface(surface,showHistory) {
+  const intactCorners=new Map();
   const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
   for (const cell of surface.occupied()) {
     const center = depthCoverage(cell.thickness);
@@ -55,7 +85,16 @@ function makeFootprintSurface(surface,showHistory) {
         }
       };
       const a = positions.length/3;
-      for (const [du,dv] of cornersUV) vertex((i+du)/n,(j+dv)/n);
+      for (const [du,dv] of cornersUV) {
+        if (n===1 && fraction===1) {
+          const key=cell.i+du+(cell.j+dv)*(surface.width+1);
+          const index=positions.length/3;
+          const sharing=intactCorners.get(key);
+          if (sharing) sharing.push(index);
+          else intactCorners.set(key,[index]);
+        }
+        vertex((i+du)/n,(j+dv)/n);
+      }
       const extra = !solid && n===1;
       if (extra) vertex(.5,.5);
       appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
@@ -63,6 +102,7 @@ function makeFootprintSurface(surface,showHistory) {
   }
   if (!indices.length) return null;
   const geometry=geometryFor(positions,indices,coverage,surface.poreFraction ? packing : null);
+  smoothCoatingCorners(geometry,intactCorners);
   if (showHistory) {
     geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
     geometry.setAttribute('scrapeShear',new Float32BufferAttribute(shear,2));
