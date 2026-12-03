@@ -323,6 +323,19 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   const properties=document.createElement('section'),playback=document.createElement('div'),top=document.createElement('div'),transport=document.createElement('div');
   properties.innerHTML='<h3>Mechanism</h3>';playback.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:35';
   for(const el of [top,transport]){el.style.cssText='position:absolute;left:16px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px;background:#18272dd9;border:1px solid #485d67;border-radius:6px;pointer-events:auto;max-width:calc(100% - 32px);box-sizing:border-box;font-size:12px';playback.append(el);}top.style.top='56px';top.style.maxHeight='calc(100% - 145px)';top.style.overflowY='auto';transport.style.bottom='80px';
+  // The shared viewport toolbar wraps as the inspector and scene tree resize.
+  const viewportTools=document.getElementById?.('authoring-viewport-tools');
+  let toolbarObserver;
+  if(viewportTools){
+   const placeShelf=()=>{
+    const inset=viewportTools.offsetTop+viewportTools.offsetHeight+4;
+    top.style.top=inset+'px';
+    top.style.maxHeight='calc(100% - '+(inset+84)+'px)';
+   };
+   placeShelf();
+   toolbarObserver=new ResizeObserver(placeShelf);
+   toolbarObserver.observe(viewportTools);
+  }
   status=document.createElement('p');status.setAttribute('role','status');const buttons=[];
   const replace=(el,...items)=>el.replaceChildren?el.replaceChildren(...items):(el.children=[],el.append(...items));
   const opt=(text,value)=>{const o=document.createElement('option');o.textContent=text;o.value=value;return o;};
@@ -493,7 +506,7 @@ export async function createMechanismController({host,inputs={},record=()=>{}}){
   };
   controls=host.controls.mountObject({asset,relatedAssets,properties,playback});
   const keys=event=>{if(playback.hidden||event.defaultPrevented||event.repeat||event.target.closest?.('input,textarea,select,[contenteditable="true"]')||edits.state().active)return;if(event.code==='Space'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();event.stopImmediatePropagation();invoke(playing?'pause':'play').catch(e=>status.textContent=e.message);}else if(event.key==='Escape'&&editing){operations.cancelPreview();operations.cancelConnection();pistonStart=null;connectionStart=null;tool='select';refresh();}};
-  document.addEventListener?.('keydown',keys);removeKeys=()=>document.removeEventListener?.('keydown',keys);updateGuides();refresh();
+  document.addEventListener?.('keydown',keys);removeKeys=()=>{toolbarObserver?.disconnect();document.removeEventListener?.('keydown',keys);};updateGuides();refresh();
 
  },async dispose(){if(disposed)return;clearMechanical();playing=false;stop();shapes?.dispose();seat.dispose();connectionHistory.dispose();unsubscribe();history.dispose();follower.dispose();controls?.dispose();for(const f of fields)f.dispose();proxy.removeFromParent();disposed=true;removeKeys();await surfaceTool.dispose();await mirror?.dispose();await guide?.session.dispose();constructionGuide.dispose();await session.dispose();view.dispose();mountView.dispose();fasteningView.dispose();connectView.dispose();root.remove(editorGeometry,visual);grabGeometry.dispose();grabMaterial.dispose();grid.geometry.dispose();grid.material.dispose();origin.geometry.dispose();origin.material.dispose();}};
 }
