@@ -425,7 +425,10 @@ export function installKleinImageGeneration({document,controller,assets,meshBusy
     byId('asset-text-status').textContent=state.error||(state.status==='idle'?'':`${state.progress}${Number.isFinite(state.percent)&&state.status!=='complete'?` · ${Math.round(state.percent)}%`:''}`);
     const bar=byId('asset-text-progress');bar.hidden=!active;if(Number.isFinite(state.percent))bar.value=state.percent;else bar.removeAttribute('value');
   }
-  byId('asset-reseed').onclick=reseed;
+  byId('asset-reseed').onclick=()=>{
+    reseed();
+    seedInput.dispatchEvent(new Event('input',{bubbles:true}));
+  };
   byId('asset-image-model').onchange=()=>{
     const flux3=byId('asset-image-model').value==='flux3',levels=byId('asset-image-level');
     for(const option of levels.options)option.disabled=flux3&&option.value!=='4-bit';
