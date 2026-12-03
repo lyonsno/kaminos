@@ -120,12 +120,14 @@ export default {
         if (previousWindow !== settings.window) frame();
         sync();
         updateInputs({...settings});
-        record({kind: 'grit-surfaces.configure', settings: {...settings}, capture: read().captureSha256});
-        return read();
+        const effective = read();
+        record({kind: 'grit-surfaces.configure', phase: 'applied', target: asset.id,
+          requested: {...changes}, effective});
+        return effective;
       },
       frame() {
         const result = frame();
-        record({kind: 'grit-surfaces.frame', view: result.view});
+        record({kind: 'grit-surfaces.frame', phase: 'applied', target: asset.id, effective: result});
         return result;
       },
     };
