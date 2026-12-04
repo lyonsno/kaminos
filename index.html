@@ -11726,7 +11726,7 @@ async function initScene() {
       syncProxies:()=>{syncWaterProxy();syncFireProxy();},planFrame:ensureSimFramePlan,
       withBeautyFrame:(options,run)=>withViewportVisibility(viewportVisibilityObjects(),isSceneItemVisible,()=>sceneBeautyLods.withFrame(camera,options,()=>{
         const draw=()=>renderWithViewportShading(run);
-        return waterFeature.host||(authoredFlameHDRActive&&ordinarySceneTransportFrame)?draw():renderComparedViewport(renderer,draw,[scenePass,sceneGI.source,sceneGI.beauty]);
+        return waterFeature.host||(authoredFlameHDRActive&&frameComposition.transportFrame)?draw():renderComparedViewport(renderer,draw,[scenePass,sceneGI.source,sceneGI.beauty]);
       })),
       refreshWaterStatus:()=>authoredWaterControls?.refreshStatus(),
       renderFlameHDR:frame=>{sceneFlameHDR??=createSceneFlameHDR({renderer,camera,device:sharedGpu.device,bloom:sceneBloom,decorate:node=>selectionFeedback.output(node)});sceneFlameHDR.render({...frame,physical:volumePrototype.emissiveCameraState()});},

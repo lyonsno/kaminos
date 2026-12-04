@@ -1,3 +1,4 @@
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -201,9 +202,9 @@ assert.match(
 assert.match(cockpitSource, /id="volume-emitter-source-law"[^>]+data-volume-settings-param="volume_emitter_source_law"/);
 assert.match(cockpitSource, /id="volume-emitter-source-depth"[^>]+data-volume-settings-param="volume_emitter_source_depth"/);
 assert.match(cockpitSource, /id="volume-fixed-source-dephase"[^>]+data-volume-settings-param="volume_fixed_source_dephase"/);
-assert.match(cockpitSource, /emitterSourceLaw: document\.getElementById\('volume-emitter-source-law'\)\.value/);
-assert.match(cockpitSource, /emitterSourceDepth: parseFloat\(document\.getElementById\('volume-emitter-source-depth'\)\.value\)/);
-assert.match(cockpitSource, /fixedSourceDephase: document\.getElementById\('volume-fixed-source-dephase'\)\.checked/);
+assert.equal(mapVolumeControlValues({'volume-emitter-source-law': 'shallow-primary'}).emitterSourceLaw, 'shallow-primary');
+assert.equal(mapVolumeControlValues({'volume-emitter-source-depth': 0.375}).emitterSourceDepth, 0.375);
+assert.equal(mapVolumeControlValues({'volume-fixed-source-dephase': false}).fixedSourceDephase, false);
 
 const lawControl = settingsSchema.controls.find(({ key }) => key === 'volume-emitter-source-law');
 assert.deepEqual(lawControl, {

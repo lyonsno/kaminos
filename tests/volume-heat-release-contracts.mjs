@@ -1,3 +1,4 @@
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -38,7 +39,7 @@ test('the heat-release uniform follows the inflow block and packs the gain only 
 
 test('cockpit: the expansion gain is a control with help, restored from routes, receipted, additive 234', () => {
   assert.match(index, /<input type="range" id="volume-heat-release-expansion" data-volume-settings-param="volume_heat_release_expansion" min="0" max="3" step="any" value="0">/);
-  assert.match(index, /heatReleaseExpansion: parseFloat\(document\.getElementById\('volume-heat-release-expansion'\)\.value\)/);
+  assert.equal(mapVolumeControlValues({'volume-heat-release-expansion': 0.375}).heatReleaseExpansion, 0.375);
   assert.match(index, /getElementById\('volume-heat-release-expansion-val'\)\.textContent = /);
   const listenerList = index.slice(index.indexOf("'volume-emitter-source-law',"), index.indexOf("'volume-wind-gust-veer',") + 400);
   assert.ok(listenerList.includes("'volume-heat-release-expansion',"), 'change listener');

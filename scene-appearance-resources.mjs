@@ -36,18 +36,25 @@ export function createSceneAppearanceResources({THREE,readScene,readRenderer,rea
  }
  if(typeof environmentState?.read!=='function')throw Error('Scene appearance requires accepted environment state');
  let ground=null,studio=null,neutral=null,currentMap=null,retiring=false;
- const groundOwned=[],studioOwned=[],targets=new Map();
+ const groundOwned=[],studioOwned=[],targets=new Set();
  const current=ctx=>{if(typeof ctx?.assertCurrent!=='function')throw Error('Scene appearance requires assertCurrent');ctx.assertCurrent();};
  const canInitialize=ctx=>{current(ctx);if(retiring)throw Error('Scene appearance is retiring');};
  function ownTarget(target){
   if(!target?.texture||typeof target.dispose!=='function')throw Error('PMREM must return its owned render target');
-  targets.set(target.texture,target);return target.texture;
+  const map=target.texture;
+  const disposeTarget=()=>{
+   map.removeEventListener('dispose',disposeTarget);
+   try{target.dispose();}
+   catch(error){map.addEventListener('dispose',disposeTarget);throw error;}
+   targets.delete(map);
+   if(neutral===map)neutral=null;
+  };
+  map.addEventListener('dispose',disposeTarget);
+  targets.add(map);
+  return map;
  }
  function releaseMap(map){
-  const target=targets.get(map);
-  if(target){target.dispose();targets.delete(map);}
-  else map?.dispose?.();
-  if(neutral===map)neutral=null;
+  if(targets.has(map))map.dispose();
  }
  function pendingEnvironment(){
   if(createPlaceholderTarget)return ownTarget(createPlaceholderTarget());
@@ -107,7 +114,7 @@ export function createSceneAppearanceResources({THREE,readScene,readRenderer,rea
  const environment={...loader,invalidateResources(){loader.invalidateResources({dispose:false});}};
  function invalidateEnvironment(){
   loader.invalidateResources();
-  for(const map of targets.keys())releaseMap(map);
+  for(const map of targets)releaseMap(map);
   const scene=readScene();if(scene?.environment===currentMap){scene.environment=null;scene.environmentNode=null;}
   if(scene?.background===currentMap){scene.background=null;scene.backgroundNode=null;}
   currentMap=null;mapApplied(null);

@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -21,7 +22,7 @@ for(const rayNoiseAnimated of [false,true])for(const quadratureJitter of [false,
   assert.equal(uniforms[43],quadratureJitter?1:0);
 }
 assert.match(core,/u\.occupancy_controls\.w > 0\.5/,'interior GPU branch must consume the independent flag');
-assert.match(html,/quadratureJitter: document\.getElementById\('volume-quadrature-jitter'\)\.checked/);
+assert.equal(mapVolumeControlValues({'volume-quadrature-jitter': false}).quadratureJitter, false);
 assert.match(html,/\['volume-quadrature-jitter', 'volume_quadrature_jitter'\]/);
 assert.match(html,/'volume-quadrature-jitter',\n/,'control must be on the normal update path');
 console.log('Independent interior/animated sampling flags and authored persistence contracts pass');

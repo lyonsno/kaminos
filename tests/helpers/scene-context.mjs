@@ -42,6 +42,7 @@ const interactionFunctions=['currentBeautyFrameOptions','interactiveSceneRoots',
 // while exercising extracted page consumers. Ownership/integration tests use
 // createWorkingScene itself; this double is not evidence for its invariants.
 export function sceneContext(context, options) {
+  context.sceneWorkerRequested ??= false;
   Object.assign(context,{sharedSceneObjectTransformState, sharedApplySceneObjectTransformState, sharedGetMaterialStateForObject, sharedApplyMaterialStateToObject});
   context.registerAuthoredSceneObject??=registerAuthoredSceneObject;
   context.restoreAuthoredSceneRecord??=restoreAuthoredSceneRecord;

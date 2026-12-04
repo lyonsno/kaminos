@@ -3,16 +3,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import * as THREE from '../lib/three.webgpu.js';
+import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
+import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+const {THREE,createSceneAppearanceResources,SCENE_HDR_PRESETS}=await loadSceneAppearance();
+function appearance(options){
+ return createSceneAppearanceResources({THREE,readRenderer:()=>({}),readPMREM:()=>null,readEntries:()=>[],
+  readStudio:()=>({}),readLighting:()=>({}),environmentState:createSceneEnvironmentState({presets:SCENE_HDR_PRESETS}),...options});
+}
 import {applySceneEnvironmentMap} from '../scene-environment-map.mjs';
 import {applySceneEnvironmentBackground} from '../scene-environment-background.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('upgrading the environment preserves scene material versions and the authored intensity',()=>{
  const material=new THREE.MeshStandardMaterial(),root=new THREE.Mesh(new THREE.BoxGeometry(),material);
  const version=material.version,scene=new THREE.Scene(),map={};let dirty=0;
- const c={applySceneEnvironmentMap,scene,currentEnvMap:null,arrivalLightingState:{materialTuningEnabled:false},workingScene:{objects:[{object:root}]},updateBackground(){},window:{_kaminosDirty(){dirty++;}}};
- const start=source.indexOf('function applyEnvMap('),end=source.indexOf('\n// --- File Loading ---',start);
- vm.runInNewContext(source.slice(start,end),c);c.applyEnvMap(map,.7);
+ const owner=appearance({readScene:()=>scene,readEntries:()=>[{object:root}],redraw:()=>dirty++});
+ owner.applyEnvironmentMap(map,.7);
  assert.equal(scene.environment,map);assert.equal(scene.environmentIntensity,.7);assert.equal(material.envMapIntensity,.7);
  assert.equal(material.version,version,'a new lighting texture must not invalidate every material shader');assert.equal(dirty,1);
  root.geometry.dispose();material.dispose();
@@ -72,13 +77,20 @@ test('slow native filter pipelines release renderer admission so scene loading c
 test('page HDR resource retains texture disposal notifications and releases its whole render target',async()=>{
  let disposedTexture=0,disposedTarget=0,disposedInput=0,disposedGenerator=0;
  const map=new THREE.Texture();map.addEventListener('dispose',()=>disposedTexture++);
- const start=source.indexOf('  async load(url)',source.indexOf('const environmentLoader ='));
- const end=source.indexOf('\n  apply:',start),owner={};
- const c={pmremGenerator:owner,renderer:{},sceneLightingPreparation:{withRenderer:work=>work()},deviceRecoveryHeld:()=>false,
-  loadEnvironmentTexture:async()=>({dispose(){disposedInput++;}}),THREE:{PMREMGenerator:class{
-   async fromEquirectangularProgressive(){return {texture:map,dispose(){disposedTarget++;}};}dispose(){disposedGenerator++;}
-  }}};
- const load=vm.runInNewContext('({'+source.slice(start,end)+'}).load',c);
- assert.equal(await load('studio.hdr'),map);assert.equal(disposedInput,1);assert.equal(disposedGenerator,1);
- map.dispose();assert.equal(disposedTarget,1);assert.equal(disposedTexture,1,'owned target disposal must preserve ordinary texture disposal listeners');
+ const start=source.indexOf('prepareHDR:async(texture,isCurrent)=>');
+ const end=source.indexOf('  mapApplied:',start);
+ const renderer={},deviceRecoveryHeld=()=>false,sceneLightingPreparation={withRenderer:work=>work()};
+ const prepareHDR=vm.runInNewContext('({'+source.slice(start,end)+'}).prepareHDR',
+  {renderer,deviceRecoveryHeld,sceneLightingPreparation,THREE:{PMREMGenerator:class{
+   async fromEquirectangularProgressive(){return {texture:map,dispose(){disposedTarget++;}};}
+   dispose(){disposedGenerator++;}
+  }}});
+ const scene=new THREE.Scene(),generator={};
+ const shell=appearance({readScene:()=>scene,readPMREM:()=>generator,prepareHDR,
+  loadHDR:async()=>({dispose(){disposedInput++;}}),
+  createPlaceholderTarget:()=>({texture:new THREE.Texture(),dispose(){}})});
+ shell.environment.select('studio');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(shell.currentMap,map);assert.equal(disposedInput,1);assert.equal(disposedGenerator,1);
+ map.dispose();assert.equal(disposedTexture,1);assert.equal(disposedTarget,1);
+ await shell.retire({assertCurrent(){}});assert.equal(disposedTarget,1);
 });

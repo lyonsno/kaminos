@@ -1,6 +1,7 @@
 // kaminos-test: node
 // Operator 2026-10-21: the reactant law's soot yield (soot made per unit fuel
 // burned) is a real simulation control, not a hidden model constant.
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FLAME_PROPERTY_GROUPS } from '../flame-authoring.mjs';
@@ -38,7 +39,7 @@ assert.equal(control.additiveSinceControlCount, 1);
 assert.equal(schema.controls.length, schema.controlCount);
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.match(index, /<input[^>]+id="volume-reactant-soot-yield"[^>]+data-volume-settings-param="volume_reactant_soot_yield"/, 'the cockpit has the slider');
-assert.match(index, /reactantSootYield: parseFloat\(document\.getElementById\('volume-reactant-soot-yield'\)\.value\)/, 'the snapshot carries it to the core');
+assert.equal(mapVolumeControlValues({'volume-reactant-soot-yield': 0.375}).reactantSootYield, 0.375, 'the snapshot carries it to the core');
 assert.match(index, /'volume-reactant-cooling-time',\s*'volume-reactant-soot-yield',/, 'its changes reach the core like the other reactant controls');
 assert.deepEqual(FLAME_PROPERTY_GROUPS.filter(group=>group.fields.some(([id])=>id==='volume-reactant-soot-yield')).map(group=>group.name),['Soot'], 'the flame inspector groups yield with soot removal and optics');
 console.log('reactant soot yield contracts passed');

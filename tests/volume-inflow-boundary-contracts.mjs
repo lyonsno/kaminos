@@ -1,3 +1,4 @@
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -191,8 +192,8 @@ test('cockpit: the law is selectable, the two inflow controls exist and recompil
   assert.match(index, /<option value="inflow-boundary">Inflow boundary \(floor\)<\/option>/);
   assert.match(index, /id="volume-emitter-fuel-fraction" data-volume-settings-param="volume_emitter_fuel_fraction" min="0" max="1" step="any" value="0.56"/);
   assert.match(index, /id="volume-emitter-inlet-temperature" data-volume-settings-param="volume_emitter_inlet_temperature" min="0" max="2.4" step="any" value="1.2"/);
-  assert.match(index, /emitterFuelFraction: parseFloat\(document\.getElementById\('volume-emitter-fuel-fraction'\)\.value\)/);
-  assert.match(index, /emitterInletTemperature: parseFloat\(document\.getElementById\('volume-emitter-inlet-temperature'\)\.value\)/);
+  assert.equal(mapVolumeControlValues({'volume-emitter-fuel-fraction': 0.375}).emitterFuelFraction, 0.375);
+  assert.equal(mapVolumeControlValues({'volume-emitter-inlet-temperature': 0.375}).emitterInletTemperature, 0.375);
   assert.match(index, /'volume-emitter-fuel-fraction',\s*\n\s*'volume-emitter-inlet-temperature',/, 'both recompile the emitter');
   assert.match(index, /Inflow boundary puts the emitter's footprint on the floor face as a prescribed inflow/, 'the help says what the law is');
   assert.match(index, /the floor cells take in the inflow's fuel and temperature in proportion to that flux each step/, 'and how material enters');

@@ -13,7 +13,7 @@ test('the live host registers its fluid initializer before requesting a flame',a
  assert.ok(start>=0&&end>start);
  let initializer,reason;
  const createFluidBoot=init=>{initializer=init;return {ensure:async why=>{reason=why;return 'boot requested';}};};
- const init=new Function('createFluidBoot','window',page.slice(start,end)+';return initKaminosVolumeRoute;')(createFluidBoot,{__kaminosFireBoot:{boot:true,reason:'authored flame'}});
+ const init=new Function('assertLegacyPageGpuOwner','createFluidBoot','window',page.slice(start,end)+';return initKaminosVolumeRoute;')(()=>{},createFluidBoot,{__kaminosFireBoot:{boot:true,reason:'authored flame'}});
  assert.equal(await init(),'boot requested');assert.equal(typeof initializer,'function');assert.equal(reason,'authored flame');
 });
 

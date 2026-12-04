@@ -1,3 +1,4 @@
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -96,7 +97,7 @@ test('receipt, cockpit, schema and layout carry the confinement mode', () => {
   assert.equal((source.match(/^\s*confinement: state\.confinement,$/gm) || []).length, 2, 'debugState exports the receipt on both routes');
   assert.match(index, /<select id="volume-confinement"[^>]*data-volume-settings-param="volume_confinement"[^>]*>[^]*?<option value="curl-slider" selected>[^]*?<option value="calibrated">[^]*?<option value="off">/, 'Confinement select with the three modes, default curl-slider');
   assert.match(index, /\['confinement', 'volume_confinement'\]/, 'route field');
-  assert.match(index, /confinement: document\.getElementById\('volume-confinement'\)\.value,/, 'controls read the mode');
+  assert.equal(mapVolumeControlValues({'volume-confinement': 'off'}).confinement, 'off', 'controls read the mode');
   assert.match(index, /document\.getElementById\('volume-confinement-val'\)\.textContent = /, 'label renders the effective mode');
   assert.match(index, /document\.getElementById\('volume-curl-val'\)\.textContent = confinementConfig\.effective\.curlDrives/, 'the Curl label says when Curl no longer drives confinement');
   assert.match(index, /\['volume-confinement', 'volume_confinement'\],/, 'route param applies the mode');

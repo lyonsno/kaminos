@@ -18,6 +18,7 @@ function fixture(acquireHost) {
   const handoffs = [], tools = { setActive() {} }, legacy = {}, device = {};
   let options, creations = 0, mode = 'workbench';
   const context = {
+    assertLegacyPageGpuOwner() {},
     sceneInitialization: Promise.resolve(), samImageToolsPromise: null, samImageTools: null,
     samHostContext: { inferenceSession: legacy }, samHostConfig: { mounted: true },
     renderer: { backend: { device } }, selectedSceneObjectEntry: () => null,

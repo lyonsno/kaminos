@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
+import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -16,8 +18,8 @@ const expectedControls = [
 
 for (const [key, id, param] of expectedControls) {
   assert.match(index, new RegExp(`id="${id}"`), `${key} has an operator control`);
-  assert.match(index, new RegExp(`key:\\s*'${key}'[\\s\\S]*?id:\\s*'${id}'[\\s\\S]*?param:\\s*'${param}'`), `${key} is basin-URL addressable`);
-  assert.match(index, new RegExp(`${key}:\\s*parseFloat\\(document\\.getElementById\\('${id}'\\)\\.value\\)`), `${key} reaches the renderer snapshot`);
+  assert.equal(REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS.find(field=>field.key===key)?.param,param);
+  assert.equal(mapVolumeControlValues({[id]:0.375})[key],0.375);
 }
 assert.doesNotMatch(index, /Flow reconstruction follows the support-sheet tangent/, 'the compact authoring surface does not narrate implementation mechanics in-app');
 

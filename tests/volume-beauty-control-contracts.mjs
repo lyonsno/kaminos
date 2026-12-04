@@ -1,3 +1,4 @@
+import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -21,7 +22,8 @@ function assertRange(id, { min, max, step = 'any' }) {
 }
 
 assertRange('volume-physical-exposure', { min: '-8', max: '8' });
-assert.match(index, /key: 'physicalExposureEV'[^\n]+min: -8[^\n]+max: 8[^\n]+continuous: true/, 'Exposure EV route metadata preserves its continuous range');
+const {min,max,continuous}=REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS.find(field=>field.key==='physicalExposureEV');
+assert.deepEqual([min,max,continuous],[-8,8,true]);
 assert.match(index, /applyVolumeRangeSavedValue\(el, routeValue\)/, 'URL-route hydration applies saved values at full precision within the drawable range, without decimal quantization (tests/volume-exact-load-contracts.mjs)');
 
 for (const retired of ['volume-exposure', 'volume-reaction-boundary-contrast', 'volume-reaction-boundary-fire-luma', 'volume-reaction-boundary-fire-soot-color']) {

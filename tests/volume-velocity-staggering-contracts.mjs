@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,7 +44,7 @@ test('the staggering uniform follows the heat-release block and packs 1 only whe
 test('cockpit: the staggering select with help, snapshot, listener, route restore, receipt; schema additive 235', () => {
   assert.match(index, /<select id="volume-velocity-staggering" class="select-input" data-volume-settings-param="volume_velocity_staggering">\s*<option value="collocated" selected>/);
   assert.match(index, /<option value="staggered">/);
-  assert.match(index, /velocityStaggering: document\.getElementById\('volume-velocity-staggering'\)\.value/);
+  assert.equal(mapVolumeControlValues({'volume-velocity-staggering': 'staggered'}).velocityStaggering, 'staggered');
   assert.match(index, /getElementById\('volume-velocity-staggering-val'\)\.textContent = /);
   const listenerList = index.slice(index.indexOf("'volume-emitter-source-law',"), index.indexOf("'volume-wind-gust-veer',") + 600);
   assert.ok(listenerList.includes("'volume-velocity-staggering',"), 'change listener');

@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -32,10 +33,7 @@ for (const [id, param, controlKey] of [
     { key: id, param, tagName: 'INPUT', type: 'checkbox', additiveDefault: true },
     `${id} is persisted by the strict preset inventory`,
   );
-  assert.ok(
-    index.includes(`${controlKey}: document.getElementById('${id}').checked`),
-    `${id} reaches the runtime control snapshot`,
-  );
+  assert.equal(mapVolumeControlValues({[id]:false})[controlKey],false);
   assert.ok(index.includes(`params.has('${param}')`), `${id} restores from an exact route`);
   assert.match(index, new RegExp(`'${controlKey}', '${param}'`), `${id} participates in snapshot routes`);
 }

@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -220,8 +221,8 @@ test('cockpit plumbing carries the solver selection through DOM, route, controls
   assert.match(index, /<option value="converged-open-top">/, 'open-top converged solve is selectable');
   assert.match(index, /\['pressureSolver', 'volume_pressure_solver'\]/, 'route field carries the solver');
   assert.match(index, /\['pressureSolverIterations', 'volume_pressure_solver_iterations'\]/, 'route field carries the sweep count');
-  assert.match(index, /pressureSolver: document\.getElementById\('volume-pressure-solver'\)\.value/, 'controls read the solver');
-  assert.match(index, /pressureSolverIterations: parseFloat\(document\.getElementById\('volume-pressure-solver-iterations'\)\.value\)/, 'controls read the sweep count');
+  assert.equal(mapVolumeControlValues({'volume-pressure-solver': 'converged-open-top'}).pressureSolver, 'converged-open-top', 'controls read the solver');
+  assert.equal(mapVolumeControlValues({'volume-pressure-solver-iterations': 16}).pressureSolverIterations, 16, 'controls read the sweep count');
   assert.match(index, /volume-pressure-solver-val'\)\.textContent/, 'solver label renders the effective solver');
   for (const id of ['volume-pressure-solver', 'volume-pressure-solver-iterations']) {
     assert.ok(index.includes(`    '${id}',\n`), `${id} registers a live listener independently of adjacent controls`);

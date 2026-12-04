@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -146,7 +147,7 @@ test('the momentum-linked inlet is sized at the dynamics Speed, so under uniform
 test('cockpit, schema and layout carry the time-step mode', () => {
   assert.match(index, /<select id="volume-time-step"[^>]*data-volume-settings-param="volume_time_step"[^>]*>[^]*?<option value="legacy" selected>[^]*?<option value="uniform">/, 'Time step select, default legacy');
   assert.match(index, /\['timeStep', 'volume_time_step'\]/, 'route field');
-  assert.match(index, /timeStep: document\.getElementById\('volume-time-step'\)\.value,/, 'controls read the mode');
+  assert.equal(mapVolumeControlValues({'volume-time-step': 'uniform'}).timeStep, 'uniform', 'controls read the mode');
   assert.match(index, /document\.getElementById\('volume-time-step-val'\)\.textContent = /, 'label renders the effective mode');
   assert.match(index, /\['volume-time-step', 'volume_time_step'\],/, 'route param applies the mode');
   assert.match(index, /'volume-confinement',\s*\n\s*'volume-time-step',/, 'live listener registered next to confinement');

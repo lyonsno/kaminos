@@ -8,7 +8,7 @@ const records=['visible','hidden','grouped'].map(id=>({id,type:'local-liquid-emi
 const scene={objects:records,groups:[{id:'off',objectIds:['grouped']}]};
 const display={hiddenIds:['water-field','hidden','@group:off']};let options,inputs;
 const no=()=>{};
-const ctx={createAuthoredWaterFeature:o=>(options=o,{}),localLiquidEmitterRecords:()=>records,
+const ctx={createAuthoredWaterExperimentHost:no,createAuthoredWaterFeature:o=>(options=o,{}),localLiquidEmitterRecords:()=>records,
  isSceneItemVisible:id=>sceneItemVisible(id,display.hiddenIds,scene),itemVisible:sceneItemVisible,
  viewportDisplay:display,sceneVisibilityContext:()=>scene,localLiquidEmitterState:()=>({emitters:[]}),sceneViewerPaused:null,
  setInfo:no,refreshAuthoredWaterSamplingPreviews:no,setAuthoredWaterPreviewVisible:no};

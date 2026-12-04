@@ -92,8 +92,10 @@ test('GH-01: the camera samples the whole box: the raymarch box follows GRID_Y/G
   assert.match(source, /let domainHalfY = f32\(GRID_Y\) \/ f32\(GRID\);\n\s+let nearHit = boxHit\(ro - vec3<f32>\(0\.0, domainHalfY - 1\.0, 0\.0\), rd, vec3<f32>\(1\.0, domainHalfY, 1\.0\)\);/);
   assert.ok(!source.includes('boxHit(ro - vec3<f32>(0.0, 1.0, 0.0), rd, vec3<f32>(1.0, 2.0, 1.0))'));
   // The published raymarch bounds come from the same helper.
-  assert.match(closure, /const domainBox = raymarchDomainBox\(gridSize, gridHeight\);/);
-  assert.match(closure, /raymarchWorldMax: domainBox\.max\.map\(\(value, axis\) => value \* productTransform\.scale \+ productTransform\.translate\[axis\]\),/);
+  const bounds=closure.slice(closure.indexOf('function fineDomainBounds()'),closure.indexOf('function fireIrradianceLightField()'));
+  const world=runInNewContext(bounds+';fineDomainBounds()',{raymarchDomainBox:shape.raymarchDomainBox,gridSize:64,gridHeight:192,productTransform:{scale:2,translate:[1,2,3]}});
+  assert.deepEqual(Array.from(world.max),[3,12,5]);
+  assert.match(closure,/raymarchWorldMax: \[\.\.\.bounds\.max\]/);
   // The cockpit's flame-domain guide follows the effective top instead of y = 3.
   assert.ok(!index.includes('new THREE.Vector3(1, 3, 1).add(new THREE.Vector3(...flameDomainTranslation))'));
   assert.ok(index.includes('new THREE.Vector3(scale,flameDomainTopY()*scale,scale)')); 
@@ -336,8 +338,9 @@ test('the admission receipt stays with the shape it describes until the request 
 
 
 test('cockpit uses confirmed live height while detached consumers use their own saved height',()=>{
- const line=index.split('\n').find(line=>line.trim().startsWith('gridHeightRatio: parseFloat('));assert.ok(line,'the runtime reader owns a height value');
+ const start=index.indexOf('readControl:id=>', index.indexOf('function readVolumeControls('));
+ const adapter=index.slice(start+'readControl:'.length,index.indexOf(',\n    route:',start)).trim();
  const live={getElementById:()=>({value:'4'})},detached={getElementById:()=>({value:'1.5'})};
- const read=document=>runInNewContext('({'+line+'}).gridHeightRatio',{document,globalThis:{document:live},volumeRebuildControlValue:()=>2.5});
- assert.equal(read(live),2.5,'unconfirmed live drafts do not rebuild the grid');assert.equal(read(detached),1.5,'a saved scene does not inherit the operator page height');
+ const read=document=>runInNewContext('('+adapter+')("volume-grid-height-ratio").value',{document,globalThis:{document:live},volumeRebuildControlValue:()=>2.5});
+ assert.equal(Number(read(live)),2.5);assert.equal(Number(read(detached)),1.5);
 });

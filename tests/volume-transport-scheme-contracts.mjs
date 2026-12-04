@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -122,8 +123,8 @@ test('cockpit plumbing carries the scheme and common-gas switch through DOM, rou
   assert.match(index, /id="volume-common-gas-transport"[^>]*data-volume-settings-param="volume_common_gas_transport"/, 'common gas transport checkbox is a settings control');
   assert.match(index, /\['advectionScheme', 'volume_advection_scheme'\]/, 'route field carries the scheme');
   assert.match(index, /\['commonGasTransport', 'volume_common_gas_transport'\]/, 'route field carries common gas transport');
-  assert.match(index, /advectionScheme: document\.getElementById\('volume-advection-scheme'\)\.value/, 'controls read the scheme');
-  assert.match(index, /commonGasTransport: document\.getElementById\('volume-common-gas-transport'\)\.checked/, 'controls read common gas transport');
+  assert.equal(mapVolumeControlValues({'volume-advection-scheme': 'maccormack'}).advectionScheme, 'maccormack', 'controls read the scheme');
+  assert.equal(mapVolumeControlValues({'volume-common-gas-transport': false}).commonGasTransport, false, 'controls read common gas transport');
   assert.match(index, /volume-advection-scheme-val'\)\.textContent/, 'scheme label renders the effective scheme');
   assert.match(index, /^\s*'volume-advection-scheme',$/m, 'the scheme registers a live listener');
   assert.match(index, /^\s*'volume-common-gas-transport',$/m, 'the common-gas switch registers a live listener');
