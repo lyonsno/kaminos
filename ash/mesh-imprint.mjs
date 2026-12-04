@@ -32,11 +32,19 @@ function coatingTop(quad,u,v) {
   return quad.crown ? top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5))) : top;
 }
 
-export function coatingHeight(quad,u,v,fraction) {
+// A worked crown may peak between the contact probes. Limit the remaining
+// thickness against the support plane through each probe, even at that peak.
+export function pressedCrownDepth(quad,k,ceiling) {
+  if (!quad.crown || ceiling===Infinity) return Infinity;
+  const u=(k%imprintSide+.5)/imprintSide, v=(Math.floor(k/imprintSide)+.5)/imprintSide;
+  return Math.max(0,ceiling-triangleHeight(quad.bare,u,v));
+}
+
+export function coatingHeight(quad,u,v,fraction,maxDepth=Infinity) {
   const top=coatingTop(quad,u,v);
-  if (fraction===1) return top;
+  if (fraction===1 && maxDepth===Infinity) return top;
   const base=triangleHeight(quad.bare,u,v);
-  return base+(top-base)*fraction;
+  return base+Math.min(maxDepth,(top-base)*fraction);
 }
 
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
@@ -58,7 +66,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     let top=localBase+depth;
     if (quad) {
       ceilings[k]=remainingCeiling(previous,thickness,k);
-      top=coatingHeight(quad,u,v,coatingFraction(quad,k,ceilings[k]));
+      top=coatingHeight(quad,u,v,coatingFraction(quad,k,ceilings[k]),pressedCrownDepth(quad,k,ceilings[k]));
     }
     slip.keep=1; slip.weight=0;
     const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch,slip,top);

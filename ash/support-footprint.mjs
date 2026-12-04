@@ -1,5 +1,5 @@
 import {partitionCut} from './packing.mjs';
-import {coatingFraction,coatingHeight,imprintSide,pressCell,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
+import {coatingFraction,coatingHeight,imprintSide,pressCell,pressedCrownDepth,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -166,7 +166,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);
         const mark=candidate.mark ? exposedMark(candidate) : null;
-        ashY=coatingHeight(quad,dx,dz,coatingFraction(quad,k,remainingCeiling(mark,candidate.thickness,k)));
+        const ceilingY=remainingCeiling(mark,candidate.thickness,k);
+        ashY=coatingHeight(quad,dx,dz,coatingFraction(quad,k,ceilingY),pressedCrownDepth(quad,k,ceilingY));
       }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};

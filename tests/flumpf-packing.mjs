@@ -142,3 +142,31 @@ test('pressing a tapered raised deposit flush accounts for the entire retained c
   const second=stroke(f,from,to);
   near(second.compacted+second.removed,0);
 });
+
+test('a partial flat press caps a raised crown between probes in both the drawn and receiving surface',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  for(const floorHistory of [true,false]){
+    const f=createFlumpf({rail:null,poreFraction:.25,floorHistory,
+      receivers:[{id:'lip',minX:0,minZ:0,pitch:.04,width:6,depth:6,sample:()=>.25}]});
+    const amount=.012*.04**2, height=.256, from=[.10,.31,.10],to=[.10,height,.10];
+    f.depositColumn(.10,.10,amount,1);
+    assert.ok(f.column(.10,.10).y>height+.005);
+    assert.ok(stroke(f,from,to).compacted>0);
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);draw.root.updateMatrixWorld(true);
+      for(const [x,z] of [[.1,.1],[.098,.101],[.102,.097],[.095,.095]]){
+        const y=f.column(x,z).y;
+        assert.ok(y<=height+1e-7 && y>.251,'a partial press should leave a coat below the sole, including at the crown');
+        const ray=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0));
+        const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-y)<1e-6,'the drawn and receiving heights agree inside the pressed patch');
+      }
+      near(stroke(f,from,to).compacted,0);
+      stroke(f,from,[.10,.25,.10]);
+      near(f.footprints[0].locate(.10,.10).thickness,0);
+      near(f.volume(),amount);
+    }finally{draw.dispose();}
+  }
+});
