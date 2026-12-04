@@ -66,7 +66,7 @@ function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  return {fine,reactants,dispose(){fine.destroy();reactants.destroy();}};
 }
 
-async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false}={}){
+async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false,sceneDepth=1}={}){
  const owner=createOpticalParticles(d,{transparent,indexedQuads:true,fusedResolve:true});
  const births=d.createBuffer({size:capacity*64+128,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
  const sourceUniform=d.createBuffer({size:240,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -91,7 +91,7 @@ async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2
  const draw=async(step=0,settings={},extra={})=>{
   source.step=step;
   const e=d.createCommandEncoder();
-  const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
+  const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:sceneDepth,depthStoreOp:'store'}});dp.end();
   owner.encode(e,{
    view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],
    invViewProj:currentInverse,depthZeroToOne,
@@ -160,6 +160,16 @@ test('spark appearance validates relative widths, envelope and profile selection
  assert.equal(opticalParticleSettings().shutterStyle,0);
  for(const invalid of [{shutterStyle:2},{shutterCore:0},{shutterCore:2},{shutterHalo:2},{shutterHead:2},{shutterTaper:0},{shutterTaper:2}])assert.throws(()=>opticalParticleSettings(invalid),/spark shutter/);
 });
+test('a zero-travel shutter cap keeps both legs at current depth in front of opaque geometry',async()=>{
+ const cam=perspectiveLookAt([0,0,2.5]),z=.3,clip=(cam.vp[10]*z+cam.vp[14])/(cam.vp[11]*z+cam.vp[15]),sceneDepth=clip*.5+.5;
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
+  seed(makeBirthRow({pos:[-.35,0,0],pitch:.08}));const cfg={shutterSteps:2,shutterWidths:0,flow:1,reactionEnabled:false,depthMode:1};
+  await draw(0,cfg);await draw(1,cfg);const capped=await draw(2,cfg),plain=await draw(2,{...cfg,shutterSteps:0});
+  assert.ok(plain.some((v,i)=>i%4!==3&&v>3),'current carrier really sits in front of the opaque plane');
+  for(let i=0;i<capped.length;i++)assert.ok(Math.abs(capped[i]-plain[i])<=1,'collapsed history must not lose the rear leg to stale clip depth');
+ },{width:64,height:32,velocity:[.16,0,.2],state:[1,1,0,3],sceneDepth}));
+});
+
 test('held gain edits apply equally to present and retained shutter observations',async()=>{
  await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
   const row=makeBirthRow({pos:[-.35,0,0],pitch:.08}),cfg={shutterSteps:2,shutterWidths:3,flow:1,reactionEnabled:false,depthMode:1};
