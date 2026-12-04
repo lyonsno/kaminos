@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createSceneRecoveryResourceCallbacks} from '../scene-recovery-resources.mjs';
 import {createSceneRenderResources} from '../scene-render-resources.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
-const {createSceneAppearanceResources}=await loadSceneAppearance();
+const {createSceneAppearanceResources,THREE}=await loadSceneAppearance();
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const source=html.slice(html.indexOf('  let recoverySimulation=null;'),html.indexOf('  window.kaminosDeviceRecovery='));
 async function fixture({loading=false,fail=false,present=true,offscreen=false}={}){
@@ -20,7 +20,7 @@ async function fixture({loading=false,fail=false,present=true,offscreen=false}={
  environmentLoader:{invalidateResources:no},transportPrototype:null,authoredWaterFlameTransportActive:false,authoredFlameHDRActive:false,frameComposition:{setForegroundServiceActive:no},
  authoredAsh:new Map(),workingScene:{objects:[]},compositionModule:null,fingerFluidPyroCompositionRequested:()=>false,
  samHostContext:{inferenceSession:{close:async()=>events.push('sam-close')}},samHostConfig:{mounted:true},samHostDeviceRequirements:()=>{},samImageToolsPromise:null,
- pendingEnvironmentTarget:{texture:{},dispose:()=>events.push('pending-atlas-dispose')},
+ pendingEnvironmentTarget:{texture:new THREE.Texture(),dispose:()=>events.push('pending-atlas-dispose')},
  sceneLightingPreparation:null,sceneRadianceRouteTask:Promise.resolve(),releaseSceneRadianceRoute:async()=>{},volumeBridge:null,
  giOutputGraphs:new Map(),fireLightFieldPass:null,sceneFlameHDR:null,sceneBloom:{dispose:no},neutralEnvironmentMap:null,scene:{remove:()=>events.push('voxel-remove')},
  collisionVoxelMesh:{userData:{disposeGpuSolid:()=>events.push('voxel-dispose')},geometry:{dispose:no},material:{dispose:no}},collisionVoxelRevision:'old',
