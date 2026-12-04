@@ -3532,6 +3532,7 @@ import {installExperimentWorkspace} from './experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
+import {connectMaterialLibrary} from './material-library-view.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './scene-spot-light.mjs';
@@ -14248,12 +14249,21 @@ async function installOwnerWorkbenchEntry() {
     openGISourceComparison:(root,candidates)=>{if(!window.kaminosGISourceComparison)throw Error('Open this comparison with ?experiment=gi-source-study');return window.kaminosGISourceComparison.open(root,candidates);},
     readFireLighting:()=>window.kaminosFireLightFieldDebugState(),muteFireLighting:value=>window.kaminosFireLightFieldSetWitnessMute(value)},
   flame:{async open(){await workbenchViewerReady;return openFlameWorkbench();}}};
+  let sendLibrarySetup;
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
-    onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
+    onChange:({id,inputs})=>{
+      history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs}));
+      sendLibrarySetup?.();
+    },
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
   const {id,inputsText}=readOwnerExperimentAddress(location);if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  if(id) sendLibrarySetup=connectMaterialLibrary({
+    readSetup:()=>readOwnerExperimentAddress(location),
+    readView:readAuthoredCameraView, writeView:writeAuthoredCameraView,
+    onChange:listener=>controls.addEventListener('change',listener),
+  });
 }
 function openFlameWorkbench() {
   const listeners=new Set();
