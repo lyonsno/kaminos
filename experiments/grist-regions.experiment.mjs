@@ -54,7 +54,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  const toolPose=()=>{root.updateMatrixWorld(true);tool.updateMatrixWorld(true);const p=root.worldToLocal(tool.getWorldPosition(new THREE.Vector3())),s=tool.getWorldScale(new THREE.Vector3()).x/root.getWorldScale(new THREE.Vector3()).x;return {position:p.toArray(),radius:toolRadius*100*s};};
  const gripDelta=()=>grip.position.clone().sub(gripStart).multiplyScalar(.01).toArray();
  const frame=()=>{
-  session.setView(deepWorked?{position:[2.55,5.08,3.16],target:[0,1.05,0],fov:35}:
+  session.setView(deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
    {position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});
   return read();
  };
