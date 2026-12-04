@@ -189,7 +189,7 @@ async function opticalFixture(d,run,view={}){
  const target=d.createTexture({size:[outputSize,outputSize],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
  const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const source={buffer:births,uniform,width:4,height:4,pixels:n,outputWidth:outputSize,outputHeight:outputSize,step:0,backtrace:view.backtrace??0,reactionStepScale:view.stepScale??1,viewProj:view.vp??identity};
  const seed=rows=>{d.queue.writeBuffer(births,0,rows);owner.reset();};
- const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();if(view.background){const bg=e.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:"clear",storeOp:"store",clearValue:view.background}]});bg.end();}const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const pass=target.beginRenderPass(desc);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,...settings},cameraValues:camera,depth,identity:'fixture',incident:view.incident,material:view.material,gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
+ const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();if(view.background){const bg=e.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:"clear",storeOp:"store",clearValue:view.background}]});bg.end();}const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace||view.occlusion?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const queried=!!view.occlusion&&desc.label==='spatial material support'&&desc.colorAttachments[0].loadOp==='clear';const pass=target.beginRenderPass(queried?{...desc,occlusionQuerySet:view.occlusion.query}:desc);if(queried)pass.beginOcclusionQuery(0);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});if(k==='end'&&queried)p.endOcclusionQuery();return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,smokeHandoffSteps:0,smokeHandoffSupport:0,smokeHandoffAge:0,...settings},cameraValues:camera,depth,identity:'fixture',incident:view.incident,material:view.material,gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});if(view.occlusion){e.resolveQuerySet(view.occlusion.query,0,1,view.occlusion.result,0);e.copyBufferToBuffer(view.occlusion.result,0,view.occlusion.read,0,8);}const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
  try{await run({owner,seed,draw,setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 test('optically negligible carriers cannot dilute an overlapping live carrier',async()=>{
@@ -528,6 +528,17 @@ test('same-size particle presentation transfers optics directly with exact resol
  });
 });
 
+test('pure emission trails submit no covered fragments in the separate current-smoke draw',async()=>{
+ await withKaminosGpu(async({device:d})=>{
+  const query=d.createQuerySet({type:'occlusion',count:1}),result=d.createBuffer({size:8,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC}),read=d.createBuffer({size:8,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  try{await opticalFixture(d,async({seed,draw})=>{
+   const rows=new Float32Array(16*16);rows.set([1,0,0,0,0,0,0,1,-.2,.2,1,.2,1,0,0,0]);seed(rows);
+   await draw(0,{acquisitionMode:1,capacity:16,shutterSteps:1,radius:1});
+   await read.mapAsync(GPUMapMode.READ);const count=new BigUint64Array(read.getMappedRange())[0];read.unmap();assert.equal(count,0n,'current-smoke pass must reject pure emitters before rasterizing their zero contribution');
+  },{state:[1,1,0,3],occlusion:{query,result,read}});}finally{query.destroy();result.destroy();read.destroy();}
+ });
+});
+
 test('spent soot transfers once into a persistent grid instead of vanishing with its carrier',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);
@@ -570,6 +581,30 @@ test('smoke handoff conserves reference optical volume, stops new transfers, and
  }));
 });
 
+test('gradual smoke surrender conserves the combined optical amount through completion',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,refresh:0,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSteps:4,smokeHandoffSupport:0,reactionEnabled:false,transportEnabled:false,smokeLife:1e9};
+  await draw(0,cfg);const initial=(await owner.sample()).records,volume=6.1281*(initial[16]*opticalParticleSettings(cfg).radius)**2*opticalParticleSettings(cfg).stretch;
+  const expected=initial[22]*volume*initial[19];
+  for(let step=1;step<=4;step++){
+   await draw(step,{...cfg,birthsEnabled:false});const particle=(await owner.sample()).records,grid=await owner.smokeSnapshot();
+   assert.ok(Math.abs(particle[19]/initial[19]-(1-step/4))<1e-5,'the retained optical interval surrenders linearly');
+   assert.ok(Math.abs(grid.soot+particle[22]*volume*particle[19]-expected)<expected*1e-5,'grid plus carrier preserves the represented soot amount');
+   assert.equal(particle[3]>0,step<4,'slot stays live until the transfer completes');
+  }
+ }));
+});
+
+test('the smoke handoff retains supports narrower than the receiving grid bandwidth',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSupport:.5,radius:.05,reactionEnabled:false,transportEnabled:false};
+  await draw(0,cfg);await draw(1,{...cfg,birthsEnabled:false});assert.ok((await owner.sample()).records[3]>0);assert.equal((await owner.smokeSnapshot()).soot,0,'narrow cold material is still a particle');
+  await draw(2,{...cfg,birthsEnabled:false,radius:4});assert.equal((await owner.sample()).records[3],0);assert.ok((await owner.smokeSnapshot()).soot>0,'broad material can surrender');
+ }));
+});
+
 test('persistent smoke follows Fine velocity after its original carrier is released',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
@@ -594,7 +629,7 @@ test('rejecting a smoke grid resize preserves the next simulation interval',asyn
 
 test('reset releases the persistent smoke route before changing inspection mode',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({draw,owner})=>{
-  await draw(0,{depthMode:1,smokeHandoff:1,smokeGridWidth:4});
+  await draw(0,{acquisitionMode:1,depthMode:1,smokeHandoff:1,smokeGridWidth:4});
   owner.reset();await draw(0,{smokeHandoff:0,depthMode:0,debugView:1});
   assert.equal((await owner.smokeSnapshot()).active,false);
  }));
@@ -631,6 +666,17 @@ test('persistent smoke uses current incident light and clips against current opa
    owner.reset();const empty=await draw(1,{...cfg,smokeHandoff:0,birthsEnabled:false});assert.deepEqual(blocked,empty,'opaque foreground clips the grid integral to the ordinary empty background');
   },view);}finally{light.destroy();masks.destroy();planes.destroy();}
  });
+});
+
+test('an empty persistent grid does not spread depth slices across the whole Fine box',async()=>{
+ const camera=new PerspectiveCamera(45,1,.1,20);camera.coordinateSystem=WebGPUCoordinateSystem;camera.position.z=1.5;
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,setMaterial})=>{
+  setMaterial(p=>p[2]>0?[0,1,4,1]:[1,1,0,3]);
+  const rows=new Float32Array(16*16);rows.set([1,.4,.1,0,0,0,-.05,1,-.2,.2,1,.3,1,.4,.1,0]);rows.set([0,0,0,4,0,0,.05,1,-.2,.2,1,.3,0,0,0,0],16);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,depthSlices:4,depthScale:1,radius:.8,reactionEnabled:false,transportEnabled:false};
+  const baseline=await draw(0,cfg),empty=await draw(0,{...cfg,smokeHandoff:1,smokeGridWidth:4});
+  assert.deepEqual(empty,baseline,'empty auxiliary state must preserve ordinary particle depth resolution');
+ },{...cameraView(camera),transparent:false}));
 });
 
 test('surrendered foreground soot still occludes a retained rear flame',async()=>{

@@ -23,7 +23,8 @@ export function createEmissionHistory(device,retire){
  let i=id.x;if(i>=arrayLength(&samples)){return;}
  let p=particles[i];
  samples[i].older=samples[i].recent;
- samples[i].recent=ExposureSample(p.anchor.xyz,generations[i],particleMaterialIntrinsic(p,u),p.anchor.w);
+ var neutral=u;neutral.gain.x=1.0;
+ samples[i].recent=ExposureSample(p.anchor.xyz,generations[i],particleMaterialIntrinsic(p,neutral),p.anchor.w);
 }`});
     pipeline=device.createComputePipeline({layout:'auto',compute:{module,entryPoint:'capture'}});
    }
@@ -46,17 +47,26 @@ fn sparkFootprint(q:vec2<f32>,radius:f32,travel:f32)->f32{
 export const SHUTTER_DECL=records+SPARK_PROFILE_WGSL+`
 @group(0) @binding(20) var<storage,read> history:array<ExposurePair>;
 @group(0) @binding(21) var<uniform> shutter:array<vec4<f32>,3>;
+fn shutterValidSample(sample:ExposureSample,generation:u32,age:f32)->bool{
+ return generation>0u&&generation<0xffffffffu&&sample.generation==generation&&sample.age>0.0&&sample.age<age;
+}
+fn shutterHistoryPeak(pair:ExposurePair,generation:u32,age:f32)->vec3<f32>{
+ var value=vec3<f32>(0);if(shutterValidSample(pair.recent,generation,age)){value=pair.recent.light;}
+ if(shutterValidSample(pair.older,generation,age)){value=max(value,pair.older.light);}return value;
+}
 `;
 export const SHUTTER_FIELDS=', @location(6) @interpolate(flat) sweep:vec2<f32>, @location(7) @interpolate(flat) oldLight:vec3<f32>, @location(8) @interpolate(flat) exposurePhase:vec2<f32>';
 // Work in the ellipse's unit coordinates. Bound only this segment, oriented
 // along travel, and integrate translates of the original finite footprint.
 export const SHUTTER_GEOMETRY=`
- let pair=history[i];let now=ExposureSample(p.anchor.xyz,displayKeys[i],particleMaterialIntrinsic(p,u),p.anchor.w);
+ var pair=history[i];pair.recent.light*=u.gain.x;pair.older.light*=u.gain.x;
+ let now=ExposureSample(p.anchor.xyz,displayKeys[i],particleMaterialIntrinsic(p,u),p.anchor.w);
  var a=now;var b=now;var c=now;
- if(pair.recent.age>0 && pair.recent.generation==now.generation && pair.recent.age<now.age){
+ if(shutterValidSample(pair.recent,now.generation,now.age)){
   b=pair.recent;c=b;
-  if(pair.older.age>0 && pair.older.generation==now.generation && pair.older.age<b.age){c=pair.older;}
+  if(shutterValidSample(pair.older,now.generation,b.age)){c=pair.older;}
  }
+ let recent=b;let older=c;
  let window=min(shutter[0].x,now.age-c.age);
  if((instance&1u)!=0u){a=b;b=c;}
  let t0=now.age-a.age;let span=min(max(window-t0,0.0),a.age-b.age);
@@ -71,16 +81,16 @@ export const SHUTTER_GEOMETRY=`
  var sweep=vec2<f32>(dot(travel,axis)/max(major,.00001),dot(travel,perp)/max(minor,.00001));
  // Apply one scale to both legs, so the joint stays connected at the cap.
  var previousEnd=now.pos;var oldestEnd=now.pos;
- if(pair.recent.age>0 && pair.recent.generation==now.generation){
-  previousEnd=mix(now.pos,pair.recent.pos,clamp(window/max(now.age-pair.recent.age,1e-5),0.0,1.0));
+ if(recent.age<now.age){
+  previousEnd=mix(now.pos,recent.pos,clamp(window/max(now.age-recent.age,1e-5),0.0,1.0));
   oldestEnd=previousEnd;
-  if(pair.older.age>0 && pair.older.generation==now.generation){
-   oldestEnd=mix(previousEnd,pair.older.pos,clamp((window-now.age+pair.recent.age)/max(pair.recent.age-pair.older.age,1e-5),0.0,1.0));
+  if(older.age<recent.age){
+   oldestEnd=mix(previousEnd,older.pos,clamp((window-now.age+recent.age)/max(recent.age-older.age,1e-5),0.0,1.0));
   }
  }
  let jointClip=u.vp*vec4<f32>(previousEnd,1);let tailClip=u.vp*vec4<f32>(oldestEnd,1);
  let joint=(jointClip.xy/max(jointClip.w,.0001)-center.xy/center.w)*u.raster.xy*.5;
- let tail=(tailClip.xy/max(tailClip.w,.0001)-jointClip.xy/max(jointClip.w,.0001))*u.raster.xy*.5;
+ let tail=select(vec2<f32>(0),(tailClip.xy/max(tailClip.w,.0001)-jointClip.xy/max(jointClip.w,.0001))*u.raster.xy*.5,min(tailClip.w,jointClip.w)>.0001);
  let total=length(vec2<f32>(dot(joint,axis)/max(major,1e-5),dot(joint,perp)/max(minor,1e-5)))+
            length(vec2<f32>(dot(tail,axis)/max(major,1e-5),dot(tail,perp)/max(minor,1e-5)));
  let fraction=min(1.0,shutter[0].z*5.0/max(total,1e-6));
@@ -90,8 +100,9 @@ export const SHUTTER_GEOMETRY=`
  let across=vec2<f32>(-along.y,along.x);
  let extent=2.5*(abs(along.x)+abs(along.y));
  let coord=along*(xy.x/2.5*(extent+len*.5)+len*.5)+across*(xy.y/2.5*extent);
- let location=clamp(dot(coord,along)/max(len,1e-5),0.0,1.0)*fraction;
- center=mix(start,finish,location);
+ let location=clamp(dot(coord,along)/max(len,1e-5),0.0,1.0);
+ let legStart=mix(center,start,fraction);let legFinish=mix(center,finish,fraction);
+ center=mix(legStart,legFinish,location);
  let pixelOffset=(axis*coord.x*major+perp*coord.y*minor);
  center.xy=(origin+pixelOffset*2.0/u.raster.xy)*center.w;
  out.sweep=sweep;out.local=coord;

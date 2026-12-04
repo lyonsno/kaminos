@@ -33,7 +33,7 @@ fn smokeCoefficient(p:vec3<f32>)->f32{
  if(solid<1.0){let p=u.inverse*vec4<f32>(ndc,select(solid*2.0-1.0,solid,u.gain.w>.5),1);end=min(end,dot(p.xyz/p.w-ro,rd));}
  end=max(begin,end);
  let origin=(u.vp*vec4<f32>(ro,1)).w;let slope=(u.vp*vec4<f32>(rd,0)).w;
- let lo=bitcast<f32>(bounds[0]);let high=bitcast<f32>(bounds[1]);let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
+ var lo=bitcast<f32>(bounds[0]);var high=bitcast<f32>(bounds[1]);if(high<=lo){lo=origin-.5;high=origin+.5;}let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
  var cursor=begin;
  for(var layer=0u;layer<slices.size.w;layer++){
   let depth=mix(lo,high,f32(layer+1u)/f32(slices.size.w));
@@ -61,10 +61,24 @@ const COVER=`
 @vertex fn cover(@builtin(vertex_index) vertex:u32)->@builtin(position) vec4<f32>{
  let p=array<vec2<f32>,3>(vec2<f32>(-1,-1),vec2<f32>(3,-1),vec2<f32>(-1,3));return vec4<f32>(p[vertex],0,1);
 }`;
-export function smokeDomainDepthRange(vp,dims){
- const depth=[];for(const x of [-1,1])for(const y of [-1,2*dims[1]/dims[0]-1])for(const z of [-1,1])depth.push(vp[3]*x+vp[7]*y+vp[11]*z+vp[15]);
- const lo=Math.min(...depth),hi=Math.max(...depth);return [Math.max(1e-5,lo),Math.max(1e-4,hi,lo+1e-3)];
-}
+const BOUNDS=`
+struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec4<f32>,threshold:vec4<f32>,glow:vec4<f32>}
+@group(0) @binding(0) var<storage,read> cells:array<vec4<f32>>;
+@group(0) @binding(1) var<uniform> u:Options;
+@group(0) @binding(2) var<storage,read_write> bounds:array<atomic<u32>>;
+@group(0) @binding(3) var<uniform> smoke:SmokeParams;
+@compute @workgroup_size(64) fn occupied(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=smoke.dims.w||cells[i].x<=0.0){return;}
+ let c=vec3<u32>(i%smoke.dims.x,i/smoke.dims.x%smoke.dims.y,i/(smoke.dims.x*smoke.dims.y));
+ let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);let center=-vec3<f32>(1)+(vec3<f32>(c)+.5)*pitch;
+ var low=3.402823e38;var high=-3.402823e38;
+ for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){
+  let sign=vec3<f32>(f32(x),f32(y),f32(z))*2.0-1.0;
+  // Trilinear reconstruction extends one cell pitch from each sample center.
+  let p=clamp(center+sign*pitch,vec3<f32>(-1),smoke.extent.xyz-vec3<f32>(1));let depth=(u.vp*vec4<f32>(p,1)).w;low=min(low,depth);high=max(high,depth);
+ }}}
+ if(high>0.0){atomicMin(&bounds[0],bitcast<u32>(max(1e-5,low)));atomicMax(&bounds[1],bitcast<u32>(high));}
+}`;
 export function createSmokeRenderer(device,optionsWgsl){
  let atlas=null,key=null;const pipelines=new Map();const retired=[];
  const release=()=>{if(atlas)retired.push(atlas);atlas=null;key=null;const old=retired.splice(0);if(old.length)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(t=>t.destroy())));};
@@ -72,6 +86,11 @@ export function createSmokeRenderer(device,optionsWgsl){
  const buffer=(binding,value)=>({binding,resource:{buffer:value}});
  const additive={color:{srcFactor:'one',dstFactor:'one',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one',operation:'add'}};
  return {
+  includeBounds(encoder,{state,options,depthField,profileWrites=()=>({})}){
+   let pipeline=pipelines.get('bounds');if(!pipeline){pipeline=device.createComputePipeline({layout:'auto',compute:{module:device.createShaderModule({code:optionsWgsl+BOUNDS}),entryPoint:'occupied'}});pipelines.set('bounds',pipeline);}
+   const bounds=depthField.entries()[1].resource.buffer;
+   const pass=encoder.beginComputePass({label:'occupied persistent smoke depth range',...profileWrites('smokeBounds')});pass.setPipeline(pipeline);pass.setBindGroup(0,group(pipeline,[buffer(0,state.buffer),buffer(1,options),buffer(2,bounds),buffer(3,state.params)]));pass.dispatchWorkgroups(Math.ceil(state.count/64));pass.end();
+  },
   prepare(encoder,{state,options,depthField,layout,depth,incident,profileWrites=()=>({})}){
    const next=[layout.atlasWidth,layout.atlasHeight].join(':');if(key!==next){release();atlas=device.createTexture({label:'persistent smoke ray intervals',size:[layout.atlasWidth,layout.atlasHeight],format:'rgba16float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});key=next;}
    const ms=depth.sampleCount>1,lit=!!incident,variant=`march:${ms}:${lit}`;let pipeline=pipelines.get(variant);

@@ -160,6 +160,15 @@ test('spark appearance validates relative widths, envelope and profile selection
  assert.equal(opticalParticleSettings().shutterStyle,0);
  for(const invalid of [{shutterStyle:2},{shutterCore:0},{shutterCore:2},{shutterHalo:2},{shutterHead:2},{shutterTaper:0},{shutterTaper:2}])assert.throws(()=>opticalParticleSettings(invalid),/spark shutter/);
 });
+test('held gain edits apply equally to present and retained shutter observations',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
+  const row=makeBirthRow({pos:[-.35,0,0],pitch:.08}),cfg={shutterSteps:2,shutterWidths:3,flow:1,reactionEnabled:false,depthMode:1};
+  seed(row);await draw(0,{...cfg,gain:.1});await draw(1,{...cfg,gain:.1});await draw(2,{...cfg,gain:.1});const edited=await draw(2,{...cfg,gain:1});
+  seed(row);await draw(0,{...cfg,gain:1});await draw(1,{...cfg,gain:1});const consistent=await draw(2,{...cfg,gain:1});
+  assert.deepEqual(edited,consistent,'current authored gain must not leave a stale gain gradient in retained light');
+ },{width:64,height:32,velocity:[.16,0,0]}));
+});
+
 test('emission shutter follows retained motion while current extinction and paused history stay fixed',async()=>{
  await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner,width})=>{
   seed(makeBirthRow({pos:[-.35,0,0],pitch:.08}));

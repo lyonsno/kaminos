@@ -7,7 +7,7 @@ import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-pa
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
- const x=await mounted({inputs:{particles:{depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{
   assert.equal(x.field('smokeHandoff').type,'checkbox');
   assert.equal(Number(x.field('smokeGridWidth').value),12);
@@ -16,6 +16,17 @@ test('persistent smoke controls preserve the transfer thresholds and expose a st
   assert.equal(x.accepted().smokeHandoff,1);
   await x.owner.operations.setOptions({smokeHandoff:0});
   assert.equal(x.accepted().smokeHandoff,0);
+ }finally{x.owner.dispose();}
+});
+
+test('invalid persistent smoke options reject before changing accepted Workbench settings',async()=>{
+ const x=await mounted();
+ try{
+  assert.throws(()=>x.owner.operations.setOptions({smokeHandoff:1}),/mixed-slice depth/);
+  assert.equal(x.accepted().smokeHandoff,0);
+  assert.throws(()=>x.owner.operations.setOptions({smokeHandoff:1,depthMode:1}),/camera-acquired observations/);
+  assert.equal(x.accepted().depthMode,0);
+  assert.equal(x.trace.settings.length,0,'runtime never receives an invalid persisted setting');
  }finally{x.owner.dispose();}
 });
 

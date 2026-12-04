@@ -1,9 +1,15 @@
-export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:0,smokeHandoffHeat:.02,smokeHandoffFuel:.01,smokeHandoffGlow:.001});
+export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:.5});
 export function validateSmokeHandoff(s){
  if(![0,1].includes(s.smokeHandoff)||!Number.isSafeInteger(s.smokeGridWidth)||s.smokeGridWidth<1)throw Error('Invalid persistent smoke handoff mode or grid width');
- for(const k of ['smokeHandoffAge','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow'])if(!Number.isFinite(s[k])||s[k]<0||!Number.isFinite(Math.fround(s[k])))throw Error('Invalid '+k);
+ for(const k of ['smokeHandoffAge','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow','smokeHandoffSteps','smokeHandoffSupport'])if(!Number.isFinite(s[k])||s[k]<0||!Number.isFinite(Math.fround(s[k])))throw Error('Invalid '+k);
  if(s.smokeHandoffFuel>1)throw Error('Smoke handoff fuel fraction exceeds one');
  return s;
+}
+
+export function validateSmokeHandoffRoute(s,{retained=false,inspectionView=false,cohort=false}={}){
+ if(!(s.smokeHandoff||retained))return;
+ if(s.depthMode!==1||s.debugView!==0||s.visiblePercent!==100||s.phaseFilter!==0||s.lockIntegrationView||inspectionView||cohort||s.fillExtinction>0||s.extinctionView>0)throw Error('Persistent smoke requires the full ordinary camera with mixed-slice depth, without the separate grid-fill assist');
+ if(s.smokeHandoff&&s.acquisitionMode!==2&&s.birthsEnabled&&s.acquisitionEnabled&&(s.acquisitionMode===0||s.refresh>0))throw Error('Persistent smoke cannot repeatedly deposit camera-acquired observations; use emitter-born material or a held cohort with fresh births disabled');
 }
 
 const STATE_WGSL=`
@@ -15,6 +21,9 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec4<f32>,threshold:vec
 @group(0) @binding(4) var<storage,read_write> nextSmoke:array<vec4<f32>>;
 @group(0) @binding(5) var<storage,read_write> additions:array<atomic<u32>>;
 @group(0) @binding(6) var<uniform> smoke:SmokeParams;
+@group(0) @binding(7) var<storage,read> generations:array<u32>;
+struct TransferProgress {generation:u32,interval:f32,elapsed:f32,pad:f32}
+@group(0) @binding(8) var<storage,read_write> progress:array<TransferProgress>;
 fn smokeId(c:vec3<u32>)->u32{return c.x+smoke.dims.x*(c.y+smoke.dims.y*c.z);}
 fn smokeSample(p:vec3<f32>)->vec4<f32>{
  let cell=(p+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;
@@ -51,14 +60,24 @@ fn addSmoke(at:u32,value:f32){
 }
 @compute @workgroup_size(64) fn transferSmoke(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=u.size.z){return;}let p=carriers[i];if(p.anchor.w<=0.0||p.shape.w<=0.0){return;}
+ if(generations[i]==0u||generations[i]==0xffffffffu){return;}
  let fuel=p.state.x/max(p.emission.w,1e-20);
  if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
  if(any(p.anchor.xyz<vec3<f32>(-1))||any(p.anchor.xyz>=smoke.extent.xyz-vec3<f32>(1))){return;}
  let style=coverageStyle(p,u);let radius=particleLightBaseRadius(p,u)*style.x;
+ let pitch=smoke.extent.xyz/vec3<f32>(smoke.dims.xyz);
+ let spread=mix(1.0,coverage.smokeOptics.x,smokeFootprintWeight(p,u));
+ if(any(radius*spread<pitch*smoke.glow.w)){return;}
+ var transfer=progress[i];if(transfer.generation!=generations[i]){transfer=TransferProgress(generations[i],p.shape.w,0,0);}
+ transfer.elapsed+=smoke.time.x;
+ let life=particleLifeAdvance(p.state,p.emission.w,p.motion.w,smoke.time.x,u.lives,u.chemistry.zw,u.lifeControl.z,u.lifeControl.x,u.lifeControl.y);
+ let expiring=life.w>0.0||(u.gain.z>0.0&&p.anchor.w-1.0+smoke.time.x>=u.gain.z);
+ var interval=p.shape.w;
+ if(smoke.glow.z>0.0&&transfer.elapsed<smoke.glow.z&&!expiring){interval=min(interval,transfer.interval*smoke.time.x/smoke.glow.z);}
  let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
  // Same reference XY optical-area measure as the fixed extinction grid.
  // This is represented optical volume, not validated physical gas mass.
- let volume=6.1281*radius.x*radius.y*p.shape.w*fade*style.y;
+ let volume=6.1281*radius.x*radius.y*interval*fade*style.y;
  let value=vec2<f32>(max(0.0,p.state.z)*volume,max(0.0,p.state.y)*volume)/smoke.extent.w;
  let q=(p.anchor.xyz+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;
  let base=vec3<i32>(floor(q));let f=fract(q);
@@ -68,7 +87,8 @@ fn addSmoke(at:u32,value:f32){
   addSmoke(at,value.x*weight);addSmoke(at+1u,value.y*weight);
  }}}
  // The grid owns this contribution now. Reuse cannot deposit it twice.
- carriers[i].anchor.w=0.0;
+ carriers[i].shape.w=max(0.0,p.shape.w-interval);progress[i]=transfer;
+ if(carriers[i].shape.w==0.0){carriers[i].anchor.w=0.0;}
 }
 @compute @workgroup_size(64) fn mergeSmoke(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=smoke.dims.w){return;}let at=4u*i;
@@ -77,9 +97,9 @@ fn addSmoke(at:u32,value:f32){
 `;
 
 export function createSmokeHandoff(device,declarations){
- let shape=null,cells=null,spare=null,additions=null,params=null,pipelines=null,last=null;const pending=[];
+ let shape=null,cells=null,spare=null,additions=null,params=null,progress=null,pipelines=null,last=null;const pending=[];
  const retire=()=>{const old=pending.splice(0);if(old.length)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(b=>b.destroy())));};
- const release=()=>{pending.push(...[cells,spare,additions,params].filter(Boolean));cells=spare=additions=params=shape=last=null;retire();};
+ const release=()=>{pending.push(...[cells,spare,additions,params,progress].filter(Boolean));cells=spare=additions=params=progress=shape=last=null;retire();};
  const bind=(pipeline,resources)=>device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:resources.map(([binding,buffer])=>({binding,resource:{buffer}}))});
  const validate=({dims,settings:s,reset=false})=>{
   if((!cells||reset)&&!s.smokeHandoff)return;
@@ -89,7 +109,7 @@ export function createSmokeHandoff(device,declarations){
  };
  return {
   validate,
-  encode(encoder,{particles,options,fine,coverageBuffer,slots,dims,settings:s,dt,flowStep,staggered=false,reset=false,profileWrites=()=>({})}){
+  encode(encoder,{particles,generations,options,fine,coverageBuffer,slots,dims,settings:s,dt,flowStep,staggered=false,reset=false,profileWrites=()=>({})}){
    validate({dims,settings:s,reset});
    if(reset)release();if(!cells&&!s.smokeHandoff)return null;
    const planned=dims.map(n=>Math.ceil(n*s.smokeGridWidth/dims[0]));const count=planned.reduce((a,b)=>a*b,1),bytes=count*16;
@@ -97,20 +117,21 @@ export function createSmokeHandoff(device,declarations){
     shape=planned;const make=label=>device.createBuffer({label,size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
     cells=make('persistent surrendered soot');spare=make('advected surrendered soot');additions=make('newly surrendered optical-volume moments');
     params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    progress=device.createBuffer({label:'per-generation smoke surrender progress',size:slots*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});encoder.clearBuffer(progress);
     const module=device.createShaderModule({label:'persistent particle-origin smoke',code:declarations+STATE_WGSL});
     pipelines=Object.fromEntries(['advectSmoke','transferSmoke','mergeSmoke'].map(entryPoint=>[entryPoint,device.createComputePipeline({layout:'auto',compute:{module,entryPoint}})]));
     encoder.clearBuffer(cells);encoder.clearBuffer(spare);encoder.clearBuffer(additions);
    }
    const extent=[2,2*dims[1]/dims[0],2],volume=extent.reduce((v,n,i)=>v*n/shape[i],1);
-   const data=new ArrayBuffer(80),f=new Float32Array(data),u=new Uint32Array(data);u.set([...shape,count]);f.set([...extent,volume],4);f.set([dt,flowStep,0,0],8);f.set([s.smokeHandoffAge,s.smokeHandoffHeat,s.smokeHandoffFuel,s.smokeHandoffGlow],12);f.set([0,Number(staggered),0,0],16);device.queue.writeBuffer(params,0,data);
+   const data=new ArrayBuffer(80),f=new Float32Array(data),u=new Uint32Array(data);u.set([...shape,count]);f.set([...extent,volume],4);f.set([dt,flowStep,0,0],8);f.set([s.smokeHandoffAge,s.smokeHandoffHeat,s.smokeHandoffFuel,s.smokeHandoffGlow],12);f.set([0,Number(staggered),s.smokeHandoffSteps,s.smokeHandoffSupport],16);device.queue.writeBuffer(params,0,data);
    if(dt>0){
-    const buffers={0:particles,1:options,2:fine,3:cells,4:spare,5:additions,6:params,10:coverageBuffer};
+    const buffers={0:particles,1:options,2:fine,3:cells,4:spare,5:additions,6:params,7:generations,8:progress,10:coverageBuffer};
     const run=(name,bindings,n,phase)=>{const pipeline=pipelines[name],pass=encoder.beginComputePass({label:name,...profileWrites(phase)});pass.setPipeline(pipeline);pass.setBindGroup(0,bind(pipeline,bindings.map(i=>[i,buffers[i]])));pass.dispatchWorkgroups(Math.ceil(n/64));pass.end();};
     run('advectSmoke',[1,2,3,4,6],count,'smokeAdvect');
-    if(s.smokeHandoff){encoder.clearBuffer(additions);run('transferSmoke',[0,1,5,6,10],slots,'smokeTransfer');run('mergeSmoke',[4,5,6],count,'smokeMerge');}
+    if(s.smokeHandoff){encoder.clearBuffer(additions);run('transferSmoke',[0,1,5,6,7,8,10],slots,'smokeTransfer');run('mergeSmoke',[4,5,6],count,'smokeMerge');}
     [cells,spare]=[spare,cells];
    }
-   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80,buffer:cells,params,transferring:!!s.smokeHandoff,measure:'reference XY optical-area volume',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
+   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80+progress.size,buffer:cells,params,transferring:!!s.smokeHandoff,measure:'reference XY optical-area volume',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
   },
   async snapshot(){
    if(!last)return {active:false,soot:0,heat:0};
