@@ -113,7 +113,7 @@ export default {id,title,async create({host,inputs={}}){
    recipe=next;start();return read();
   },seek(v){playing=false;seek(v);return read();},play(){if(!h)throw Error('History is loading');if(index===5)seek(0);playing=true;session.redraw();sync();return read();},
   pause(){playing=false;sync();return read();},setMode(v){if(!['ground','water'].includes(v))throw Error('Invalid view');mode=v;draw();return read();},
-  sectionAt(r,c,enabled=true){if(![r,c].every(v=>Number.isInteger(v)&&v>=0&&v<65))throw Error('Invalid section');slice=enabled;row=r;column=c;draw();return read();}};
+  sectionAt({row:r,column:c,enabled=true}){if(![r,c].every(v=>Number.isInteger(v)&&v>=0&&v<65))throw Error('Invalid section');slice=enabled;row=r;column=c;draw();return read();}};
  await session.attach(root,{owned:true,metadata:{label:title,type:'experiment',source:id}});
  session.setView(inputs.view??{position:[25,26,36],target:[0,4.8,0],fov:48});start();
  return {read,operations:ops,dispose(){worker?.terminate();worker=null;removeFrame();root.traverse(o=>o.geometry?.dispose());mat.dispose();waterMat.dispose();rockMat.dispose();dot.material.dispose();return session.dispose();},
@@ -127,12 +127,12 @@ export default {id,title,async create({host,inputs={}}){
    const view=select('Surface',{ground:'Rock and soil',water:'Soil saturation · ochre to blue'},v=>invoke('setMode',v));
    const slider=range('Storm history',5,v=>invoke('seek',v)),btn=d.createElement('button'),status=d.createElement('p'),detail=d.createElement('p');panel.append(btn,status,detail);
    btn.onclick=()=>invoke(playing?'pause':'play');
-   const cut=label('Open section','input');cut.type='checkbox';cut.onchange=()=>invoke('sectionAt',row,column,cut.checked);
-   const rr=range('Section north–south',64,v=>invoke('sectionAt',v,column)),cc=range('Sample west–east',64,v=>invoke('sectionAt',row,v));
+   const cut=label('Open section','input');cut.type='checkbox';cut.onchange=()=>invoke('sectionAt',{row,column,enabled:cut.checked});
+   const rr=range('Section north–south',64,v=>invoke('sectionAt',{row:v,column})),cc=range('Sample west–east',64,v=>invoke('sectionAt',{row,column:v}));
    const stats=d.createElement('p');panel.append(stats);
    sync=()=>{
     rock.value=recipe.geology;weather.value=recipe.climate;seed.value=recipe.seed;pile.value=recipe.pile;view.value=mode;cut.checked=slice;slider.value=index;
-    rr.value=row;cc.value=column;rr.parentElement.hidden=cc.parentElement.hidden=!slice;
+    rr.value=row;cc.value=column;rr.parentElement.style.display=cc.parentElement.style.display=slice?'':'none';
     btn.textContent=playing?'Pause history':'Play history';slider.disabled=btn.disabled=!h;
     const f=h?.frames[index];status.textContent=issue||(f?labels[index]+' · '+f.hours+' h':progress);
     detail.textContent=f?'Soil water '+f.budget.soilM3.toFixed(1)+' m³ · ponded '+f.budget.pondM3.toFixed(1)+' m³ · outflow '+f.budget.exported.toFixed(1)+' m³'+(index>=3?' · '+h.released.filter(Boolean).length+' rocks released':''):'';
