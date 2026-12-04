@@ -200,6 +200,21 @@ function ringStats(pixels,width,height,rMin,rMax){
  return {vals,mean,std:Math.sqrt(variance)};
 }
 
+test('trajectory emission retains its expected brightness under overdraw thinning',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
+  const rows=new Float32Array(1024*16);
+  for(let i=0;i<1024;i++)rows.set(makeBirthRow({pos:[((i%32)/31-.5)*.5,(Math.floor(i/32)/31-.5)*.5,0],emission:[.0005,.00025,.0001],pitch:.4}),16*i);
+  seed(rows);
+  const settings={radius:.5,opacity:0,shutterSteps:2,shutterWidths:8,reactionEnabled:false,shutterFraction:1};
+  await draw(0,settings);await draw(1,settings);
+  const baseline=await draw(2,settings);
+  const thinned=await draw(2,{...settings,overdrawTargetPx:12,overdrawMinKeep:.05,overdrawMaxTau:10});
+  const total=x=>{let sum=0;for(let i=0;i<x.length;i+=4)sum+=x[i];return sum;};
+  const ratio=total(thinned)/total(baseline);
+  assert.ok(ratio>.75&&ratio<1.25,`trajectory emission should retain expected brightness, ratio=${ratio}`);
+ },{width:64,height:64,capacity:1024,state:[1,1,0,3],velocity:[.05,.025,0]}));
+});
+
 test('volumetric detail settings expose Play-2 defaults, validate ranges and never reset the pool',async()=>{
  const d=opticalParticleSettings();
  assert.equal(d.detailStrength,0);
@@ -302,12 +317,13 @@ test('Pass 2 extinction carving mirrors Pass 4 so carved soot openings transmit 
    // Measure contrast & peak transmission in central overlap where foreground soot blocks background flame
    const baseStats=ringStats(base,width,height,0,7);
    const carvedStats=ringStats(carved,width,height,0,7);
-   const uncarvedMax=Math.max(...ringStats(uncarved,width,height,0,7).vals.map(v=>v.l));
+   const uncarvedStats=ringStats(uncarved,width,height,0,7);
+   const uncarvedMax=Math.max(...uncarvedStats.vals.map(v=>v.l));
    const baseMax=Math.max(...baseStats.vals.map(v=>v.l));
    const carvedMax=Math.max(...carvedStats.vals.map(v=>v.l));
    assert.ok(baseMax>15,`fixture baseline behind-flame should be visibly transmitted (mode=${depthMode}, baseMax=${baseMax.toFixed(1)})`);
-   assert.ok(carvedMax>baseMax+15,`carved foreground soot openings in Pass 2 must transmit brighter behind-flame light (mode=${depthMode}: carvedMax=${carvedMax.toFixed(1)} vs baseMax=${baseMax.toFixed(1)}, uncarvedMax=${uncarvedMax.toFixed(1)})`);
-   assert.ok(carvedStats.std>baseStats.std+6,`carved foreground soot must create visible backlit contrast in depthMode=${depthMode} (carvedStd=${carvedStats.std.toFixed(2)} vs baseStd=${baseStats.std.toFixed(2)})`);
+   assert.ok(carvedMax>uncarvedMax+15,`carved foreground soot openings in Pass 2 must transmit brighter behind-flame light (mode=${depthMode}: carvedMax=${carvedMax.toFixed(1)} vs baseMax=${baseMax.toFixed(1)}, uncarvedMax=${uncarvedMax.toFixed(1)})`);
+   assert.ok(carvedStats.std>uncarvedStats.std+6,`carved foreground soot must create visible backlit contrast in depthMode=${depthMode} (carvedStd=${carvedStats.std.toFixed(2)} vs uncarvedStd=${uncarvedStats.std.toFixed(2)})`);
   }
  },{state:[0,0,1.5,3]}));
 });
@@ -481,10 +497,13 @@ test('2-tap chord preserves mean emission on thick soot and matches Pass 2 at de
   seed(rows);
   const cfg={depthMode:1,depthSlices:8,depthScale:.25,radius:.24,opacity:1.0,gain:.7};
   const smooth=await draw(0,{...cfg,detailStrength:0});
+  const uncarved=await draw(0,{...cfg,detailStrength:1,detailTaps:2,detailSmokeCarve:0,detailCoreShift:0});
   const carved=await draw(0,{...cfg,detailStrength:1,detailTaps:2,detailSmokeCarve:1,detailCoreShift:0});
-  const sMax=Math.max(...ringStats(smooth,width,height,0,8).vals.map(v=>v.l));
+  const uMax=Math.max(...ringStats(uncarved,width,height,0,8).vals.map(v=>v.l));
   const cMax=Math.max(...ringStats(carved,width,height,0,8).vals.map(v=>v.l));
-  assert.ok(cMax>sMax+6,`Pass 2 at default depthScale = 0.25 must still carve backlit openings on ~6px carriers (carvedMax=${cMax.toFixed(1)} vs smoothMax=${sMax.toFixed(1)})`);
+  const smoothMax=Math.max(...ringStats(smooth,width,height,0,8).vals.map(v=>v.l));
+  assert.ok(cMax>smoothMax+6,`carved openings must exceed smooth transmission (carved=${cMax}, smooth=${smoothMax})`);
+  assert.ok(cMax>uMax+2,`Pass 2 at default depthScale = 0.25 must still carve backlit openings on ~6px carriers (carvedMax=${cMax.toFixed(1)} vs uncarvedMax=${uMax.toFixed(1)})`);
  },{width:64,height:64,state:[0,0,1.5,3]}));
 });
 

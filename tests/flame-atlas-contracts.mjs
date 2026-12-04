@@ -16,28 +16,46 @@ function sha256(relativePath) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
-function assertGeneratedBeingClaims(copy) {
-  const section = copy.match(/^## Generated Beings\s*$([\s\S]*?)(?=^##\s|\Z)/m)?.[1] ?? "";
-
-  assert.match(
-    section,
-    /one matched-image assay showed an authored low-frequency morphology edit\s+influencing generated mass, stance, and support organization/i,
+function markdownHeadingSlugs(markdown) {
+  return new Set(
+    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, text]) =>
+      text.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s/g, "-"),
+    ),
   );
-  assert.match(section, /Separately, one\s+reconstructed cast was registered to a control armature/i);
-  assert.match(section, /A different textured reconstruction\s+consumed terrain-relative motion/i);
-  assert.match(section, /three adjacent research lines, not one creature moving through a\s+completed end-to-end pipeline/i);
+}
 
-  const sentences = section.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/);
-  for (const sentence of sentences) {
-    const namesAuthoredMorphology = /\b(?:authored\s+(?:low-frequency\s+)?morphology\s+edit|deliberate\s+edits?|morphological\s+edit)\b/i.test(sentence);
-    const namesReconstruction = /\b(?:image-to-3D\s+reconstruction|3D\s+reconstruction|reconstruction)\b/i.test(sentence);
-    const assertsContinuity = /\b(?:persist(?:ed|s)?|surviv(?:ed|es)?|preserv(?:ed|es)?|carried|corresponding|resulting|through|after|before)\b/i.test(sentence);
+function assertRootReadmeAssetsAndLinks(rootReadme) {
+  const localRefs = [...rootReadme.matchAll(/\]\(([^)\s]+)\)/g)]
+    .map(([, target]) => target)
+    .filter((target) => !/^https?:\/\//.test(target));
 
-    assert.ok(
-      !(namesAuthoredMorphology && namesReconstruction && assertsContinuity),
-      `morphology-to-reconstruction bridge is not an admitted public claim: ${sentence}`,
-    );
+  assert.ok(localRefs.length > 0, "README must link local assets and docs");
+  for (const ref of localRefs) {
+    const hashIndex = ref.indexOf("#");
+    const pathPart = hashIndex === -1 ? ref : ref.slice(0, hashIndex);
+    const anchor = hashIndex === -1 ? "" : ref.slice(hashIndex + 1);
+    const targetPath = pathPart ? path.join(repoRoot, pathPart) : path.join(repoRoot, "README.md");
+
+    assert.ok(fs.existsSync(targetPath), `README local target must exist: ${ref}`);
+    if (anchor) {
+      const targetDoc = pathPart ? fs.readFileSync(targetPath, "utf8") : rootReadme;
+      const slugs = markdownHeadingSlugs(targetDoc);
+      assert.ok(slugs.has(anchor), `README anchor must resolve to a heading: ${ref}`);
+    }
   }
+}
+
+function assertRootReadmeCombustionBoundaries(rootReadme) {
+  assert.doesNotMatch(rootReadme, /hero settings/i);
+  assert.doesNotMatch(rootReadme, /\b(?:60|30|24|12)\s*\/\s*1\b/);
+  assert.doesNotMatch(rootReadme, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
+  // UniMate's browser demo carries a hardware-qualified M4 Max frame-rate note;
+  // keep the rest of README.md (including combustion copy) free of fps claims.
+  const withoutUnimateSection = rootReadme
+    .split(/\n(?=##\s)/)
+    .filter((section) => !section.startsWith("## Authored skeletons can steer and animate generated creatures"))
+    .join("\n");
+  assert.doesNotMatch(withoutUnimateSection, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
 }
 
 test("repository README and flame screening room public claims agree", () => {
@@ -78,22 +96,16 @@ test("repository README and flame screening room public claims agree", () => {
     assert.match(html, new RegExp(`poster=["']${posterPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`));
   }
 
-  assert.match(rootReadme, /docs\/flame-atlas\/assets\/conventional-fire-hero\.png/);
-  assert.match(rootReadme, /\[Browser Combustion Films\]\(https:\/\/lyonsno\.github\.io\/kaminos\/\)/);
+  assertRootReadmeAssetsAndLinks(rootReadme);
+  assertRootReadmeCombustionBoundaries(rootReadme);
+  assert.match(rootReadme, /docs\/readme-assets\/hero-kiln\.jpg/);
+  assert.match(rootReadme, /https:\/\/lyonsno\.github\.io\/kaminos\//);
   assert.doesNotMatch(rootReadme, /Live Browser Combustion|Open the live screening room/);
-  assert.match(
-    rootReadme,
-    /^> Browser-native WebGPU inference, realtime simulation, and generated spatial systems in one inspectable workbench\.$/m,
-  );
   assert.match(rootReadme, /@kaminos\/webgpu-inference-kit/);
+  assert.match(rootReadme, /@kaminos\/shader-herder/);
   assert.match(rootReadme, /1,179,648 Gaussian splats/);
-  assert.match(rootReadme, /21,818 foreground\s+frame intervals/);
+  assert.match(rootReadme, /21,818 foreground\s+frames/);
   assert.doesNotMatch(rootReadme, /docs\/generated-beings\//);
-  assert.match(rootReadme, /\*\*Generated beings\*\*/);
-  assert.match(rootReadme, /\*\*Live materials\*\*/);
-  assert.match(rootReadme, /\*\*Browser-native intelligence\*\*/);
-  assert.match(rootReadme, /\*\*A world kiln\*\*/);
-  assertGeneratedBeingClaims(rootReadme);
   assert.doesNotMatch(rootReadme, /Generated beings retain identity, structure, and handles after inference/i);
   assert.match(
     html,
@@ -103,31 +115,30 @@ test("repository README and flame screening room public claims agree", () => {
   assert.match(atlasReadme, /capture-manifest\.json/);
   assert.match(manifest.claim_boundary, /no simulator frame-rate or quality-tier claim/i);
 
-  const publicCopy = `${rootReadme}\n${atlasReadme}\n${html}`;
-  assert.doesNotMatch(publicCopy, /hero settings/i);
-  assert.doesNotMatch(publicCopy, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
-  assert.doesNotMatch(publicCopy, /\b(?:60|30|24|12)\s*\/\s*1\b/);
-  assert.doesNotMatch(publicCopy, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
-  assert.match(publicCopy, /captured directly from the browser/i);
+  const atlasCopy = `${atlasReadme}\n${html}`;
+  assert.doesNotMatch(atlasCopy, /hero settings/i);
+  assert.doesNotMatch(atlasCopy, /\b\d+(?:[-–]\d+)?\s*fps\b/i);
+  assert.doesNotMatch(atlasCopy, /\b(?:60|30|24|12)\s*\/\s*1\b/);
+  assert.doesNotMatch(atlasCopy, /\b(?:96|128|160)\s*(?:\^?3|³)\b/i);
+  assert.match(atlasCopy, /captured directly from the browser/i);
   assert.match(html, /<h1>Browser <span>Combustion<\/span><\/h1>/);
   assert.doesNotMatch(html, /<video\b[^>]*\sautoplay(?:\s|>)/i);
 });
 
-test("generated-being claims reject morphology-to-reconstruction bridges", () => {
+test("root README guards reject broken anchors and combustion fps claims", () => {
   const rootReadme = read("README.md");
-  assert.doesNotThrow(() => assertGeneratedBeingClaims(rootReadme));
-
-  const paraphrasedBridge = rootReadme.replace(
-    "These are three adjacent research lines",
-    "The authored morphology edit persisted through image generation and 3D reconstruction before the resulting body returned to mechanical control.\n\nThese are three adjacent research lines",
+  assert.throws(
+    () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](docs/testing.md#missing-heading)`),
+    /README anchor must resolve to a heading/,
   );
-  assert.throws(() => assertGeneratedBeingClaims(paraphrasedBridge), /morphology-to-reconstruction bridge/i);
-
-  const historicalBridge = rootReadme.replace(
-    "These are three adjacent research lines",
-    "Deliberate edits produced corresponding changes after image generation and image-to-3D reconstruction.\n\nThese are three adjacent research lines",
+  assert.throws(
+    () => assertRootReadmeAssetsAndLinks(`${rootReadme}\n[Broken](#missing-local-heading)`),
+    /README anchor must resolve to a heading/,
   );
-  assert.throws(() => assertGeneratedBeingClaims(historicalBridge), /morphology-to-reconstruction bridge/i);
+  assert.throws(
+    () => assertRootReadmeCombustionBoundaries(`# Kaminos\nFire runs at 60 fps.\n`),
+    /fps/i,
+  );
 });
 
 test("flame boutique deploys as the narrow Kaminos Pages artifact", () => {

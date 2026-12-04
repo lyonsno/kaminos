@@ -203,16 +203,20 @@ class ModelInstallations:
         return {'root': str(root) if root else None, 'source': source, 'status': status, 'reason': reason,
                 'installationFile': str(self.path), 'requestedRoot': choice['requested'], 'validation': 'manifest' if name in ('sam3', 'trellisPage') else 'loader-layout'}
 
-    def browser_config(self):
-        reports = {name: self.availability(name) for name in MODELS}
+    def pup_keep_loaded_default(self):
+        return self.environ.get('KAMINOS_PUP_KEEP_LOADED', '').lower() in ('1', 'true', 'yes')
+
+    def browser_config(self, names=MODELS):
+        reports = {name: self.availability(name) for name in names}
         result = {'modelAvailability': reports}
-        for name, spec in MODELS.items():
+        for name in names:
+            spec = MODELS[name]
             root, report = self.root(name), reports[name]
             entry = {spec['urlField']: spec['url'], 'modelRoot': str(root), 'mounted': report['status'] == 'available'} if root else None
             if entry is not None and name == 'sam3':
                 entry['manifestUrl'] += '/tensor-manifest.json'
             if entry is not None and name == 'pup':
-                entry['keepLoadedDefault'] = self.environ.get('KAMINOS_PUP_KEEP_LOADED', '').lower() in ('1', 'true', 'yes')
+                entry['keepLoadedDefault'] = self.pup_keep_loaded_default()
             if entry is not None and name == 'trellisPage':
                 manifest = root / 'manifest.json'
                 try:

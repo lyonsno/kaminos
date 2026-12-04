@@ -2877,6 +2877,8 @@ import {installRenderOutput} from './render-output-ui.mjs';
 import { settleStartupVeil } from './startup-veil.mjs';
 import {createSceneLoadingGeometry} from './scene-loading-geometry.mjs';
 import { createEnvironmentLoader } from './scene-environment-loader.mjs';
+import {loadEnvironmentTexture} from './scene-environment-texture.mjs';
+import {applySceneEnvironmentMap} from './scene-environment-map.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
 window.kaminosStartup?.phase('Preparing application');
 // Adopt the <head> guard's early runtime-config request (startup-veil-guard.js).
@@ -3434,8 +3436,6 @@ import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoada
 import {applySceneEnvironmentBackground} from './scene-environment-background.mjs';
 import {readFireRendering,restoreFireRendering,checkedFireRendering} from './scene-fire-render-settings.mjs';
 import {createKilnRecipeStore} from './inference-kiln-selection.mjs';
-import {defaultKilnRecipe} from './inference-kiln-default.mjs';
-import {createInferenceKilnPreview} from './inference-kiln-preview.mjs';
 import {installGenerateLayout} from './authoring-generate-layout.mjs';
 import {createImageIterationHistory,installImageIterationHistory} from './authoring-image-history.mjs';
 import {installBrowseLayout} from './authoring-browse-layout.mjs';
@@ -10731,18 +10731,26 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
-let neutralEnvironmentMap;
+let pendingEnvironmentTarget, neutralEnvironmentMap;
 const environmentLoader = createEnvironmentLoader({
   presets: HDR_ENVS,
   async load(url) {
-    const generator=pmremGenerator;
-    const texture = await new RGBELoader().loadAsync(url);
-    try { if(generator!==pmremGenerator||deviceRecoveryHeld())throw Error('Environment device retired');return generator.fromEquirectangular(texture).texture; }
-    finally { texture.dispose(); }
+    const owner=pmremGenerator;
+    const texture=await loadEnvironmentTexture(url);
+    const current=()=>owner===pmremGenerator&&!deviceRecoveryHeld();
+    const generator=new THREE.PMREMGenerator(renderer);
+    const prepare=()=>generator.fromEquirectangularProgressive(texture,{isCurrent:current,
+      withRenderer:operation=>sceneLightingPreparation?sceneLightingPreparation.withRenderer(operation):operation()});
+    try {
+      if(!current())throw Error('Environment device retired');
+      const target=await prepare();
+      // Cache eviction/recovery owns the entire target, including its GPU image.
+      const map=target.texture;map.addEventListener('dispose',()=>target.dispose());return map;
+    } finally {texture.dispose();generator.dispose();}
   },
   apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
   fallback: () => neutralEnvironmentMap ||= createProceduralEnv(),
-  placeholder: createPendingEnvironment,
+  placeholder: () => (pendingEnvironmentTarget ||= createPendingEnvironment()).texture,
   changed(state) {
     const label = HDR_ENVS[state.name]?.label || 'Environment';
     const el = document.getElementById('env-loading');
@@ -12505,6 +12513,7 @@ async function initScene() {
       for(const graph of giOutputGraphs.values())graph.fireLightFieldPass?.dispose();
       giOutputGraphs.clear();fireLightFieldPass=null;
       sceneFlameHDR?.dispose();sceneFlameHDR=null;sceneBloom.dispose();
+      pendingEnvironmentTarget?.dispose();pendingEnvironmentTarget=null;
       neutralEnvironmentMap?.dispose();neutralEnvironmentMap=null;
       scene.environment=null;scene.background=null;pmremGenerator.dispose();
       const old=renderer,canvas=old.domElement,size=old.getSize(new THREE.Vector2());
@@ -12802,15 +12811,31 @@ function applyEnvironmentParameters(value=sceneEnvironment.read()) {
 }
 
 function createPendingEnvironment() {
-  // PMREM needs at least 16px cube faces: a 64x32 equirectangular source.
-  // Generate neutral radiance locally so even the preview download can wait.
-  const pixels = new Float32Array(64 * 32 * 4);
-  for (let i = 0; i < pixels.length; i += 4) pixels.set([.18, .18, .18, 1], i);
-  const texture = new THREE.DataTexture(pixels, 64, 32, THREE.RGBAFormat, THREE.FloatType);
-  texture.mapping = THREE.EquirectangularReflectionMapping;
-  texture.needsUpdate = true;
-  try { return pmremGenerator.fromEquirectangular(texture).texture; }
-  finally { texture.dispose(); }
+  // Filtering constant radiance leaves it constant at every roughness. Clear
+  // a minimum CubeUV atlas without running the converter or filtering shaders.
+  // Keep the render-target sampling convention used by the later HDR maps.
+  const faceSize = 16;
+  const atlas = new THREE.RenderTarget(3 * faceSize * 7, 4 * faceSize, {
+    type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    generateMipmaps: false, depthBuffer: false,
+  });
+  atlas.texture.mapping = THREE.CubeUVReflectionMapping;
+  const previous = renderer.getRenderTarget();
+  const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+  const color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+  try {
+    renderer.setRenderTarget(atlas);
+    renderer.setClearColor(new THREE.Color().setRGB(.18, .18, .18), 1);
+    renderer.clear(true, false, false);
+    return atlas;
+  } catch (error) {
+    atlas.dispose();
+    throw error;
+  } finally {
+    renderer.setRenderTarget(previous, face, mip);
+    renderer.setClearColor(color, alpha);
+  }
 }
 
 function createProceduralEnv() {
@@ -12848,7 +12873,7 @@ async function loadEnvironment(name, { remember = true } = {}) {
 
 function applyEnvMap(envMap, intensity) {
   const effectiveIntensity = intensity * (typeof arrivalLightingState !== 'undefined' && arrivalLightingState?.materialTuningEnabled ? (arrivalLightingState.plan?.environmentDelta?.envIntensityScale ?? 1) : 1);
-  scene.environment = envMap;
+  applySceneEnvironmentMap(scene, envMap);
   scene.environmentIntensity = effectiveIntensity;
   currentEnvMap = envMap;
   updateBackground();
@@ -12867,7 +12892,7 @@ function applyEnvMap(envMap, intensity) {
     object.traverse(child => {
       for (const material of [].concat(child.material || [])) {
         if (!tunedMaterials) material.envMapIntensity = effectiveIntensity;
-        material.needsUpdate = true;
+        // Environment intensity and texture bindings are uniforms, not shader edits.
       }
     });
   });
@@ -13540,12 +13565,15 @@ async function prepareSavedSceneAssets(records,requestId,setup){
   await stageSceneLowLodStandIns(records,requestId,setup?.startupGroups??[]);
   if(!current())throw Error('Scene load superseded');
   sceneArrivalState.coarseObjects=[...activeSceneStandIns.values()].filter(row=>row.root).length;
-  // Let the complete small scene paint before source decoding competes for the main thread.
-  await sceneLightingPreparation?.whenIdle();window._kaminosDirty?.();
-  let presented=await presentSceneCoarseFrame?.(requestId);
-  await new Promise(requestAnimationFrame);
-  if(presented)presented=await presentSceneCoarseFrame(requestId);
-  await new Promise(requestAnimationFrame);
+  let presented = false;
+  if (sceneArrivalState.coarseObjects) {
+    // Let the complete small scene paint before source decoding competes for the main thread.
+    await sceneLightingPreparation?.whenIdle();window._kaminosDirty?.();
+    presented=await presentSceneCoarseFrame?.(requestId);
+    await new Promise(requestAnimationFrame);
+    if(presented)presented=await presentSceneCoarseFrame(requestId);
+    await new Promise(requestAnimationFrame);
+  }
   if(!current())throw Error('Scene load superseded');
   sceneArrivalState.coarsePresented=presented===true;
   if(presented)window.dispatchEvent(new CustomEvent('kaminos-scene-coarse-ready',{detail:{...sceneArrivalState}}));
@@ -28199,7 +28227,7 @@ sceneInitialization.then(async () => {
   environmentLoaded.then(()=>{preferencesStartupSettled=true;},()=>{preferencesStartupSettled=true;startupDefaultsSkipReason='startup-failed';});
   const volumeLoaded = startupSceneAdmission.then(admission => {
     if (admission === startupSceneRedirect) return null;
-    const fireBoot = fireAtBoot(new URLSearchParams(location.search), startupSceneHash);
+    const fireBoot = fireAtBoot(new URLSearchParams(location.search), startupSceneHash, admission.plan);
     window.__kaminosFireBoot = fireBoot;
     if (!fireBoot.boot) return null;
     return initKaminosVolumeRoute().catch(error => {
@@ -28266,7 +28294,7 @@ sceneInitialization.then(async () => {
   initKaminosFingerFluidBenchRoute();
   initKaminosFingerJuiceHostRoute();
   initKaminosFingerJuiceTabRoute();
-}).catch(err => {
+}).catch(async err => {
   startupSceneText = null;
   rejectWorkbenchViewerReady(err);
   console.error('initScene failed:', err);
@@ -28280,7 +28308,8 @@ sceneInitialization.then(async () => {
   initEnvButtons();
   loadDemoButtons();
   restoreSettings();
-  if (fireAtBoot(new URLSearchParams(location.search), new URLSearchParams(location.hash.slice(1))).boot) initKaminosVolumeRoute().catch(reportKaminosVolumeRouteInitFailure);
+  const {plan} = await startupSceneAdmission;
+  if (fireAtBoot(new URLSearchParams(location.search), startupSceneHash, plan).boot) initKaminosVolumeRoute().catch(reportKaminosVolumeRouteInitFailure);
   initWorldChambersRoute();
   initKaminosFingerFluidBenchRoute();
   initKaminosFingerJuiceHostRoute();
@@ -28727,6 +28756,8 @@ function setupAuthoringAssets(){
     if(!recipe){const response=await fetch('./artifacts/generation-flame/basin.json');if(!response.ok)throw Error('Starter kiln unavailable');const reference=await response.json(),basinResponse=await fetch(`/api/volume-settings-preset?id=${encodeURIComponent(reference.presetId)}`,{cache:'no-store'});if(!basinResponse.ok)throw Error('Starter kiln basin unavailable');const artifact=await basinResponse.json();const receipt=validateVolumeSettingsPresetDocument(artifact,reference.presetId,schema);const starter=structuredClone(receipt.preset),studyResponse=await fetch('./artifacts/inference-kiln/study.json');if(!studyResponse.ok)throw Error('Kiln study settings unavailable');const study=await studyResponse.json();
       for(const axis of ['domControls','rendererControls','presentationControls'])for(const descriptor of Object.values(starter[axis]))if(Object.hasOwn(study.query,descriptor.param)){const raw=study.query[descriptor.param];delete descriptor.rawValue;descriptor.value=descriptor.type==='checkbox'?['1','true'].includes(raw):['range','number'].includes(descriptor.type)?Number(raw):raw;}
       for(const [id,value]of [['volume-resolution',32],['volume-steps',6],['volume-render-scale',1]]){starter.domControls[id].value=value;delete starter.domControls[id].rawValue;}
+      const {defaultKilnRecipe}=await import('./inference-kiln-default.mjs');
+      signal.throwIfAborted();
       recipe=defaultKilnRecipe(document,artifact,starter);}
     let sourceSettings=recipe.plan.fireSettings;
     if(!sourceSettings){const response=await fetch(`/api/volume-settings-preset?id=${encodeURIComponent(recipe.plan.composition.flame.presetId)}`,{cache:'no-store'});if(!response.ok)throw Error('Saved kiln basin unavailable');const artifact=await response.json();sourceSettings=validateVolumeSettingsPresetDocument(artifact,recipe.plan.composition.flame.presetId,schema).preset;}
@@ -28742,6 +28773,8 @@ function setupAuthoringAssets(){
       raymarchSmokePresentation:authored.presentationControls['raymarch-smoke-presentation'].value,sceneMatchFlameCamera:checkedFireRendering(recipe.document.postprocessing?.fireLighting)['rendering-match-flame-camera']};
     const rendering=checkedFireRendering(recipe.document.postprocessing?.fireLighting);
     let app;while(!(app=await appGpuHost())){signal.throwIfAborted();await new Promise(resolve=>requestAnimationFrame(resolve));}signal.throwIfAborted();
+    const {createInferenceKilnPreview}=await import('./inference-kiln-preview.mjs');
+    signal.throwIfAborted();
     return createInferenceKilnPreview({viewport,document,recipe,prompt,request,settings,rendering,sharedGpu,app,signal,loadGlb:source=>new GLTFLoader().loadAsync(source).then(gltf=>gltf.scene),environment:HDR_ENVS[recipe.document.environment?.name]});
   },imageState:()=>authoringImageGenerator.read(),selected:()=>authoringAssets.read({selectionOnly:true}).selected,trellisSettings:()=>trellisAvailability?.settings||null,queueLine:()=>authoringMeshModel?.value()==='trellis'?authoringTrellisGenerator?.read().queueLine||'':''});redraw();
   authoringImageHistoryUI=installImageIterationHistory({document,history:authoringImageHistory,assets:authoringAssets,layout:authoringGenerateLayout,busy:()=>authoringImageGenerator.busy()||authoringPromptExpansion.busy(),

@@ -30,7 +30,17 @@ function explicitTrigAuthorities(line) {
 }
 
 const admitted = new Map([
+  ['volume-packet-bundle.mjs', [
+    {class:'projected carrier orientation',line:/let axis=vec2<f32>\(cos\(angle\),sin\(angle\)\)/,calls:2},
+  ]],
+  ['volume-packet-network.mjs', [
+    {class:'spherical receiver direction quadrature',line:/r\*cos\(phi\),r\*sin\(phi\)/,calls:2},
+  ]],
+  ['volume-material-packet-transport.mjs', [
+    {class:'spherical emission direction quadrature',line:/radial\*cos\(phi\).*radial\*sin\(phi\)/,calls:2},
+  ]],
   ['volume-optical-particles.mjs', [
+    {class:'symmetric covariance eigenvalue',line:/return mean\+2\.0\*scale\*cos\(angle\)/,calls:1},
     {class:'particle covariance footprint geometry',line:/let axis=vec2<f32>\(cos\(angle\),sin\(angle\)\)/,calls:2},
     {class:'particle covariance footprint geometry',line:/let faxis=vec2<f32>\(cos\(theta\),sin\(theta\)\)/,calls:2},
     {class:'particle diagnostic cell color',line:/color=\.3\+\.7\*fract\(sin\(c\*vec3<f32>/,calls:1},
@@ -95,6 +105,10 @@ function assertPeriodicAuthorshipInventory(entries) {
   assert.deepEqual(
     [...new Set(observedClasses)].sort(),
     [
+      'projected carrier orientation',
+      'spherical emission direction quadrature',
+      'spherical receiver direction quadrature',
+      'symmetric covariance eigenvalue',
       'particle covariance footprint geometry',
       'particle diagnostic cell color',
       'inflow aperture static coverage geometry',

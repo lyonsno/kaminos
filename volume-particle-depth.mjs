@@ -33,15 +33,18 @@ fn particleDepthPrefixSample(xy:vec2<f32>,depth:vec2<f32>)->vec2<f32>{
  let layer=i32(depth.x);let before=particleDepthCumulative(at,layer-1);let tau=max(0.0,particleDepthCumulative(at,layer)-before);
  return vec2<f32>(before,tau);
 }
-fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
+fn particleDepthApplyOwn(before:f32,tau:f32,frac:f32,depositedSelfTau:f32,ownSelfTau:f32)->f32{
  if(PARTICLE_DEPTH_MODE==2u){
   // A carrier's own finite slab transfer is independent of its bin phase.
-  // The field approximates other carriers. At coarse XY, clamp subtraction
-  // because that field contains the filtered rather than sample-local self.
-  let own=select(1.0,(1.0-exp(-selfTau))/max(selfTau,1e-6),selfTau>1e-5);
-  return exp(-before-max(0.0,tau-selfTau)*frac)*own;
+  // The field approximates other carriers (subtracting the deposited selfTau,
+  // while evaluating own slab attenuation on unboosted physical ownSelfTau).
+  let own=select(1.0,(1.0-exp(-ownSelfTau))/max(ownSelfTau,1e-6),ownSelfTau>1e-5);
+  return exp(-before-max(0.0,tau-depositedSelfTau)*frac)*own;
  }
  let local=select(1.0,(1.0-exp(-tau))/max(tau,1e-6),tau>1e-5);return exp(-before)*local;
+}
+fn particleDepthApply(before:f32,tau:f32,frac:f32,selfTau:f32)->f32{
+ return particleDepthApplyOwn(before,tau,frac,selfTau,selfTau);
 }
 fn particleDepthWeight(xy:vec2<f32>,depth:vec2<f32>,selfTau:f32)->f32{
  let p=particleDepthPrefixSample(xy,depth);
@@ -90,7 +93,10 @@ export function createParticleDepthField(device,{optionsWgsl,options}){
     opticalDepth=device.createTexture({label:'particle per-slice optical depth',size:[plan.atlasWidth,plan.atlasHeight],format:'r16float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     prefix=device.createTexture({label:'particle cumulative optical depth',size:[plan.atlasWidth,plan.atlasHeight],format:'r32float',usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING});}
    layout=plan;
-   device.queue.writeBuffer(params,0,new Uint32Array([plan.width,plan.height,plan.columns,plan.slices]));device.queue.writeBuffer(bounds,0,new Uint32Array([0x7f800000,0,0,0]));
+   device.queue.writeBuffer(params,0,new Uint32Array([plan.width,plan.height,plan.columns,plan.slices]));
+   const initial=new Uint32Array([0x7f800000,0,0,0]);
+   if(input.depthRange){const range=input.depthRange;if(!Array.isArray(range)||range.length!==2||!range.every(v=>Number.isFinite(v)&&v>0)||range[1]<=range[0])throw Error('Invalid additional optical depth range');initial.set(new Uint32Array(new Float32Array(range).buffer));}
+   device.queue.writeBuffer(bounds,0,initial);
    const p=encoder.beginComputePass({label:'particle retained depth bounds',...profileWrites('depthBounds')});p.setPipeline(boundPipeline);p.setBindGroup(0,device.createBindGroup({layout:boundPipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:particles}},{binding:1,resource:{buffer:options}},{binding:2,resource:{buffer:bounds}},{binding:10,resource:{buffer:coverageBuffer}}]}));p.dispatchWorkgroups(Math.ceil(slots/64));p.end();drain();return plan;
   },
   get target(){return opticalDepth;},

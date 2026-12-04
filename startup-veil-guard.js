@@ -79,7 +79,7 @@
     veil.style.pointerEvents = 'auto';
   }, 20000);
   try {
-    window.__kaminosEarlyRuntimeConfig = window.fetch('/api/runtime-config', { cache: 'no-store' });
+    window.__kaminosEarlyRuntimeConfig = window.fetch('/api/runtime-config?startup=1', { cache: 'no-store' });
   } catch (error) {
     window.__kaminosEarlyRuntimeConfig = null;
   }

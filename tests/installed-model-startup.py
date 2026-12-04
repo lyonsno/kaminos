@@ -41,6 +41,42 @@ class InstalledModelStartup(ModelFixture):
         self.assertEqual(second['flux3']['modelRoot'], first['flux3']['modelRoot'])
         self.assertEqual(second['modelAvailability']['flux3']['source'], 'installation')
 
+    def test_startup_http_uses_only_the_config_needed_before_the_first_frame(self):
+        sam = self.home / 'sam'
+        sam.mkdir()
+        (sam / 'tensor-manifest.json').write_text('{}')
+        result = subprocess.run([sys.executable, '-c', """
+import json, serve
+from unittest.mock import patch
+
+handler = serve.KaminosHandler.__new__(serve.KaminosHandler)
+handler.send_json = lambda payload, *args: print(json.dumps(payload))
+handler.path = '/api/runtime-config?startup=1'
+with patch.object(serve, 'volume_settings_server_source', side_effect=AssertionError('startup must not query live Git state')), \
+     patch.object(serve.MODEL_INSTALLATIONS, 'availability', wraps=serve.MODEL_INSTALLATIONS.availability) as availability:
+    handler.do_GET()
+    assert [call.args for call in availability.call_args_list] == [('sam3',)], availability.call_args_list
+handler.path = '/api/runtime-config'
+with patch.object(serve, 'volume_settings_server_source', return_value={'commit': 'fresh-read'}) as source:
+    handler.do_GET()
+    source.assert_called_once()
+"""], cwd=ROOT, env={**self.env,
+                    'KAMINOS_HYBRID_SPLAT_OVERLAY_MODULE_URL': '/custom-overlay.mjs',
+                    'KAMINOS_SAM3_PACKET_ROOT': str(sam),
+                    'KAMINOS_PUP_WEIGHTS_ROOT': str(self.home / 'pup'),
+                    'KAMINOS_PUP_KEEP_LOADED': '1'}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        startup, full = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(startup['schema'], 'kaminos.startup-config.v0')
+        self.assertEqual(startup['sam3'], full['sam3'])
+        self.assertTrue(startup['sam3']['mounted'])
+        self.assertEqual(startup['hybridSplatOverlayModuleUrl'], '/custom-overlay.mjs')
+        self.assertTrue(startup['pup']['keepLoadedDefault'])
+        self.assertNotIn('modelAvailability', startup)
+        self.assertNotIn('source', startup)
+        self.assertTrue(full['flux3']['mounted'])
+        self.assertEqual(full['source']['commit'], 'fresh-read')
+
     def test_explicit_override_keeps_its_selected_identity(self):
         override = flux3_package(self.home / 'different-package')
         result = self.runtime(extra={'KAMINOS_FLUX3_WEIGHTS_ROOT': str(override)})

@@ -12,7 +12,10 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
  function update(){
   if(!ui)return;
   if(armed&&!playback().paused)cancelPick();
-  const current=state();
+  const effective=runtime().opticalParticleState();
+  const current=effective.liveCohort??{view:'off',phase:'off'};
+  const settings=effective.settings??{};
+  updateTiming(effective.timings,current,settings);
   ui.view.disabled=armed||current.view==='off';
   ui.view.value=current.view;
   ui.reseed.disabled=armed||!lastPick;
@@ -33,10 +36,31 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
    current.phase==='expired'?'The carrier pool changed. Pick a seed in the current flame.':
    current.phase==='unavailable'?current.reason:'Pick a seed to compare its original neighbors with its current neighbors.';
  }
+ function updateTiming(timing,current,settings){
+  ui.cost.hidden=!settings.liveTimings;
+  if(!settings.liveTimings)return;
+  if(!timing?.ok){ui.cost.textContent=timing?.reason??'Waiting for GPU timestamps';return;}
+  const {identity,passes}=timing,scope=identity?.cohort;
+  if(!scope||scope.view!==current.view||scope.acquisition!==(current.acquisition??null)||current.phase==='expired'||scope.radiusCells!==settings.cohortRadiusCells||
+     scope.footprint!==settings.cohortFootprintScale||scope.held!==playback().paused){
+   ui.cost.textContent='Waiting for a GPU sample with these settings';return;
+  }
+  const labels=[
+   ['cohort-closest','Seed distance'],['cohort-choose','Seed pick'],['cohort-center','Center'],
+   ['cohort-packet-current-index','Index'],['cohort-packet-cell-cull','Cell cull'],
+   ['cohort-packet-candidates','Gather candidates'],['cohort-packet-draw-count','Candidate count'],['cohort-markFresh','Check support'],
+   ['cohort-inspect','Compare membership'],['depthDeposit','Deposit'],['raster','Draw'],
+  ];
+  const intervals=labels.filter(([key])=>Number.isFinite(passes[key])).map(([key,label])=>`${label} ${passes[key].toFixed(3)} ms`);
+  if(passes['cohort-markFresh']!==undefined&&passes['cohort-packet-current-index']===undefined&&
+     passes['packet-current-index']!==undefined)intervals.unshift(`Shared index ${passes['packet-current-index'].toFixed(3)} ms`);
+  ui.cost.textContent=`GPU at step ${identity.step} · ${scope.held?'held':'running'}${passes['cohort-choose']!==undefined?' · seed acquisition':''}${intervals.length?'\n'+intervals.join(' · '):' · no cohort or draw intervals'}`;
+ }
  function counts(c){
+  const detail=c.radiusAtPick===undefined?'':` Radius at pick ${c.radiusAtPick} · fresh ${c.radiusCells} Fine cells. ${c.candidates} candidates / ${c.slots} slots.`;
   return `Step ${c.step} · picked at ${c.acquisitionStep}. `+
    `Original ${c.original} (${c.emittingOriginal} emitting, ${c.extinctiveOriginal} with extinction). `+
-   `Fresh ${c.fresh} (${c.emittingFresh} emitting, ${c.extinctiveFresh} with extinction). Shared ${c.overlap}.`;
+   `Fresh ${c.fresh} (${c.emittingFresh} emitting, ${c.extinctiveFresh} with extinction). Shared ${c.overlap}.`+detail;
  }
  function inspect(request){
   const next=runtime().setOpticalParticleLiveCohort(request);
@@ -105,8 +129,8 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
  const listeners={pointerdown:onDown,pointerup:onUp,pointercancel:onCancel,lostpointercapture:onCancel,click:onClick};
  return {
   update, operations:{setLiveCohortView,pickLiveCohort,reseedLiveCohort},
-  mount(root,invoke){
-   const pick=document.createElement('button'), reseed=document.createElement('button'),view=document.createElement('select'), status=document.createElement('p');
+  mount(root,invoke,mountTuning){
+   const pick=document.createElement('button'), reseed=document.createElement('button'),view=document.createElement('select'), status=document.createElement('p'),cost=document.createElement('p');
    pick.type=reseed.type='button';
    reseed.textContent='Reseed here';
    reseed.title='Hold the flame and acquire a new cohort around the last viewport click.';
@@ -130,13 +154,18 @@ export function createLiveCohortCockpit({runtime,session,document,record,playbac
    }));
    status.dataset.sourceCohortStatus='';
    status.style.margin='8px 0 0';
-   root.append(pick,reseed,view,status);
+   cost.dataset.sourceCohortTiming='';
+   cost.title='Sampled GPU intervals can include scheduling waits. These figures do not sum to whole-frame time.';
+   cost.style.cssText='margin:8px 0 0;font-size:.8em;white-space:pre-line;font-variant-numeric:tabular-nums;';
+   root.append(pick,reseed,view);
+   mountTuning();
+   root.append(status,cost);
    const marker=document.createElement('span');
    marker.style.cssText='position:absolute;z-index:6;pointer-events:none;width:13px;height:13px;'+
     'transform:translate(-50%,-50%);border:1px solid white;border-radius:50%;box-shadow:0 0 0 1px #202124;';
    marker.setAttribute('aria-hidden','true');
    viewport?.append(marker);
-   ui={pick,reseed,view,status,marker,invoke};
+   ui={pick,reseed,view,status,cost,marker,invoke};
    for(const [name,handler] of Object.entries(listeners))viewport?.addEventListener(name,handler,true);
    update();
   },

@@ -63,7 +63,7 @@ test('runtime configuration is requested once and shared', async () => {
   let calls = 0;
   const fetch = async (url, init) => {
     calls += 1;
-    assert.equal(url, '/api/runtime-config');
+    assert.equal(url, '/api/runtime-config?startup=1');
     assert.equal(init.cache, 'no-store');
     return {ok: true, json: async () => ({sam3: {mounted: false}, hybridSplatOverlayModuleUrl: null})};
   };
@@ -147,7 +147,7 @@ test('a hung startup offers a way to see the page after the watchdog', () => {
 
 test('the guard starts the runtime configuration request before the page module loads', async () => {
   let calls = 0;
-  const world = guardWorld({fetchImpl: async (url, init) => { calls += 1; assert.equal(url, '/api/runtime-config'); assert.equal(init.cache, 'no-store'); return {ok: true, json: async () => ({sam3: {mounted: true}})}; }});
+  const world = guardWorld({fetchImpl: async (url, init) => { calls += 1; assert.equal(url, '/api/runtime-config?startup=1'); assert.equal(init.cache, 'no-store'); return {ok: true, json: async () => ({sam3: {mounted: true}})}; }});
   assert.equal(calls, 1);
   const load = createRuntimeConfigLoader(async () => { throw new Error('the early request should be adopted'); }, world.window);
   assert.deepEqual((await load()).sam3, {mounted: true});

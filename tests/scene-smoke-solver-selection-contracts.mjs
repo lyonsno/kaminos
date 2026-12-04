@@ -10,7 +10,7 @@ for(const mode of ['unlit','point','distributed']) {
  let legacyCalls=0,sourceCalls=0;
  const uniforms=new Float32Array(400);uniforms[368]=2;
  const state={physicalColor:{}};
- const context={uniforms,state,encoder:{},currentFluid:1,options:{},
+ const context={liveLightingMode:()=>"strict",uniforms,state,encoder:{},currentFluid:1,options:{},
   distributedGroup:mode==='distributed'?{}:null,
   distributedFrame:{generation:7,frame:12,volumeReceivers:8192,directions:96},
   scenePointBindGroup:mode==='point'?{}:null,scenePointFrame:{generation:7,frame:12},

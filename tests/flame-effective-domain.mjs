@@ -3,6 +3,7 @@ import {integralReconstructionSettings} from '../volume-integral-reconstruction.
 import {reconstructionSourceChanges} from '../volume-reconstruction-pause.mjs';
 import {rayHistorySettings} from '../volume-history-allocation.mjs';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
+import {resolveAmbientBoundary} from '../volume-ambient-boundary.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 import{flamePoseInDomain,flamePoseToDomain,normalizeFlameEmitterPose,immersedControlsForFlamePose,flameDomainTranslationForAcceptedPose,effectiveFlameDomainControls}from'../scene-flame-emitter.mjs';
 import{buildSceneDocument,planSceneRestore}from'../scene-persistence-core.js';
@@ -47,7 +48,7 @@ test('the actual cockpit and core admission prefix keep a source suspended after
  const requested={resolution:96,gridHeightRatio:4,emitterSourceLaw:'immersed-source',immersedRadius:.2,immersedSpeed:.1,immersedFuel:.7,immersedTemperature:1,pressureSolver:'converged-open-top',projection:1,advectionScheme:'maccormack',commonGasTransport:true};
  const limits={maxStorageBufferBindingSize:128*1024*1024,maxBufferSize:256*1024*1024,maxTextureDimension3D:2048};
  const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8'),at=core.indexOf('    setControls(next) {'),end=core.indexOf('      const sourceStateResetNeeded',at),prefix=core.slice(at+'    setControls(next) {'.length,end);
- const backend={gridSize:96,gridHeight:192,gridShape:resolveGridHeight({gridHeightRatio:2},96),controlsSnapshot:{...requested,gridHeightRatio:2},state:{},device:{limits},resolveGridHeight,gridShapeAdmission,normalizeGridSize:Number,boundarySplatTelemetryControlSignature:()=>'',canonicalSourceControlSignature:()=>'',stripRetiredRaymarchControls:controls=>({controls}),applyRuntimeQualityControls:x=>x,updateRetiredRaymarchControlReceipt:()=>null};
+ const backend={resolveAmbientBoundary,productTransform:{scale:1},gridSize:96,gridHeight:192,gridShape:resolveGridHeight({gridHeightRatio:2},96),controlsSnapshot:{...requested,gridHeightRatio:2},state:{},device:{limits},resolveGridHeight,gridShapeAdmission,normalizeGridSize:Number,boundarySplatTelemetryControlSignature:()=>'',canonicalSourceControlSignature:()=>'',stripRetiredRaymarchControls:controls=>({controls}),applyRuntimeQualityControls:x=>x,updateRetiredRaymarchControlReceipt:()=>null};
  const acceptedControls=structuredClone(backend.controlsSnapshot);
  backend.resolveDisplayReconstruction=resolveDisplayReconstruction;
  Object.assign(backend,{gridTuningPlan,resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveWorldCalibration,productTransform:{scale:1}});

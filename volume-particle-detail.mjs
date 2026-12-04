@@ -29,8 +29,7 @@ struct ParticleDetailParams {
  controls:vec4<f32>, // x: strength, y: scale, z: coreShift, w: smokeCarve
  flags:vec4<f32>,    // x: burialFade, y: tapsMode (0=auto,1=1-tap,2=2-tap), z: spaceMode (0=carrier,1=world), w: advectY (world units, frozen when paused)
 }
-@group(0) @binding(15) var<storage,read> detailGenerations:array<u32>;
-@group(0) @binding(17) var<uniform> detailParams:ParticleDetailParams;
+@group(0) @binding(20) var<uniform> detailParams:ParticleDetailParams;
 @group(0) @binding(18) var detailVolume:texture_3d<f32>;
 @group(0) @binding(19) var detailSampler:sampler;
 
@@ -123,14 +122,17 @@ fn particleDetailVertex(
  return ParticleDetailVertex(uvwMid,uvwStep,vec4<f32>(effStrengthBase,baseLod,0.0,select(0.0,1.0,useTwo)));
 }
 
-// Attenuated-contrast burial demotion using carrier-peak optical signal (avoids skirt halos).
+// Attenuated-contrast burial demotion using unboosted carrier-peak optical signal (avoids skirt halos
+// and keeps 0-tap demotion invariant under stochastic overdraw thinning compensation).
 // Scales cutoff thresholds with detailBurialFade so any positive setting reaches true 0-tap skip on buried dim smoke.
-fn particleDetailBurialKeep(beforeTau:f32,peakLight:vec3<f32>,peakTau:f32)->f32{
+fn particleDetailBurialKeep(beforeTau:f32,peakLight:vec3<f32>,peakTau:f32,invThinScale:f32)->f32{
  let burialStrength=detailParams.flags.x;
  if(burialStrength<=0.0||beforeTau<=0.4){return 1.0;}
  let beforeVis=exp(-beforeTau);
- let visLight=max(peakLight.r,max(peakLight.g,peakLight.b))*beforeVis;
- let visSmoke=(1.0-exp(-peakTau))*beforeVis*detailParams.controls.w;
+ let rawLight=peakLight*invThinScale;
+ let rawTau=peakTau*invThinScale;
+ let visLight=max(rawLight.r,max(rawLight.g,rawLight.b))*beforeVis;
+ let visSmoke=(1.0-exp(-rawTau))*beforeVis*detailParams.controls.w;
  let visContrast=max(visLight,visSmoke);
  let hiCut=0.14*burialStrength;
  let loCut=0.025*burialStrength;
@@ -416,11 +418,10 @@ export function createParticleDetailResources(device,{size=64}={}){
    uniformData[7]=advectY;
    device.queue.writeBuffer(params,0,uniformData);
   },
-  entries(birthGenerations){
+  entries(){
    ensure();
    return [
-    {binding:15,resource:{buffer:birthGenerations}},
-    {binding:17,resource:{buffer:params}},
+    {binding:20,resource:{buffer:params}},
     {binding:18,resource:texture.createView({dimension:'3d'})},
     {binding:19,resource:sampler},
    ];

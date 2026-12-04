@@ -11,7 +11,7 @@ export function createRuntimeConfigLoader(fetchImpl = (...args) => fetch(...args
       const early = scope?.__kaminosEarlyRuntimeConfig;
       if (scope && '__kaminosEarlyRuntimeConfig' in scope) scope.__kaminosEarlyRuntimeConfig = null;
       pending = (async () => {
-        const response = await (early || fetchImpl('/api/runtime-config', {cache: 'no-store'}));
+        const response = await (early || fetchImpl('/api/runtime-config?startup=1', {cache: 'no-store'}));
         if (!response.ok) throw new Error(`runtime config ${response.status}`);
         return response.json();
       })();

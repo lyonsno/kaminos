@@ -1,7 +1,7 @@
 // Whether the page boots the fluid simulation. Ordinary scenes start without it; a URL
 // carrying fire intent (a saved flame recipe, a volume route or volume parameters) gets
-// it, and so does a saved-scene address (#scene=), since the scene may hold fire and its
-// restore waits for the volume route. fire=off and fire=on override.
+// it. On a saved-scene route the admitted document determines whether restore
+// needs the volume runtime. fire=off and fire=on override.
 // The current model's inexpensive built-in preview, derived from the committed
 // Reactant source recipe. Historical defaults remain in Git, not in live boot.
 export const SEMANTIC_FLAME_BASIN=Object.freeze({
@@ -10,7 +10,7 @@ export const SEMANTIC_FLAME_BASIN=Object.freeze({
   label:'Reactant preview',
 });
 
-export function fireAtBoot(params,hash=new URLSearchParams()){
+export function fireAtBoot(params,hash=new URLSearchParams(),restorePlan=null){
   const fire=params.get('fire');
   if(fire==='off')return {boot:false,reason:'fire=off'};
   if(fire==='on')return params.has('settings_preset')?{boot:true,reason:'fire=on'}:{boot:true,reason:'fire=on',basin:SEMANTIC_FLAME_BASIN.url};
@@ -18,7 +18,10 @@ export function fireAtBoot(params,hash=new URLSearchParams()){
   if(params.get('kaminos_volume_smoke')==='1')return {boot:true,reason:'kaminos_volume_smoke'};
   const key=[...params.keys()].find(name=>name.startsWith('volume_'));
   if(key)return {boot:true,reason:key};
-  if(hash.get('scene'))return {boot:true,reason:'saved scene'};
+  if(hash.get('scene')){
+    if(!restorePlan||restorePlan.composition||restorePlan.hasVolumePrimitiveScene)return {boot:true,reason:'saved scene'};
+    return {boot:false,reason:'saved scene has no fire'};
+  }
   return {boot:false,reason:'no fire in this page'};
 }
 

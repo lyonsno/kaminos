@@ -2745,13 +2745,24 @@ PIPELINE_MANIFEST_PATH = ROOT / "pipelines" / "asset-pipelines.json"
 PIPELINE_WITNESS_PATH = ROOT / "pipeline-witness.mjs"
 
 
-def runtime_config():
-    """Return runtime-only browser defaults for this dev server instance."""
+def runtime_config(*, startup=False):
+    """Return browser defaults, or the subset needed to start the editor."""
     module_url = (
         os.environ.get(HYBRID_SPLAT_OVERLAY_MODULE_URL_ENV)
         or os.environ.get(HYBRID_SPLAT_OVERLAY_MODULE_URL_ENV_LEGACY)
         or ""
     ).strip()
+    if startup:
+        # SAM's admission still determines shared device requirements. Other
+        # consumers ask for their package inventory and live Git state on demand.
+        sam = MODEL_INSTALLATIONS.browser_config(("sam3",))["sam3"]
+        pup = {"keepLoadedDefault": MODEL_INSTALLATIONS.pup_keep_loaded_default()} if MODEL_INSTALLATIONS.root("pup") else None
+        return {
+            "schema": "kaminos.startup-config.v0",
+            "hybridSplatOverlayModuleUrl": module_url or None,
+            "sam3": sam,
+            "pup": pup,
+        }
     return {
         "schema": "kaminos.runtime-config.v0",
         "hybridSplatOverlayModuleUrl": module_url or None,
@@ -4661,7 +4672,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         elif parsed.path == "/api/preferences":
             self.handle_preferences()
         elif parsed.path == "/api/runtime-config":
-            self.handle_runtime_config()
+            self.handle_runtime_config(parse_qs(parsed.query))
         elif parsed.path == "/api/gpu-queue-position":
             try:
                 config = json.loads(Path(os.environ["KAMINOS_TRELLIS_CONFIG"]).read_text())
@@ -4862,8 +4873,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         except OSError as error:
             self.send_json({"error": str(error)}, 500)
 
-    def handle_runtime_config(self):
-        self.send_json(runtime_config())
+    def handle_runtime_config(self, params):
+        self.send_json(runtime_config(startup=params.get("startup") == ["1"]))
 
     # The agent vantage drives a live page and returns its pictures, so it
     # answers only this machine at its own address: local tools without an

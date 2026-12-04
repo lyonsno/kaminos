@@ -41,7 +41,7 @@ test('live source membership separates movers, fresh soot and reused slots on a 
    carriers.set([1,1,soot,1],i+20);
   }
   const pick={point:[0,0],pixelScale:[100,100],radiusPixels:2};
-  async function observe(step,keys,picking,epoch=1){
+  async function observe(step,keys,picking,epoch=1,radiusCells=1){
    device.queue.writeBuffer(particles,0,carriers);
    device.queue.writeBuffer(birthGenerations,0,new Uint32Array(keys));
    const material={particles,birthGenerations,options,slots,domain,candidateIndex,identity:{epoch,step,frame:step}};
@@ -49,7 +49,7 @@ test('live source membership separates movers, fresh soot and reused slots on a 
    const baseline=transport.encode(encoder,{material,bundleBuffer:bundles,plan:{bundles:1,slots,instances:slots},profileWrites:()=>({})});
    assert.equal(baseline.reusedIndex,false);
    let submitted;
-   const next=cohort.encode(encoder,{material,pick:picking?pick:null,step,radiusCells:1,afterSubmit:cb=>{submitted=cb;}});
+   const next=cohort.encode(encoder,{material,pick:picking?pick:null,step,radiusCells,afterSubmit:cb=>{submitted=cb;}});
    device.queue.submit([encoder.finish()]);
    await submitted?.();
    return next.mask?cohort.read():next.status;
@@ -68,10 +68,13 @@ test('live source membership separates movers, fresh soot and reused slots on a 
    particle(2,.13,1,0);
    const later=await observe(2,[10,11,12,0]);
    assert.deepEqual([later.original,later.fresh,later.overlap,later.emittingOriginal,later.extinctiveOriginal],[2,2,1,0,2]);
-   const reused=await observe(3,[13,11,12,0]);
+   const widened=await observe(5,[10,11,12,0],false,1,10);
+   assert.deepEqual([widened.original,widened.fresh,widened.overlap],[2,3,2],'live radius edits change only the fresh gather');
+   assert.deepEqual([widened.radiusAtPick,widened.radiusCells],[1,10]);
+   const reused=await observe(6,[13,11,12,0]);
    assert.equal(reused.phase,'seed-lost');
    assert.deepEqual([reused.original,reused.fresh,reused.overlap],[1,0,0]);
-   const expired=await observe(4,[10,11,12,0],false,2);
+   const expired=await observe(7,[10,11,12,0],false,2);
    assert.equal(expired.phase,'expired');
   }finally{
    await device.queue.onSubmittedWorkDone();
