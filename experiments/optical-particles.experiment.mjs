@@ -1,6 +1,8 @@
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
 import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mjs';
 import {createParticleIntegralDirection} from './particle-integral-direction.mjs';
+
+import {createWorkerParticleExperiment} from './worker-particle-controls.mjs';
 import {opticalParticleSettings} from '../volume-optical-particles.mjs';
 import {particleProposalShares} from '../volume-particle-acquisition.mjs';
 import {PARTICLE_WORK_FLAGS} from '../volume-particle-work.mjs';
@@ -41,6 +43,8 @@ function inactiveControls(settings,inspectingNeighbors){
    ]);
 }
 export default {
+ createWorker:createWorkerParticleExperiment,
+
  id:'optical-particles',title:'A Reactive Lagrangian Optical Integrator for Subgrid Flame Super-Resolution',
  async create({host,inputs={},record,updateInputs}){
   let settings=opticalParticleSettings({enabled:true,...inputs.particles});

@@ -123,6 +123,7 @@ body[data-scene-gi-diagnostic="true"] #kaminos-volume-canvas { opacity:0 !import
 .navigation-input select { border:0; background:transparent; color:#bbb; font:inherit; }
 #navigation-hint { position:absolute; bottom:10px; left:280px; max-width:calc(100% - 420px); z-index:10; color:#888; text-shadow:0 1px 3px #000; pointer-events:none; font:10px 'SF Mono',monospace; }
 #navigation-hint[data-active="true"] { color:#f4c176; }
+body.scene-worker-page #navigation-hint { left:12px; bottom:64px; max-width:calc(100% - 24px); }
 @media (max-width: 760px) { #navigation-hint { left:12px; bottom:70px; max-width:calc(100% - 24px); } }
 canvas { display: block; }
 #volume-authored-mix-panel { position: relative; flex: 0 0 min(388px, 30vw); width: min(388px, 30vw); min-width: 320px; height: 100vh; display: flex; background: rgba(13,15,16,0.96); border-left: 1px solid #2c3437; overflow: hidden; }
@@ -2864,6 +2865,7 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
 }
 </script>
 
+<template id="kaminos-legacy-page-module">
 <script type="module">
 import {waterDomainPose,checkedWaterDomainPose,waterDomainSampling} from './authored-water-domain.mjs';
 import {authoredMlsCellSize,authoredMlsParticleVolume} from './authored-mls-water.mjs';
@@ -2877,10 +2879,9 @@ import {createRecordingSink} from './recording-mp4.mjs';
 import {installRenderOutput} from './render-output-ui.mjs';
 import { settleStartupVeil } from './startup-veil.mjs';
 import {createSceneLoadingGeometry} from './scene-loading-geometry.mjs';
-import { createEnvironmentLoader } from './scene-environment-loader.mjs';
 import {loadEnvironmentTexture} from './scene-environment-texture.mjs';
-import {applySceneEnvironmentMap} from './scene-environment-map.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
+import {createSceneRecoveryResourceCallbacks} from './scene-recovery-resources.mjs';
 window.kaminosStartup?.phase('Preparing application');
 // Adopt the <head> guard's early runtime-config request (startup-veil-guard.js).
 loadStartupRuntimeConfig().catch(() => {});
@@ -2889,6 +2890,9 @@ import * as THREE from 'three';
 import { parsePlyPointCloud, createSplatPointSubsetGeometry, replaceSplatPointGeometry, splatPointInsideCrop, chooseSplatCropFrame } from './splat-point-cloud.mjs';
 import { createFireLightFieldShadow, renderFireShadowBatch } from './fire-light-field-shadow.mjs';
 import { createFireShadowCasters } from './fire-shadow-casters.mjs';
+import {createSceneFireLightReceiver} from './scene-fire-light-receiver.mjs';
+import {mountSceneRadianceResources} from './scene-radiance-resource-mount.mjs';
+import {createSceneGlbLoader} from './scene-glb-loader.mjs';
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from './volume-physics-appearance.mjs';
 import { applyVolumeControlDescriptions, volumeControlTooltip } from './volume-control-descriptions.mjs';
 applyVolumeControlDescriptions(document);
@@ -2901,8 +2905,6 @@ import {bloom} from './scene-bloom-node.mjs';
 import {installSceneBloomControls} from './scene-bloom-controls.mjs';
 import {installSceneReflectionControls} from './scene-reflection-controls.mjs';
 import { pass, mrt, normalView, positionViewDirection, vec2, vec3, vec4, mix, float, uniform, texture, pmremTexture, packNormalToRGB, unpackRGBToNormal, sample, positionView, convertToTexture, viewportUV, screenUV, builtinAOContext, step, floor, mod, getViewPosition, cameraProjectionMatrixInverse, cameraWorldMatrix, Fn, agxToneMapping } from 'three/tsl';
-import { configureMaterialSideAODepth } from './scene-ao-depth.mjs';
-import { createSceneGI } from './scene-gi.mjs';
 import { compileSceneLighting, createLightingPreparation } from './scene-lighting-compile.mjs';
 import { createFireShadowSettings } from './fire-shadow-settings.mjs';
 import {createFireLightingHistory} from './fire-lighting-history.mjs';
@@ -2911,8 +2913,6 @@ import { installRenderingNumberControls } from './rendering-number-controls.mjs'
 import { organizeFireRenderingPanel } from './fire-rendering-panel.mjs';
 import { readFireShadowSceneSettings, fireShadowSceneRoute } from './fire-shadow-scene-settings.mjs';
 import { resolveSceneGIControlState, calibrateSceneGISettingsForBounds } from './scene-gi-settings.mjs';
-import { aoCompute } from './lib/addons/tsl/display/GTAOComputeNode.js';
-import { denoise } from './lib/addons/tsl/display/DenoiseNode.js';
 import {collisionVoxelInstances,createGpuCollisionVoxelMesh} from './scene-collision-debug.mjs';
 import {authorFireObjects,fireControlOwner,FIRE_DOMAIN_ID,projectFireSettingsToSchema,runtimeFireSettings,checkedFireSourceRecord,flameSourceInputs} from './scene-fire-domain.mjs';
 import { createFlameAuthoring, createFlameInspector, flameControlDisplayValue, portableFlamePreset, flamePresetRadius, flamePresetForLocalControls } from './flame-authoring.mjs';
@@ -2929,9 +2929,10 @@ import { opticalSteppingConfig } from './volume-optical-native.mjs';
 import { rayHistorySettings } from './volume-history-allocation.mjs';
 import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, LOCAL_LIQUID_EMITTER_SOURCE, LOCAL_LIQUID_EMITTER_TYPE, LOCAL_LIQUID_EMITTER_CAPACITY, LOCAL_LIQUID_EMITTER_SCHEMA, normalizeLocalLiquidEmitter, normalizeLocalLiquidEmitterPose } from './local-liquid-setup.mjs';
 import { DEFAULT_WATER_EMITTER, createLocalLiquidEmitterObject, createLocalLiquidEmitterSceneRecord, localLiquidRuntimeSourceState, mergeAndValidateLocalLiquidEmitterPose } from './local-liquid-scene-object.mjs';
+import {createAuthoredWaterExperimentHost} from './authored-water-experiment-host.mjs';
 import {createAuthoredWaterFeature} from './authored-water-feature.mjs';
 import { createWorkingScene } from './working-scene.mjs';
-import {createSceneObjectRecord} from './scene-object-record.mjs';
+import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from './scene-authored-runtime.mjs';
 import {createSceneRecordOperations} from './scene-record-operations.mjs';
 import {FIRE_UNIT_TYPE,FIRE_UNIT_SOURCE,checkedFireUnitRecord,checkedFireUnitPose,moveLinkedFireEmitter} from './fire-unit-record.mjs';
 import {createFireUnitObject} from './fire-unit-runtime.mjs';
@@ -3361,18 +3362,17 @@ const {
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader as ThreeGLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { AssetKTX2Loader as KTX2Loader } from './asset-ktx2-loader.mjs';
-import {configureAssetTextures} from './asset-texture-support.mjs';
+import {createSceneGltfLoaderClass} from './scene-gltf-loader.mjs';
+import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './volume-runtime-control-values.mjs';
+import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from './scene-object-state.mjs';
 import {loadBrazierRoom} from './brazier-room.mjs';
-import { trellisSurfelsGLTFPlugin, configureSurfelRendering } from './trellis-surfels.mjs';
-import {surfaceFieldMaterialsGLTFPlugin} from './surface-field-material.mjs';
-import {surfaceSplatsGLTFPlugin,isSurfaceSplatResolve} from './surface-splat-object.mjs';
+import { configureSurfelRendering } from './trellis-surfels.mjs';
+import {isSurfaceSplatResolve} from './surface-splat-object.mjs';
 import { createGiProxyRegistry } from './scene-gi-proxies.mjs';
 import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyLodController, allocateSceneBeautyLods, allocateShadowCasterLods, allocateColliderLods, screenPixelError, selectFootprintTier, voxelSolidError, selectColliderTier, bakeRungMeshesToRootSpace, formatLodBudgetReadout } from './scene-lod-budget.mjs';
 import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './scene-gi-proxy-settings.mjs';
 // Every GLB this page loads understands TRELLIS surfel assets (trellis-surfels.mjs); other GLBs are unaffected.
-class GLTFLoader extends ThreeGLTFLoader { constructor(manager) { super(manager); this.register(trellisSurfelsGLTFPlugin(THREE)); this.register(surfaceFieldMaterialsGLTFPlugin); this.register(surfaceSplatsGLTFPlugin); configureAssetTextures(this,renderer,()=>new KTX2Loader(manager)); } }
+const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
 // Surfel detail follows the drawing buffer's real height (backing pixels), read at every LOD update.
 configureSurfelRendering({ viewportHeight: () => { try { return renderer?.domElement?.height || 0; } catch { return 0; } } });
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
@@ -3432,9 +3432,10 @@ import {createAuthoringAssets,installAuthoringAssets} from './authoring-assets.m
 import {readAssetBytes} from './asset-input-preparation.mjs';
 import {createSf3dAuthoringGeneration} from './authoring-generation.mjs';
 import {createTrellisAuthoringGeneration,installMeshModelChoice,withExpressSnapshot} from './authoring-trellis-generation.mjs';
-import {createTrellisPageAuthoringGeneration,prepareImageForTrellis,describeTrellisInput} from './authoring-trellis-page.mjs';
+import {createTrellisPageAuthoringGeneration} from './authoring-trellis-page.mjs';
+import {createTrellisAuthoringOperation} from './authoring-trellis-operation.mjs';
+import {createTrellisAuthoringPersistence} from './authoring-trellis-persistence.mjs';
 import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from './authoring-pipeline-result.mjs';
-import {applySceneEnvironmentBackground} from './scene-environment-background.mjs';
 import {readFireRendering,restoreFireRendering,checkedFireRendering} from './scene-fire-render-settings.mjs';
 import {createKilnRecipeStore} from './inference-kiln-selection.mjs';
 import {installGenerateLayout} from './authoring-generate-layout.mjs';
@@ -3442,12 +3443,18 @@ import {createImageIterationHistory,installImageIterationHistory} from './author
 import {installBrowseLayout} from './authoring-browse-layout.mjs';
 import {createAppFrameSource} from './app-frame-source.mjs';
 import {renderComparedViewport} from './viewport-comparison.mjs';
-import {createSceneFrameComposition} from './scene-frame-composition.mjs';
+import {createSceneFrameRuntime} from './scene-frame-runtime.mjs';
+import {createSceneRenderResources} from './scene-render-resources.mjs';
+import {createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS} from './scene-appearance-resources.mjs';
+import {createSceneDisplayOwner} from './scene-display-owner.mjs';
+import {createSceneDrawRuntime} from './scene-draw-runtime.mjs';
+import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
 import {fireAtBoot,createFluidBoot} from './fire-boot.mjs';
 import {prepareAssetGeometryOffThread,snapshotAssetGeometry,prepareAssetBoundsOffThread,createAssetBoundsCache,captureAssetBoundsState,assetBoundsStateMatches} from './asset-geometry-preparation.mjs';
 import {createAuthoringPromptExpansion,installAuthoringPromptExpansion,authoringPromptWeightRoot} from './authoring-prompt-expansion.mjs';
-import {createKleinAuthoringImageGeneration,installKleinImageGeneration,createForegroundHandoff,runWithKilnHandoff,sharedDeviceHostRequirements,authoringImageWeightRoot,readPngProvenance} from './authoring-image-generation.mjs';
+import {createKleinAuthoringImageGeneration,installKleinImageGeneration,createForegroundHandoff,runWithKilnHandoff,sharedDeviceHostRequirements,readPngProvenance} from './authoring-image-generation.mjs';
+import {createAuthoringImageServingOptions} from './authoring-image-serving.mjs';
 import {createImagePreparation} from './authoring-image-preparation.mjs';
 import {sharedGpuBufferRequirements as assetGenerationBufferRequirements} from './sf3d-host-device.mjs';
 import {checkedViewportDisplay,syncSceneHelperVisibility} from './viewport-display-settings.mjs';
@@ -4347,6 +4354,7 @@ function createPageSceneDocumentSession(options = {}) {
 const sceneDocument = createPageSceneDocumentSession();
 
 const waterFeature = createAuthoredWaterFeature({
+  loadExperiment:createAuthoredWaterExperimentHost,
   services:()=>({renderer,scene,camera,pipeline:renderPipeline,device:sharedGpu?.device,
     readColliders:()=>workingScene.objects,redraw:()=>window._kaminosDirty?.(),
     getDisplayPolicy:()=>getLocalLiquidDisplayPolicy?.(),decorateOutput:output=>selectionFeedback.output(output)}),
@@ -5557,11 +5565,7 @@ function removeGreenroomPreviewObject({ dispose = true } = {}) {
 }
 
 function sceneObjectTransformState(object) {
-  return {
-    position: object?.position?.toArray?.() || [0, 0, 0],
-    rotation: object?.rotation ? [object.rotation.x, object.rotation.y, object.rotation.z] : [0, 0, 0],
-    scale: object?.scale?.toArray?.() || [1, 1, 1],
-  };
+  return sharedSceneObjectTransformState(object);
 }
 
 function identitySceneTransform() {
@@ -5851,10 +5855,7 @@ function cloneTransformState(transform = {}) {
 }
 
 function applySceneObjectTransformState(object, transform = {}) {
-  if (!object) return;
-  object.position.fromArray(Array.isArray(transform.position) ? transform.position : [0, 0, 0]);
-  object.rotation.set(...(Array.isArray(transform.rotation) ? transform.rotation : [0, 0, 0]));
-  object.scale.fromArray(Array.isArray(transform.scale) ? transform.scale : [1, 1, 1]);
+  return sharedApplySceneObjectTransformState(object, transform);
 }
 
 function defaultSplatCorrection() {
@@ -7386,15 +7387,8 @@ function registerWorkbenchSceneObject(object, metadata) {
 }
 
 function registerSceneObject(object, metadata = {}, {activate = true} = {}) {
-  const id = String(metadata.id || makeSceneObjectId(metadata.type || 'object'));
-  const sceneTransform = metadata.type === 'splat'
-    ? cloneTransformState(metadata.sceneTransform || metadata.transform || sceneObjectTransformState(object))
-    : null;
-  const record = createSceneObjectRecord(object, metadata, {id, sceneTransform});
-  const admitted = sceneMembership.admit(record, {activate,
-    group:metadata.groupLabel?{label:metadata.groupLabel,source:metadata.groupSource??metadata.source,select:false}:null});
-  sceneDocument.authoringChanged();
-  return admitted;
+  return registerAuthoredSceneObject(object,metadata,{createId:kind=>makeSceneObjectId(kind),copyTransform:value=>cloneTransformState(value),
+    readTransform:root=>sceneObjectTransformState(root),membership:()=>sceneMembership,changed:()=>sceneDocument.authoringChanged()},{activate});
 }
 
 window.selectSceneField=function(id,options={}) {
@@ -10683,76 +10677,33 @@ document.getElementById('sidebar')?.addEventListener('input', saveSettings);
 document.getElementById('sidebar')?.addEventListener('change', saveSettings);
 
 // --- HDR Environments ---
-const HDR_ENVS = {
-  studio: {
-    label: 'Studio',
-    url: './assets/hdr/studio_small_09_1k.hdr',
-    previewUrl: './assets/hdr/studio_small_09_128.hdr',
-    // Noah's interim viewing defaults (2026-10-07), until the new lighting lands.
-    exposure: 1.1,
-    intensity: 0.7,
-  },
-  sunset: {
-    label: 'Sunset',
-    url: './assets/hdr/kloofendal_48d_partly_cloudy_puresky_1k.hdr',
-    previewUrl: './assets/hdr/kloofendal_48d_partly_cloudy_puresky_128.hdr',
-    exposure: 1.2,
-    intensity: 1.0,
-  },
-  warehouse: {
-    label: 'Warehouse',
-    url: './assets/hdr/empty_warehouse_01_1k.hdr',
-    previewUrl: './assets/hdr/empty_warehouse_01_128.hdr',
-    exposure: 1.4,
-    intensity: 1.2,
-  },
-  courtyard: {
-    label: 'Courtyard',
-    url: './assets/hdr/royal_esplanade_1k.hdr',
-    previewUrl: './assets/hdr/royal_esplanade_128.hdr',
-    exposure: 1.0,
-    intensity: 1.0,
-  },
-  night: {
-    label: 'Night',
-    url: './assets/hdr/moonlit_golf_1k.hdr',
-    previewUrl: './assets/hdr/moonlit_golf_128.hdr',
-    exposure: 2.0,
-    intensity: 1.5,
-  },
-  neutral: {
-    label: 'Neutral',
-    url: null, // procedural
-    exposure: 1.5,
-    intensity: 1.0,
-  },
-};
+const HDR_ENVS = SCENE_HDR_PRESETS;
 
 const sceneAO=createSceneAOState();
 let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
-let pendingEnvironmentTarget, neutralEnvironmentMap;
-const environmentLoader = createEnvironmentLoader({
-  presets: HDR_ENVS,
-  async load(url) {
-    const owner=pmremGenerator;
-    const texture=await loadEnvironmentTexture(url);
-    const current=()=>owner===pmremGenerator&&!deviceRecoveryHeld();
-    const generator=new THREE.PMREMGenerator(renderer);
-    const prepare=()=>generator.fromEquirectangularProgressive(texture,{isCurrent:current,
-      withRenderer:operation=>sceneLightingPreparation?sceneLightingPreparation.withRenderer(operation):operation()});
-    try {
-      if(!current())throw Error('Environment device retired');
-      const target=await prepare();
-      // Cache eviction/recovery owns the entire target, including its GPU image.
-      const map=target.texture;map.addEventListener('dispose',()=>target.dispose());return map;
-    } finally {texture.dispose();generator.dispose();}
+let neutralEnvironmentMap;
+const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:()=>scene,readRenderer:()=>renderer,readPMREM:()=>pmremGenerator,
+  environmentState:sceneEnvironment,readEntries:()=>workingScene.objects,
+  readArrival:()=>({...arrivalLightingState,matchedFlameEv:!window.__kaminosVolumePrototype&&document.getElementById('rendering-match-flame-camera')?.checked?Number(document.getElementById('volume-physical-exposure')?.value):0}),
+  readGround:()=>({distributed:fireLightFieldRouteParams().get('volume_light_field_distributed')==='1'}),
+  readStudio:()=>({records:arrivalLightingState.plan?.lights,enabled:arrivalLightingState.studioLightsEnabled}),
+  readLighting:()=>{
+    const params=new URLSearchParams(location.search);
+    return {aoSettings:sceneAO.read(),aoIntensityValue:effectiveAOIntensity(),
+      giOptions:{reflections:{enabled:params.get('scene_reflections')==='1'},filterImplementation:params.get('lighting_filter')==='separate'?'separate':'shared',surfaceReuse:params.get('lighting_surface_reuse')!=='0',sourceComparison:params.get('experiment')==='gi-source-study'}};
   },
-  apply: map => applyEnvMap(map, readEnvironmentRecipe().intensity),
-  fallback: () => neutralEnvironmentMap ||= createProceduralEnv(),
-  placeholder: () => (pendingEnvironmentTarget ||= createPendingEnvironment()).texture,
+  loadHDR:loadEnvironmentTexture,createPlaceholderTarget:createPendingEnvironment,
+  prepareHDR:async(texture,isCurrent)=>{
+    const generator=new THREE.PMREMGenerator(renderer);
+    try{return await generator.fromEquirectangularProgressive(texture,{isCurrent:()=>isCurrent()&&!deviceRecoveryHeld(),
+      withRenderer:operation=>sceneLightingPreparation?sceneLightingPreparation.withRenderer(operation):operation()});}
+    finally{generator.dispose();}
+  },
+  mapApplied:map=>{currentEnvMap=map;neutralEnvironmentMap=sceneAppearanceResources.neutralMap;},
+  redraw:()=>window._kaminosDirty?.(),
   changed(state) {
     const label = HDR_ENVS[state.name]?.label || 'Environment';
     const el = document.getElementById('env-loading');
@@ -10771,6 +10722,7 @@ const environmentLoader = createEnvironmentLoader({
     }
   },
 });
+const environmentLoader=sceneAppearanceResources.environment;
 window.kaminosEnvironmentLoading = {state: environmentLoader.read, whenSettled: environmentLoader.whenSettled};
 
 let loadingTelemetryHideTimer = null;
@@ -10834,6 +10786,7 @@ let samImageTools = null;
 let samImageToolsPromise = null;
 
 async function ensureSamImageTools() {
+  assertLegacyPageGpuOwner();
   if (samImageToolsPromise) return samImageToolsPromise;
   samImageToolsPromise = (async () => {
     await sceneInitialization;
@@ -10899,439 +10852,19 @@ window.addEventListener('pagehide', () => {
 // device) at the world position reconstructed from the scene prepass depth,
 // then adds the response to the post-AO scene color.
 // Identity: world-position-fire-light-field-receiver-pass-v0
-function createFireLightFieldReceiverPass(baseOutputNode, sceneDepthNode, sceneNormalNode) {
-  const FIRE_LIGHT_FIELD_PASS_IDENTITY = 'world-position-fire-light-field-receiver-pass-v0';
-  const FIRE_LIGHT_FIELD_ATLAS_IDENTITY = 'gpu-fire-irradiance-lattice-atlas-v0';
-  const FIRE_LIGHT_FIELD_MASK_AUTHORITY = 'scene-prepass-depth-world-position-normal-material-v0';
-  const routeParams = fireLightFieldRouteParams();
-  const blackAtlasTexture = sharedGpu.device.createTexture({
-    label: 'kaminos fire light field black atlas placeholder',
-    size: { width: 1, height: 1, depthOrArrayLayers: 1 },
-    format: 'rgba16float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  const atlasExternalTexture = new THREE.ExternalTexture(blackAtlasTexture);
-  atlasExternalTexture.image = { width: 1, height: 1, depth: 1 };
-  atlasExternalTexture.format = THREE.RGBAFormat;
-  atlasExternalTexture.type = THREE.HalfFloatType;
-  atlasExternalTexture.colorSpace = THREE.NoColorSpace;
-  atlasExternalTexture.minFilter = THREE.LinearFilter;
-  atlasExternalTexture.magFilter = THREE.LinearFilter;
-  atlasExternalTexture.generateMipmaps = false;
-
-  const routeStrength = parseFloat(routeParams.get('volume_light_field_strength') ?? '');
-  const baseStrength = Number.isFinite(routeStrength) ? Math.max(0, routeStrength) : 1.0;
-  const routeFarStrength = parseFloat(routeParams.get('volume_light_field_far') ?? '');
-  const baseFarStrength = Number.isFinite(routeFarStrength) ? Math.max(0, routeFarStrength) : 1.0;
-  const debugView = routeParams.get('volume_light_field_debug') || '';
-  const fireLightFieldStrength = uniform(0.0);
-  const farFieldStrength = uniform(baseFarStrength);
-  const blackMetaTexture = sharedGpu.device.createTexture({
-    label: 'kaminos fire light field black meta placeholder',
-    size: { width: 4, height: 1, depthOrArrayLayers: 1 },
-    format: 'rgba16float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  const metaExternalTexture = new THREE.ExternalTexture(blackMetaTexture);
-  metaExternalTexture.image = { width: 4, height: 1, depth: 1 };
-  metaExternalTexture.format = THREE.RGBAFormat;
-  metaExternalTexture.type = THREE.HalfFloatType;
-  metaExternalTexture.colorSpace = THREE.NoColorSpace;
-  metaExternalTexture.minFilter = THREE.NearestFilter;
-  metaExternalTexture.magFilter = THREE.NearestFilter;
-  metaExternalTexture.generateMipmaps = false;
-  const metaTextureNode = texture(metaExternalTexture);
-  const isolateMix = uniform(isFireLightFieldIsolateRoute(routeParams) ? 1.0 : 0.0);
-  const atlasGrid = uniform(32.0);
-  const atlasGridY = uniform(64.0);
-  const fieldWorldMin = uniform(new THREE.Vector3(-1, -1, -1));
-  const fieldWorldMax = uniform(new THREE.Vector3(1, 3, 1));
-  const fieldCellPitch = uniform(2.0 / 32.0);
-  const atlasTilesX = uniform(8.0);
-  const atlasTexelSize = uniform(new THREE.Vector2(1 / 256, 1 / 128));
-
-  const atlasTextureNode = texture(atlasExternalTexture);
-  const depthSampleNode = sceneDepthNode.sample(viewportUV).r;
-  // The output pass renders with a fullscreen quad camera, so the TSL
-  // cameraProjectionMatrixInverse/cameraWorldMatrix nodes would resolve to the
-  // quad's ortho camera. Bind the scene camera's matrices explicitly and
-  // refresh them every frame in update(), the same way GTAO does.
-  const sceneProjectionMatrixInverse = uniform(new THREE.Matrix4());
-  const sceneCameraWorldMatrix = uniform(new THREE.Matrix4());
-  const viewPositionNode = getViewPosition(viewportUV, depthSampleNode, sceneProjectionMatrixInverse);
-  const worldPositionNode = sceneCameraWorldMatrix.mul(vec4(viewPositionNode, 1.0)).xyz;
-
-  // Trilinear sample of the rectangular equal-pitch lattice through its 2D tile atlas.
-  const sampleLatticeAt = (positionNode) => {
-    const uvw = positionNode.sub(fieldWorldMin).div(fieldWorldMax.sub(fieldWorldMin)).clamp(vec3(0.0), vec3(1.0));
-    const sliceCoord = uvw.z.mul(atlasGrid).sub(0.5);
-    const slice0 = floor(sliceCoord).clamp(float(0.0), atlasGrid.sub(1.0));
-    const slice1 = slice0.add(1.0).clamp(float(0.0), atlasGrid.sub(1.0));
-    const sliceMix = sliceCoord.sub(slice0).clamp(0.0, 1.0);
-    const inTileTexel = vec2(uvw.x.mul(atlasGrid), uvw.y.mul(atlasGridY)).clamp(vec2(0.5), vec2(atlasGrid, atlasGridY).sub(0.5));
-    const atlasUvForSlice = (sliceIndex) => {
-      const tileX = mod(sliceIndex, atlasTilesX);
-      const tileY = floor(sliceIndex.div(atlasTilesX));
-      return vec2(
-        tileX.mul(atlasGrid).add(inTileTexel.x),
-        tileY.mul(atlasGridY).add(inTileTexel.y)
-      ).mul(atlasTexelSize);
-    };
-    return mix(
-      atlasTextureNode.sample(atlasUvForSlice(slice0)),
-      atlasTextureNode.sample(atlasUvForSlice(slice1)),
-      sliceMix
-    );
-  };
-  const latticeUvw = worldPositionNode.sub(fieldWorldMin).div(fieldWorldMax.sub(fieldWorldMin)).clamp(vec3(0.0), vec3(1.0));
-  const latticeSample = sampleLatticeAt(worldPositionNode);
-
-  // Directional shading: the irradiance field's luminance gradient points
-  // toward the fire, so central differences over one lattice cell recover the
-  // incident light direction at every receiver pixel. Shading with true
-  // N.L against this direction replaces the earlier camera-facing stand-in,
-  // which lit surfaces by screen orientation instead of the fire-to-surface
-  // vector (operator-reported as proximity glow with no above/below response).
-  const lumaWeights = vec3(0.2126, 0.7152, 0.0722);
-  const gradientEps = fieldCellPitch;
-  const lumaAt = (positionNode) => sampleLatticeAt(positionNode).rgb.dot(lumaWeights);
-  // Analytic far field: the diffusion lattice only carries light ~4 cells
-  // from the flame body, which reads as a flashlight pointing straight up.
-  // The producer reduces the live field to centroid/power/color each frame
-  // (fire-irradiance-far-field-meta-v0); receivers add a true 1/r^2 radial
-  // term from that center, N.L shaded and NOT clipped to the lattice box,
-  // so side walls and out-of-box geometry receive real fire light.
-  const metaCore = metaTextureNode.sample(vec2(0.125, 0.5));
-  const metaColor = metaTextureNode.sample(vec2(0.375, 0.5));
-  const emissionCenter = metaTextureNode.sample(vec2(0.625, 0.5));
-  const emissionVariance = metaTextureNode.sample(vec2(0.875, 0.5));
-  const emissionWorldCenter = fieldWorldMin.add(emissionCenter.xyz.mul(fieldWorldMax.sub(fieldWorldMin)));
-  const emissionWorldRadius = emissionVariance.xyz.mul(fieldWorldMax.sub(fieldWorldMin).pow(2)).dot(vec3(1)).max(0).sqrt().mul(2).mul(emissionCenter.w);
-  const fireCenterWorld = fieldWorldMin.add(metaCore.xyz.mul(fieldWorldMax.sub(fieldWorldMin)));
-  const firePower = metaCore.w;
-  // Fire light arriving at a world point with a surface normal, before shadow
-  // and any screen-only masking. Shared by the receiver pixels and by
-  // world-point probes, so both see exactly the same light.
-  const fireLightAt = (positionNode, normalNode) => {
-    // Directional shading: the irradiance field's luminance gradient points
-    // toward the fire, so central differences over one lattice cell recover the
-    // incident light direction at every receiver. Shading with true N.L against
-    // this direction replaces the earlier camera-facing stand-in, which lit
-    // surfaces by screen orientation instead of the fire-to-surface vector
-    // (operator-reported as proximity glow with no above/below response).
-    const latticeGradient = vec3(
-      lumaAt(positionNode.add(vec3(gradientEps, 0.0, 0.0))).sub(lumaAt(positionNode.sub(vec3(gradientEps, 0.0, 0.0)))),
-      lumaAt(positionNode.add(vec3(0.0, gradientEps, 0.0))).sub(lumaAt(positionNode.sub(vec3(0.0, gradientEps, 0.0)))),
-      lumaAt(positionNode.add(vec3(0.0, 0.0, gradientEps))).sub(lumaAt(positionNode.sub(vec3(0.0, 0.0, gradientEps))))
-    );
-    const gradientLength = latticeGradient.length();
-    const lightDirection = latticeGradient.div(gradientLength.max(1e-6));
-    // Outside the lattice box, attenuate continuously with exterior distance so
-    // nearby receivers keep light while the far scene falls off.
-    const exteriorNode = fieldWorldMin.sub(positionNode).max(positionNode.sub(fieldWorldMax)).max(vec3(0.0));
-    const exteriorDistance = exteriorNode.length();
-    const exteriorFalloff = float(1.0).div(
-      exteriorDistance.mul(exteriorDistance).mul(3.0).add(exteriorDistance.mul(1.5)).add(1.0)
-    );
-    // Half-wrapped N.L keeps soft fill on grazing surfaces while giving the
-    // above/below/beside response; where the gradient is too weak to trust
-    // (deep outside the field, or dead-flat regions) fall back to isotropic.
-    const wrappedNdotL = normalNode.dot(lightDirection).mul(0.5).add(0.5).pow(2.0);
-    const gradientConfidence = gradientLength.smoothstep(0.00002, 0.0005);
-    const directionalResponse = mix(float(1.0), wrappedNdotL.mul(0.9).add(0.1), gradientConfidence);
-    const farVector = fireCenterWorld.sub(positionNode);
-    const farDistanceSq = farVector.dot(farVector);
-    const farDirection = farVector.div(farDistanceSq.sqrt().max(1e-5));
-    const farNdotL = normalNode.dot(farDirection).mul(0.5).add(0.5).pow(2.0);
-    // Soft-saturate the radial term (Reinhard) so a large bright fire raises
-    // the wash sublinearly instead of flooding the scene flat: falloff shape
-    // survives because the compression is monotonic in the raw term.
-    const farRadialRaw = firePower.mul(0.006).div(farDistanceSq.mul(2.5).add(0.25));
-    const farRadial = farRadialRaw.div(farRadialRaw.mul(1.5).add(1.0));
-    const farSignal = metaColor.rgb.mul(farRadial).mul(farNdotL).mul(farFieldStrength);
-    const nearSignal = sampleLatticeAt(positionNode).rgb
-      .mul(exteriorFalloff)
-      .mul(directionalResponse);
-    return { signal: nearSignal.add(farSignal), lightDirection, gradientConfidence, wrappedNdotL, directionalResponse, exteriorFalloff, farSignal };
-  };
-  // Only the native clear depth is background. A .999 cutoff rejects real
-  // surfaces ~9.1 units away with this camera's .01/100 near/far planes,
-  // sweeping a false lighting boundary across the kiln during camera dolly.
-  const backgroundMask = float(1.0).sub(step(float(1.0), depthSampleNode));
-  const normalSampleNode = sceneNormalNode.sample(viewportUV).rgb.normalize();
-  // The prepass stores view-space normals; rotate into world space with the
-  // scene camera's world matrix (w = 0 keeps it a pure rotation).
-  const worldNormalNode = sceneCameraWorldMatrix.mul(vec4(normalSampleNode, 0.0)).xyz.normalize();
-  const materialResponse = baseOutputNode.rgb.mul(0.65).add(vec3(0.35));
-  const fireShadow = createFireLightFieldShadow({renderer,scene,
-    sourceNode:fireCenterWorld,receiverNode:worldPositionNode,normalNode:worldNormalNode,
-    requested:routeParams.get('volume_light_field_shadows') === '1'});
-  const fireShadowCasters = createFireShadowCasters({scene, giProxies: sceneGiProxies, enabled: false});
-  const renderFireShadow = () => {
-    const lf = passState.lightField;
-    const flameBox = Array.isArray(lf?.worldMin) && Array.isArray(lf?.worldMax)
-      ? {min: lf.worldMin, max: lf.worldMax}
-      : undefined;
-    renderFireShadowBatch({scene, shadows: [fireShadow], casterScene: fireShadowCasters, flameBox});
-  };
-  const fireShadowVisibility = fireShadow.visibility;
-  const pixelLight = fireLightAt(worldPositionNode, worldNormalNode);
-  const { lightDirection, gradientConfidence, wrappedNdotL, directionalResponse, exteriorFalloff, farSignal } = pixelLight;
-  const receiverSignal = pixelLight.signal
-    .mul(fireShadowVisibility)
-    .mul(backgroundMask)
-    .mul(materialResponse)
-    .mul(fireLightFieldStrength);
-  const compositeOutput = baseOutputNode.add(vec4(receiverSignal, 0.0));
-  const isolateOutput = vec4(
-    baseOutputNode.rgb.mul(0.08).mul(backgroundMask).add(receiverSignal),
-    1.0
-  );
-  let outputNode = mix(compositeOutput, isolateOutput, isolateMix);
-  // Compile-time diagnostic views (route volume_light_field_debug=uvw|lattice|mask).
-  if (debugView === 'uvw') {
-    outputNode = vec4(latticeUvw, 1.0);
-  } else if (debugView === 'lattice') {
-    outputNode = vec4(latticeSample.rgb.mul(4.0), 1.0);
-  } else if (debugView === 'mask') {
-    outputNode = vec4(backgroundMask, directionalResponse, exteriorFalloff, 1.0);
-  } else if (debugView === 'direction') {
-    // Incident light direction as RGB (world axes mapped [-1,1] -> [0,1]),
-    // alpha-carried confidence; geometry only.
-    outputNode = vec4(lightDirection.mul(0.5).add(vec3(0.5)).mul(backgroundMask).mul(gradientConfidence), 1.0);
-  } else if (debugView === 'ndotl') {
-    outputNode = vec4(vec3(wrappedNdotL.mul(backgroundMask)), 1.0);
-  } else if (debugView === 'far') {
-    outputNode = vec4(farSignal.mul(4.0).mul(backgroundMask), 1.0);
-  } else if (debugView === 'atlas') {
-    outputNode = vec4(atlasTextureNode.sample(viewportUV).rgb.mul(4.0), 1.0);
-  } else if (debugView === 'groundtest') {
-    // World-coordinate readout for the unflipped reconstruction:
-    // R = worldY mapped [-2,2] -> [0,1]; G = worldZ mapped [-4,4] -> [0,1];
-    // B = geometry mask.
-    const altView = getViewPosition(vec2(viewportUV.x, viewportUV.y.oneMinus()), depthSampleNode, sceneProjectionMatrixInverse);
-    const altWorld = sceneCameraWorldMatrix.mul(vec4(altView, 1.0)).xyz;
-    const primaryHit = float(1.0).sub(step(float(0.1), worldPositionNode.y.add(0.85).abs()));
-    const altHit = float(1.0).sub(step(float(0.1), altWorld.y.add(0.85).abs()));
-    outputNode = vec4(primaryHit, altHit, backgroundMask.mul(0.5), 1.0);
-  } else if (debugView === 'slab') {
-    // Exercise the exact tile/trilinear math over a fixed mid-depth slab.
-    const slabTexel = vec2(viewportUV.x.mul(atlasGrid), float(1.0).sub(viewportUV.y).mul(atlasGridY)).clamp(vec2(0.5), vec2(atlasGrid, atlasGridY).sub(0.5));
-    const slabSliceCoord = float(0.5).mul(atlasGrid).sub(0.5);
-    const slabSlice0 = floor(slabSliceCoord);
-    const slabTile = vec2(mod(slabSlice0, atlasTilesX), floor(slabSlice0.div(atlasTilesX)));
-    const slabUv = vec2(slabTile.x.mul(atlasGrid).add(slabTexel.x), slabTile.y.mul(atlasGridY).add(slabTexel.y)).mul(atlasTexelSize);
-    outputNode = vec4(atlasTextureNode.sample(slabUv).rgb.mul(4.0), 1.0);
-  }
-
-  const passState = {
-    identity: FIRE_LIGHT_FIELD_PASS_IDENTITY,
-    maskAuthority: FIRE_LIGHT_FIELD_MASK_AUTHORITY,
-    atlasIdentity: FIRE_LIGHT_FIELD_ATLAS_IDENTITY,
-    requested: true,
-    effective: false,
-    reason: 'fire-light-field-not-polled-yet',
-    adoptionKey: null,
-    sameDevice: false,
-    witnessMuted: false,
-    isolate: isFireLightFieldIsolateRoute(routeParams),
-    baseStrength,
-    gainStops: 0,
-    lightField: null,
-    cpuReadbackAuthority: false,
-    canvasBridgeAuthority: false,
-    fallbackAuthority: false,
-  };
-
-  // Adoption swaps a fresh THREE.ExternalTexture into the texture node's
-  // public value slot; no renderer-internal cache surgery.
-  const makeAdoptedAtlasTexture = (sourceTexture, width, height) => {
-    const adopted = new THREE.ExternalTexture(sourceTexture);
-    adopted.image = { width, height, depth: 1 };
-    adopted.format = THREE.RGBAFormat;
-    adopted.type = THREE.HalfFloatType;
-    adopted.colorSpace = THREE.NoColorSpace;
-    adopted.minFilter = THREE.LinearFilter;
-    adopted.magFilter = THREE.LinearFilter;
-    adopted.generateMipmaps = false;
-    return adopted;
-  };
-
-  const bindBlackAtlas = (reason) => {
-    if (passState.adoptionKey !== 'black') {
-      atlasTextureNode.value = atlasExternalTexture;
-      metaTextureNode.value = metaExternalTexture;
-      passState.adoptionKey = 'black';
-      passState.farFieldIdentity = null;
-    }
-    passState.effective = false;
-    passState.reason = reason;
-    passState.sameDevice = false;
-    fireLightFieldStrength.value = 0;
-    fireShadowCasters.setEnabled(false);
-  };
-
-  // World-point probes: the same fire light and shadow, evaluated at listed
-  // world points (e.g. around creatures) instead of screen pixels, so what is
-  // sensed does not depend on where the camera looks. Results read back async.
-  const lightProbe = { count: 0, shadow: true, positions: null, normals: null, results: null, node: null, busy: null };
-  const buildLightProbe = (count, shadow) => {
-    lightProbe.count = count; lightProbe.shadow = shadow;
-    lightProbe.positions = new THREE.StorageInstancedBufferAttribute(new Float32Array(count * 4), 4);
-    lightProbe.normals = new THREE.StorageInstancedBufferAttribute(new Float32Array(count * 4), 4);
-    // One extra slot after the points carries the fire's own output (color, power).
-    lightProbe.results = new THREE.StorageInstancedBufferAttribute(new Float32Array((count + 2) * 4), 4);
-    const positionsNode = TSL.storage(lightProbe.positions, 'vec4', count);
-    const normalsNode = TSL.storage(lightProbe.normals, 'vec4', count);
-    const resultsNode = TSL.storage(lightProbe.results, 'vec4', count + 2);
-    lightProbe.node = Fn(() => {
-      const pointIndex = TSL.instanceIndex.min(TSL.uint(count - 1));
-      const point = positionsNode.element(pointIndex).xyz;
-      const normal = normalsNode.element(pointIndex).xyz.normalize();
-      const visible = shadow ? fireShadow.visibilityAt(point, normal) : float(1.0);
-      const atPoint = vec4(fireLightAt(point, normal).signal.mul(visible).mul(fireLightFieldStrength), visible);
-      resultsNode.element(TSL.instanceIndex).assign(TSL.select(TSL.instanceIndex.equal(TSL.uint(count)), vec4(metaColor.rgb, firePower.mul(fireLightFieldStrength)), TSL.select(TSL.instanceIndex.equal(TSL.uint(count + 1)), vec4(emissionWorldCenter, emissionWorldRadius), atPoint)));
-    })().compute(count + 2);
-  };
-  const probeLight = async (points, { shadow = true } = {}) => {
-    if (!Array.isArray(points) || points.some(p => !Array.isArray(p?.position) || p.position.length !== 3 || !p.position.every(Number.isFinite)))
-      throw new Error('Fire light probe requires points with finite [x,y,z] positions');
-    if (!passState.effective) return { status: 'unavailable', reason: passState.reason, values: null };
-    if (!points.length) return { status: 'effective', values: [] };
-    while (lightProbe.busy) await lightProbe.busy;
-    if (shadow && !fireShadow.debugState().effective) renderFireShadow();
-    if (lightProbe.count !== points.length || lightProbe.shadow !== shadow) buildLightProbe(points.length, shadow);
-    const position = lightProbe.positions.array, normal = lightProbe.normals.array;
-    points.forEach((p, i) => { position.set([...p.position, 1], i * 4); normal.set([...(p.normal ?? [0, 1, 0]), 0], i * 4); });
-    lightProbe.positions.needsUpdate = true; lightProbe.normals.needsUpdate = true;
-    const run = (async () => {
-      await renderer.computeAsync(lightProbe.node);
-      return new Float32Array(await renderer.getArrayBufferAsync(lightProbe.results));
-    })();
-    lightProbe.busy = run.catch(() => {});
-    try {
-      const raw = await run;
-      const n = points.length * 4;
-      return { status: 'effective', identity: 'fire-light-field-world-point-probe-v0', source: { color: [raw[n], raw[n + 1], raw[n + 2]], power: raw[n + 3], visual: passState.lightField?.visualExtentIdentity === 'undiffused-emission-moments-v1' ? {center: [raw[n + 4], raw[n + 5], raw[n + 6]], radius: raw[n + 7], provenance: 'undiffused-emission-moments-v1'} : null }, values: points.map((_, i) => ({
-        rgb: [raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2]], visibility: raw[i * 4 + 3],
-        luminance: raw[i * 4] * 0.2126 + raw[i * 4 + 1] * 0.7152 + raw[i * 4 + 2] * 0.0722 })) };
-    } finally { lightProbe.busy = null; }
-  };
-  return {
-    outputNode,
-    probeLight,
-    renderShadows() {
-      const shouldRender = passState.effective && (!passState.witnessMuted || passState.isolate);
-      fireShadowCasters.setEnabled(shouldRender);
-      if (shouldRender) renderFireShadow();
-    },
-    setShadowsEnabled(enabled) { return fireShadow.setEnabled(enabled); },
-    diagnoseShadows(anchors) {
-      if (passState.effective && !fireShadow.debugState().effective) renderFireShadow();
-      return fireShadow.diagnose(anchors,camera.position.toArray());
-    },
-    update() {
-      camera.updateMatrixWorld();
-      sceneProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse);
-      sceneCameraWorldMatrix.value.copy(camera.matrixWorld);
-      const lightField = volumePrototype?.fireIrradianceLightField?.() ?? null;
-      passState.lightField = lightField ? { ...lightField, atlasTexture: undefined, device: undefined } : null;
-      const sameDevice = !!lightField && lightField.device === sharedGpu.device;
-      if (
-        !lightField
-        || lightField.status !== 'effective'
-        || lightField.identity !== FIRE_LIGHT_FIELD_ATLAS_IDENTITY
-        || !sameDevice
-        || !lightField.atlasTexture
-      ) {
-        bindBlackAtlas(
-          !lightField
-            ? 'volume-prototype-light-field-unavailable'
-            : (!sameDevice && lightField.status === 'effective'
-              ? 'producer-consumer-device-mismatch'
-              : lightField.reason || `light-field-${lightField.status}`)
-        );
-        return false;
-      }
-      const adoptionKey = `${lightField.generation}:${lightField.atlasWidth}x${lightField.atlasHeight}`;
-      if (passState.adoptionKey !== adoptionKey) {
-        atlasTextureNode.value = makeAdoptedAtlasTexture(lightField.atlasTexture, lightField.atlasWidth, lightField.atlasHeight);
-        if (lightField.metaTexture && lightField.metaWidth === 4 && lightField.visualExtentIdentity === 'undiffused-emission-moments-v1') {
-          const adoptedMeta = makeAdoptedAtlasTexture(lightField.metaTexture, lightField.metaWidth, lightField.metaHeight);
-          adoptedMeta.minFilter = THREE.NearestFilter;
-          adoptedMeta.magFilter = THREE.NearestFilter;
-          metaTextureNode.value = adoptedMeta;
-        } else {
-          metaTextureNode.value = metaExternalTexture;
-        }
-        passState.adoptionKey = adoptionKey;
-        passState.farFieldIdentity = lightField.farFieldIdentity ?? null;
-        atlasGrid.value = lightField.grid;
-        atlasGridY.value = lightField.gridY;
-        fieldWorldMin.value.set(...lightField.worldMin);
-        fieldWorldMax.value.set(...lightField.worldMax);
-        fieldCellPitch.value = (lightField.worldMax[0] - lightField.worldMin[0]) / lightField.grid;
-        atlasTilesX.value = lightField.tilesX;
-        atlasTexelSize.value.set(1 / lightField.atlasWidth, 1 / lightField.atlasHeight);
-      }
-      passState.effective = true;
-      passState.reason = null;
-      passState.sameDevice = true;
-      fireLightFieldStrength.value = passState.witnessMuted ? 0 : passState.baseStrength * Math.pow(2, passState.gainStops || 0);
-      return true;
-    },
-    setWitnessMute(muted) {
-      passState.witnessMuted = muted === true;
-      fireLightFieldStrength.value = passState.witnessMuted ? 0 : (passState.effective ? passState.baseStrength * Math.pow(2, passState.gainStops || 0) : 0);
-      return {
-        identity: 'fire-light-field-witness-mute-v0',
-        muted: passState.witnessMuted,
-        strength: fireLightFieldStrength.value,
-      };
-    },
-    setGainStops(stops) {
-      passState.gainStops = Number.isFinite(Number(stops)) ? Math.max(-6, Math.min(6, Number(stops))) : 0;
-      return {
-        identity: 'fire-light-field-gain-stops-v0',
-        gainStops: passState.gainStops,
-        multiplier: Math.pow(2, passState.gainStops),
-      };
-    },
-    setWitnessIsolate(isolate) {
-      passState.isolate = isolate === true;
-      isolateMix.value = passState.isolate ? 1 : 0;
-      return {
-        identity: 'fire-light-field-witness-isolate-v0',
-        isolate: passState.isolate,
-        isolateMix: isolateMix.value,
-      };
-    },
-    debugState() {
-      return {
-        ...passState,
-        strength: fireLightFieldStrength.value,
-        isolateMix: isolateMix.value,
-        atlasGrid: atlasGrid.value,
-        shadow: fireShadow.debugState(),
-        sharedDeviceIdentity: sharedGpu?.identity ?? null,
-      };
-    },
-    dispose() {
-      fireShadowCasters.dispose();
-      fireShadow.dispose();
-      blackAtlasTexture.destroy?.();
-    },
-  };
+function createFireLightFieldReceiverPass(baseOutputNode,sceneDepthNode,sceneNormalNode){
+  return createSceneFireLightReceiver({THREE,sharedGpu,renderer,scene,camera,sceneGiProxies,
+    routeParams:fireLightFieldRouteParams(),readLightField:()=>volumePrototype?.fireIrradianceLightField?.()??null,
+    createFireLightFieldShadow,createFireShadowCasters,renderFireShadowBatch},baseOutputNode,sceneDepthNode,sceneNormalNode);
 }
 
 async function initScene() {
+  assertLegacyPageGpuOwner();
   window.kaminosStartup?.phase('Reading startup configuration');
   await initializeHybridSplatOverlayModuleUrl();
   const vp = document.getElementById('viewport');
-  scene = new THREE.Scene();
-
-  camera = new THREE.PerspectiveCamera(40, vp.clientWidth / vp.clientHeight, 0.01, 100);
-  camera.position.set(0, 0.6, 3);
+  const readSceneViewport=()=>({width:vp.clientWidth,height:vp.clientHeight,pixelRatio:Math.min(window.devicePixelRatio,2)});
+  ({scene,camera}=createSceneRenderObjects({THREE,viewport:readSceneViewport}));
   cameraProjectionBase=camera.updateProjectionMatrix.bind(camera);
   camera.updateProjectionMatrix=()=>{if(outputCaptureExtent||recordingExtent){const extent=outputCaptureExtent??recordingExtent;camera.aspect=extent.width/extent.height;cameraProjectionBase();return;}const state=sceneCameras?.state();if(state?.mode!=='camera')camera.aspect=document.getElementById('viewport').clientWidth/document.getElementById('viewport').clientHeight;if(state?.mode==='camera'){camera.aspect=sceneCameras.read().settings.aspect[0]/sceneCameras.read().settings.aspect[1];}cameraProjectionBase();if(state?.mode==='camera'){const vp=document.getElementById('viewport'),frame=state.frame;const clip=new THREE.Matrix4().set(frame.width/vp.clientWidth,0,0,2*(frame.x+frame.width/2)/vp.clientWidth-1,0,frame.height/vp.clientHeight,0,1-2*(frame.y+frame.height/2)/vp.clientHeight,0,0,1,0,0,0,0,1);camera.projectionMatrix.premultiply(clip);camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();}};
 
@@ -11415,21 +10948,14 @@ async function initScene() {
       adapterName: adapter.info?.description || adapter.info?.device || adapter.info?.vendor || 'unknown-webgpu-adapter', deviceOwnership: 'borrowed' });
     samHostContext = { adapter, device, inferenceSession };
   }
-  renderer = sharedGpu?.device
-    ? new THREE.WebGPURenderer({ antialias: true, device: sharedGpu.device, trackTimestamp: isFireLightFieldTimingRoute() || new URLSearchParams(location.search).get('ash_timing')==='1' })
-    : new THREE.WebGPURenderer({ antialias: true, ...(samHostContext ? { device: samHostContext.device } : {}) });
-  renderer.domElement.id = 'kaminos-host-renderer-canvas';
-  renderer.setSize(vp.clientWidth, vp.clientHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.toneMapping = THREE.AgXToneMapping;
-  renderer.toneMappingExposure = sceneEnvironment.read().exposure;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  vp.appendChild(renderer.domElement);
-
-  window.kaminosStartup?.phase('Initializing renderer');
-  await renderer.init();
+  const sceneRenderResources=createSceneRenderResources({THREE,scene,camera,readViewport:readSceneViewport,
+    readSharedGpu:()=>sharedGpu??(samHostContext?{device:samHostContext.device,queue:samHostContext.device.queue}:null),
+    readRendererOptions:()=>({exposure:sceneEnvironment.read().exposure,updateStyle:true,allowIndependentDevice:true,
+      trackTimestamp:!!sharedGpu?.device&&(isFireLightFieldTimingRoute()||new URLSearchParams(location.search).get('ash_timing')==='1')}),
+    readLightingOptions:()=>sceneAppearanceResources.lightingOptions,
+    onConstructed(next,{replacement}){renderer=next;if(!replacement){renderer.domElement.id='kaminos-host-renderer-canvas';vp.appendChild(renderer.domElement);window.kaminosStartup?.phase('Initializing renderer');}},
+  });
+  const sceneRenderBootstrap=await sceneRenderResources.initializeRenderer({assertCurrent(){}});
   window.kaminosStartup?.phase('Building workspace');
   console.log('WebGPU renderer initialized, backend:', renderer.backend?.constructor?.name || 'unknown');
   window.kaminosStartup?.phase('Building lighting & GI pipeline');
@@ -11454,32 +10980,13 @@ async function initScene() {
   controls.maxDistance = Infinity;
   controls.target.set(0, 0, 0);
 
-  pmremGenerator = new THREE.PMREMGenerator(renderer);
+  pmremGenerator = sceneRenderBootstrap.pmremGenerator;
 
   // Ground plane (subtle reflective floor)
   // Distributed irradiance is interpolated per vertex. The old radius-length
   // fan projects a center sample across the entire floor. Local ring cells
   // keep that receiving footprint below .3 units on the experimental route.
-  const groundGeo = fireLightFieldRouteParams().get('volume_light_field_distributed') === '1'
-    ? new THREE.RingGeometry(0, 5, 128, 40) : new THREE.CircleGeometry(5, 64);
-  const groundMat = new THREE.MeshStandardNodeMaterial({
-    color: 0x808080,
-    roughness: 0.65,
-    metalness: 0.0,
-  });
-  groundMat.transparent = false;
-  groundMat.blending = THREE.CustomBlending;
-  groundMat.blendSrc = THREE.SrcAlphaFactor;
-  groundMat.blendDst = THREE.OneMinusSrcAlphaFactor;
-  groundMat.blendSrcAlpha = THREE.OneFactor;
-  groundMat.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
-  groundMat.opacityNode = THREE.TSL.smoothstep(THREE.TSL.float(5.0), THREE.TSL.float(1.65), THREE.TSL.positionLocal.xy.length());
-  groundMat.userData = { ...groundMat.userData, kaminosCycloramaFloor: true };
-  groundPlane = new THREE.Mesh(groundGeo, groundMat);
-  groundPlane.rotation.x = -Math.PI / 2;
-  groundPlane.position.y = -0.85;
-  groundPlane.receiveShadow = true;
-  scene.add(groundPlane);
+  groundPlane=sceneAppearanceResources.initializeGround({assertCurrent(){}});
 
   // Fire-light geometry witness set: neutral primitives at the positions
   // that exercise the light field - a pillar beside the flame (vertical
@@ -11558,63 +11065,10 @@ async function initScene() {
   // --- GTAO Compute AO via Three TSL/RenderPipeline ---
   postProcessing = null;
 
-  renderPipeline = new THREE.RenderPipeline(renderer);
-
-  const prePass = pass(scene, camera);
-  prePass.name = 'Pre-Pass';
-  prePass.transparent = false;
-  // GTAO integrates the visible hemisphere. With inconsistent authored winding,
-  // Three's material-side normal can face away even on a visible double-sided
-  // surface. Correct this screen-space input, not the asset or material normal.
-  const aoNormalView = normalView.dot(positionViewDirection).lessThan(0).select(normalView.negate(), normalView);
-  prePass.setMRT(mrt({ output: packNormalToRGB(aoNormalView) }));
-  const prePassNormal = sample((uv) => unpackRGBToNormal(prePass.getTextureNode().sample(uv)));
-  const prePassDepth = prePass.getTextureNode('depth');
-  const normalTexture = prePass.getTexture('output');
-  normalTexture.type = THREE.UnsignedByteType;
-
-  scenePass = pass(scene, camera);
-
-  const aoResScale = 0.5;
-  const drawSize = renderer.getDrawingBufferSize(new THREE.Vector2());
-  let depthRT = new THREE.RenderTarget(
-    Math.round(drawSize.x * aoResScale),
-    Math.round(drawSize.y * aoResScale),
-    { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }
-  );
-  const depthMaterial = new THREE.NodeMaterial();
-  depthMaterial.name = 'LinearDepthToColor';
-  depthMaterial.blending = THREE.NoBlending;
-  depthMaterial.colorNode = vec4(positionView.z.negate(), 0, 0, 1);
-
-  const depthTexNode = texture(depthRT.texture);
-  const normalTexNode = texture(normalTexture);
-  aoPass = aoCompute(depthTexNode, normalTexNode, camera);
-  const acceptedAO=sceneAO.read();
-  for(const [field,key] of [['radius','radius'],['scale','scale'],['thickness','thickness'],['falloff','distanceFallOff']])aoPass[key].value=acceptedAO[field];
-  configureMaterialSideAODepth(aoPass, { scene, camera, depthRT, depthMaterial }, THREE.RendererUtils);
-
-  const aoResolved = convertToTexture(aoPass.getTextureNode());
-  const denoisePass = denoise(aoResolved, prePassDepth, prePassNormal, camera);
-  const denoiseResolved = convertToTexture(denoisePass);
-  // Resolve screen-space visibility before the lit pass, not once per material.
-  const setupScenePass = scenePass.setup;
-  scenePass.setup = function(builder) {
-    denoiseResolved.build(builder);
-    return setupScenePass.call(this, builder);
-  };
-
-  aoIntensity = uniform(effectiveAOIntensity());
-  // Preserve the existing 0..1 look; stronger AO darkens smoothly without negative light.
-  const aoVisibility = texture(denoiseResolved.value, screenUV).r.clamp(0, 1);
-  const aoOutput = mix(float(1.0), aoVisibility, aoIntensity.min(1)).div(
-    float(1).add(aoIntensity.sub(1).max(0).mul(float(1).sub(aoVisibility))));
-  scenePass.contextNode = builtinAOContext(aoOutput);
-  const lightingWorkParams=new URLSearchParams(location.search);
-  const sceneGI = createSceneGI(scene,camera,aoIntensity,{renderer,reflections:{enabled:lightingWorkParams.get('scene_reflections')==='1'},filterImplementation:lightingWorkParams.get('lighting_filter')==='separate'?'separate':'shared',surfaceReuse:lightingWorkParams.get('lighting_surface_reuse')!=='0',sourceComparison:lightingWorkParams.get('experiment')==='gi-source-study'});
+  const {renderPipeline:lightingPipeline,scenePass:lightingScenePass,aoPass:lightingAO,aoIntensity:lightingIntensity,
+    prePass,prePassDepth,prePassNormal,aoResScale,depthRT,depthMaterial,aoOutput,sceneGI,syncReflections,resizeDepth}=sceneRenderResources.initializeLighting({assertCurrent(){}});
+  renderPipeline=lightingPipeline;scenePass=lightingScenePass;aoPass=lightingAO;aoIntensity=lightingIntensity;
   activeSceneGI = sceneGI;
-  const reflectionSceneSetup=scenePass.setup;
-  scenePass.setup=function(builder){if(sceneGI.reflections.settings.enabled)sceneGI.reflections.result.build(builder);return reflectionSceneSetup.call(this,builder);};
   if (typeof syncArrivalStudioLighting === 'function') syncArrivalStudioLighting();
   window.kaminosGISourceComparison=sceneGI.sourceComparison;
   window.__kaminosSurfaceLighting=sceneGI.surfaceLighting;
@@ -11683,62 +11137,24 @@ async function initScene() {
   let rawSceneOutput, outlinedSceneOutput, outlinedCameraOutput, sceneEmissiveCamera = null;
   const giOutputGraphs = new Map();
   let sceneEmissionSource=null,sceneFlameHDR=null;
-  sceneBloom=createSceneBloom({bloom,convertToTexture,vec4,initial:{enabled:lightingWorkParams.get('scene_bloom')==='1',composeFlame:lightingWorkParams.get('scene_bloom')==='1'},rebuild:()=>rebuildSceneGIOutput(),redraw:()=>markDirty()});
+  sceneBloom=createSceneBloom({bloom,convertToTexture,vec4,initial:{enabled:initialViewerParams.get('scene_bloom')==='1',composeFlame:initialViewerParams.get('scene_bloom')==='1'},rebuild:()=>rebuildSceneGIOutput(),redraw:()=>markDirty()});
   const bloomHost=document.createElement('section');bloomHost.id='scene-bloom-controls';document.getElementById('rendering-fire-controls').before(bloomHost);
   const reflectionHost=document.createElement('section');reflectionHost.id='scene-reflection-controls';document.getElementById('scene-gi-refinement-status').after(reflectionHost);
   let reflectionControls=null;
-  const writeReflections=value=>{sceneGI.reflections.setSettings(value);scenePass.contextNode=THREE.TSL.context({...builtinAOContext(aoOutput).getFlowContextData(),sceneReflectionLighting:sceneGI.reflections.settings.enabled?sceneGI.reflections.lightingContext:null});scenePass.needsUpdate=true;rebuildSceneGIOutput();markDirty();};
+  const writeReflections=value=>{sceneGI.reflections.setSettings(value);syncReflections();rebuildSceneGIOutput();markDirty();};
   restoreSceneReflectionSettings=value=>{if(value)writeReflections(value);sceneGI.reflections.reset('scene-restored');reflectionControls?.sync();};
   window.kaminosSceneReflections={read:()=>{const state=sceneGI.reflections.state();return {...state,settings:{...sceneGI.reflections.settings},effective:state.effective&&(sceneGISettings.mode==='gtao'||sceneGISettings.view==='scene')};},set(value){if(reflectionControls)reflectionControls.set(value);else writeReflections(value);return this.read();},reset:reason=>sceneGI.reflections.reset(reason)};
   window.kaminosSceneBloom={read:()=>({...sceneBloom.read(),effective:sceneBloom.read().settings.enabled&&sceneBloom.read().settings.radius>0&&sceneBloom.read().settings.strength>0&&!waterFeature.host&&(sceneGISettings.mode==='gtao'||sceneGISettings.view==='scene'),flameComposition:{...sceneFlameHDR?.read(),effective:authoredFlameHDRActive&&sceneFlameHDR?.read().effective===true}}),set(settings){bloomControls.set(settings);return this.read();}};
-  function rebuildSceneGIOutput() {
-    const combined = sceneGISettings.mode === 'combined';
-    const diagnostic = combined && sceneGISettings.view !== 'scene';
-    document.body.dataset.sceneGiDiagnostic = String(diagnostic);
-    const baseSceneOutput = combined ? sceneGI.output(sceneGISettings.view) : scenePass;
-    if(sceneBloom.read().settings.enabled||sceneBloom.read().settings.composeFlame){
-      const beauty=combined?sceneGI.beauty:scenePass;
-      if(!beauty.getMRT()?.outputNodes?.emissive){
-        beauty.setMRT(mrt({output:THREE.TSL.output,...beauty.getMRT()?.outputNodes,emissive:THREE.TSL.emissive}));
-        beauty.renderTarget.dispose();beauty.needsUpdate=true;
-      }
-      sceneEmissionSource=beauty.getTextureNode('emissive');
-    }
-    activeSceneDepth = combined ? sceneGI.depth : prePassDepth;
-    const graphKey = `${sceneGI.debugState().filterImplementation}:${sceneGISettings.mode}:${sceneGISettings.denoise>0}:${sceneGISettings.temporal}:${sceneGI.reflections.settings.enabled}:${isFireLightFieldRoute()}:${fireLightFieldRouteParams().get('volume_light_field_distributed')==='1'}:${sceneBloom.read().settings.enabled&&sceneBloom.read().settings.radius>0&&sceneBloom.read().settings.strength>0&&!diagnostic}`;
-    const cached = giOutputGraphs.get(graphKey);
-    if (cached) {
-      ({rawSceneOutput,outlinedSceneOutput,outlinedCameraOutput,sceneEmissiveCamera,fireLightFieldPass} = cached);
-      renderPipeline.outputNode = outlinedSceneOutput;
-      renderPipeline.outputColorTransform = true;
-      renderPipeline.needsUpdate = true;
-      refreshRenderingControls();
-      return;
-    }
-  // Retain each graph across A/B: Three may still reference its resources in
-  // cached bindings. No per-toggle destruction of live GPU textures.
-  fireLightFieldPass = null;
-  if (isFireLightFieldRoute() && sharedGpu?.device) {
-    const receiverNormal = combined ? sceneGI.source.getTextureNode('normal') : prePassNormal;
-    fireLightFieldPass = createFireLightFieldReceiverPass(baseSceneOutput, activeSceneDepth, receiverNormal);
-    renderPipeline.outputNode = fireLightFieldPass.outputNode;
-    refreshRenderingControls();
-  } else {
-    renderPipeline.outputNode = baseSceneOutput;
-  }
-  rawSceneOutput=renderPipeline.outputNode;
-  const displaySceneOutput=diagnostic?rawSceneOutput:sceneBloom.output(rawSceneOutput,sceneEmissionSource);
-  sceneEmissiveCamera=null;
-  if(fireLightFieldRouteParams().get('volume_light_field_distributed')==='1') {
-    sceneEmissiveCamera=createSceneEmissiveCamera(displaySceneOutput,{TSL:{uniform,vec3,vec4,float,Fn,agxToneMapping},THREE});
-  }
-    outlinedSceneOutput=selectionFeedback.output(displaySceneOutput);
-    outlinedCameraOutput=sceneEmissiveCamera?selectionFeedback.output(sceneEmissiveCamera.outputNode):null;
-    renderPipeline.outputNode=outlinedSceneOutput;
-    giOutputGraphs.set(graphKey,{rawSceneOutput,outlinedSceneOutput,outlinedCameraOutput,sceneEmissiveCamera,fireLightFieldPass});
-    renderPipeline.outputColorTransform = true;
-    renderPipeline.needsUpdate = true;
-  }
+  const sceneDisplayOwner=createSceneDisplayOwner({THREE,graphs:giOutputGraphs,
+    readSettings:()=>({...sceneGISettings,fireLightFieldRoute:isFireLightFieldRoute(),
+      sharedDeviceAvailable:Boolean(sharedGpu?.device),distributed:fireLightFieldRouteParams().get('volume_light_field_distributed')==='1'}),
+    readResources:()=>({sceneGI,scenePass,prePassDepth,prePassNormal,sceneBloom,selectionFeedback,renderPipeline}),
+    createFireLightFieldReceiverPass,createSceneEmissiveCamera,
+    onDiagnostic:value=>{document.body.dataset.sceneGiDiagnostic=String(value);},
+    onOutput:value=>{({rawSceneOutput,outlinedSceneOutput,outlinedCameraOutput,sceneEmissiveCamera,fireLightFieldPass,activeSceneDepth,sceneEmissionSource}=value);},
+    refresh:()=>refreshRenderingControls(),
+  });
+  function rebuildSceneGIOutput() {return sceneDisplayOwner.rebuild();}
   updateSceneGI = value => {
     const next = resolveSceneGIControlState(value);
     const rebuild = next.mode !== sceneGISettings.mode || (next.denoise>0)!==(sceneGISettings.denoise>0) || next.temporal!==sceneGISettings.temporal || (sceneBloom.read().settings.enabled&&(next.view==='scene')!==(sceneGISettings.view==='scene'));
@@ -11752,7 +11168,7 @@ async function initScene() {
   };
   sceneGI.setSettings(sceneGISettings);
   sceneGI.setEstimatorSettings(sceneGISettings.estimator);
-  scenePass.contextNode=THREE.TSL.context({...builtinAOContext(aoOutput).getFlowContextData(),sceneReflectionLighting:sceneGI.reflections.settings.enabled?sceneGI.reflections.lightingContext:null});
+  syncReflections();
   rebuildSceneGIOutput();
   getLocalLiquidDisplayPolicy=()=>({rawOutput:rawSceneOutput,cameraState:sceneEmissiveCamera&&(sceneGISettings.mode==='gtao'||sceneGISettings.view==='scene')?sceneEmissiveCamera.debugState():{effective:false}});
   window.kaminosRefreshSceneGIOutput=rebuildSceneGIOutput;
@@ -11864,12 +11280,7 @@ async function initScene() {
     }
     // The AO depth target follows the drawing buffer, which also changes with
     // the pixel ratio (viewport Preview), not only with the CSS size.
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const depthWidth = Math.round(size.x * aoResScale), depthHeight = Math.round(size.y * aoResScale);
-    if (depthRT.width !== depthWidth || depthRT.height !== depthHeight) {
-      depthRT.setSize(depthWidth, depthHeight);
-      needsRender = true;
-    }
+    if(resizeDepth())needsRender=true;
   }
   window.addEventListener('resize', syncViewportRendererSize);
   const viewportResizeObserver = new ResizeObserver(syncViewportRendererSize);
@@ -12222,9 +11633,7 @@ async function initScene() {
 
   let transportPrototype = null;
   let transportCanvasVisibility = '';
-  const consumeSceneTransportFrame=frame=>{
-    return frameComposition.withTransport(frame,()=>frame.renderHost());
-  };
+  const consumeSceneTransportFrame=frame=>sceneFrameRuntime.consumeTransport(frame);
   function syncAuthoredWaterFlameTransport() {
     syncWaterProxy();
     const prototype=volumePrototype;
@@ -12258,20 +11667,20 @@ async function initScene() {
     projection:camera.isPerspectiveCamera?'perspective':'orthographic',transportProjectionSupported:camera.isPerspectiveCamera===true,
     lastFrame:waterFeature.host?.state().lastFrame??null,source:volumePrototype?.debugState().sceneTransport??null,
     refraction:'existing-screen-space-scene-query',displayTransform:'one-final-scene-camera'});
-  const frameComposition=createSceneFrameComposition({
+  const sceneFrameRuntime=createSceneFrameRuntime({
     readInputs:()=>({lightingHeld:deviceRecoveryHeld()||sceneLightingPreparation?.state().held||(typeof sceneDocument!=='undefined'&&sceneDocument?.state().phase==='applying'),
       exclusiveInspection:exclusiveInspectionRender,manualInspection:manualInspectionRender,
       transportRequired:authoredWaterFlameTransportActive||authoredFlameHDRActive,
       radianceReady:!window.__kaminosSceneRadiance||window.__kaminosSceneRadiance.canRender()}),
     draw:drawSceneFrame,frameCount:()=>sceneFrameCount,
     prepare:()=>{syncViewportRendererSize();camera.updateMatrixWorld();fireLightFieldPass?.update();},
+    readDepth:()=>renderer.backend.get(activeSceneDepth.value).texture,
+    readSharedDevice:()=>sharedGpu?.device,readCamera:()=>camera,
+    coordinator:simFrameCoordinator,readSimInputs:readSimFrameInputs,
   });
+  const frameComposition=sceneFrameRuntime.composition;
   let sceneFrameCount = 0;
-  let lastPlannedSceneFrame = -1;
-  function ensureSimFramePlan(frameNowMs = performance.now()) {
-    const existing = simFrameCoordinator.read().lastPlan;
-    if (existing && (lastPlannedSceneFrame === sceneFrameCount || Math.abs(frameNowMs - existing.nowMs) < 1)) return existing;
-    lastPlannedSceneFrame = sceneFrameCount;
+  function readSimFrameInputs(frameNowMs) {
     const waterState = waterFeature.host?.state?.();
     let ashActive = false, ashDue = false;
     for (const entry of workingScene.objects) {
@@ -12279,25 +11688,14 @@ async function initScene() {
       const active = isSceneItemVisible(entry.id) && entry.object.parent !== null && sceneViewerPaused !== true;
       if (active) { ashActive = true; if (ash.due?.(frameNowMs, { active }) ?? true) ashDue = true; }
     }
-    return simFrameCoordinator.planFrame({
-      nowMs: frameNowMs,
+    return {
       flame: { active: Boolean(volumePrototype?.isActive?.() && isSceneItemVisible('flame-field') && sceneViewerPaused !== true) },
       water: { active: Boolean(waterFeature.active && isSceneItemVisible('water-field')), pending: Boolean(waterState?.solver?.pending), backlogSeconds: waterState?.clock?.backlogSeconds },
       ash: { active: ashActive, due: ashDue },
-    });
+    };
   }
-  ordinarySceneDepthProvider = () => {
-    if (deviceRecoveryHeld() || (!ordinaryDepthEnabled&&!authoredFireUnits.size)) return null;
-    if (!sharedGpu?.device) throw new Error('ordinary-scene-depth-shared-device-unavailable');
-    // Own a current prepass before the ordinary volume frame encodes. Both
-    // consumers share camera/device; the volume may render at lower resolution.
-    syncViewportRendererSize();
-    camera.updateMatrixWorld();
-    fireLightFieldPass?.update();
-    if (!frameComposition.renderDepth()) return null;
-    const texture = renderer.backend.get(activeSceneDepth.value).texture;
-    return {device:sharedGpu.device, camera, texture};
-  };
+  const ensureSimFramePlan=frameNowMs=>sceneFrameRuntime.planFrame(frameNowMs);
+  ordinarySceneDepthProvider=()=>sceneFrameRuntime.depth({held:deviceRecoveryHeld(),enabled:ordinaryDepthEnabled||authoredFireUnits.size>0});
   fireUnitSceneDepthProvider=()=>{
     if(unitDepthCachedFrame!==sceneFrameCount||unitDepthCachedRevision!==unitDepthRevision){unitDepthSnapshot=ordinarySceneDepthProvider();unitDepthCachedFrame=sceneFrameCount;unitDepthCachedRevision=unitDepthRevision;}
     return unitDepthSnapshot;
@@ -12313,95 +11711,58 @@ async function initScene() {
 
   function renderSceneFrame() { return frameComposition.render(); }
 
-  function drawSceneFrame() {
-    if(deviceRecoveryHeld())return;
-    renderer.toneMapping = document.getElementById('volume-tone-mapping').value === 'custom' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
-    const ordinarySceneTransportFrame=frameComposition.transportFrame;
-    const t0 = performance.now();
-    updateSelectionFeedback();
-    updateAnnularBurnerFrame(t0);
-    fireLightFieldPass?.renderShadows();
-    sceneBeautyLods?.setPreparation(sceneAssetPreparationActive);
-    sceneExposureControls?.sync();
-    let matchedCameraEffective=false;
-    if(sceneEmissiveCamera && (sceneGISettings.mode === 'gtao' || sceneGISettings.view === 'scene')) {
-      const requested=document.getElementById('rendering-match-flame-camera').checked;
-      const physical=window.__kaminosVolumePrototype?.emissiveCameraState();
-      const state=sceneEmissiveCamera.update(requested,physical);
-      matchedCameraEffective=state.effective;
-      applySceneEmissiveCamera(renderPipeline,outlinedSceneOutput,outlinedCameraOutput,state.effective,{linearIntermediate:typeof waterFeature.host?.setSceneCamera==='function'});
-      waterFeature.host?.setSceneCamera?.(requested,physical);
-      const text=!requested?'Off: existing scene camera. Matching affects the whole mesh scene, including environment/rim light; source energy stays unchanged.':state.effective?`Scene camera matched: ${state.toneMapping === 'agx' ? 'AgX' : 'Custom curve'} · white ${state.whiteBalanceKelvin.toFixed(0)} K · EV ${state.exposureEV.toFixed(2)}. Raw lighting unchanged.`:`Requested, inactive: ${state.reason}. Existing scene camera remains in use.`;
-      const cameraStatus=document.getElementById('rendering-camera-status');
-      cameraStatus.hidden=!requested||state.effective;
-      if(text!==sceneCameraStatusText){cameraStatus.textContent=text;sceneCameraStatusText=text;}
-    } else if(sceneEmissiveCamera) {
-      applySceneEmissiveCamera(renderPipeline,outlinedSceneOutput,outlinedSceneOutput,false,{linearIntermediate:typeof waterFeature.host?.setSceneCamera==='function'});
-      waterFeature.host?.setSceneCamera?.(false);
-      const cameraStatus=document.getElementById('rendering-camera-status');
-      cameraStatus.hidden=!document.getElementById('rendering-match-flame-camera').checked;
-      cameraStatus.textContent=sceneCameraStatusText='Flame camera matching is inactive while inspecting indirect lighting.';
-    } else waterFeature.host?.setSceneCamera?.(false);
-    syncWaterProxy();
-    syncFireProxy();
-    // Shadow passes and collider sync above see authored casters; only the
-    // viewport beauty render pass mounts screen-footprint beauty LODs and wire materials.
-    const beautyFrameOpts = {
-      viewportHeight: renderer?.domElement?.height || renderer?.domElement?.clientHeight || 1080,
-      pinnedObjects: (polyEdit?.active() || sceneComponents?.active())
-        ? new Set([polyEdit?.api?.read?.()?.objectId, workingScene?.selection?.activeId, ...(workingScene?.selection?.ids ?? [])].filter(Boolean))
-        : null,
-    };
-    const drawNativeViewport = () => renderWithViewportShading(() => {
-      if (waterFeature.host) {
-        if(!isSceneItemVisible('water-field')) {
-          applySceneEmissiveCamera(renderPipeline,outlinedSceneOutput,outlinedCameraOutput,matchedCameraEffective);
-          renderPipeline.render();
-        } else try {
-          const waterPlan=typeof ensureSimFramePlan==='function'?ensureSimFramePlan(t0)?.water:(typeof simFrameCoordinator!=='undefined'?simFrameCoordinator?.read()?.lastPlan?.water:null);
-          waterFeature.render({advance:!outputCaptureExtent&&waterPlan?.advance!==false,maxSteps:waterPlan?.maxSteps,volumeTransport:ordinarySceneTransportFrame}); authoredWaterControls?.refreshStatus();
-          const state=waterFeature.host.state(),clock=state.clock??{paused:waterFeature.host.paused,step:state.solver?.stepCount??0,timeSeconds:state.solver?.simulatedTimeSeconds??0};
-          sharedWorkbench?.update({source:state.mode==='finite_drop'?'Authored finite water':'Continuous water',status:clock.paused?'Paused':'Playing',clock:`tick ${clock.step} · ${clock.timeSeconds.toFixed(4)} s`}); }
-        catch (error) {
-          if(outputCaptureExtent)throw error;
-          recordingFrameSink?.({error});
-          console.error('Local water frame failed', error);
-          waterFeature.fail(error);
-          authoredWaterControls?.refreshStatus();
-          sharedWorkbench?.update({source:'Authored water',status:'Stopped',clock:waterFeature.failure});
-          refreshLocalLiquidPerformance();
-          applySceneEmissiveCamera(renderPipeline,outlinedSceneOutput,outlinedCameraOutput,matchedCameraEffective);
-          renderPipeline.render();
-          setInfo(`Local water stopped; scene renderer resumed: ${waterFeature.failure}`);
-        }
-      } else if(authoredFlameHDRActive&&ordinarySceneTransportFrame){
-        sceneFlameHDR??=createSceneFlameHDR({renderer,camera,device:sharedGpu.device,bloom:sceneBloom,decorate:node=>selectionFeedback.output(node)});
-        sceneFlameHDR.render({frame:ordinarySceneTransportFrame,input:rawSceneOutput,emissionInput:sceneEmissionSource,depthInput:activeSceneDepth,
-          matched:document.getElementById('rendering-match-flame-camera').checked,physical:volumePrototype.emissiveCameraState()});
-      } else renderPipeline.render();
-    });
-    const shadingReceipt = withViewportVisibility(viewportVisibilityObjects(),isSceneItemVisible,()=>sceneBeautyLods.withFrame(camera,beautyFrameOpts,()=>{
-      if(waterFeature.host || (authoredFlameHDRActive && ordinarySceneTransportFrame))return drawNativeViewport();
-      return renderComparedViewport(renderer,drawNativeViewport,[scenePass, sceneGI.source, sceneGI.beauty]);
-    }));
-    if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout();
-    // Copy the surface records this frame's step wrote; queue order puts the
-    // copy after the step.
-    if (waterProxy && proxySnapshots.wanted('water')) waterProxy.producer.tick();
-    sceneFrameCount++;
-    outputCaptureFrame?.();
-    if(recordingFrameSink&&(!activeSceneComposition||!isSceneItemVisible('flame-field')||!volumePrototype?.isActive()))recordingFrameSink();
-    lastViewportShadingRender = {...shadingReceipt, sceneFrameCount};
-    const frameMs = performance.now() - t0;
-    fpsFrames++;
-    const elapsed = performance.now() - fpsLast;
-    if (elapsed >= 500) {
-      const fps = (fpsFrames / elapsed * 1000).toFixed(0);
-      fpsEl.textContent = `${fps} app fps · ${frameMs.toFixed(1)}ms app CPU`;
-      fpsFrames = 0;
-      fpsLast = performance.now();
-    }
-  }
+  const sceneDrawRuntime=createSceneDrawRuntime({THREE,
+    readSettings:()=>({held:deviceRecoveryHeld(),customToneMapping:document.getElementById('volume-tone-mapping').value==='custom',
+      giMode:sceneGISettings.mode,giView:sceneGISettings.view,matchFlameCamera:document.getElementById('rendering-match-flame-camera').checked,
+      assetPreparationActive:sceneAssetPreparationActive,capturing:!!outputCaptureExtent,waterVisible:isSceneItemVisible('water-field'),flameHDRActive:authoredFlameHDRActive,
+      beautyFrameOptions:{viewportHeight:renderer?.domElement?.height||renderer?.domElement?.clientHeight||1080,
+        pinnedObjects:(polyEdit?.active()||sceneComponents?.active())?new Set([polyEdit?.api?.read?.()?.objectId,workingScene?.selection?.activeId,...(workingScene?.selection?.ids??[])].filter(Boolean)):null},
+    }),
+    readResources:()=>({renderer,renderPipeline,sceneEmissiveCamera,waterFeature,fireLightFieldPass,sceneBeautyLods,sceneExposureControls,
+      outlinedSceneOutput,outlinedCameraOutput,transportFrame:frameComposition.transportFrame,rawSceneOutput,sceneEmissionSource,activeSceneDepth}),
+    operations:{
+      beforeDraw:t0=>{updateSelectionFeedback();updateAnnularBurnerFrame(t0);},
+      readPhysicalCamera:()=>window.__kaminosVolumePrototype?.emissiveCameraState(),applyCamera:applySceneEmissiveCamera,
+      syncProxies:()=>{syncWaterProxy();syncFireProxy();},planFrame:ensureSimFramePlan,
+      withBeautyFrame:(options,run)=>withViewportVisibility(viewportVisibilityObjects(),isSceneItemVisible,()=>sceneBeautyLods.withFrame(camera,options,()=>{
+        const draw=()=>renderWithViewportShading(run);
+        return waterFeature.host||(authoredFlameHDRActive&&ordinarySceneTransportFrame)?draw():renderComparedViewport(renderer,draw,[scenePass,sceneGI.source,sceneGI.beauty]);
+      })),
+      refreshWaterStatus:()=>authoredWaterControls?.refreshStatus(),
+      renderFlameHDR:frame=>{sceneFlameHDR??=createSceneFlameHDR({renderer,camera,device:sharedGpu.device,bloom:sceneBloom,decorate:node=>selectionFeedback.output(node)});sceneFlameHDR.render({...frame,physical:volumePrototype.emissiveCameraState()});},
+    },
+    onCameraStatus:state=>{
+      const node=document.getElementById('rendering-camera-status');node.hidden=!state.requested||state.effective;
+      if(state.diagnostic){node.textContent=sceneCameraStatusText='Flame camera matching is inactive while inspecting indirect lighting.';return;}
+      const text=!state.requested?'Off: existing scene camera. Matching affects the whole mesh scene, including environment/rim light; source energy stays unchanged.':state.effective?`Scene camera matched: ${state.toneMapping==='agx'?'AgX':'Custom curve'} · white ${state.whiteBalanceKelvin.toFixed(0)} K · EV ${state.exposureEV.toFixed(2)}. Raw lighting unchanged.`:`Requested, inactive: ${state.reason}. Existing scene camera remains in use.`;
+      if(text!==sceneCameraStatusText){node.textContent=text;sceneCameraStatusText=text;}
+    },
+    onWaterFrame:state=>{const clock=state.clock??{paused:waterFeature.host.paused,step:state.solver?.stepCount??0,timeSeconds:state.solver?.simulatedTimeSeconds??0};sharedWorkbench?.update({source:state.mode==='finite_drop'?'Authored finite water':'Continuous water',status:clock.paused?'Paused':'Playing',clock:`tick ${clock.step} · ${clock.timeSeconds.toFixed(4)} s`});},
+    onWaterError:(error,fallback)=>{
+      recordingFrameSink?.({error});console.error('Local water frame failed',error);waterFeature.fail(error);authoredWaterControls?.refreshStatus();
+      sharedWorkbench?.update({source:'Authored water',status:'Stopped',clock:waterFeature.failure});refreshLocalLiquidPerformance();fallback();setInfo(`Local water stopped; scene renderer resumed: ${waterFeature.failure}`);
+    },
+    afterDraw:(shadingReceipt,t0)=>{
+      if (typeof syncSceneLodReadout === 'function') syncSceneLodReadout();
+      // Copy the surface records this frame's step wrote; queue order puts the
+      // copy after the step.
+      if (waterProxy && proxySnapshots.wanted('water')) waterProxy.producer.tick();
+      sceneFrameCount++;
+      outputCaptureFrame?.();
+      if(recordingFrameSink&&(!activeSceneComposition||!isSceneItemVisible('flame-field')||!volumePrototype?.isActive()))recordingFrameSink();
+      lastViewportShadingRender = {...shadingReceipt, sceneFrameCount};
+      const frameMs = performance.now() - t0;
+      fpsFrames++;
+      const elapsed = performance.now() - fpsLast;
+      if (elapsed >= 500) {
+        const fps = (fpsFrames / elapsed * 1000).toFixed(0);
+        fpsEl.textContent = `${fps} app fps · ${frameMs.toFixed(1)}ms app CPU`;
+        fpsFrames = 0;
+        fpsLast = performance.now();
+      }
+    },
+  });
+  function drawSceneFrame(){return sceneDrawRuntime();}
 
   function animate() {
     requestAnimationFrame(animate);
@@ -12490,94 +11851,72 @@ async function initScene() {
   recoveryRetry.textContent='Retry GPU recovery';recoveryRetry.onclick=()=>deviceRecovery.retry();
   recoveryNotice.append(recoveryText,recoveryRetry);document.body.append(recoveryNotice);
   let recoverySimulation=null;
-  deviceRecovery=createDeviceRecovery({device:renderer.backend.device,
-    stop(){
-      recoverySimulation??={flame:!!volumePrototype,active:!!volumePrototype?.isActive(),paused:!!volumePrototype?.debugState().simulationPaused,
-        water:waterFeature.recoveryRequested,waterPaused:waterFeature.paused,
-        flamePresent:flameFeature.present||!!activeSceneComposition,
-        flameRoute:Object.fromEntries([...fireLightFieldRouteParams(),...Object.entries(fireShadowSceneRoute(window.__kaminosSceneRadiance?.debugState()))])};
-      environmentLoader.invalidateResources();
-      transportPrototype?.setSceneTransportConsumer(null);transportPrototype=null;
-      authoredWaterFlameTransportActive=false;authoredFlameHDRActive=false;
-      frameComposition.setForegroundServiceActive(false);
-      waterFeature.restart(waterFeature.setup);
-      // Stop future simulation submission immediately; recreation happens below.
-      volumePrototype?.retireLostDevice();
-      return volumePrototype?.setActive(false);
+  const recoveryResources=createSceneRecoveryResourceCallbacks({
+    state:{scene,sceneGI,renderPipeline,environmentLoader,frameComposition,waterFeature,giOutputGraphs,
+      get renderer(){return renderer;},set renderer(value){renderer=value;},
+      get sharedGpu(){return sharedGpu;},set sharedGpu(value){sharedGpu=value;},
+      get transportPrototype(){return transportPrototype;},set transportPrototype(value){transportPrototype=value;},
+      get authoredWaterFlameTransportActive(){return authoredWaterFlameTransportActive;},set authoredWaterFlameTransportActive(value){authoredWaterFlameTransportActive=value;},
+      get authoredFlameHDRActive(){return authoredFlameHDRActive;},set authoredFlameHDRActive(value){authoredFlameHDRActive=value;},
+      get volumePrototype(){return volumePrototype;},set volumePrototype(value){volumePrototype=value;},
+      get collisionVoxelMesh(){return collisionVoxelMesh;},set collisionVoxelMesh(value){collisionVoxelMesh=value;},
+      get collisionVoxelRevision(){return collisionVoxelRevision;},set collisionVoxelRevision(value){collisionVoxelRevision=value;},
+      get volumeBridge(){return volumeBridge;},set volumeBridge(value){volumeBridge=value;},
+      get fireLightFieldPass(){return fireLightFieldPass;},set fireLightFieldPass(value){fireLightFieldPass=value;},
+      get sceneFlameHDR(){return sceneFlameHDR;},set sceneFlameHDR(value){sceneFlameHDR=value;},
+      get sceneBloom(){return sceneBloom;},
+      get neutralEnvironmentMap(){return neutralEnvironmentMap;},set neutralEnvironmentMap(value){neutralEnvironmentMap=value;},
+      get pmremGenerator(){return pmremGenerator;},set pmremGenerator(value){pmremGenerator=value;},
     },
-    async rebuild({watch,assertCurrent}){
-      if(authoredAsh.size||workingScene.objects.some(entry=>entry.burnable?.enabled))throw Error('This scene contains burning state. Automatic recovery excludes burning; your authored scene is retained.');
-      if(compositionModule||fingerFluidPyroCompositionRequested()||samImageToolsPromise)throw Error('This custom GPU composition does not yet support device recovery. Your authored scene is retained.');
+    readInputs:()=>({flame:!!volumePrototype,active:!!volumePrototype?.isActive(),paused:!!volumePrototype?.debugState().simulationPaused,
+      water:waterFeature.recoveryRequested,waterPaused:waterFeature.paused,
+      flamePresent:flameFeature.present||!!activeSceneComposition,
+      flameRoute:Object.fromEntries([...fireLightFieldRouteParams(),...Object.entries(fireShadowSceneRoute(window.__kaminosSceneRadiance?.debugState()))]),
+      unsupportedReason:authoredAsh.size||workingScene.objects.some(entry=>entry.burnable?.enabled)
+        ?'This scene contains burning state. Automatic recovery excludes burning; your authored scene is retained.'
+        :compositionModule||fingerFluidPyroCompositionRequested()||samImageToolsPromise
+          ?'This custom GPU composition does not yet support device recovery. Your authored scene is retained.':null,
+    }),
+    async waitForResources({assertCurrent}){
       await sceneLightingPreparation?.whenIdle().catch(()=>{});assertCurrent();
       await sceneRadianceRouteTask.catch(()=>{});assertCurrent();
-      await releaseSceneRadianceRoute();assertCurrent();
-      await samHostContext?.inferenceSession.close();samHostContext=null;assertCurrent();
-      waterFeature.restart(waterFeature.setup);
-      if(collisionVoxelMesh){scene.remove(collisionVoxelMesh);collisionVoxelMesh.userData.disposeGpuSolid?.();collisionVoxelMesh.geometry.dispose();collisionVoxelMesh.material.dispose();collisionVoxelMesh=null;}
-      collisionVoxelRevision=undefined;
-      volumeBridge?.dispose?.();volumeBridge=null;
-      await volumePrototype?.dispose();volumePrototype=null;assertCurrent();
-      for(const graph of giOutputGraphs.values())graph.fireLightFieldPass?.dispose();
-      giOutputGraphs.clear();fireLightFieldPass=null;
-      sceneFlameHDR?.dispose();sceneFlameHDR=null;sceneBloom.dispose();
-      pendingEnvironmentTarget?.dispose();pendingEnvironmentTarget=null;
-      neutralEnvironmentMap?.dispose();neutralEnvironmentMap=null;
-      scene.environment=null;scene.background=null;pmremGenerator.dispose();
-      const old=renderer,canvas=old.domElement,size=old.getSize(new THREE.Vector2());
-      const pixelRatio=old.getPixelRatio(),toneMapping=old.toneMapping,exposure=old.toneMappingExposure;
-      old.dispose();
+    },
+    releaseRadiance:()=>releaseSceneRadianceRoute(),
+    releaseEnvironment:()=>sceneAppearanceResources.invalidateEnvironment(),
+    async retireModel(){await samHostContext?.inferenceSession.close();samHostContext=null;},
+    async acquireDevice(){
       const next=await requestKaminosSharedWebGpuDevice({bufferRequirements:combinedRequirements,
         hostRequirements:sharedDeviceHostRequirements({sam:samHostConfig?.mounted?samHostDeviceRequirements:null})});
-      try{assertCurrent();}catch(error){next.device.destroy();throw error;}
-      const detachCandidate=watch(next.device);
-      let replacement;
-      try{
-      replacement=new THREE.WebGPURenderer({canvas,device:next.device,antialias:true,trackTimestamp:isFireLightFieldTimingRoute()||new URLSearchParams(location.search).get('ash_timing')==='1'});
-      replacement.setPixelRatio(pixelRatio);replacement.setSize(size.x,size.y);
-      replacement.toneMapping=toneMapping;replacement.toneMappingExposure=exposure;
-      replacement.shadowMap.enabled=old.shadowMap.enabled;replacement.shadowMap.type=old.shadowMap.type;
-      replacement.outputColorSpace=old.outputColorSpace;
-      await replacement.init();assertCurrent();
-      renderer=replacement;sharedGpu=next;sharedGpuFailureReason=null;compositionHost.device=next.device;
-      sceneGI.reflections.setRenderer(renderer);
-      renderPipeline.renderer=renderer;renderPipeline.needsUpdate=true;
-      pmremGenerator=new THREE.PMREMGenerator(renderer);
-      // Render-target contents are gone, even though their CPU descriptors survived.
-      sceneGI.resetHistory('device-replaced');
-      if(recoverySimulation.flame){
-        createPageVolumePrototype();
-        volumePrototype.setSceneCompositionPresentation(Boolean(activeSceneComposition));
-        volumePrototype.relocateOrdinaryDomain(flameDomainTranslation,volumePrimitivesInFlameDomain(),flameDomainScale);
-        volumePrototype.setVolumePrimitives(volumePrimitivesInFlameDomain());
-        applyFlameEmitterPose?.(flameEmitterPose);syncAuthoredFlameSources();
-        volumePrototype.setSimulationPaused(recoverySimulation.paused);
-        volumeBridge=createVolumeMainRendererBridge();
-        window.__kaminosVolumeBridge=window.__kaminosVolumeMainRendererBridge=volumeBridge;
-        await syncSceneRadianceRoute(new URLSearchParams(recoverySimulation.flamePresent?recoverySimulation.flameRoute:{}));assertCurrent();
-      }
-      rebuildSceneGIOutput();
-      // Neutral is rebuilt synchronously; HDR loads use the new generator after resume.
-      applyEnvMap(neutralEnvironmentMap=createProceduralEnv(),readEnvironmentRecipe().intensity);
-      if(recoverySimulation.water){
-        const mounted=await waterFeature.recover(recoverySimulation.waterPaused);assertCurrent();
-        if(!mounted)throw Error(waterFeature.failure||'Water could not restart');
-      }
-      if(recoverySimulation.active){await flameFeature.setActive(true,{isCurrent:()=>{assertCurrent();return true;}});assertCurrent();}
-      }catch(error){
-        detachCandidate();
-        waterFeature.restart(waterFeature.setup);
-        volumePrototype?.retireLostDevice();
-        try{await volumePrototype?.setActive(false);}finally{replacement?.dispose();next.device.destroy();}
-        throw error;
-      }
+      sharedGpu=next;return next;
     },
+    replaceRenderer:(next,context)=>sceneRenderResources.replaceRenderer(next,context),
+    releaseRenderer:()=>sceneRenderResources.retireRenderer(),
+    discardDevice:next=>next.device.destroy(),
+    adoptRenderer({sharedGpu:next}){sharedGpuFailureReason=null;compositionHost.device=next.device;},
+    async restoreFlame(saved,{assertCurrent}){
+      createPageVolumePrototype();
+      volumePrototype.setSceneCompositionPresentation(Boolean(activeSceneComposition));
+      volumePrototype.relocateOrdinaryDomain(flameDomainTranslation,volumePrimitivesInFlameDomain(),flameDomainScale);
+      volumePrototype.setVolumePrimitives(volumePrimitivesInFlameDomain());
+      applyFlameEmitterPose?.(flameEmitterPose);syncAuthoredFlameSources();
+      volumePrototype.setSimulationPaused(saved.paused);
+      volumeBridge=createVolumeMainRendererBridge();
+      window.__kaminosVolumeBridge=window.__kaminosVolumeMainRendererBridge=volumeBridge;
+      await syncSceneRadianceRoute(new URLSearchParams(saved.flamePresent?saved.flameRoute:{}));assertCurrent();
+    },
+    rebuildOutput:()=>rebuildSceneGIOutput(),
+    restoreEnvironment:()=>applyEnvMap(neutralEnvironmentMap=createProceduralEnv(),readEnvironmentRecipe().intensity),
+    activateFlame:(saved,{assertCurrent})=>flameFeature.setActive(true,{isCurrent:()=>{assertCurrent();return true;}}),
+  });
+  deviceRecovery=createDeviceRecovery({device:renderer.backend.device,
+    stop(){const result=recoveryResources.stop();recoverySimulation=recoveryResources.readSnapshot();return result;},
+    rebuild:recoveryResources.rebuild,
     changed(state){
       recoveryNotice.hidden=state.phase==='active';recoveryRetry.hidden=state.phase!=='failed';
       recoveryText.textContent=state.phase==='failed'?`GPU recovery stopped: ${state.error} `:'Recovering graphics — your scene and edits are retained. ';
       if(state.phase==='active'){
-        recoverySimulation=null;
+        recoveryResources.clearSnapshot();recoverySimulation=null;
         environmentLoader.select(sceneEnvironment.read().name??'studio');
-
         markDirty();
       }
     },
@@ -12788,33 +12127,7 @@ function environmentDefaults(name) {return sceneEnvironment.defaults(name);}
 function readEnvironmentRecipe() {return sceneEnvironment.recipe();}
 
 function applyEnvironmentParameters(value=sceneEnvironment.read()) {
-  if(!renderer||!scene)return;
-  const activeDelta = typeof arrivalLightingState !== 'undefined' && arrivalLightingState?.materialTuningEnabled && arrivalLightingState?.plan?.environmentDelta
-    ? arrivalLightingState.plan.environmentDelta
-    : { exposureScale: 1, envIntensityScale: 1, envRotationOffset: 0 };
-  const matchedFlameEv = (typeof window === 'undefined' || !window.__kaminosVolumePrototype) && document.getElementById('rendering-match-flame-camera')?.checked
-    ? Number(document.getElementById('volume-physical-exposure')?.value)
-    : 0;
-  const matchedEvScale = Number.isFinite(matchedFlameEv) && matchedFlameEv !== 0 ? 2 ** matchedFlameEv : 1;
-  renderer.toneMappingExposure=value.exposure * activeDelta.exposureScale * matchedEvScale;
-  scene.environmentIntensity=value.intensity * activeDelta.envIntensityScale;
-  scene.environmentRotation=new THREE.Euler(0,value.rotation + activeDelta.envRotationOffset,0);
-  const tunedMaterials = typeof prepareArrivedMeshMaterials === 'function' && typeof arrivalLightingState !== 'undefined' && Boolean(arrivalLightingState?.materialTuningEnabled);
-  for(const {object,type} of workingScene.objects){
-    if(tunedMaterials && object && type !== 'light' && type !== 'camera'){
-      prepareArrivedMeshMaterials(object,{
-        maxAnisotropy:renderer?.capabilities?.getMaxAnisotropy?.()||16,
-        materialTuning:true,
-        materialProfile:arrivalLightingState.materialProfile,
-        baseEnvMapIntensity:value.intensity,
-      });
-    } else if (object?.traverse) {
-      object.traverse(child=>{
-        for(const material of [].concat(child.material||[]))material.envMapIntensity=scene.environmentIntensity;
-      });
-    }
-  }
-  sceneExposureControls?.sync();updateBackground();window._kaminosDirty?.();
+  if(sceneAppearanceResources.applyEnvironment(value))sceneExposureControls?.sync();
 }
 
 function createPendingEnvironment() {
@@ -12845,27 +12158,7 @@ function createPendingEnvironment() {
   }
 }
 
-function createProceduralEnv() {
-  // Create a simple gradient environment for fallback
-  const envScene = new THREE.Scene();
-
-  // Top hemisphere - warm white
-  const topLight = new THREE.HemisphereLight(0xffeedd, 0x222233, 2.0);
-  envScene.add(topLight);
-
-  // Add some point lights for specular highlights
-  const pl1 = new THREE.PointLight(0xffffff, 8, 10);
-  pl1.position.set(2, 3, 2);
-  envScene.add(pl1);
-  const pl2 = new THREE.PointLight(0xddeeff, 5, 10);
-  pl2.position.set(-3, 2, -1);
-  envScene.add(pl2);
-  const pl3 = new THREE.PointLight(0xffeedd, 3, 10);
-  pl3.position.set(0, -1, 3);
-  envScene.add(pl3);
-
-  return pmremGenerator.fromScene(envScene, 0.04).texture;
-}
+function createProceduralEnv(){return sceneAppearanceResources.createNeutralEnvironment();}
 
 async function loadEnvironment(name, { remember = true } = {}) {
   if (!HDR_ENVS[name]) return;
@@ -12878,33 +12171,7 @@ async function loadEnvironment(name, { remember = true } = {}) {
   return environmentLoader.select(name);
 }
 
-function applyEnvMap(envMap, intensity) {
-  const effectiveIntensity = intensity * (typeof arrivalLightingState !== 'undefined' && arrivalLightingState?.materialTuningEnabled ? (arrivalLightingState.plan?.environmentDelta?.envIntensityScale ?? 1) : 1);
-  applySceneEnvironmentMap(scene, envMap);
-  scene.environmentIntensity = effectiveIntensity;
-  currentEnvMap = envMap;
-  updateBackground();
-
-  // Update all materials in scene to use envMap
-  const tunedMaterials = typeof prepareArrivedMeshMaterials === 'function' && typeof arrivalLightingState !== 'undefined' && Boolean(arrivalLightingState?.materialTuningEnabled);
-  workingScene.objects.forEach(({ object, type }) => {
-    if (tunedMaterials && object && type !== 'light' && type !== 'camera') {
-      prepareArrivedMeshMaterials(object, {
-        maxAnisotropy: typeof renderer !== 'undefined' ? (renderer?.capabilities?.getMaxAnisotropy?.() || 16) : 16,
-        materialTuning: true,
-        materialProfile: arrivalLightingState.materialProfile,
-        baseEnvMapIntensity: intensity,
-      });
-    }
-    object.traverse(child => {
-      for (const material of [].concat(child.material || [])) {
-        if (!tunedMaterials) material.envMapIntensity = effectiveIntensity;
-        // Environment intensity and texture bindings are uniforms, not shader edits.
-      }
-    });
-  });
-  window._kaminosDirty?.();
-}
+function applyEnvMap(envMap,intensity){return sceneAppearanceResources.applyEnvironmentMap(envMap,intensity);}
 
 // --- File Loading ---
 function createPageSceneLifecycle(){
@@ -13724,171 +12991,23 @@ window.kaminosLoadingStandIns = {
 };
 
 async function showGLB(file, options = {}) {
-  let loadToken = workingScene.generation;
-  const isBlob = typeof file !== 'string';
-  const url = isBlob ? file.name : file;
-  const assetMetadata = {...(options.metadata || {})};
-  const assetSource = assetMetadata.source ?? (isBlob ? file.name : file);
-  let resolvedUrlName = isBlob ? (file?.name || 'object.glb') : String(file);
-  if (!isBlob && resolvedUrlName.includes('path=')) {
-    try {
-      const pathParam = new URL(resolvedUrlName, window.location?.origin || 'http://127.0.0.1').searchParams.get('path');
-      if (pathParam) resolvedUrlName = pathParam;
-    } catch {}
-  }
-  const assetFileName = assetMetadata.fileName ?? file?.name ?? (isBlob ? 'object.glb' : resolvedUrlName.split('/').pop());
-  const telemetryLabel = assetMetadata.label || assetFileName;
-  if (file && file.name) glbFileName = file.name;
-  modelSourceUrl = isBlob ? file.name : file;
-  modelSourceType = 'glb';
-  const telemetryOp = options.telemetryOp || (typeof loadingTelemetry !== 'undefined'
-    ? loadingTelemetry.start('asset', { label: telemetryLabel, phase: 'reading-file' })
-    : null);
-  const readAbort = new AbortController();
-  const inputBytes = options.preparedAsset ? null : (options.inputBytes
-    ? Promise.resolve(options.inputBytes)
-    : readAssetBytes(file,{signal:readAbort.signal,progress:bytes=>{
-        if(loadToken===workingScene.generation&&options.isCurrent?.()!==false)loadingTelemetry?.progress('asset',{label:telemetryLabel,phase:'downloading',token:telemetryOp?.token,...bytes});
-      }}));
-  // Observe read failures immediately even if renderer preparation is still pending.
-  inputBytes?.catch(()=>{});
-  let cleared=false;
-  try {
-    await sceneLightingPreparation?.whenIdle();
-    if(loadToken!==workingScene.generation||options.isCurrent?.()===false)throw Error('stale async GLB load ignored');
-    cleared = shouldClearSceneForImport(options);
-    if(cleared&&!await clearScene()){readAbort.abort();loadingTelemetry?.cancel?.('asset',{token:telemetryOp?.token});return null;}
-    loadToken=workingScene.generation;
-  } catch(error) {
-    readAbort.abort();
-    if(loadToken!==workingScene.generation||options.isCurrent?.()===false)loadingTelemetry?.cancel?.('asset',{token:telemetryOp?.token});
-    else loadingTelemetry?.fail('asset',error,{token:telemetryOp?.token});
-    throw error;
-  }
-  const arrival = resolveAssetArrivalMode({arrival:options.arrival,normalize:options.normalize,cleared});
-  const loader = new GLTFLoader();
-  let heroSettled = false;
-  const releaseEarlyStandIn = typeof mountSingleAssetLowLodStandIn === 'function'
-    ? mountSingleAssetLowLodStandIn({
-        url,
-        isBlob,
-        arrival,
-        assetMetadata,
-        isCurrent: () => !heroSettled && loadToken === workingScene.generation && options.isCurrent?.() !== false && !(greenroomPreviewIsActive() && options.register !== false),
-      })
-    : null;
-	return new Promise((resolve, reject) => {
-    const onLoad=async gltf=>{
-      let preparedGeometry=null;
-      if(typeof prepareGLBGeometryArrival==='function'){
-        loadingTelemetry?.progress('asset',{label:telemetryLabel,phase:'preparing-geometry',token:telemetryOp?.token});
-        try{preparedGeometry=await prepareGLBGeometryArrival(gltf.scene,arrival,()=>loadToken===workingScene.generation&&options.isCurrent?.()!==false,{activate:options.activate!==false});}
-        catch(error){disposeObjectTree(gltf.scene);throw error;}
-      }
-      heroSettled = true;
-      const earlyStandIn = releaseEarlyStandIn?.() ?? null;
-
-      if (typeof loadingTelemetry !== 'undefined') {
-        loadingTelemetry.progress('asset', { label: telemetryLabel, phase: 'preparing-materials',token:telemetryOp?.token });
-      }
-	    glbSourceScene = gltf.scene;
-	    const model = gltf.scene;
-      const stalePreviewLoad = options.register === false
-        && options.previewGeneration !== undefined
-        && greenroomPreviewState?.previewGeneration !== options.previewGeneration;
-      if (loadToken !== workingScene.generation || stalePreviewLoad || options.isCurrent?.()===false || (greenroomPreviewIsActive() && options.register !== false)) {
-        if (typeof loadingTelemetry !== 'undefined') loadingTelemetry.cancel?.('asset', { token: telemetryOp?.token });
-        disposeObjectTree(model);
-        reject(new Error('stale async GLB load ignored'));
-        return;
-      }
-      const envIntensity = typeof sceneEnvironment !== 'undefined' ? sceneEnvironment.read().intensity : 1;
-      const maxAniso = typeof renderer !== 'undefined' ? (renderer?.capabilities?.getMaxAnisotropy?.() || 16) : 16;
-      if (typeof prepareArrivedMeshMaterials === 'function') {
-        prepareArrivedMeshMaterials(model, {
-          maxAnisotropy: maxAniso,
-          materialTuning: false,
-          baseEnvMapIntensity: envIntensity,
-        });
-      }
-      const arrivalPlacement = applyAssetArrival(model, arrival, preparedGeometry);
-      model.traverse(child => {
-        if (child.isMesh) {
-          child.castShadow = !isSurfaceSplatResolve(child);
-          child.receiveShadow = true;
-          if (child.material && typeof prepareArrivedMeshMaterials !== 'function') {
-            for (const mat of [].concat(child.material)) {
-              if (mat) mat.envMapIntensity = envIntensity;
-            }
-          }
-        }
-      });
-      if (typeof prepareArrivedMeshMaterials === 'function') {
-        prepareArrivedMeshMaterials(model, {
-          maxAnisotropy: maxAniso,
-          materialTuning: typeof arrivalLightingState !== 'undefined' ? arrivalLightingState.materialTuningEnabled : false,
-          materialProfile: typeof arrivalLightingState !== 'undefined' ? arrivalLightingState.materialProfile : null,
-          baseEnvMapIntensity: envIntensity,
-        });
-      }
-      scene.add(model);
-      let registeredAsset = null;
-      if (options.register === false) {
-        const metadata = assetMetadata;
-        model.userData.kaminosSceneObject = {
-          source: assetSource,
-          type: metadata.type ?? 'glb',
-          fileName: assetFileName,
-          label: metadata.label ?? assetFileName,
-        };
-        currentMesh = model;
-        sceneNavigation?.prepare(model);
-        if (transformControls) {
-          attachViewportGizmo(model);
-          transformControls.visible = true;
-        }
-      } else {
-        registeredAsset = registerSceneObject(model, {
-          ...assetMetadata,
-          source: assetSource,
-          type: assetMetadata.type ?? 'glb',
-          fileName: assetFileName,
-        }, {activate:options.activate!==false});
-      }
-      if(options.activate!==false)document.getElementById('transform-bar').classList.add('visible');
-      if (arrival === 'fresh' && arrivalPlacement) {
-        if (earlyStandIn?.framed && earlyStandIn.cameraMovedSinceFrame && typeof syncArrivalLightingAndGI === 'function') {
-          syncArrivalLightingAndGI(model,preparedGeometry?.bounds);
-        } else {
-          frameAssetArrival(model, preparedGeometry);
-        }
-      }
-      if (typeof loadingTelemetry !== 'undefined') loadingTelemetry.complete('asset',{token:telemetryOp?.token});
-      setInfo('GLB Inspector — orbit to inspect | use toolbar to fix orientation');
-      resolve(options.returnAsset ? {
-        id: registeredAsset?.id ?? null,
-        root: model,
-        clips: gltf.animations || [],
-        source: assetSource,
-        fileName: assetFileName,
-        arrival,
-      } : model);
-    };
-    const onError=err=>{
-      heroSettled = true;
-      releaseEarlyStandIn?.();
-
-      if (typeof loadingTelemetry !== 'undefined') loadingTelemetry.fail('asset', err,{token:telemetryOp?.token});
-      setInfo('Failed to load GLB: ' + (err.message || 'unknown error'));
-      reject(err);
-    };
-    if(options.preparedAsset)Promise.resolve(options.preparedAsset).then(onLoad).catch(onError);
-    else inputBytes.then(bytes=>{
-      if(loadToken!==workingScene.generation||options.isCurrent?.()===false)throw Error('stale async GLB load ignored');
-      loadingTelemetry?.progress('asset',{label:telemetryLabel,phase:'decoding',token:telemetryOp?.token});
-      return loader.parseAsync(bytes,isBlob?'':url.slice(0,url.lastIndexOf('/')+1));
-    }).then(onLoad).catch(onError);
-  });
+  return createSceneGlbLoader({GLTFLoader,workingScene,readScene:()=>scene,readAssetBytes,sceneLightingPreparation,
+    shouldClearSceneForImport,clearScene:(...args)=>clearScene(...args),resolveAssetArrivalMode,loadingTelemetry,
+    origin:()=>window.location?.origin||'http://127.0.0.1',
+    sourceChanged(value){
+      if(Object.hasOwn(value,'file')){if(value.file?.name)glbFileName=value.file.name;modelSourceUrl=value.source;modelSourceType=value.type;}
+      if(Object.hasOwn(value,'scene'))glbSourceScene=value.scene;
+    },
+    mountSingleAssetLowLodStandIn:typeof mountSingleAssetLowLodStandIn==='function'?mountSingleAssetLowLodStandIn:undefined,greenroomPreviewIsActive,
+    prepareGLBGeometryArrival:typeof prepareGLBGeometryArrival==='function'?prepareGLBGeometryArrival:undefined,disposeObjectTree,
+    readPreviewGeneration:()=>greenroomPreviewState?.previewGeneration,
+    readEnvironmentIntensity:()=>typeof sceneEnvironment!=='undefined'?sceneEnvironment.read().intensity:1,
+    readMaxAnisotropy:()=>typeof renderer!=='undefined'?(renderer?.capabilities?.getMaxAnisotropy?.()||16):16,
+    prepareArrivedMeshMaterials:typeof prepareArrivedMeshMaterials==='function'?prepareArrivedMeshMaterials:undefined,applyAssetArrival,readArrivalLighting:()=>typeof arrivalLightingState!=='undefined'?arrivalLightingState:null,
+    previewLoaded(model){currentMesh=model;sceneNavigation?.prepare(model);if(transformControls){attachViewportGizmo(model);transformControls.visible=true;}},
+    registerSceneObject,onActivate:()=>document.getElementById('transform-bar').classList.add('visible'),
+    frameAssetArrival:(...args)=>frameAssetArrival(...args),syncArrivalLightingAndGI:typeof syncArrivalLightingAndGI==='function'?syncArrivalLightingAndGI:undefined,setInfo,
+  })(file,options);
 }
 
 
@@ -17767,38 +16886,31 @@ const DEFAULT_VOLUME_CAMERA_FRAME = {
   target: [0, 0.02, 0],
 };
 
-let activeVolumeRayBudgetPreset = '';
-let routedVolumeRayBudgetPreset = '';
-let activeCanonicalVolumeMacroPreset = '';
-let routedCanonicalSourceMode = 'current';
-let routedCanonicalRenderMode = 'default';
-let routedCanonicalMotionMode = 'animated';
-let routedCanonicalContentMode = 'smoke';
-let routedCanonicalSourceY = canonicalVolumeSourceDefaults('current').sourceY;
-let routedCanonicalInjection = canonicalVolumeSourceDefaults('current').injection;
-let routedCanonicalBuoyancy = canonicalVolumeSourceDefaults('current').buoyancy;
-let routedVolumeReactionFuelScale = 1;
-let routedVolumePressureIterations = undefined;
-let routedVolumePressureStrategy = 'global';
-let routedVolumePressureMode = 'auto';
-let routedVolumeSimProfile = false;
-let routedVolumeLifecycleEffect = 'none';
-let routedVolumeLifecycleT = 0;
-let routedVolumeQuenchVapor = 0;
-let routedVolumeRuntimeQuality = 'live_high';
-let routedVolumeGpuPressure = 0;
-let routedVolumeQualityReason = 'route-default';
-const DEFAULT_BONFIRE_ABLATION_CONTROLS = {
-  bonfireRecenter: 1,
-  bonfireLateralDamping: 1,
-  bonfireShear: 1,
-  bonfireDetailForces: 1,
-  bonfireDepinch: 1,
-  bonfireProjection: 1,
-  bonfireTemporal: 1,
-  bonfireInstabilityProbe: 0,
-};
-let routedBonfireAblationControls = { ...DEFAULT_BONFIRE_ABLATION_CONTROLS };
+let {
+  activeVolumeRayBudgetPreset,
+  routedVolumeRayBudgetPreset,
+  activeCanonicalVolumeMacroPreset,
+  routedCanonicalSourceMode,
+  routedCanonicalRenderMode,
+  routedCanonicalMotionMode,
+  routedCanonicalContentMode,
+  routedCanonicalSourceY,
+  routedCanonicalInjection,
+  routedCanonicalBuoyancy,
+  routedVolumeReactionFuelScale,
+  routedVolumePressureIterations,
+  routedVolumePressureStrategy,
+  routedVolumePressureMode,
+  routedVolumeSimProfile,
+  routedVolumeLifecycleEffect,
+  routedVolumeLifecycleT,
+  routedVolumeQuenchVapor,
+  routedVolumeRuntimeQuality,
+  routedVolumeGpuPressure,
+  routedVolumeQualityReason,
+  routedBonfireAblationControls
+}=createInitialVolumeRuntimeRoute();
+const DEFAULT_BONFIRE_ABLATION_CONTROLS={...routedBonfireAblationControls};
 
 function clampVolumeValue(value, min, max) {
   return Math.max(min, Math.min(max, Number(value)));
@@ -17809,105 +16921,13 @@ function normalizeVolumeLifecycleEffect(value) {
   return ['none', 'snuff'].includes(normalized) ? normalized : 'none';
 }
 
-function normalizeVolumeRuntimeQuality(value) {
-  const normalized = String(value || 'live_high').toLowerCase().replace(/-/g, '_');
-  if (['live_high', 'live', 'high', 'hero', 'default'].includes(normalized)) return 'live_high';
-  if (['live_low', 'low', 'degraded', 'throttled'].includes(normalized)) return 'live_low';
-  if (['holdover', 'hold', 'paused', 'freeze', 'frozen'].includes(normalized)) return 'holdover';
-  if (['impostor', 'imposter', 'emergency', 'fallback', 'prerender'].includes(normalized)) return 'impostor';
-  if (normalized === 'auto') return 'auto';
-  return 'live_high';
-}
 
-function normalizeVolumeQualityReason(value) {
-  const raw = String(value || 'unspecified').trim();
-  return raw.slice(0, 96) || 'unspecified';
-}
 
-function volumeRuntimeQualityFromPressure(requested, gpuPressure) {
-  const normalized = normalizeVolumeRuntimeQuality(requested);
-  if (normalized !== 'auto') return normalized;
-  const pressure = clampVolumeValue(gpuPressure, 0, 1);
-  if (pressure >= 0.90) return 'impostor';
-  if (pressure >= 0.70) return 'holdover';
-  if (pressure >= 0.45) return 'live_low';
-  return 'live_high';
-}
 
-function applyVolumeRuntimeQualityLadder(controls) {
-  const requested = normalizeVolumeRuntimeQuality(controls.runtimeQualityRequested);
-  const gpuPressure = clampVolumeValue(controls.gpuPressure, 0, 1);
-  const effective = volumeRuntimeQualityFromPressure(requested, gpuPressure);
-  const next = {
-    ...controls,
-    runtimeQualityRequested: requested,
-    runtimeQualityEffective: effective,
-    runtimeQualityReason: normalizeVolumeQualityReason(controls.runtimeQualityReason),
-    gpuPressure,
-  };
-  const changed = [];
-  const cap = (key, limit) => {
-    const current = Number(next[key]);
-    if (Number.isFinite(current) && current > limit) {
-      next[key] = limit;
-      changed.push(key);
-    }
-  };
-  const floor = (key, limit) => {
-    const current = Number(next[key]);
-    if (Number.isFinite(current) && current < limit) {
-      next[key] = limit;
-      changed.push(key);
-    }
-  };
-  if (effective === 'live_low') {
-    cap('renderScale', 0.75);
-    cap('raySteps', 96);
-    floor('adaptiveRays', 0.45);
-  } else if (effective === 'holdover') {
-    cap('renderScale', 0.70);
-    cap('raySteps', 72);
-    floor('adaptiveRays', 0.65);
-    floor('occupancySkip', 0.25);
-    next.pressureStrategy = 'global';
-    next.pressureIterations = Math.min(1, Number.isFinite(Number(next.pressureIterations)) ? Number(next.pressureIterations) : 1);
-    changed.push('pressureStrategy', 'pressureIterations');
-  } else if (effective === 'impostor') {
-    cap('renderScale', 0.60);
-    cap('raySteps', 48);
-    floor('adaptiveRays', 0.85);
-    floor('occupancySkip', 0.45);
-    next.pressureStrategy = 'global';
-    next.pressureIterations = 0;
-    changed.push('pressureStrategy', 'pressureIterations');
-  }
-  // Viewport Preview composes with whichever tier is in effect: it caps the
-  // raymarch only, so the tier's simulation settings stand.
-  const viewportPreview = next.viewportPreview === true;
-  if (viewportPreview) {
-    const preview = applyPreviewQualityCaps(next);
-    Object.assign(next, preview.controls);
-    changed.push(...preview.changed);
-  }
-  next.runtimeQualityReceipt = {
-    identity: 'volume-runtime-quality-ladder-v0',
-    requested,
-    effective,
-    viewportPreview,
-    reason: next.runtimeQualityReason,
-    gpuPressure,
-    changedControls: [...new Set(changed)].sort(),
-    knobs: {
-      renderScale: next.renderScale,
-      raySteps: next.raySteps,
-      adaptiveRays: next.adaptiveRays,
-      occupancySkip: next.occupancySkip,
-      pressureStrategy: next.pressureStrategy,
-      pressureIterations: next.pressureIterations,
-    },
-  };
-  return next;
-}
+
+
+
+
 
 function normalizeBonfireAblationControls(partial = {}) {
   const normalized = {};
@@ -18033,7 +17053,7 @@ const VOLUME_RETIRED_APERTURE_PATTERNS = ['concentric', 'spiral'];
 // The aperture pattern the basin asks for: a kept retired request while the
 // select still shows its shape fallback, otherwise the chosen pattern.
 function volumeAperturePatternValue(select) {
-  return select.value === 'shape' && select.dataset.volumeRetiredPatternRequest ? select.dataset.volumeRetiredPatternRequest : select.value;
+  return sharedVolumeAperturePatternValue({value:select.value,requestedValue:select.dataset.volumeRetiredPatternRequest});
 }
 
 function setVolumeControlValue(id, value) {
@@ -18287,69 +17307,6 @@ function applyTallPlumeOperatorPreset(name, options = {}) {
   }
   activeCanonicalVolumeMacroPreset = '';
   return true;
-}
-
-const REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS = [
-  { key: 'physicalKelvinPerHeat', id: 'volume-physical-kelvin-per-heat', param: 'volume_physical_kelvin_per_heat', min: 100, max: 6000, continuous: true, decimals: 0 },
-  { key: 'physicalSootBurnoutRate', id: 'volume-physical-soot-burnout-rate', param: 'volume_physical_soot_burnout_rate', min: 0, max: 2, continuous: true, decimals: 3 },
-  { key: 'physicalSootBurnoutKelvin', id: 'volume-physical-soot-burnout-kelvin', param: 'volume_physical_soot_burnout_kelvin', min: 600, max: 3000, continuous: true, decimals: 0 },
-  { key: 'waveletTurbulence', id: 'volume-wavelet-turbulence', param: 'volume_wavelet_turbulence', min: 0, max: 1, continuous: true, decimals: 2 },
-  { key: 'waveletOctaves', id: 'volume-wavelet-octaves', param: 'volume_wavelet_octaves', min: 1, max: 2, continuous: false, decimals: 0 },
-  { key: 'waveletStrength', id: 'volume-wavelet-strength', param: 'volume_wavelet_strength', min: 0.25, max: 16, continuous: true, decimals: 2 },
-  { key: 'waveletOctave1Weight', id: 'volume-wavelet-octave1-weight', param: 'volume_wavelet_octave1_weight', min: 0, max: 1, continuous: true, decimals: 2 },
-  { key: 'waveletOctave2Weight', id: 'volume-wavelet-octave2-weight', param: 'volume_wavelet_octave2_weight', min: 0, max: 1, continuous: true, decimals: 2 },
-  { key: 'physicalWhiteBalance', id: 'volume-physical-white', param: 'volume_physical_white', min: 2500, max: 10000, continuous: true, decimals: 0 },
-  { key: 'physicalSmokeExtinction', id: 'volume-physical-smoke-extinction', param: 'volume_physical_smoke_extinction', min: 0, max: 10, continuous: true, decimals: 2 },
-  { key: 'physicalSmokeAlbedo', id: 'volume-physical-smoke-albedo', param: 'volume_physical_smoke_albedo', min: 0, max: 1, continuous: true, decimals: 2 },
-  { key: 'physicalAmbient', id: 'volume-physical-ambient', param: 'volume_physical_ambient', min: 0, max: 1, continuous: true, decimals: 3 },
-  { key: 'physicalThermalStrength', id: 'volume-physical-thermal', param: 'volume_physical_thermal', min: 0, max: 40, continuous: true, decimals: 2 },
-  { key: 'physicalCleanStrength', id: 'volume-physical-clean', param: 'volume_physical_clean', min: 0, max: 5, continuous: true, decimals: 3 },
-  { key: 'physicalExposureEV', id: 'volume-physical-exposure', param: 'volume_physical_exposure', min: -8, max: 8, continuous: true, decimals: 2 },
-  { key: 'physicalHighlightKnee', id: 'volume-physical-knee', param: 'volume_physical_knee', min: 0.1, max: 0.95, continuous: true, decimals: 2 },
-  { key: 'boundarySidecarBlur', id: 'volume-boundary-sidecar-blur', param: 'volume_boundary_sidecar_blur', min: 0, max: 1, decimals: 2 },
-  { key: 'boundarySidecarWidth', id: 'volume-boundary-sidecar-width', param: 'volume_boundary_sidecar_width', min: 0, max: 2, decimals: 2 },
-  { key: 'boundarySidecarRidge', id: 'volume-boundary-sidecar-ridge', param: 'volume_boundary_sidecar_ridge', min: 0, max: 2, decimals: 2 },
-  { key: 'flowKernelStrength', id: 'volume-flow-kernel-strength', param: 'volume_flow_kernel_strength', min: 0, max: 1, decimals: 2 },
-  { key: 'flowKernelRadius', id: 'volume-flow-kernel-radius', param: 'volume_flow_kernel_radius', min: 0.0025, max: 0.12, decimals: 4 },
-  { key: 'flowKernelCoherence', id: 'volume-flow-kernel-coherence', param: 'volume_flow_kernel_coherence', min: 0, max: 2, decimals: 2 },
-  { key: 'reactionHeatMin', id: 'volume-reaction-heat-min', param: 'volume_reaction_heat_min', min: 0, max: 0.2, decimals: 3 },
-  { key: 'reactionHeatMax', id: 'volume-reaction-heat-max', param: 'volume_reaction_heat_max', min: 0.04, max: 1.2, decimals: 2 },
-  { key: 'reactionFuelMin', id: 'volume-reaction-fuel-min', param: 'volume_reaction_fuel_min', min: 0, max: 0.03, decimals: 4 },
-  { key: 'reactionFuelMax', id: 'volume-reaction-fuel-max', param: 'volume_reaction_fuel_max', min: 0.005, max: 0.18, decimals: 3 },
-  { key: 'reactionFlameMin', id: 'volume-reaction-flame-min', param: 'volume_reaction_flame_min', min: 0, max: 0.04, decimals: 4 },
-  { key: 'reactionFlameMax', id: 'volume-reaction-flame-max', param: 'volume_reaction_flame_max', min: 0.02, max: 0.35, decimals: 3 },
-  { key: 'reactionFrontMin', id: 'volume-reaction-front-min', param: 'volume_reaction_front_min', min: 0, max: 0.04, decimals: 4 },
-  { key: 'reactionFrontMax', id: 'volume-reaction-front-max', param: 'volume_reaction_front_max', min: 0.01, max: 0.25, decimals: 3 },
-  { key: 'reactionGradientMin', id: 'volume-reaction-gradient-min', param: 'volume_reaction_gradient_min', min: 0, max: 0.12, decimals: 3 },
-  { key: 'reactionGradientMax', id: 'volume-reaction-gradient-max', param: 'volume_reaction_gradient_max', min: 0.03, max: 0.6, decimals: 3 },
-  { key: 'reactionCoreMin', id: 'volume-reaction-core-min', param: 'volume_reaction_core_min', min: 0, max: 0.7, decimals: 2 },
-  { key: 'reactionCoreMax', id: 'volume-reaction-core-max', param: 'volume_reaction_core_max', min: 0.15, max: 1.6, decimals: 2 },
-  { key: 'reactionCoreReject', id: 'volume-reaction-core-reject', param: 'volume_reaction_core_reject', min: 0, max: 1, decimals: 2 },
-  { key: 'reactionTopologyGain', id: 'volume-reaction-topology-gain', param: 'volume_reaction_topology_gain', min: 0, max: 2.5, decimals: 2 },
-  { key: 'reactionStretchErode', id: 'volume-reaction-stretch-erode', param: 'volume_reaction_stretch_erode', min: 0, max: 1, decimals: 2 },
-  { key: 'reactionDivergenceMin', id: 'volume-reaction-divergence-min', param: 'volume_reaction_divergence_min', min: 0, max: 0.08, decimals: 3 },
-  { key: 'reactionDivergenceMax', id: 'volume-reaction-divergence-max', param: 'volume_reaction_divergence_max', min: 0.01, max: 0.2, decimals: 3 },
-  { key: 'reactionDivergenceGain', id: 'volume-reaction-divergence-gain', param: 'volume_reaction_divergence_gain', min: 0, max: 1, decimals: 2 },
-  { key: 'reactionCurlWarp', id: 'volume-reaction-curl-warp', param: 'volume_reaction_curl_warp', min: 0, max: 3, decimals: 2 },
-];
-
-const REACTION_FRONT_LIVE_VIEW_VALUES = new Set(['off', 'shell', 'thermal', 'reaction', 'front', 'edge', 'core', 'curl', 'divergence', 'boundary', 'boundary_fire']);
-const BOUNDARY_SIDECAR_SOURCE_VALUES = new Set(['live', 'baked', 'mix', 'override']);
-const BOUNDARY_SIDECAR_VIEW_VALUES = new Set(['off', 'support', 'coverage', 'ridge', 'proximity', 'footprint']);
-
-function normalizeReactionFrontLiveView(value) {
-  const mode = String(value || 'off').toLowerCase().replace(/-/g, '_');
-  return REACTION_FRONT_LIVE_VIEW_VALUES.has(mode) ? mode : 'off';
-}
-
-function normalizeBoundarySidecarSource(value) {
-  const mode = String(value || 'live').toLowerCase().replace(/-/g, '_');
-  return BOUNDARY_SIDECAR_SOURCE_VALUES.has(mode) ? mode : 'live';
-}
-
-function normalizeBoundarySidecarView(value) {
-  const mode = String(value || 'off').toLowerCase().replace(/-/g, '_');
-  return BOUNDARY_SIDECAR_VIEW_VALUES.has(mode) ? mode : 'off';
 }
 
 function clampVolumeControlValue(value, field) {
@@ -19625,70 +18582,6 @@ function applyRayBudgetPreset(name, options = {}) {
 
 window.showImagePlane = showImagePlane;
 
-const VOLUME_LEGACY_PYRO_BACKOFF = {
-  pyroCompareMode: 'base',
-  pyroDynamicDetail: 0,
-  pyroMaterialGain: 0,
-  pyroInterfaceFocus: 0,
-  pyroEdgeBite: 0,
-  pyroBiteBorder: 0,
-  pyroBiteTeeth: 0,
-  pyroBiteWake: 0,
-  pyroBiteHeight: 0,
-  pyroBiteFireLock: 1,
-  pyroBiteCore: 0,
-  pyroBiteCoreCut: 1,
-  pyroBiteRim: 0,
-  pyroBiteRimCut: 1,
-  pyroBiteAfter: 0,
-  pyroBiteAfterCut: 1,
-  pyroFireMode: 'stock',
-  pyroFlamePaint: 0,
-  pyroStockMix: 1,
-  pyroFlameLuma: 1,
-  pyroBiteHeat: 0,
-  pyroBiteChroma: 0,
-  pyroBiteLuma: 1,
-  pyroSmokeFold: 0,
-  pyroFoldBorder: 0,
-  pyroFoldWake: 0,
-  pyroWakeLift: 0,
-  pyroWakeWarmth: 0,
-  pyroWakeLuma: 1,
-  pyroRadiance: 0,
-  pyroRadianceGate: 1,
-  pyroRadianceSpill: 0,
-  pyroRadianceWarmth: 0,
-  pyroRadianceHue: 0.5,
-  pyroRadianceChroma: 0,
-  pyroRadianceLuma: 1,
-  pyroRadianceSource: 'fire',
-  pyroRadianceHeight: 0,
-  pyroRadianceBorder: 0,
-  pyroRadianceTeeth: 0,
-  pyroRadianceRise: 0,
-  pyroRadianceFireLock: 1,
-  pyroFlowBite: 0,
-  pyroFlowBorder: 0,
-  pyroFlowTeeth: 0,
-  pyroFlowRise: 0,
-  pyroFlowFireLock: 1,
-  pyroFlowLuma: 1,
-  pyroFlowRadiance: 0,
-  pyroFlowSpikes: 0,
-  pyroDiagnosticPaint: 0,
-  pyroCarrierView: 'normal',
-  pyroOverdrive: 1,
-};
-
-function backOffVolumeLegacyPyroControls(controls) {
-  return {
-    ...controls,
-    ...VOLUME_LEGACY_PYRO_BACKOFF,
-    legacyPyroBackedOff: true,
-  };
-}
-
 function linkedVolumeEmitterInletVelocity() {
   return resolveVolumeEmitterInletVelocity({
     momentumLinked: true,
@@ -19700,398 +18593,13 @@ function linkedVolumeEmitterInletVelocity() {
 }
 
 function readVolumeControls({quality=viewportDisplay.quality,document=globalThis.document,routeParams=null}={}) {
-  const volumeScene = document.getElementById('volume-scene').value;
-  const volumeSceneRequested = document.getElementById('volume-scene').dataset.volumeSceneRequest || volumeScene;
-  const pressureConfig = volumePressureConfigForMode(document.getElementById('volume-pressure-mode').value, volumeScene);
-  const params = routeParams??new URLSearchParams(window.location.search);
-  const reactionLiveView = normalizeReactionFrontLiveView(document.getElementById('volume-reaction-live-view')?.value);
-  const boundarySidecarSource = normalizeBoundarySidecarSource(document.getElementById('volume-boundary-sidecar-source')?.value);
-  const boundarySidecarView = normalizeBoundarySidecarView(document.getElementById('volume-boundary-sidecar-view')?.value);
-
-  const reactionBoundaryControls = {
-    identity: 'reaction-boundary-live-controls-v0',
-    gradientGain: 2.6,
-    supportThermal: 0.1,
-    supportReaction: 0.26,
-    supportFront: 1.6,
-    supportInterface: 1.46,
-    cut: 0.3,
-    softness: 0.08,
-    coreReject: 0.92,
-    topologyGain: 0.9,
-    curlGain: 0.7,
-    divergenceGain: 0.05,
-    displayContrast: 1.35,
-    displayGamma: 1.05,
-    displayOpacity: 0.7,
-  };
-  const reactionBoundaryFireControls = {
-    identity: 'reaction-boundary-fire-controls-v0',
-    ridgeGain: 1.76,
-    ridgeCut: 0.04,
-    tipBreakup: 1.8,
-    topologyErosion: 0.55,
-    cleanBlue: 0.9,
-    sootYield: 0.72,
-    sootYellowing: 0.28,
-    thermalWarmth: 0.3,
-    fireLuma: 1.05,
-    cleanColor: normalizeVolumeHexColor('#4a86ff', '#4a86ff'),
-    sootColor: normalizeVolumeHexColor('#ffc460', '#ffc460'),
-  };
-  return backOffVolumeLegacyPyroControls(applyVolumeRuntimeQualityLadder({
-    volumeScene,
-    volumeSceneRequested,
-    ...Object.fromEntries(REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS.filter(field => field.key.startsWith('physical') || field.key.startsWith('wavelet')).map(field => [field.key, Number(document.getElementById(field.id).value)])),
-    artisticSwirl: document.getElementById('volume-artistic-swirl').checked,
-    phasedSway: document.getElementById('volume-phased-sway').checked,
-    // The procedural-force switches were retired 2026-10-22: Microdetail and
-    // Shred are their own switches; Swirl jostle sets the fine force's strength.
-    proceduralDetailForces: true,
-    swirlJostle: 0,
-    fineBreakupLocalization: 0,
-    commonGasTransport: document.getElementById('volume-common-gas-transport').checked,
-    volumeExposure: 1,
-    density: parseFloat(document.getElementById('volume-density').value),
-    fire: 1.4, // retired 2026-10-21: legacy raymarch flame gain only
-    radiance: 1.65,
-    absorption: 0.85, // retired 2026-10-21: legacy renderer only
-    glow: 1.15,
-    smoke: 2.8, // retired 2026-10-21: no effect under the Physics law
-    curl: parseFloat(document.getElementById('volume-curl').value),
-    microdetail: 0,
-    interfaceShred: parseFloat(document.getElementById('volume-interface-shred').value),
-    fireLicks: 0,
-    projection: parseFloat(document.getElementById('volume-projection').value),
-    speed: parseFloat(document.getElementById('volume-speed').value),
-    raySteps: parseFloat(document.getElementById('volume-steps').value),
-    adaptiveRays: 0,
-    occupancySkip: parseFloat(document.getElementById('volume-occupancy-skip').value),
-    occupancyThreshold: Number(document.getElementById('volume-occupancy-threshold').value),
-    fireScale: 1,
-    detailScale: 1.75, // retired 2026-10-21: the single Flame simulator fixes the detail frequency
-    plumeHeight: parseFloat(document.getElementById('volume-plume-height').value),
-    windStrength: parseFloat(document.getElementById('volume-wind-strength').value),
-    windAngle: parseFloat(document.getElementById('volume-wind-angle').value),
-    windHeight: parseFloat(document.getElementById('volume-wind-height').value),
-    windModel: document.getElementById('volume-wind-model').value,
-    windGust: parseFloat(document.getElementById('volume-wind-gust').value),
-    windGustPeriod: parseFloat(document.getElementById('volume-wind-gust-period').value),
-    windGustVeer: parseFloat(document.getElementById('volume-wind-gust-veer').value),
-    renderScale: readVolumeRenderScaleControlValue(document),
-    inputRadius: parseFloat(document.getElementById('volume-input-radius').value),
-    flowRate: parseFloat(document.getElementById('volume-flow-rate').value),
-    emitterSourceLaw: document.getElementById('volume-emitter-source-law').value,
-    emitterSourceDepth: parseFloat(document.getElementById('volume-emitter-source-depth').value),
-    emitterInletProfile: document.getElementById('volume-emitter-inlet-profile').value,
-    emitterMomentumLinked: document.getElementById('volume-emitter-momentum-linked').checked,
-    emitterInletVelocity: parseFloat(document.getElementById('volume-emitter-inlet-velocity').value),
-    emitterShearWidthCells: parseFloat(document.getElementById('volume-emitter-shear-width').value),
-    emitterEdgeEntrainment: parseFloat(document.getElementById('volume-emitter-edge-entrainment').value),
-    emitterFuelFraction: parseFloat(document.getElementById('volume-emitter-fuel-fraction').value),
-    emitterInletTemperature: parseFloat(document.getElementById('volume-emitter-inlet-temperature').value),
-    emitterAperturePattern: volumeAperturePatternValue(document.getElementById('volume-emitter-aperture-pattern')),
-    emitterApertureCount: parseFloat(document.getElementById('volume-emitter-aperture-count').value),
-    emitterApertureRatio: parseFloat(document.getElementById('volume-emitter-aperture-ratio').value),
-    emitterApertureSeed: parseFloat(document.getElementById('volume-emitter-aperture-seed').value),
-    emitterSwirl: parseFloat(document.getElementById('volume-emitter-swirl').value),
-    emitterLineWeight: parseFloat(document.getElementById('volume-emitter-line-weight').value),
-    emitterJetJitter: parseFloat(document.getElementById('volume-emitter-jet-jitter').value),
-    emitterInletTurbulence: parseFloat(document.getElementById('volume-emitter-inlet-turbulence').value),
-    emitterInletTurbulenceScale: parseFloat(document.getElementById('volume-emitter-inlet-turbulence-scale').value),
-    emitterPuff: parseFloat(document.getElementById('volume-emitter-puff').value),
-    emitterPuffPeriod: parseFloat(document.getElementById('volume-emitter-puff-period').value),
-    fixedSourceDephase: document.getElementById('volume-fixed-source-dephase').checked,
-    reactionLiveView,
-    reactionLiveViewIdentity: 'reaction-live-view-shader-inspect-v0',
-    boundarySidecarSource,
-    boundarySidecarView,
-    flowKernelStrength: parseFloat(document.getElementById('volume-flow-kernel-strength').value),
-    flowKernelRadius: parseFloat(document.getElementById('volume-flow-kernel-radius').value),
-    flowKernelCoherence: parseFloat(document.getElementById('volume-flow-kernel-coherence').value),
-    toneMapping: document.getElementById('volume-tone-mapping').value,
-    raymarchMode: document.getElementById('volume-raymarch-mode').value,
-    opticalTolerance: Number(document.getElementById('volume-optical-tolerance').value),
-    historyInfluence: Number(document.getElementById('volume-history-influence').value),
-    historyWindow: Number(document.getElementById('volume-history-window').value),
-    reconstructionFresh: document.getElementById('volume-reconstruction-fresh').checked,
-    integralReconstruction: document.getElementById('volume-integral-reconstruction').value,
-    reconstructionSpatial: Number(document.getElementById('volume-reconstruction-spatial').value),
-    reconstructionRadius: Number(document.getElementById('volume-reconstruction-radius').value),
-    reconstructionWindow: Number(document.getElementById('volume-reconstruction-window').value),
-    reconstructionResponse: Number(document.getElementById('volume-reconstruction-response').value),
-    reconstructionImageEdge: Number(document.getElementById('volume-reconstruction-image-edge').value),
-    reconstructionEdges: document.getElementById('volume-reconstruction-edges').value,
-    reconstructionEdge: Number(document.getElementById('volume-reconstruction-edge').value),
-
-    rayStepTelemetry: document.getElementById('volume-ray-step-telemetry').checked,
-    rayStartNoise: document.getElementById('volume-ray-start-noise').checked,
-    rayNoiseAnimated: document.getElementById('volume-ray-noise-animated').checked,
-    quadratureJitter: document.getElementById('volume-quadrature-jitter').checked,
-    displayReconstruction: document.getElementById('volume-display-reconstruction').value,
-    displayGridScale: Number(document.getElementById('volume-display-grid-scale').value),
-    displayAlignment: document.getElementById('volume-display-alignment').value,
-    emissionInterpolation: document.getElementById('volume-emission-interpolation').value,
-    smokeInterpolation: document.getElementById('volume-smoke-interpolation').value,
-    emissionSmoothing: Number(document.getElementById('volume-emission-smoothing').value),
-    smokeSmoothing: Number(document.getElementById('volume-smoke-smoothing').value),
-    flamePriority: Number(document.getElementById('volume-flame-priority').value),
-    boundarySidecarControls: {
-      identity: 'baked-boundary-sidecar-v0',
-      authority: 'band-limited-support-coverage-ridge-proximity-footprint-v1',
-      source: boundarySidecarSource,
-      view: boundarySidecarView,
-      blur: parseFloat(document.getElementById('volume-boundary-sidecar-blur').value),
-      stepWidth: parseFloat(document.getElementById('volume-boundary-sidecar-width').value),
-      ridgeGain: parseFloat(document.getElementById('volume-boundary-sidecar-ridge').value),
-    },
-    reactionBoundaryControls: {
-      identity: reactionBoundaryControls.identity,
-      gradientGain: reactionBoundaryControls.gradientGain,
-      supportThermal: reactionBoundaryControls.supportThermal,
-      supportReaction: reactionBoundaryControls.supportReaction,
-      supportFront: reactionBoundaryControls.supportFront,
-      supportInterface: reactionBoundaryControls.supportInterface,
-      cut: reactionBoundaryControls.cut,
-      softness: reactionBoundaryControls.softness,
-      coreReject: reactionBoundaryControls.coreReject,
-      topologyGain: reactionBoundaryControls.topologyGain,
-      curlGain: reactionBoundaryControls.curlGain,
-      divergenceGain: reactionBoundaryControls.divergenceGain,
-      displayContrast: reactionBoundaryControls.displayContrast,
-      displayGamma: reactionBoundaryControls.displayGamma,
-      displayOpacity: reactionBoundaryControls.displayOpacity,
-    },
-    reactionBoundaryFireControls: {
-      identity: reactionBoundaryFireControls.identity,
-      ridgeGain: reactionBoundaryFireControls.ridgeGain,
-      ridgeCut: reactionBoundaryFireControls.ridgeCut,
-      tipBreakup: reactionBoundaryFireControls.tipBreakup,
-      topologyErosion: reactionBoundaryFireControls.topologyErosion,
-      cleanBlue: reactionBoundaryFireControls.cleanBlue,
-      sootYield: reactionBoundaryFireControls.sootYield,
-      sootYellowing: reactionBoundaryFireControls.sootYellowing,
-      thermalWarmth: reactionBoundaryFireControls.thermalWarmth,
-      fireLuma: reactionBoundaryFireControls.fireLuma,
-      cleanColor: reactionBoundaryFireControls.cleanColor,
-      sootColor: reactionBoundaryFireControls.sootColor,
-    },
-    reactionBoundaryGradient: reactionBoundaryControls.gradientGain,
-    reactionBoundarySupportThermal: reactionBoundaryControls.supportThermal,
-    reactionBoundarySupportReaction: reactionBoundaryControls.supportReaction,
-    reactionBoundarySupportFront: reactionBoundaryControls.supportFront,
-    reactionBoundarySupportInterface: reactionBoundaryControls.supportInterface,
-    reactionBoundaryCut: reactionBoundaryControls.cut,
-    reactionBoundarySoftness: reactionBoundaryControls.softness,
-    reactionBoundaryCoreReject: reactionBoundaryControls.coreReject,
-    reactionBoundaryTopology: reactionBoundaryControls.topologyGain,
-    reactionBoundaryCurl: reactionBoundaryControls.curlGain,
-    reactionBoundaryDivergence: reactionBoundaryControls.divergenceGain,
-    reactionBoundaryContrast: reactionBoundaryControls.displayContrast,
-    reactionBoundaryGamma: reactionBoundaryControls.displayGamma,
-    reactionBoundaryOpacity: reactionBoundaryControls.displayOpacity,
-    reactionBoundaryFireRidge: reactionBoundaryFireControls.ridgeGain,
-    reactionBoundaryFireRidgeCut: reactionBoundaryFireControls.ridgeCut,
-    reactionBoundaryFireTip: reactionBoundaryFireControls.tipBreakup,
-    reactionBoundaryFireErosion: reactionBoundaryFireControls.topologyErosion,
-    reactionBoundaryFireCleanBlue: reactionBoundaryFireControls.cleanBlue,
-    reactionBoundaryFireSoot: reactionBoundaryFireControls.sootYield,
-    reactionBoundaryFireYellow: reactionBoundaryFireControls.sootYellowing,
-    reactionBoundaryFireWarmth: reactionBoundaryFireControls.thermalWarmth,
-    reactionBoundaryFireLuma: reactionBoundaryFireControls.fireLuma,
-    reactionBoundaryFireCleanColor: reactionBoundaryFireControls.cleanColor,
-    reactionBoundaryFireSootColor: reactionBoundaryFireControls.sootColor,
-    boundarySidecarBlur: parseFloat(document.getElementById('volume-boundary-sidecar-blur').value),
-    boundarySidecarWidth: parseFloat(document.getElementById('volume-boundary-sidecar-width').value),
-    boundarySidecarRidge: parseFloat(document.getElementById('volume-boundary-sidecar-ridge').value),
-    fireRenderMode: reactionLiveView !== 'off' ? 'inspect' : 'inspect',
-    shellInspectMode: reactionLiveView !== 'off' ? reactionLiveView : 'boundary_fire',
-    shellAmount: 1.1,
-    shellWidth: 0.9,
-    shellThermal: 0.85,
-    shellReaction: 1.1,
-    shellFront: 1.25,
-    shellEdge: 0.85,
-    shellCoreSuppress: 0.55,
-    shellBite: 0.8,
-    shellCurl: 0.25,
-    shellHeat: 1.65,
-    shellDivergence: 0,
-    shellLuma: 1.35,
-    shellExposure: 1.15,
-    shellSoftClip: 1.6,
-    shellSmoke: 0.25,
-    resolution: parseInt(document.getElementById('volume-resolution').value, 10),
-    gridHeightRatio: parseFloat(document===globalThis.document?volumeRebuildControlValue('volume-grid-height-ratio'):document.getElementById('volume-grid-height-ratio').value) || 2,
-    gridOverlay: parseFloat(document.getElementById('volume-grid-overlay').value),
-    flowDebug: parseFloat(document.getElementById('volume-flow-debug').value),
-    oracleActivityCue: parseFloat(document.getElementById('volume-oracle-activity-cue').value),
-    oracleActivityDisplay: parseFloat(document.getElementById('volume-oracle-activity-display').value),
-    oracleActivityCurlNoise: parseFloat(document.getElementById('volume-oracle-activity-curl-noise').value),
-    oracleActivityVorticity: parseFloat(document.getElementById('volume-oracle-activity-vorticity').value),
-    oracleActivityMaterial: parseFloat(document.getElementById('volume-oracle-activity-material').value),
-    lookFreeze: parseFloat(document.getElementById('volume-look-freeze').value),
-    fireLightField: (routeParams??fireLightFieldRouteParams()).get('volume_light_field') === '1',
-    fireProbe: parseInt(params.get('volume_fire_probe') || '', 10) || 0,
-    fireLightFieldGrid: parseInt((routeParams??fireLightFieldRouteParams()).get('volume_light_field_grid') || '', 10) || undefined,
-    reactionHeatMin: parseFloat(document.getElementById('volume-reaction-heat-min').value),
-    reactionHeatMax: parseFloat(document.getElementById('volume-reaction-heat-max').value),
-    reactionFuelMin: parseFloat(document.getElementById('volume-reaction-fuel-min').value),
-    reactionFuelMax: parseFloat(document.getElementById('volume-reaction-fuel-max').value),
-    reactionFlameMin: parseFloat(document.getElementById('volume-reaction-flame-min').value),
-    reactionFlameMax: parseFloat(document.getElementById('volume-reaction-flame-max').value),
-    reactionFrontMin: parseFloat(document.getElementById('volume-reaction-front-min').value),
-    reactionFrontMax: parseFloat(document.getElementById('volume-reaction-front-max').value),
-    reactionGradientMin: parseFloat(document.getElementById('volume-reaction-gradient-min').value),
-    reactionGradientMax: parseFloat(document.getElementById('volume-reaction-gradient-max').value),
-    reactionCoreMin: parseFloat(document.getElementById('volume-reaction-core-min').value),
-    reactionCoreMax: parseFloat(document.getElementById('volume-reaction-core-max').value),
-    reactionCoreReject: parseFloat(document.getElementById('volume-reaction-core-reject').value),
-    reactionTopologyGain: parseFloat(document.getElementById('volume-reaction-topology-gain').value),
-    reactionStretchErode: parseFloat(document.getElementById('volume-reaction-stretch-erode').value),
-    reactionDivergenceMin: parseFloat(document.getElementById('volume-reaction-divergence-min').value),
-    reactionDivergenceMax: parseFloat(document.getElementById('volume-reaction-divergence-max').value),
-    reactionDivergenceGain: parseFloat(document.getElementById('volume-reaction-divergence-gain').value),
-    reactionCurlWarp: parseFloat(document.getElementById('volume-reaction-curl-warp').value),
-    reactionShellGamma: 1,
-    reactionShellContrast: 1,
-    pyroCompareMode: 'live',
-    pyroDynamicDetail: 0,
-    pyroMaterialGain: 0,
-    pyroInterfaceFocus: 0.75,
-    pyroEdgeBite: 0.35,
-    pyroBiteBorder: 0.45,
-    pyroBiteTeeth: 0.55,
-    pyroBiteWake: 0.25,
-    pyroBiteHeight: 0.35,
-    pyroBiteFireLock: 0.75,
-    pyroBiteCore: 0,
-    pyroBiteCoreCut: 0.45,
-    pyroBiteRim: 0,
-    pyroBiteRimCut: 0.55,
-    pyroBiteAfter: 0,
-    pyroBiteAfterCut: 0.5,
-    pyroFireMode: 'pyro-owned',
-    pyroFlamePaint: 0,
-    pyroStockMix: 1,
-    pyroFlameLuma: 1,
-    pyroFlameCoreColor: normalizeVolumeHexColor('#fff4b8', '#fff4b8'),
-    pyroFlameEdgeColor: normalizeVolumeHexColor('#ff8a24', '#ff8a24'),
-    pyroBiteHeat: 0.65,
-    pyroBiteChroma: 0.55,
-    pyroBiteLuma: 1,
-    pyroBiteEmberColor: normalizeVolumeHexColor('#e65a1a', '#e65a1a'),
-    pyroBiteHotColor: normalizeVolumeHexColor('#fff4b8', '#fff4b8'),
-    pyroSmokeFold: 0.25,
-    pyroFoldBorder: 0.35,
-    pyroFoldWake: 0.35,
-    pyroWakeLift: 0.45,
-    pyroWakeWarmth: 0.35,
-    pyroWakeLuma: 1,
-    pyroWakeShadowColor: normalizeVolumeHexColor('#384c50', '#384c50'),
-    pyroWakeEmberColor: normalizeVolumeHexColor('#b06a2a', '#b06a2a'),
-    pyroRadiance: 0,
-    pyroRadianceGate: 0.62,
-    pyroRadianceSpill: 0.3,
-    pyroRadianceWarmth: 0.45,
-    pyroRadianceHue: 0.5,
-    pyroRadianceChroma: 0.55,
-    pyroRadianceLuma: 1,
-    pyroRadianceCoolColor: normalizeVolumeHexColor('#7aa8b8', '#7aa8b8'),
-    pyroRadianceWarmColor: normalizeVolumeHexColor('#d18438', '#d18438'),
-    pyroRadianceSource: 'fire',
-    pyroRadianceHeight: 0.45,
-    pyroRadianceBorder: 0.55,
-    pyroRadianceTeeth: 0.45,
-    pyroRadianceRise: 0.45,
-    pyroRadianceFireLock: 0.65,
-    pyroFlowBite: 0,
-    pyroFlowBorder: 0.55,
-    pyroFlowTeeth: 0.55,
-    pyroFlowRise: 0.5,
-    pyroFlowFireLock: 0.55,
-    pyroFlowLuma: 1,
-    pyroFlowRadiance: 0,
-    pyroFlowSpikes: 0.35,
-    pyroFlowCoolColor: normalizeVolumeHexColor('#2aa7b8', '#2aa7b8'),
-    pyroFlowHotColor: normalizeVolumeHexColor('#ff7a36', '#ff7a36'),
-    pyroDiagnosticPaint: 0,
-    pyroCarrierView: 'normal', // retired 2026-10-21: the pyro carriers are always zero
-    pyroOverdrive: 1,
-    pressureMode: pressureConfig.pressureMode,
-    pressureEffectiveLabel: pressureConfig.pressureEffectiveLabel,
-    pressureSolver: document.getElementById('volume-pressure-solver').value,
-    pressureResolution: document.getElementById('volume-pressure-resolution').value,
-    worldSmoke: document.getElementById('volume-world-smoke').value,
-    worldSmokeFlow: Number(document.getElementById('volume-world-smoke-flow').value),
-    worldSmokeMaterial: Number(document.getElementById('volume-world-smoke-material').value),
-    worldSmokeExtent: Number(document.getElementById('volume-world-smoke-extent').value),
-    worldSmokeTransition: Number(document.getElementById('volume-world-smoke-transition').value),
-    worldSmokeJoin: document.getElementById('volume-world-smoke-join').value,
-    worldSmokeIntermediate: document.getElementById('volume-world-smoke-intermediate').value,
-    ...Object.fromEntries(REGION_CONTROL_FIELDS.map(field=>[field.key,Number(document.getElementById(field.id).value)])),
-    adaptiveMaterial: adaptiveMaterialRuntimeControls(document),
-    ...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.key,f.type==='select-one'?document.getElementById(f.id).value:Number(document.getElementById(f.id).value)])),
-    heatReleaseExpansion: parseFloat(document.getElementById('volume-heat-release-expansion').value),
-    reactionLaw: 'reactant-v0',
-    ambientBoundaryWidth: document.getElementById('volume-ambient-boundary-width').value.trim()===''?null:Number(document.getElementById('volume-ambient-boundary-width').value),
-    ambientBoundaryExchangeTime: Number(document.getElementById('volume-ambient-exchange-time').value),
-    ambientBoundaryVelocityDamping: Number(document.getElementById('volume-boundary-velocity-damping').value),
-    reactantMixingTime: parseFloat(document.getElementById('volume-reactant-mixing-time').value),
-    reactantCoolingTime: parseFloat(document.getElementById('volume-reactant-cooling-time').value),
-    reactantSootYield: parseFloat(document.getElementById('volume-reactant-soot-yield').value),
-    appearanceModel: 'shred-only',
-    velocityStaggering: document.getElementById('volume-velocity-staggering').value || 'collocated',
-    immersedCentreX: parseFloat(document.getElementById('volume-immersed-centre-x').value),
-    immersedCentreY: parseFloat(document.getElementById('volume-immersed-centre-y').value),
-    immersedCentreZ: parseFloat(document.getElementById('volume-immersed-centre-z').value),
-    immersedYaw: parseFloat(document.getElementById('volume-immersed-yaw').value),
-    immersedPitch: parseFloat(document.getElementById('volume-immersed-pitch').value),
-    immersedRadius: parseFloat(document.getElementById('volume-immersed-radius').value),
-    immersedThickness: parseFloat(document.getElementById('volume-immersed-thickness').value),
-    immersedSpeed: parseFloat(document.getElementById('volume-immersed-speed').value),
-    immersedFuel: parseFloat(document.getElementById('volume-immersed-fuel').value),
-    immersedTemperature: parseFloat(document.getElementById('volume-immersed-temperature').value),
-    immersedMomentumGain: parseFloat(document.getElementById('volume-immersed-momentum-gain').value),
-    immersedCapFraction: parseFloat(document.getElementById('volume-immersed-cap-fraction').value),
-    immersedBackWall: parseFloat(document.getElementById('volume-immersed-back-wall').value),
-    pressureSolverIterations: parseFloat(document.getElementById('volume-pressure-solver-iterations').value),
-    advectionScheme: document.getElementById('volume-advection-scheme').value,
-    confinement: document.getElementById('volume-confinement').value,
-    timeStep: document.getElementById('volume-time-step').value,
-    pressureTierOverlay: parseFloat(document.getElementById('volume-pressure-tier-overlay').value),
-    pressureTierLowerMax: parseFloat(document.getElementById('volume-pressure-tier-lower-max').value),
-    pressureTierHeroMin: parseFloat(document.getElementById('volume-pressure-tier-hero-min').value),
-    pressureTierHeroMax: parseFloat(document.getElementById('volume-pressure-tier-hero-max').value),
-    canonicalSpread: parseFloat(document.getElementById('volume-canonical-spread').value),
-    canonicalCenterline: parseFloat(document.getElementById('volume-canonical-centerline').value),
-    canonicalBodyBalance: parseFloat(document.getElementById('volume-canonical-body-balance').value),
-    canonicalMacroPreset: activeCanonicalVolumeMacroPreset,
-    canonicalSourceMode: routedCanonicalSourceMode,
-    canonicalSourceModeValue: CANONICAL_VOLUME_SOURCE_MODE_VALUES[routedCanonicalSourceMode] || 0,
-    canonicalRenderMode: routedCanonicalRenderMode,
-    canonicalRenderModeValue: CANONICAL_VOLUME_RENDER_MODE_VALUES[routedCanonicalRenderMode] || 0,
-    canonicalMotionMode: routedCanonicalMotionMode,
-    canonicalMotionRetirementIdentity: CANONICAL_ANALYTIC_MOTION_RETIREMENT_IDENTITY,
-    canonicalContentMode: routedCanonicalContentMode,
-    canonicalContentModeValue: CANONICAL_VOLUME_CONTENT_MODE_VALUES[routedCanonicalContentMode] || 0,
-    canonicalSourceY: routedCanonicalSourceY,
-    canonicalSourceInjection: routedCanonicalInjection,
-    canonicalBuoyancy: routedCanonicalBuoyancy,
-    reactionFuelScale: routedVolumeReactionFuelScale,
-    lifecycleEffect: routedVolumeLifecycleEffect,
-    lifecycleT: routedVolumeLifecycleT,
-    quenchVapor: routedVolumeQuenchVapor,
-    runtimeQualityRequested: routedVolumeRuntimeQuality,
-    viewportPreview: quality === 'preview',
-    gpuPressure: routedVolumeGpuPressure,
-    runtimeQualityReason: routedVolumeQualityReason,
-    pressureIterations: pressureConfig.pressureIterations,
-    pressureStrategy: pressureConfig.pressureStrategy,
-    simProfile: routedVolumeSimProfile,
-    rayBudgetPreset: activeVolumeRayBudgetPreset || routedVolumeRayBudgetPreset,
-    ...routedBonfireAblationControls,
-  }));
+  return readVolumeRuntimeControlValues({quality,params:routeParams??new URLSearchParams(window.location.search),
+    lightFieldParams:routeParams??fireLightFieldRouteParams(),adaptiveMaterial:adaptiveMaterialRuntimeControls(),
+    readControl:id=>{const control=document.getElementById(id);if(!control)return undefined;
+      return {value:id==='volume-emitter-aperture-pattern'?volumeAperturePatternValue(control):id==='volume-grid-height-ratio'&&document===globalThis.document?volumeRebuildControlValue(id):control.value,
+        checked:control.checked,requestedValue:id==='volume-scene'?control.dataset.volumeSceneRequest:undefined};},
+    route:{activeVolumeRayBudgetPreset,routedVolumeRayBudgetPreset,activeCanonicalVolumeMacroPreset,routedCanonicalSourceMode,routedCanonicalRenderMode,routedCanonicalMotionMode,routedCanonicalContentMode,routedCanonicalSourceY,routedCanonicalInjection,routedCanonicalBuoyancy,routedVolumeReactionFuelScale,routedVolumePressureIterations,routedVolumePressureStrategy,routedVolumePressureMode,routedVolumeSimProfile,routedVolumeLifecycleEffect,routedVolumeLifecycleT,routedVolumeQuenchVapor,routedVolumeRuntimeQuality,routedVolumeGpuPressure,routedVolumeQualityReason,routedBonfireAblationControls},
+  });
 }
 
 function formatVolumeWindDirection(value) {
@@ -20945,9 +19453,12 @@ async function mountSceneRadianceRoute(params) {
     const distributed=params.get('volume_light_field_distributed')==='1';
     const hybrid=distributed&&params.get('volume_light_field_hybrid')==='1';
     if(distributed)renderingMode='shared';
-    const module=await import(hybrid ? './scene-hybrid-radiance.mjs' : distributed ? './scene-distributed-radiance.mjs' : './scene-radiance.mjs');
-      window.__kaminosSceneRadiance = distributed
-        ? module.mountDistributedSceneRadiance({renderer,scene,prototype:volumePrototype,device:sharedGpu.device,...(hybrid?{surfaceLighting:window.__kaminosSurfaceLighting,...readFireShadowSceneSettings(params),rebuild:{hold:value=>sceneLightingPreparation.setExternalHold(value),prepare:change=>window.kaminosCompileSceneLighting(change)},smokeRefinement:Number(params.get('volume_light_field_hybrid_smoke_refinement')??4)}:{}),getSourceRegions:(transform,domain)=>module.authoredSourceRegions(authoredFlameSourceRecords(),{transform,domain,controls:readVolumeControls()}),getSourceGuide:()=>({position:[...flameEmitterPose.position],radius:Number(document.getElementById('volume-input-radius').value),height:Number(document.getElementById('volume-plume-height').value),depth:Number(document.getElementById('volume-emitter-source-depth').value)}),onStatus:state=>{
+    window.__kaminosSceneRadiance=await mountSceneRadianceResources({params,readResources:()=>({renderer,scene,prototype:volumePrototype,device:sharedGpu.device,
+      surfaceLighting:window.__kaminosSurfaceLighting,shadowSettings:hybrid?readFireShadowSceneSettings(params):undefined,
+      rebuild:{hold:value=>sceneLightingPreparation.setExternalHold(value),prepare:change=>window.kaminosCompileSceneLighting(change)},
+      readSourceRecords:authoredFlameSourceRecords,readControls:readVolumeControls,
+      getSourceGuide:()=>({position:[...flameEmitterPose.position],radius:Number(document.getElementById('volume-input-radius').value),height:Number(document.getElementById('volume-plume-height').value),depth:Number(document.getElementById('volume-emitter-source-depth').value)}),
+      onStatus:state=>{
           window.kaminosFireLightingSettings?.syncStatus(state);
           const badge=document.getElementById('lighting-edit-status'),message=lightingEditStatus(state);
           if(badge.textContent!==message)badge.textContent=message;
@@ -20964,8 +19475,7 @@ async function mountSceneRadianceRoute(params) {
             if(receiverLabel){const r=state.receiverSampling;receiverLabel.textContent=hybrid?`${state.pointCount} live GPU point regions for surfaces. Distributed smoke retained. ${state.smokeShadowSteps?`Surface smoke attenuation: ${state.smokeShadowSteps} radial steps, ${state.smokeShadowResolution}px/face.`:'Surface smoke attenuation off.'} Opaque shadows at ${state.shadowResolution}px.`:r?`Requested spacing ${state.receiverSpacingRequested}; effective ${r.spacing}. ${r.receivers.toLocaleString()} light receivers / ${r.renderVertices.toLocaleString()} render vertices · ${r.stencilWidth}-sample reconstruction · ${state.visibilityBuilds} packed visibility builds. ${state.previewStale?'Stale preview; rebuild pending.':''}`:`Receiver layout ${state.status}; no verified current count.`;}
             if(label.textContent!==text)label.textContent=text;
           }
-        }})
-        : module.mountSceneRadiance({renderer,scene,prototype:volumePrototype});
+      }})});
       if(hybrid&&params.has('volume_light_field_hybrid_caster_level')){
         try{await window.__kaminosSceneRadiance.setShadowCasterLevel(readFireShadowSceneSettings(params).shadowCasterLevel);}
         catch(error){
@@ -21017,6 +19527,7 @@ async function mountSceneRadianceRoute(params) {
 }
 
 async function initKaminosVolumeRoute() {
+  assertLegacyPageGpuOwner();
   initKaminosVolumeRoute.boot ??= createFluidBoot(async () => {
   if (compositionSetupError) throw compositionSetupError;
   window.__kaminosVolumeControlStepsMadeContinuous = [];
@@ -22603,7 +21114,7 @@ installRenderingNumberControls(document.getElementById('authoring-source-environ
 const envBackdropContrast = uniform(1);
 
 function updateBackground() {
-  applySceneEnvironmentBackground(scene,sceneEnvironment.read(),currentEnvMap);
+  sceneAppearanceResources.updateBackground();
 }
 
 // --- AO Controls ---
@@ -22627,41 +21138,10 @@ const arrivalLightingState = {
   rigTransformEdited: false,
 };
 
-function applySpotRecordToThreeLight(light, record, enabled) {
-  if (!light || !record) return false;
-  const wasVisible = light.visible;
-  light.visible = Boolean(enabled && record.light.enabled);
-  light.color.set(record.light.color);
-  light.intensity = record.light.intensity;
-  light.angle = THREE.MathUtils.degToRad(record.light.angle);
-  light.penumbra = record.light.penumbra;
-  light.position.fromArray(record.transform.position);
-  const effectiveAim = Math.max(0.5, (record.light.aimDistance || 4) * (record.transform.scale?.[2] ?? 1));
-  const direction = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(...record.transform.rotation));
-  light.target.position.copy(light.position).addScaledVector(direction, effectiveAim);
-  light.target.updateMatrixWorld();
-  if (light.shadow?.camera) {
-    light.shadow.camera.near = Math.max(0.1, Math.min(0.5, effectiveAim * 0.12));
-    light.shadow.camera.far = Math.max(8, effectiveAim * 3.0);
-    light.shadow.camera.updateProjectionMatrix?.();
-  }
-  return wasVisible !== light.visible;
-}
-
+function applySpotRecordToThreeLight(light,record,enabled){return applySceneSpotRecord(THREE,light,record,enabled);}
 function installStartupStudioLights(targetScene) {
-  if (!targetScene) return;
-  const makeSpot = name => {
-    const light = new THREE.SpotLight();
-    light.name = name;
-    light.castShadow = true;
-    light.shadow.mapSize.set(2048, 2048);
-    light.shadow.bias = -0.00005;
-    light.shadow.normalBias = 0.004;
-    return light;
-  };
-  studioKeyLight = makeSpot('Startup studio key light');
-  studioRimLight = makeSpot('Startup studio rim light');
-  targetScene.add(studioKeyLight, studioKeyLight.target, studioRimLight, studioRimLight.target);
+  if(!targetScene)return;
+  ({key:studioKeyLight,rim:studioRimLight}=sceneAppearanceResources.initializeStudio({assertCurrent(){}}));
   syncArrivalStudioLighting();
 }
 
@@ -25824,17 +24304,7 @@ function provenanceForSource(source) {
 }
 
 function getMaterialStateForObject(object) {
-  if (!object) return null;
-  const state = { side: THREE.FrontSide, transparent: true, opacity: 1 };
-  object.traverse(child => {
-    if (child.isMesh && child.material) {
-      const mat = Array.isArray(child.material) ? child.material[0] : child.material;
-      state.side = mat.side;
-      state.transparent = mat.transparent;
-      state.opacity = mat.opacity;
-    }
-  });
-  return state;
+  return sharedGetMaterialStateForObject(object);
 }
 
 function serializeSceneObject(entry) {
@@ -25852,14 +24322,9 @@ async function addSceneObjectFromSource(record, loadRequestId = null, {activate 
 }
 
 function restoreLoadedSceneRecord(entry,record){
-  if(record.transform){
-    if(entry.type==='splat'){setSceneObjectSceneTransform(entry,record.sceneTransform||record.transform);applySplatCorrectionToRecord(entry);}
-    else if(entry.type===FLAME_EMITTER_TYPE)applyAuthoredScenePose(entry.id,record.transform);
-    else applySceneObjectTransformState(entry.object,record.transform);
-  }
-  applyMaterialStateToObject(entry.object,record.materials);
-  if (typeof removeSceneLowLodStandIn === 'function') removeSceneLowLodStandIn(record.id);
-  if(record.groupId)setSceneObjectGroupId(entry,record.groupId);
+  return restoreAuthoredSceneRecord(entry,record,{transform:(...args)=>applySceneObjectTransformState(...args),splatPose:(...args)=>setSceneObjectSceneTransform(...args),
+    splatCorrection:value=>applySplatCorrectionToRecord(value),flamePose:(...args)=>applyAuthoredScenePose(...args),materials:(...args)=>applyMaterialStateToObject(...args),
+    removeStandIn:typeof removeSceneLowLodStandIn==='function'?removeSceneLowLodStandIn:null,group:(...args)=>setSceneObjectGroupId(...args)});
 }
 async function loadSceneObjects(records, activeId, groups = [], activeGroupId = null, liquidSetup = null, loadRequestId = null,startupLodHint=null,materialLibrary=null) {
   return sceneLifecycle.replace(records,{activeId,groups,activeGroupId,setup:{materialLibrary,water:liquidSetup,flame:{composition:activeSceneComposition,sourcePresent:authoredFlamePresent},startupLodHint,startupGroups:groups},loadRequestId});
@@ -27715,21 +26180,7 @@ window.saveSceneAs = async ({ result = false, promptName = false, name = null } 
 };
 
 function applyMaterialStateToObject(object, state) {
-  if (!object || !state) return;
-  object.traverse(child => {
-    if (!child.isMesh) return;
-    const mats = Array.isArray(child.material) ? child.material : [child.material];
-    for (const mat of mats) {
-      if (state.side !== undefined) mat.side = state.side;
-      if (state.transparent !== undefined) mat.transparent = state.transparent;
-      if (state.opacity !== undefined) mat.opacity = state.opacity;
-      if (!state.transparent) {
-        mat.depthWrite = true;
-        mat.blending = THREE.NormalBlending;
-      }
-      mat.needsUpdate = true;
-    }
-  });
+  return sharedApplyMaterialStateToObject(object, state);
 }
 
 function applyMaterialState(state) {
@@ -27737,6 +26188,7 @@ function applyMaterialState(state) {
 }
 
 async function loadSceneFile(file, options = {}) {
+  if(sceneWorkerRequested){try{return await window.kaminosSceneWorker.editor.load(file,options);}catch(error){setInfo('Scene load failed: '+error.message);return {ok:false,error:error.message};}}
   if (authoringBusy || vantageCaptureHeld) {
     setInfo('Wait for the current capture or save');
     return;
@@ -28014,9 +26466,10 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
 window.openSavedScene = async function() {
   if (document.querySelector('.scene-load-picker')) return;
   try {
-    const choice=await chooseSavedSceneFromLibrary({grFetchApi,pickSavedScene,request:fetch});
+    const choice=await chooseSavedSceneFromLibrary({grFetchApi,pickSavedScene,request:fetch,resolveDocument:!sceneWorkerRequested});
     if(choice==='browse'){document.getElementById('scene-file-input').click();return;}
     if(!choice)return;
+    if(sceneWorkerRequested){await sceneWorkerPresentation.editor.openSaved(choice);return;}
     await loadSceneFile(new File([JSON.stringify(choice.document)],choice.name,{type:'application/json'}),{sceneFile:choice.name});
     const missing=choice.dependencies.filter(dependency=>dependency.status==='missing');
     if(missing.length){
@@ -28043,7 +26496,7 @@ window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   if ((e.metaKey || e.ctrlKey) && e.key === 's') {
     e.preventDefault();
-    if (sceneIsEmpty()) return;
+    if (!sceneWorkerRequested&&sceneIsEmpty()) return;
     if (e.shiftKey) saveSceneAs({ promptName: true });
     else saveScene();
   }
@@ -28091,7 +26544,7 @@ initKaminosFingerJuiceHostRoute();
     const plan = planSceneRestore(data);
     const owner=plan.opticalParticleSetup?sceneOwnerExperimentAddress(plan.opticalParticleSetup,readOwnerExperimentAddress(location)):null;
     const workspace=new URLSearchParams(location.search).get('workspace')??hash.get('workspace')??(plan.opticalParticleSetup?'workbench':null);
-    if (plan.composition) {
+    if (plan.composition && !sceneWorkerRequested) {
       const preset = new URLSearchParams(location.search).get('settings_preset');
       if(preset!==plan.composition.flame.presetId){
         setInfo('Opening the saved flame recipe…');
@@ -28110,16 +26563,50 @@ initKaminosFingerJuiceHostRoute();
     }
     return {data, plan};
   });
+const sceneWorkerRequested = new URLSearchParams(location.search).get('scene_worker') === '1';
+let sceneWorkerPresentation = null;
+function assertLegacyPageGpuOwner() {
+  if (sceneWorkerRequested) throw Error('This action requires its scene worker command; page GPU construction is disabled on the worker route');
+}
+async function initSceneWorkerPage(admission) {
+  document.body.classList.add('scene-worker-page');
+  window.kaminosStartup?.phase('Starting scene worker');
+  await startupPreferencesLoaded;
+  const {mountSceneWorkerPage} = await import('./scene-worker-page-bootstrap.mjs');
+  sceneWorkerPresentation = mountSceneWorkerPage({document,window,THREE,
+    createControls:(camera,canvas)=>new OrbitControls(camera,canvas),
+    installNavigation:installSceneNavigation,frameBox,admission:{...admission,sceneFile:startupSceneFile??null},preferences:startupPreferences,
+    readFlameControls:()=>readVolumeControls(),report:setInfo,
+    onProgress:event=>{const phase=event.value?.phase;if(typeof phase==='string')window.kaminosStartup?.phase(phase);},
+  });
+  window.kaminosSceneWorker = sceneWorkerPresentation;
+  await volumeCockpitLayoutReady;
+  const workerEditor=sceneWorkerPresentation.editor;
+  authoringWorkspace=installAuthoringWorkspace({document,edits:workerEditor.edits,availableControlsOnly:true,
+    initialMode:new URLSearchParams(location.hash.slice(1)).get('workspace')==='authoring'?'authoring':'workbench',
+    openWorkbenchTab:tab=>setActiveTab(tab)});
+  window.kaminosWorkspace=authoringWorkspace;
+  authoringWorkspace.setWorkbenchInspector(true);
+  window.kaminosFrameSelected=sceneWorkerPresentation.frameSelected;
+  window.selectSceneField=id=>workerEditor.select([id]).catch(error=>setInfo(error.message));
+  // Await the actual worker owners before these existing controls can edit.
+  for(const selector of ['#authoring-box','#authoring-duplicate','#authoring-delete','#authoring-group-selection','#authoring-presets button','#authoring-gizmo-slot button','#selection-orientation','#selection-pivot','#viewport-studio-look-select','#authoring-viewport-settings input','#authoring-object-tools button','#authoring-transform-slot button','#scene-add-menu button','#composition-capture','button[onclick="exportGLB()"]'])for(const control of document.querySelectorAll(selector)){control.disabled=true;control.title='Unavailable in this preview';}
+  return sceneWorkerPresentation.start();
+}
 let startupSceneAdmitted = false;
 const sceneInitialization = startupSceneAdmission.then(admission => {
   if (admission === startupSceneRedirect) return startupSceneRedirect;
   startupSceneAdmitted = true;
-  return initScene();
+  return sceneWorkerRequested ? initSceneWorkerPage(admission) : initScene();
 });
 settleStartupVeil(document, sceneInitialization).catch(() => {});
 sceneInitialization.then(async () => {
   if (!startupSceneAdmitted) {
     rejectWorkbenchViewerReady(new Error('Saved scene recovery is navigating'));
+    return;
+  }
+  if (sceneWorkerRequested) {
+    rejectWorkbenchViewerReady(new Error('Worker scene registry and Workbench commands are not connected yet'));
     return;
   }
   window.__kaminosDeferredGrInit?.();
@@ -28307,6 +26794,7 @@ sceneInitialization.then(async () => {
   startupSceneText = null;
   rejectWorkbenchViewerReady(err);
   console.error('initScene failed:', err);
+  if (sceneWorkerRequested) { setInfo(`Scene worker startup failed: ${err.message || err}`); return; }
   if (!startupSceneAdmitted) {
     sceneDocument.holdRestore();
     compositionStatus(`Restore failed: ${err.message || err}`, true);
@@ -28326,6 +26814,7 @@ sceneInitialization.then(async () => {
 });
 
 function setupAuthoringAssets(){
+  assertLegacyPageGpuOwner();
   let redraw=()=>{};
   // The frame owner models borrow frames from: the fire scene's volume prototype while it
   // renders, otherwise the ordinary scene itself, so Generate needs no fire scene. A fluid
@@ -28386,60 +26875,25 @@ function setupAuthoringAssets(){
     if(!originResponse.ok||origin.result?.sha256!==sha256||origin.result?.generation?.runId!==generation.runId)throw Error(origin.error||'Generation origin storage returned a different result');
     return result;
   };
-  // A TRELLIS run's surfel asset (trellis-surfels.mjs) is stored beside its mesh: each origin record names
-  // the other. Storing the surfels never fails the mesh; the outcome is kept in the mesh's generation record.
-  const sha256Of=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   const loadModule=specifier=>import(specifier);
-  const persistTrellisPageRun=async out=>{
-    // Preserve the exact decode and material samples before optional exports or
-    // GI workers can consume them. A normal GLB shows the raw geometry and also
-    // carries the original fields, losslessly, for recovery without inference.
-    let reconstruction=null;
-    if(out.levelInputs){
-      const {encodeTrellisReconstruction}=await loadModule('./trellis-reconstruction.mjs');
-      const raw=encodeTrellisReconstruction(out.levelInputs,{provenance:out.generation});
-      reconstruction=await persistGeneratedMesh(raw,{...out.generation,representation:'trellis-raw-reconstruction',frame:'trellis-source',receiptValidation:{...out.generation.receiptValidation,checks:[...(out.generation.receiptValidation?.checks??[]),'raw-reconstruction-glb-encoded']}},out.label,'TRELLIS raw recovery');
-    }
-    const retained=reconstruction?{source:reconstruction.source,sha256:reconstruction.sha256}:null;
-    if(!out.glb){if(!out.surfelGlb){if(reconstruction)return reconstruction;throw Error('TRELLIS run produced neither a mesh, surfels nor recovery fields');}
-      const saved=await persistGeneratedMesh(out.surfelGlb,{...out.generation,reconstruction:retained,representation:'trellis-surfels',frame:'trellis-source',surfels:undefined},out.label,'TRELLIS surfels');
-      return {...saved,reconstruction:retained,surfels:{...out.surfels,sha256:saved.sha256,source:saved.source}};}
-    let surfels=out.surfels??{status:'not built'};
-    if(out.surfelGlb){
-      try{const saved=await persistGeneratedMesh(out.surfelGlb,{...out.generation,representation:'trellis-surfels',frame:'trellis-source',meshSha256:await sha256Of(out.glb),surfels:undefined},out.label,'TRELLIS surfels');
-        surfels={...surfels,sha256:saved.sha256,source:saved.source};}
-      catch(error){surfels={...surfels,status:'not stored',error:String(error?.message||error)};}
-    }
-    const saved={...await persistGeneratedMesh(out.glb,{...out.generation,surfels,reconstruction:retained},out.label,'TRELLIS',true),surfels,reconstruction:retained};
-    // GI proxy tiers (Stunt Doubles' prepareGenerationLevels) from this run's decode, registered as levels
-    // of the stored hero. They build in a worker after the mesh is saved; the result never holds or fails it.
-    if(out.levelInputs||out.glb){
-      const inputs=out.levelInputs??{},heroGLB=out.glb?new Uint8Array(out.glb.slice(0)):null,source=saved.sha256;out.levelInputs=null;
-      const surfelExtra=!inputs.surfelGLB&&!inputs.surfelSource&&/^[a-f0-9]{64}$/.test(surfels?.sha256??'')?{surfelSource:surfels.sha256}:{};
+  const trellisPersistence=createTrellisAuthoringPersistence({levelsStarted:({source,label,promise})=>{
       if(typeof autoPreparedLodSources!=='undefined')autoPreparedLodSources.add(source);
       window.__kaminosLastGenerationLevels={source,phase:'running'};
       // Not awaited: any failure here, including the runner module failing to load, is a levels report.
-      window.__kaminosLastGenerationLevelsPromise=(async()=>{
-        const {runGenerationLevels}=await loadModule('./generation-levels-runner.mjs');
-        return runGenerationLevels({completeMissing:true,...inputs,...surfelExtra,...(heroGLB?{heroGLB}:{}),source,input:`TRELLIS page run ${out.generation?.runId}`,route:out.generation?.route});
-      })().catch(error=>({phase:'worker',error:String(error?.message||error)})).then(async report=>{
+      window.__kaminosLastGenerationLevelsPromise=promise.then(async report=>{
         window.__kaminosLastGenerationLevels={source,...report};
         if(report.phase==='done'){
           if(typeof window.__kaminosRefreshLodSource==='function')await window.__kaminosRefreshLodSource(source);
           else for(const obj of (typeof workingScene!=='undefined'?workingScene.objects:[])){const h=sceneGiProxies.get(obj.object);if(h?.heroSha===source||h?.assetSha===source)await applyGiProxySetting(obj);}
-          setInfo(`GI proxy levels ready for ${out.label}: ${report.tiers?.map(t=>t.faces).join(', ')} faces`);
+          setInfo(`GI proxy levels ready for ${label}: ${report.tiers?.map(t=>t.faces).join(', ')} faces`);
         }
         else if(report.phase!=='skipped')console.warn(`GI proxy levels did not finish: ${report.phase}: ${report.error||report.reason||''}`,report);
         return window.__kaminosLastGenerationLevels;});
-    }
-    return saved;
-  };
+  }});
+  const persistTrellisPageRun=out=>trellisPersistence.persist(out);
   // TRELLIS in this page (authoring-trellis-page.mjs) on the app GPU host, with the
   // server's mounted checkpoint package. pixels:'package' uses the package's own prepared
   // image as the caller input until browser image preparation exists.
-  // Browser U2Net for opaque photos: the shop-hosted package (immutable revision, sha-checked on load).
-  const U2NET_PACKAGE_URL='https://huggingface.co/BasinShapers/u2net-webgpu/resolve/f4f82a54b6e8d7ffd4321005dbff1cb03198c78b/f32/';
-  let u2netRunner=null;
   let trellisHistoryController=null,trellisHistoryPending=null,trellisHistoryMount=null,trellisHistoryError=null;
   const trellisHistoryTools=document.createElement('section');
   const mountTrellisHistory=controller=>{
@@ -28470,93 +26924,8 @@ function setupAuthoringAssets(){
   };
   window.kaminosTrellisHistory=trellisHistoryBridge;
   document.dispatchEvent(new Event('kaminos-trellis-history-installed'));
-  const trellisPageRunInner=async({pixels,highResolutionPixels,image,label='TRELLIS page',signal,onPhase,onInput,onPreview,finishMesh=true,textureSize=1024,scheduling,finishingMode='original-remesh'}={})=>{
-    const response=await fetch('/api/runtime-config',{cache:'no-store'});const config=response.ok?await response.json():{};
-    const [{runTrellisInPage,createTrellisPageCheckpoints},{createBrowserMeshPostprocess},{createWasmXatlasUnwrapper}]=await Promise.all([
-      import('./authoring-trellis-page.mjs'),import('./models/trellis2/mesh-cleanup.js'),import('./models/trellis2/wasm-xatlas.js')]);
-    const pack=await createTrellisPageCheckpoints({config:config.trellisPage});
-    // pixels:'package' (the stand-in), or an alpha image (a saved SAM cutout, or the
-    // Generate step's prepared image) prepared here by the model's own browser kernel.
-    let pixelValues=pixels==='package'?await pack.fetchTensor(pack.manifest.image.pixelTensor):pixels,preparation=null,imageSha256=pixels==='package'?pack.manifest.image.pixelValuesSha256:null;
-    const needsHighConditioning=(pack.manifest.pipelineType??'1024_cascade')==='1024_cascade';
-    if(pixels==='package'&&needsHighConditioning&&!pack.manifest.image.highResolution?.pixelTensor)
-      throw Error('This image package has only 512 pixels; select the original image or prepare the package again for 1024 conditioning');
-    let highResolutionPixelValues=pixels==='package'&&needsHighConditioning
-      ?await pack.fetchTensor(pack.manifest.image.highResolution?.pixelTensor):highResolutionPixels;
-    const appGpu=await appGpuHost();if(!appGpu)throw Error('TRELLIS in this page needs the app GPU host');
-    if(image){
-      // In the page, no server step: real alpha goes to the alpha preparation, an opaque photo
-      // through browser U2Net first (weights from the shop's hosted package).
-      const [{prepareTrellisAlphaRgba},{normalizePreparedTrellisRgb},{removeForegroundU2Net}]=await Promise.all([
-        import('./models/trellis2/alpha-preparation.js'),import('./models/trellis2/generation-inputs.js'),import('./models/u2net/rembg-u2net.js')]);
-      const response=await fetch(image.source,{signal});if(!response.ok)throw Error(`TRELLIS input image HTTP ${response.status}`);
-      const blob=await response.blob(),bytes=new Uint8Array(await blob.arrayBuffer());
-      imageSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-      const prepared=await prepareImageForTrellis({bytes,type:blob.type||undefined,signal,prepareTrellisAlphaRgba,highResolution:needsHighConditioning,
-        removeForegroundU2Net:async options=>{
-          // One model at a time on the page device: U2Net holds the app run while it segments,
-          // yielding scene frames and Stop between its GPU segments (foreground: the run).
-          const run=await appGpu.beginRun(`u2net-${crypto.randomUUID()}`,{routeId:'u2net.foreground-removal'});
-          try{return await removeForegroundU2Net({...options,foreground:run});}finally{await run.finish();}
-        },
-        runner:()=>u2netRunner??=(async()=>{const {loadU2NetPackage,createU2NetRunner}=await import('./models/u2net/u2net-webgpu.js');
-          return createU2NetRunner({device:appGpu.device,...await loadU2NetPackage(U2NET_PACKAGE_URL)});})()});
-      pixelValues=normalizePreparedTrellisRgb(prepared);
-      highResolutionPixelValues=needsHighConditioning?normalizePreparedTrellisRgb(prepared.highResolution):undefined;preparation={source:image.source,...prepared.provenance};
-      // What TRELLIS actually used, kept and shown: the image itself, or the saved U2Net cutout.
-      const used=await describeTrellisInput({image,cutout:prepared.cutout,label,encode:async({rgba,width,height})=>{
-        const canvas=new OffscreenCanvas(width,height);canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);
-        return (await canvas.convertToBlob({type:'image/png'})).arrayBuffer();}});
-      preparation.used=used;if(used.kind==='cutout')preparation.cutoutSource=used.source;if(used.error)preparation.cutoutSaveError=used.error;
-      await onInput?.(used);
-    }
-    // Caller pixels without an image are identified by their own bytes.
-    imageSha256??=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixelValues)),b=>b.toString(16).padStart(2,'0')).join('');
-    const runId=`authoring-trellis-page-${crypto.randomUUID()}`;
-    // Initialization/capture and durable history finish never join model progress.
-    let historyForRun=null;
-    const historyStarted=ensureTrellisHistory().then(history=>{
-      history.start({runId,label,source:{routeId:'trellis2.image-generation.webgpu.v0',inputSha256:imageSha256,checkpointManifestSha256:pack.manifestSha256}});
-      historyForRun=history;return history;
-    });
-    historyStarted.catch(error=>console.warn('TRELLIS history initialization failed',error));
-    const previewForProduct=preview=>{
-      if(!historyForRun)throw Error('TRELLIS history viewer was unavailable at preview delivery');
-      historyForRun.capture(preview);
-      return onPreview?.(preview);
-    };
-    const finishHistory=status=>{historyStarted.then(history=>history.finish(runId,status)).catch(error=>console.warn('TRELLIS history retention failed',error));};
-    const postprocessMesh=createBrowserMeshPostprocess({targetFaces:200000,WorkerClass:Worker,signal,mode:finishingMode,
-      device:appGpu.device,resolution:needsHighConditioning?1024:512});
-    const {createBrowserMaterialBaker}=await import('./models/trellis2/material-bake.js');
-    const bakeMaterial=createBrowserMaterialBaker({WorkerClass:Worker,signal,projectPositions:postprocessMesh.projectMaterialPositions,
-      withCpu:postprocessMesh.withCpu});
-    try{
-      const result=await runTrellisInPage({appGpu,runId,manifest:pack.manifest,fetchTensor:pack.fetchTensor,pixelValues,highResolutionPixelValues,signal,onPhase,onPreview:previewForProduct,scheduling,decoderActivationStorage:'f16',finishMesh:finishMesh!==false,textureSize,
-        // Stop reaches the finishing providers too (cleanup and UV in workers where supported).
-        finishing:{postprocessMesh,bakeMaterial,unwrapMesh:createWasmXatlasUnwrapper({WorkerClass:Worker,signal,normalMode:finishingMode==='original-remesh'?'source-original':'post-uv'})},
-        provenance:{checkpointManifestSha256:pack.manifestSha256,
-          input:image?`alpha image prepared in the page: ${image.source}`:pixels==='package'?'checkpoint package prepared pixels (Python-prepared stand-in), not a selected image':'caller-prepared pixels'}});
-      finishHistory('completed');
-      const generation={schema:'kaminos.asset-generation.v1',runId,route:result.route,target:'this-page',
-        history:{schema:'trellis2.voxel-history.v1',runId,source:'/api/trellis-history?'+new URLSearchParams({runId}),retention:'independent-of-generation-completion'},
-        receiptValidation:result.receiptValidation,conditioningShapes:result.conditioningShapes,input:{sha256:imageSha256,pixels:image?'page-alpha-prepared':pixels==='package'?'checkpoint-package-prepared':'caller-prepared',source:image?.source??null,preparation,checkpointManifestSha256:pack.manifestSha256},decoderActivationStorage:'f16',
-        meshFinishing:result.meshFinishing,uv:result.uv,material:result.material,scheduling:result.timing?.scheduling,
-        ...(result.previewDelivery?{previewDelivery:result.previewDelivery}:{})};
-      return {glb:result.glb,generation,label,timing:result.timing,surfelGlb:result.surfelGlb??null,surfels:result.surfels??null,levelInputs:result.levelInputs??null};
-    }catch(error){
-      finishHistory(signal?.aborted?'stopped':'failed');
-      // Kept for a decoder-only replay: the run's own capture plus the exact input and settings.
-      // Decoding succeeded and mesh finishing failed: the surfels built before cleanup go back with the run's identity.
-      if((error?.trellisSurfels?.surfelGlb||error?.trellisSurfels?.levelInputs)&&!signal?.aborted)error.trellisSurfelsRun={surfelGlb:error.trellisSurfels.surfelGlb,surfels:error.trellisSurfels.surfels,levelInputs:error.trellisSurfels.levelInputs,label,
-        generation:{schema:'kaminos.asset-generation.v1',runId,route:error.trellisSurfels.route,target:'this-page',receiptValidation:error.trellisSurfels.receiptValidation,
-          input:{sha256:imageSha256,pixels:image?'page-alpha-prepared':pixels==='package'?'checkpoint-package-prepared':'caller-prepared',source:image?.source??null,preparation,checkpointManifestSha256:pack.manifestSha256},
-          decoderActivationStorage:'f16',meshFinishing:{status:'failed',error:error.message}}};
-      if(error?.trellisCapture)window.__kaminosTrellisLastCapture={...error.trellisCapture,error:{name:error.name,message:error.message},
-        input:{pixels:pixelValues,highResolutionPixels:highResolutionPixelValues,sha256:imageSha256,source:image?.source??null,preparation,checkpointManifestSha256:pack.manifestSha256,decoderActivationStorage:'f16'}};
-      throw error;
-    }
-  };
+  const trellisOperation=createTrellisAuthoringOperation({appGpuHost,history:ensureTrellisHistory,capture:value=>{window.__kaminosTrellisLastCapture=value;}});
+  const trellisPageRunInner=options=>trellisOperation.run(options);
   // Page TRELLIS is reserved from the first step (config, input, preparation, U2Net) to its
   // end, so the picker, Stop routing, SF3D, Klein and the queued route all see it.
   const trellisPageRun=async options=>{
@@ -28683,11 +27052,9 @@ function setupAuthoringAssets(){
     if(entry.visibility?.status==='withheld'||historyReads.has(source)||authoringImageHistory.read().viewed?.provenance)return;
     historyReads.add(source);fetch(source).then(async response=>{if(!response.ok)throw Error(`Image metadata HTTP ${response.status}`);const provenance=readPngProvenance(new Uint8Array(await response.arrayBuffer()));if(provenance)authoringImageHistory.annotate(source,{provenance});}).catch(error=>console.warn('Image history metadata unavailable',error));
   };
+  const imageServing=createAuthoringImageServingOptions();
   authoringAssets=createAuthoringAssets({request,history:trellisHistoryBridge,prepareImage:createImagePreparation(),generator:generation,nameForSource:source=>workingScene.objects.find(entry=>entry.source===source)?.label,changed:state=>{syncImageHistory(state);authoringAssetsUI?.render(state);authoringImageHistoryUI?.render();authoringImageUI?.render();authoringPromptUI?.render();authoringGenerateLayout?.render();authoringBrowseLayout?.render(state);},
-    uploadImage:async file=>{
-      const response=await fetch('/api/ingest-image?'+new URLSearchParams({name:file.name}),{method:'POST',body:await file.arrayBuffer()});const value=await response.json();
-      if(!response.ok||value.schema!=='kaminos.asset-ingest.v0'||value.kind!=='image'||!value.entry?.source)throw Error(value.error||'Image storage failed');return value.entry;
-    },
+    uploadImage:file=>imageServing.deliver(file),
     addMesh:async entry=>{
       if(entry.kind==='surface'){
         assertSceneConstructionAvailable();const token=workingScene.generation,id=makeSceneObjectId('surface'),target=ensureSceneObjectMembershipTarget(id);scenePlacementTools.edits.assertCanRecordApplied(target);
@@ -28710,7 +27077,7 @@ function setupAuthoringAssets(){
     appHost:appGpuHost,
     // A locally mounted weight package (KAMINOS_KLEIN_WEIGHTS_ROOT) spares each port's
     // browser cache a 3 GB download; otherwise the published package is used.
-    weights:async model=>{const response=await fetch('/api/runtime-config',{cache:'no-store'});const config=response.ok?await response.json():{};return authoringImageWeightRoot(config,model);},
+    weights:imageServing.weights,
     deliver:async (file,provenance)=>{const entry=await authoringAssets.upload(file);authoringImageHistory.record({...entry,kind:'image',provenance});authoringAssets.prepare().catch(error=>console.warn('Generated image preparation failed',error));return entry;},
     changed:()=>redraw(),
     blocked:()=>authoringPromptExpansion?.busy()?'A prompt is expanding.':compositionModule?'This scene has another inference/performance host. Use its existing generation controls.':meshBusy('trellisPage')?'TRELLIS is generating on this page.':null,
@@ -28796,6 +27163,15 @@ function setupAuthoringAssets(){
   window.kaminosAssets={...authoringAssets,open:mode=>authoringAssetsUI.open(mode),close:()=>authoringAssetsUI.close(),panel:()=>authoringAssetsUI.state(),imageHistory:authoringImageHistory,showHistoryImage:source=>authoringImageHistoryUI.show(source),compareImages:value=>authoringGenerateLayout.compare(value),images:authoringImageGenerator,promptExpansion:authoringPromptExpansion,expandPrompt:()=>authoringPromptUI.expand(),generationFlame:authoringGenerateLayout.ceremony};
 }
 
+</script>
+</template>
+<script type="module">
+import {startScenePage} from './scene-page-entry.mjs';
+void startScenePage().catch(error=>{
+ const info=document.getElementById('info-bar');if(info)info.textContent='Kaminos startup failed: '+error.message;
+ document.body.classList.add('kaminos-startup-failed');document.body.classList.remove('kaminos-starting');
+ window.kaminosStartup?.finish('failed');console.error(error);
+});
 </script>
 <script>
 // Help text lives behind a small info mark on each control row: the

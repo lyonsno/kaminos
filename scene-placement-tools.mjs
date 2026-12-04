@@ -1,4 +1,5 @@
-import { Vector2, Vector3, Raycaster, Plane } from './lib/three.core.js';
+import {projectedBoxEdges} from './scene-selection.mjs';
+import { Box3, Vector2, Vector3, Raycaster, Plane } from './lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
 import { installRelativeNumberDrag } from './scene-control-history.mjs';
 import { createSceneEdits, transformPose, axisVector } from './scene-edit-session.mjs';
@@ -22,9 +23,9 @@ export function getPivotViewState(camera, point, width, height) {
 }
 
 export function installScenePlacementTools({
-  viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
+  placementEdits=null, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
   allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {},
-  viewReference = () => null, overlaysVisible = () => true,
+  domainGuide = () => null, viewReference = () => null, overlaysVisible = () => true,
   settled = () => {}, captureContext = () => null, historyScopes = [], prepare=()=>{}, transformSettings=()=>({orientation:'world'}),localOrientation=()=>read(selected())?.rotation||[0,0,0],
 }) {
   const hud = document.createElement('div');
@@ -46,22 +47,21 @@ export function installScenePlacementTools({
   let gizmoEditing = false;
   let gizmoPrior = null;
   let pointerOrigin = null;
-  const priorControls = () => ({ controls: controls.enabled, gizmo: gizmo.enabled, helper: gizmo.getHelper().visible });
+  const priorControls = () => ({ controls: controls.enabled, gizmo: gizmo?.enabled, helper: gizmo?.getHelper().visible });
   const restoreControls = prior => {
     if (!prior) return;
     controls.enabled = prior.controls;
-    gizmo.enabled = prior.gizmo;
-    gizmo.getHelper().visible = prior.helper;
+    if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
-  const edits = createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
+  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
     changed: () => { refresh(); draw(); }, admit: () => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
     if (busy()) throw new Error('Wait for the current authoring action before editing placement');
   } });
   const state = () => ({
-    ...edits.state(), gizmoEditing, gizmoDragging: gizmo.dragging, gizmoVisible: gizmo.getHelper().visible,
+    ...edits.state(), gizmoEditing, gizmoDragging: gizmo?.dragging, gizmoVisible: gizmo?.getHelper().visible,
     controlsEnabled: controls.enabled,
-    gizmoPose:gizmo.object?{position:gizmo.object.position.toArray(),rotation:[gizmo.object.rotation.x,gizmo.object.rotation.y,gizmo.object.rotation.z],scale:gizmo.object.scale.toArray()}:null,
+    gizmoPose:gizmo?.object?{position:gizmo.object.position.toArray(),rotation:[gizmo.object.rotation.x,gizmo.object.rotation.y,gizmo.object.rotation.z],scale:gizmo.object.scale.toArray()}:null,
     modal: modal ? { operation: modal.operation, axis: modal.axis, frame: modal.frame, plane: modal.plane, numeric: modal.numeric, snapping: modal.snap } : null,
   });
   const isText = target => !!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
@@ -93,7 +93,7 @@ export function installScenePlacementTools({
     const fieldInput = field?.input;
     modal = null; continuous?.stop(); continuous=null; field = null; gizmoEditing = false; gizmoPrior = null;
     if (fieldInput) fieldScrubbers.get(fieldInput)?.stop();
-    if (gizmo.dragging) { gizmo.pointerUp({ button: 0 }); gizmo.dragging = false; gizmo.axis = null; }
+    if (gizmo?.dragging) { gizmo.pointerUp({ button: 0 }); gizmo.dragging = false; gizmo.axis = null; }
     if (capture?.target?.hasPointerCapture?.(capture.pointerId)) capture.target.releasePointerCapture(capture.pointerId);
     let error;
     try { commit ? edits.commit() : edits.cancel(); }
@@ -128,8 +128,7 @@ export function installScenePlacementTools({
     modal.amount = operation === 'scale' ? 1 : 0;
     if (operation === 'scale' && modal.axis && !transformSettings().explicit) modal.frame = 'local';
     controls.enabled = false;
-    gizmo.enabled = false;
-    gizmo.getHelper().visible = false;
+    if(gizmo){gizmo.enabled=false;gizmo.getHelper().visible=false;}
     if(!continuous && !modal.awaitViewportEntry) lockModalPointer();
     draw();
     return true;
@@ -223,11 +222,17 @@ export function installScenePlacementTools({
     const width = viewport.clientWidth, height = viewport.clientHeight;
     overlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
     let lines = '';
+    const guide=domainGuide();
+    if(guide){
+      const box=new Box3(new Vector3(...guide.min),new Vector3(...guide.max));
+      const edges=projectedBoxEdges(box,camera,{left:0,top:0,width,height});
+      const path=edges.map(([ax,ay,bx,by])=>`M ${ax} ${ay} L ${bx} ${by}`).join(' ');
+      lines=`<path data-domain-outline="" d="${path}" fill="none" stroke="${guide.selected?'#ffc66d':'#5bd8f5'}" stroke-width="${guide.width+(guide.selected?1:0)}" opacity="${guide.opacity}"/>`;
+    }
     const line = (a, b, color, opacity = 1, dash = '') => {
       if ([a.x, a.y, b.x, b.y].every(Number.isFinite)) lines += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" opacity="${opacity}" stroke-width="1.3" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
     };
-    if (overlaysVisible() && target && (pivotState?.state === 'visible'||reference)) {
-      target.updateWorldMatrix(true, true);
+    if (overlaysVisible() && (pivotState?.state === 'visible'||reference)) {
       const origin = new Vector2(pivotState.x, pivotState.y);
       if(!reference)for (const [a, b] of [[[0, -5], [5, 0]], [[5, 0], [0, 5]], [[0, 5], [-5, 0]], [[-5, 0], [0, -5]]]) line(origin.clone().add(new Vector2(...a)), origin.clone().add(new Vector2(...b)), '#efa544');
       if (current?.axis) {
@@ -240,20 +245,25 @@ export function installScenePlacementTools({
     overlay.innerHTML = lines;
   }
   function selectionChanged() { if (edits.state().active) finish(false); draw(); }
-  controls.addEventListener?.('change', draw);
-  new ResizeObserver(draw).observe(viewport);
-  viewport.addEventListener('pointerenter', () => { hover = true; });
-  viewport.addEventListener('pointerleave', () => { hover = false; });
-  historyScope?.addEventListener('pointerdown', () => { historyScopeArmed = true; }, true);
-  document.addEventListener('pointerdown', event => {
+  const cleanup=[];
+  function listen(target,type,fn,capture=false){
+    if(!target?.addEventListener)return;
+    target.addEventListener(type,fn,capture);cleanup.push(()=>target.removeEventListener(type,fn,capture));
+  }
+  listen(controls,'change',draw);
+  const observer=new ResizeObserver(draw);observer.observe(viewport);
+  listen(viewport,'pointerenter', () => { hover = true; });
+  listen(viewport,'pointerleave', () => { hover = false; });
+  listen(historyScope,'pointerdown', () => { historyScopeArmed = true; }, true);
+  listen(document,'pointerdown', event => {
     if (!historyScope?.contains(event.target)) historyScopeArmed = false;
   }, true);
-  document.addEventListener('pointermove', event => {
+  listen(document,'pointermove', event => {
     if (historyScopeArmed && !historyScope?.contains(event.target) && !viewport.contains(event.target)) {
       historyScopeArmed = false;
     }
   }, true);
-  document.addEventListener('pointermove', event => {
+  listen(document,'pointermove', event => {
     if(continuous?.locked)return;
     lastPointer = { x: event.clientX, y: event.clientY };
     if (modal) {
@@ -275,22 +285,22 @@ export function installScenePlacementTools({
       fieldInput(field.input);
     }
   }, true);
-  document.addEventListener('mousedown',event=>{if(modal && continuous?.locked){steal(event);suppressClick=true;finish(event.button!==2);}},true);
-  document.addEventListener('pointerdown', event => { if (modal && !viewport.contains(event.target)) finish(false); }, true);
-  viewport.addEventListener('pointerdown', event => {
+  listen(document,'mousedown',event=>{if(modal && continuous?.locked){steal(event);suppressClick=true;finish(event.button!==2);}},true);
+  listen(document,'pointerdown', event => { if (modal && !viewport.contains(event.target)) finish(false); }, true);
+  listen(viewport,'pointerdown', event => {
     pointerOrigin = { target: event.target, pointerId: event.pointerId, prior: priorControls() };
     if (!modal) return;
     steal(event); suppressClick = true; finish(event.button !== 2);
   }, true);
-  for (const type of ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) viewport.addEventListener(type, event => {
+  for (const type of ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) listen(viewport,type, event => {
     if (modal || suppressClick) { steal(event); if (type === 'click' || type === 'contextmenu') suppressClick = false; }
   }, true);
-  document.addEventListener('keydown', event => {
+  listen(document,'keydown', event => {
     if (gizmoEditing && event.key === 'Escape') { steal(event); finish(false); return; }
     if (field && event.key === 'Escape') { steal(event); const input = field.input; finish(false); input.blur(); refresh(); return; }
     if (field && event.key === 'Enter') { steal(event); const input = field.input; finish(true); input.blur(); return; }
     const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && key === 'z' && inHistoryScope(event.target) && isSceneControl(event.target)) {
+    if (!placementEdits && (event.ctrlKey || event.metaKey) && key === 'z' && inHistoryScope(event.target) && isSceneControl(event.target)) {
       if (!allowed() || busy()) return;
       steal(event);
       try { event.shiftKey ? edits.redo() : edits.undo(); }
@@ -298,8 +308,10 @@ export function installScenePlacementTools({
       return;
     }
     if (isText(event.target)) return;
+    if(placementEdits && !modal && (event.ctrlKey||event.metaKey))return;
     if (modal) {
       steal(event);
+      if (placementEdits && (event.metaKey || event.ctrlKey) && key === 'z') return;
       if (event.key === 'Escape') { finish(false); return; }
       if (event.key === 'Enter') { finish(true); return; }
       if (['g', 'r', 's'].includes(key)) { start({ g: 'translate', r: 'rotate', s: 'scale' }[key]); return; }
@@ -322,7 +334,7 @@ export function installScenePlacementTools({
     const neutralPageFocus = document.activeElement === document.body;
     const viewportScoped = hover || viewport.contains(document.activeElement);
     const historyScopedUndo = historyScopeArmed && (event.ctrlKey || event.metaKey) && key === 'z';
-    if (!(viewportScoped || neutralPageFocus || historyScopedUndo) || !allowed() || busy()) return;
+    if (!(viewportScoped || neutralPageFocus || historyScopedUndo || placementEdits && event.target?.closest?.('[data-scene-worker-item-id]')) || !allowed() || busy()) return;
     if ((event.ctrlKey || event.metaKey) && key === 'z') {
       steal(event);
       try {
@@ -337,8 +349,8 @@ export function installScenePlacementTools({
     if (key === 'f' || event.code === 'NumpadDecimal') { steal(event); frameSelected(); draw(); return; }
     if (['g', 'r', 's'].includes(key)) { steal(event); start({ g: 'translate', r: 'rotate', s: 'scale' }[key]); }
   }, true);
-  document.addEventListener('keyup', event => { if (modal && ['Control', 'Shift'].includes(event.key)) { modal.snap = event.ctrlKey; modal.precise = event.shiftKey; try { preview(); } catch (error) { finish(false); hud.textContent = error.message; } } }, true);
-  window.addEventListener('blur', () => { if (edits.state().active) finish(false); });
+  listen(document,'keyup', event => { if (modal && ['Control', 'Shift'].includes(event.key)) { modal.snap = event.ctrlKey; modal.precise = event.shiftKey; try { preview(); } catch (error) { finish(false); hud.textContent = error.message; } } }, true);
+  listen(window,'blur', () => { if (edits.state().active) finish(false); });
 
   function fieldInput(input) {
     if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) return;
@@ -349,7 +361,7 @@ export function installScenePlacementTools({
     current[group][index] = input.valueAsNumber * factor;
     try { edits.preview(current); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
   }
-  for (const input of document.querySelectorAll('[data-transform-field]')) {
+  for (const input of (placementEdits ? [] : document.querySelectorAll('[data-transform-field]'))) {
     input.step = 'any';
     input.addEventListener('input', () => fieldInput(input));
     input.addEventListener('blur', () => { if (field?.input === input && !field.drag) finish(true); });
@@ -359,20 +371,21 @@ export function installScenePlacementTools({
     fieldScrubbers.set(input,installRelativeNumberDrag({grip,input,step:input.dataset.transformField.startsWith('rotation.')?.2:.01,
       onStart:()=>{if(edits.state().active)finish(true);}}));
   }
-  gizmo.addEventListener('mouseDown', () => {
+  listen(gizmo,'mouseDown', () => {
     if (!allowed()) return;
     gizmoPrior = pointerOrigin?.prior || priorControls(); gizmoEditing = true;
     if (!selected() || !begin(selected(), 'Gizmo transform')) finish(false);
   });
-  gizmo.addEventListener('mouseUp', () => { if (gizmoEditing) { const prior = gizmoPrior; finish(true); queueMicrotask(() => restoreControls(prior)); } });
+  listen(gizmo,'mouseUp', () => { if (gizmoEditing) { const prior = gizmoPrior; finish(true); queueMicrotask(() => restoreControls(prior)); } });
   draw();
   const statusBar = document.getElementById('info-bar');
   if (statusBar && typeof ResizeObserver !== 'undefined') {
     const statusResizeObserver = new ResizeObserver(() => draw());
-    statusResizeObserver.observe(statusBar);
+    statusResizeObserver.observe(statusBar);cleanup.push(()=>statusResizeObserver.disconnect());
   }
   return {
     edits, state, start, finish, selectionChanged, draw,
+    dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),
     clear() { finish(false); edits.clear(); draw(); },
   };

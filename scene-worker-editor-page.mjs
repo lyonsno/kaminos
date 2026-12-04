@@ -1,0 +1,100 @@
+import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
+import {promptForFileName,sanitizeFileStem} from './scene-file-names.mjs';
+import {savedSceneLocation} from './scene-authoring.mjs';
+import {createSceneWorkerMaterialInspector} from './scene-worker-material-page.mjs';
+import {createSceneWorkerFireInspector} from './scene-worker-fire-page.mjs';
+
+// The existing editor DOM renders a worker projection. No Three roots, GPU
+// resources, file parsing or canonical document construction live on the page.
+export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,readPlacement=()=>null,report=()=>{},requestFileName=promptForFileName}){
+ const list=document.getElementById('scene-object-list'),empty=document.getElementById('scene-object-empty');
+ const inspector=document.getElementById('transform-inspector'),fields=document.getElementById('transform-inspector-fields'),none=document.getElementById('transform-inspector-empty');
+ const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
+ const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
+ let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
+ const call=async(name,input,{gesture=false,readOnly=false}={})=>{
+  if(closed)throw Error('Scene editor is closed');
+  if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
+  let request;
+  try{const settlement=readPlacement()?.settled();if(settlement)await settlement;request=page.request(name,input);const reply=await request.completion;return reply.output?.value??reply.output;}
+  catch(error){
+   if(typeof request?.requestId==='string')error.requestId=request.requestId;
+   if(error.workerResult?.output?.mutationApplied===true)error.mutationApplied=true;
+   if(error.mutationApplied===true)try{await page.request('scene.editorState').completion;}catch(cause){error.reconciliationError=cause;}
+   throw error;
+  }finally{if(!readOnly){if(gesture)gesturePending--;else pending--;render(readUi());}}
+ };
+ const run=action=>Promise.resolve().then(action).catch(error=>{report((error.mutationApplied===true?'Change applied; ':'')+error.message);render(readUi());});
+ function listen(target,type,fn,options){target?.addEventListener(type,fn,options);stops.push(()=>target?.removeEventListener(type,fn,options));}
+ function render(ui){
+  if(closed)return;
+  const objects=ui?.objects??[],selection=ui?.selection??{ids:[],activeId:null};
+  if(empty)empty.style.display=objects.length?'none':'';
+  if(list){list.replaceChildren();
+   for(const row of visibleOutlineRows(buildSceneOutline({objects,groups:ui?.groups??[],fields:ui?.fields??[],emitterFields:{'flame-emitter':'flame-field','local-liquid-emitter':'water-field'}}),collapsed)){
+    const id=row.kind==='group'?'@group:'+row.id:row.id;
+    const record=row.kind==='object'?objects.find(e=>e.id===row.id):row.kind==='group'?ui.groups.find(e=>e.id===row.id):ui.fields.find(e=>e.id===row.id);
+    const item=document.createElement('div');item.className='scene-object-row'+(selection.activeId===id?' active':selection.ids.includes(id)?' selected':'');item.dataset.sceneWorkerItemId=id;if(row.kind==='object')item.dataset.sceneObjectId=id;else if(row.kind==='group')item.dataset.sceneGroupId=row.id;item.tabIndex=0;item.setAttribute('role','button');item.setAttribute('aria-pressed',String(selection.ids.includes(id)));item.style.paddingLeft=(8+row.depth*16)+'px';
+    const leading=document.createElement('span');item.appendChild(leading);
+    if(row.childCount){const toggle=document.createElement('button');toggle.type='button';toggle.className='scene-outline-toggle';toggle.textContent=row.collapsed?'▸':'▾';toggle.setAttribute('aria-label',(row.collapsed?'Expand ':'Collapse ')+(record?.label??id));toggle.setAttribute('aria-expanded',String(!row.collapsed));toggle.onclick=event=>{event.stopPropagation();collapsed.has(row.key)?collapsed.delete(row.key):collapsed.add(row.key);render(readUi());};leading.appendChild(toggle);}
+    else {const spacer=document.createElement('span');spacer.className='scene-outline-toggle-space';spacer.setAttribute('aria-hidden','true');leading.appendChild(spacer);}
+    const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
+    const select=event=>{const previous=readUi()?.selection?.ids??[];const ids=event.shiftKey?(previous.includes(id)?previous.filter(value=>value!==id):[...previous,id]):[id];void run(()=>call('scene.select',{ids,activeId:ids.includes(id)?id:ids.at(-1)??null}));};
+    item.onclick=select;item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
+   }
+  }
+  const selected=selection.ids.length===1?objects.find(row=>row.id===selection.activeId):null;
+  if(inspector){inspector.hidden=false;inspector.dataset.selectedObjectId=selected?.id??'';inspector.dataset.selectionCount=String(selection.ids.length);}
+  const selectedFlameField=selection.ids.length===1&&selection.activeId==='flame-field'&&ui?.fields?.some(row=>row.id==='flame-field');
+  if(fields)fields.hidden=!selected;if(none){none.hidden=!!selected||!!selectedFlameField;none.textContent=selection.ids.length?'Choose one source or mesh to edit its transform':'No object selected';}
+  if(selected){document.getElementById('transform-inspector-name').textContent=selected.label??selected.id;document.getElementById('transform-inspector-id').textContent=selected.id;}
+  const editingBusy=pending+gesturePending>0||!!ui?.history?.active||ui?.history?.replaying;
+  for(const [id,title]of [['authoring-duplicate','Duplicate selected mesh'],['authoring-delete','Delete selected mesh']]){const button=document.getElementById(id);if(button){button.disabled=editingBusy||selected?.type!=='glb';button.title=title;}}
+  for(const listener of historyListeners)listener();
+  for(const input of inputs){input.disabled=!selected||editingBusy;const [group,axis]=input.dataset.transformField.split('.');const value=selected?.transform?.[group]?.[{x:0,y:1,z:2}[axis]];if(document.activeElement!==input)input.value=value===undefined?'':String(group==='rotation'?value*180/Math.PI:value);}
+  const materialRoot=document.getElementById('authoring-material-properties');
+  if(materialRoot&&!materialInspector)materialInspector=createSceneWorkerMaterialInspector({document,root:materialRoot,readUi,call,busy:()=>pending>0,report});
+  materialInspector?.render();
+  const fireRoot=document.getElementById('selected-flame-fields'),fireSection=document.getElementById('selected-flame-properties');
+  if(fireRoot&&fireSection&&!fireInspector)fireInspector=createSceneWorkerFireInspector({document,root:fireRoot,section:fireSection,particleQualityHost,readUi,call,available:()=>page.read?.().initialized??true,busy:()=>pending+gesturePending>0||!!readUi()?.history?.active||!!readUi()?.history?.replaying,report});
+  fireInspector?.render();
+ }
+ for(const input of inputs)listen(input,'change',()=>{const id=readUi()?.selection?.activeId,value=input.value.trim()?Number(input.value):NaN;if(!id||!Number.isFinite(value)){report('Enter a finite transform value');return;}void run(()=>call('scene.transformComponent',{id,field:input.dataset.transformField,value:input.dataset.transformField.startsWith('rotation.')?value*Math.PI/180:value}));});
+ async function save({result=false,saveAs=false,promptName=false,name=null}={}){
+  try{
+   const intent=await call('scene.beginSave');
+   if(!intent?.saveIntent)throw Error('Scene worker did not return Save document identity');
+   let stem=name===null?null:sanitizeFileStem(name,'.kaminos.json'),overwrite=false;
+   if(promptName){stem=await requestFileName({title:'Save scene as',defaultStem:(intent.filename??'scene').replace(/\.kaminos\.json$/,''),extension:'.kaminos.json'});if(!stem)return result?{ok:false,canceled:true}:false;}
+   for(;;){const saved=await call('scene.save',{camera:readCamera(),saveAs,name:stem,overwrite,saveIntent:intent.saveIntent});
+    if(saved.exists&&promptName){const next=await requestFileName({title:'Save scene as',defaultStem:stem,extension:'.kaminos.json',message:saved.exists+' already exists. Save again to replace it, or choose another name.',confirmLabel:'Replace'});if(!next)return result?{ok:false,canceled:true}:false;overwrite=next===stem;stem=next;continue;}
+    if(saved.ok){window.history.replaceState(window.history.state,'',saved.url);report('Saved: '+saved.filename);}else report('Save failed: '+saved.error);
+    return result?saved:saved.ok;
+   }
+  }catch(error){report('Save failed: '+error.message);return result?{ok:false,error:error.message}:false;}
+ }
+ async function load(file,{sceneFile=null}={}){
+  if(!(file instanceof window.Blob))throw Error('Choose a scene file');
+  const result=await call('scene.loadFile',{file,sceneFile});
+  if(sceneFile)window.history.replaceState(window.history.state,'',savedSceneLocation(window.location.href,sceneFile));
+  report('Loaded: '+(sceneFile??file.name??'scene'));return {ok:true,...result};
+ }
+ const previous={saveScene:window.saveScene,saveSceneAs:window.saveSceneAs,selection:window.kaminosSelection};
+ const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
+ const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
+ listen(window,'keydown',event=>{
+  if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
+  if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
+  else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}
+  else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate();}
+ },true);
+ render(null);
+ return Object.freeze({render,save,load,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),
+  materials:Object.freeze({read:()=>readUi()?.materials??null,
+   create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
+   begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
+  async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>call('scene.select',{ids,activeId:ids.at(-1)??null}),
+  edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>call('scene.undo')),redo:()=>run(()=>call('scene.redo'))}),
+  dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
+}

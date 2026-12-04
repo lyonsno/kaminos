@@ -6,10 +6,12 @@ import { BURNER_DEFAULTS, normalizeBurner } from '../annular-burner.mjs';
 import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const between = (start, end) => {
-  const a = source.indexOf(start), b = source.indexOf(end, a);
+const lightingSource = readFileSync(new URL('../scene-lighting-graph.mjs', import.meta.url), 'utf8');
+const receiverSource = readFileSync(new URL('../scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
+const between = (start, end, input=source) => {
+  const a = input.indexOf(start), b = input.indexOf(end, a);
   assert.ok(a >= 0 && b > a, `source boundary: ${start}`);
-  return source.slice(a, b);
+  return input.slice(a, b);
 };
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -29,7 +31,7 @@ const float = v => new Scalar(v);
 const mix = (a, b, t) => float(a).mul(float(1).sub(t)).add(float(b).mul(t));
 
 test('AO intensity stays monotone and nonnegative without clipping intermediate visibility', () => {
-  const expression = between(source.includes('  const aoVisibility =') ? '  const aoVisibility =' : '  const aoOutput =', source.includes('  scenePass.contextNode =') ? '  scenePass.contextNode =' : '  const baseSceneOutput');
+  const expression = between('  const aoVisibility =', '  scenePass.contextNode =', lightingSource);
   for (const visibility of [0, 0.01, 0.2, 0.5, 0.8, 1]) {
     let previous = 1;
     for (const strength of [0, 0.25, 0.7, 1, 1.5, 2, 3]) {
@@ -87,9 +89,9 @@ test('unavailable light field releases both external texture bindings', () => {
   const context = vm.createContext({ passState: { adoptionKey: 'old', farFieldIdentity: 'old' },
     atlasTextureNode: { value: dead }, metaTextureNode: { value: dead },
     atlasExternalTexture: { placeholder: 'atlas' }, metaExternalTexture: { placeholder: 'meta' },
-    fireLightFieldStrength: { value: 1 },
+    fireLightFieldStrength: { value: 1 },fireShadowCasters:{setEnabled(){}},
   });
-  vm.runInContext(`${between('  const bindBlackAtlas =', '\n  return {\n    outputNode,')}\nbindBlackAtlas('unavailable');`, context);
+  vm.runInContext(`${between('  const bindBlackAtlas =', '\n  // World-point probes:', receiverSource)}\nbindBlackAtlas('unavailable');`, context);
   assert.equal(context.atlasTextureNode.value, context.atlasExternalTexture);
   assert.equal(context.metaTextureNode.value, context.metaExternalTexture, 'destroyed metadata must not survive in the render binding');
   assert.equal(context.fireLightFieldStrength.value, 0);

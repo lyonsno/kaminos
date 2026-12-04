@@ -1,0 +1,586 @@
+// kaminos-test: node
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+import {readFileSync} from 'node:fs';
+import * as THREE from '../lib/three.webgpu.js';
+import {createSceneLightingGraph} from '../scene-lighting-graph.mjs';
+registerHooks({resolve(specifier,context,next){
+ const local={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
+ return local?{url:new URL(local,import.meta.url).href,shortCircuit:true}:next(specifier,context);
+}});
+let api={};try{api=await import('../scene-worker-scene-resources.mjs');}catch(error){if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-worker-scene-resources.mjs',import.meta.url).href)throw error;}
+const context=()=>{const signal=new AbortController().signal;const ctx={signal,assertCurrent(){signal.throwIfAborted();},reports:[],report(value){this.reports.push(value);}};ctx.withFrames=async run=>run();ctx.commitForeground=async run=>({mutationApplied:true,value:run(ctx,{})});return ctx;};
+const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
+const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
+ environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
+function fixture({document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+ assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
+ const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
+ const renderer={toneMappingExposure:1,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
+ const pmremGenerator={fromEquirectangular:target,fromScene:target};const retained=[];
+ function target(){const t={texture:new THREE.Texture(),releases:0,dispose(){this.releases++;events.push('map.dispose');}};targets.push(t);return t;}
+ const renderResources={renderer,pmremGenerator,lighting:null,async initializeRenderer(){events.push('renderer.initialize');},resize(){},
+  async retireLighting(){while(retained.length){await retained.at(-1).dispose?.();retained.pop();}this.lighting=null;},
+  async retire(){await this.retireLighting();events.push('renderer.retire');},
+  initializeLighting(){events.push('lighting');this.lighting=createSceneLightingGraph({...shell.lightingOptions,THREE,scene,camera,renderer:this.renderer,retain:resource=>retained.push(resource)});this.lighting.renderPipeline.render=()=>events.push('draw');return this.lighting;}};
+ const device={queue:{submit(){},onSubmittedWorkDone:async()=>events.push('settle')},destroy(){events.push('device.destroy');}},ctx=context();let ordinary,cleanups=0,inputs=[];
+ const domain={initialize(){events.push('domain.initialize');if(failInit)throw Error('domain construction denied');},prepareVolume(){events.push('domain.prepareVolume');},attachVolume(){events.push('domain.attachVolume');},reattachVolume(){events.push('domain.reattachVolume');},retire(){events.push('domain.retire');if(failRetire&&cleanups++===0)throw Error('domain cleanup held');},
+  readFrameState:()=>({simInputs:{flame:{active:false},water:{active:false},ash:{active:false}},radianceReady:true,transportRequired:false}),
+  readDrawSettings:()=>({waterVisible:true,flameHDRActive:false}),readDrawResources:()=>({waterFeature:{host:null}}),drawOperations:{beforeDraw(){},syncProxies(){}},
+  document:{assertSupported(){},prepareDocument(){events.push('document.prepare');},beforeReplace(){},afterReplace(){}},assertRecordSupported:record=>{throw Error('No domain mount for '+record.type);},
+  applyFrameInputs(input){inputs.push(input);},...domainOverrides};
+ const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
+ let shared={device,queue:device.queue};
+ const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return domain;},services:{...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
+ return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
+}
+test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
+ const f=fixture();assert.deepEqual(f.events,[]);assert.equal(f.scene.children.length,0);
+ await f.shell.initialize(f.ctx);assert.equal(f.scene.children.some(o=>o.userData?.kaminosEditorHelper),false);
+ assert(f.shell.ordinary.appearance.ground.isMesh);assert.equal(f.shell.ordinary.readSettings().gi.mode,'combined');
+ assert.equal(f.renderResources.lighting.renderPipeline.renderer,f.renderer);assert(f.renderResources.lighting.sceneGI.source.isNode);
+ assert.equal(f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied),false);
+ await f.shell.prepareVolume({volume:{},context:f.ctx});await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ f.shell.applyFrameInputs({now:1},f.ctx);f.shell.frames.setForegroundServiceActive(true);
+ const frame=f.shell.frames.runForegroundFrame(()=>({}));assert.equal(frame.sceneDrawn,true);assert(f.events.includes('draw'));
+ assert.deepEqual(f.inputs,[{now:1}]);assert(f.events.indexOf('domain.prepareVolume')<f.events.indexOf('domain.attachVolume'));
+ await f.shell.retire(f.ctx);assert.equal(f.shell.ordinary.appearance,null);
+});
+test('saved GLB reaches actual parser, registry, transform/material restore and lighting before applied marker',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ try{
+ await f.shell.initialize(f.ctx);assert.equal(f.shell.ordinary.workingScene.objects.length,0);
+ await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const entry=f.shell.ordinary.workingScene.find('mesh');assert.equal(f.shell.ordinary.giProxies.get(entry.object)?.state,'not-generated','ordinary registration resolves the actual GI proxy selection');assert.equal(entry.object.parent,f.scene);assert.deepEqual(entry.object.position.toArray(),[1,2,3]);
+ entry.object.traverse(n=>{if(n.isMesh){assert.equal(n.material.opacity,.6);assert.equal(n.material.side,THREE.DoubleSide);}});
+ assert.equal(f.shell.ordinary.appearance.ground.position.y,-2);assert.equal(f.shell.ordinary.readSettings().gi.gain,3);assert.equal(f.renderer.toneMappingExposure,2);
+ assert(f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied===true));
+ entry.object.traverse(node=>{if(node.isMesh)assert.equal(typeof node.geometry.boundsTree?.raycast,'function','saved geometry must be indexed before publishing applied-scene metadata');});
+ const old=entry.object;await f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);assert.equal(old.parent,null);
+ assert.deepEqual(f.shell.ordinary.workingScene.objects.map(o=>o.id),['replacement']);
+ await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+test('unmounted domain and unsupported presentation refuse before clearing registered roots',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});const prior=f.shell.ordinary.workingScene.find('mesh').object;
+ const unsupported=saved('other');unsupported.objects[0].type='image';
+ await assert.rejects(f.shell.commands['scene.applyDocument']({document:unsupported},f.ctx),/No domain mount/);
+ f.domain.document.assertSupported=()=>{throw Error('Output mount missing');};
+ await assert.rejects(f.shell.commands['scene.applyDocument']({document:saved('other')},f.ctx),/Output mount missing/);
+ assert.equal(f.shell.ordinary.workingScene.find('mesh').object,prior);assert.equal(prior.parent,f.scene);await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+test('failed initialization retains actual domain cleanup shell and retry never retires borrowed renderer',async()=>{
+ const f=fixture({failInit:true,failRetire:true});await assert.rejects(f.shell.initialize(f.ctx),/domain construction denied/);
+ await assert.rejects(f.shell.retire(f.ctx),/domain cleanup held/);await f.shell.retire(f.ctx);
+ assert.equal(f.events.filter(v=>v==='domain.shell').length,1);assert.equal(f.events.filter(v=>v==='domain.retire').length,2);
+ assert.equal(f.renderResources.renderer,f.renderer);assert.equal(f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied),false);
+});
+
+test('actual fire joins expose bloom, selection decoration and held lighting preparation',async()=>{
+ const f=fixture({domainOverrides:{prepareFrame(){f.events.push('source.prepare');}}});await f.shell.initialize(f.ctx);
+ assert.equal(f.shell.ordinary.bloom.read().signal,'physical-emission');assert(f.shell.ordinary.decorateOutput(THREE.TSL.vec4(1)).isNode);
+ assert.equal(f.shell.ordinary.surfaceLighting,f.renderResources.lighting.sceneGI.surfaceLighting);
+ const volume={setSceneLightingRebuildPending(value){f.events.push(['volume.hold',value]);}};
+ await f.shell.prepareVolume({volume,context:f.ctx});await f.shell.attachVolume({volume,appHost:{},context:f.ctx});
+ await f.shell.ordinary.lightingPreparation.setExternalHold(true);assert.equal(f.shell.ordinary.lightingPreparation.state().held,true);
+ f.shell.frames.setForegroundServiceActive(true);assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,false);
+ await f.shell.ordinary.lightingPreparation.setExternalHold(false);assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,true);
+ assert(f.events.indexOf('source.prepare')<f.events.indexOf('draw'));assert(f.events.some(e=>Array.isArray(e)&&e[0]==='volume.hold'&&e[1]));await f.shell.retire(f.ctx);
+});
+
+test('failed initial document never publishes initialization markers and remains retireable',async()=>{
+ const f=fixture({document:saved(),domainOverrides:{document:{assertSupported(){throw Error('Requested domain is absent');},prepareDocument(){},beforeReplace(){},afterReplace(){}}}});
+ await f.shell.initialize(f.ctx);await assert.rejects(f.shell.attachVolume({volume:{},appHost:{},context:f.ctx}),/Requested domain/);
+ assert.equal(f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied||r.ui?.initialization?.preferencesApplied),false);assert.equal(f.shell.ordinary.workingScene.objects.length,0);await f.shell.retire(f.ctx);
+});
+
+test('actual selection cleanup releases owned feedback while leaving authored geometry intact',async()=>{
+ const {createSelectionFeedback}=await import('../scene-selection-feedback.mjs');const feedback=createSelectionFeedback(new THREE.PerspectiveCamera());
+ const object=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial());let disposed=0;
+ object.geometry.addEventListener('dispose',()=>disposed++);object.material.addEventListener('dispose',()=>disposed++);
+ feedback.update([{id:'owned-by-author',object}],['owned-by-author']);feedback.dispose();feedback.dispose();assert.equal(disposed,0);assert.equal(feedback.state().meshCount,0);
+});
+
+
+test('actual common factory draws dormant ordinary scene through the real Kit foreground service',async()=>{
+ const {createSceneWorkerRuntimeFactory}=await import('../scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
+ const f=fixture({domainOverrides:{initialVolumeActive:false}}),shared=f.shell.ordinary.sharedGpu;
+ const volume={setActive:async value=>f.events.push(['active',value]),setSceneLightingRebuildPending(){},
+  foregroundGpuContext:()=>({active:false,device:null,queue:null,renderer:'ordinary-volume',productFrameOwner:'prototype'}),
+  renderSharedFrame:()=>({flameDrawn:false}),dispose(){f.events.push('volume.dispose');}};
+ const factory=createSceneWorkerRuntimeFactory({THREE,createSceneResources:input=>{assert.equal(input.renderResources,f.renderResources);assert.equal(input.sharedGpu.device,f.device);return f.shell;},
+  services:{kit,requestDevice:async()=>shared,createRenderObjects:()=>({scene:f.scene,camera:f.camera}),createRenderResources:()=>f.renderResources,createVolume:()=>volume}});
+ const runtime=factory({payload:{...f.payload,sceneCanvas:{},volumeCanvas:{getContext(){}}},lifecycle:{}});
+ await runtime.initialize(f.ctx);assert(f.events.some(e=>Array.isArray(e)&&e[0]==='active'&&e[1]===false));
+ assert(f.events.indexOf('domain.prepareVolume')<f.events.findIndex(e=>Array.isArray(e)&&e[0]==='active'));
+ const input={now:16};const receipt=await runtime.requestFrame(input,f.ctx,()=>runtime.frame(input,f.ctx));
+ assert.equal(receipt.status,'completed');assert.equal(receipt.result.sceneDrawn,true);assert.equal(receipt.result.flameDrawn,false);
+ await runtime.retire(f.ctx);assert(f.events.indexOf('domain.retire')<f.events.indexOf('volume.dispose'));assert.equal(f.events.at(-1),'device.destroy');
+});
+test('actual worker host and Kit admit retained mesh and material history through their real ordered contexts',async()=>{
+ globalThis.self=globalThis;
+ const {MessageChannel}=await import('node:worker_threads');
+ const {createSceneWorkerClient,installSceneWorkerHost}=await import('../scene-worker-handoff.mjs');
+ const {createSceneWorkerRuntimeFactory}=await import('../scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
+ const f=fixture({document:saved(),domainOverrides:{initialVolumeActive:false}}),shared=f.shell.ordinary.sharedGpu;
+ const volume={setActive:async()=>{},setSceneLightingRebuildPending(){},foregroundGpuContext:()=>({active:false,device:null,queue:null,renderer:'ordinary-volume',productFrameOwner:'prototype'}),renderSharedFrame:()=>({flameDrawn:false}),dispose(){}};
+ const factory=createSceneWorkerRuntimeFactory({THREE,createSceneResources:()=>f.shell,
+  services:{kit,requestDevice:async()=>shared,createRenderObjects:()=>({scene:f.scene,camera:f.camera}),createRenderResources:()=>f.renderResources,createVolume:()=>volume}});
+ const {port1,port2}=new MessageChannel();
+ const host=installSceneWorkerHost({port:port2,createRuntime:({lifecycle})=>factory({payload:{...f.payload,sceneCanvas:{},volumeCanvas:{getContext(){}}},lifecycle})});
+ const client=createSceneWorkerClient({port:port1,sessionId:'actual-editing'});
+ const call=async(name,input)=>(await client.request(name,input).completion).output;
+ try{
+  await client.initialize({}).completion;
+  const add=await call('scene.importAsset',{source,fileName:'real-channel.glb'});assert.equal(add.mutationApplied,true);assert.equal(add.ui.history.undoCount,1);
+  const mat=await call('scene.materialCreate',{objectId:add.objectId,implementation:'standard-surface'});assert.ok(mat.recipeId);assert.equal(mat.ui.history.undoCount,2);
+  const begin=client.request('scene.materialBegin',{recipeId:mat.recipeId});const begun=(await begin.completion).output.value;
+  assert.equal(begun.ui.materials.gesture.requestId,begin.requestId);assert.equal(begun.ui.materials.gesture.gestureId,begun.gestureId);
+  await call('scene.materialCancel',{gestureId:begun.gestureId});
+  assert.equal((await call('scene.undo')).ui.history.undoCount,1);
+  assert.equal((await call('scene.undo')).ui.objects.some(row=>row.id===add.objectId),false);
+  const redone=await call('scene.redo');assert.equal(redone.ui.objects.some(row=>row.id===add.objectId),true);
+  assert.equal(host.read().phase,'active');await call('retire');
+ }finally{client.disconnect();host.disconnect();port1.close();port2.close();delete globalThis.self;}
+});
+
+test('selected startup preferences reach actual ordinary bloom and GI before initialization markers',async()=>{
+ const f=fixture();f.payload.preferences={schema:'kaminos.preferences.v1',sceneDefaults:{environment:{name:'neutral',exposure:1.7,intensity:.8,showBackground:true},postprocessing:{sceneGI:{gain:4},bloom:{enabled:true,radius:.2,strength:.3,threshold:.4,composeFlame:true}}}};
+ await f.shell.initialize(f.ctx);assert.equal(f.shell.ordinary.readSettings().gi.gain,4);assert.equal(f.shell.ordinary.bloom.read().settings.radius,.2);assert.equal(f.renderer.toneMappingExposure,1.7);
+ assert.equal(f.ctx.reports.some(r=>r.ui?.initialization?.preferencesApplied),false);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});assert(f.ctx.reports.some(r=>r.ui?.initialization?.preferencesApplied));await f.shell.retire(f.ctx);
+});
+
+
+test('missing live simulator state refuses instead of drawing with an implicit inactive plan',async()=>{
+ const f=fixture({domainOverrides:{readFrameState:()=>({radianceReady:true,transportRequired:false})}});
+ await assert.rejects(f.shell.initialize(f.ctx),/simulator state/);await f.shell.retire(f.ctx);
+});
+
+
+test('current UI reads include asynchronous lighting status and transport visibility without retaining an initializer',async()=>{
+ const f=fixture({domainOverrides:{readUi:()=>({fireLighting:{status:'current'},surfaces:{volume:{visible:false}}})}});
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ f.shell.ordinary.appearance.environment.select('neutral');await f.shell.ordinary.appearance.environment.whenSettled();
+ const ui=f.shell.readUi();assert.equal(ui.environmentLoading.quality,'full');assert.equal(ui.environmentLoading.mapName,'neutral');
+ assert.equal(ui.surfaces.volume.visible,false);assert.equal(ui.surfaces.scene.active,true);assert.equal(ui.objects,undefined,'full registry must not be serialized on every frame');
+ assert.equal(ui.fireLighting.status,'current');await f.shell.retire(f.ctx);assert.equal(f.shell.readUi().surfaces.scene.active,false);
+});
+
+test('fire contribution retains receiver cleanup ownership even when ordinary display caches it',async()=>{
+ let disposed=0;const pass={outputNode:THREE.TSL.vec4(1),update(){},renderShadows(){},dispose(){disposed++;}};
+ const f=fixture({domainOverrides:{readFrameState:()=>({simInputs:{flame:{active:false},water:{active:false},ash:{active:false}},radianceReady:true,transportRequired:false,fireLightFieldRoute:true}),
+ createFireLightReceiver:()=>pass,retire(){pass.dispose();}}});
+ await f.shell.initialize(f.ctx);assert.equal(f.shell.ordinary.output.fireLightFieldPass,pass);await f.shell.retire(f.ctx);assert.equal(disposed,1);
+});
+
+test('negative or asynchronous startup support cannot claim preference application',async()=>{
+ for(const result of [false,Promise.resolve()]){
+  const f=fixture({domainOverrides:{document:{assertSupported:()=>result,prepareDocument(){},beforeReplace(){},afterReplace(){}}}});
+  f.payload.preferences={schema:'kaminos.preferences.v1',sceneDefaults:{environment:{name:'neutral',exposure:1.7,intensity:.8}}};
+  await assert.rejects(f.shell.initialize(f.ctx),/support|synchronous/);assert.equal(f.ctx.reports.some(r=>r.ui?.initialization?.preferencesApplied),false);await f.shell.retire(f.ctx);
+ }
+});
+
+test('actual merged domain route chooses distributed ground after domain initialization',async()=>{
+ let prepared=false;
+ const f=fixture({domainOverrides:{initialize(){prepared=true;},readRouteParams:()=>new URLSearchParams(prepared?'volume_light_field_distributed=1':'')}});
+ await f.shell.initialize(f.ctx);assert.equal(f.shell.ordinary.appearance.ground.geometry.type,'RingGeometry');await f.shell.retire(f.ctx);
+});
+
+test('ordinary bloom graph consumes the same authored-width node as the actual page',async()=>{
+ const {SceneBloomNode}=await import('../scene-bloom-node.mjs');const f=fixture();
+ f.payload.preferences={schema:'kaminos.preferences.v1',sceneDefaults:{postprocessing:{bloom:{enabled:true,radius:.2,strength:.3,threshold:.4,composeFlame:true}}}};
+ await f.shell.initialize(f.ctx);const output=f.shell.ordinary.bloom.output(THREE.TSL.vec4(0),THREE.TSL.texture(new THREE.Texture())),nodes=[];
+ output.traverse(node=>nodes.push(node));assert(nodes.some(node=>node instanceof SceneBloomNode),'actual SceneBloomNode must be wired; shader equations are unchanged');await f.shell.retire(f.ctx);
+});
+
+test('document result projects its applied camera and final restored selection for the next page frame',async()=>{
+ globalThis.self=globalThis;const f=fixture();try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const document=saved();document.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
+ const result=await f.shell.commands['scene.applyDocument']({document},f.ctx);
+ assert.deepEqual(result.ui?.camera,document.camera);assert.deepEqual(result.ui.selection.ids,document.selectionIds);assert.deepEqual(f.shell.ordinary.camera.position.toArray(),document.camera.position);
+ assert.equal(f.shell.readUi().camera,undefined,'per-frame metadata does not replay a document camera');await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+
+test('domain root hooks augment ordinary proxy, saved pose and owned geometry lifetime',async()=>{
+ globalThis.self=globalThis;const hooks=[];const f=fixture({domainOverrides:{roots:{prepare:entry=>hooks.push(['prepare',entry.id]),restore:entry=>hooks.push(['restore',entry.id]),dispose:root=>hooks.push(['dispose',root])}}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ await f.shell.commands['scene.applyDocument']({document:saved()},f.ctx);const entry=f.shell.ordinary.workingScene.find('mesh');
+ assert.equal(f.shell.ordinary.giProxies.get(entry.object)?.state,'not-generated');assert.deepEqual(entry.object.position.toArray(),[1,2,3]);
+ const geometry=new Set();entry.object.traverse(n=>{if(n.geometry)geometry.add(n.geometry);});let releases=0;for(const value of geometry)value.addEventListener('dispose',()=>releases++);
+ await f.shell.commands['scene.applyDocument']({document:saved('next')},f.ctx);
+ assert.equal(releases,geometry.size);assert.equal(entry.object.parent,null);assert(hooks.some(([kind,root])=>kind==='dispose'&&root===entry.object));
+ assert.equal(hooks.filter(([kind])=>kind==='prepare').length,2);assert.equal(hooks.filter(([kind])=>kind==='restore').length,2);await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+
+test('invalid ordinary settings refuse before domain preparation and preserve the viable document binding',async()=>{
+ globalThis.self=globalThis;let prepared=0;const f=fixture({domainOverrides:{document:{assertSupported(){},prepareDocument(){prepared++;},beforeReplace(){},afterReplace(){}}}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ await f.shell.commands['scene.applyDocument']({document:saved(),sceneFile:'kept.kaminos.json'},f.ctx);const kept=f.shell.ordinary.workingScene.find('mesh').object;
+ const invalid=[{environment:{name:'absent-environment'}},{environment:{name:'neutral',ground:{height:'bad'}}},{postprocessing:{sceneGI:{radius:-1}}},{postprocessing:{bloom:{strength:-1}}},{postprocessing:{ao:{enabled:'false'}}},{camera:{position:[0,0,0],target:[0,0,0],up:[0,1,0],fov:50,near:.1,far:200}}];
+ for(const patch of invalid){await assert.rejects(f.shell.commands['scene.applyDocument']({document:{...saved('bad'),...patch}},f.ctx));
+  assert.equal(prepared,1,'invalid ordinary values cannot invoke preparation');assert.equal(f.shell.ordinary.document.session.state().filename,'kept.kaminos.json');assert.equal(f.shell.ordinary.document.session.state().blocked,false);
+  assert.equal(f.shell.ordinary.workingScene.find('mesh').object,kept);assert.equal(kept.parent,f.scene);
+ }await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+
+test('legacy document camera omissions preserve the ordinary page lens and default up convention',async()=>{
+ globalThis.self=globalThis;const f=fixture();try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const document=saved();document.camera={position:[4,5,6],target:[0,0,0]};const result=await f.shell.commands['scene.applyDocument']({document},f.ctx);
+ assert.deepEqual(result.ui.camera,{...document.camera,up:[0,1,0],fov:50,near:.1,far:200});await f.shell.retire(f.ctx);
+ }finally{delete globalThis.self;}
+});
+
+test('actual worker editor selects, changes and undoes the live GLB without reloading its root',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+ assert.equal(typeof f.shell.foregroundCommands?.['scene.select'],'function','worker scene selection must reach the actual registry');
+ const original=f.shell.ordinary.workingScene.find('mesh').object;
+ const selected=f.shell.foregroundCommands['scene.select']({ids:['mesh'],activeId:'mesh'},f.ctx);assert.deepEqual(selected.ui.selection.ids,['mesh']);assert(selected.ui.selectionBounds);
+ const pose={position:[-2,1,0],rotation:[0,.2,0],scale:[1,2,1]};
+ const moved=f.shell.foregroundCommands['scene.transform']({id:'mesh',transform:pose},f.ctx);
+ assert.equal(f.shell.ordinary.workingScene.find('mesh').object,original);assert.deepEqual(original.position.toArray(),pose.position);assert.deepEqual(moved.ui.objects[0].transform,pose);assert.equal(moved.ui.history.undoCount,1);
+ assert.throws(()=>f.shell.foregroundCommands['scene.transform']({id:'mesh',transform:{...pose,scale:[1,NaN,1]}},f.ctx),/finite/);assert.deepEqual(original.scale.toArray(),pose.scale);
+ await f.shell.commands['scene.undo'](null,f.ctx);assert.deepEqual(original.position.toArray(),[1,2,3]);
+ await f.shell.commands['scene.redo'](null,f.ctx);assert.deepEqual(original.position.toArray(),pose.position);
+ assert.throws(()=>f.shell.foregroundCommands['scene.select']({ids:['absent']},f.ctx),/absent/);assert.deepEqual(f.shell.ordinary.workingScene.selection.ids,['mesh']);
+ await f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);assert.equal((await f.shell.commands['scene.undo'](null,f.ctx)).ui.history.undoCount,0,'replacement cannot replay old-root edits');
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('actual retained mesh Add, transform, remove and asynchronous replay share history and Save/reopen',async()=>{
+ globalThis.self=globalThis;const bodies=[],f=fixture({document:saved(),postSceneDocument:async body=>{bodies.push(JSON.parse(body));return {ok:true,status:200,json:async()=>({saved:'mesh-edited.kaminos.json'})};}});
+ f.ctx.withFrames=async(run,options)=>{assert.equal(options.foregroundEdits,false);return run();};
+ f.ctx.commitForeground=async run=>{const value=run(f.ctx,{device:f.device,queue:f.device.queue});assert.equal(typeof value?.then,'undefined');return {mutationApplied:true,value};};
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  assert.equal(typeof f.shell.commands['scene.importAsset'],'function','ordinary worker must own retained asset admission and history');
+  const imported=await f.shell.commands['scene.importAsset']({source,fileName:'two-finishes.glb',label:'Added mesh',generation:{extra:{seed:17}},provenance:{extra:'retained'},transform:{position:[8,0,0],rotation:[0,0,0],scale:[1,1,1]}},f.ctx);
+  const id=imported.objectId;assert.ok(id);assert.equal(imported.mutationApplied,true);assert.deepEqual(imported.ui.selection.ids,[id]);assert.equal(imported.ui.history.undoCount,1);
+  assert.equal(f.shell.ordinary.workingScene.find(id).object.parent,f.scene);
+  f.shell.ordinary.workingScene.find(id).object.traverse(node=>{if(node.isMesh)assert.equal(typeof node.geometry.boundsTree?.raycast,'function','new mesh must finish navigation preparation before admission');});
+  f.shell.foregroundCommands['scene.transformComponent']({id,field:'position.x',value:9},f.ctx);
+  await f.shell.commands['scene.remove']({id},f.ctx);assert.equal(Boolean(f.shell.ordinary.workingScene.find(id)),false);
+  const undone=await f.shell.commands['scene.undo'](null,f.ctx);assert.equal(undone.ui.history.undoCount,2);assert.equal(f.shell.ordinary.workingScene.find(id).object.position.x,9);
+  await f.shell.commands['scene.undo'](null,f.ctx);assert.equal(f.shell.ordinary.workingScene.find(id).object.position.x,8);
+  await f.shell.commands['scene.redo'](null,f.ctx);assert.equal(f.shell.ordinary.workingScene.find(id).object.position.x,9);
+  const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+  const saved=await f.shell.commands['scene.save']({camera,saveAs:true,name:'mesh-edited'},f.ctx);
+  const record=bodies[0].objects.find(row=>row.id===id);assert.equal(record.source,source);assert.deepEqual(record.generation,{extra:{seed:17}});assert.deepEqual(record.assetOrigin.provenance,{extra:'retained'});
+  await f.shell.commands['scene.applyDocument']({document:saved.document,sceneFile:saved.filename},f.ctx);
+  assert.equal(f.shell.ordinary.workingScene.find(id).object.position.x,9);assert.equal((await f.shell.commands['scene.undo'](null,f.ctx)).ui.history.undoCount,0);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('known applied Undo with failed drawing reconciles real membership and history without a second removal',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});let fail=false;
+ f.ctx.withFrames=async run=>run();
+ f.ctx.commitForeground=async run=>{const value=run(f.ctx,{});if(fail)throw Object.assign(Error('draw failed'),{mutationApplied:true});return {mutationApplied:true,value};};
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const added=await f.shell.commands['scene.importAsset']({source,fileName:'added.glb'},f.ctx);fail=true;
+  await assert.rejects(f.shell.commands['scene.undo'](null,f.ctx),error=>error.message==='draw failed'&&error.mutationApplied===true);
+  assert.equal(Boolean(f.shell.ordinary.workingScene.find(added.objectId)),false);
+  let state=await f.shell.commands['scene.editorState'](null,f.ctx);assert.equal(state.ui.history.undoCount,0);assert.equal(state.ui.history.redoCount,1);
+  fail=false;await f.shell.commands['scene.redo'](null,f.ctx);assert.ok(f.shell.ordinary.workingScene.find(added.objectId));
+  state=await f.shell.commands['scene.editorState'](null,f.ctx);assert.equal(state.ui.history.undoCount,1);assert.equal(state.ui.history.redoCount,0);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('cancellation after detached preparation preserves the current root, selection and history',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});let canceled=false,commits=0;
+ const ctx={...f.ctx,assertCurrent(){if(canceled)throw Error('edit canceled');},withFrames:async run=>{const value=await run();canceled=true;return value;},commitForeground:async run=>{commits++;return {mutationApplied:true,value:run(ctx,{})};}};
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});const old=f.shell.ordinary.workingScene.find('mesh').object;
+  await assert.rejects(f.shell.commands['scene.importAsset']({source,fileName:'cancelled.glb'},ctx),/edit canceled/);
+  assert.equal(commits,0);assert.equal(f.shell.ordinary.workingScene.find('mesh').object,old);assert.deepEqual(f.shell.ordinary.workingScene.selection.ids,['mesh']);
+  const current=await f.shell.commands['scene.editorState'](null,f.ctx);assert.equal(current.ui.objects.length,1);assert.equal(current.ui.history.undoCount,0);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('worker material creation, mesh restoration and transforms use one history and preserve source appearance',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  assert.equal(typeof f.shell.commands['scene.materialCreate'],'function','worker editor must consume the shared material operations');
+  let entry=f.shell.ordinary.workingScene.find('mesh'),slot=f.shell.ordinary.materials.slots(entry).at(-1);const slotKey=slot.key;const originalColor=slot.base.color.getHexString();
+  const created=await f.shell.commands['scene.materialCreate']({objectId:'mesh',slot:slot.key,implementation:'standard-surface',parameters:{color:'#ff0000',roughness:.2,metalness:.1}},f.ctx);
+  assert.ok(created.recipeId);assert.equal(created.ui.history.undoCount,1);assert.equal(f.shell.ordinary.materials.slots(entry).find(row=>row.key===slotKey).material.color.getHexString(),'ff0000');
+  f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:5},f.ctx);
+  await f.shell.commands['scene.remove']({id:'mesh'},f.ctx);await f.shell.commands['scene.undo'](null,f.ctx);
+  entry=f.shell.ordinary.workingScene.find('mesh');assert.equal(f.shell.ordinary.materials.slots(entry).find(row=>row.key===slotKey).material.color.getHexString(),'ff0000');
+  await f.shell.commands['scene.undo'](null,f.ctx);assert.equal(entry.object.position.x,1);
+  await f.shell.commands['scene.undo'](null,f.ctx);slot=f.shell.ordinary.materials.slots(entry).find(row=>row.key===slotKey);
+  assert.equal(slot.material.color.getHexString(),originalColor);assert.equal(slot.material.opacity,.6);assert.equal(slot.material.transparent,true);
+  await f.shell.commands['scene.redo'](null,f.ctx);assert.equal(f.shell.ordinary.materials.slots(entry).find(row=>row.key===slotKey).material.color.getHexString(),'ff0000');
+  const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+  const captured=await f.shell.commands['scene.captureDocument']({camera},f.ctx);assert.equal(captured.document.materialLibrary.bindings.length,1);
+  assert.equal(captured.document.objects[0].materials.opacity,.6,'record captures the retained base while the library owns the program');
+  await f.shell.commands['scene.applyDocument']({document:captured.document},f.ctx);
+  entry=f.shell.ordinary.workingScene.find('mesh');assert.equal(f.shell.ordinary.materials.slots(entry).find(row=>row.key===slotKey).material.color.getHexString(),'ff0000');
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('live worker material gestures preview, cancel and commit once in the shared history',async()=>{
+ globalThis.self=globalThis;let posts=0;const f=fixture({document:saved(),postSceneDocument:async()=>{posts++;return {ok:true,json:async()=>({saved:'draft.kaminos.json'})};}});
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const created=await f.shell.commands['scene.materialCreate']({objectId:'mesh',implementation:'standard-surface',parameters:{color:'#ff0000',roughness:.2,metalness:.1}},f.ctx);
+  assert.equal(typeof f.shell.foregroundCommands['scene.materialBegin'],'function','material tuning needs the shared live gesture boundary');
+  const recipeId=created.recipeId;
+  const first=f.shell.foregroundCommands['scene.materialBegin']({recipeId,label:'Edit roughness'},f.ctx);
+  f.shell.foregroundCommands['scene.materialPreview']({recipeId,gestureId:first.gestureId,patch:{parameters:{roughness:.4}}},f.ctx);
+  f.shell.foregroundCommands['scene.materialPreview']({recipeId,gestureId:first.gestureId,patch:{parameters:{roughness:.6}}},f.ctx);
+  assert.equal(f.shell.ordinary.materials.recipe(recipeId).parameters.roughness,.6);
+  const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+  await assert.rejects(f.shell.commands['scene.save']({camera},f.ctx),/active scene edit|finish.*edit/i);assert.equal(posts,0);
+  assert.equal((await f.shell.commands['scene.captureDocument']({camera},f.ctx)).document.materialLibrary.recipes[0].parameters.roughness,.6,'observation can retain live tuning independently of ordinary Save');
+  const cancelled=f.shell.foregroundCommands['scene.materialCancel']({gestureId:first.gestureId},f.ctx);assert.equal(cancelled.ui.history.undoCount,1);assert.equal(f.shell.ordinary.materials.recipe(recipeId).parameters.roughness,.2);
+  const second=f.shell.foregroundCommands['scene.materialBegin']({recipeId,label:'Edit roughness'},f.ctx);
+  assert.throws(()=>f.shell.foregroundCommands['scene.materialPreview']({recipeId,gestureId:first.gestureId,patch:{parameters:{roughness:1}}},f.ctx),/stale/);
+  f.shell.foregroundCommands['scene.materialPreview']({recipeId,gestureId:second.gestureId,patch:{parameters:{roughness:.7}}},f.ctx);
+  f.shell.foregroundCommands['scene.materialCommit']({gestureId:second.gestureId},f.ctx);assert.equal((await f.shell.commands['scene.editorState'](null,f.ctx)).ui.history.undoCount,2);
+  await f.shell.commands['scene.undo'](null,f.ctx);assert.equal(f.shell.ordinary.materials.recipe(recipeId).parameters.roughness,.2);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('worker capture uses edited roots, current selection, actual appearance and the caller camera',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+ assert.equal(typeof f.shell.commands['scene.captureDocument'],'function','worker must capture canonical authored state');
+ const object=f.shell.ordinary.workingScene.find('mesh').object;object.position.set(5,6,7);f.shell.ordinary.workingScene.select([],null);
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+ const result=await f.shell.commands['scene.captureDocument']({camera},f.ctx);
+ assert.deepEqual(result.document.objects[0].transform.position,[5,6,7]);assert.deepEqual(result.document.selectionIds,[]);assert.deepEqual(result.document.camera,camera);
+ assert.equal(result.document.environment.ground.height,-2);assert.equal(result.document.postprocessing.sceneGI.gain,3);
+ await f.shell.commands['scene.applyDocument']({document:result.document},f.ctx);assert.deepEqual(f.shell.ordinary.workingScene.find('mesh').object.position.toArray(),[5,6,7]);assert.deepEqual(f.shell.ordinary.workingScene.selection.ids,[]);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+ test('actual worker Save transports current canonical bytes and binds only the returned scene name',async()=>{
+ globalThis.self=globalThis;const bodies=[];const f=fixture({document:saved(),postSceneDocument:async body=>{bodies.push(JSON.parse(body));return {ok:true,status:200,json:async()=>({saved:'worker-edited.kaminos.json'})};}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+ f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:9},f.ctx);
+ f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.y',value:8},f.ctx);
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+ const result=await f.shell.commands['scene.save']({camera,saveAs:true,name:'worker-edited'},f.ctx);
+ assert.equal(result.ok,true);assert.equal(bodies[0]._saveAsName,'worker-edited');assert.deepEqual(bodies[0].objects[0].transform.position,[9,8,3]);
+ assert.equal(result.ui.document.filename,'worker-edited.kaminos.json');assert.match(result.url,/scene_worker=1/);assert.equal(new URLSearchParams(new URL(result.url).hash.slice(1)).get('scene'),'worker-edited.kaminos.json');
+ assert.deepEqual(result.document.objects[0].transform.position,[9,8,3]);await f.shell.commands['scene.applyDocument']({document:result.document,sceneFile:result.filename},f.ctx);assert.deepEqual(f.shell.ordinary.workingScene.find('mesh').object.position.toArray(),[9,8,3]);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('selection and empty history never release the save hold left by failed document application',async()=>{
+ globalThis.self=globalThis;let fail=false,posts=0;const f=fixture({document:saved(),domainOverrides:{document:{assertSupported(){},prepareDocument(){},beforeReplace(){},afterReplace(){if(fail)throw Error('afterReplace failed');}}},postSceneDocument:async()=>{posts++;return {ok:true,json:async()=>({saved:'partial.kaminos.json'})};}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});fail=true;await assert.rejects(f.shell.commands['scene.applyDocument']({document:saved()},f.ctx),/afterReplace failed/);assert.equal(f.shell.ordinary.document.session.state().blocked,true);
+ f.shell.foregroundCommands['scene.select']({ids:['mesh']},f.ctx);await f.shell.commands['scene.undo'](null,f.ctx);await f.shell.commands['scene.redo'](null,f.ctx);
+ assert.equal(f.shell.ordinary.document.session.state().blocked,true,'projection/history cannot certify a partial scene');
+ await assert.rejects(f.shell.commands['scene.save']({camera:{position:[3,4,5],target:[0,0,0],up:[0,1,0],near:.01,far:100,fov:40}},f.ctx),/save blocked/);assert.equal(posts,0);
+ fail=false;await f.shell.commands['scene.applyDocument']({document:saved()},f.ctx);assert.equal(f.shell.ordinary.document.session.state().blocked,false);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('worker Save refuses a dialog intent from the previous document before capture or HTTP write',async()=>{
+ globalThis.self=globalThis;let posts=0;const f=fixture({document:saved(),postSceneDocument:async()=>{posts++;return {ok:true,json:async()=>({saved:'wrong.kaminos.json'})};}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+ assert.equal(typeof f.shell.commands['scene.beginSave'],'function','worker must bind Save intent before a page filename dialog');
+ const {saveIntent}=await f.shell.commands['scene.beginSave'](null,f.ctx);
+ assert.ok(saveIntent);await f.shell.commands['scene.applyDocument']({document:saved('replacement'),sceneFile:'replacement.kaminos.json'},f.ctx);
+ await assert.rejects(f.shell.commands['scene.save']({saveIntent,saveAs:true,name:'previous'},f.ctx),/Scene changed during Save/);
+ assert.equal(posts,0);assert.equal(f.shell.ordinary.document.session.state().filename,'replacement.kaminos.json');
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+test('serialized scene files are parsed and admitted by the actual worker before replacing roots',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+ assert.equal(typeof f.shell.commands['scene.loadFile'],'function','worker must own file parsing');const root=f.shell.ordinary.workingScene.find('mesh').object;
+ await assert.rejects(f.shell.commands['scene.loadFile']({file:new Blob(['{bad'])},f.ctx),/JSON|scene file/i);assert.equal(f.shell.ordinary.workingScene.find('mesh').object,root);
+ const loaded=await f.shell.commands['scene.loadFile']({file:new Blob([JSON.stringify(saved('loaded'))]),sceneFile:'loaded.kaminos.json'},f.ctx);assert.deepEqual(loaded.ui.objects.map(o=>o.id),['loaded']);assert.equal(loaded.ui.document.filename,'loaded.kaminos.json');assert.equal(root.parent,null);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('an untouched saved capture survives worker capture, Save bytes and Load',async()=>{
+ globalThis.self=globalThis;const capture={label:'Existing view',image:'data:image/png;base64,AAAA',width:1,height:1,capturedAt:'2026-11-11T18:00:00Z'},data={...saved(),capture},bodies=[];
+ const f=fixture({document:data,postSceneDocument:async body=>{bodies.push(JSON.parse(body));return {ok:true,json:async()=>({saved:'capture.kaminos.json'})};}});
+ try{await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});const camera={position:[3,4,5],target:[0,0,0],up:[0,1,0],near:.01,far:100,fov:40};
+ assert.deepEqual((await f.shell.commands['scene.captureDocument']({camera},f.ctx)).document.capture,capture);
+ const result=await f.shell.commands['scene.save']({camera},f.ctx);assert.equal(result.ok,true);assert.deepEqual(bodies[0].capture,capture);await f.shell.commands['scene.applyDocument']({document:result.document},f.ctx);assert.deepEqual((await f.shell.commands['scene.captureDocument']({camera},f.ctx)).document.capture,capture);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('ordinary device readers use the live owner and never revive a null device',()=>{
+ const f=fixture(),next={device:{queue:{onSubmittedWorkDone:async()=>{}}}};next.queue=next.device.queue;
+ f.setShared(next);assert.equal(f.shell.ordinary.sharedGpu,next);
+ f.setShared(null);assert.equal(f.shell.ordinary.sharedGpu,null,'an explicit missing current device cannot fall back to the original');
+ const legacy=fixture({liveShared:false});assert.equal(legacy.shell.ordinary.sharedGpu.device,legacy.device);
+});
+
+test('presentation replacement preserves unsaved authored identity and reattaches without replaying startup',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const ordinary=f.shell.ordinary,authored=ordinary.authored,entry=ordinary.workingScene.find('mesh'),object=entry.object,appearance=ordinary.appearance;
+ object.position.set(9,8,7);ordinary.workingScene.select(['mesh'],'mesh');
+ ordinary.applySettings({...saved(),postprocessing:{sceneGI:{gain:5,radius:9},bloom:{enabled:true,radius:.3,strength:.2}}},f.ctx);
+ ordinary.bloom.set({strength:.73});const bloomBefore=structuredClone(ordinary.bloom.read().settings),settingsBefore=ordinary.readSettings();
+ let authoredDisposals=0;object.traverse(n=>{n.geometry?.addEventListener('dispose',()=>authoredDisposals++);for(const m of [].concat(n.material??[]))m.addEventListener('dispose',()=>authoredDisposals++);});
+ const oldLighting=f.renderResources.lighting,oldMap=f.scene.environment;
+ assert.equal(typeof f.shell.stopRendererResources,'function');assert.doesNotThrow(()=>f.shell.stopRendererResources());
+ assert.equal(f.shell.readUi().surfaces.scene.active,false);f.shell.frames.setForegroundServiceActive(true);
+ assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,false);
+ await f.shell.releaseRendererPresentation(f.ctx);assert.equal(f.renderResources.lighting,null);
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43};
+ const heldDocument=(await f.shell.commands['scene.captureDocument']({camera},f.ctx)).document;
+ assert.deepEqual(heldDocument.objects.find(record=>record.id==='mesh').transform.position,[9,8,7]);
+ assert.deepEqual(heldDocument.postprocessing.bloom,bloomBefore);
+ assert.equal(ordinary.authored,authored);assert.equal(ordinary.workingScene.find('mesh').object,object);assert.equal(object.parent,f.scene);assert.equal(authoredDisposals,0);
+ const next={device:{queue:{onSubmittedWorkDone:async()=>{}}}};next.queue=next.device.queue;f.setShared(next);
+ const replacement={...f.renderer,toneMappingExposure:1};f.renderResources.renderer=replacement;f.renderResources.pmremGenerator={...f.renderResources.pmremGenerator};
+ await f.shell.restoreRendererPresentation(f.ctx);
+ assert.notEqual(f.renderResources.lighting,oldLighting);assert.equal(f.renderResources.lighting.renderPipeline.renderer,replacement);
+ assert.equal(ordinary.appearance,appearance);assert.notEqual(f.scene.environment,oldMap);assert.equal(replacement.toneMappingExposure,settingsBefore.environment.exposure);
+ assert.deepEqual(ordinary.readSettings(),settingsBefore);assert.deepEqual(ordinary.bloom.read().settings,bloomBefore);
+ assert.equal(f.shell.readUi().surfaces.scene.active,false,'restoring presentation alone cannot claim domain attachment');
+ await f.shell.prepareVolume({volume:{},context:f.ctx});const recovered=await f.shell.reattachVolume({volume:{},appHost:{},context:f.ctx});
+ assert.deepEqual(recovered.ui.selection.ids,['mesh']);assert.deepEqual(recovered.ui.objects.find(e=>e.id==='mesh').transform.position,[9,8,7]);assert(recovered.ui.bounds);
+ assert.deepEqual(object.position.toArray(),[9,8,7]);assert.deepEqual(ordinary.workingScene.selection.ids,['mesh']);assert.equal(authoredDisposals,0);
+ assert.equal(f.events.filter(e=>e==='document.prepare').length,1,'recovery cannot reapply the initial saved document');
+ assert.equal(f.ctx.reports.filter(r=>r.ui?.initialization?.sceneApplied).length,1,'recovery is not a second startup');
+ assert.equal(f.events.filter(e=>e==='domain.attachVolume').length,1);assert.equal(f.events.filter(e=>e==='domain.reattachVolume').length,1);
+ assert.equal(f.shell.readUi().surfaces.scene.active,true);assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,true);
+ await f.shell.retire(f.ctx);await f.renderResources.retire();
+ }finally{delete globalThis.self;}
+});
+
+test('failed presentation cleanup retains targets for Retry without clearing authored roots',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});await f.shell.ordinary.appearance.environment.whenSettled();
+ const object=f.shell.ordinary.workingScene.find('mesh').object,last=f.targets.at(-1),release=last.dispose;let denied=true;
+ last.dispose=function(){if(denied)throw Error('presentation target cleanup denied');return release.call(this);};
+ f.shell.stopRendererResources();await assert.rejects(f.shell.releaseRendererPresentation(f.ctx),/cleanup denied/);
+ assert.equal(f.shell.ordinary.workingScene.find('mesh').object,object);assert.equal(f.events.includes('domain.retire'),false);
+ await assert.rejects(f.shell.restoreRendererPresentation(f.ctx),/release|retained/);
+ denied=false;await f.shell.releaseRendererPresentation(f.ctx);assert(f.targets.every(t=>t.releases===1));
+ await f.shell.retire(f.ctx);await f.renderResources.retire();
+ }finally{delete globalThis.self;}
+});
+
+test('superseded presentation restore stays held and retains partial allocations until cleanup',async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);
+ const controller=new AbortController(),stale={...f.ctx,assertCurrent(){controller.signal.throwIfAborted();}},initialize=f.renderResources.initializeLighting;
+ f.renderResources.initializeLighting=function(){const value=initialize.call(this);controller.abort(Error('superseded device generation'));return value;};
+ await assert.rejects(f.shell.restoreRendererPresentation(stale),/superseded device generation/);
+ assert(f.renderResources.lighting,'partial new graph must remain reachable for cleanup');assert.equal(f.shell.readUi().surfaces.scene.active,false);
+ await assert.rejects(f.shell.restoreRendererPresentation(f.ctx),/release|retained/);
+ await f.shell.releaseRendererPresentation(f.ctx);assert.equal(f.renderResources.lighting,null);
+ f.renderResources.initializeLighting=initialize;await f.shell.restoreRendererPresentation(f.ctx);await f.shell.reattachVolume({volume:{},appHost:{},context:f.ctx});
+ assert.equal(f.shell.readUi().surfaces.scene.active,true);await f.shell.retire(f.ctx);await f.renderResources.retire();
+});
+
+
+test('recovery domain can prepare fresh lighting while ordinary drawing remains held',async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+ Object.assign(f.renderer,{contextNode:THREE.TSL.context({}),getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},async compileAsync(){f.events.push('recovery.compile');}});
+ let changed=false;
+ f.domain.reattachVolume=async()=>{
+  assert.equal(f.shell.readUi().surfaces.scene.active,false);const preparation=f.shell.ordinary.lightingPreparation;
+  await preparation.setExternalHold(true);
+  try{await preparation.request(()=>{changed=true;});}finally{await preparation.setExternalHold(false);}
+  assert.equal(f.shell.readUi().surfaces.scene.active,false);
+ };
+ await f.shell.reattachVolume({volume:{},appHost:{},context:f.ctx});
+ assert.equal(changed,true);assert.equal(f.events.filter(e=>e==='recovery.compile').length,2);
+ assert.equal(f.shell.readUi().surfaces.scene.active,true);await f.shell.retire(f.ctx);await f.renderResources.retire();
+});
+
+
+test('recovery releases volume presentation through its domain without retiring authored state',async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const authored=f.shell.ordinary.authored,working=f.shell.ordinary.workingScene;let attempts=0;
+ f.domain.releaseVolume=async input=>{assert.equal(input.context,f.ctx);if(++attempts===1)throw Error('domain GPU release denied');return {released:true};};
+ f.shell.stopRendererResources();assert.equal(typeof f.shell.releaseVolume,'function');
+ await assert.rejects(f.shell.releaseVolume({context:f.ctx}),/domain GPU release denied/);
+ assert.equal(f.shell.ordinary.authored,authored);assert.equal(f.shell.ordinary.workingScene,working);assert.equal(f.events.includes('domain.retire'),false);
+ assert.deepEqual(await f.shell.releaseVolume({context:f.ctx}),{released:true});assert.equal(attempts,2);
+ delete f.domain.releaseVolume;await assert.rejects(f.shell.releaseVolume({context:f.ctx}),/domains.releaseVolume/);
+ await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+ delete f.domain.reattachVolume;await assert.rejects(f.shell.reattachVolume({volume:{},context:f.ctx}),/domains.reattachVolume/);
+ assert.equal(f.shell.readUi().surfaces.scene.active,false);assert.equal(f.events.filter(e=>e==='domain.attachVolume').length,1);
+ await f.shell.retire(f.ctx);await f.renderResources.retire();
+});
+
+
+test('retained beauty proxy roots register on the new surface-lighting owner and keep releasable identities',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});try{
+ await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ const {seedInitialBeautyLevels}=await import('../scene-lod-budget.mjs'),ordinary=f.shell.ordinary,root=ordinary.workingScene.find('mesh').object;
+ const rung=new THREE.Group();rung.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial()));
+ seedInitialBeautyLevels(root,[{sha:'retained-rung',faces:12,root:rung}]);ordinary.beautyLods.update(f.camera,{viewportHeight:32});
+ const old=ordinary.surfaceLighting;assert(old.proxyRoots.has(rung));assert(ordinary.beautyLods.materialRoots(root).includes(rung));
+ f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);assert.equal(old.proxyRoots.has(rung),false);
+ await f.shell.restoreRendererPresentation(f.ctx);const next=ordinary.surfaceLighting;
+ assert.notEqual(next,old);assert(next.proxyRoots.has(rung));assert(ordinary.beautyLods.materialRoots(root).includes(rung));
+ ordinary.beautyLods.release(root);assert.equal(next.proxyRoots.has(rung),false,'original LOD release callback must unregister from the current owner');
+ await f.shell.retire(f.ctx);await f.renderResources.retire();
+ }finally{delete globalThis.self;}
+});
+
+
+function recordingCompiler(f){
+ Object.assign(f.renderer,{contextNode:THREE.TSL.context({}),getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},
+  beginLightingPreparation(){return {node:{},commit(){},discard(){}};},async compileAsync(){f.events.push('fenced.compile');}});
+}
+for(const stage of ['held','superseded'])for(const operation of ['retry','withRenderer','deferDisposal','setExternalHold'])test(`${operation} refuses ${stage} preparation owners`,async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});recordingCompiler(f);
+ const old=f.shell.ordinary.lightingPreparation;f.shell.stopRendererResources();
+ if(stage==='superseded'){await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);assert.notEqual(f.shell.ordinary.lightingPreparation,old);}
+ let entered=0;
+ try{
+  await assert.rejects(async()=>{
+   if(operation==='retry')return old.retry();
+   if(operation==='withRenderer')return old.withRenderer(()=>{entered++;});
+   if(operation==='deferDisposal')return old.deferDisposal(()=>{entered++;});
+   return old.setExternalHold(true);
+  },/presentation is held/);
+  assert.equal(entered,0);assert.equal(f.events.filter(e=>e==='fenced.compile').length,0);
+  if(stage==='held')await old.setExternalHold(false); // root cleanup must be able to drop its existing hold
+  else await assert.rejects(async()=>old.setExternalHold(false),/presentation is held/);
+ }finally{await f.shell.retire(f.ctx);await f.renderResources.retire();}
+});
+
+test('queued renderer operation is fenced if its preparation owner stops before dispatch',async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+ let entered=0;const pending=f.shell.ordinary.lightingPreparation.withRenderer(()=>{entered++;});f.shell.stopRendererResources();
+ try{await assert.rejects(pending,/presentation is held/);assert.equal(entered,0);}
+ finally{await f.shell.retire(f.ctx);await f.renderResources.retire();}
+});
+
+test('current restored preparation can retry before domain reattach while drawing stays held',async()=>{
+ const f=fixture();await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});recordingCompiler(f);
+ f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+ const owner=f.shell.ordinary.lightingPreparation;await owner.setExternalHold(true);await owner.retry();await owner.setExternalHold(false);
+ assert.equal(f.events.filter(e=>e==='fenced.compile').length,2);assert.equal(f.shell.readUi().surfaces.scene.active,false);
+ await f.shell.reattachVolume({volume:{},context:f.ctx});assert.equal(f.shell.readUi().surfaces.scene.active,true);
+ await f.shell.retire(f.ctx);await f.renderResources.retire();
+});
+
+test('keyboard placement previews, cancels and commits through worker object history',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});const id='mesh';
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const run=(key,input)=>f.shell.foregroundCommands[key](input,f.ctx);
+  const ui=run('scene.select',{ids:[id],activeId:id}).ui;
+  const base=ui.objects.find(row=>row.id===id).transform;
+  assert.equal(typeof f.shell.foregroundCommands['scene.placement'],'function','worker must accept modal placement');
+  for(const commit of [false,true]){
+   const start=run('scene.placement',{phase:'begin',id,before:base});
+   const g={id,token:start.token};const pose={...base,scale:base.scale.map(x=>x*2)};
+   assert.deepEqual(run('scene.placement',{...g,phase:'preview',pose}).ui.objects.find(row=>row.id===id).transform.scale,pose.scale);
+   const settled=run('scene.placement',{...g,phase:commit?'commit':'cancel'}).ui;
+   assert.deepEqual(settled.objects.find(row=>row.id===id).transform.scale,commit?pose.scale:base.scale);
+   assert.equal(settled.history.undoCount,commit?1:0);
+  }
+ }finally{await f.shell.retire(f.ctx);}
+});

@@ -75,7 +75,7 @@ function kitDouble(log){
  };
 }
 
-function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,modelWeights=null,loadFails=0,clock=undefined,onLoad=null,onGenerate=null}={}){
+function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,modelWeights=null,loadFails=0,clock=undefined,onLoad=null,onGenerate=null,prepareReference=undefined}={}){
  let loadFailures=loadFails;
  let swapFailures=swapFails;const pipelines=[];
  let deliverFailures=deliverFails;
@@ -84,7 +84,7 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
  const device={features:new Set(features),queue:{submit(){}}};
  let loads=0,generations=[];const swaps=[];
  const service=createKleinAuthoringImageGeneration({
-  clock,context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
+  clock,prepareReference,context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
   kit:async()=>kitDouble(log),
   weights:modelWeights|| (async()=>'/klein-weights'),
   createPipeline:(givenDevice,urls,model='flux2')=>{assert.equal(givenDevice,device,'klein must run on the host shared device');pipelines.push({...urls,model});
@@ -192,6 +192,33 @@ test('Stop during denoising leaves no image, settles the route, and gives the ki
  assert.equal(h.service.busy(),false);
 });
 
+test('an already canceled worker command starts no image operation',async()=>{
+ const h=harness(),controller=new AbortController();controller.abort();
+ await assert.rejects(h.service.run({prompt:'lantern',seed:1,signal:controller.signal}),{name:'AbortError'});
+ assert.equal(h.loads(),0);assert.equal(h.generations.length,0);assert.equal(h.service.busy(),false);
+});
+
+test('worker command cancellation during reference preparation cannot start loading weights',async()=>{
+ const preparing=deferred(),reference=deferred(),controller=new AbortController();
+ const h=harness({prepareReference:async(_entry,{signal})=>{assert.equal(signal.aborted,false);preparing.resolve();return reference.promise;}});
+ const run=h.service.run({prompt:'lantern',seed:1,reference:{kind:'image',source:'/reference.png'},signal:controller.signal});
+ await preparing.promise;controller.abort(Error('worker scene retired'));
+ assert.equal(h.service.read().status,'stopping');
+ reference.resolve({width:16,height:16,rgb:new Float32Array(768),provenance:{}});
+ assert.equal(await run,null);assert.equal(h.loads(),0);assert.equal(h.generations.length,0);assert.equal(h.service.busy(),false);
+});
+
+test('worker command cancellation requests Stop but waits for inference cleanup',async()=>{
+ const gate=deferred(),controller=new AbortController(),h=harness({gate});
+ const run=h.service.run({prompt:'lantern',seed:1,signal:controller.signal});
+ for(let i=0;i<20&&!h.generations.length;i++)await tick();
+ controller.abort(Error('worker command canceled'));
+ assert.equal(h.generations[0].schedule.signal.aborted,true);assert.equal(h.service.busy(),true);
+ assert.equal(h.log.includes('finish'),false);
+ gate.resolve();assert.equal(await run,null);assert.ok(h.log.includes('drain')&&h.log.includes('finish'));
+ assert.equal(h.delivered.length,0);assert.equal(h.service.read().status,'stopped');
+});
+
 test('a device without shader-f16 makes klein unavailable instead of failing inside a kernel',async()=>{
  const h=harness({features:[]});
  assert.equal(h.service.read().status,'unavailable');assert.match(h.service.read().error,/shader-f16/);
@@ -283,14 +310,70 @@ test('KMA-04: a finished image survives a failed save and retries without anothe
  assert.equal(h.delivered[0].provenance.seed,3);assert.equal(h.service.read().status,'complete');assert.equal(h.service.read().pending,null);
 });
 
-test('with the app GPU host, klein borrows its session and runs as a klein route on the one app service',async()=>{
+test('a caller-owned result destination bypasses default selection and survives a save retry',async()=>{
+ const h=harness(),saved=[];let attempts=0;
+ const deliver=async(file,provenance)=>{
+  attempts++;if(attempts===1)throw Error('caller storage unavailable');
+  saved.push({file,provenance});return{name:file.name,source:'/caller-results/lantern.png'};
+ };
+ await assert.rejects(h.service.run({prompt:'lantern',seed:21,deliver}),/caller storage unavailable/);
+ assert.equal(h.delivered.length,0,'a custom destination must not fall back to the selection-changing default');
+ assert.equal(h.service.read().pending,null,'caller persistence must not block ordinary generation');
+ const output=h.service.read().outputs[0];assert.equal(output.status,'failed');
+ const result=await h.service.retryOutput(output.id);
+ assert.equal(result.source,'/caller-results/lantern.png');
+ assert.equal(attempts,2);assert.equal(saved.length,1);assert.equal(h.generations.length,1,'retry saves existing pixels');
+ assert.equal(saved[0].provenance.seed,21);
+ assert.deepEqual(module.readPngProvenance(new Uint8Array(await saved[0].file.arrayBuffer())),saved[0].provenance);
+ assert.equal(h.delivered.length,0);assert.equal(h.service.read().results[0].source,result.source);
+ assert.doesNotMatch(h.service.read().progress,/selected/i,'saving elsewhere must not claim selection changed');
+ await h.service.run({prompt:'teapot',seed:22});
+ assert.equal(h.delivered.length,1,'ordinary Generate retains its default destination');
+ assert.equal(saved.length,1,'a previous caller destination must not leak into the next request');
+ assert.equal(h.loads(),1,'caller delivery does not require a second loaded model');
+});
+
+test('caller previews and retained final output never replace the selected image preview',async()=>{
+ const gate=deferred(),h=harness({gate,onGenerate:request=>request.onPreview({step:1,steps:4,width:1,height:1,rgba:new Uint8ClampedArray([1,2,3,255])})});
+ const run=h.service.run({prompt:'lantern',seed:4,size:256,deliver:async file=>({name:file.name,source:'/caller.png'})});
+ await tick();
+ assert.equal(h.service.read().preview,null,'the selected image viewer must remain untouched');
+ assert.equal(h.service.read().outputs[0].preview.kind,'partial');
+ gate.resolve();await run;
+ const state=h.service.read();assert.equal(state.preview,null);
+ assert.equal(state.outputs[0].preview.kind,'final');assert.equal(state.outputs[0].entry.source,'/caller.png');
+ assert.equal(state.outputs[0].status,'complete');
+});
+
+test('unresolved caller persistence releases generation and late completion cannot overwrite a newer run',async()=>{
+ const save=deferred(),saving=deferred(),h=harness();
+ const first=h.service.run({prompt:'lantern',seed:1,size:256,deliver:async()=>{saving.resolve();return save.promise;}});
+ await saving.promise;await tick();
+ assert.equal(h.service.busy(),false,'storage does not own the GPU operation');
+ assert.equal(h.service.read().pending,null);
+ const id=h.service.read().outputs[0].id;
+ await assert.rejects(h.service.retryOutput(id),/already saving/);
+ await h.service.run({prompt:'teapot',seed:2,size:256});
+ const latest=h.service.read().request.id;
+ save.resolve({source:'/caller.png'});await first;
+ assert.equal(h.service.read().request.id,latest);assert.equal(h.service.read().status,'complete');
+ assert.equal(h.service.read().outputs[0].status,'complete');assert.equal(h.loads(),1);
+});
+
+test('an invalid caller result destination fails before model work',async()=>{
+ const h=harness();
+ await assert.rejects(h.service.run({prompt:'lantern',seed:1,deliver:'/not-a-function'}),/delivery.*function/i);
+ assert.equal(h.loads(),0);assert.equal(h.service.busy(),false);
+});
+
+test('with the app GPU host, klein borrows its session without page prototype or handoff dependencies',async()=>{
  const log=[],prototype=prototypeDouble(),host={setForegroundServiceActive(){},runForegroundFrame:run=>run()};
  const handoff=createForegroundHandoff({prototype,host,waitFrame:tick});
- const device={features:new Set(['shader-f16']),queue:{submit(){}}};
- const session={registerRoute:async({routeId})=>({routeId,runtime:{},enqueue:({jobId,execute})=>({completion:(async()=>({status:'succeeded',output:await execute({jobId})}))()}),drain:async()=>log.push('drain')}),unregisterRoute:()=>{}};
- const appHost={session:async()=>{log.push('host-session');return session;},beginRun:async(runId,{routeId})=>{log.push(`begin:${routeId}`);return {foregroundOpportunities:{},withForeground:fn=>fn(),finish:async()=>log.push('finish')};}};
+ const device={features:new Set(['shader-f16']),queue:{submit(){},onSubmittedWorkDone:async()=>{}}};
+ const session={registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},enqueue:({jobId,execute})=>({completion:(async()=>({status:'succeeded',output:await execute({jobId})}))()}),drain:async()=>log.push('drain')}),unregisterRoute:()=>{}};
+ const appHost={queue:device.queue,session:async()=>{log.push('host-session');return session;},beginRun:async(runId,{routeId})=>{log.push(`begin:${routeId}`);return {foregroundOpportunities:{},withForeground:fn=>fn(),finish:async()=>log.push('finish')};}};
  const service=createKleinAuthoringImageGeneration({
-  context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),appHost:async()=>appHost,
+  context:()=>({sharedGpu:{device,queue:device.queue}}),appHost:async()=>appHost,
   kit:async()=>({createWebGpuInferenceSession:async()=>{throw Error('no private session with an app host');},createWebGpuForegroundService:()=>{throw Error('no private foreground service with an app host');},createWebGpuInferenceControl:()=>({close:async()=>{}})}),
   weights:async()=>'/klein-weights',
   createPipeline:()=>({load:async()=>{},generate:async r=>({rgba:new Uint8ClampedArray(r.width*r.height*4),width:r.width,height:r.height,timings:{}})}),
@@ -298,7 +381,7 @@ test('with the app GPU host, klein borrows its session and runs as a klein route
   deliver:async file=>({name:file.name,source:'/s'}),
  });
  await service.run({prompt:'lantern',seed:1,size:512});
- assert.deepEqual(log,['host-session','begin:flux2-klein.text-to-image.authoring-shared-device.v0','drain','finish']);
+ assert.deepEqual(log,['host-session','begin:flux2-klein.text-to-image.authoring-shared-device.v0','finish','drain']);
  assert.equal(handoff.has('klein'),false,'no private klein requester when the app owns the frames');
 });
 
@@ -379,12 +462,16 @@ test('live and retained elapsed time separates model loading from generation and
  now+=300;gate.resolve();await run;
  assert.equal(h.service.read().timing.generationMs,5300);now+=100000;
  assert.equal(h.service.read().timing.generationMs,5300,'completed duration is frozen');
- assert.deepEqual(h.delivered[0].provenance.elapsed,{loadMs:2000,generationMs:5300});
+ assert.equal(h.delivered[0].provenance.elapsed.loadMs,2000);
+ assert.equal(h.delivered[0].provenance.elapsed.generationMs,5300);
+ assert.equal(h.delivered[0].provenance.elapsed.queuedMs,null,'legacy private foreground route does not claim app admission telemetry');
  const stored=module.readPngProvenance(new Uint8Array(await h.delivered[0].file.arrayBuffer()));assert.deepEqual(stored.elapsed,h.delivered[0].provenance.elapsed);
 });
 
 test('elapsed labels distinguish running, completed and stopped generation',()=>{
  assert.equal(module.imageGenerationTimeLabel({loadMs:2000,generationMs:null},'loading'),'Loading model · 2.0 s');
+ assert.equal(module.imageGenerationTimeLabel({loadMs:2000,queuedMs:5300,generationMs:null},'queued'),'Waiting for shared GPU · 5.3 s · model load 2.0 s');
+ assert.equal(module.imageGenerationTimeLabel({loadMs:0,queuedMs:5300,generationMs:null},'stopped'),'Stopped before generation · queue wait 5.3 s');
  assert.equal(module.imageGenerationTimeLabel({loadMs:2000,generationMs:5300},'running'),'Generating 5.3 s · model load 2.0 s');
  assert.equal(module.imageGenerationTimeLabel({loadMs:0,generationMs:5300},'complete'),'Generated in 5.3 s');
  assert.equal(module.imageGenerationTimeLabel({loadMs:0,generationMs:5300},'stopped'),'Stopped after 5.3 s');

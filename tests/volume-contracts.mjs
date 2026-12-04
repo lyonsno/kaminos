@@ -5,9 +5,13 @@ import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import vm from 'node:vm';
+import {createSceneRenderResources} from '../scene-render-resources.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
+const controlMapper = readFileSync(join(root, 'volume-runtime-control-values.mjs'), 'utf8');
+const receiver = readFileSync(join(root, 'scene-fire-light-receiver.mjs'), 'utf8');
 const volumeWitness = readFileSync(join(root, 'volume-witness.mjs'), 'utf8');
 const serve = readFileSync(join(root, 'serve.py'), 'utf8');
 const reactionFrontAtlasWitnessPath = join(root, 'volume-reaction-front-atlas-witness.mjs');
@@ -498,7 +502,7 @@ assert.match(index, /windAngle/, 'Volume controls carry explicit wind direction 
 assert.match(index, /windHeight/, 'Volume controls carry explicit wind height/ramp into the renderer');
 assert.match(index, /id="volume-render-scale"/, 'Volume tab exposes internal render-scale control');
 assert.match(index, /id="volume-render-scale" min="0\.1" max="1" step="any"/, 'Volume tab gives the operator exact numeric control over the requested 10–100% raymarch range');
-assert.match(index, /renderScale: readVolumeRenderScaleControlValue\((?:document)?\)/, 'runtime uses the exact full-range render resolution');
+assert.match(controlMapper, /renderScale: readVolumeRenderScaleControlValue\(readControl\('volume-render-scale'\)\)/, 'runtime uses the exact full-range render resolution');
 assert.match(index, /volume_render_scale/, 'URL route can override internal render scale');
 assert.match(index, /renderScale/, 'Volume controls carry internal render scale into the renderer');
 
@@ -728,12 +732,12 @@ assert.match(index, /id="volume-reaction-live-view"/, 'reaction-front extractor 
 assert.match(index, /<option value="boundary">boundary<\/option>/, 'reaction-front live inspect selector exposes the derived boundary candidate in the primary viewer');
 assert.match(index, /<option value="boundary_fire">boundary-fire<\/option>/, 'reaction-front live inspect selector exposes the boundary-fire sheet radiance mode separately from scalar boundary inspect');
 assert.match(index, /volume_reaction_live_view/, 'reaction-front live inspect selector is routeable through basin URLs');
-assert.match(index, /reactionLiveView[\s\S]*fireRenderMode:\s*reactionLiveView !== 'off' \? 'inspect'/, 'reaction-front live inspect selector overrides the primary renderer into inspect mode');
+assert.match(controlMapper, /reactionLiveView[\s\S]*fireRenderMode:\s*reactionLiveView !== 'off' \? 'inspect'/, 'reaction-front live inspect selector overrides the primary renderer into inspect mode');
 assert.match(index, /reaction-live-view-shader-inspect-v0/, 'reaction-front live inspect labels its shader-side approximation boundary');
-assert.match(index, /reaction-boundary-live-controls-v0/, 'reaction-front live boundary controls declare a stable route/debug identity');
-assert.match(index, /reactionBoundaryControls:\s*\{[\s\S]*gradientGain[\s\S]*supportThermal[\s\S]*displayOpacity/, 'reaction-front live boundary controls reach the runtime controls object as a grouped contract');
-assert.match(index, /reaction-boundary-fire-controls-v0/, 'reaction-front boundary-fire controls declare a stable sheet-radiance identity');
-assert.match(index, /reactionBoundaryFireControls:\s*\{[\s\S]*ridgeGain[\s\S]*tipBreakup[\s\S]*cleanBlue[\s\S]*fireLuma/, 'reaction-front boundary-fire controls reach the runtime controls object as a grouped contract');
+assert.match(controlMapper, /reaction-boundary-live-controls-v0/, 'reaction-front live boundary controls declare a stable route/debug identity');
+assert.match(controlMapper, /reactionBoundaryControls:\s*\{[\s\S]*gradientGain[\s\S]*supportThermal[\s\S]*displayOpacity/, 'reaction-front live boundary controls reach the runtime controls object as a grouped contract');
+assert.match(controlMapper, /reaction-boundary-fire-controls-v0/, 'reaction-front boundary-fire controls declare a stable sheet-radiance identity');
+assert.match(controlMapper, /reactionBoundaryFireControls:\s*\{[\s\S]*ridgeGain[\s\S]*tipBreakup[\s\S]*cleanBlue[\s\S]*fireLuma/, 'reaction-front boundary-fire controls reach the runtime controls object as a grouped contract');
 assert.match(core, /shellInspectModeValue[\s\S]*mode === 'boundary'[\s\S]*return 8[\s\S]*mode === 'boundary_fire'[\s\S]*return 9/, 'volume shader routing maps boundary and boundary-fire inspect modes to distinct mode ids');
 assert.match(core, /let shellInspectMode = clamp\(u\.topology_shell_controls\.y,\s*0\.0,\s*9\.0\)/, 'shader inspect mode clamp includes boundary-fire');
 assert.match(core, /boundary_fire_structure:\s*vec4<f32>[\s\S]*boundary_fire_color:\s*vec4<f32>[\s\S]*boundary_fire_display:\s*vec4<f32>/, 'shader carries dedicated boundary-fire uniforms instead of stealing unrelated controls');
@@ -743,7 +747,7 @@ assert.match(core, /boundaryFireRidge[\s\S]*boundaryFireTipGate[\s\S]*boundaryFi
 assert.match(core, /cleanFuelColor[\s\S]*sootMaturity[\s\S]*sootThermalColor[\s\S]*boundaryFireColor/, 'shader boundary-fire color mixes clean fuel color toward soot-rich thermal color');
 assert.match(core, /reactionBoundaryControls/, 'renderer debug state exposes effective live boundary controls for witness reports');
 assert.match(core, /reactionBoundaryFireControls/, 'renderer debug state exposes effective boundary-fire controls for witness reports');
-assert.match(index, /reactionHeatMin:\s*parseFloat\(document\.getElementById\('volume-reaction-heat-min'\)\.value\)/, 'reaction-front heat threshold reaches the runtime controls object');
+assert.match(controlMapper, /reactionHeatMin:\s*parseFloat\(readControl\('volume-reaction-heat-min'\)\.value\)/, 'reaction-front heat threshold reaches the runtime controls object');
 assert.match(index, /volume-reaction-atlas-canvas/, 'reaction-front atlas has an in-page visual capture surface for operator smoke');
 assert.match(index, /captureVolumeReactionAtlas/, 'reaction-front atlas capture path can draw sampleFrame output without rewiring the renderer');
 assert.match(core, /normalizeReactionFrontAtlasControls/, 'reaction-front atlas has a normalized controls contract independent of legacy pyro controls');
@@ -1778,7 +1782,22 @@ assert.match(core, /kaminos-three-volume-shared-webgpu-device-v0/, 'shared devic
 assert.match(core, /single-explicit-device-three-and-volume-v0/, 'shared device contract names its single-device authority');
 assert.match(core, /maxStorageBuffersInFragmentStage/, 'shared device factory requests per-fragment-stage storage buffer limits for Three node materials');
 assert.match(index, /requestKaminosSharedWebGpuDevice/, 'index imports the shared device factory');
-assert.match(index, /new THREE\.WebGPURenderer\(\{[^}]*device:\s*sharedGpu\.device/, 'Three renderer is constructed on the shared GPUDevice when available');
+const rendererStart=index.indexOf('  const sceneRenderResources=createSceneRenderResources(');
+const rendererEnd=index.indexOf("  window.kaminosStartup?.phase('Building workspace');",rendererStart);
+assert.ok(rendererStart>0&&rendererEnd>rendererStart,'actual page renderer bootstrap is present');
+const sharedRendererDevice={queue:{}};
+class RecordedRenderer{
+  constructor(options){this.options=options;this.backend={device:options.device};this.shadowMap={};this.domElement={};}
+  setSize(){} setPixelRatio(){} async init(){} dispose(){}
+}
+const recordedBootstrap=await vm.runInNewContext(`(async()=>{let renderer;${index.slice(rendererStart,rendererEnd)};return {renderer,sceneRenderBootstrap};})()`,{
+  createSceneRenderResources,THREE:{WebGPURenderer:RecordedRenderer,PMREMGenerator:class{}},scene:{},camera:{},
+  sharedGpu:{device:sharedRendererDevice,queue:sharedRendererDevice.queue},samHostContext:null,
+  readSceneViewport:()=>({width:100,height:100,pixelRatio:1}),sceneEnvironment:{read:()=>({exposure:1})},
+  isFireLightFieldTimingRoute:()=>false,location:{search:''},URLSearchParams,vp:{appendChild(){}},window:{},
+});
+assert.equal(recordedBootstrap.renderer.options.device,sharedRendererDevice,'actual page and production renderer factory retain the shared GPUDevice');
+assert.equal(recordedBootstrap.sceneRenderBootstrap.renderer,recordedBootstrap.renderer);
 assert.match(index, /sharedGpuContext:\s*fingerFluidPyroCompositionRequested\(\) \? null : sharedGpu/, 'volume prototype is seated on the same shared GPU context, except the liquid-contact route that adopts the fluid solver device');
 
 // Same-state, same-law irradiance lattice seed.
@@ -1808,14 +1827,14 @@ assert.match(core, /'irradiance-resolve'/, 'GPU profile names the resolve stage'
 
 // Receiver evaluation in the Three/TSL post-forward composition.
 assert.match(index, /volume_light_field/, 'URL route gates the fire light field receiver pass');
-assert.match(index, /world-position-fire-light-field-receiver-pass-v0/, 'receiver pass carries stable world-position identity');
+assert.match(receiver, /world-position-fire-light-field-receiver-pass-v0/, 'receiver pass carries stable world-position identity');
 assert.match(index, /createFireLightFieldReceiverPass/, 'receiver pass has a dedicated constructor in the scene composition');
-assert.match(index, /getViewPosition/, 'receiver pass reconstructs receiver position from scene depth');
-assert.match(index, /lightField\.device === sharedGpu\.device/, 'receiver pass rejects atlas textures from a mismatched GPUDevice');
+assert.match(receiver, /getViewPosition/, 'receiver pass reconstructs receiver position from scene depth');
+assert.match(receiver, /lightField\.device === sharedGpu\.device/, 'receiver pass rejects atlas textures from a mismatched GPUDevice');
 assert.match(index, /kaminosFireLightFieldDebugState/, 'fire light field exposes a window debug state surface');
-assert.match(index, /fireLightFieldStrength/, 'receiver pass has an explicit strength/mute uniform rather than an unconditional contribution');
-assert.match(index, /sceneProjectionMatrixInverse/, 'receiver pass binds the scene camera projection inverse explicitly; the output-pass TSL camera nodes resolve to the fullscreen quad camera and must not be used for unprojection');
-assert.match(index, /sceneCameraWorldMatrix\.value\.copy\(camera\.matrixWorld\)/, 'receiver pass refreshes scene-camera matrices every frame');
+assert.match(receiver, /fireLightFieldStrength/, 'receiver pass has an explicit strength/mute uniform rather than an unconditional contribution');
+assert.match(receiver, /sceneProjectionMatrixInverse/, 'receiver pass binds the scene camera projection inverse explicitly; the output-pass TSL camera nodes resolve to the fullscreen quad camera and must not be used for unprojection');
+assert.match(receiver, /sceneCameraWorldMatrix\.value\.copy\(camera\.matrixWorld\)/, 'receiver pass refreshes scene-camera matrices every frame');
 
 // Shell-lab fire visibility must be step-invariant: the color weight rides a
 // step-length-free carrier body (mask * authority * wrinkle * snuff); alpha
@@ -1838,13 +1857,13 @@ assert.match(core, /leanStockRenderPipelineConstants = \{ \.\.\.renderPipelineCo
 // world-space scene normal. The earlier camera-facing stand-in lit surfaces
 // by screen orientation, producing proximity glow with no above/below
 // response to the fire's actual position.
-assert.match(index, /latticeGradient = vec3\(/, 'receiver recovers incident direction from the lattice luminance gradient');
-assert.match(index, /worldNormalNode = sceneCameraWorldMatrix\.mul\(vec4\(normalSampleNode, 0\.0\)\)/, 'receiver rotates the prepass view-space normal into world space for shading');
-assert.match(index, /normalNode\.dot\(lightDirection\)/, 'receiver shades with N.L against the recovered fire direction');
-assert.match(index, /fireLightAt\(worldPositionNode, worldNormalNode\)/, 'receiver pixels shade through the shared fire light function with world position and world normal');
-assert.match(index, /fireShadow\.visibilityAt\(point, normal\)/, 'world-point light probes use the same fire shadow cube as receiver pixels');
-assert.match(index, /fireLightAt\(point, normal\)\.signal/, 'world-point light probes use the same fire light function as receiver pixels');
-assert.doesNotMatch(index, /facingResponse = normalSampleNode\.z\.abs\(\)/, 'the camera-facing shading stand-in must not return');
+assert.match(receiver, /latticeGradient = vec3\(/, 'receiver recovers incident direction from the lattice luminance gradient');
+assert.match(receiver, /worldNormalNode = sceneCameraWorldMatrix\.mul\(vec4\(normalSampleNode, 0\.0\)\)/, 'receiver rotates the prepass view-space normal into world space for shading');
+assert.match(receiver, /normalNode\.dot\(lightDirection\)/, 'receiver shades with N.L against the recovered fire direction');
+assert.match(receiver, /fireLightAt\(worldPositionNode, worldNormalNode\)/, 'receiver pixels shade through the shared fire light function with world position and world normal');
+assert.match(receiver, /fireShadow\.visibilityAt\(point, normal\)/, 'world-point light probes use the same fire shadow cube as receiver pixels');
+assert.match(receiver, /fireLightAt\(point, normal\)\.signal/, 'world-point light probes use the same fire light function as receiver pixels');
+assert.doesNotMatch(receiver, /facingResponse = normalSampleNode\.z\.abs\(\)/, 'the camera-facing shading stand-in must not return');
 
 // Far-field radiance: the diffusion lattice carries light only ~4 cells from
 // the flame, so side geometry beyond the shell went dark (the flashlight-up
@@ -1853,15 +1872,15 @@ assert.doesNotMatch(index, /facingResponse = normalSampleNode\.z\.abs\(\)/, 'the
 assert.match(core, /fn csIrradianceAnalytic/, 'producer reduces the lattice to far-field meta each frame');
 assert.match(core, /fire-irradiance-far-field-meta-v0/, 'far-field meta carries a stable identity');
 assert.match(core, /metaTexture: irradianceMetaTexture/, 'light field export hands consumers the far-field meta texture');
-assert.match(index, /farVector = fireCenterWorld\.sub\(positionNode\)/, 'receiver builds the radial vector from the reduced fire center');
-assert.match(index, /farDistanceSq\.mul\(2\.5\)\.add\(0\.25\)/, 'far term falls off with squared distance, softened at the flame core');
-assert.match(index, /nearSignal\.add\(farSignal\)/, 'near-field and far-field compose additively before masking');
+assert.match(receiver, /farVector = fireCenterWorld\.sub\(positionNode\)/, 'receiver builds the radial vector from the reduced fire center');
+assert.match(receiver, /farDistanceSq\.mul\(2\.5\)\.add\(0\.25\)/, 'far term falls off with squared distance, softened at the flame core');
+assert.match(receiver, /nearSignal\.add\(farSignal\)/, 'near-field and far-field compose additively before masking');
 
 // Operator light controls live in the Assets tab: a test-geometry toggle and
 // a photographic stops gain (2^stops) on the receiver strength.
 assert.match(index, /id="fire-light-test-scene-toggle"/, 'Assets tab exposes the fire-light test geometry toggle');
 assert.match(index, /id="fire-light-gain-stops"/, 'Assets tab exposes the light gain slider in stops');
-assert.match(index, /baseStrength \* Math\.pow\(2, passState\.gainStops \|\| 0\)/, 'receiver strength applies the stops gain as a power of two');
+assert.match(receiver, /baseStrength \* Math\.pow\(2, passState\.gainStops \|\| 0\)/, 'receiver strength applies the stops gain as a power of two');
 
 // Light-field route params ride the URL hash on basin/settings-preset routes,
 // mirroring the composition-module seam: those routes reject unexpected

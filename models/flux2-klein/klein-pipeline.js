@@ -222,7 +222,7 @@ export class KleinPipeline {
   // decoder and tokenizer stay. The old weights are freed first so two transformers are never
   // resident together; if loading fails there is no transformer until a later swap succeeds.
   // onProgress(part, name, { loadedBytes, totalBytes }) as for load(); returns the load stats.
-  async loadTransformer(url, onProgress = () => {}) {
+  async loadTransformer(url, onProgress = () => {}, { runWarmup } = {}) {
     this.assertUsable();
     const manifest = await getJson(`${url}/manifest.json`, this.cacheWeights);
     const totalBytes = Object.values(manifest.bundles).reduce((sum, b) => sum + transferBytes(b), 0);
@@ -239,7 +239,7 @@ export class KleinPipeline {
     } catch (e) { next.destroy(); throw e; }
     this.transformer = next; this.ditManifest = manifest; this.urls.transformerUrl = url;
     this.residentBytes.transformer = bytes;
-    await this.precompile();
+    await this.precompile({ runWarmup });
     return stats;
   }
 
@@ -325,24 +325,31 @@ export class KleinPipeline {
     if (this.collecting) return;
     const take = this.preview.encode(this.sched.encoder(), this.previewInput, { width: latW * 2, height: latH * 2 });
     await this.sched.boundary(`preview[${step}]`, { force: true });
-    const read = take?.();
-    if (onPreview) read?.then(image => onPreview({ ...image, step, steps }), () => {});
-    else await read; // the warm-up generation: dispatch once, then free the slot
+    if (onPreview) {
+      // Neither a readback nor its observer belongs to generation's completion chain.
+      if (take) Promise.resolve().then(take).then(image => onPreview({ ...image, step, steps }))
+        .catch(error => console.warn(`Klein preview failed (step ${step}/${steps})`, error));
+    } else await take?.(); // the warm-up generation: dispatch once, then free the slot
   }
 
   // Release every GPU buffer this pipeline owns: both models' weights and activations, the decoder's
   // weights and working memory, the live-preview resources and the prompt cache. The device belongs
   // to the caller and stays usable for its own work or another model. Waits for submitted work, and
-  // is a no-op the second time; generate() and the loaders refuse afterwards.
-  async destroy() {
-    if (this.destroyed) return;
+  // Concurrent calls share cleanup; failures retain the remaining resources for retry.
+  // generate() and the loaders refuse as soon as retirement starts.
+  destroy() {
+    if (this.destroying) return this.destroying;
     this.destroyed = true;
-    try { await this.sched.discard(); } catch { /* nothing unsubmitted to drop */ }
-    await this.device.queue.onSubmittedWorkDone?.();
-    for (const model of [this.textEncoder, this.transformer, this.vae, this.referenceEncoder]) model?.destroy();
-    this.preview?.destroy(); this.previewInput?.destroy(); this.promptCache?.buffer?.destroy();
-    this.referenceEncoder = this.textEncoder = this.transformer = this.vae = this.preview = this.previewInput = this.promptCache = null;
-    this.residentBytes = {};
+    this.destroying = Promise.resolve().then(async () => {
+      await this.sched.discard();
+      await this.device.queue.onSubmittedWorkDone?.();
+      for (const name of ['textEncoder', 'transformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
+        this[name]?.destroy(); this[name] = null;
+      }
+      this.promptCache?.buffer?.destroy(); this.promptCache = null;
+      this.residentBytes = {};
+    }).catch(error => { this.destroying = null; throw error; });
+    return this.destroying;
   }
 
   assertUsable() { if (this.destroyed) throw new Error('this KleinPipeline has been destroyed'); }
@@ -434,12 +441,19 @@ export class KleinPipeline {
   async generate({ prompt, seed = 0, width = 512, height = 512, steps = 4, textLength = 512, onStep = null, onPhase = null, onPreview = null, shouldDecode = null, reference = null, schedule = null }) {
     this.assertUsable();
     this.sched.setSchedule(schedule);
+    let previewActive = true, lastPreviewStep = 0;
+    const deliverPreview = onPreview ? image => {
+      if (!previewActive || this.destroyed || schedule?.signal?.aborted || image.step <= lastPreviewStep) return;
+      lastPreviewStep = image.step;
+      return onPreview(image);
+    } : null;
     try {
-      return await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview, shouldDecode, reference });
+      return await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview: deliverPreview, shouldDecode, reference });
     } catch (error) {
       await this.sched.discard();
       throw error;
     } finally {
+      previewActive = false;
       if (this.sched.cooperative) this.sched.setSchedule(null);
     }
   }

@@ -19,7 +19,7 @@ test('environment selection returns while actual HDR resource is unresolved',asy
 test('ordinary scene restore holds full-detail work until restoration settles and a frame can paint',async()=>{
  const start=source.indexOf('async function loadSceneFile('),end=source.indexOf('\nasync function applySceneDocument(',start);
  let held=0,finish;const frames=[];const pending=new Promise(r=>finish=r);
- const c={authoringBusy:false,vantageCaptureHeld:false,scenePlacementTools:null,
+ const c={sceneWorkerRequested:false,authoringBusy:false,vantageCaptureHeld:false,scenePlacementTools:null,
   environmentLoader:{holdFull(){held++;return()=>held--;}},sceneDocument:{restore:()=>pending},
   requestAnimationFrame:fn=>frames.push(fn),setTimeout:fn=>fn()};
  vm.runInNewContext(source.slice(start,end),c);const restored=c.loadSceneFile({},{});

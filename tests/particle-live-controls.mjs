@@ -343,4 +343,22 @@ test('typed reference steps remain visible even when the live viewport caps the 
   assert.equal(Number(input.value),42);
   assert.equal(x.owner.read().effective.sourceRaySteps,12);
  }finally{await x.dispose();}
+
+});
+
+test('Escape cancels a typed particle number before the drag helper blurs the input',async()=>{
+ const {bindParticleNumber}=await import('../particle-number-control.mjs');
+ const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+ const document=new EventTarget(),input=new EventTarget(),accepted=[];
+ document.defaultView=new EventTarget();document.activeElement=input;
+ Object.assign(input,{ownerDocument:document,value:'1',style:{},classList:{contains:()=>false,add(){},remove(){}},
+  blur(){this.dispatchEvent(new Event('blur'));}});
+ const binding=bindParticleNumber({input,read:()=>1,typedCommit:'finish',apply:v=>accepted.push(v),onError:assert.fail,onAccepted(){}});
+ const drag=installRelativeNumberDrag({input,grip:input,step:.05});
+ try{
+  input.value='3.25';input.dispatchEvent(new Event('input'));
+  document.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{key:'Escape'}));
+  assert.deepEqual(accepted,[]);assert.equal(input.value,'1');
+  input.value='2.25';input.dispatchEvent(new Event('input'));input.blur();assert.deepEqual(accepted,[2.25]);
+ }finally{drag.dispose();binding.dispose();}
 });

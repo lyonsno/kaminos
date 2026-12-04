@@ -245,6 +245,7 @@ export function buildSceneDocument({
     ...(opticalParticleSetup==null?{}:{opticalParticleSetup:checkedOpticalParticleSetup(opticalParticleSetup)}),
     ...(materialLibrary?{materialLibrary:checkedMaterialDocument(materialLibrary)}:{}),
     objects: fireSettings ? authorFireObjects(sceneObjects,fireSettings,{translation:authoredFlameDomain,scale:flameDomainScale,followSource:flameDomainFollowSource,worldFrame:flameWorldFrame,collision:composition?.route?.volume_collision==='kiln'}) : sceneObjects,
+    ...(opticalParticleSetup?{opticalParticleSetup:cloneJson(opticalParticleSetup)}:{}),
     ...(fireSettings?{fireRendering:fireRenderingSettings(fireSettings)}:{}),
     groups: sceneGroups,
     activeObjectId: activeObject?.id || activeObjectId || null,

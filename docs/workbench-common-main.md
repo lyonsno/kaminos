@@ -244,3 +244,18 @@ const stop = registerViewportComparison(renderer, variants.length, (index, draw)
 The ordinary WebGPU scene pipeline renders each variant and copies its center pixels after the editor overlays and display transform. It costs one native scene render per pane. The rest of the application ticks once. The crop mapping also supplies canvas picks and drag deltas. Keep HTML controls outside the repeated image. Check a visually distinctive feature in each pane against that variant rendered alone, with edit wires both off and on. Shared outlines alone cannot tell whether two variants accidentally sampled the same cached color.
 
 The enamel implementation shows how to include an accumulated path-traced reference. The reusable point and camera controls accept a mesh, a perspective camera, the session's view accessors, and an owner-supplied setup link. Save the pair with the experiment inputs, and clear it when the source geometry changes. [Viewport comparison](../viewport-comparison.mjs) · [Enamel example](../experiments/coating-field/live-comparison.mjs) · [Point and view pair](../surface-view-pair.mjs) · [Shared controls](../surface-view-pair-controls.mjs)
+
+### Experiments in the worker viewport
+
+The worker viewport uses the shared experiment chooser. Declare `"worker": true`
+in the adjacent experiment JSON and export `createWorker({host, inputs})` on
+the experiment definition to supply controls for that viewport. The factory
+runs on the page and sends operations to the active scene worker. Experiments
+with only a page-scene factory appear as **page only**.
+
+The Flame control calls `await host.flame.setPaused(true)` to hold the active
+simulation while rendering and navigation continue. Pass `false` to resume.
+The returned worker receipt contains `paused`, `frameCount` and `simStepCount`.
+Use `host.flame.read()` for projected `{active, paused}` and
+`host.flame.subscribe(listener)` for changes. A missing flame gives
+`{active: false, paused: null}`. Playback is a live control.

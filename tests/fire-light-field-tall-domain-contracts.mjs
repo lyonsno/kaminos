@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const receiver = readFileSync(new URL('../scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
 const producer = core.slice(core.indexOf('// Fire irradiance light field:'), core.indexOf('fn csTransportPredict'));
 const resources = core.slice(core.indexOf('function ensureFireIrradianceResources'), core.indexOf('function encodeFireIrradianceLightField'));
 const field = core.slice(core.indexOf('function fireIrradianceLightField()'));
-const receiver = page.slice(page.indexOf('function createFireLightFieldReceiverPass'), page.indexOf('function createFireLightFieldReceiverPass') + 16000);
 
 assert.match(producer, /IRRADIANCE_GRID_Y/);
 assert.match(producer, /gid\.y\s*>=\s*IRRADIANCE_GRID_Y/);
@@ -20,16 +19,15 @@ for (const expression of ['brickStart', 'brickEnd']) {
 }
 // The bounds come from the raymarch domain box the camera samples (grid
 // height control, report §34), so they follow a taller box as well.
-assert.match(field, /const domainBox = raymarchDomainBox\(gridSize, gridHeight\);/, 'producer derives its bounds from the raymarch domain box');
-const worldMaxExpression = field.match(/worldMax:\s*([^\n]+),\n/)?.[1];
-assert.ok(worldMaxExpression, 'producer publishes explicit full-height bounds');
 const { raymarchDomainBox } = await import('../volume-grid-shape.mjs');
-const worldMax = new Function('productTransform', 'domainBox', `return ${worldMaxExpression}`);
-assert.deepEqual(worldMax({ translate: [0, 0, 0], scale: 1 }, raymarchDomainBox(64, 128)), [1, 3, 1]);
-assert.deepEqual(worldMax({ translate: [2.3, -0.5, 4], scale: 1 }, raymarchDomainBox(64, 128)), [3.3, 2.5, 5],
-  'full-height lighting follows the relocated simulation domain');
-assert.deepEqual(worldMax({ translate: [0, 0, 0], scale: 1 }, raymarchDomainBox(64, 192)), [1, 5, 1], 'and a taller box');
-assert.deepEqual(worldMax({translate:[2,-.5,4],scale:2},raymarchDomainBox(64,192)),[4,9.5,6], 'full-height lighting retains the authored world scale');
+const fineBounds=core.slice(core.indexOf('  function fineDomainBounds()'),core.indexOf('\n  }',core.indexOf('  function fineDomainBounds()'))+4);
+const boundsPrefix=field.slice(field.indexOf('const bounds ='),field.indexOf('const base ='));
+const worldMaxExpression=field.match(/worldMax:\s*([^\n]+),\n/)?.[1];
+const worldMax=new Function('productTransform','gridHeight','raymarchDomainBox',
+  'const gridSize=64;'+fineBounds+';'+boundsPrefix+'return '+worldMaxExpression);
+for(const [height,translate,scale,expected] of [[128,[0,0,0],1,[1,3,1]],[128,[2.3,-.5,4],1,[3.3,2.5,5]],[192,[0,0,0],1,[1,5,1]],[192,[2,-.5,4],2,[4,9.5,6]]]){
+ assert.deepEqual(worldMax({translate,scale},height,raymarchDomainBox),expected);
+}
 assert.match(field, /gridY:\s*gridHeightForSize\(irradianceGridSize\)/);
 assert.match(resources, /const atlasWidth = irradianceGridSize \* FIRE_IRRADIANCE_ATLAS_TILES_X;/);
 assert.match(resources, /const atlasHeight = irradianceGridHeight \* atlasTilesY;/);

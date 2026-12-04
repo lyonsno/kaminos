@@ -52,10 +52,9 @@ export function objectsInScreenBox(entries,camera,rect,viewport) {
   }).map(entry=>entry.id);
 }
 
-// Pick the drawn outline in CSS pixels, never the empty volume it encloses.
-export function pointerHitsBoxOutline(box, camera, pointer, viewport, radius = 6) {
-  if (!box || box.isEmpty() || viewport.width <= 0 || viewport.height <= 0) return false;
-  if (pointer.x < viewport.left || pointer.x > viewport.left + viewport.width || pointer.y < viewport.top || pointer.y > viewport.top + viewport.height) return false;
+export function projectedBoxEdges(box, camera, viewport) {
+  const edges=[];
+  if (!box || box.isEmpty() || viewport.width <= 0 || viewport.height <= 0) return edges;
   camera.updateMatrixWorld(true);
   const corners = [];
   for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
@@ -78,6 +77,15 @@ export function pointerHitsBoxOutline(box, camera, pointer, viewport, radius = 6
     a.lerp(b, lo).applyMatrix4(camera.projectionMatrix);
     const ax = viewport.left + (a.x + 1) * viewport.width / 2, ay = viewport.top + (1 - a.y) * viewport.height / 2;
     const bx = viewport.left + (end.x + 1) * viewport.width / 2, by = viewport.top + (1 - end.y) * viewport.height / 2;
+    edges.push([ax,ay,bx,by]);
+  }
+  return edges;
+}
+
+// Pick the drawn outline in CSS pixels, never the empty volume it encloses.
+export function pointerHitsBoxOutline(box, camera, pointer, viewport, radius = 6) {
+  if (pointer.x < viewport.left || pointer.x > viewport.left + viewport.width || pointer.y < viewport.top || pointer.y > viewport.top + viewport.height) return false;
+  for(const [ax,ay,bx,by] of projectedBoxEdges(box,camera,viewport)){
     const dx = bx - ax, dy = by - ay;
     const t = Math.max(0, Math.min(1, ((pointer.x - ax) * dx + (pointer.y - ay) * dy) / (dx * dx + dy * dy || 1)));
     if (Math.hypot(pointer.x - ax - t * dx, pointer.y - ay - t * dy) <= radius) return true;

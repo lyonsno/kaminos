@@ -124,6 +124,24 @@ export function syncFlameRangeBounds(source,bounds) {
 export const FLAME_INSPECTOR_VIEWS = [
   {id:'look',label:'Material'},{id:'motion',label:'Flow'},{id:'quality',label:'Quality'},
 ];
+export function createFlameViewTabs(document,prefix,activate){
+  const tabs=document.createElement('div');tabs.className='flame-inspector-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Flame properties');
+  const panels=new Map(),tabButtons=new Map();
+  for(const view of FLAME_INSPECTOR_VIEWS){
+    const button=document.createElement('button');button.type='button';button.id=`${prefix}-view-${view.id}`;button.textContent=view.label;
+    button.setAttribute('role','tab');button.setAttribute('aria-controls',`${prefix}-properties-${view.id}`);
+    button.addEventListener('click',()=>{activate(view.id);});
+    button.addEventListener('keydown',event=>{
+      const index=FLAME_INSPECTOR_VIEWS.indexOf(view),length=FLAME_INSPECTOR_VIEWS.length;
+      const next=event.key==='ArrowRight'?(index+1)%length:event.key==='ArrowLeft'?(index+length-1)%length:event.key==='Home'?0:event.key==='End'?length-1:null;
+      if(next===null)return;event.preventDefault();const id=FLAME_INSPECTOR_VIEWS[next].id;activate(id);tabButtons.get(id).focus();
+    });
+    tabs.append(button);tabButtons.set(view.id,button);
+    const panel=document.createElement('div');panel.id=`${prefix}-properties-${view.id}`;panel.className='flame-inspector-view';
+    panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id);panels.set(view.id,panel);
+  }
+  return {tabs,panels,tabButtons};
+}
 export const FLAME_PROPERTY_GROUPS = [
   {name:'Fine coverage',view:'quality',scope:'Move fixed-size Fine coverage around sources and evolving fire. World bounds stay fixed. Manual box edits hold following until a source or policy changes.',fields:FINE_COVERAGE_FIELDS.map(field=>[field.id,field.label])},
   {name:'Adaptive material',view:'quality',scope:'Allocation follows fire throughout the world field. Settings are saved with scenes and basins.',fields:ADAPTIVE_MATERIAL_FIELDS.map(field=>[field.id,field.label])},
@@ -277,24 +295,12 @@ export function createFlameInspector({ document, host, gridTuning, scopeDescript
   sharedHost.classList.add('flame-control-inspector');host.classList.add('flame-control-inspector');
   const navigation=document.createElement('div');navigation.className='flame-inspector-navigation';
   const search=document.createElement('input');search.type='search';search.placeholder='Find a flame setting';search.setAttribute('aria-label','Find a flame setting');
-  const tabs=document.createElement('div');tabs.className='flame-inspector-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Flame properties');
+  const {tabs,panels,tabButtons}=createFlameViewTabs(document,'flame',id=>{activeView=id;syncVisibility();});
   navigation.append(search,tabs);sharedHost.insertBefore(navigation,sharedHost.querySelector('.flame-domain-controls'));
-  const panels=new Map(),tabButtons=new Map(),sections=[],rows=[];
+  const sections=[],rows=[];
   let activeView='look',searching=false;
   const empty=document.createElement('p');empty.className='flame-inspector-empty';empty.textContent='No matching settings';empty.hidden=true;
-  for(const view of FLAME_INSPECTOR_VIEWS){
-    const button=document.createElement('button');button.type='button';button.id=`flame-view-${view.id}`;button.textContent=view.label;
-    button.setAttribute('role','tab');button.setAttribute('aria-controls',`flame-properties-${view.id}`);
-    button.addEventListener('click',()=>{activeView=view.id;syncVisibility();});
-    button.addEventListener('keydown',event=>{
-      const index=FLAME_INSPECTOR_VIEWS.indexOf(view),length=FLAME_INSPECTOR_VIEWS.length;
-      const next=event.key==='ArrowRight'?(index+1)%length:event.key==='ArrowLeft'?(index+length-1)%length:event.key==='Home'?0:event.key==='End'?length-1:null;
-      if(next===null)return;event.preventDefault();activeView=FLAME_INSPECTOR_VIEWS[next].id;syncVisibility();tabButtons.get(activeView).focus();
-    });
-    tabs.append(button);tabButtons.set(view.id,button);
-    const panel=document.createElement('div');panel.id=`flame-properties-${view.id}`;panel.className='flame-inspector-view';
-    panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id);sharedHost.append(panel);panels.set(view.id,panel);
-  }
+  for(const panel of panels.values())sharedHost.append(panel);
   sharedHost.append(empty);
   const basin = document.createElement('details'); basin.id='flame-basin-browser';basin.className='flame-inspector-section';
   basin.open=false;

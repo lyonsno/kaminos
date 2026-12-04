@@ -1,3 +1,4 @@
+import {createBrowserVolumeSurface} from './volume-runtime-surface.mjs';
 import {checkedParticleInspectionView,particleInspectionProjection} from './volume-particle-inspection.mjs';
 import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './volume-ambient-boundary.mjs';
 import {immersedSourceIntegerBounds} from './volume-immersed-source-geometry-gpu.mjs';
@@ -7801,6 +7802,10 @@ export function createKaminosVolumePrototype({
   controls,
   getControls,
   onStatus,
+  presentationSurface = null,
+  frameScheduler = globalThis,
+  frameScheduleOwner = 'runtime',
+  rayStepTelemetryDisplay = null,
   sharedGpuContext = null,
   getSceneDepth = null,
   getPresentationSize = () => null,
@@ -7818,6 +7823,7 @@ export function createKaminosVolumePrototype({
   if (productFrameOwner !== 'prototype') {
     throw new Error(`retired-caller-splat-frame-owner:${productFrameOwner}`);
   }
+  if(!['runtime','host'].includes(frameScheduleOwner))throw Error('unsupported-volume-frame-schedule-owner');
   const initialControlRetirement = stripRetiredRaymarchControls(getControls());
   const initialReconstruction=integralReconstructionSettings(initialControlRetirement.controls);
   const initialHistory=rayHistorySettings({influence:initialControlRetirement.controls.historyInfluence,window:initialControlRetirement.controls.historyWindow});
@@ -7844,12 +7850,13 @@ export function createKaminosVolumePrototype({
   function pressureBufferBytes(size) {
     return gridCellCount(size) * 4 * Float32Array.BYTES_PER_ELEMENT;
   }
-
-  const canvas = document.createElement('canvas');
-  canvas.id = canvasId;
-  canvas.dataset.prototype = PROTOTYPE_IDENTITY;
-  canvas.dataset.routeIdentity = ROUTE_IDENTITY;
-  viewport.appendChild(canvas);
+  const surface = presentationSurface ?? createBrowserVolumeSurface({
+    viewport, canvasId, identity:PROTOTYPE_IDENTITY, routeIdentity:ROUTE_IDENTITY, mount:true,
+  });
+  const canvas = surface.canvas;
+  surface.setTransparent(Boolean(transparentCanvas));
+  const requestAnimationFrame = callback => frameScheduleOwner==='host'?0:frameScheduler.requestAnimationFrame(callback);
+  const cancelAnimationFrame = handle => frameScheduler.cancelAnimationFrame(handle);
   const productTransform = {
     translate: Array.isArray(externalProductTransform?.translate)
       ? externalProductTransform.translate.slice(0, 3).map(value => Number(value) || 0)
@@ -7898,6 +7905,7 @@ export function createKaminosVolumePrototype({
     effectiveRoute: ROUTE_IDENTITY,
     sceneCollision: { requested: false, effective: 'off', sourceId: null, reason: null, grid: null, solidCellCount: 0 },
     productFrameOwner,
+    frameScheduleOwner,
     productFrameIdentity: (null),
     productFrameDepthFormat: (null),
     productFrameReceipt: null,
@@ -8402,6 +8410,7 @@ export function createKaminosVolumePrototype({
   let rayAllocationHistory = null;
   let rayAllocationHistoryFrozen=false;
   let rayStepTelemetryCanvas = null;
+  let configuredRayStepTelemetryDisplay = rayStepTelemetryDisplay;
   let debugOpticalSteppingExplicit = false;
   const opticalSteppingPipelines = new Map();
 
@@ -10657,7 +10666,8 @@ export function createKaminosVolumePrototype({
     splitIntegral=createSplitIntegral(device);splitIntegralShader=null;
     opticalParticles?.dispose();opticalParticles=null;particleAcquisitionTarget?.destroy();particleAcquisitionTarget=null;
     integralReconstruction.setGuideDisplay(integralGuideDisplay);
-    rayStepTelemetry.setCanvas(rayStepTelemetryCanvas);
+    if(configuredRayStepTelemetryDisplay)rayStepTelemetry.setDisplay(configuredRayStepTelemetryDisplay);
+    else rayStepTelemetry.setCanvas(rayStepTelemetryCanvas);
     rayStartNoiseTexture = await createRayStartTexture(device);
     worldOpticalFallback=device.createTexture({label:'disabled world smoke',size:[1,1,1],dimension:'3d',format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     worldRenderUniform=device.createBuffer({label:'world smoke render geometry',size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -11043,15 +11053,14 @@ export function createKaminosVolumePrototype({
 
   function resize() {
     const presentationSize = getPresentationSize();
-    const rect = viewport.getBoundingClientRect();
-    const win = viewport.ownerDocument?.defaultView || globalThis;
-    const fallbackWidth = Math.max(1, Math.floor((win?.innerWidth || 1280) - Math.max(0, rect.left || 0)));
-    const fallbackHeight = Math.max(1, Math.floor(win?.innerHeight || 720));
+    const rect = surface.viewport();
+    const fallbackWidth = Math.max(1, Math.floor(rect.fallbackWidth || 1280));
+    const fallbackHeight = Math.max(1, Math.floor(rect.fallbackHeight || 720));
     const useFallbackSize = !(rect.width > 0 && rect.height > 0);
     const cssWidth = useFallbackSize ? fallbackWidth : rect.width;
     const cssHeight = useFallbackSize ? fallbackHeight : rect.height;
-    const nativeDevicePixelRatio = Math.max(1, Number(win?.devicePixelRatio) || 1);
-    const canvasDevicePixelRatio = presentationSize ? 1 : ((1));
+    const nativeDevicePixelRatio = Math.max(1, Number(rect.pixelRatio) || 1);
+    const canvasDevicePixelRatio = 1;
     const dpr = canvasDevicePixelRatio;
     const displayWidth = Math.max(1, Math.floor((presentationSize?.width ?? cssWidth) * dpr));
     const displayHeight = Math.max(1, Math.floor((presentationSize?.height ?? cssHeight) * dpr));
@@ -11059,10 +11068,7 @@ export function createKaminosVolumePrototype({
     const renderWidth = Math.max(1, Math.floor(displayWidth * renderScale));
     const renderHeight = Math.max(1, Math.floor(displayHeight * renderScale));
     if (canvas.width !== renderWidth || canvas.height !== renderHeight || state.displayWidth !== displayWidth || state.displayHeight !== displayHeight) {
-      canvas.width = renderWidth;
-      canvas.height = renderHeight;
-      canvas.style.width = '100%';
-      canvas.style.height = '100%';
+      surface.resize(renderWidth,renderHeight);
       state.width = renderWidth;
       state.height = renderHeight;
       state.cssWidth = cssWidth;
@@ -11076,8 +11082,6 @@ export function createKaminosVolumePrototype({
       state.renderHeight = renderHeight;
       state.renderScale = renderScale;
       state.renderPixelRatio = renderWidth / Math.max(1, displayWidth);
-
-      canvas.style.imageRendering = 'auto';
       frameTextureSize = '';
 
     }
@@ -13331,11 +13335,17 @@ export function createKaminosVolumePrototype({
     return true;
   }
 
+  function fineDomainBounds() {
+    const box = raymarchDomainBox(gridSize, gridHeight);
+    const world = corner => corner.map((v, axis) => v * productTransform.scale + productTransform.translate[axis]);
+    return { min: world(box.min), max: world(box.max) };
+  }
+
   function fireIrradianceLightField() {
     const requested = fireLightFieldRequested();
     const atlasTilesY = Math.ceil(irradianceGridSize / FIRE_IRRADIANCE_ATLAS_TILES_X);
     // The bounds the camera actually samples (the raymarch box, report §34).
-    const domainBox = raymarchDomainBox(gridSize, gridHeight);
+    const bounds = fineDomainBounds();
     const base = {
       identity: FIRE_IRRADIANCE_ATLAS_IDENTITY,
       latticeIdentity: FIRE_IRRADIANCE_LATTICE_IDENTITY,
@@ -13349,10 +13359,10 @@ export function createKaminosVolumePrototype({
       atlasWidth: irradianceGridSize * FIRE_IRRADIANCE_ATLAS_TILES_X,
       atlasHeight: gridHeightForSize(irradianceGridSize) * atlasTilesY,
       gridY: gridHeightForSize(irradianceGridSize),
-      worldMin: domainBox.min.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
-      worldMax: domainBox.max.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
+      worldMin: bounds.min,
+      worldMax: bounds.max,
       worldBoundsAuthority: 'full-volume-domain-equal-cell-pitch-v1',
-      raymarchWorldMax: domainBox.max.map((value, axis) => value * productTransform.scale + productTransform.translate[axis]),
+      raymarchWorldMax: [...bounds.max],
       generation: irradianceAtlasGeneration,
       builtFrame: state.fireLightFieldLastBuiltFrame ?? null,
       frameCount: state.fireLightFieldFrameCount || 0,
@@ -13887,7 +13897,10 @@ export function createKaminosVolumePrototype({
     const particleChemistry=particleReactionFromSimulation(state.reactantCombustion);
     const emitterParticles=particleSettings.acquisitionMode===2;
     const emitterGridSupported=state.worldSmoke?.effective!=='one-way-world-field'&&!state.joinedBoundary?.admitted;
-    const particleCaptureRequested=particleSettings.enabled&&!!particleChemistry&&reconstructionSupported&&!options.particleReference&&(!emitterParticles||emitterGridSupported);
+    const particleGridReason=presentationSurface && state.worldSmoke?.effective==='one-way-world-field'
+      ? 'Carried composition requires a single Fine grid'
+      : emitterParticles&&!emitterGridSupported?'Emitter births require one Fine grid without joined boundaries':null;
+    const particleCaptureRequested=particleSettings.enabled&&!!particleChemistry&&reconstructionSupported&&!options.particleReference&&!particleGridReason;
     // Particle births own their one-evaluation capture; loading an authored
     // basin must not silently switch it to that basin's ordinary marcher.
     const referenceConfig=options.particleReference&&debugOpticalStepping.value>=4
@@ -14123,7 +14136,7 @@ export function createKaminosVolumePrototype({
       state.opticalParticles.reference=referenceReceipt;state.opticalParticles.sourceColorOutput=!particleSourceOnly;
       state.opticalParticles.acquisition=acquisitionPlan;
       state.opticalParticles.work={...state.opticalParticles.work,configuredFreshBudget:particleSourceFrame.configuredSamples,freshEvaluationBudget:particleSourceFrame.samples,acquisitionPixels:captureFresh?particleSourceFrame.pixels:0,acquisitionEnabled:particleSettings.acquisitionEnabled,acquisitionEvery:particleSettings.acquisitionEvery,lastCaptureStep:particleCaptureClock.read().lastCaptureStep,overflow:emitterParticles?'new births can use only free slots; existing carriers are not overwritten':'at most one birth per retained slot per acquisition; remaining observations stay in the source batch',outside:'shared lighting, material preparation and simulation are separate work'};
-    }else if(!options.particleReference){state.opticalParticles={requested:particleSettings.enabled,effective:particleSettings.enabled&&!particleChemistry?'unavailable':'off',reason:particleSettings.enabled?(!particleChemistry?'Carried composition requires the active Reactant law and its oxidizer field':emitterParticles&&!emitterGridSupported?'Emitter births require one Fine grid without joined boundaries':'requires-ordinary-emissive-beauty'):'disabled'};}
+    }else if(!options.particleReference){state.opticalParticles={requested:particleSettings.enabled,effective:particleSettings.enabled&&(!particleChemistry||particleGridReason)?'unavailable':'off',reason:particleSettings.enabled?(!particleChemistry?'Carried composition requires the active Reactant law and its oxidizer field':particleGridReason??'requires-ordinary-emissive-beauty'):'disabled'};}
     if(reconstruct) {
       const cameraValues=new Float32Array([...emissiveWhiteMatrix[0],0,...emissiveWhiteMatrix[1],0,...emissiveWhiteMatrix[2],0,
         0,uniforms[373],uniforms[374],0,0,0,uniforms[46],0]);
@@ -14293,6 +14306,7 @@ export function createKaminosVolumePrototype({
   function setForegroundOpportunityRequester(requester) {
     if(deviceRetired&&requester)throw Error('Volume GPU device retired');
     if (requester !== null && typeof requester !== 'function') throw new Error('foreground requester must be a function or null');
+    if(requester&&frameScheduleOwner==='host')throw Error('host-scheduled-volume-uses-renderSharedFrame');
     if (foregroundPending) throw new Error('foreground frame is still pending');
 
     foregroundRequester = requester;
@@ -14335,7 +14349,7 @@ export function createKaminosVolumePrototype({
     }).catch(error => {
       state.active = false;
       state.error = error?.message || String(error);
-      canvas.classList.remove('active');
+      surface.setActive(false);
       emitStatus({phase: 'foreground-frame-error', error: state.error});
     }).finally(() => {
       foregroundPending = null;
@@ -14531,7 +14545,7 @@ export function createKaminosVolumePrototype({
       }
       state.active = false;
       state.error = err?.message || String(err);
-      canvas.classList.remove('active');
+      surface.setActive(false);
       cancelAnimationFrame(raf);
       emitStatus({ phase: 'render-error', error: state.error });
       if (foregroundService) throw err;
@@ -14541,6 +14555,7 @@ export function createKaminosVolumePrototype({
   }
 
   function pumpLookLabFrozenFrame() {
+    if(frameScheduleOwner==='host')return;
     if (!state.active || !device) return;
     if (!(normalizeLookFreeze(controlsSnapshot.lookFreeze) && lookFreezeCanPin(state))) return;
     cancelAnimationFrame(raf);
@@ -14754,7 +14769,7 @@ export function createKaminosVolumePrototype({
     }
     const wasActive = state.active;
     state.active = false;
-    canvas.classList.remove('active');
+    surface.setActive(false);
     cancelAnimationFrame(raf);
     if (gridSize !== requestedGrid) rebuildFluidState(requestedGrid, 'full-field-import-grid-rebuild');
     debugFullFieldImportUpload = {
@@ -14923,7 +14938,7 @@ export function createKaminosVolumePrototype({
       backend: state.backend,
     };
     state.active = false;
-    canvas.classList.remove('active');
+    surface.setActive(false);
     cancelAnimationFrame(raf);
     state.fullFieldImportReceipt = receipt;
     debugFullFieldImportUpload = null;
@@ -14984,7 +14999,7 @@ export function createKaminosVolumePrototype({
     const timeStepMs = Number.isFinite(Number(payload.timeStepMs)) ? Number(payload.timeStepMs) : 1000 / 60;
     const startTimeMs = Number.isFinite(Number(payload.startTimeMs)) ? Number(payload.startTimeMs) : 1000;
     state.active = false;
-    canvas.classList.remove('active');
+    surface.setActive(false);
     cancelAnimationFrame(raf);
     const before = { frameCount: state.frameCount, simStepCount: state.simStepCount };
     for (let step = 0; step < requestedSteps; step += 1) {
@@ -15076,7 +15091,7 @@ export function createKaminosVolumePrototype({
     state.capturePaused = false;
     state.active = true;
     state.error = null;
-    canvas.classList.add('active');
+    surface.setActive(true);
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(render);
     const liveReplay = {
@@ -15202,7 +15217,7 @@ export function createKaminosVolumePrototype({
     }
     if (state.active) {
       state.active = false;
-      canvas.classList.remove('active');
+      surface.setActive(false);
       cancelAnimationFrame(raf);
     }
     let captured = null;
@@ -15211,7 +15226,7 @@ export function createKaminosVolumePrototype({
     } finally {
       if (wasActiveBeforeExport) {
         state.active = true;
-        canvas.classList.add('active');
+        surface.setActive(true);
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(render);
       }
@@ -17352,7 +17367,7 @@ export function createKaminosVolumePrototype({
       await device.queue.onSubmittedWorkDone();
       const image = pending ? await finishCanvasReadback(pending) : null;
       pending = null;
-      const rect = canvas.getBoundingClientRect();
+      const rect = surface.bounds();
       return {ok:true,sampleAuthority:'render-only-frozen-sim-state',
         flowKernelIdentity:state.flowKernelIdentity,flowKernelRequested:state.flowKernelRequested,flowKernelEffective:state.flowKernelEffective,
         imageAuthority:image?.authority ?? 'canvas-presentation-only-no-image-payload',image,
@@ -17362,7 +17377,7 @@ export function createKaminosVolumePrototype({
         requestedRenderScale:renderScale,renderScale:state.renderScale,renderPixelRatio:state.renderPixelRatio,
         displayWidth:state.displayWidth,displayHeight:state.displayHeight,renderWidth:state.renderWidth,renderHeight:state.renderHeight,
         canvasCssRect:{x:rect.left,y:rect.top,width:rect.width,height:rect.height},
-        devicePixelRatio:window.devicePixelRatio || 1,effectiveRoute:state.effectiveRoute,prototypeIdentity:state.prototypeIdentity,backend:state.backend};
+        devicePixelRatio:surface.viewport().pixelRatio || 1,effectiveRoute:state.effectiveRoute,prototypeIdentity:state.prototypeIdentity,backend:state.backend};
     } finally {
       pending?.buffer.destroy();
       if(options.restoreControls !== false) controlsSnapshot = before;
@@ -17695,8 +17710,14 @@ export function createKaminosVolumePrototype({
       return { ...next };
     },
     setRayStepTelemetryCanvas(canvas) {
+      configuredRayStepTelemetryDisplay=null;
       rayStepTelemetryCanvas=canvas;
       rayStepTelemetry?.setCanvas(canvas);
+    },
+    setRayStepTelemetryDisplay(display) {
+      configuredRayStepTelemetryDisplay=display;
+      rayStepTelemetryCanvas=null;
+      rayStepTelemetry?.setDisplay(display);
     },
     validateGridControls(next) {
       const candidate={...controlsSnapshot,...next};
@@ -18099,6 +18120,7 @@ export function createKaminosVolumePrototype({
         authority: 'witness-owned-presented-frame-pause-release-v0',
       };
     },
+    isSimulationPaused() { return simulationPaused; },
     setSimulationPaused(paused) {
       if(paused!==true)assertIntegralSourceEditable('simulation playback');
       simulationPaused = paused === true;
@@ -18246,7 +18268,7 @@ export function createKaminosVolumePrototype({
         if(device)rebuildFluidState(gridSize,'scene-composition-presentation');
       }
       state.sceneCompositionPresentation={transparentCanvas:value};
-      canvas.style.background=value?'transparent':'';
+      surface.setTransparent(value);
       return {...state.sceneCompositionPresentation};
     },
     async setActive(active) {
@@ -18262,7 +18284,7 @@ export function createKaminosVolumePrototype({
           if(activity!==activitySequence||deviceRetired)return;
           state.active = true;
           state.error = null;
-          canvas.classList.add('active');
+          surface.setActive(true);
           cancelAnimationFrame(raf);
           raf = foregroundPending ? 0 : requestAnimationFrame(render);
           emitStatus({ phase: 'active' });
@@ -18271,7 +18293,7 @@ export function createKaminosVolumePrototype({
           state.active = false;
           state.error = err?.message || String(err);
           state.backend = 'unavailable';
-          canvas.classList.remove('active');
+          surface.setActive(false);
           emitStatus({ phase: 'error', error: state.error });
           throw err;
         }
@@ -18286,7 +18308,7 @@ export function createKaminosVolumePrototype({
         if (activity !== activitySequence) return;
         state.active = false;
         invalidateRaymarchReadouts('inactive-renderer');
-        canvas.classList.remove('active');
+        surface.setActive(false);
         cancelAnimationFrame(raf);
         raf = 0;
         emitStatus({ phase: 'inactive' });
@@ -18295,7 +18317,18 @@ export function createKaminosVolumePrototype({
     retireLostDevice(){
       deviceRetired=true;activitySequence++;state.active=false;
       foregroundRequester=null;cancelAnimationFrame(raf);raf=0;
-      canvas.classList.remove('active');
+      surface.setActive(false);
+    },
+    renderSharedFrame({now=performance.now(),service}={}) {
+      if(frameScheduleOwner!=='host'||productFrameOwner!=='prototype')throw Error('shared-frame-requires-host-scheduled-ordinary-volume');
+      const reason=deviceRetired?'device-retired':!state.active?'inactive':sceneLightingRebuildPending?'lighting-rebuild':stillPresentationHeld?'still-presentation':capturePaused?'capture-paused':null;
+      if(reason)return {status:'held',reason,frameCount:state.frameCount,simStepCount:state.simStepCount};
+      if(!device||!gpuInitialized)throw Error('shared-frame-gpu-not-initialized');
+      if(foregroundRequester||foregroundPending)throw Error('shared-frame-conflicts-with-private-foreground-owner');
+      if(service?.device!==device||service?.queue!==device.queue||typeof service?.submit!=='function')throw Error('shared-frame-device-queue-mismatch');
+      if(service.signal?.aborted)throw service.signal.reason??Error('shared-frame-aborted');
+      if(!Number.isFinite(now))throw Error('shared-frame-time-must-be-finite');
+      return renderOrdinaryFrame(now,service);
     },
     setForegroundOpportunityRequester,
     foregroundGpuContext() {
@@ -18425,6 +18458,7 @@ export function createKaminosVolumePrototype({
         simStepCount: state.simStepCount,
       };
     },
+    fineDomainBounds,
     previewGridShape(request = {}) {
       const width = normalizeGridSize(request.resolution ?? controlsSnapshot.resolution);
       const shape = resolveGridHeight({ gridHeightRatio: request.gridHeightRatio ?? controlsSnapshot.gridHeightRatio }, width);
@@ -18934,7 +18968,7 @@ export function createKaminosVolumePrototype({
 
       destroyFluidState();
       worldRenderUniform?.destroy();worldRenderUniform=null;
-      canvas.remove();
+      surface.dispose();
     },
   };
 }
