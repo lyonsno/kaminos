@@ -6,6 +6,13 @@ import {bindParticleNumber} from "../particle-number-control.mjs";
 import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-particles.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
+test('spent-smoke tuning leads the cockpit and does not veto small carriers by default',async()=>{
+ assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
+ const x=await mounted();
+ try{assert.deepEqual(x.nodes().filter(el=>el.tagName==='LEGEND').slice(0,3).map(el=>el.textContent),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);}
+ finally{x.owner.dispose();}
+});
+
 test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
  try{

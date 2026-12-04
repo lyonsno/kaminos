@@ -1,4 +1,4 @@
-export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:.5});
+export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:0});
 export function validateSmokeHandoff(s){
  if(![0,1].includes(s.smokeHandoff)||!Number.isSafeInteger(s.smokeGridWidth)||s.smokeGridWidth<1)throw Error('Invalid persistent smoke handoff mode or grid width');
  for(const k of ['smokeHandoffAge','smokeHandoffHeat','smokeHandoffFuel','smokeHandoffGlow','smokeHandoffSteps','smokeHandoffSupport'])if(!Number.isFinite(s[k])||s[k]<0||!Number.isFinite(Math.fround(s[k])))throw Error('Invalid '+k);
