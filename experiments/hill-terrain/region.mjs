@@ -10,16 +10,41 @@ function rand(seed){
  let s=seed>>>0;
  return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
 }
+// Anchored blocks keep their source pose while soil moves. Limit the rise of
+// each supporting triangle to its minimum clearance under the clipped base.
+// Sediment that cannot fit under it can still accumulate at the perimeter.
+function attachedSupport(g,blocks,sourceHeights){
+ const limit=new Float64Array(g.n*g.n).fill(Infinity);
+ for(const block of blocks)for(const {ids,gap} of block.contactCeilings)for(const i of ids)
+  limit[i]=Math.min(limit[i],sourceHeights[i]+gap);
+ const edge=new Int32Array(limit.length).fill(-1),queue=[];
+ for(let i=0;i<limit.length;i++)if(limit[i]===Infinity){edge[i]=i;queue.push(i);}
+ // Closest available perimeter with lower ground taking equal-distance ties.
+ queue.sort((a,b)=>g.heights[a]-g.heights[b]);
+ for(let k=0;k<queue.length;k++){
+  const i=queue[k],x=i%g.n;
+  for(const j of [x>0?i-1:-1,x+1<g.n?i+1:-1,i-g.n,i+g.n]){
+   if(j>=0&&j<edge.length&&edge[j]<0){edge[j]=edge[i];queue.push(j);}
+  }
+ }
+ return {limit,edge};
+}
 // Equal-area cells exchange only loose mantle. A cliff can remain steep once
 // its upper cell is bare. Opposed sweep directions avoid a persistent grid bias.
-function settleMantle(g){
+function settleMantle(g,support){
  const {n,heights,cover,bed,dx}=g,face=.9*dx,diagonal=face*Math.SQRT2;
+ if(support)for(let i=0;i<cover.length;i++){
+  const excess=Math.max(0,bed[i]+cover[i]-support.limit[i]);
+  if(excess>0){cover[i]-=excess;cover[support.edge[i]]+=excess;}
+ }
  for(let i=0;i<cover.length;i++)heights[i]=bed[i]+cover[i];
  function transfer(a,b,limit){
   if(heights[a]<heights[b])[a,b]=[b,a];
   const excess=heights[a]-heights[b]-limit;
   if(excess<=.001||cover[a]<=1e-10)return false;
-  const move=Math.min(cover[a],.5*excess);
+  const room=support?support.limit[b]-heights[b]:Infinity;
+  const move=Math.min(cover[a],.5*excess,room);
+  if(move<1e-10)return false;
   cover[a]-=move;cover[b]+=move;heights[a]=bed[a]+cover[a];heights[b]=bed[b]+cover[b];return true;
  }
  let changed=true,reverse=false;
@@ -106,7 +131,7 @@ function hydraulics(g,blocked,material){
   g.deepRate[i]=(.00006+.00020*(1-Math.exp(-g.cover[i]*4)))*bare;
  }
 }
-function transport(g,routing,through,material){
+function transport(g,routing,through,material,support){
  const load=new Float64Array(through.length),deposits=new Float64Array(through.length);
  let exported=0,eroded=0;
  const outlets=new Set(g.outlets);
@@ -124,7 +149,7 @@ function transport(g,routing,through,material){
   }
  }
  for(let i=0;i<load.length;i++)g.cover[i]+=deposits[i];
- settleMantle(g);
+ settleMantle(g,support);
  return {eroded,exported,deposited:sum(deposits)*g.area};
 }
 export function regionHistory({geology='ledge',climate='burst',seed=47,pile='retained'}={},notify){
@@ -132,6 +157,8 @@ export function regionHistory({geology='ledge',climate='burst',seed=47,pile='ret
  const material=geologies[geology],duration=climates[climate].duration,{g,blocks}=makeRegion(seed,material);
  const N=g.n*g.n,frames=[],initial=blocks.map(b=>b.pose),budget={rain:0,exported:0,evaporation:0,deep:0};
  const water={soil:new Float64Array(N),pond:new Float64Array(N),budget};
+ const sourceHeights=g.heights.slice();
+ let support=attachedSupport(g,blocks,sourceHeights);
  let poses=initial,routing,barrier,clock=0;
  function rebuild(){
   const {obstruction:height,blocked}=obstruction(g,blocks,poses);
@@ -160,7 +187,7 @@ export function regionHistory({geology='ledge',climate='burst',seed=47,pile='ret
  }
  function storm(){
   hours(12-duration,0);const flow=hours(duration,48/duration);
-  sediment=transport(g,routing,flow,material);rebuild();return flow;
+  sediment=transport(g,routing,flow,material,support);rebuild();return flow;
  }
  rebuild();save(0);
  const firstFlow=storm();save(1);
@@ -177,6 +204,7 @@ export function regionHistory({geology='ledge',climate='burst',seed=47,pile='ret
   return flow>0&&slope>.86*(1-.45*wet)/(1+2.4*flow);
  });
  const fall=settleBlocks(g,blocks,released,notify);
+ support=attachedSupport(g,blocks.filter((_,i)=>!released[i]),sourceHeights);
  poses=fall.final.map((p,i)=>pile==='removed'&&released[i]?null:p);
  rebuild();save(3);storm();save(4);hours(36,0);save(5);
  return {recipe:{geology,climate,seed,pile},grid:{n:g.n,dx:g.dx,dz:g.dz,x0:g.x0,z0:g.z0,outlets:g.outlets,basal:g.basal,bedThickness:material.thickness},

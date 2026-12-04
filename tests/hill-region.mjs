@@ -86,3 +86,18 @@ test('loose soil slumps off an unsupported face while exposed rock may stand ste
   }
  }
 });
+test('released source rock clears the terrain triangles beneath its whole basal face',async()=>{
+ const {regionHistory}=await import('../experiments/hill-terrain/region.mjs');
+ const {terrainHeight}=await import('../experiments/hill-terrain/watershed-ground.mjs');
+ const h=regionHistory({geology:'ledge',climate:'burst'});
+ for(const frame of [h.frames[0],h.frames[2]])for(const [i,b] of h.blocks.entries()){
+  if(!h.released[i])continue;
+  const pose=frame.poses[i],v=b.vertices,g={...h.grid,heights:frame.heights};
+  for(let o=0;o<v.length;o+=9){
+   for(let a=0;a<=12;a++)for(let c=0;c<=12-a;c++){
+    const p=[0,1,2].map(k=>pose[k]+(a*v[o+k]+c*v[o+3+k]+(12-a-c)*v[o+6+k])/12);
+    assert.ok(terrainHeight(g,p[0],p[2])<=p[1]+.00001,'terrain intersects '+b.id+' during '+frame.stage);
+   }
+  }
+ }
+});

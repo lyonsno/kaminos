@@ -1,19 +1,45 @@
 import * as C from '../../node_modules/cannon-es/dist/cannon-es.js';
 import {buildConvexRock} from './rock-geometry.mjs';
 import {rockMoments} from './volume-model.mjs';
-import {terrainHeight} from './watershed-ground.mjs';
 import {bedObstruction} from './headland-pulse.mjs';
 
 function vec(a){return new C.Vec3(...a);}
+// Clip each terrain triangle to the joint footprint. The difference between
+// its surface and a plane is linear, so its maximum lies at a clipped vertex.
+function jointSeat(g,i,half,c,s,sx,sz){
+ const n=g.n,ix=i%n,iz=Math.floor(i/n),r=Math.hypot(half[0],half[2]);
+ const rx=Math.ceil(r/g.dx),rz=Math.ceil(r/g.dz),contacts=[];
+ let seat=0;
+ function vertex(j){
+  const x=(j%n-ix)*g.dx,z=(Math.floor(j/n)-iz)*g.dz;
+  return [c*x+s*z,c*z-s*x,g.heights[j]-g.heights[i]-sx*x-sz*z];
+ }
+ function clip(poly,k,sign,limit){
+  const out=[];
+  for(let b=0;b<poly.length;b++){
+   const a=poly[(b+poly.length-1)%poly.length],v=poly[b];
+   const da=limit-sign*a[k],db=limit-sign*v[k];
+   if((da<0)!==(db<0))out.push(a.map((u,j)=>u+(v[j]-u)*da/(da-db)));
+   if(db>=0)out.push(v);
+  }
+  return out;
+ }
+ for(let z=Math.max(0,iz-rz);z<Math.min(n-1,iz+rz);z++)for(let x=Math.max(0,ix-rx);x<Math.min(n-1,ix+rx);x++){
+  const j=z*n+x;
+  for(const ids of [[j,j+1,j+n],[j+1,j+n,j+n+1]]){
+   let poly=ids.map(vertex);
+   for(const sign of [-1,1]){poly=clip(poly,0,sign,half[0]);poly=clip(poly,1,sign,half[2]);}
+   if(poly.length<3)continue;
+   const rise=Math.max(...poly.map(p=>p[2]));seat=Math.max(seat,rise);contacts.push({ids,rise});
+  }
+ }
+ return {seat,contacts};
+}
 export function jointBlock(g,i,half,azimuth,parent){
  const x=g.x0+(i%g.n)*g.dx,z=g.z0+Math.floor(i/g.n)*g.dz,y=g.heights[i];
  const sx=(g.heights[i+1]-g.heights[i-1])/(2*g.dx),sz=(g.heights[i+g.n]-g.heights[i-g.n])/(2*g.dz);
  const c=Math.cos(azimuth),s=Math.sin(azimuth);
- let seat=0;
- for(const a of [-1,0,1])for(const b of [-1,0,1]){
-  const u=c*a*half[0]-s*b*half[2],v=s*a*half[0]+c*b*half[2];
-  seat=Math.max(seat,terrainHeight(g,x+u,z+v)-y-sx*u-sz*v);
- }
+ const {seat,contacts}=jointSeat(g,i,half,c,s,sx,sz);
  const top=parent.top-y;
  // Test for an empty intersection before constructing the convex remnant.
  const delta=Math.abs((parent.sx-sx)*c+(parent.sz-sz)*s)*half[0]+Math.abs((parent.sz-sz)*c-(parent.sx-sx)*s)*half[2];
@@ -22,7 +48,7 @@ export function jointBlock(g,i,half,azimuth,parent){
   [sx,-1,sz,-seat],[-sx,1,-sz,seat+2*half[1]],[-parent.sx,1,-parent.sz,top],[parent.sx,-1,parent.sz,parent.thickness-top]];
  const shape=buildConvexRock(planes),m=rockMoments(shape,2500);
  const solid=buildConvexRock(planes.map(([a,b,c,d])=>[a,b,c,d-a*m.center[0]-b*m.center[1]-c*m.center[2]]));
- return {i,solid,id:'joint-'+i,mass:m.mass,pose:[x+m.center[0],y+m.center[1],z+m.center[2],0,0,0,1]};
+ return {i,solid,contactCeilings:contacts.map(({ids,rise})=>({ids,gap:seat-rise})),id:'joint-'+i,mass:m.mass,pose:[x+m.center[0],y+m.center[1],z+m.center[2],0,0,0,1]};
 }
 function collider(solid){
  const vertices=[],indices=new Map();
