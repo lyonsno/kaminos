@@ -18540,6 +18540,7 @@ export function createKaminosVolumePrototype({
       return opticalParticles.submitMaterialQuery(state.simStepCount,encode);
     },
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
+    async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
     async sampleOpticalParticleStatistics(){return opticalParticles?.statistics()??{available:false,reason:"No current particle population"};},
     setSplitIntegral(next){assertIntegralSourceEditable('Split optical transport');const value=splitIntegralSettings({...splitSettings,...next});if(value.mode!==splitSettings.mode)splitIntegral?.reset();splitSettings=value;return {...splitSettings};},
     splitIntegralSettings(){return {...splitSettings};},
