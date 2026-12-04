@@ -98,26 +98,46 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     dirty = true;
   }
 
+  // The receiver is static for the lifetime of its chart. Reuse exact mesh
+  // samples across adjacent cells and later deposits on the same fitting.
+  const cornerSamples=new Map();
   function geometry(cell) {
     if (cell.quad) return cell.quad;
     const positions = [], bare = [];
+    let atMargin=false;
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
-      let base = 0, thickness = 0, samples = 0;
+      let base = 0, thickness = 0, samples = 0, wet = 0, sloped = false;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
         const neighbor = neighbors(cell.i+dx,cell.j+dz);
         if (neighbor && Math.abs(neighbor.y-cell.y) <= .8 * pitch) {
           base += neighbor.y;
           thickness += neighbor.thickness;
           samples++;
+          if (neighbor.thickness>0) wet++;
+          if (neighbor.y!==cell.y) sloped=true;
         }
       }
-      bare.push(Math.fround(base/samples));
-      positions.push(
-        Math.fround(minX+(cell.i+(du+1)/2)*pitch), Math.fround((base+thickness)/samples+.001),
-        Math.fround(minZ+(cell.j+(dv+1)/2)*pitch),
-      );
+      base/=samples;
+      const i=cell.i+(du+1)/2, j=cell.j+(dv+1)/2;
+      const x=minX+i*pitch, z=minZ+j*pitch;
+      if (sloped || samples<4) {
+        const key=i+j*(width+1);
+        if (!cornerSamples.has(key)) cornerSamples.set(key,sample(x,z));
+        const hit=cornerSamples.get(key);
+        // A ray beyond the lip can hit a lower shelf. Stay on this sheet.
+        if (Number.isFinite(hit) && Math.abs(hit-base)<=.8*pitch) base=hit;
+      }
+      const exposed=wet<4;
+      atMargin ||= exposed;
+      bare.push(Math.fround(base));
+      positions.push(Math.fround(x),Math.fround(base+(exposed ? 0 : thickness/samples)),Math.fround(z));
     }
-    cell.quad = {positions,bare,top:[positions[1],positions[4],positions[7],positions[10]]};
+    const top=[positions[1],positions[4],positions[7],positions[10]];
+    // The rim lands on the receiver. A sparse cell still has a loaded
+    // centre; the four triangles through it describe both tool and ash contact.
+    const crown=atMargin && cell.thickness>0
+      ? Math.max(0,cell.thickness-(top[1]-bare[1]+top[2]-bare[2])*.5) : 0;
+    cell.quad = {positions,bare,top,crown};
     return cell.quad;
   }
 

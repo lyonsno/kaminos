@@ -21,6 +21,9 @@ export function footprintCoverage(raw, stride, index) {
 export function applyDepositFringe(material) {
   const {attribute,positionLocal,Fn,If,bool,float,smoothstep,fwidth,mx_noise_float} = TSL;
   const data = attribute('ashCoverage','vec4');
+  // Resolve ties where grains meet the receiver without lifting the surface.
+  material.polygonOffset = true;
+  material.polygonOffsetUnits = -1;
   material.maskNode = Fn(() => {
     const keep = bool(true).toVar();
     const span = fwidth(positionLocal).length().toVar();

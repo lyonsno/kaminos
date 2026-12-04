@@ -95,9 +95,10 @@ function makeFootprintSurface(surface,showHistory) {
         }
         vertex((i+du)/n,(j+dv)/n);
       }
-      const extra = !solid && n===1;
+      const extra = (!solid || quad.crown>0) && n===1;
       if (extra) vertex(.5,.5);
-      appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
+      if (quad.crown && n>1 && i===j) indices.push(a,a+2,a+3,a,a+3,a+1);
+      else appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
     }
   }
   if (!indices.length) return null;
@@ -159,6 +160,13 @@ function makeSurface(field, support, i, j) {
   const history=field.floorHistory && support==='floor';
   for (let z=0;z<=nv;z++) for (let x=0;x<=nu;x++) {
     const k=sampleIndex(x,z);
+    if (tile.depths) {
+      const h=tile.depths, offset=3*(x+z*stride)+1;
+      const wet=(h[k]>0)+(h[k-1]>0)+(h[k-sampleStride]>0)+(h[k-sampleStride-1]>0);
+      // The last grains lie on the plate. Keep a sub-grain separation for depth precision.
+      if (wet===3) positions[offset]*=.5;
+      else if (wet<3) positions[offset]=wet ? Math.min(positions[offset],.00005) : .00005;
+    }
     coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4),0,0,0);
     if (history) uv.push(x/nu,z/nv);
   }
@@ -175,6 +183,7 @@ function makeSurface(field, support, i, j) {
       mid=coverage.length/4;
       coverage.push(raw[k],0,0,0);
       for (let axis=0;axis<3;axis++) positions.push((positions[3*b+axis]+positions[3*c+axis])/2);
+      if (tile.depths) positions[3*mid+1]=tile.depths[k];
       if (history) uv.push((x+.5)/nu,(z+.5)/nv);
       if (packing) packing.push((packing[b]+packing[c])/2);
     }
@@ -185,19 +194,19 @@ function makeSurface(field, support, i, j) {
   return geometry;
 }
 
-export function createSupportPatchSurface() {
+export function createSupportPatchSurface({packingRelief=true}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
     const key=[pitch,packing].join('/');
-    if(!footprintMaterials.has(key)) footprintMaterials.set(key,scrapeGrainMaterial(material,null,pitch,packing));
+    if(!footprintMaterials.has(key)) footprintMaterials.set(key,scrapeGrainMaterial(material,null,pitch,packing,null,packingRelief));
     return footprintMaterials.get(key);
   }
   const tiles = new Map();
   let packedBase=null;
-  const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material);
+  const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief);
   let rebuilds = 0;
   let displayedField = null;
   return {
@@ -212,7 +221,7 @@ export function createSupportPatchSurface() {
     update(field) {
       const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
-      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),field.pitch));
+      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),field.pitch,null,packingRelief));
       for (const surface of field.footprints) {
         if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;
