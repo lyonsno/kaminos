@@ -22,6 +22,20 @@ export const LARGE_WORKED_EARTH_RECIPE = Object.freeze({
   crumb: Math.round(WORKED_EARTH_RECIPE.crumb*areaRatio),
 });
 
+const layers=10;
+const layerThickness=WORKED_EARTH_RECIPE.depth*.86;
+export const DEEP_WORKED_EARTH_RECIPE = Object.freeze({
+  ...WORKED_EARTH_RECIPE,
+  layers,
+  layerThickness,
+  layerPitch: layerThickness+.00012,
+  seamGap: .00012,
+  gravel: WORKED_EARTH_RECIPE.gravel*layers,
+  sand: WORKED_EARTH_RECIPE.sand*layers,
+  crumb: WORKED_EARTH_RECIPE.crumb*layers,
+  trayWallHeight: .0215,
+});
+
 const BODY_WORDS = 24;
 
 // A finite charge of three loose ingredients above a damp, continuous bed.
@@ -52,10 +66,15 @@ export function placeMixingIngredients({floats, grainCount, massScale, matrixMas
     let mass=0;
     for(let i=0;i<count;i++) {
       const offset=(start+i)*BODY_WORDS;
-      const center=[
-        x+(i%nx+(random()-.5)*.24)*spacing,
-        y+(Math.floor(i/(nx*nz))+(random()-.5)*.24)*spacing,
-        z+(Math.floor(i/nx)%nz+(random()-.5)*.24)*spacing,
+      const layers=workedRecipe?.layers??1,layer=i%layers,local=Math.floor(i/layers);
+      const layerY=layer*(workedRecipe?.layerPitch??0);
+      const jitter=[random()-.5,random()-.5,random()-.5];
+      // Buried charges start in the clearance around the clods. The top
+      // charge retains the loose bands that can be worked into the bed.
+      const center=layer<layers-1?buriedIngredient(id,local,layerY,jitter):[
+        x+(local%nx+jitter[0]*.24)*spacing,
+        y+layerY+(Math.floor(local/(nx*nz))+jitter[1]*.24)*spacing,
+        z+(Math.floor(local/nx)%nz+jitter[2]*.24)*spacing,
       ];
       if(id==='crumb') {
         const r=.00031+random()*.00007;
@@ -78,6 +97,20 @@ export function placeMixingIngredients({floats, grainCount, massScale, matrixMas
   }
   ingredients.push({id:'bed',name:'Damp matrix',start,count:grainCount-start,mass:matrixMass});
   return ingredients;
+}
+
+function buriedIngredient(id,i,y,jitter){
+  let center;
+  if(id==='gravel'){
+    const lane=Math.floor(i/12);
+    center=[(lane<2?-1:1)*(.013+.00165*(lane%2)),y+.0011,(i%12-5.5)*.00174];
+  }else{
+    const sand=id==='sand',across=sand?32:24,spacing=sand?.00068:.00090;
+    const row=Math.floor(i/across);
+    center=[(i%across-(across-1)/2)*spacing,y+.00048+.00108*Math.floor(row/4),
+      (sand?1:-1)*(.00765+spacing*(row%4))];
+  }
+  return center.map((position,k)=>position+jitter[k]*.00010);
 }
 
 // Grain contact visits adjacent buckets. One cell must cover the sum

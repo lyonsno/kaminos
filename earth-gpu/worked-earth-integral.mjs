@@ -73,7 +73,8 @@ export function prepareWorkedIntegral(state,previous=[],poses,progress){
    progress?.({stage:'geometry',completed,total,triangles:triangles.length});
  }
  reportGeometry(0);
- const width=state.width*worldScale,depth=state.depth*worldScale,wall=.05,height=.36;
+ const width=state.width*worldScale,depth=state.depth*worldScale,wall=.05;
+ const height=state.trayWallHeight===undefined?.36:state.trayWallHeight*worldScale;
  box([0,-.025,0],[width,.03,depth],'tray:floor');
  for(const side of [-1,1]){
   box([0,height/2-.015,side*(depth+wall)/2],[width+wall*2,height,wall],'tray:rim-z:'+side);
@@ -106,6 +107,7 @@ export function prepareWorkedIntegral(state,previous=[],poses,progress){
    fineGrains:solved.reduce((sum,p)=>sum+p.children.length,0),mobileGrains:state.mobileCount,
    embeddedGrains:bindings.length,bindings,openSeams:seamDamage.filter(d=>d.every(x=>x>=1)).length,
    triangles:triangles.length,
+   ...(state.deepWorked?{layers:state.layers,trayWallHeight:state.trayWallHeight}:{}),
    ...(state.clay?{clayCrumbs:state.clayCrumbCount,clayBonds:readClayBonds(state).length}:{}),
   },
   triangles,

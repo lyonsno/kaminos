@@ -12,12 +12,14 @@ export default {id:'grist-regions',title:'Grist — two connected material regio
 
 export async function createGristRegions({host,inputs={},record,updateInputs},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
  const largeWorked=worked&&inputs.largeWorked===true;
+ const deepWorked=worked&&inputs.deepWorked===true;
  const clay=worked&&inputs.clay===true;
  const size=slab?(inputs.slabSize??3):null;
- const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,clay,
+ const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,deepWorked,clay,
   samplesPerRegion:inputs.samplesPerRegion??(worked?96:mixing?MIXING_RECIPE.bed:compaction?3072:1536),
   gritCount:mixing?undefined:inputs.gritCount??(compaction?6:slab?12*size**2:24)});
- const population={...regionSummary(state),grit:state.mineralCount};
+ const population={...regionSummary(state),grit:state.mineralCount,
+  ...(deepWorked?{layers:state.layers,wallHeight:state.trayWallHeight}:{})};
  const source=worked?'grist-worked-earth':mixing?'grist-mixing':compaction?'grist-compaction':trackpad?'grist-trackpad':slab?'grist-peel':'grist-regions';
  const width=state.width*100,depth=state.depth*100;
  const footprint=slab||compaction?Math.max(width,depth)/2.6:1;
@@ -30,6 +32,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  const tool=new THREE.Mesh(new THREE.SphereGeometry(toolRadius*100,24,16),new THREE.MeshStandardMaterial({color:0x9abbb7,roughness:.3,transparent:true,opacity:.28,depthWrite:false}));tool.name='Forming tool — move to press and drag';tool.position.set(0,.94,.25);
  if(compaction)tool.position.set(-.6,.92,0);
  if(worked)tool.position.set(-.68,.67,0);
+ if(deepWorked)tool.position.y=state.trayWallHeight*100+.38;
  if(slab)tool.position.set(size*state.patchPitch[0]*40,1.05,-size*state.patchPitch[1]*39);
  const grip=new THREE.Group();grip.name='Right grip — move to pull the connection';grip.position.set(.75,.34,0);
  if(slab)grip.position.set(size*state.patchPitch[0]*50,.34,-(size-1)*state.patchPitch[1]*50);
@@ -37,7 +40,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  for(const z of [-.39,.39]){const jaw=new THREE.Mesh(new THREE.BoxGeometry(.12,.22,.07),jawMaterial);jaw.position.z=z;grip.add(jaw);}const handle=new THREE.Mesh(new THREE.BoxGeometry(.12,.07,.85),jawMaterial);handle.position.y=.12;grip.add(handle);
  const toolStart=tool.position.clone(),gripStart=grip.position.clone(),tray=new THREE.Mesh(new THREE.BoxGeometry(width,.03,depth),new THREE.MeshStandardMaterial({color:0x47413a,roughness:.9}));tray.position.y=-.025;
  if(mixing){
-  const height=.36,thickness=.05;
+  const height=state.trayWallHeight===undefined?.36:state.trayWallHeight*100,thickness=.05;
   for(const alongX of [true,false])for(const side of [-1,1]){
    const rim=new THREE.Mesh(new THREE.BoxGeometry(
     alongX?width+thickness*2:thickness,height,alongX?thickness:depth),tray.material);
@@ -50,6 +53,11 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  let toolAsset,gripAsset;
  const toolPose=()=>{root.updateMatrixWorld(true);tool.updateMatrixWorld(true);const p=root.worldToLocal(tool.getWorldPosition(new THREE.Vector3())),s=tool.getWorldScale(new THREE.Vector3()).x/root.getWorldScale(new THREE.Vector3()).x;return {position:p.toArray(),radius:toolRadius*100*s};};
  const gripDelta=()=>grip.position.clone().sub(gripStart).multiplyScalar(.01).toArray();
+ const frame=()=>{
+  session.setView(deepWorked?{position:[2.55,5.08,3.16],target:[0,1.05,0],fov:35}:
+   {position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});
+  return read();
+ };
  const read=()=>({restarting,route:worked?'grist/worked-earth':mixing?'grist/mixing-bed':compaction?'grist/compaction-bed':trackpad?'grist/trackpad-peel':slab?'grist/peelable-slab':'grist/two-fixed-local-lattices',paused,failure,solver:solver?.read(),population,
   slabSize:size,notch:slab?state.notch:null,tool:toolPose(),gripDelta:gripDelta(),
   ...(compaction?{packingVisible}:{}),
@@ -121,7 +129,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
     : 'Drag the corner grip to peel.';
    return;
   }
-  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':'Press and drag through the band of loose grit.';return;}
+  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
   if(!failure&&mixing&&refining){status.textContent='Solving fine material near the tool. The tray stays live.';return;}
   if(!failure&&mixing&&fine?.last&&!packingVisible){status.textContent=fine.last.message;return;}
   status.textContent=failure??(mixing?(packingVisible?'Damp matrix packing · blue is loose, orange is packed.':'Work the gold crumbs, sand and gray gravel into the damp bed.'):compaction?(packingVisible?'Packing cue · blue is loose, orange is packed.':'Lower the forming tool to press. Lift it, then drag across the bed.'):slab?'Move the corner grip to peel. The far edge is held.':'Left edge held · select the right grip to pull, or the translucent tool to press');}
@@ -226,7 +234,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
   const connections=s.connections.map((_,index)=>{
    const offset=(s.attachments.length+index)*16;
    return {rest:s.linkWords[offset+13],damage:s.linkWords[offset+14]};
-  });return {...s,...(refinement?{fine:refinement.snapshot(s)}:{}),floats:Array.from(s.floats),tets:Array.from(s.tets),triangles:Array.from(s.triangles),ties:Array.from(s.ties),linkWords:Array.from(s.linkWords),connections,...(worked?{gritBindings:readGritBindings(s)}:{}),...(clay?{clayBonds:readClayBonds(s)}:{}),solver:solver.read()};},frame(){session.setView({position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});return read();}};
+  });return {...s,...(refinement?{fine:refinement.snapshot(s)}:{}),floats:Array.from(s.floats),tets:Array.from(s.tets),triangles:Array.from(s.triangles),ties:Array.from(s.ties),linkWords:Array.from(s.linkWords),connections,...(worked?{gritBindings:readGritBindings(s)}:{}),...(clay?{clayBonds:readClayBonds(s)}:{}),solver:solver.read()};},frame};
  try{
   view=createPacketView(renderer,{...state,grainCount:state.mineralCount,packetCount:state.sampleCount+state.crumbCount});root.add(view.group);
   solver=await createRegionSolver({device,state,bodyBuffer:view.bodyBuffer,tetBuffer:view.tetBuffer,linkBuffer:view.linkBuffer,iterations:6,dt:1/480});

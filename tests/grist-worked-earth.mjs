@@ -127,3 +127,36 @@ test('a packed integral rejects mismatched material references before GPU upload
       /each triangle must address an existing material/);
   }
 });
+
+test('deep worked clay has ten charges in the shallow tray footprint and load paths between layers',()=>{
+  const setup={compaction:true,mixing:true,worked:true,clay:true,samplesPerRegion:12};
+  const shallow=makeRegionState(setup);
+  const deep=makeRegionState({...setup,deepWorked:true});
+  assert.deepEqual([deep.width,deep.depth],[shallow.width,shallow.depth]);
+  assert.equal(deep.regionCount,10*shallow.regionCount);
+  assert.equal(deep.sampleCount,10*shallow.sampleCount);
+  assert.equal(deep.mobileCount,10*shallow.mobileCount);
+  assert.equal(deep.clayCrumbCount,10*shallow.clayCrumbCount);
+  assert.ok(Math.abs(regionSummary(deep).matrixMass/shallow.referenceMatrixMass-10)<.04);
+  const top=Math.max(...deep.material.nodes.map(({p})=>p[1]));
+  assert.ok(top>.020 && top<deep.trayWallHeight);
+  assert.ok(deep.preparationHeight>deep.trayWallHeight);
+  const layers=deep.regionCount/shallow.regionCount;
+  const vertical=deep.bands.filter(({a,b})=>b-a===shallow.regionCount);
+  assert.equal(vertical.length,(layers-1)*shallow.regionCount);
+  assert.ok(vertical.every(({count})=>count>=4));
+  for(const {start,count} of deep.ingredients.slice(0,-1)){
+    let lowest=Infinity,highest=-Infinity;
+    for(let body=start;body<start+count;body++){
+      const o=body*24,f=deep.floats;
+      const r=Math.max(Math.abs(f[o+16])+f[o+11],Math.abs(f[o+17])+f[o+15]);
+      lowest=Math.min(lowest,f[o+1]);
+      highest=Math.max(highest,f[o+1]);
+      assert.ok(Math.abs(f[o])+r<deep.width/2&&Math.abs(f[o+2])+r<deep.depth/2);
+      assert.ok(f[o+1]>r);
+    }
+    assert.ok(lowest<.003 && highest>.020);
+  }
+  const faceBands=new Set(deep.faceBands);
+  assert.ok(vertical.every(band=>faceBands.has(deep.bands.indexOf(band))));
+});

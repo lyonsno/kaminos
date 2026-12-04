@@ -1,11 +1,12 @@
-import {MIXING_RECIPE,WORKED_EARTH_RECIPE,LARGE_WORKED_EARTH_RECIPE,placeMixingIngredients} from './mixing-recipe.mjs';
+import {MIXING_RECIPE,WORKED_EARTH_RECIPE,LARGE_WORKED_EARTH_RECIPE,DEEP_WORKED_EARTH_RECIPE,placeMixingIngredients} from './mixing-recipe.mjs';
 import {makeEarthState,packMaterial,materialMasses,tetVolume,metric,retainMaterial} from './material.mjs';
 import {CLAY_LINK_KIND,CLAY_LINKS_PER_OWNER} from './clay-state.mjs';
 
 // Two fixed local material lattices. The particles and lattice share one matrix
 // mass budget; particles carry half, and continuum support nodes carry half.
-export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false,clay=false}={}){
- const workedRecipe=worked?(largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
+export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false,deepWorked=false,clay=false}={}){
+ if(deepWorked&&(!worked||largeWorked))throw Error('Deep worked earth uses the original tray footprint');
+ const workedRecipe=worked?(deepWorked?DEEP_WORKED_EARTH_RECIPE:largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
  const recipe=workedRecipe??MIXING_RECIPE;
  gritCount??=mixing?recipe.gravel+recipe.sand:24;
  if(!Number.isSafeInteger(samplesPerRegion)||samplesPerRegion<1||!Number.isSafeInteger(gritCount)||gritCount<1)throw Error('Positive material populations required');
@@ -15,10 +16,11 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
  const patchCount=workedRecipe?.clodsAcross??slabSize;
  if(mixing&&(!compaction||gritCount!==recipe.gravel+recipe.sand))throw Error('Mixing requires the graded recipe and a continuous bed');
  if(compaction&&slabSize!==null)throw Error('Compaction requires a continuous bed');
- const regionCount=patchCount!==null?patchCount**2:compaction?1:2;
+ const layers=workedRecipe?.layers??1,layerSize=patchCount**2;
+ const regionCount=patchCount!==null?layers*layerSize:compaction?1:2;
  const pitchX=worked?.008:.0075,pitchZ=worked?.0046:.0086,halfX=worked?.00390:.00365,halfZ=worked?.00220:.0042;
  const center=g=>patchCount===null?[(g?1:-1)*.00385,0]:[
-  (g%patchCount-(patchCount-1)/2)*pitchX,(Math.floor(g/patchCount)-(patchCount-1)/2)*pitchZ];
+  (g%patchCount-(patchCount-1)/2)*pitchX,(Math.floor((g%layerSize)/patchCount)-(patchCount-1)/2)*pitchZ];
  const base=makeEarthState({count:gritCount,width:largeWorked?.048:compaction?.032:slabSize===null?.026:slabSize*pitchX+.012,
   depth:largeWorked?.0312:compaction?.022:slabSize===null?.016:slabSize*pitchZ+.012,radius:.00042,clods:0,materialLevels:0,seed});
  const nodes=[],tets=[],nx=compaction&&!worked?12:3,ny=compaction&&!mixing?3:2,nz=compaction&&!worked?7:2;
@@ -28,8 +30,11 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
    const [cx,cz]=center(g),x=cx+u*halfX,z=cz+w*halfZ;
    // Neighboring clods share the same warp, keeping an irregular edge without
    // creating initial overlap. Each clod has its own shallow relief.
-   const h=WORKED_EARTH_RECIPE.depth*(.86+.19*Math.sin(g*2.4)+.08*Math.cos(350*x+430*z));
-   return [x+.00065*Math.sin(z*930+x*170),.00018+v*h,z+.00043*Math.sin(x*760)];
+   const column=g%layerSize,layer=Math.floor(g/layerSize);
+   const h=WORKED_EARTH_RECIPE.depth*(.86+.19*Math.sin(column*2.4)+.08*Math.cos(350*x+430*z));
+   const baseY=layer?(layer-1)*workedRecipe.layerPitch+h+workedRecipe.seamGap:0;
+   const height=layer?workedRecipe.layerThickness:h;
+   return [x+.00065*Math.sin(z*930+x*170),.00018+baseY+v*height,z+.00043*Math.sin(x*760)];
   }
   if(compaction)return [u*.012,.00012+v*((mixing?MIXING_RECIPE.depth:.0043)+.00014*Math.sin(470*u*.012+560*w*.007)),w*.007];
   if(slabSize!==null){
@@ -77,14 +82,16 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
  const bands=[],faceBands=new Int32Array(packed.faceCount).fill(-1),grips=[];
  const bandBySide=new Map();
  function connect(a,b,axis){
-  const first=connections.length,span=axis==='x'?nz:nx,index=bands.length;
-  const address=(g,y,t,forward)=>grainCount+(axis==='x'
-   ?nodeId(g,forward?nx:0,y,t):nodeId(g,t,y,forward?nz:0));
+  const first=connections.length,span=axis==='x'||axis==='y'?nz:nx,index=bands.length;
+  const address=(g,s,t,forward)=>grainCount+(axis==='x'
+   ?nodeId(g,forward?nx:0,s,t):axis==='y'
+   ?nodeId(g,s,forward?ny:0,t):nodeId(g,t,s,forward?nz:0));
   const pattern=patchCount===null?[[0,0],[1,0],[0,1]]:[[0,0]];
-  for(let t=0;t<=span;t++)for(let y=0;y<=ny;y++)for(const [dy,dt] of pattern){
-   if(y+dy>ny||t+dt>span)continue;
-   if(worked&&(y===ny||(t+y+a)%2!==0))continue;
-   const i=address(a,y,t,true),j=address(b,y+dy,t+dt,false);
+  const across=axis==='y'?nx:ny;
+  for(let t=0;t<=span;t++)for(let s=0;s<=across;s++)for(const [ds,dt] of pattern){
+   if(s+ds>across||t+dt>span)continue;
+   if(worked&&((axis!=='y'&&s===ny)||(t+s+a)%2!==0))continue;
+   const i=address(a,s,t,true),j=address(b,s+ds,t+dt,false);
    const rest=Math.hypot(...[0,1,2].map(k=>floats[i*24+k]-floats[j*24+k]));
    connections.push({a:i,b:j,rest});
   }
@@ -99,17 +106,20 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
    grips.push({node:nodeId(1,nx,1,z)+grainCount,region:1});
   }
  }else if(patchCount!==null){
-  for(let z=0;z<patchCount;z++)for(let x=0;x<patchCount;x++){
-   const g=z*patchCount+x;
+  for(let layer=0;layer<layers;layer++)for(let z=0;z<patchCount;z++)for(let x=0;x<patchCount;x++){
+   const g=layer*layerSize+z*patchCount+x;
    if(x+1<patchCount&&!(notch&&z===0&&x===patchCount-2))connect(g,g+1,'x');
    if(z+1<patchCount)connect(g,g+patchCount,'z');
+   if(layer+1<layers)connect(g,g+layerSize,'y');
    if(!worked&&x===0)for(let k=0;k<=nz;k++)grips.push({node:nodeId(g,0,0,k)+grainCount,region:0});
    if(!worked&&x===patchCount-1&&z===0)for(let k=0;k<=nz;k++)grips.push({node:nodeId(g,nx,1,k)+grainCount,region:1});
   }
   for(let f=0;f<packed.faceCount;f++){
    const local=Array.from(packed.triangles.subarray(f*4,f*4+3),i=>i-grainCount);
-   const region=nodes[local[0]].region,coords=local.map(i=>i%36);
-   const side=[['x-',i=>i%4===0],['x+',i=>i%4===nx],['z-',i=>i<12],['z+',i=>i>=24]]
+   const row=nx+1,slice=row*(ny+1),nodesPerClod=slice*(nz+1);
+   const region=nodes[local[0]].region,coords=local.map(i=>i%nodesPerClod);
+   const side=[['x-',i=>i%row===0],['x+',i=>i%row===nx],['z-',i=>i<slice],['z+',i=>i>=nz*slice],
+    ['y-',i=>Math.floor(i/row)%(ny+1)===0],['y+',i=>Math.floor(i/row)%(ny+1)===ny]]
     .find(([,onSide])=>coords.every(onSide));
    if(side)faceBands[f]=bandBySide.get(region+side[0])??-1;
   }
@@ -134,7 +144,8 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
    u[base]=body;u[base+5]=CLAY_LINK_KIND;
   }
  }
- return {...packed,preparationHeight:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ],
+ return {...packed,preparationHeight:deepWorked?workedRecipe.trayWallHeight+.006:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ],
+  ...(deepWorked?{deepWorked,layers,trayWallHeight:workedRecipe.trayWallHeight}:{}),
   ...(clay?{clay,clayStart,clayCrumbCount,clayOwners}:{})};
 }
 export function regionSummary(state){
