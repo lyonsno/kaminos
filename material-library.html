@@ -17,10 +17,14 @@
   #library-picker { position: absolute; top: calc(100% + 5px); left: 0; width: min(346px, 72vw); background: #292924;
     border: 1px solid #646153; border-radius: 8px; padding: 6px; box-shadow: 0 10px 28px #0007; }
   #entries { list-style: none; margin: 0; padding: 0; }
-  #entries li { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 5px; }
+  #entries li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 5px; }
   #entries li + li { border-top: 1px solid #454238; }
   #entries li[aria-current="true"] { background: #3a392e; }
   #entries li span { flex: 1; }
+  .snapshot-history { flex: 0 0 100%; }
+  .snapshot-history summary { border: 0; padding: 2px 0; color: #c7bd9d; }
+  .snapshot-history button { margin: 4px 5px 0 0; }
+
   button { padding: 4px 7px; background: #34342e; border: 1px solid #666354; border-radius: 5px; }
   button:hover { border-color: #b9aa7e; }
   :focus-visible { outline: 2px solid #e4c982; outline-offset: 2px; }

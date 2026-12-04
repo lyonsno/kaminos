@@ -1,4 +1,4 @@
-import {acceptLibraryCamera, isLibraryCamera, makeLibraryView} from './material-library-view.mjs';
+import {acceptLibraryCamera, makeLibraryView} from './material-library-view.mjs';
 
 const byId = id => document.getElementById(id);
 const picker = byId('picker'), entriesList = byId('entries'), source = byId('source');
@@ -50,8 +50,23 @@ function refreshRows() {
     const name = document.createElement('span');
     name.textContent = entry.title;
     row.append(name);
-    if (saved.has(entry.id)) row.append(button('Resume', () => open(entry, saved.get(entry.id)?.key)));
+    const prior = saved.get(entry.id);
+    if (typeof prior?.key === 'string') row.append(button('Resume', () => open(entry, prior.key)));
     row.append(button('Current', () => open(entry)));
+    if (entry.snapshots.length > 1) {
+      const history = document.createElement('details');
+      history.className = 'snapshot-history';
+      const label = document.createElement('summary');
+      label.textContent = 'Earlier snapshots';
+      const earlier = entry.snapshots.slice(0, -1).reverse();
+      history.append(label, ...earlier.map((snapshot, index) => {
+        const revision = snapshot.revision.slice(0, 9);
+        const repeated = earlier.some((item, other) => other !== index && item.revision === snapshot.revision);
+        return button(repeated ? revision + ' · ' + (earlier.length - index) : revision,
+                      () => open(entry, snapshot.key));
+      }));
+      row.append(history);
+    }
     return row;
   });
   entriesList.replaceChildren(...rows);
@@ -65,11 +80,11 @@ async function open(entry, key) {
   try {
     const resolved = await request(`/api/material-experiments/open?${query}`, {method:'POST'});
     if (requestId !== opening) return;
-    const resume = key === resolved.key ? saved.get(entry.id) : undefined;
-    const view = resume?.view;
+    const visited = saved.get(entry.id);
+    const resume = visited?.key === resolved.key ? visited : {key:resolved.key};
     const frame = document.createElement('iframe');
     frame.title = `${entry.title} Workbench`;
-    frame.src = makeLibraryView(resolved.url, location.origin, view);
+    frame.src = makeLibraryView(resolved.url, location.origin, resume.view, resume.inputs);
     active = {...resolved, title:entry.title, frame};
     frame.addEventListener('load', () => {
       if (active?.frame === frame) tell('');
@@ -78,9 +93,9 @@ async function open(entry, key) {
     empty.hidden = true;
     source.hidden = false;
     source.textContent = entry.title + ' · ' + resolved.revision.slice(0, 9) + ' · saved view';
-    native.href = makeLibraryView(resolved.url, location.origin, view);
+    native.href = makeLibraryView(resolved.url, location.origin, resume.view, resume.inputs);
     native.hidden = false;
-    saved.set(entry.id, {key:resolved.key, ...(isLibraryCamera(view) ? {view} : {})});
+    saved.set(entry.id, resume);
     persist();
     const address = new URL(location.href);
     address.searchParams.set('entry', entry.id);
@@ -96,9 +111,10 @@ async function open(entry, key) {
 window.addEventListener('message', event => {
   if (!active || !acceptLibraryCamera(event, active)) return;
   const {id,key,url} = active;
-  source.textContent = active.title + ' · ' + active.revision.slice(0, 9) + ' · camera kept';
-  saved.set(id, {key, view:event.data.view});
-  native.href = makeLibraryView(url, location.origin, event.data.view);
+  source.textContent = active.title + ' · ' + active.revision.slice(0, 9) + ' · view and setup kept';
+  const {view,inputs} = event.data;
+  saved.set(id, {key, view, inputs});
+  native.href = makeLibraryView(url, location.origin, view, inputs);
   persist();
 });
 document.addEventListener('pointerdown', event => {

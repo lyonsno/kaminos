@@ -283,3 +283,22 @@ The library verifies the revision and catalogue on the effective Revision Hub
 runtime, then checks the declared asset URLs there before opening. The same
 resolution is available to tools at `POST /api/material-experiments/open?id=…`,
 with an optional snapshot `key` from `GET /api/material-experiments`.
+
+For a shareable link through Revision Hub, use the revision address with
+`?workspace=materials`. Optional `entry` and `snapshot` select an exact view.
+**Earlier snapshots** exposes previous publications even in a fresh browser.
+On supporting revisions, Resume keeps the camera and the controls the
+experiment has published as reopenable inputs. Use the experiment's checkpoint
+or native scene save for evolved simulations and edits to native scene objects.
+
+Contributors can register or update an entry with
+`python3 register_material_experiment.py definition.json`.
+The definition contains `id`, `title`, and `snapshot` as described above.
+An optional `files` map takes names and paths relative to the definition.
+An optional `documents` map takes names and small JSON documents, such as a
+model catalogue. In a document or in the snapshot inputs,
+`{"$asset":"name"}` resolves to that file's shared URL and
+`{"$sha256":"name"}` resolves to its digest. Documents can refer to files and
+previously defined documents. The command installs assets by content digest and
+updates the catalogue atomically. Use `--catalogue` and `--scenes-dir` for a
+different shared store.

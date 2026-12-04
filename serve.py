@@ -4658,6 +4658,16 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if self.mounted_package(parsed.path):
             return self.send_klein_weight(parsed.path)
+        if parsed.path in ("/", "/index.html"):
+            params = parse_qs(parsed.query)
+            if params.get("workspace") == ["materials"]:
+                selection = {name: params[name][0] for name in ("entry", "snapshot") if name in params}
+                target = "/material-library.html" + ("?" + urlencode(selection) if selection else "")
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         if parsed.path == "/api/workbench-experiments":
             from workbench_experiments import discover_experiments, experiment_catalogue
             try:

@@ -4,7 +4,7 @@ function isLoopbackOrigin(value) {
   if (typeof value !== 'string') return false;
   try {
     const url = new URL(value);
-    return url.origin === value && url.protocol === 'http:' && url.hostname === '127.0.0.1';
+    return url.origin === value && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
   } catch {
     return false;
   }
@@ -18,10 +18,13 @@ export function isLibraryCamera(view) {
     && Number.isFinite(view.fov) && view.fov > 0 && view.fov < 180;
 }
 
-export function makeLibraryView(runtime, origin, view) {
+export const isLibraryInputs = value => !!value && typeof value === 'object' && !Array.isArray(value);
+
+export function makeLibraryView(runtime, origin, view, inputs) {
   const url = new URL(runtime);
   if (isLoopbackOrigin(origin)) url.searchParams.set('library_origin', origin);
   if (isLibraryCamera(view)) url.searchParams.set('library_view', JSON.stringify(view));
+  if (isLibraryInputs(inputs)) url.searchParams.set('experiment_inputs', JSON.stringify(inputs));
   return url.href;
 }
 
@@ -41,19 +44,23 @@ export function readLibraryView(address) {
 export function acceptLibraryCamera(event, active) {
   return event.source === active.frame.contentWindow && event.origin === new URL(active.url).origin
     && event.data?.type === MESSAGE && event.data.experiment === active.experiment
-    && isLibraryCamera(event.data.view);
+    && isLibraryCamera(event.data.view) && isLibraryInputs(event.data.inputs);
 }
 
-export function connectMaterialLibrary({readExperiment, readView, writeView, onChange}) {
+export function connectMaterialLibrary({readSetup, readView, writeView, onChange}) {
   const frame = readLibraryView(location.href);
   if (!frame) return;
   if (frame.view) writeView(frame.view);
   if (window.parent === window) return;
-  const send = () => window.parent.postMessage({type:MESSAGE, experiment:readExperiment(), view:readView()}, frame.origin);
+  const send = () => {
+    const {id:experiment, inputsText} = readSetup();
+    if (experiment) window.parent.postMessage({type:MESSAGE, experiment, inputs:JSON.parse(inputsText), view:readView()}, frame.origin);
+  };
   let timer;
   onChange(() => {
     clearTimeout(timer);
     timer = setTimeout(send, 150);
   });
   send();
+  return send;
 }

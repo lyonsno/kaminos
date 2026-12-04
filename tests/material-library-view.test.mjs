@@ -10,3 +10,9 @@ assert.equal(readLibraryView(address.replace('127.0.0.1%3A8671', 'other.example'
 const bad = new URL(address);
 bad.searchParams.set('library_view', JSON.stringify({...view, position:[null,2,3]}));
 assert.deepEqual(readLibraryView(bad), {origin:'http://127.0.0.1:8671', view:null});
+
+for (const origin of ['http://localhost:8671','http://[::1]:8671']) {
+  assert.deepEqual(readLibraryView(makeLibraryView(address,origin,view)), {origin,view});
+}
+const setup = new URL(makeLibraryView(address,'http://localhost:8671',view,{mode:'compare',load:.64}));
+assert.deepEqual(JSON.parse(setup.searchParams.get('experiment_inputs')), {mode:'compare',load:.64});
