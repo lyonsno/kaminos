@@ -14,9 +14,10 @@ function furrow(cycles) {
 
 // Relief stays in receiver coordinates and is filtered when a pixel covers
 // several grains. Packing changes the lighting even on a freshly landed pad.
-export function applyPacking(material,pitch,moment=null) {
+export function applyPacking(material,pitch,moment=null,relief=true) {
   const p=attribute('ashPacking','float').clamp(0,1);
   material.roughnessNode=mix(.96,.59,p);
+  if (!relief) return material;
   const coord=positionLocal.xz.div(pitch);
   const a=coord.x.mul(2.31).add(coord.y.mul(1.73));
   const b=coord.y.mul(3.17).sub(coord.x.mul(1.23));
@@ -31,7 +32,7 @@ export function applyPacking(material,pitch,moment=null) {
   return material;
 }
 
-export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null) {
+export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
   let moment, tone=float(1);
   if (map) {
@@ -80,6 +81,6 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null) 
     .add(cos(along.mul(1.29).sub(across.mul(2.37))).mul(.22)).add(.51);
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
-  if (packing) applyPacking(material,pitch,moment);
+  if (packing) applyPacking(material,pitch,moment,packingRelief);
   return applyDepositFringe(material);
 }

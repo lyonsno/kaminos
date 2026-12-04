@@ -60,9 +60,12 @@ export default {
         throw error;
       }
     }
+    // Ordinary contact closes pore space just as it does in the packing study.
+    // The matched crossing-history control keeps its original loose beds.
+    const poreFraction=crossings && !shoes ? 0 : .25;
     const makeField = () => kilnField
-      ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4})
-      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings,poreFraction:packing ? .25 : 0, receivers:study ? [study.receiver] : []});
+      ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4,poreFraction})
+      : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings,poreFraction, receivers:study ? [study.receiver] : []});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
@@ -87,7 +90,7 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const surface = createSupportPatchSurface();
+    const surface = createSupportPatchSurface({packingRelief:packing});
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
     let flakes = null, flakeCapacity = 0;
@@ -160,7 +163,7 @@ export default {
         if (transferButton) transferButton.disabled=stage!=='prepared';
         if (pressButton) pressButton.disabled=stage!=='transferred'||field.active();
       } else if (status && shoes) {
-        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.removed*1e6).toFixed(1)+' × 10⁻⁶ volume displaced on last contact' : (comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right');
+        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : (comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right');
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };

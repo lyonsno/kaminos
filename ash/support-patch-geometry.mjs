@@ -44,7 +44,7 @@ export function supportPatchTile(field, support, i, j) {
       positions.push(u + rail.x, rail.y + radius * Math.cos(angle), z);
       minZ = Math.min(minZ, z);
       maxZ = Math.max(maxZ, z);
-    } else positions.push(u, h + .0002, v);
+    } else positions.push(u, h, v);
   }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const a = i + j * stride, b = a + 1, c = a + stride, d = c + 1;

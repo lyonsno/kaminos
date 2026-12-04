@@ -23,12 +23,17 @@ export function remainingCeiling(mark,thickness,k) {
 export function coatingFraction(quad,k,ceiling) {
   if (ceiling===Infinity) return 1;
   const u=(k%imprintSide+.5)/imprintSide, v=(Math.floor(k/imprintSide)+.5)/imprintSide;
-  const base=triangleHeight(quad.bare,u,v), top=triangleHeight(quad.top,u,v);
+  const base=triangleHeight(quad.bare,u,v), top=coatingTop(quad,u,v);
   return top>base ? Math.max(0,Math.min(1,(ceiling-base)/(top-base))) : 0;
 }
 
-export function coatingHeight(quad,u,v,fraction) {
+function coatingTop(quad,u,v) {
   const top=triangleHeight(quad.top,u,v);
+  return quad.crown ? top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5))) : top;
+}
+
+export function coatingHeight(quad,u,v,fraction) {
+  const top=coatingTop(quad,u,v);
   if (fraction===1) return top;
   const base=triangleHeight(quad.bare,u,v);
   return base+(top-base)*fraction;
@@ -37,7 +42,7 @@ export function coatingHeight(quad,u,v,fraction) {
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad ? Math.min(...quad.bare) : base;
-  const high=quad ? Math.max(...quad.top) : base+thickness+(old?.peak ?? 0);
+  const high=quad ? Math.max(...quad.top,coatingTop(quad,.5,.5)) : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};

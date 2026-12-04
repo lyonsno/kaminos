@@ -522,3 +522,40 @@ test('intact ash on a continuous roof shares its lighting normal along a sloped 
     assert.ok(Math.max(...slopes)-Math.min(...slopes)<1e-6,'adjacent unbroken coating quads shade as a single surface');
   } finally {draw.dispose();}
 });
+
+test('the powder at a dry floor boundary rests on its receiver and an isolated strand still rises', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const f=createFlumpf({rail:null,tileSize:.16,depth:2});
+  f.add('floor',.06,.06,.016*.04**2);
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(f);
+    const v=draw.root.children.flatMap(m=>{
+      const a=m.geometry.attributes.position;
+      return Array.from({length:a.count},(_,k)=>[a.getX(k),a.getY(k),a.getZ(k)]);
+    });
+    const yAt=(x,z)=>Math.max(...v.filter(p=>Math.abs(p[0]-x)<1e-6&&Math.abs(p[2]-z)<1e-6).map(p=>p[1]));
+    assert.ok(Math.abs(yAt(.04,.04))<.0001,'the exposed perimeter should meet the floor');
+    assert.ok(yAt(.06,.06)>.003,'the deposit must retain a raised core');
+  }finally{draw.dispose();}
+});
+
+test('a sparse raised coat meets the measured slope at its rim and still receives contact at its crown', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const y=(x,z)=>.33+.38*x+.25*z;
+  const f=createFlumpf({rail:null,receivers:[{id:'lip',pitch:.04,minX:0,minZ:0,width:6,depth:6,sample:y}]});
+  f.depositColumn(.02,.10,.012*.04**2,.7);
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(f);draw.root.updateMatrixWorld(true);
+    for(const [x,z,kind] of [[.00001,.08001,'edge'],[.02,.10,'crown'],[.012,.106,'middle']]){
+      const hit=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(draw.root,true)[0];
+      assert.ok(hit);
+      const depth=hit.point.y-y(x,z);
+      if(kind==='edge') assert.ok(Math.abs(depth)<.00012,'the visible lip should touch the actual inclined support');
+      if(kind==='crown') assert.ok(depth>.002,'the occupied centre remains raised');
+      assert.ok(Math.abs(f.column(x,z,1).y-hit.point.y)<1e-6,'fallout and drawing use the same reconstructed surface');
+    }
+  }finally{draw.dispose();}
+});
