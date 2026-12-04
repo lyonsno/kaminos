@@ -65,7 +65,10 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     const touches=bottom<=top+1e-8;
     contact ||= touches;
     const excess=top-Math.max(localBase,bottom);
-    const cut=excess>1e-8 ? Math.min(depth,excess) : 0;
+    // The tapered top describes the visible proportion of a raised column.
+    // Clearing it to bare support must debit all material held by that probe.
+    const cut=excess>1e-8
+      ? (quad ? depth*Math.min(1,excess/(top-localBase)) : Math.min(depth,excess)) : 0;
     if (depth-cut>1e-8 && (slip.weight>0 || old?.shear)) {
       // Two doubled-angle moments carry both axial direction and strength.
       // Crossing work blends by rubbing distance; fresh excavation erases

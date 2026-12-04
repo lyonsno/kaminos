@@ -161,7 +161,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       // Both surfaces share the triangulation. A center-height sample is
       // unable to represent either half of a sloped cell.
       const baseY = triangleHeight(bare,dx,dz);
-      let ashY=Infinity;
+      let ashY=baseY;
       if (candidate.thickness) {
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);

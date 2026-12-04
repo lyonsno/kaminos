@@ -127,3 +127,18 @@ test('a raised runner compacts the bed even when another foot reaches bare groun
   near(f.height('floor',.01,-.07),0);
   assert.ok(f.packingAt('floor',.01,.07)>0,'the shallow runner kneads the ash beneath its own path');
 });
+
+test('pressing a tapered raised deposit flush accounts for the entire retained column',()=>{
+  const pitch=.04,amount=.012*pitch**2;
+  const f=createFlumpf({rail:null,poreFraction:.25,floorHistory:true,
+    receivers:[{id:'lip',minX:0,minZ:0,pitch,width:6,depth:6,sample:()=>.25}]});
+  assert.equal(f.column(.10,.10).y,.25,'an unbounded downward query returns the height of bare metal');
+  f.depositColumn(.10,.10,amount,1);
+  const from=[.10,.31,.10],to=[.10,.25,.10];
+  const first=stroke(f,from,to);
+  near(first.removed+first.compacted,amount);
+  near(f.footprints[0].locate(.10,.10).thickness,0);
+  near(f.volume(),amount);
+  const second=stroke(f,from,to);
+  near(second.compacted+second.removed,0);
+});

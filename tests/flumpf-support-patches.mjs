@@ -559,3 +559,12 @@ test('a sparse raised coat meets the measured slope at its rim and still receive
     }
   }finally{draw.dispose();}
 });
+
+test('unbounded fallout finds the upper bare receiver even when the lower one is registered last',()=>{
+  const receiver=(id,y)=>({id,pitch:.04,minX:0,minZ:0,width:4,depth:4,sample:()=>y});
+  const field=createFlumpf({rail:null,receivers:[receiver('upper',.6),receiver('lower',.3)]});
+  const hit=field.column(.06,.06);
+  assert.equal(hit.surface.id,'upper');
+  assert.equal(hit.y,Math.fround(.6));
+  assert.equal(field.column(.06,.06,.4).surface.id,'lower');
+});
