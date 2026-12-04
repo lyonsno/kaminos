@@ -123,6 +123,20 @@ class WorkspaceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Invalid training attempt"):
                 workspace.start_library_run(digest,"train","../elsewhere",lambda:config)
 
+    def test_first_run_uses_bundled_recipe_in_empty_library(self):
+        lib = self.root / "empty"
+        with patch.dict(workspace.os.environ, {"KAMINOS_TRAIN_LIBRARY": str(lib)}), \
+             patch.object(workspace, "library_runtime", return_value=({}, {})), \
+             patch.object(workspace, "submit_training", return_value={"selected": "example", "jobId": "abc"}) as submit:
+            result = workspace.start_library_run("example", "train", "b"*32, lambda: {})
+            self.assertEqual(result["run"]["jobId"], "abc")
+            recipe = workspace.read(submit.call_args.args[2]["manifest"]["path"])
+            self.assertTrue(recipe["fixtures"])
+            self.assertEqual(recipe["backend"], "webgpu")
+            self.assertIsNone(submit.call_args.args[4])
+            with self.assertRaises(ValueError):
+                workspace.start_library_run("example", "resume", "b"*32, lambda: {})
+
     def test_malformed_persisted_record_returns_json(self):
         from email.message import Message
         import serve

@@ -4669,7 +4669,10 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
                 if not 0 < size <= 256:
                     raise ValueError()
                 data = json.loads(self.rfile.read(size))
-                if set(data) != ({"digest", "action", "attempt"} if library else {"digest"}) or not re.fullmatch(r"[a-f0-9]{64}", data["digest"]):
+                if set(data) != ({"digest", "action", "attempt"} if library else {"digest"}):
+                    raise ValueError()
+                first_run = library and data["action"] == "train" and data["digest"] == "example"
+                if not first_run and not re.fullmatch(r"[a-f0-9]{64}", data["digest"]):
                     raise ValueError()
                 requested = data["digest"]
             except (TypeError, KeyError, ValueError):

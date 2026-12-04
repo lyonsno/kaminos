@@ -120,7 +120,7 @@ def reconcile_submission(directory, state):
             except FileNotFoundError:
                 continue  # Greenroom moved the job between buckets during inspection.
             if (request.get("output_dir") == str(directory) and request.get("agent_id") == "kaminos-train-tab"
-                    and request.get("route_identity") == "kaminos/q4-training-resume"
+                    and request.get("route_identity") == state.get("routeIdentity", "kaminos/q4-training-resume")
                     and request.get("command_argv") == state.get("argv")
                     and request.get("job_id") == request_path.parent.name):
                 return dict(state, status="queued", jobId=request["job_id"])
@@ -257,11 +257,12 @@ def submit_training(config, profile, report, directory, resume_digest, *, librar
             argv.extend(["--runner", str(root / TRAINER / "training-runner.mjs")])
         if profile.get("jaxModule"):
             argv.extend(["--jax-module", profile["jaxModule"]])
+        route = "kaminos/q4-training-resume" if resume_digest else "kaminos/q4-training"
         cmd = [config["greenroomBin"], "--queue-dir", config["queueDir"], "submit-command", "--agent-id",
                "kaminos-train-tab", "--repo-root", str(root), "--cwd", str(root), "--output-dir", str(directory),
-               "--output-class", "final", *(["--env", "KAMINOS_TRAIN_LIBRARY=" + str(library)] if library else []), "--cooperative-checkpoint", "--route-identity", "kaminos/q4-training-resume", "--", *argv]
+               "--output-class", "final", *(["--env", "KAMINOS_TRAIN_LIBRARY=" + str(library)] if library else []), "--cooperative-checkpoint", "--route-identity", route, "--", *argv]
         receipt = {"status": "submitting", "queueDir": config["queueDir"], "argv": argv,
-                   "resumeDigest": resume_digest, "selected": selected}
+                   "resumeDigest": resume_digest, "selected": selected, "routeIdentity": route}
         write(directory / "submission.json", receipt)
         try:
             submitted = subprocess.run(cmd, capture_output=True, text=True)
@@ -385,11 +386,16 @@ def start_library_run(digest, action, attempt, configure_queue):
     if action not in {"train", "resume"}:
         raise ValueError("Unknown training action")
     directory = library_job(attempt)
-    report = library_report(digest)
-    ck = inspect_report(report)
     resume = action == "resume"
-    if resume and ck["status"] != "checkpointed":
-        raise ValueError("All updates are complete")
+    if digest == "example" and not resume:
+        manifest = Path(__file__).resolve().parent / TRAINER / "first-projection.json"
+        report = {"manifest": {"path": str(manifest)}, "source": {"jax": "installed"},
+                  "backend": {"vendor": runtime_settings().get("expectedVendor", "apple")}}
+    else:
+        report = library_report(digest)
+        ck = inspect_report(report)
+        if resume and ck["status"] != "checkpointed":
+            raise ValueError("All updates are complete")
     config, profile = library_runtime(report, configure_queue, resume)
     result = submit_training(config, profile, report, directory, digest if resume else None,
                              library=library_root(), selected=digest)

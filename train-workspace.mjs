@@ -19,6 +19,8 @@ async function select(digest) {
   const v=++version;
   selected=digest; current=null; el('details').hidden=true; el('results').replaceChildren();
   el('sample').disabled=true; el('registration').textContent=digest?'Reading checkpoint…':'No checkpoints saved yet. Completed and paused training runs appear here automatically.';
+  el('first').hidden=Boolean(digest);
+  el('first').disabled=busy;
   if(!digest)return;
   const payload=await api('?digest='+digest);
   if(v!==version)return;
@@ -30,6 +32,7 @@ async function select(digest) {
   el('location').textContent=ck.file; actions();
 }
 function actions() {
+  el('first').disabled=busy;
   if(!current)return;
   const {checkpoint,unavailable}=current;
   el('resume').hidden=checkpoint.status==='completed';
@@ -58,23 +61,24 @@ async function track(id) {
   if(!run)throw Error('This attempt has no saved queue receipt.');
   const progress=run.progress?.update;
   el('job').textContent=['Training run',run.jobId,run.status,progress!=null?'update '+progress:null,run.error].filter(Boolean).join(' · ');
-  if(['completed','failed','cancelled','unverified'].includes(run.status)){
+  if(['completed','failed','cancelled'].includes(run.status)){
     busy=false; actions();localStorage.removeItem('kaminos.train.attempt');
     if(run.status==='completed')await load(run.checkpoint.digest);
   }else{
     busy=true;actions();setTimeout(()=>track(id).catch(problem),2000);
   }
 }
-async function start(action) {
-  if(busy||!selected)return;
+async function start(action, digest=selected) {
+  if(busy||!digest)return;
   busy=true; actions();
   const id=crypto.randomUUID().replaceAll('-','');
   localStorage.setItem('kaminos.train.attempt',id);
   try{
-    await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest:selected,action,attempt:id})});
+    await api('',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest,action,attempt:id})});
     await track(id);
   }catch(error){busy=false;actions();problem(error);}
 }
+el('first').onclick=()=>start('train','example');
 el('train').onclick=()=>start('train');
 el('resume').onclick=()=>start('resume');
 el('library').onchange=()=>select(el('library').value).catch(problem);
@@ -106,6 +110,6 @@ el('file').onchange=async e=>{
 try {
   await load();
   const id=localStorage.getItem('kaminos.train.attempt');
-  if(id)await track(id);
+  if(id)await track(id).catch(problem);
   setInterval(()=>{if(!document.hidden)load(selected,true).catch(problem);},5000);
 }catch(error){problem(error);}
