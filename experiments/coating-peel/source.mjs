@@ -186,3 +186,4 @@ export function createCoatingPeel({cycle=1,peakLoad=1}={}) {
 }
 
 export const coatingFinish = {palette, enamel, under, primer, oxide};
+export {chalk, oxideGrain};
