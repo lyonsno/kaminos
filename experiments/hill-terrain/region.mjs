@@ -10,6 +10,31 @@ function rand(seed){
  let s=seed>>>0;
  return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
 }
+// Equal-area cells exchange only loose mantle. A cliff can remain steep once
+// its upper cell is bare. Opposed sweep directions avoid a persistent grid bias.
+function settleMantle(g){
+ const {n,heights,cover,bed,dx}=g,face=.9*dx,diagonal=face*Math.SQRT2;
+ for(let i=0;i<cover.length;i++)heights[i]=bed[i]+cover[i];
+ function transfer(a,b,limit){
+  if(heights[a]<heights[b])[a,b]=[b,a];
+  const excess=heights[a]-heights[b]-limit;
+  if(excess<=.001||cover[a]<=1e-10)return false;
+  const move=Math.min(cover[a],.5*excess);
+  cover[a]-=move;cover[b]+=move;heights[a]=bed[a]+cover[a];heights[b]=bed[b]+cover[b];return true;
+ }
+ let changed=true,reverse=false;
+ while(changed){
+  changed=false;
+  for(let k=0;k<cover.length;k++){
+   const i=reverse?cover.length-1-k:k,x=i%n,below=i+n<cover.length;
+   if(x+1<n&&transfer(i,i+1,face))changed=true;
+   if(below&&transfer(i,i+n,face))changed=true;
+   if(below&&x+1<n&&transfer(i,i+n+1,diagonal))changed=true;
+   if(below&&x>0&&transfer(i,i+n-1,diagonal))changed=true;
+  }
+  reverse=!reverse;
+ }
+}
 function makeRegion(seed,material){
  const L=32,n=65,dx=L/n,area=dx*dx,N=n*n,r=rand(seed),ph=Array.from({length:8},()=>r()*Math.PI*2);
  const g={n,dx,dz:dx,x0:(dx-L)/2,z0:(dx-L)/2,area,bed:new Float64Array(N),cover:new Float64Array(N),
@@ -53,6 +78,7 @@ function makeRegion(seed,material){
   g.cover[i]=loose-mobile;if(j>=0)load[j]+=mobile;
   g.heights[i]=g.bed[i]+g.cover[i];
  }
+ settleMantle(g);
  const blocks=[];
  // The joint spacing defines a fabric over the whole bed. Exposed remnants
  // of its competent courses enter as explicit rock above the weathered matrix.
@@ -97,7 +123,8 @@ function transport(g,routing,through,material){
    deposits[i]+=loose-carry;load[j]+=carry;
   }
  }
- for(let i=0;i<load.length;i++){g.cover[i]+=deposits[i];g.heights[i]=g.bed[i]+g.cover[i];}
+ for(let i=0;i<load.length;i++)g.cover[i]+=deposits[i];
+ settleMantle(g);
  return {eroded,exported,deposited:sum(deposits)*g.area};
 }
 export function regionHistory({geology='ledge',climate='burst',seed=47,pile='retained'}={},notify){

@@ -52,17 +52,34 @@ export function settleBlocks(g,blocks,released,notify=()=>{}){
   body.position.set(...block.pose.slice(0,3));body.quaternion.set(...block.pose.slice(3));
   body.sleepSpeedLimit=.09;body.sleepTimeLimit=.55;world.addBody(body);return body;
  });
+ // A contact solver can alternate vertical velocities at a stable pose.
+ // Sleep on continuous support and a bounded swept shape as well as Cannon's
+ // velocity criterion. A sliding, rotating or unsupported slab stays active.
+ const anchors=new Map(),supported=new Set(),floor=g.heights.reduce((a,b)=>Math.min(a,b),Infinity);
  const gone=new Set(),history=[];
  const poses=()=>bodies.map((b,i)=>gone.has(i)?null:[...b.position.toArray(),...b.quaternion.toArray()]);
  history.push(poses());let step=0;
  while(bodies.some((b,i)=>released[i]&&!gone.has(i)&&b.sleepState!==C.Body.SLEEPING)){
-  world.step(1/90);step++;
+  world.step(1/90);step++;supported.clear();
+  for(const contact of world.contacts){
+   if(contact.ni.y<-.4)supported.add(contact.bi);
+   if(contact.ni.y>.4)supported.add(contact.bj);
+  }
   for(let i=0;i<bodies.length;i++){
    const b=bodies[i];if(!released[i]||gone.has(i))continue;
    if(!Number.isFinite(b.position.lengthSquared()+b.quaternion.w))throw Error('Nonfinite rockfall state');
    const r=b.boundingRadius,p=b.position;
-   if(p.x+r<g.x0||p.x-r>g.x0+(g.n-1)*g.dx||p.z+r<g.z0||p.z-r>g.z0+(g.n-1)*g.dz){
-    world.removeBody(b);gone.add(i);
+   if(p.y+r<floor||p.x+r<g.x0||p.x-r>g.x0+(g.n-1)*g.dx||p.z+r<g.z0||p.z-r>g.z0+(g.n-1)*g.dz){
+    world.removeBody(b);gone.add(i);anchors.delete(b);continue;
+   }
+   if(!supported.has(b)||b.sleepState===C.Body.SLEEPING){anchors.delete(b);continue;}
+   const a=anchors.get(b),q=b.quaternion;
+   const dot=a?Math.abs(q.x*a.q.x+q.y*a.q.y+q.z*a.q.z+q.w*a.q.w):0;
+   const swept=a?p.distanceTo(a.p)+2*r*Math.sqrt(Math.max(0,1-dot*dot)):Infinity;
+   if(swept>.004){
+    anchors.set(b,{p:p.clone(),q:q.clone(),step});
+   }else if(step-a.step>=90){
+    b.sleep();anchors.delete(b);
    }
   }
   if(step%9===0)history.push(poses());

@@ -74,3 +74,15 @@ test('four regional histories conserve both storms and use the actual landings a
  assert.ok(other.frames.at(-1).budget.rain>0&&Math.abs(other.frames.at(-1).budget.residual)<1e-7);
  assert.throws(()=>regionHistory({geology:'meadow'}),/recipe/);
 });
+test('loose soil slumps off an unsupported face while exposed rock may stand steep',async()=>{
+ const {regionHistory}=await import('../experiments/hill-terrain/region.mjs');
+ const h=regionHistory({geology:'friable',climate:'steady'}),{n,dx}=h.grid;
+ for(const f of h.frames)for(let z=0;z<n;z++)for(let x=0;x<n;x++){
+  const i=z*n+x;
+  for(const j of [x+1<n?i+1:i,z+1<n?i+n:i]){
+   const [high,low]=f.heights[i]>=f.heights[j]?[i,j]:[j,i];
+   if(f.cover[high]>.001)assert.ok(f.heights[high]-f.heights[low]<=.9*dx+.002,
+    'unsupported soil at '+x+','+z+' in stage '+f.stage);
+  }
+ }
+});
