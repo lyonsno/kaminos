@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -151,7 +153,7 @@ def run_status(directory, *, locked=False):
     job = result["jobId"]
     report = directory / "training-report.json"
     queue = Path(result["queueDir"])
-    expected_digest = directory.name
+    expected_digest = result.get("resumeDigest", directory.name)
     seen = set()
     while job not in seen:
         seen.add(job)
@@ -231,26 +233,35 @@ def checkpoint_workspace(configure_queue, requested=None):
         return result
     if requested is None:
         return result
+    return dict(result, run=submit_training(config, profile, report, directory, checkpoint["digest"]))
+
+
+def submit_training(config, profile, report, directory, resume_digest, *, library=None, selected=None):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "submit.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         existing = run_status(directory, locked=True)
         if existing:
-            return dict(result, run=existing)
+            return existing
         root = Path(profile["trainerRoot"]).resolve()
         py = profile["greenroomPython"]
         out = directory / "training-report.json"
         callback = [py, str(Path(__file__).resolve()), str(directory)]
-        argv = [py, str(root / TRAINER / "training-greenroom.py"), "--manifest", report["manifest"]["path"],
-                "--resume", report["checkpoint"]["path"], "--out", str(out), "--chrome", profile["chrome"],
-                "--node", shutil.which(profile.get("node", "node")), "--expected-vendor", checkpoint["vendor"],
+        argv = [py, str(Path(__file__).resolve().parent / TRAINER / "training-greenroom.py") if library else str(root / TRAINER / "training-greenroom.py"), "--manifest", report["manifest"]["path"],
+                "--out", str(out), "--chrome", profile["chrome"],
+                "--node", shutil.which(profile.get("node", "node")), "--expected-vendor", report["backend"]["vendor"],
                 "--on-submitted", json.dumps(callback)]
+        if resume_digest:
+            argv.extend(["--resume", report["checkpoint"]["path"]])
+        if library:
+            argv.extend(["--runner", str(root / TRAINER / "training-runner.mjs")])
         if profile.get("jaxModule"):
             argv.extend(["--jax-module", profile["jaxModule"]])
         cmd = [config["greenroomBin"], "--queue-dir", config["queueDir"], "submit-command", "--agent-id",
                "kaminos-train-tab", "--repo-root", str(root), "--cwd", str(root), "--output-dir", str(directory),
-               "--output-class", "final", "--cooperative-checkpoint", "--route-identity", "kaminos/q4-training-resume", "--", *argv]
-        receipt = {"status": "submitting", "queueDir": config["queueDir"], "argv": argv}
+               "--output-class", "final", *(["--env", "KAMINOS_TRAIN_LIBRARY=" + str(library)] if library else []), "--cooperative-checkpoint", "--route-identity", "kaminos/q4-training-resume", "--", *argv]
+        receipt = {"status": "submitting", "queueDir": config["queueDir"], "argv": argv,
+                   "resumeDigest": resume_digest, "selected": selected}
         write(directory / "submission.json", receipt)
         try:
             submitted = subprocess.run(cmd, capture_output=True, text=True)
@@ -267,7 +278,128 @@ def checkpoint_workspace(configure_queue, requested=None):
                 if submitted.stderr.strip():
                     receipt["error"] = submitted.stderr.strip()
         write(directory / "submission.json", receipt)
-        return dict(result, run=receipt)
+        return receipt
+
+
+def library_root():
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return Path(os.environ.get("KAMINOS_TRAIN_LIBRARY") or data / "kaminos/training").resolve()
+
+
+def library_report(digest):
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("Choose a saved checkpoint")
+    folder = library_root() / "checkpoints" / digest
+    report = read(folder / "report.json")
+    if (report["checkpoint"]["sha256"] != digest or Path(report["checkpoint"]["path"]).resolve() != folder / "checkpoint.json"
+            or Path(report["manifest"]["path"]).resolve() != folder / "manifest.json"):
+        raise ValueError("Stored report does not match the selected library entry")
+    return report
+
+
+def library_index():
+    root = library_root()
+    entries, issues = [], []
+    for path in (root / "checkpoints").glob("*/report.json"):
+        if not re.fullmatch("[a-f0-9]{64}", path.parent.name):
+            continue
+        try:
+            r = library_report(path.parent.name)
+            entries.append({"digest": path.parent.name, "update": r["progress"]["update"], "total": r["progress"]["total"],
+                            "projection": r["backend"]["projection"], "status": r["status"], "saved": path.stat().st_mtime})
+        except (ValueError, KeyError, OSError, TypeError) as error:
+            issues.append(f"{path.parent.name}: {error}")
+    entries.sort(key=lambda item: (item["saved"], item["digest"]), reverse=True)
+    chat = os.environ.get("KAMINOS_CHAT_URL") or runtime_settings().get("chatUrl")
+    if chat:
+        parsed = urlsplit(chat)
+        if parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("KAMINOS_CHAT_URL must be a local chat page")
+    return {"entries": entries, "issues": issues, "chatUrl": chat}
+
+
+def runtime_settings():
+    if os.environ.get("KAMINOS_TRAIN_PROFILE"):
+        return read(os.environ["KAMINOS_TRAIN_PROFILE"])
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kaminos/training.json"
+    return read(config) if config.exists() else {}
+
+
+def library_runtime(report, configure_queue, resume):
+    # Execution paths come from this checkout or the operator's own configuration.
+    # A saved report supplies data and identity, never an executable.
+    trusted = runtime_settings()
+    root = Path(__file__).resolve().parent
+    if resume and trusted.get("trainerRoot"):
+        pinned = Path(trusted["trainerRoot"]).resolve()
+        if subprocess.check_output(["git", "-C", str(pinned), "rev-parse", "HEAD"], text=True).strip() == report["source"]["commit"]:
+            root = pinned
+    config = configure_queue()
+    if not config:
+        raise ValueError("Install Greenroom to run training")
+    python = trusted.get("greenroomPython") or os.environ.get("KAMINOS_GREENROOM_PYTHON")
+    if not python:
+        python = str(Path(config["greenroomBin"]).resolve().with_name("python"))
+    chrome = trusted.get("chrome") or os.environ.get("KAMINOS_BROWSER") or shutil.which("chrome-headless-shell")
+    if not chrome or not os.access(chrome, os.X_OK) or "/Google Chrome.app/" in str(Path(chrome).resolve()):
+        raise ValueError("Set KAMINOS_BROWSER to a Chrome for Testing executable")
+    if not shutil.which(python) or not shutil.which(trusted.get("node", "node")):
+        raise ValueError("Configure the Greenroom Python and Node executables")
+    profile = dict(trusted, trainerRoot=str(root), chrome=chrome, greenroomPython=python)
+    if not (root / TRAINER / "node_modules/puppeteer-core/package.json").is_file():
+        raise ValueError("Install the trainer dependencies in " + str(root / TRAINER))
+    if isinstance(report["source"]["jax"], dict):
+        bundle = trusted.get("jaxModule") or os.environ.get("KAMINOS_TRAIN_JAX_MODULE")
+        if not bundle or hashlib.sha256(Path(bundle).read_bytes()).hexdigest() != report["source"]["jax"]["sha256"]:
+            raise ValueError("Configure the matching JAX runtime bundle for this recipe")
+        profile["jaxModule"] = bundle
+    else:
+        profile.pop("jaxModule", None)
+    if resume:
+        validate_runtime(profile, report)
+    return config, profile
+
+
+def library_selection(digest, configure_queue):
+    report = library_report(digest)
+    ck = inspect_report(report)
+    issues = {}
+    for action in ("train", "resume"):
+        if action == "resume" and ck["status"] == "completed":
+            issues[action] = "All updates are complete."
+            continue
+        try:
+            library_runtime(report, configure_queue, action == "resume")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            issues[action] = str(error)
+    return {"checkpoint": ck, "unavailable": issues}
+
+
+def library_job(attempt):
+    if not isinstance(attempt, str) or not re.fullmatch("[a-f0-9]{32}", attempt):
+        raise ValueError("Invalid training attempt")
+    return library_root() / "runs" / attempt
+
+
+def start_library_run(digest, action, attempt, configure_queue):
+    if action not in {"train", "resume"}:
+        raise ValueError("Unknown training action")
+    directory = library_job(attempt)
+    report = library_report(digest)
+    ck = inspect_report(report)
+    resume = action == "resume"
+    if resume and ck["status"] != "checkpointed":
+        raise ValueError("All updates are complete")
+    config, profile = library_runtime(report, configure_queue, resume)
+    result = submit_training(config, profile, report, directory, digest if resume else None,
+                             library=library_root(), selected=digest)
+    if result.get("selected") != digest or result.get("resumeDigest") != (digest if resume else None):
+        raise ValueError("Attempt belongs to another training request")
+    return {"run": public_run(result)}
+
+
+def public_run(run):
+    return {k: run[k] for k in ("jobId", "selected", "status", "progress", "error", "checkpoint") if k in run} if run else None
 
 
 if __name__ == "__main__":

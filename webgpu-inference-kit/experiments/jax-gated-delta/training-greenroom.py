@@ -88,6 +88,10 @@ def supervise(args):
                 or checkpoint.get('update') != update
                 or digest(checkpoint['path']) != checkpoint.get('sha256')):
             raise RuntimeError('incomplete or corrupted training result')
+        if getattr(args, 'runner', None) and not report.get('library', {}).get('report'):
+            # A pinned older runner completes its normal protocol before archival.
+            importer = Path(__file__).resolve().parents[3] / 'training-library.mjs'
+            subprocess.run([args.node, str(importer), str(child_report)], check=True, capture_output=True)
         record(browser_report=str(child_report), browser_exit=code, memory_released=True)
         return report
     try:
@@ -112,7 +116,7 @@ def supervise(args):
             if saved.get('manifest_sha256') != manifest_hash or digest(saved['path']) != saved['sha256']:
                 raise ValueError('resume manifest/checkpoint bytes changed')
             resume = saved['path']
-        command = [args.node, str(Path(__file__).with_name('training-runner.mjs')),
+        command = [args.node, str(getattr(args, 'runner', None) or Path(__file__).with_name('training-runner.mjs')),
                    '--manifest', str(Path(args.manifest).resolve()), '--out', str(child_report),
                    '--chrome', args.chrome, '--managed', '--expected-vendor', args.expected_vendor,
                    '--invocation-id', invocation]
@@ -208,6 +212,7 @@ def main():
     parser.add_argument('--node', required=True)
     parser.add_argument('--chrome', required=True)
     parser.add_argument('--resume')
+    parser.add_argument('--runner', help='Pinned training runner used for source-matched resume')
     parser.add_argument('--jax-module', help='Exact compiled runtime bundle; its hash is checkpoint identity')
     parser.add_argument('--expected-vendor', default='apple')
     parser.add_argument('--on-submitted', help='JSON argv; stdin future-job descriptor, stdout registration receipt')

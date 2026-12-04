@@ -96,6 +96,33 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(failed["run"]["status"], "failed")
             self.assertIn("executable rejected", failed["run"]["error"])
 
+    def test_library_discovery_and_new_training_without_a_registered_report(self):
+        digest = self.checkpoint["sha256"]
+        lib = self.root / "library"
+        folder = lib / "checkpoints" / digest
+        folder.mkdir(parents=True)
+        for key in ("manifest", "checkpoint"):
+            item = self.report[key]
+            destination = folder / (key + ".json")
+            destination.write_bytes(Path(item["path"]).read_bytes())
+            item["path"] = str(destination)
+        workspace.write(folder / "report.json", self.report)
+        profile = {"trainerRoot": str(self.root), "greenroomPython": sys.executable, "chrome": "/testing/chrome"}
+        config = {"greenroomBin": "greenroom", "queueDir": str(self.root / "queue")}
+        with patch.dict(workspace.os.environ, {"KAMINOS_TRAIN_LIBRARY": str(lib)}, clear=False), \
+             patch.object(workspace, "library_runtime", return_value=(config,profile)), \
+             patch.object(workspace.subprocess, "run", return_value=workspace.subprocess.CompletedProcess([],0,'{"job_id":"abc"}','')) as submit:
+            self.assertEqual(workspace.library_index()["entries"][0]["digest"],digest)
+            self.assertEqual(workspace.library_selection(digest,lambda:config)["checkpoint"]["update"],2)
+            result = workspace.start_library_run(digest, "train", "a"*32, lambda:config)
+            self.assertEqual(result["run"]["jobId"], "abc")
+            argv=submit.call_args.args[0]
+            self.assertNotIn("--resume",argv)
+            self.assertIn("KAMINOS_TRAIN_LIBRARY="+str(lib.resolve()),argv)
+            self.assertEqual(argv[argv.index("--manifest")+1],str(folder/"manifest.json"))
+            with self.assertRaisesRegex(ValueError,"Invalid training attempt"):
+                workspace.start_library_run(digest,"train","../elsewhere",lambda:config)
+
     def test_malformed_persisted_record_returns_json(self):
         from email.message import Message
         import serve

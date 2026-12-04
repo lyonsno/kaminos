@@ -177,5 +177,13 @@ finally{
   input?.close();
   try{if(browser)await browser.close();report.cleanup.browserClosed=true;}catch(e){report.cleanup.error=e.message;report.status='failed';process.exitCode=1;}
   try{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}report.cleanup.serverClosed=true;}catch(e){report.cleanup.serverError=e.message;report.status='failed';process.exitCode=1;}
+  if(['checkpointed','completed'].includes(report.status)){
+    try{
+      const {saveCheckpoint}=await import('../../../training-library.mjs');
+      report.library={report:await saveCheckpoint(report)};
+    }catch(error){
+      report.library={error:error.message};process.exitCode=1;
+    }
+  }
   await persist();emit({event:'terminal',report:output,status:report.status,phase:report.phase,checkpoint:report.checkpoint,cleanup:report.cleanup,error:report.error?.message});
 }

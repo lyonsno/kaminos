@@ -4654,8 +4654,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_klein_weight(urlparse(self.path).path)
         return super().do_HEAD()
 
-    def handle_training_workspace(self, resume=False):
-        from training_workspace import checkpoint_workspace
+    def handle_training_workspace(self, resume=False, library=False):
+        import training_workspace as training
         host = self.headers.get("Host", "")
         if not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host) or self.client_address[0] not in {"127.0.0.1", "::1"}:
             return self.send_json({"error": "Open Train on localhost"}, 403)
@@ -4669,18 +4669,35 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
                 if not 0 < size <= 256:
                     raise ValueError()
                 data = json.loads(self.rfile.read(size))
-                if set(data) != {"digest"} or not re.fullmatch(r"[a-f0-9]{64}", data["digest"]):
+                if set(data) != ({"digest", "action", "attempt"} if library else {"digest"}) or not re.fullmatch(r"[a-f0-9]{64}", data["digest"]):
                     raise ValueError()
                 requested = data["digest"]
             except (TypeError, KeyError, ValueError):
                 return self.send_json({"error": "Expected a checkpoint digest"}, 400)
         try:
-            self.send_json(checkpoint_workspace(greenroom_lease_config, requested))
+            if not library:
+                return self.send_json(training.checkpoint_workspace(greenroom_lease_config, requested))
+            if resume:
+                return self.send_json(training.start_library_run(requested, data["action"], data["attempt"], greenroom_lease_config))
+            query = parse_qs(urlparse(self.path).query)
+            if "attempt" in query:
+                return self.send_json({"run": training.public_run(training.run_status(training.library_job(query["attempt"][0])))})
+            if "digest" in query:
+                digest = query["digest"][0]
+                if "examples" in query:
+                    report = training.library_report(digest)
+                    checkpoint = training.checked_json(report["checkpoint"], "checkpoint")
+                    manifest = training.checked_json(report["manifest"], "manifest")
+                    return self.send_json({"fixtures": manifest["fixtures"], "params": checkpoint["state"]["params"]})
+                return self.send_json(training.library_selection(digest, greenroom_lease_config))
+            self.send_json(training.library_index())
         except (KeyError, AttributeError, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
             self.send_json({"error": str(error)}, 409)
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/library":
+            return self.handle_training_workspace(library=True)
         if parsed.path == "/api/train/checkpoint":
             return self.handle_training_workspace()
         if self.mounted_package(parsed.path):
@@ -4816,6 +4833,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/library":
+            return self.handle_training_workspace(resume=True, library=True)
         if parsed.path == "/api/train/checkpoint":
             return self.handle_training_workspace(resume=True)
         if parsed.path == '/api/preferences':
