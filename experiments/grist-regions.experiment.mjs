@@ -1,6 +1,7 @@
 import {createFinePatch} from '../earth-gpu/fine-patch.mjs';
 import {createWorkedInspection} from './grist-worked-inspection.mjs';
 import {readGritBindings} from '../earth-gpu/worked-earth-integral.mjs';
+import {readClayBonds} from '../earth-gpu/clay-state.mjs';
 import {MIXING_RECIPE} from '../earth-gpu/mixing-recipe.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 import {makeRegionState,regionSummary} from '../earth-gpu/regions.mjs';
@@ -9,10 +10,11 @@ import {installGristTrackpadGrip} from './grist-trackpad-input.mjs';
 import {createPacketView} from '../earth-gpu/packet-view.mjs';
 export default {id:'grist-regions',title:'Grist — two connected material regions',create:createGristRegions};
 
-export async function createGristRegions({host,inputs={},record},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
+export async function createGristRegions({host,inputs={},record,updateInputs},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
  const largeWorked=worked&&inputs.largeWorked===true;
+ const clay=worked&&inputs.clay===true;
  const size=slab?(inputs.slabSize??3):null;
- const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,
+ const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,clay,
   samplesPerRegion:inputs.samplesPerRegion??(worked?96:mixing?MIXING_RECIPE.bed:compaction?3072:1536),
   gritCount:mixing?undefined:inputs.gritCount??(compaction?6:slab?12*size**2:24)});
  const population={...regionSummary(state),grit:state.mineralCount};
@@ -23,7 +25,7 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
  let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,ui,css,uiDocument,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
  let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
  const materialDrags=[],materialFields=[];
- const root=new THREE.Group();root.name=worked?'Worked earth':mixing?'Earth mixture':compaction?'Loose earth bed':slab?'Peelable material slab':'Two connected material regions';root.scale.setScalar(100);
+ const root=new THREE.Group();root.name=clay?'Earth with damp clay':worked?'Worked earth':mixing?'Earth mixture':compaction?'Loose earth bed':slab?'Peelable material slab':'Two connected material regions';root.scale.setScalar(100);
  const toolRadius=compaction?.0034:.0022;
  const tool=new THREE.Mesh(new THREE.SphereGeometry(toolRadius*100,24,16),new THREE.MeshStandardMaterial({color:0x9abbb7,roughness:.3,transparent:true,opacity:.28,depthWrite:false}));tool.name='Forming tool — move to press and drag';tool.position.set(0,.94,.25);
  if(compaction)tool.position.set(-.6,.92,0);
@@ -214,15 +216,21 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
    return inspection.inspect(values);
   },
   returnToShaping:()=>inspection.close(),
-  material(values){if(inspection.active())throw Error('Return to shaping to tune the mixture');solver.control(values);record({kind:'grist.material',value:values});return read();},
+  material(values){
+   if(inspection.active())throw Error('Return to shaping to tune the mixture');
+   solver.control(values);
+   if(clay&&values.clayCohesion!==undefined)updateInputs?.({...inputs,clayCohesion:values.clayCohesion});
+   record({kind:'grist.material',value:values});return read();
+  },
  }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),pause(value){if(typeof value!=='boolean')throw Error('Boolean pause required');paused=value;record({kind:'grist.pause',value});update();return read();},connection(value){solver.control({strength:value});record({kind:'grist.connection',value});return read();},tool({position,radius}={}){if(position){if(position.length!==3||!position.every(Number.isFinite))throw Error('Finite tool position required');tool.position.fromArray(position.map(x=>x*100));}if(radius!==undefined){if(!(radius>0&&Number.isFinite(radius)))throw Error('Positive radius required');tool.scale.setScalar(radius/toolRadius);}host.scene.refreshPresentation(toolAsset);record({kind:'grist.tool',value:toolPose()});return read();},grip(value){if(compaction)throw Error('The compaction bed uses the forming tool');if(value.length!==3||!value.every(Number.isFinite))throw Error('Finite grip displacement required');moveGrip(new THREE.Vector3(...value).multiplyScalar(100).add(gripStart));return read();},advance,async snapshot(){const s=await solver.capture();
   const connections=s.connections.map((_,index)=>{
    const offset=(s.attachments.length+index)*16;
    return {rest:s.linkWords[offset+13],damage:s.linkWords[offset+14]};
-  });return {...s,...(refinement?{fine:refinement.snapshot(s)}:{}),floats:Array.from(s.floats),tets:Array.from(s.tets),triangles:Array.from(s.triangles),ties:Array.from(s.ties),linkWords:Array.from(s.linkWords),connections,...(worked?{gritBindings:readGritBindings(s)}:{}),solver:solver.read()};},frame(){session.setView({position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});return read();}};
+  });return {...s,...(refinement?{fine:refinement.snapshot(s)}:{}),floats:Array.from(s.floats),tets:Array.from(s.tets),triangles:Array.from(s.triangles),ties:Array.from(s.ties),linkWords:Array.from(s.linkWords),connections,...(worked?{gritBindings:readGritBindings(s)}:{}),...(clay?{clayBonds:readClayBonds(s)}:{}),solver:solver.read()};},frame(){session.setView({position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});return read();}};
  try{
   view=createPacketView(renderer,{...state,grainCount:state.mineralCount,packetCount:state.sampleCount+state.crumbCount});root.add(view.group);
   solver=await createRegionSolver({device,state,bodyBuffer:view.bodyBuffer,tetBuffer:view.tetBuffer,linkBuffer:view.linkBuffer,iterations:6,dt:1/480});
+  if(clay&&inputs.clayCohesion!==undefined)solver.control({clayCohesion:inputs.clayCohesion});
   if(mixing)refinement=createFinePatch({
    capture:()=>solver.capture(),
    display:groups=>{view.setFinePatch(groups);if(!disposed)session.redraw();},
@@ -265,10 +273,12 @@ export async function createGristRegions({host,inputs={},record},{slab=false,tra
    inspectButton.title='Pause shaping and render finer material across this tray';
    inspectButton.onclick=()=>void invoke(inspection.active()?'returnToShaping':'inspectIntegral').catch(update);
    ui.append(inspectButton);
-   for(const [label,key] of [['Breakability','breakability'],['Grit uptake','pickup']]){
+   const fields=[['Breakability','breakability'],['Grit uptake','pickup']];
+   if(clay)fields.push(['Clay cohesion','clayCohesion']);
+   for(const [label,key] of fields){
     const row=document.createElement('label'),input=document.createElement('input');
     row.textContent=label+' ';
-    input.type='number';input.min='0';input.max='4';input.step='.05';input.value='1';
+    input.type='number';input.min='0';input.max='4';input.step='.05';input.value=String(solver.read()[key]);
     input.setAttribute('aria-label',label);
     input.oninput=()=>{
      const value=input.valueAsNumber;

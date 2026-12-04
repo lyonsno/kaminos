@@ -1,15 +1,17 @@
 import {MIXING_RECIPE,WORKED_EARTH_RECIPE,LARGE_WORKED_EARTH_RECIPE,placeMixingIngredients} from './mixing-recipe.mjs';
 import {makeEarthState,packMaterial,materialMasses,tetVolume,metric,retainMaterial} from './material.mjs';
+import {CLAY_LINK_KIND,CLAY_LINKS_PER_OWNER} from './clay-state.mjs';
 
 // Two fixed local material lattices. The particles and lattice share one matrix
 // mass budget; particles carry half, and continuum support nodes carry half.
-export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false}={}){
+export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false,clay=false}={}){
  const workedRecipe=worked?(largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
  const recipe=workedRecipe??MIXING_RECIPE;
  gritCount??=mixing?recipe.gravel+recipe.sand:24;
  if(!Number.isSafeInteger(samplesPerRegion)||samplesPerRegion<1||!Number.isSafeInteger(gritCount)||gritCount<1)throw Error('Positive material populations required');
  if(slabSize!==null&&(!Number.isSafeInteger(slabSize)||slabSize<2))throw Error('A slab requires at least two patches per side');
  if(worked&&!mixing)throw Error('Worked earth requires the graded mixing tray');
+ if(clay&&!worked)throw Error('Clay requires the worked earth tray');
  const patchCount=workedRecipe?.clodsAcross??slabSize;
  if(mixing&&(!compaction||gritCount!==recipe.gravel+recipe.sand))throw Error('Mixing requires the graded recipe and a continuous bed');
  if(compaction&&slabSize!==null)throw Error('Compaction requires a continuous bed');
@@ -114,7 +116,10 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
  }
  const bindingStart=attachments.length+connections.length+grips.length;
  const bindings=worked?Array.from({length:gritCount},(_,i)=>bindingStart+i):[];
- const linkWords=new Float32Array((bindingStart+bindings.length)*16),u=new Uint32Array(linkWords.buffer);
+ const clayStart=bindingStart+bindings.length;
+ const clayCrumbCount=clay?Math.floor(crumbCount/2):0;
+ const clayOwners=clay?clayCrumbCount+sampleCount:0;
+ const linkWords=new Float32Array((clayStart+clayOwners*CLAY_LINKS_PER_OWNER)*16),u=new Uint32Array(linkWords.buffer);
  attachments.forEach((a,i)=>{u.set([a.body,...a.nodeIds.slice(0,3)],i*16);u.set([a.nodeIds[3],0,a.region,0],i*16+4);linkWords.set(a.weights,i*16+8);linkWords.set([.42,0,0,0],i*16+12);});
  connections.forEach((c,j)=>{const i=attachments.length+j;u.set([c.a,c.b,0,0,0,1,2,0],i*16);linkWords.set([worked?.25:.75,c.rest,0,0],i*16+12);});
  grips.forEach((a,j)=>{const i=attachments.length+connections.length+j;u.set([a.node,0,0,0,0,2,a.region,0],i*16);linkWords.set(Array.from(floats.subarray(a.node*24,a.node*24+3)),i*16+8);linkWords.set([.8,0,0,0],i*16+12);});
@@ -122,7 +127,15 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
   u[link*16]=grain;
   u[link*16+5]=3;
  });
- return {...packed,preparationHeight:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ]};
+ for(let i=0;i<clayOwners;i++){
+  const body=i<clayCrumbCount?gritCount+i:mobileCount+i-clayCrumbCount;
+  for(let slot=0;slot<CLAY_LINKS_PER_OWNER;slot++){
+   const base=(clayStart+i*CLAY_LINKS_PER_OWNER+slot)*16;
+   u[base]=body;u[base+5]=CLAY_LINK_KIND;
+  }
+ }
+ return {...packed,preparationHeight:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ],
+  ...(clay?{clay,clayStart,clayCrumbCount,clayOwners}:{})};
 }
 export function regionSummary(state){
  const f=state.floats;let matrixMass=0;for(let i=state.mobileCount??state.mineralCount;i<state.grainCount;i++)matrixMass+=f[i*24+23];

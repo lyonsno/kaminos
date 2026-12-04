@@ -2,10 +2,11 @@ import {mixingContactCell} from './mixing-recipe.mjs';
 import {REGION_WGSL} from './region-shader.mjs';
 import {COMPACTION_WGSL,MIXING_WGSL,SLAB_WGSL,packSlabDispatch} from './slab-shader.mjs';
 import {WORKED_EARTH_WGSL} from './worked-earth-shader.mjs';
+import {CLAY_EARTH_WGSL} from './clay-shader.mjs';
 import {retainRegionState} from './regions.mjs';
 export const MAX_CONNECTEDNESS=16;
 
-export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer=null,linkBuffer=null,iterations=6,dt=1/480,gravity=9.81,friction=.65,damping=1.5,shaderCode=state.worked?WORKED_EARTH_WGSL:state.mixing?MIXING_WGSL:state.compaction?COMPACTION_WGSL:state.slabSize?SLAB_WGSL:REGION_WGSL}){
+export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer=null,linkBuffer=null,iterations=6,dt=1/480,gravity=9.81,friction=.65,damping=1.5,shaderCode=state.clay?CLAY_EARTH_WGSL:state.worked?WORKED_EARTH_WGSL:state.mixing?MIXING_WGSL:state.compaction?COMPACTION_WGSL:state.slabSize?SLAB_WGSL:REGION_WGSL}){
  if(!device||!Number.isSafeInteger(iterations)||iterations<1||!(dt>0&&Number.isFinite(dt))||![gravity,friction,damping].every(x=>Number.isFinite(x)&&x>=0))throw Error('Valid GPU device and physical solver settings required');
  const owned=[],count=state.floats.length/24,grainCount=state.grainCount,cell=state.mixing?mixingContactCell(state.floats,grainCount):state.radius*4.2,materialColors=state.materialColors??0,slots=materialColors+1;
  const slab=state.slabSize||state.compaction?packSlabDispatch(state):null;
@@ -25,13 +26,19 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
  try{
   device.pushErrorScope('validation');
   bodies??=allocate(state.floats.byteLength,'Earth resident Lagrangian bodies');device.queue.writeBuffer(bodies,0,state.floats);
-  const regionLinks=linkBuffer??allocate(state.linkWords.byteLength,'Persistent regional connection history'),regionControl=allocate(48,'Regional hand and connection controls',GPUBufferUsage.UNIFORM);device.queue.writeBuffer(regionLinks,0,state.linkWords);let strength=state.worked?.7:1,gripDelta=[0,0,0],gripGain=1,damageRate=state.worked?65:18;
-  let pickup=1,breakability=1;const updateControls=()=>device.queue.writeBuffer(regionControl,0,new Float32Array([strength,damageRate,1,maxGritReach,...gripDelta,mobileCount,gripGain,pickup,breakability,state.bindingStart??0]));updateControls();
+  const regionLinks=linkBuffer??allocate(state.linkWords.byteLength,'Persistent regional connection history'),regionControl=allocate(state.clay?64:48,'Regional hand and connection controls',GPUBufferUsage.UNIFORM);device.queue.writeBuffer(regionLinks,0,state.linkWords);let strength=state.worked?.7:1,gripDelta=[0,0,0],gripGain=1,damageRate=state.worked?65:18;
+  let pickup=1,breakability=1,clayCohesion=1;
+  const updateControls=()=>{
+   const words=[strength,damageRate,1,maxGritReach,...gripDelta,mobileCount,gripGain,pickup,breakability,state.bindingStart??0];
+   if(state.clay)words.push(state.clayStart,state.mineralCount,state.mineralCount+state.clayCrumbCount,clayCohesion);
+   device.queue.writeBuffer(regionControl,0,new Float32Array(words));
+  };
+  updateControls();
   const before=allocate(state.floats.byteLength,'Earth preceding bodies'),heads=allocate(cells*(slab?8:4),'Earth complete grain spatial buckets'),next=allocate(Math.max(1,grainCount+(slab?mobileCount:0))*4,'Earth bucket linked list'),delta=allocate(count*32,'Earth reciprocal contact corrections'),tets=tetBuffer??allocate(state.tets.byteLength,'Earth retained plastic material'),faces=allocate(faceWords.byteLength,'Earth actual boundary triangles'),ties=allocate(state.ties.byteLength,'Earth coarse fine transitions');
   device.queue.writeBuffer(tets,0,state.tets);device.queue.writeBuffer(faces,0,faceWords);device.queue.writeBuffer(ties,0,state.ties);
   const layout=device.createBindGroupLayout({entries:[0,1,2,3,4,5,6,7,8,9].map(binding=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type:binding===7||binding===9?'uniform':binding===6?'read-only-storage':'storage',...(binding===7?{hasDynamicOffset:true,minBindingSize:96}:{})}}))}),pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
   const mod=device.createShaderModule({label:'Live earth contacts and yielding material',code:shaderCode});const errors=(await mod.getCompilationInfo()).messages.filter(m=>m.type==='error');if(errors.length)throw Error(errors.map(m=>m.lineNum+': '+m.message).join('\n'));
-  const stages=['predict','clear','index','grainContacts','materialContacts','formingContacts','material','transition','apply','finish','plastic','regionDamage','regionConstraints',...(slab?['indexHard']:[]),...(state.worked?['gritUptake']:[])],pipelines={};for(const entryPoint of stages)pipelines[entryPoint]=await device.createComputePipelineAsync({label:'Earth '+entryPoint,layout:pipelineLayout,compute:{module:mod,entryPoint}});
+  const stages=['predict','clear','index','grainContacts','materialContacts','formingContacts','material','transition','apply','finish','plastic','regionDamage','regionConstraints',...(slab?['indexHard']:[]),...(state.worked?['gritUptake']:[]),...(state.clay?['clayContacts']:[])],pipelines={};for(const entryPoint of stages)pipelines[entryPoint]=await device.createComputePipelineAsync({label:'Earth '+entryPoint,layout:pipelineLayout,compute:{module:mod,entryPoint}});
   const buffers=[bodies,before,heads,next,delta,tets,faces,null,regionLinks,regionControl];
   function reserve(n){if(uniform&&n<=capacity)return;const old=uniform;capacity=Math.max(n,capacity*2);uniform=allocate(capacity*256,'Earth chronological step parameters',GPUBufferUsage.UNIFORM);buffers[7]=uniform;group=device.createBindGroup({layout,entries:buffers.map((buffer,binding)=>({binding,resource:{buffer,...(binding===7?{size:96}:{})}}))});old?.destroy();}
   reserve(1);const validation=await device.popErrorScope();if(validation)throw Error(validation.message);
@@ -44,6 +51,11 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
      const options=[value.pickup??pickup,value.breakability??breakability];
      if(!options.every(v=>Number.isFinite(v)&&v>=0&&v<=4))throw Error('Grit uptake and breakability must be between 0 and 4');
      [pickup,breakability]=options;
+    }
+    if(value.clayCohesion!==undefined){
+     if(!state.clay||!Number.isFinite(value.clayCohesion)||value.clayCohesion<0||value.clayCohesion>4)
+      throw Error('Clay cohesion requires clay and a value between 0 and 4');
+     clayCohesion=value.clayCohesion;
     }
     updateControls();},
    async connectionState(){await completion;const links=await copy(regionLinks);const result=[];for(let j=0;j<state.connections.length;j++){const i=state.attachments.length+j;result.push({damage:links[i*16+14],rest:links[i*16+13]});}return result;},
@@ -66,6 +78,7 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
       if(slab)encodeStage(encoder,'indexHard',mobileCount,step);
       encodeStage(encoder,'grainContacts',grainCount,step);
       if(state.worked&&iteration===0)encodeStage(encoder,'gritUptake',state.mineralCount,step);
+      if(state.clay&&iteration===0)encodeStage(encoder,'clayContacts',state.clayOwners,step);
       encodeStage(encoder,'materialContacts',slab?state.faceCount:grainCount,step);
       encodeStage(encoder,'formingContacts',state.faceCount,step);
       encodeStage(encoder,'transition',state.tieCount,step);
@@ -89,7 +102,7 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
    async wait(){await completion;if(failure)throw Error(failure);},
    async capture(){if(disposed||failure)throw Error(failure||'Earth GPU disposed');capturing++;await completion;if(failure){capturing--;throw Error(failure);}const read=allocate(bodies.size+tets.size,'Earth complete state snapshot',GPUBufferUsage.MAP_READ);try{const encoder=device.createCommandEncoder();encoder.copyBufferToBuffer(bodies,0,read,0,bodies.size);encoder.copyBufferToBuffer(tets,0,read,bodies.size,tets.size);device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);const bytes=read.getMappedRange(),floats=new Float32Array(bytes.slice(0,bodies.size)),plastic=new Float32Array(bytes.slice(bodies.size));if(failure)throw Error(failure);if(!floats.every(Number.isFinite)||!plastic.every(Number.isFinite))throw Error('Nonfinite GPU material state');return {...retainRegionState(state,floats,plastic,await copy(regionLinks)),physicalSteps:stepsDone,physicalTime:stepsDone*dt,lastTool:[...lastTool]};}finally{capturing--;read.unmap();read.destroy();owned.splice(owned.indexOf(read),1);}},
 
-   read(){return {route:state.worked?'webgpu/grist-worked-earth/compactable-clods':state.mixing?'webgpu/grist-mixing/local-face-contact':state.compaction?'webgpu/grist-compaction/local-face-contact':slab?'webgpu/peelable-slab/local-face-contact':'webgpu/two-local-material-lattices/compliant-particulates',regions:state.regionCount,connectionStrength:strength,...(state.worked?{pickup,breakability}:{}),bodies:count,grains:grainCount,materialPoints:state.material.nodes.length,tetrahedra:state.material.tets.length,surfaceTriangles:state.faceCount,transitionConstraints:state.tieCount,generation:state.material.generation,steps:stepsDone,simulatedSeconds:stepsDone*dt,pending,failure,configuration:this.configuration,runtimeReadbacks:0};},
+   read(){return {route:state.clay?'webgpu/grist-worked-earth/clay-bridges':state.worked?'webgpu/grist-worked-earth/compactable-clods':state.mixing?'webgpu/grist-mixing/local-face-contact':state.compaction?'webgpu/grist-compaction/local-face-contact':slab?'webgpu/peelable-slab/local-face-contact':'webgpu/two-local-material-lattices/compliant-particulates',regions:state.regionCount,connectionStrength:strength,...(state.worked?{pickup,breakability}:{}),...(state.clay?{clayCohesion,clayCrumbs:state.clayCrumbCount,clayOwners:state.clayOwners}:{}),bodies:count,grains:grainCount,materialPoints:state.material.nodes.length,tetrahedra:state.material.tets.length,surfaceTriangles:state.faceCount,transitionConstraints:state.tieCount,generation:state.material.generation,steps:stepsDone,simulatedSeconds:stepsDone*dt,pending,failure,configuration:this.configuration,runtimeReadbacks:0};},
    dispose(){if(disposed)return;disposed=true;device.removeEventListener?.('uncapturederror',uncaptured);for(const b of owned)b.destroy();}
   };
  }catch(error){try{await device.popErrorScope();}catch{}device.removeEventListener?.('uncapturederror',uncaptured);for(const b of owned)b.destroy();throw error;}

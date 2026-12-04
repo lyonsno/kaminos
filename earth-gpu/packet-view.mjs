@@ -84,7 +84,8 @@ export function createPacketView(renderer,state){
   const mineralPigment=state.mixing?'if(i>='+state.ingredients[0].count+'u){return mix(vec3f(.20,.14,.073),vec3f(.38,.29,.15),s);}'
     +'return mix(vec3f(.066,.071,.059),vec3f(.17,.155,.124),s);'
     :'if(s<.18){return vec3f(.38,.30,.19);}if(s<.45){return vec3f(.10,.075,.045);}return vec3f(.23,.15,.075);';
-  const finePigment=(state.mixing?'if(instance<'+state.crumbCount+'u){return mix(vec3f(.22,.105,.039),vec3f(.37,.215,.095),s);}':'')
+  const clayPigment=!seeded&&!refined&&state.clay?'if(instance<'+state.clayCrumbCount+'u){return vec3f(.16,.082,.042);}':'';
+  const finePigment=clayPigment+(state.mixing?'if(instance<'+state.crumbCount+'u){return mix(vec3f(.22,.105,.039),vec3f(.37,.215,.095),s);}':'')
     +(state.mixing?'return mix(vec3f(.064,.036,.020),vec3f(.113,.066,.034),s);':'return mix(vec3f(.12,.061,.026),vec3f(.21,.12,.055),s);');
   const colorFn=wgslFn(`fn packet_color(instance:u32,data:ptr<storage,array<vec4f>,read>)->vec3f{let i=${fine?'instance+'+offset+'u':'instance/2u'};let s=(*data)[i*6u+4u].w;${fine?finePigment:mineralPigment}}`);
   const owner=refined?refinement.owners.node.element(instanceIndex)

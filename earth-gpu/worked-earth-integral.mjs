@@ -1,4 +1,6 @@
 import {fineWorld, makeFineJob, obstacleLobes, solveFineJob} from './local-refinement.mjs';
+import {readClayBonds} from './clay-state.mjs';
+export {readClayBonds} from './clay-state.mjs';
 
 const worldScale=100;
 const phi=(1+Math.sqrt(5))/2;
@@ -85,8 +87,10 @@ export function prepareWorkedIntegral(state,previous=[],poses,progress){
   reportGeometry(index+1);
  }
  const gravel=state.ingredients[0].count;
+ const clayStart=state.mineralCount;
+ const clayEnd=clayStart+(state.clayCrumbCount??0);
  for(let id=0;id<state.mobileCount;id++){
-  const material=id<gravel?5+(id%3):id<state.mineralCount?4:2+(id%2);
+  const material=id>=clayStart&&id<clayEnd?colors.length:id<gravel?5+(id%3):id<state.mineralCount?4:2+(id%2);
   for(const [lobe,{position,radius}] of obstacleLobes(state,id).entries()){
    grain(position,radius,material,'grit:'+id+':'+lobe,id<gravel?stoneFaces:sphereFaces);
   }
@@ -102,8 +106,10 @@ export function prepareWorkedIntegral(state,previous=[],poses,progress){
    fineGrains:solved.reduce((sum,p)=>sum+p.children.length,0),mobileGrains:state.mobileCount,
    embeddedGrains:bindings.length,bindings,openSeams:seamDamage.filter(d=>d.every(x=>x>=1)).length,
    triangles:triangles.length,
+   ...(state.clay?{clayCrumbs:state.clayCrumbCount,clayBonds:readClayBonds(state).length}:{}),
   },
   triangles,
-  materials:colors.map(color=>({color,roughness:.93,metalness:0})),
+  materials:[...colors.map(color=>({color,roughness:.93,metalness:0})),
+   ...(state.clay?[{color:[.16,.082,.042],roughness:.82,metalness:0}]:[])],
  };
 }
