@@ -1,3 +1,4 @@
+// kaminos-test: node
 import {strict as assert} from 'node:assert';
 import {makeLibraryView, readLibraryView} from '../material-library-view.mjs';
 

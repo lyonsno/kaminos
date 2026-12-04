@@ -1,6 +1,10 @@
+# kaminos-test: python
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import material_experiment_library as library
 
@@ -60,3 +64,7 @@ class MaterialLibraryTest(unittest.TestCase):
     def test_missing_operator_catalogue_can_be_empty(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(library.read_catalogue(Path(directory) / "missing.json"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,3 +1,4 @@
+// kaminos-test: node
 import {strict as assert} from 'node:assert';
 import {readLibraryDraft, rememberLibraryDraft, savedLibraryKey} from '../material-library-session.mjs';
 
