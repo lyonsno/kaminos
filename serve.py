@@ -4665,6 +4665,12 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"modules": modules, "experiments": experiment_catalogue(ROOT, modules), "source": volume_settings_server_source()})
             except (OSError, ValueError) as error:
                 self.send_error(500, str(error))
+        elif parsed.path == "/api/material-experiments":
+            from material_experiment_library import public_catalogue, read_catalogue
+            try:
+                self.send_json({"entries": public_catalogue(read_catalogue())})
+            except (OSError, ValueError) as error:
+                self.send_json({"error": str(error)}, 500)
         elif parsed.path == "/api/sf3d-source-admission":
             report = sf3d_source_admission()
             report["requestId"] = parse_qs(parsed.query).get("requestId", [None])[0]
@@ -4789,7 +4795,18 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        if parsed.path == '/api/preferences':
+        if parsed.path == "/api/material-experiments/open":
+            from material_experiment_library import open_snapshot, read_catalogue
+            if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin"):
+                return self.send_json({"error": "Open material experiments from the library"}, 403)
+            params = parse_qs(parsed.query)
+            entry = params.get("id", [""])[0]
+            key = params.get("key", [None])[0]
+            try:
+                self.send_json(open_snapshot(read_catalogue(), entry, key))
+            except (OSError, ValueError) as error:
+                self.send_json({"error": str(error)}, 409)
+        elif parsed.path == '/api/preferences':
             self.handle_preferences(write=True)
         elif parsed.path == '/api/prepare-image':
             self.handle_prepare_image(parse_qs(parsed.query))

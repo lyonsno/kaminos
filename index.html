@@ -2529,6 +2529,7 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
         <button type="button" role="menuitem" data-scene-add="fire-unit">Independent Flame</button>
       </div>
     </div>
+    <a class="tb-btn" href="/material-library.html">Materials</a>
   </nav>
   <input type="file" id="scene-mesh-file" accept=".glb" hidden>
   <div id="lighting-edit-status" role="status" aria-live="polite" hidden style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);z-index:30;padding:8px 12px;background:#202020e8;color:#eee;border:1px solid #666;border-radius:6px;pointer-events:none;font-size:12px"></div>
@@ -3424,6 +3425,7 @@ import {installExperimentWorkspace} from './experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
+import {connectMaterialLibrary} from './material-library-view.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './scene-spot-light.mjs';
@@ -13268,6 +13270,11 @@ async function installOwnerWorkbenchEntry() {
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
   const {id,inputsText}=readOwnerExperimentAddress(location);if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  if(id) connectMaterialLibrary({
+    readExperiment:()=>ownerExperimentEntry.state().id,
+    readView:readAuthoredCameraView, writeView:writeAuthoredCameraView,
+    onChange:listener=>controls.addEventListener('change',listener),
+  });
 }
 function openFlameWorkbench() {
   const listeners=new Set();

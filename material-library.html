@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Material experiments · Kaminos</title>
+<style>
+  :root { color-scheme: dark; font: 13px system-ui, sans-serif; color: #ece9e0; background: #20201e; }
+  body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr); }
+  header { background: #252522; border-bottom: 1px solid #48463e; min-width: 0; z-index: 1; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 7px 12px; }
+  a { color: #dbd7ca; text-decoration: none; }
+  a:hover { color: #fff; }
+  summary, button { color: inherit; cursor: pointer; }
+  summary { padding: 5px 8px; border: 1px solid #646153; border-radius: 6px; }
+  details { position: relative; }
+  #library-picker { position: absolute; top: calc(100% + 5px); left: 0; width: min(346px, 72vw); background: #292924;
+    border: 1px solid #646153; border-radius: 8px; padding: 6px; box-shadow: 0 10px 28px #0007; }
+  #entries { list-style: none; margin: 0; padding: 0; }
+  #entries li { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 5px; }
+  #entries li + li { border-top: 1px solid #454238; }
+  #entries li[aria-current="true"] { background: #3a392e; }
+  #entries li span { flex: 1; }
+  button { padding: 4px 7px; background: #34342e; border: 1px solid #666354; border-radius: 5px; }
+  button:hover { border-color: #b9aa7e; }
+  :focus-visible { outline: 2px solid #e4c982; outline-offset: 2px; }
+  #source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c7bd9d; }
+  #status { color: #ded8c6; margin: 0 12px 7px; white-space: normal; overflow-wrap: anywhere; }
+  #status[hidden], #native[hidden] { display: none; }
+  #native { margin-left: auto; }
+  main { position: relative; }
+  iframe { display: block; border: 0; width: 100%; height: 100%; }
+  #empty { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 20px; color: #cbc6b6; text-align: center; }
+  #empty[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="Material workbench">
+    <a href="/?workspace=workbench">Workbench</a>
+    <details id="picker">
+      <summary>Material experiments</summary>
+      <div id="library-picker"><ul id="entries"></ul></div>
+    </details>
+    <span id="source" hidden></span>
+    <a id="native" target="_blank" rel="noopener noreferrer" hidden>Open viewport separately</a>
+  </nav>
+  <p role="status" id="status" hidden></p>
+</header>
+<main>
+  <p id="empty">Choose a material experiment.</p>
+  <div id="viewport-slot" style="height:100%"></div>
+</main>
+<script type="module" src="./material-library.mjs"></script>
+</body>
+</html>

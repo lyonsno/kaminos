@@ -259,3 +259,27 @@ The returned worker receipt contains `paused`, `frameCount` and `simStepCount`.
 Use `host.flame.read()` for projected `{active, paused}` and
 `host.flame.subscribe(listener)` for changes. A missing flame gives
 `{active: false, paused: null}`. Playback is a live control.
+
+## Open a material experiment from another revision
+
+Use **Materials** in the scene menu to open the Material experiments library.
+It opens one native Workbench at a time. **Current** opens the latest snapshot
+registered by the contributor. **Resume** opens the snapshot last visited in
+this browser. A Workbench with the library camera connection keeps its orbit
+between visits. Older checkouts reopen the view saved in the snapshot. Save
+scene edits through the native scene tools.
+
+Keep the operator's catalogue in `~/.config/kaminos/material-experiments.json`
+or set `KAMINOS_MATERIAL_EXPERIMENTS` to choose a different file. Add an entry
+with a stable `id`, a `title`, and a `snapshots` list. Each snapshot takes the
+full pushed Git `revision`, its Workbench `experiment` ID, optional
+`inputs` from that experiment, and optional `assets` listing required
+`/api/read?…` URLs. Append a snapshot to advance **Current**. Earlier
+snapshots remain addressable while their records and content are retained.
+
+Use shared asset roots for trained models, reference geometry, and captures.
+Keep any source digest the experiment expects in its existing inputs.
+The library verifies the revision and catalogue on the effective Revision Hub
+runtime, then checks the declared asset URLs there before opening. The same
+resolution is available to tools at `POST /api/material-experiments/open?id=…`,
+with an optional snapshot `key` from `GET /api/material-experiments`.
