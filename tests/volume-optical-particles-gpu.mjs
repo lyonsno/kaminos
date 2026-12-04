@@ -635,6 +635,16 @@ test('reset releases the persistent smoke route before changing inspection mode'
  }));
 });
 
+for(const transition of ['inspection','pre-draw view','cohort','disable'])test('persistent smoke validates '+transition+' before rendering',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({draw,owner})=>{
+  const cfg={enabled:true,acquisitionMode:1,refresh:0,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4};
+  if(transition==='inspection')assert.throws(()=>owner.validateSettings(cfg,{inspectionView:true}),/ordinary camera/);
+  if(transition==='pre-draw view')assert.throws(()=>owner.validateView(cfg),/persistent smoke/i);
+  if(transition==='cohort'){owner.setLiveCohort({view:'original'});assert.throws(()=>owner.validateSettings(cfg),/ordinary camera/);}
+  if(transition==='disable'){await draw(0,cfg);assert.doesNotThrow(()=>owner.validateSettings({...cfg,enabled:false,depthMode:0,smokeHandoff:0}));}
+ }));
+});
+
 test('hot, fuel-rich, or intrinsically glowing carriers are not surrendered',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,reactionEnabled:false,transportEnabled:false};
