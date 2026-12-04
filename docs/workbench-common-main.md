@@ -265,8 +265,9 @@ Use `host.flame.read()` for projected `{active, paused}` and
 Use **Materials** in the scene menu to open the Material experiments library.
 It opens one native Workbench at a time. **Current** opens the latest snapshot
 registered by the contributor. **Resume** opens the snapshot last visited in
-this browser. A Workbench with the library camera connection keeps its orbit
-between visits. Older checkouts reopen the view saved in the snapshot. Save
+this browser's library. Current and Earlier snapshots open the published setup.
+A Workbench with the library camera connection keeps its edits separately under
+their exact snapshot. Older checkouts reopen the view saved in the snapshot. Save
 scene edits through the native scene tools.
 
 Keep the operator's catalogue in `~/.config/kaminos/material-experiments.json`
@@ -302,3 +303,7 @@ model catalogue. In a document or in the snapshot inputs,
 previously defined documents. The command installs assets by content digest and
 updates the catalogue atomically. Use `--catalogue` and `--scenes-dir` for a
 different shared store.
+
+Use the same library address for browser-local drafts. Revision Hub may assign
+a new origin when the library itself is upgraded. Explicitly saved scenes and
+registered specimen snapshots remain available from new library revisions.
