@@ -58,6 +58,7 @@ export async function loadDelta(model,manifest,baseUrl,{fetchImpl=fetch,signal,o
   }
   for(const [i,type]of model.config.layers.entries()){
    const root=`model.layers.${i}.${type==='linear_attention'?'linear_attn':'self_attn'}`,names=type==='linear_attention'?['A_log','dt_bias']:['q_norm.weight','k_norm.weight'];
+   if(manifest.schema==='kaminos.qwen35-lora.v1')continue; // Projection-only adapters retain the base model’s joined vectors.
    const data=[];for(const n of names){let v=await get(manifest.exact[root+'.'+n]);if(offsetNorm(root+'.'+n))v=Float32Array.from(v,x=>roundedBf16(x+1));data.push(v);}
    const joined=new Float32Array(data[0].length+data[1].length);joined.set(data[0]);joined.set(data[1],data[0].length);await duty(async()=>enabledVectors.set(root+'.joined',upload(joined)));
   }
