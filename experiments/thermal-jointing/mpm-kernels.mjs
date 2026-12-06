@@ -3,7 +3,8 @@
 import {THERMAL_STONE_WGSL} from './material-law.mjs';
 import {LAYERED_GRID_WGSL} from './layered-grid.mjs';
 import {WINDOW_GRID_WGSL} from './window-grid.mjs';
-export const THERMAL_MPM_WGSL=THERMAL_STONE_WGSL+`
+import {BAKE_BINDINGS,BAKE_KERNELS} from './bake-kernels.mjs';
+export function thermalMpmSource(bake=false){return THERMAL_STONE_WGSL+`
 struct Particle {
  x:vec4f, v:vec4f, f0:vec4f, f1:vec4f, f2:vec4f,
  c0:vec4f, c1:vec4f, c2:vec4f, history:vec4f, rest:vec4f, grad:vec4f
@@ -25,6 +26,7 @@ struct Params {dims:vec4u, time:vec4f, heat:vec4f, fracture:vec4f, motion:vec4f,
 @group(0) @binding(11) var<storage,read_write> heads:array<atomic<u32>>;
 @group(0) @binding(12) var<storage,read_write> next:array<u32>;
 @group(0) @binding(13) var<storage,read_write> diagnostics:array<atomic<u32>>;
+${bake?BAKE_BINDINGS:''}
 const FP:f32=1048576.;
 // Keep the 3D tensor law. Collapse only transfer and storage along z in the section.
 fn planeStrain()->bool {return params.span.z!=0u;}
@@ -212,7 +214,9 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
 @compute @workgroup_size(128) fn deposit(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}var p=particles[i];let F=particleF(p);let Fe=stoneElasticF(F,p.v.w,params.time.w);
  if(!validF(Fe)){atomicAdd(&diagnostics[0],1u);return;}
- p.history.y=stoneHistory(p.history.y,stonePositiveEnergy(Fe,params.time.y,params.time.z));particles[i].history=p.history;
+ let oldPeak=${bake?'select(p.history.y,acceptedHistory[i].y,params.onset.z>0.)':'p.history.y'};
+ p.history.y=stoneHistory(oldPeak,stonePositiveEnergy(Fe,params.time.y,params.time.z));
+ ${bake?'if(params.onset.z!=2.){particles[i].history=p.history;}':'particles[i].history=p.history;'}
  let stress=stoneStress(Fe,p.history.x,params.fracture.z,params.time.y,params.time.z);
  let volume=p.history.z*determinant(F);
  // Subtract the local onset energy before driving tensile damage. Stored
@@ -224,6 +228,7 @@ fn addDamageNeighbor(samples:ptr<function,DamageNeighborhood>,delta:vec3f,damage
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){
   let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);let n=sample.id;let j=(n*2u+side(p,n))*16u;let w=sample.w;let dw=sample.dw;let d=sample.delta;
   let m=p.x.w*w;var momentum=m*(p.v.xyz+C*d)-params.time.x*p.history.z*(stress*dw);
+  ${bake?'if(params.onset.z==2.){momentum=-params.time.x*p.history.z*(stress*dw);}':''}
   if(planeStrain()){momentum.z=0.;}
   add(j,m);add(j+1u,momentum.x);add(j+2u,momentum.y);add(j+3u,momentum.z);
   add(j+5u,m*(1.-p.history.x));atomicMax(&acc[j+7u],bitcast<i32>(1.-p.history.x));
@@ -456,7 +461,7 @@ fn writePhasePartial(lane:u32, group:u32, value:vec4f) {
 @compute @workgroup_size(128) fn gather(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;if(i>=params.dims.z||broken()){return;}var p=particles[i];let base=vec3i(floor(p.x.xyz-.5));let f=p.x.xyz-vec3f(base);
  if(windowed){prepareWindow(p.x.xyz);}
- let invD=inverseMoment(base,f);var velocity=vec3f(0);var C=mat3x3f(vec3f(0),vec3f(0),vec3f(0));var L=C;let heat=thermalDelta[i];var damage=0.;
+ let invD=inverseMoment(base,f);var velocity=vec3f(0);var C=mat3x3f(vec3f(0),vec3f(0),vec3f(0));var L=C;let heat=${bake?'select(thermalDelta[i],0.,params.onset.z>0.)':'thermalDelta[i]'};var damage=0.;
  for(var z=0;z<zStencilSize();z++){for(var y=0;y<3;y++){for(var x=0;x<3;x++){
   let o=vec3i(x,y,z);let sample=transfer(p.x.xyz,base,f,o);let j=fieldFor(p,sample.id);let n=nodes[j];let w=sample.w;let dw=sample.dw;
   // Transfer damage so an exactly intact field stays intact in f32.
@@ -467,15 +472,20 @@ fn writePhasePartial(lane:u32, group:u32, value:vec4f) {
   C=mat3x3f(vec3f(C[0].xy,0),vec3f(C[1].xy,0),vec3f(0));
   L=mat3x3f(vec3f(L[0].xy,0),vec3f(L[1].xy,0),vec3f(0));
  }
+ ${bake?`let baseIntact=select(p.history.x,acceptedHistory[i].x,params.onset.z>0.);
+ let trialIntact=stoneIntact(baseIntact,1.-damage);
+ if(params.onset.z==2.){thermalDelta[i]=abs(trialIntact-p.history.x);return;}`:''}
  let F=(stoneIdentity()+params.time.x*L)*particleF(p);let x=p.x.xyz+params.time.x*velocity;
  if(!validF(F)){atomicAdd(&diagnostics[0],1u);return;}
  let newBase=vec3i(floor(x-.5));if(!inside(newBase)||!inside(newBase+vec3i(2))){atomicAdd(&diagnostics[1],1u);return;}
  if(!(all(abs(velocity)<vec3f(3.4e38))&&abs(p.v.w+heat)<3.4e38)){atomicAdd(&diagnostics[2],1u);return;}
  p.x=vec4f(x,p.x.w);p.v=vec4f(velocity,p.v.w+heat);p.f0=vec4f(F[0],p.f0.w);p.f1=vec4f(F[1],0);p.f2=vec4f(F[2],p.f2.w);
  p.c0=vec4f(C[0],0);p.c1=vec4f(C[1],0);p.c2=vec4f(C[2],0);
- if(params.init.w>.5){p.history.x=stoneIntact(p.history.x,1.-damage);}particles[i]=p;
+ if(params.init.w>.5){p.history.x=${bake?'select(trialIntact,mix(p.history.x,trialIntact,params.onset.w),params.onset.z==1.)':'stoneIntact(p.history.x,1.-damage)'};}particles[i]=p;
 }
 @compute @workgroup_size(128) fn finishStep(@builtin(global_invocation_id) gid:vec3u){
  if(gid.x!=0u||broken()){return;}atomicAdd(&diagnostics[6],1u);control[1].x+=params.time.x;
 }
-`;
+${bake?BAKE_KERNELS:''}
+`;}
+export const THERMAL_MPM_WGSL=thermalMpmSource();

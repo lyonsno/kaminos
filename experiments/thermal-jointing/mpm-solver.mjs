@@ -1,4 +1,4 @@
-import {THERMAL_MPM_WGSL} from './mpm-kernels.mjs';
+import {thermalMpmSource} from './mpm-kernels.mjs';
 export const PARTICLE_WORDS=44;
 export const THERMAL_POINT_SPACING=.5;
 function leanRotation(degrees){
@@ -137,7 +137,7 @@ function uniforms(c) {
  return bytes;
 }
 
-export async function createThermalMpm({device,options={},particleBuffer=null}) {
+export async function createThermalMpm({device,options={},particleBuffer=null,bake=false}) {
  let config=thermalConfig(options),step=0,disposed=false,completed={step:0,time:0},fault=null;
  validateThermalAllocation(device,config);
  const owned=[],U=GPUBufferUsage,N=config.gridNodes*2;
@@ -153,7 +153,12 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   11:storage((config.binNodes+1)*4,'Particle bin heads and damage presence'),12:storage(config.count*4,'Particle bin links'),
   13:storage(DIAGNOSTIC_BYTES,'Material faults, steps and boundary counters')};
  device.queue.writeBuffer(params,0,uniforms(config));
- const module=device.createShaderModule({code:THERMAL_MPM_WGSL,label:'Thermal phase-field MPM'});
+ const defectCount=Math.ceil(Math.max(N,config.count)/128);
+ if(bake){
+  resources[14]=storage(config.count*8,'Accepted damage and tensile history');
+  resources[15]=storage(defectCount*16,'Frozen load equilibrium defect');
+ }
+ const module=device.createShaderModule({code:thermalMpmSource(bake),label:'Thermal phase-field MPM'});
  const errors=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error');
  if(errors.length){for(const b of owned)b.destroy();throw Error(errors.map(m=>m.lineNum+': '+m.message).join('; '));}
  const specs={
@@ -163,6 +168,11 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
  phaseStart:[2,5,6],dotPA:[2,5,6,8],reducePA:[8,9],
  phaseUpdate:[2,5,8,9],reduceR:[8,9],phaseDirection:[2,5,9],
  gather:[0,2,3,4,5,10,13],finishStep:[3,9,13]};
+ if(bake){
+  specs.deposit.push(14);specs.gather.push(14);
+  specs.beginLoad=[0,3,14];specs.acceptLoad=[0,3,13,14];specs.commitHeat=[0,3,10,13];
+  specs.bakeDefect=[2,3,10,15];
+ }
  const kernels={};
  try{
  for(const [name,bindings] of Object.entries(specs)){
@@ -207,6 +217,19 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   e.dispatch('matrixGather', config.count);
   e.dispatch('matrixScatter', config.count);
  }
+ function solveFields(e,evolveHeat){
+    e.clearBuffer(resources[1]);e.clearBuffer(resources[4]);e.clearBuffer(resources[11]);e.clearBuffer(resources[13],16,4);
+    e.dispatch('binParticles',config.count);e.dispatch('damageGradients',config.count);e.dispatch('gradientSeeds',config.count);
+    e.dispatch('deposit',config.count);e.dispatch('reconcile',config.gridNodes);if(evolveHeat)e.dispatch('heatStep',config.count);
+    e.dispatch('phaseSeed',N);
+    if(config.damage){
+     matrix(e);e.dispatch('phaseStart',N);
+     for(let k=0;k<config.phaseIterations;k++){
+      matrix(e);e.dispatch('dotPA',N);e.dispatch('reducePA',128);e.dispatch('phaseUpdate',N);
+      e.dispatch('reduceR',128);e.dispatch('phaseDirection',N);
+     }
+    }
+ }
  function ensure(){if(disposed)throw Error('Thermal solver disposed');if(fault)throw Error(fault);}
  const reset=(patch)=>{
   if(disposed)throw Error('Thermal solver disposed');
@@ -236,8 +259,61 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
   const wallStops=Object.fromEntries(WALL_FACES.map((face,index)=>[face,d[8+index]]));
   return {...read(),arithmetic:{nonfiniteValues:d[3],fixedPointRange:d[5],floatOverflow:d[7],other:d[2]-d[3]-d[5]-d[7]},splitNodes:d[4],phasePreconditionedResidual:new Float32Array(clock)[2],diagnostics:Array.from(d.slice(0,8)),wallStops,floorStops:d[14]};
  }
+ function restore(snapshot){
+  if(disposed)throw Error('Thermal solver disposed');
+  const {state,particles:data}=snapshot;
+  if(state?.fault||state?.route!==read().route||!state.config||
+     !Object.keys(thermalOptions(config)).every(k=>state.config[k]===config[k])||
+     !(data instanceof Float32Array)||data.byteLength!==particles.size||
+     !Number.isSafeInteger(state.completedSteps)||state.completedSteps<0||state.completedSteps>0xffffffff||
+     !Number.isFinite(state.time)||state.time<0)throw Error('Incompatible thermal material checkpoint');
+  device.queue.writeBuffer(particles,0,data);
+  const clock=new Float32Array(8);clock[4]=state.time;
+  const diagnostics=new Uint32Array(15);diagnostics.set(state.diagnostics??[],0);
+  diagnostics[6]=state.completedSteps;
+  for(const [i,face] of WALL_FACES.entries())diagnostics[8+i]=state.wallStops?.[face]??0;
+  diagnostics[14]=state.floorStops??0;
+  device.queue.writeBuffer(resources[9],0,clock);device.queue.writeBuffer(resources[13],0,diagnostics);
+  device.queue.writeBuffer(params,0,uniforms(config));
+  completed={step:state.completedSteps,time:state.time};step=completed.step;fault=null;
+ }
+ function relaxationParams(dt,damping,mode,phaseMix=1){
+  if(!(dt>0&&Number.isFinite(dt)&&damping>=0&&Number.isFinite(damping)))throw Error('Invalid relaxation step');
+  const value=uniforms({...config,dt,damping});new Float32Array(value).set([mode,phaseMix],34);
+  device.queue.writeBuffer(params,0,value);
+ }
+ function positiveSteps(n){if(!Number.isSafeInteger(n)||n<1)throw Error('Positive integral step count required');}
+ const relaxation=bake?{
+  begin(){ensure();const e=commands();e.dispatch('beginLoad',config.count);device.queue.submit([e.finish()]);},
+  accept(){ensure();const e=commands();e.dispatch('acceptLoad',config.count);device.queue.submit([e.finish()]);},
+  heat(steps){
+   ensure();positiveSteps(steps);device.queue.writeBuffer(params,0,uniforms(config));const e=commands();
+   for(let s=0;s<steps;s++){e.dispatch('heatStep',config.count);e.dispatch('commitHeat',config.count);e.dispatch('finishStep',1);}
+   device.queue.submit([e.finish()]);step+=steps;
+  },
+  relax(steps,dt,damping,phaseMix=1){
+   ensure();positiveSteps(steps);if(!(phaseMix>0&&phaseMix<=1))throw Error('Phase relaxation must be in (0,1]');
+   relaxationParams(dt,damping,1,phaseMix);const e=commands();
+   for(let s=0;s<steps;s++){solveFields(e,false);e.dispatch('gather',config.count);}
+   device.queue.submit([e.finish()]);device.queue.writeBuffer(params,0,uniforms(config));
+  },
+  async probe(){
+   // Unit impulse duration encodes the force directly into the fixed-point grid.
+   // The probe never integrates positions, strain, temperature or the physical clock.
+   ensure();relaxationParams(1,0,2);const e=commands();solveFields(e,false);
+   e.dispatch('gather',config.count);e.dispatch('bakeDefect',Math.max(config.count,N));
+   device.queue.submit([e.finish()]);device.queue.writeBuffer(params,0,uniforms(config));
+   const [raw,flags]=await readBuffers([[resources[15],defectCount*16],[resources[13],DIAGNOSTIC_BYTES]]);
+   const d=new Uint32Array(flags);if(d[0]||d[1]||d[2])throw Error('Frozen load material fault '+Array.from(d.slice(0,3)));
+   let force=0,mass=0,damageMax=0;const parts=new Float32Array(raw);
+   for(let i=0;i<parts.length;i+=4){force+=parts[i];mass+=parts[i+1];damageMax=Math.max(damageMax,parts[i+2]);}
+   const forceRms=Math.sqrt(force/mass);
+   if(!Number.isFinite(forceRms)||!Number.isFinite(damageMax))throw Error('Nonfinite equilibrium defect');
+   return {forceRms,damageMax};
+  }
+ }:null;
  reset();
- return {particles,get config(){return {...config};},
+ return {particles,restore,bake:relaxation,get config(){return {...config};},
   setOptions(patch){ensure();const c=thermalConfig({...thermalOptions(config),...patch});if(!sameThermalAllocation(c,config))throw Error('Resolution/reference extent change requires a new thermal solver');for(const key of ['prestrain','initialLeanDegrees','starterDepth','preparedSplit','splitVelocity','gridPhase'])if(c[key]!==config[key])throw Error('Initialization option '+key+' requires a reset or new thermal solver');
    const strengthChanged=c.variation!==config.variation||c.periodicPattern!==config.periodicPattern;config=c;device.queue.writeBuffer(params,0,uniforms(config));
    if(strengthChanged){const e=commands();e.dispatch('updateStrength',config.count);device.queue.submit([e.finish()]);}return read();},
@@ -245,17 +321,7 @@ export async function createThermalMpm({device,options={},particleBuffer=null}) 
    ensure();if(!Number.isSafeInteger(steps)||steps<1)throw Error('Positive integral step count required');
    const e=commands();
    for(let s=0;s<steps;s++){
-    e.clearBuffer(resources[1]);e.clearBuffer(resources[4]);e.clearBuffer(resources[11]);e.clearBuffer(resources[13],16,4);
-    e.dispatch('binParticles',config.count);e.dispatch('damageGradients',config.count);e.dispatch('gradientSeeds',config.count);
-    e.dispatch('deposit',config.count);e.dispatch('reconcile',config.gridNodes);e.dispatch('heatStep',config.count);
-    e.dispatch('phaseSeed',N);
-    if(config.damage){
-     matrix(e);e.dispatch('phaseStart',N);
-     for(let k=0;k<config.phaseIterations;k++){
-      matrix(e);e.dispatch('dotPA',N);e.dispatch('reducePA',128);e.dispatch('phaseUpdate',N);
-      e.dispatch('reduceR',128);e.dispatch('phaseDirection',N);
-     }
-    }
+    solveFields(e,true);
     e.dispatch('gather',config.count);e.dispatch('finishStep',1);
    }
    device.queue.submit([e.finish()]);step+=steps;return read();
