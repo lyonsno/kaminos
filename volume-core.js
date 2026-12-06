@@ -8387,7 +8387,7 @@ export function createKaminosVolumePrototype({
     if(!device)return null;
     const cells=owner=>owner?.plan?.flowDims?.reduce((a,b)=>a*b,1)??0;
     const budget=particleResourceBudget(opticalParticleSettings(settings),{limit:device.limits,renderScale,displayWidth:state.displayWidth??state.width??1,displayHeight:state.displayHeight??state.height??1,flowCells:state.worldSmoke?.effective==='one-way-world-field'?cells(worldSmoke)+cells(intermediateFlow):0});
-    const grouping=particleFieldPlan(device.limits,{slots:budget.slots,dims:[gridSize,gridHeight,gridSize],pitch:2/gridSize,cellSize:settings.exchangeSpacing>0?settings.exchangeSpacing/(2/gridSize):settings.exchangeCellSize});return {...budget,exchange:{bytes:grouping.bytes,cellDims:grouping.cellDims,cellCount:grouping.cellCount,fieldBytes:grouping.fieldBytes,nodeDims:grouping.nodeDims}};
+    const grouping=particleFieldPlan(device.limits,{slots:budget.slots,dims:[gridSize,gridHeight,gridSize],pitch:2/gridSize,refineEmitter:settings.exchangeRefineEmitter&&settings.acquisitionMode===2?lastParticleEmitter:null,cellSize:settings.exchangeSpacing>0?settings.exchangeSpacing/(2/gridSize):settings.exchangeCellSize});return {...budget,exchange:{bytes:grouping.bytes,cellDims:grouping.cellDims,cellCount:grouping.cellCount,fieldBytes:grouping.fieldBytes,nodeDims:grouping.nodeDims,patch:grouping.patch}};
   }
   state.integralReconstruction={requested:controlsSnapshot.integralReconstruction??'off',effective:'off',reason:'awaiting-presentation',frames:0};
   function integralSceneIdentity(){return JSON.stringify([productTransform,volumePresentationModeEffective,raymarchSmokePresentationEffectiveMode(),null,null,state.integralSourceGeneration,worldSmokeKey,intermediateKey]);}
@@ -18524,7 +18524,7 @@ export function createKaminosVolumePrototype({
     },
     validateOpticalParticleBudget(next=particleSettings,source={}){return particleBudget(opticalParticleSettings({...particleSettings,...next}),source.renderScale??controlsSnapshot.renderScale);},
     setOpticalParticles(next){assertIntegralSourceEditable('Optical particles');const checked=opticalParticleSettings({...particleSettings,...next});if(checked.enabled){particleBudget(checked);if((checked.fillExtinction>0||checked.extinctionView>0)&&state.worldSmoke?.effective==='one-way-world-field')throw Error('Fill missing extinction currently requires a single grid');}if(!particleSettings.enabled&&checked.enabled)particleCaptureClock.reset();particleSettings=checked;particleTimings?.setEnabled(checked.enabled&&checked.liveTimings);if(!particleSettings.enabled){opticalParticles?.reset();state.opticalParticles={requested:false,effective:'off',reason:'disabled'};}return {...particleSettings};},
-    sampleOpticalParticleWork(){return opticalParticles?.workStatistics()??Promise.resolve({available:false,reason:"No current carrier field"});},
+    sampleOpticalParticleWork(options){return opticalParticles?.workStatistics(options)??Promise.resolve({available:false,reason:"No current carrier field"});},
     setOpticalParticleView(view){particleInspectionView=checkedParticleInspectionView(view);return this.opticalParticleView();},
     opticalParticleView(){return particleInspectionView?structuredClone(particleInspectionView):null;},
     setOpticalParticleLiveCohort(request) {
