@@ -48,6 +48,43 @@ export async function saveCheckpoint(report, root=libraryRoot()) {
   } finally { await fs.rm(stage,{recursive:true,force:true}); }
 }
 
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export async function saveTrainedAdapter(file, root=libraryRoot()) {
+  const raw=await fs.readFile(file), manifest=JSON.parse(raw);
+  if(manifest.schema!=='kaminos.qwen35-lora.v1' || !/^[a-f0-9]{64}$/.test(manifest.baseManifestSha256)
+     || !Number.isSafeInteger(manifest.maxRank) || manifest.maxRank<1 || manifest.alpha!==manifest.maxRank
+     || !Object.keys(manifest.projections).length || Object.keys(manifest.exact).length) throw Error('Invalid trained adapter');
+  const bytes=await fs.readFile(path.join(path.dirname(file),'factors.bin'));
+  for(const pair of Object.values(manifest.projections)){
+    for(const [key,axis] of [['a',0],['b',1]]){
+      const t=pair[key];
+      if(t.file!=='factors.bin' || t.dtype!=='F32' || t.shape.length!==2 ||
+         !t.shape.every(n=>Number.isSafeInteger(n)&&n>0) || t.shape[axis]!==manifest.maxRank ||
+         t.bytes!==4*t.shape[0]*t.shape[1] || !Number.isSafeInteger(t.offset) || t.offset<0 ||
+         t.offset+t.bytes>bytes.length || sha256(bytes.subarray(t.offset,t.offset+t.bytes))!==t.sha256)
+        throw Error('Invalid trained adapter factor '+key);
+    }
+  }
+  const parent=path.join(root,'adapters'), final=path.join(parent,sha256(raw));
+  await fs.mkdir(parent,{recursive:true,mode:0o700});
+  const stage=await fs.mkdtemp(path.join(parent,'.saving-'));
+  try{
+    await fs.writeFile(path.join(stage,'adapter.json'),raw,{mode:0o600});
+    await fs.writeFile(path.join(stage,'factors.bin'),bytes,{mode:0o600});
+    try{await fs.rename(stage,final);}
+    catch(error){
+      if(!['EEXIST','ENOTEMPTY'].includes(error.code))throw error;
+      if(!(await fs.readFile(path.join(final,'adapter.json'))).equals(raw) ||
+         !(await fs.readFile(path.join(final,'factors.bin'))).equals(bytes))throw Error('Existing trained adapter differs');
+    }
+    return path.join(final,'adapter.json');
+  }finally{await fs.rm(stage,{recursive:true,force:true});}
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href) {
-  for(const file of process.argv.slice(2)) console.log(await saveCheckpoint(JSON.parse(await fs.readFile(file))));
+  for(const file of process.argv.slice(2)){
+    const input=JSON.parse(await fs.readFile(file));
+    console.log(input.schema==='kaminos.qwen35-lora.v1'?await saveTrainedAdapter(file):await saveCheckpoint(input));
+  }
 }

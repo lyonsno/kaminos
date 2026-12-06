@@ -29,3 +29,19 @@ test('a finished save owns its inputs after source removal and concurrent repeat
   assert.equal(JSON.parse(await fs.readFile(saved.checkpoint.path)).state.update,2);
   assert.equal((await fs.readdir(path.join(lib,'checkpoints'))).length,1);
 });
+
+test('a trained adapter is visible only after its factors verify',async()=>{
+  const {saveTrainedAdapter}=await import('../training-library.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'trained-adapter-'));
+  try{
+    const data=Buffer.from(new Float32Array([1,2]).buffer);
+    const ref=offset=>({file:'factors.bin',offset,bytes:4,shape:[1,1],dtype:'F32',sha256:createHash('sha256').update(data.subarray(offset,offset+4)).digest('hex')});
+    const manifest={schema:'kaminos.qwen35-lora.v1',name:'Pilot',maxRank:1,alpha:1,baseManifestSha256:'a'.repeat(64),projections:{p:{a:ref(0),b:ref(4)}},exact:{}};
+    const file=path.join(root,'adapter.json');await fs.writeFile(file,JSON.stringify(manifest));
+    await fs.writeFile(path.join(root,'factors.bin'),Buffer.alloc(8));
+    await assert.rejects(()=>saveTrainedAdapter(file,root),/factor/i);
+    await fs.writeFile(path.join(root,'factors.bin'),data);
+    const [a,b]=await Promise.all([saveTrainedAdapter(file,root),saveTrainedAdapter(file,root)]);assert.equal(a,b);
+    assert.deepEqual(await fs.readFile(path.join(path.dirname(a),'factors.bin')),data);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
