@@ -451,6 +451,9 @@ export default {
    control('Refine exchange near emitter','exchangeRefineEmitter','Use finer material exchange around the source. The outer transition spans one coarse cell. Edits take effect on the next exchange update.');
    control('Emitter extent (padding in coarse cells)','exchangeEmitterPadding','Extra distance from every face of the source to the edge of full refinement. Zero ends the core at the source bounds.',{step:.25});
    control('Emitter granularity (subdivisions per cell)','exchangeEmitterSubdivisions','Local spacing equals field spacing divided by this whole number. 1 uses the global field. Higher values increase local node count.',{step:1,digits:0,min:1});
+   control('Reacting fade starts (peer density)','reactingFadeStart','At or below this density of other burning material, suppression is strongest. Ignores the particle itself.',{step:.001,digits:5});
+   control('Reacting fully visible (peer density)','reactingFadeFull','At or above this density the full particle is drawn. Density uses the local exchange spacing.',{step:.001,digits:5});
+   control('Reacting suppression strength','reactingFadeStrength','0 keeps the saved look. 1 fully hides unsupported reacting material. Collects support on the next active exchange. Intermediate values preserve a fraction of its light and extinction.',{step:.05,max:1});
    const inspectSupport=document.createElement('button'),supportResult=document.createElement('output');
    inspectSupport.textContent='Read emitter peer share';
    inspectSupport.title='Fraction of exchange weight on the fine lattice supplied by other carriers, weighted by represented material.';

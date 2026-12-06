@@ -4,6 +4,9 @@ import {particleCoverage} from '../volume-particle-coverage.mjs';
 
 const refinement=settings=>({
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
+ reactingFadeStart:settings.reactingFadeStart??0,
+ reactingFadeFull:settings.reactingFadeFull??.05,
+ reactingFadeStrength:settings.reactingFadeStrength??0,
  exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
  exchangeEmitterSubdivisions:settings.exchangeEmitterSubdivisions??2,
 });
@@ -12,7 +15,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions'].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength'].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -39,7 +42,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions'].includes(k)))throw Error('Expected emitter extent or subdivisions');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength'].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
@@ -84,10 +87,13 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    const neighborhood=[];
    for(const [key,title,min,step] of [
     ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25],
-    ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1]
+    ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1],
+    ['reactingFadeStart','Reacting fade starts (peer density)',0,.001],
+    ['reactingFadeFull','Reacting fully visible (peer density)',0,.001],
+    ['reactingFadeStrength','Reacting suppression strength',0,.05]
    ]){
     const label=document.createElement('label'),input=document.createElement('input');
-    input.type='number';input.min=String(min);input.step=String(step);input.value=String(refinement(settings)[key]);
+    input.type='number';input.min=String(min);input.step=String(step);if(key==='reactingFadeStrength')input.max='1';input.value=String(refinement(settings)[key]);
     input.setAttribute('aria-label',title);input.dataset.particle=key;label.append(title,input);root.append(label);
     neighborhood.push([key,input]);
     input.onchange=async()=>{
