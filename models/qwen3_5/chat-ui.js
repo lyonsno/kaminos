@@ -1,5 +1,6 @@
 import { loadChatExample, withChatAdmission } from './chat-browser.js';
 const $=id=>document.getElementById(id), query=new URLSearchParams(location.search);
+$('model-description').textContent=query.has('trained')?'Load the saved LoRA or switch to Base Qwen for comparison.':'Chat with Base Qwen or switch to the BFL prompt adapter.';
 let runtime=null, active=null, loading=false, controller=null;
 const history=[];
 const admissions=[];
