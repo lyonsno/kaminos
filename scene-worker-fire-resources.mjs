@@ -409,7 +409,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
     settings=scenePatch(settings);
-    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions'].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
+    if(!settings||!Object.keys(settings).length||Object.keys(settings).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength'].includes(key))||('enabled' in settings&&typeof settings.enabled!=='boolean'))throw Error('Expected a particle toggle or coverage edit');
     return volume.setOpticalParticles(settings);
    },
    'fire.pause'({paused}={},ctx){
