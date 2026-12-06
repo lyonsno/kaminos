@@ -14116,7 +14116,7 @@ export function createKaminosVolumePrototype({
     pass.end();
     }
     let referenceReceipt=null;
-    if(particleSourceFrame&&particleSettings.showRaymarch&&!particleInspectionView&&!particleSettings.lockIntegrationView&&!particleSettings.phaseFilter&&particleSettings.visiblePercent===100&&!showingSeedNeighbors(particleSettings,simulationPaused)&&(opticalParticles?.liveCohortState().view??'off')==='off'&&particleSettings.debugView!==9){
+    if(particleSourceFrame&&particleSettings.showRaymarch&&!particleInspectionView&&!particleSettings.lockIntegrationView&&!particleSettings.phaseFilter&&particleSettings.visiblePercent===100&&(opticalParticles?.liveCohortState().view??'off')==='off'&&particleSettings.debugView!==9){
       const sourceReceipt={stepping:state.opticalStepping,split:state.splitIntegral};
       encodeDraw(encoder,view,label+' reference image',targetPipeline,{...options,particleReference:true,timestampWrites:null,referenceProfileWrites:activeParticleProfileWrites});
       referenceReceipt={stepping:state.opticalStepping,raySteps:controlsSnapshot.raySteps,extraDraw:true,mode:particleSettings.showParticles?'hybrid-underlay':'full-reference',intrinsicEmission:particleSettings.showParticles?particleSettings.referenceEmission:1};
@@ -14125,7 +14125,7 @@ export function createKaminosVolumePrototype({
     if(particleSourceFrame){
       opticalParticles??=createOpticalParticles(device,{transparent:transparentCanvas});
       const cameraValues=new Float32Array([...emissiveWhiteMatrix[0],0,...emissiveWhiteMatrix[1],0,...emissiveWhiteMatrix[2],0,0,uniforms[373],uniforms[374],0,0,0,uniforms[46],0]);
-      const sceneSource=emitterParticles||particleSettings.lightRefreshEvery>0||distributedFrame?.appearanceEdit!=null||liveLightingMode()==='paced'?sceneVolumeSource?.describe():null;
+      const sceneSource=emitterParticles||particleSettings.smokeHandoff>0||!!opticalParticles?.read()?.smokeHandoff||particleSettings.lightRefreshEvery>0||distributedFrame?.appearanceEdit!=null||liveLightingMode()==='paced'?sceneVolumeSource?.describe():null;
       const lightField=emitterGridSupported&&distributedFrameIsUsable(sceneSource)&&(liveLightingMode()==='paced'||distributedFrame.frame===sceneSource.frame)&&!distributedFrame.previewStale?distributedFrame.smokeReconstruction:null;
       const emitter=emitterParticles&&lastParticleEmitter?.allocation===state.thermalFluidAllocationId&&lastParticleEmitter?.sourceStep===state.simStepCount-1?lastParticleEmitter:null;
       const materialContext=opticalParticleMaterialContext();
@@ -14445,7 +14445,7 @@ export function createKaminosVolumePrototype({
           passiveParticleSample=particleTimings.begin({enabled:true,every:particleSettings.timingEvery,frame:state.frameCount,step:state.simStepCount,route:state.effectiveRoute??state.backend,cohort:{
             view:opticalParticles?.liveCohortState().view??'off',acquisition:opticalParticles?.liveCohortState().acquisition??null,radiusCells:particleSettings.cohortRadiusCells,
             footprint:particleSettings.cohortFootprintScale,held:Boolean(simulationPaused||normalizeLookFreeze(controlsSnapshot.lookFreeze)),
-          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)]});
+          },passNames:['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)]});
         }
         encodeDraw(encoder, currentTexture.createView(), 'kaminos volume canvas pass',pipeline,{particleProfileWrites:passiveParticleSample?.writes});
         passiveParticleSample?.finish(encoder);
@@ -18506,7 +18506,7 @@ export function createKaminosVolumePrototype({
       const pausedBefore=capturePaused,simulationPausedBefore=simulationPaused;
       this.setCapturePaused(true);if(settleInputs)simulationPaused=true;await foregroundDrain;
       const plan=particleFieldPlan(device.limits,{slots:particleBudget().slots,dims:[gridSize,gridHeight,gridSize],pitch:2/gridSize,cellSize:particleSettings.exchangeSpacing>0?particleSettings.exchangeSpacing/(2/gridSize):particleSettings.exchangeCellSize});
-      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)];
+      const passNames=['acquisition',...plan.groupingProfilePasses,...plan.fieldProfilePasses,'follow','update','births','lightRefresh','depthBounds','depthDeposit','depthPrefix','gridExtinction','raster','shutterHistory','shutterRaster','drawCull','smokeAdvect','smokeTransfer','smokeMerge','smokeBounds','smokeMarch','smokeDepth','smokeRaster','resolve','present','referenceMarch',...liveCohortProfilePasses,...(residentParticleVolume.mode==='off'?[]:residentVolumeProfilePasses)];
       const labels=[],query=device.createQuerySet({type:'timestamp',count:passNames.length*2});
       const resolved=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC});
       const readback=device.createBuffer({size:passNames.length*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
@@ -18522,13 +18522,14 @@ export function createKaminosVolumePrototype({
         return {ok:true,scope:'GPU pass intervals; may overlap and include dependency or scheduling waits; not additive exclusive costs or whole-frame time',settledInputs:!!frame.settledParticleInputs?.completed,preparation:frame.settledParticleInputs,passes,timestamps:Array.from(times,String),paused:held,stepDelta:state.opticalParticles.stepDelta,backend:state.backend,route:state.effectiveRoute,particles:structuredClone(state.opticalParticles)};
       }finally{particleProfileWrites=null;readback.unmap();query.destroy();resolved.destroy();readback.destroy();simulationPaused=simulationPausedBefore;state.simulationPaused=simulationPausedBefore;this.setCapturePaused(pausedBefore);}
     },
-    validateOpticalParticleBudget(next=particleSettings,source={}){return particleBudget(opticalParticleSettings({...particleSettings,...next}),source.renderScale??controlsSnapshot.renderScale);},
-    setOpticalParticles(next){assertIntegralSourceEditable('Optical particles');const checked=opticalParticleSettings({...particleSettings,...next});if(checked.enabled){particleBudget(checked);if((checked.fillExtinction>0||checked.extinctionView>0)&&state.worldSmoke?.effective==='one-way-world-field')throw Error('Fill missing extinction currently requires a single grid');}if(!particleSettings.enabled&&checked.enabled)particleCaptureClock.reset();particleSettings=checked;particleTimings?.setEnabled(checked.enabled&&checked.liveTimings);if(!particleSettings.enabled){opticalParticles?.reset();state.opticalParticles={requested:false,effective:'off',reason:'disabled'};}return {...particleSettings};},
+    validateOpticalParticleBudget(next=particleSettings,source={}){const checked=opticalParticleSettings({...particleSettings,...next});opticalParticles?.validateSettings(checked,{inspectionView:!!particleInspectionView});return particleBudget(checked,source.renderScale??controlsSnapshot.renderScale);},
+    setOpticalParticles(next){assertIntegralSourceEditable('Optical particles');const checked=opticalParticleSettings({...particleSettings,...next});opticalParticles?.validateSettings(checked,{inspectionView:!!particleInspectionView});if(checked.enabled){particleBudget(checked);if((checked.fillExtinction>0||checked.extinctionView>0)&&state.worldSmoke?.effective==='one-way-world-field')throw Error('Fill missing extinction currently requires a single grid');}if(!particleSettings.enabled&&checked.enabled)particleCaptureClock.reset();particleSettings=checked;particleTimings?.setEnabled(checked.enabled&&checked.liveTimings);if(!particleSettings.enabled){opticalParticles?.reset();state.opticalParticles={requested:false,effective:'off',reason:'disabled'};}return {...particleSettings};},
     sampleOpticalParticleWork(){return opticalParticles?.workStatistics()??Promise.resolve({available:false,reason:"No current carrier field"});},
-    setOpticalParticleView(view){particleInspectionView=checkedParticleInspectionView(view);return this.opticalParticleView();},
+    setOpticalParticleView(view){if(view)opticalParticles?.validateView(particleSettings);particleInspectionView=checkedParticleInspectionView(view);return this.opticalParticleView();},
     opticalParticleView(){return particleInspectionView?structuredClone(particleInspectionView):null;},
     setOpticalParticleLiveCohort(request) {
       if (!opticalParticles && request.view!=='off') throw Error('Wait for the live particle view before picking a seed');
+      if(request.view!=='off')opticalParticles?.validateView(particleSettings);
       opticalParticles?.setLiveCohort(request);
       return opticalParticles?.liveCohortState()??{view:'off',phase:'off'};
     },
@@ -18574,6 +18575,7 @@ export function createKaminosVolumePrototype({
       return opticalParticles.submitMaterialQuery(state.simStepCount,encode);
     },
     async sampleOpticalParticles(){return opticalParticles?.sample()??{available:false};},
+    async sampleParticleSmoke(){return opticalParticles?.smokeSnapshot()??{active:false,soot:0,heat:0};},
     async sampleOpticalParticleStatistics(){return opticalParticles?.statistics()??{available:false,reason:"No current particle population"};},
     setSplitIntegral(next){assertIntegralSourceEditable('Split optical transport');const value=splitIntegralSettings({...splitSettings,...next});if(value.mode!==splitSettings.mode)splitIntegral?.reset();splitSettings=value;return {...splitSettings};},
     splitIntegralSettings(){return {...splitSettings};},

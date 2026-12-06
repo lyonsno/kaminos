@@ -4,6 +4,13 @@ import {Matrix4,Scene,Vector3} from '../lib/three.core.js';
 import {checkedParticleInspectionView,particleInspectionProjection} from '../volume-particle-inspection.mjs';
 import {createParticleIntegralDirection} from '../experiments/particle-integral-direction.mjs';
 const view={position:[0,0,5],target:[0,0,0],up:[0,1,0],fov:50,near:.1,far:100,zoom:1};
+test('a rejected integral direction stays disabled on subsequent frames',async()=>{
+ let calls=0;
+ const owner={setOpticalParticleView(value){if(value){calls++;throw Error('Persistent smoke rejects inspection');}}};
+ const h=await createParticleIntegralDirection({session:{attach:async()=>({id:'arrow'}),redraw(){}},view,runtime:()=>owner,select(){}});
+ assert.throws(()=>h.enable(),/Persistent smoke/);
+ assert.doesNotThrow(()=>h.sync());assert.equal(calls,1);assert.equal(h.view(),null);assert.equal(h.root.visible,false);
+});
 test('world optical view maps the physical domain through an invertible projection',()=>{
  const frame={translate:[3,2,1],scale:2},p=particleInspectionProjection(view,frame,4/3);
  const m=new Matrix4().fromArray(p.viewProj),inverse=new Matrix4().fromArray(p.inverse);

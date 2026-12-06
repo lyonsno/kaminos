@@ -209,7 +209,7 @@ export function createSplitIntegral(device) {
   state={requested:config.mode,effective:sourcesOnly?'source-observations':config.mode==='transport'&&fresh===2?'full-refresh':config.mode,retainedSlots:2,freshEvaluations:fresh,frames,step,stepDelta,reset,
    width,height,pixels:width*height,bytes:next.bytes,historyBytes:next.historyBytes,flowBytes:next.flowBytes,recordBytes:sourcesOnly?64:48,storageBindings:1,storageSlot:39,capture:!sourcesOnly||capture,recordAllocation:sourcesOnly?'fresh-source-target-no-history':'dense-fire-render-target',settings:config,
    motion:'pull warped source anchors using current Fine/Middle/World velocity; camera changes reset',life:'independent exponential radiance/extinction lifetime in rendered draws',source:'local source coefficient including incident scattering, before prefix attenuation',intervals:fresh===2?'original equal-distance strata':'bounded source support; sorted nonoverlapping optical intervals',extraWork:'anchor reprojection and velocity queries plus coarse flow buffer copies; no additional material evaluation'};
-  return {group,state,sourceFrame:sourcesOnly?{buffer:arena,uniform,width,height,pixels:width*height,step,stepDelta,backtrace,viewProj,world,middle}:null};
+  return {group,state,sourceFrame:sourcesOnly?{buffer:arena,uniform,width,height,pixels:width*height,step,stepDelta,backtrace,staggered,viewProj,world,middle}:null};
  }
  async function sample({includeFlow=false}={}){
   if(!frames)return {available:false,state};

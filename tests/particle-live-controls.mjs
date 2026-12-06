@@ -3,10 +3,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import definition from '../experiments/optical-particles.experiment.mjs';
 import {bindParticleNumber} from "../particle-number-control.mjs";
-import {opticalParticleSettings} from '../volume-optical-particles.mjs';
+import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-particles.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
-async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false}={}){
+test('spent-smoke tuning leads the cockpit and does not veto small carriers by default',async()=>{
+ assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
+ const x=await mounted();
+ try{assert.deepEqual(x.nodes().filter(el=>el.tagName==='LEGEND').slice(0,3).map(el=>el.textContent),['Persistent spent smoke','Overdraw and support bounds','Material-dependent representation survival']);}
+ finally{x.owner.dispose();}
+});
+
+test('persistent smoke controls preserve the transfer thresholds and expose a stop-new-transfers switch',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:16,depthMode:1,smokeGridWidth:12,smokeHandoffAge:40}}});
+ try{
+  assert.equal(x.field('smokeHandoff').type,'checkbox');
+  assert.equal(Number(x.field('smokeGridWidth').value),12);
+  assert.equal(Number(x.field('smokeHandoffAge').value),40);
+  await x.owner.operations.setOptions({smokeHandoff:1});
+  assert.equal(x.accepted().smokeHandoff,1);
+  await x.owner.operations.setOptions({smokeHandoff:0});
+  assert.equal(x.accepted().smokeHandoff,0);
+ }finally{x.owner.dispose();}
+});
+
+test('invalid persistent smoke options reject before changing accepted Workbench settings',async()=>{
+ const x=await mounted();
+ try{
+  assert.throws(()=>x.owner.operations.setOptions({smokeHandoff:1}),/mixed-slice depth/);
+  assert.equal(x.accepted().smokeHandoff,0);
+  assert.throws(()=>x.owner.operations.setOptions({smokeHandoff:1,depthMode:1}),/camera-acquired observations/);
+  assert.equal(x.accepted().depthMode,0);
+  assert.equal(x.trace.settings.length,0,'runtime never receives an invalid persisted setting');
+ }finally{x.owner.dispose();}
+});
+
+async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
@@ -23,7 +54,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  let sourceControls={renderScale:1,raySteps:8};
  let liveCohort={view:'off',phase:'off',acquisition:null},serial=0,timing=null;
  const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({liveCohort,timings:timing,effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({liveCohort,timings:timing,seedNeighborhood:showingSeedNeighbors(accepted,document.defaultView?.kaminosScenePlayback?.read?.()?.paused)?'paused-gather':'off',effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
@@ -201,6 +232,15 @@ test('Fill exposes a small active strength and accepts an exact typed zero',asyn
  }finally{await x.dispose();}
 });
 
+test('full-visibility neighbor toggle preserves reference and fill controls',async()=>{
+ const x=await mounted({neighbors:true,inputs:{particles:{showRaymarch:true,showParticles:true,showSeedNeighbors:true,depthMode:1,fillExtinction:1}}});
+ try{
+  assert.equal(x.field('showRaymarch').disabled,false);
+  assert.equal(x.field('showRaymarch').checked,true);
+  assert.equal(x.field('referenceEmission').disabled,false);
+  assert.equal(x.field('fillExtinction').disabled,false);
+ }finally{await x.dispose();}
+});
 test('hybrid march emission is independently editable and full reference ignores it',async()=>{
  const x=await mounted({inputs:{particles:{showRaymarch:true,showParticles:true}}});
  try{
@@ -361,4 +401,81 @@ test('Escape cancels a typed particle number before the drag helper blurs the in
   assert.deepEqual(accepted,[]);assert.equal(input.value,'1');
   input.value='2.25';input.dispatchEvent(new Event('input'));input.blur();assert.deepEqual(accepted,[2.25]);
  }finally{drag.dispose();binding.dispose();}
+});
+
+test('volumetric detail controls stay gated at zero, scrub live without pool reset and snapshot cleanly',async()=>{
+ const x=await mounted();
+ try{
+  const keys=['detailStrength','detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade'];
+  for(const key of keys)assert.ok(x.field(key),'missing Play-2 volumetric detail control '+key);
+  assert.equal(x.field('detailStrength').disabled,false);
+  for(const key of ['detailSpace','detailTaps','detailScale','detailCoreShift','detailSmokeCarve','detailBurialFade'])assert.equal(x.field(key).disabled,true,key+' starts inactive when detailStrength is 0');
+  x.owner.operations.setOptions({detailStrength:.75,depthMode:0});
+  assert.equal(x.field('detailSpace').disabled,false);
+  assert.equal(x.field('detailTaps').disabled,false);
+  assert.equal(x.field('detailScale').disabled,false);
+  assert.equal(x.field('detailCoreShift').disabled,false);
+  assert.equal(x.field('detailSmokeCarve').disabled,false);
+  assert.equal(x.field('detailBurialFade').disabled,true,'burial fade requires depth slices');
+  x.owner.operations.setOptions({depthMode:1,detailBurialFade:.6,detailSpace:1,detailTaps:2,detailScale:2.2});
+  assert.equal(x.field('detailBurialFade').disabled,false);
+  assert.equal(x.accepted().detailSpace,1);
+  assert.equal(x.accepted().detailTaps,2);
+  assert.equal(x.accepted().detailScale,2.2);
+  assert.equal(x.accepted().detailBurialFade,.6);
+  assert.equal(x.trace.reset.length,0,'live Play-2 detail edits must never clear retained carriers');
+  const saved=x.owner.snapshotInputs();
+  assert.equal(saved.particles.detailStrength,.75);
+  assert.equal(saved.particles.detailSpace,1);
+  assert.equal(saved.particles.detailTaps,2);
+  assert.equal(saved.particles.detailScale,2.2);
+ }finally{await x.dispose();}
+});
+
+test('overdraw thinning and tight support controls stay gated when off, during debug/neighbor/cohort views, scrub live without pool reset and snapshot cleanly',async()=>{
+ const x=await mounted({cohort:true});
+ try{
+  const keys=['overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau','tightSupportCutoff'];
+  const thinKeys=['overdrawTargetPx','overdrawThinStrength','overdrawMinKeep','overdrawMaxTau'];
+  for(const key of keys)assert.ok(x.field(key),'missing overdraw control '+key);
+  assert.equal(x.field('overdrawTargetPx').disabled,false);
+  assert.equal(x.field('tightSupportCutoff').disabled,false);
+  for(const key of ['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau'])assert.equal(x.field(key).disabled,true,key+' starts inactive when overdrawTargetPx is 0');
+  x.owner.operations.setOptions({overdrawTargetPx:16,tightSupportCutoff:.15});
+  for(const key of ['overdrawThinStrength','overdrawMinKeep','overdrawMaxTau'])assert.equal(x.field(key).disabled,false,key+' activates when overdrawTargetPx > 0');
+  x.owner.operations.setOptions({overdrawThinStrength:0});
+  assert.equal(x.field('overdrawMinKeep').disabled,true,'minKeep gates when thinning strength is 0');
+  assert.equal(x.field('overdrawMaxTau').disabled,true,'maxTau gates when thinning strength is 0');
+  x.owner.operations.setOptions({overdrawThinStrength:.85,overdrawMinKeep:.08,overdrawMaxTau:.3});
+  assert.equal(x.accepted().overdrawTargetPx,16);
+  assert.equal(x.accepted().overdrawThinStrength,.85);
+  assert.equal(x.accepted().overdrawMinKeep,.08);
+  assert.equal(x.accepted().overdrawMaxTau,.3);
+  assert.equal(x.accepted().tightSupportCutoff,.15);
+  assert.equal(x.trace.reset.length,0,'live overdraw edits must never clear retained carriers');
+  x.owner.operations.setOptions({debugView:2});
+  for(const key of keys)assert.equal(x.field(key).disabled,true,key+' disables in diagnostic material views');
+  x.owner.operations.setOptions({debugView:0});
+  // Live source cohort disables stochastic thinning controls while keeping tightSupportCutoff active
+  let paused=false;
+  x.document.defaultView.kaminosScenePlayback={read:()=>({paused}),setPaused:v=>{paused=v;}};
+  x.owner.operations.pickLiveCohort({point:[0,0],pixelScale:[1/400,1/300]});
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,true,key+' disables while inspecting a live source cohort');
+  assert.equal(x.field('tightSupportCutoff').disabled,false);
+  x.owner.operations.setLiveCohortView({view:'off'});
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,false,key+' re-enables when leaving live source cohort');
+  // Paused seed-neighborhood gather also gates thinning controls while keeping tightSupportCutoff active
+  x.owner.operations.setOptions({visiblePercent:5,showSeedNeighbors:true});
+  assert.equal(x.accepted().showSeedNeighbors,true);
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,true,key+' disables during paused seed-neighborhood gather');
+  assert.equal(x.field('tightSupportCutoff').disabled,false);
+  x.owner.operations.setOptions({showSeedNeighbors:false});
+  for(const key of thinKeys)assert.equal(x.field(key).disabled,false,key+' re-enables when leaving seed-neighborhood gather');
+  const saved=x.owner.snapshotInputs();
+  assert.equal(saved.particles.overdrawTargetPx,16);
+  assert.equal(saved.particles.overdrawThinStrength,.85);
+  assert.equal(saved.particles.overdrawMinKeep,.08);
+  assert.equal(saved.particles.overdrawMaxTau,.3);
+  assert.equal(saved.particles.tightSupportCutoff,.15);
+ }finally{await x.dispose();}
 });

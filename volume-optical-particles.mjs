@@ -20,21 +20,30 @@ import {REACTANT_MODEL} from './volume-reactant-combustion.mjs';
 import {particleCoverage,coverageBufferData,PARTICLE_COVERAGE_WGSL} from './volume-particle-coverage.mjs';
 import {createParticleViewFrame} from './volume-particle-view.mjs';
 import {createPacketIncidentGather,PACKET_SCATTER_WGSL} from './volume-particle-packet-incident.mjs';
+import {PARTICLE_DETAIL_DEFAULTS,PARTICLE_DETAIL_WGSL,validateParticleDetailSettings,createParticleDetailResources} from './volume-particle-detail.mjs';
+import {createEmissionHistory,SHUTTER_DECL,SHUTTER_FIELDS,SHUTTER_GEOMETRY,SHUTTER_INTEGRATE} from './volume-emission-shutter.mjs';
+import {PARTICLE_OVERDRAW_DEFAULTS,PARTICLE_OVERDRAW_MATH_WGSL,PARTICLE_OVERDRAW_WGSL,validateParticleOverdrawSettings,particleOverdrawExposureScale,createParticleOverdrawResources} from './volume-particle-overdraw.mjs';
+import {SMOKE_HANDOFF_DEFAULTS,validateSmokeHandoff,validateSmokeHandoffRoute,createSmokeHandoff} from './volume-particle-smoke-handoff.mjs';
+import {createSmokeRenderer} from './volume-particle-smoke-render.mjs';
+import {createParticleDrawList} from './volume-particle-draw-list.mjs';
 export {checkedOpticalPacketIncident} from './volume-particle-packet-incident.mjs';
+export {PARTICLE_OVERDRAW_MATH_WGSL};
 
 export function showingSeedNeighbors(settings,simulationPaused){
- return simulationPaused && settings.showParticles && settings.showSeedNeighbors;
+ // At full visibility across all phases, every carrier is already a seed. Entering the gather
+ // would only change the optical presentation of the frozen frame.
+ return simulationPaused && settings.showParticles && settings.showSeedNeighbors && (settings.visiblePercent<100 || settings.phaseFilter>0);
 }
 export function opticalParticleSettings(input={}) {
  const s={enabled:false,refresh:.18,depthSupport:2,radius:.4,stretch:2,gain:1,opacity:1,
-  visiblePercent:100,showSeedNeighbors:false,seedRadiusCells:1,cohortRadiusCells:.25,cohortFootprintScale:1,phaseFilter:0,phaseBurnThreshold:.1,phaseGlowThreshold:.05,
+  shutterStyle:0,shutterCore:.35,shutterHalo:.12,shutterHead:1,shutterTaper:.6,shutterSteps:0,shutterFraction:1,shutterWidths:2,visiblePercent:100,showSeedNeighbors:false,seedRadiusCells:1,cohortRadiusCells:.25,cohortFootprintScale:1,phaseFilter:0,phaseBurnThreshold:.1,phaseGlowThreshold:.05,
   burnTime:8,cooling:10,heatRelease:.35,sootYield:.25,smokeLife:24,reactionSeedLength:1,reactionSupportCoupling:1,renewalDiagnostics:false,
   flow:1,rise:0,drag:4,expansion:0,spacing:1,maxAge:0,
   populationWidth:0,populationHeight:0,targetScale:1,fineAcquisition:0,flowAlignment:0,pixelFloor:.5,supportFloor:0,projection:1,
   capacity:0,acquisitionMode:0,acquisitionSamples:8192,emitterBirthsPerStep:128,lightRefreshEvery:0,filmJitter:1,fineCoverage:1,coarseCoverage:0,sourceBias:.75,sourceHistory:4,sourceMargin:1,
-  depthMode:0,depthSlices:16,depthScale:.25,fillExtinction:0,extinctionSlack:0,extinctionView:0,scatteredGain:input.scatteredGain??input.carriedSmokeGain??1,scatteredLife:0,carriedSmokeGain:1,generatedSmokeGain:1,showParticles:true,showRaymarch:false,referenceEmission:0,sourceColorOutput:false,...PARTICLE_STATE_DEFAULTS,...PARTICLE_WORK_DEFAULTS,profileMode:input.profileMode??([input.emissionFalloff,input.extinctionFalloff].some(v=>v!==undefined&&v!==1)?1:0),...input};
+  autoCull:false,depthMode:0,depthSlices:16,depthScale:.25,fillExtinction:0,extinctionSlack:0,extinctionView:0,scatteredGain:input.scatteredGain??input.carriedSmokeGain??1,scatteredLife:0,carriedSmokeGain:1,generatedSmokeGain:1,showParticles:true,showRaymarch:false,referenceEmission:0,sourceColorOutput:false,...PARTICLE_STATE_DEFAULTS,...PARTICLE_WORK_DEFAULTS,...PARTICLE_DETAIL_DEFAULTS,...PARTICLE_OVERDRAW_DEFAULTS,...SMOKE_HANDOFF_DEFAULTS,profileMode:input.profileMode??([input.emissionFalloff,input.extinctionFalloff].some(v=>v!==undefined&&v!==1)?1:0),...input};
  if(![0,1,2].includes(s.depthMode)||!Number.isSafeInteger(s.depthSlices)||s.depthSlices<1||s.depthSlices>0xffffffff||s.depthScale<=0)throw Error('Invalid particle depth settings');
- const flags=['showSeedNeighbors','enabled','showParticles','showRaymarch','sourceColorOutput','renewalDiagnostics',...PARTICLE_WORK_FLAGS];for(const key of flags)if(typeof s[key]!=='boolean')throw Error('Particle '+key+' must be boolean');
+ const flags=['autoCull','showSeedNeighbors','enabled','showParticles','showRaymarch','sourceColorOutput','renewalDiagnostics',...PARTICLE_WORK_FLAGS];for(const key of flags)if(typeof s[key]!=='boolean')throw Error('Particle '+key+' must be boolean');
  for(const [k,v] of Object.entries(s))if(k!=='coverage'&&!flags.includes(k)&&(!Number.isFinite(v)||v<0||!Number.isFinite(Math.fround(v))))throw Error(`Invalid particle ${k}`);
  if(!Number.isSafeInteger(s.spacing)||s.spacing<1)throw Error('Particle spacing must be a positive whole number of source pixels');
  for(const key of ['populationWidth','populationHeight'])if(!Number.isSafeInteger(s[key])||s[key]>0xffffffff)throw Error('Particle population dimensions must be nonnegative whole numbers within u32');
@@ -49,13 +58,16 @@ export function opticalParticleSettings(input={}) {
  if(!(footprintAreaScale>0&&Number.isFinite(footprintAreaScale)&&Number.isFinite(Math.fround(1/footprintAreaScale))))
   throw Error('Source cohort footprint requires a finite positive area and inverse');
  if(Math.fround(s.seedRadiusCells)<=0)throw Error('Seed neighborhood radius must be positive');
+ if(![0,1].includes(s.shutterStyle)||s.shutterCore<=0||s.shutterCore>1||s.shutterHalo>1||s.shutterHead>1||s.shutterTaper<=0||s.shutterTaper>1)throw Error('Invalid spark shutter profile');
+ if(s.shutterSteps>2||s.shutterFraction<=0||s.shutterFraction>1)throw Error('Invalid emission shutter duration or fraction');
  if(s.visiblePercent>100)throw Error('Visible carrier percentage must be between 0 and 100');
  if(![0,1,2,3,4].includes(s.phaseFilter))throw Error('Unknown particle reaction phase filter');
  if(s.reactionSupportCoupling>1||s.fillExtinction>1||![0,1,2].includes(s.extinctionView))throw Error('Invalid particle reaction coupling or extinction assist');
  if((s.fillExtinction>0||s.extinctionView>0)&&!s.depthMode)throw Error('Extinction assist requires depth-sliced integration');
  if(s.refresh>1||s.radius<=0||s.stretch<=0||s.burnTime<=0||s.cooling<=0||s.smokeLife<=0||s.drag<=0)throw Error('Particle fractions must be at most one and scales/lifetimes positive');
  s.coverage=particleCoverage(s.coverage);
- return validateParticleWorkSettings(validateParticleStateSettings(s));
+ validateSmokeHandoffRoute(s);
+ return validateSmokeHandoff(validateParticleOverdrawSettings(validateParticleDetailSettings(validateParticleWorkSettings(validateParticleStateSettings(s)))));
 }
 const CARRIER_HASH=`fn hash32(x:u32)->u32{var h=x;h=(h^(h>>16u))*0x7feb352du;h=(h^(h>>15u))*0x846ca68bu;return h^(h>>16u);}`;
 export const PARTICLE_REACTION_WGSL=/* wgsl */`
@@ -95,9 +107,8 @@ fn particleLightBaseRadius(p:Particle,u:Options)->vec3<f32>{
 }
 `;
 const PARTICLE_MATERIAL_WGSL=/* wgsl */`${PARTICLE_LIGHT_TERMS_WGSL}
-fn particleMaterial(p:Particle,u:Options)->vec4<f32>{
+fn particleMaterialScatter(p:Particle,u:Options)->vec3<f32>{
  let age=max(0.0,p.anchor.w-1.0);
- let emission=particleLightIntrinsic(p)*u.gain.x;
  let lightLife=select(u.time.w,u.lighting.y,u.lighting.y>0);
  var scattered=p.source.xyz*exp(-age/lightLife)*u.lighting.x;
  // Refreshed carriers cache incident light, then scatter by current soot.
@@ -108,7 +119,15 @@ fn particleMaterial(p:Particle,u:Options)->vec4<f32>{
   scattered=p.source.xyz*sigmaS*u.lighting.x*u.lighting.z;
  }
  let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
- return vec4<f32>((emission+scattered)*p.shape.w,particleLightExtinction(p,u)*u.material.w*p.shape.w*u.gain.y)*fade;
+ return scattered*p.shape.w*fade;
+}
+fn particleMaterialIntrinsic(p:Particle,u:Options)->vec3<f32>{
+ let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
+ return particleLightIntrinsic(p)*u.gain.x*p.shape.w*fade;
+}
+fn particleMaterial(p:Particle,u:Options)->vec4<f32>{
+ let fade=select(1.0,particleLifeFade(p.motion.w,u.lifeControl.y),u.lifeControl.x>0);
+ return vec4<f32>(particleMaterialIntrinsic(p,u)+particleMaterialScatter(p,u),particleLightExtinction(p,u)*u.material.w*p.shape.w*u.gain.y*fade);
 }
 `;
 export const PARTICLE_PROJECTION_WGSL=/* wgsl */`
@@ -398,7 +417,7 @@ fn particleMatchesPhase(p:Particle,u:Options)->bool {
  return phase==3u&&p.state.z>0.0;
 }
 `;
-const RENDER=/* wgsl */`${OPTIONS}
+const renderSource=(trail,smokeOnly)=>/* wgsl */`${OPTIONS}
 ${PARTICLE_STATE_WGSL}
 ${PARTICLE_KERNEL_WGSL}
 ${PARTICLE_MATERIAL_WGSL}
@@ -412,13 +431,20 @@ ${PARTICLE_PROJECTION_WGSL}
 @group(0) @binding(1) var<uniform> u:Options;
 @group(0) @binding(2) var sceneDepth:DEPTH_TYPE;
 ${PARTICLE_SEED_SELECTION_WGSL}
+BIRTH_GENERATION_DECLARATION
+OVERDRAW_DECLARATIONS
+DETAIL_DECLARATIONS
+${trail?SHUTTER_DECL:""}
 override DISPLAY_NEIGHBORS:bool=false;
 override COHORT_VIEW:u32=0u;
 @group(0) @binding(16) var<storage,read> displayKeys:array<u32>;
 @group(0) @binding(17) var<uniform> cohortFootprint:f32;
-struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@location(1) @interpolate(flat) light:vec3<f32>,@location(2) @interpolate(flat) tau:f32, @location(5) @interpolate(flat) scatter:vec3<f32> DEPTH_VERTEX_FIELD}
-@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) i:u32)->Vertex{
- var out:Vertex;
+struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@location(1) @interpolate(flat) light:vec3<f32>,@location(2) @interpolate(flat) tau:f32, @location(5) @interpolate(flat) scatter:vec3<f32> ${trail?SHUTTER_FIELDS:""} DEPTH_VERTEX_FIELD DETAIL_VERTEX_FIELD OVERDRAW_VERTEX_FIELD}
+@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Vertex{
+ ${trail?`let group=instance/2u;let groups=bitcast<u32>(shutter[0].w);
+ let base=u.size.z/groups;let extra=u.size.z%groups;
+ let members=base+select(0u,1u,group<extra);
+ let i=group*base+min(group,extra)+hash32(group^0xb695ae19u)%members;`:'let i=instance;'}var out:Vertex;
  if(COHORT_VIEW!=0u){
   if((displayKeys[i]&COHORT_VIEW)==0u){out.clip=vec4<f32>(2,2,2,1);return out;}
  }else if(DISPLAY_NEIGHBORS){
@@ -433,8 +459,10 @@ struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@l
  var optical=particleMaterial(p,u);optical.w*=style.y;
  var incidentScatter=vec3<f32>(0);
  PACKET_INCIDENT_MATERIAL
+ ${smokeOnly}
 
- if(style.x<=0||(u.lifeControl.w==0&&max(max(optical.x+incidentScatter.x,optical.y+incidentScatter.y),max(optical.z+incidentScatter.z,optical.w))<=u.work.w)){out.clip=vec4<f32>(2,2,2,1);return out;}
+ if(style.x<=0||(${!trail} && u.lifeControl.w==0&&max(max(optical.x+incidentScatter.x,optical.y+incidentScatter.y),max(optical.z+incidentScatter.z,optical.w))<=u.work.w)){out.clip=vec4<f32>(2,2,2,1);return out;}
+ ${trail?"var shutterGain=1.0;":""}
  let radius=particleLightBaseRadius(p,u)*style.x;
  var center=u.vp*vec4<f32>(p.anchor.xyz,1);var cxx=0.0;var cyy=0.0;var cxy=0.0;
  if(center.w<=.0001){out.clip=vec4<f32>(2,2,2,1);return out;}
@@ -445,38 +473,46 @@ struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@l
  var major=max(u.raster.w,rawMajor);var minor=max(u.raster.w,rawMinor);
  let baseMajor=major;let baseMinor=minor;var ceiling=u.work.z;
  let smokeWeight=select(smokeFootprintWeight(p,u),0.0,u.lifeControl.w>0.0);
+ var detailSpread=1.0;
  if(smokeWeight>0.0){
-  let spread=mix(1.0,coverage.smokeOptics.x,smokeWeight);
+  let spread=mix(1.0,coverage.smokeOptics.x,smokeWeight);detailSpread=spread;
   major=max(u.raster.w,rawMajor*spread);minor=max(u.raster.w,rawMinor*spread);
   // The usual footprint is already in target pixels. This is the same
   // display-diameter convention as the ordinary ceiling.
   if(ceiling>0.0){ceiling=mix(ceiling,max(ceiling,coverage.smokeOptics.w*u.oxidation.z),smokeWeight);}
  }
+ var thinWeightScale=1.0;
  if(u.work.z>0.0){
   let attenuation=1.0-u.workExtra.x*smoothstep(u.work.z*.5,u.work.z,baseMajor);
-  optical*=attenuation;incidentScatter*=attenuation;
+  ${trail?"shutterGain*=attenuation;":""}optical*=attenuation;incidentScatter*=attenuation;thinWeightScale*=attenuation;
  }
  if(ceiling>0.0){major=min(major,ceiling);minor=min(minor,ceiling);}
  // Preserve the base projected weight while changing the area on which it
  // is distributed; the same weight goes to depth deposition and the draw.
- if(u.acquisition.x==2u&&major>0.0&&minor>0.0){let areaScale=(baseMajor/major)*(baseMinor/minor);optical*=areaScale;incidentScatter*=areaScale;}
- if((ceiling>0.0||smokeWeight>0.0)&&u.lifeControl.w==0&&max(max(optical.x+incidentScatter.x,optical.y+incidentScatter.y),max(optical.z+incidentScatter.z,optical.w))<=u.work.w){out.clip=vec4<f32>(2,2,2,1);return out;}
+ if(u.acquisition.x==2u&&major>0.0&&minor>0.0){let areaScale=(baseMajor/major)*(baseMinor/minor);${trail?"shutterGain*=areaScale;":""}optical*=areaScale;incidentScatter*=areaScale;thinWeightScale*=areaScale;}
+ if(${!trail} && (ceiling>0.0||smokeWeight>0.0)&&u.lifeControl.w==0&&max(max(optical.x+incidentScatter.x,optical.y+incidentScatter.y),max(optical.z+incidentScatter.z,optical.w))<=u.work.w){out.clip=vec4<f32>(2,2,2,1);return out;}
  if(COHORT_VIEW!=0u&&cohortFootprint!=1.0){
   // Scale only the projected inspection splat. Keep its integrated
   // emission and extinction measures before clipping and pixel sampling.
   major*=cohortFootprint;minor*=cohortFootprint;
   let weight=1.0/(cohortFootprint*cohortFootprint);
-  optical*=weight;incidentScatter*=weight;
+  optical*=weight;incidentScatter*=weight;thinWeightScale*=weight;
  }
+ var supportRadius=2.5;
+ var thinInvScale=1.0;
+ OVERDRAW_VERTEX_WORK
  var xy:vec2<f32>;
- if(PARTICLE_INDEXED_QUADS){let corners=array<vec2<f32>,4>(vec2<f32>(-1,-1),vec2<f32>(1,-1),vec2<f32>(1,1),vec2<f32>(-1,1));xy=corners[vertex]*2.5;}
- else{let corners=array<vec2<f32>,6>(vec2<f32>(-1,-1),vec2<f32>(1,-1),vec2<f32>(1,1),vec2<f32>(-1,-1),vec2<f32>(1,1),vec2<f32>(-1,1));xy=corners[vertex]*2.5;}
+ if(PARTICLE_INDEXED_QUADS){let corners=array<vec2<f32>,4>(vec2<f32>(-1,-1),vec2<f32>(1,-1),vec2<f32>(1,1),vec2<f32>(-1,1));xy=corners[vertex]*supportRadius;}
+ else{let corners=array<vec2<f32>,6>(vec2<f32>(-1,-1),vec2<f32>(1,-1),vec2<f32>(1,1),vec2<f32>(-1,-1),vec2<f32>(1,1),vec2<f32>(-1,1));xy=corners[vertex]*supportRadius;}
+ var detailTargetEffPx=sqrt(max(major*minor,0.0));
+ var detailLodRawMinorPx=max(rawMinor*detailSpread,0.5);
  var offset=axis*xy.x*major+vec2<f32>(-axis.y,axis.x)*xy.y*minor;var footprintGain=1.0;DEPTH_FOOTPRINT_FILTER
-center.x+=offset.x*2.0/u.raster.x*center.w;center.y+=offset.y*2.0/u.raster.y*center.w;
+${trail?SHUTTER_GEOMETRY:"center.x+=offset.x*2.0/u.raster.x*center.w;center.y+=offset.y*2.0/u.raster.y*center.w;"}
+ DETAIL_VERTEX_TRANSFORM
  DEPTH_VERTEX_TRANSFORM
  VIEW_VERTEX_TRANSFORM
  if(u.gain.w<.5){center.z=(center.z+center.w)*.5;}
- out.clip=center;out.local=xy;
+ out.clip=center;${trail?"":"out.local=xy;"}
  if(u.lifeControl.w>0){
   let viewMode=u32(u.lifeControl.w);var color=vec3<f32>(0);
   if(viewMode==1u){color=vec3<f32>(1,.25,.02)*p.state.x;}
@@ -494,12 +530,13 @@ center.x+=offset.x*2.0/u.raster.x*center.w;center.y+=offset.y*2.0/u.raster.y*cen
   else{let c=floor((p.anchor.xyz+vec3<f32>(1))/(u.kernelE.w*2.0/u.fine.x));color=.3+.7*fract(sin(c*vec3<f32>(12.9898,78.233,39.425))*43758.5453);}
   optical=vec4<f32>(max(color,vec3<f32>(.02))*.2,.08);
  }
- out.light=optical.xyz;out.scatter=incidentScatter;out.tau=optical.w*footprintGain;return out;
+ ${trail?"":"out.light=optical.xyz;out.scatter=incidentScatter;out.tau=optical.w*footprintGain;"}return out;
 }
 @fragment fn fs(v:Vertex)->@location(0) vec4<f32>{
  DEPTH_FRAGMENT_COORDINATES
  let pixel=clamp(vec2<i32>(sceneUv*vec2<f32>(textureDimensions(sceneDepth))),vec2<i32>(0),vec2<i32>(textureDimensions(sceneDepth))-1);var depth=DEPTH_LOAD;DEPTH_REDUCE
  if(v.clip.z>depth+.00001){discard;}
+ ${trail?SHUTTER_INTEGRATE:""}
  let weight=particleFootprint(v.local,u.kernelT.xyz,u.kernelT.w);var lightWeight=weight;if(any(u.kernelE.xyz!=u.kernelT.xyz)){lightWeight=particleFootprint(v.local,u.kernelE.xyz,u.kernelT.w);}DEPTH_FRAGMENT_OUTPUT
 }
 `;
@@ -547,6 +584,23 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
  const follow=createParticleFollow(device),materialHandoff=createParticleMaterialHandoff(device);
  const packetIncident=createPacketIncidentGather(device,OPTIONS,retire);
  const sliceView=createParticleLightSliceView(device,retire),volumeView=createParticleLightSliceView(device,retire);
+ const history=createEmissionHistory(device,retire);
+ const smokeHandoff=createSmokeHandoff(device,OPTIONS+PARTICLE_STATE_WGSL+PARTICLE_MATERIAL_WGSL+PARTICLE_COVERAGE_WGSL);
+ const drawList=createParticleDrawList(device,OPTIONS);
+ const smokeRenderer=createSmokeRenderer(device,OPTIONS);
+ let validationContext=null;
+ function validateSettings(input,{inspectionView=false}={}){
+  const next=opticalParticleSettings(input),ctx=validationContext;
+  if(!next.enabled)return next;
+  const reset=key===null||!!ctx&&key!==particlePoolIdentity(next,ctx.width,ctx.height,ctx.identity);
+  validateSmokeHandoffRoute(next,{retained:!!smokeHandoff.current&&!reset,inspectionView,cohort:cohortView!=='off'});
+  if(ctx)smokeHandoff.validate({dims:ctx.dims,settings:next,reset});
+  return next;
+ }
+ const shutterParams=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+ const detailResources=createParticleDetailResources(device);
+ const overdrawResources=createParticleOverdrawResources(device);
+ let detailAdvectY=0;
  let residentOwner=null,residentKey=null,installedVolume=null;
  function clearVolume(){
   volumeView.set(null);installedVolume=null;
@@ -580,6 +634,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
  let liveCohort=null, cohortView='off', cohortPick=null, cohortMask=null, cohortAcquisition=null;
  function setLiveCohort({view=cohortView,pick}){
   if(!['off','original','fresh'].includes(view))throw Error('Unknown source cohort view');
+  if(view!=='off'&&smokeHandoff.current)throw Error('Reset persistent smoke before entering a source cohort view');
   if(pick && (![...pick.point,...pick.pixelScale,pick.radiusPixels].every(Number.isFinite) ||
     pick.point.length!==2||pick.pixelScale.length!==2||pick.pixelScale.some(v=>v<=0)||pick.radiusPixels<=0))
    throw Error('Source cohort pick requires a viewport point');
@@ -593,7 +648,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
  }
  let neighborhood=null;
  function clearNeighborhood(){neighborhood?.dispose();neighborhood=null;}
- function reset(){candidateIndex.dispose();liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortView='off';cohortPick=null;cohortAcquisition=null;clearNeighborhood();clearVolume();materialHandoff.reset();exchange.reset();key=null;frame=0;lastRenewal=null;lastStretch=null;stagedAcquisition=null;followState=null;info={effective:'off',reason:'reset'};}
+ function reset(){drawList.dispose();smokeRenderer.dispose();smokeHandoff.reset();candidateIndex.dispose();liveCohort?.dispose();liveCohort=null;cohortMask=null;cohortView='off';cohortPick=null;cohortAcquisition=null;clearNeighborhood();clearVolume();materialHandoff.reset();exchange.reset();key=null;frame=0;lastRenewal=null;lastStretch=null;stagedAcquisition=null;followState=null;info={effective:'off',reason:'reset'};}
  function prepareAcquisition(encoder,{source,fine,dims,settings,identity,model=REACTANT_MODEL,staggered=false,profileWrites=()=>({})}){
   const s=opticalParticleSettings(settings),columns=s.populationWidth||Math.ceil(source.width/s.spacing),rows=s.populationHeight||Math.ceil(source.height/s.spacing),slots=s.capacity||columns*rows;
   const expected=particlePoolIdentity(s,source.width,source.height,identity);
@@ -613,7 +668,8 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(s.debugView>0)s={...s,depthMode:0,fillExtinction:0,extinctionView:0};
   const inspectNeighbors=showingSeedNeighbors(s,inspectionPaused);
   const comparingCohorts=cohortView!=='off';
-  if(comparingCohorts||inspectNeighbors||s.visiblePercent<100||s.phaseFilter>0||s.debugView===9||s.lockIntegrationView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0};
+  if(comparingCohorts||s.visiblePercent<100||s.phaseFilter>0||s.debugView===9||s.lockIntegrationView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0};
+  if(inspectNeighbors)s={...s,fillExtinction:0,extinctionView:0};
   if(inspectionView)s={...s,showRaymarch:false,fillExtinction:0,extinctionView:0,lockIntegrationView:true};
   const gridRequested=requested.fillExtinction>0||requested.extinctionView>0;let gridActive=gridRequested&&!comparingCohorts&&!inspectNeighbors&&s.visiblePercent===100&&s.debugView===0&&s.phaseFilter===0&&!s.lockIntegrationView,gridUnavailable=s.lockIntegrationView&&gridRequested?"Unlock the optical view to use the camera-aligned extinction assist":null;
   if(gridActive)try{validateParticleGridExtinction(gridExtinction,{viewProj:source.viewProj,dims});}catch(error){if(!allowUnavailableGridExtinction)throw error;gridUnavailable=error.message;gridActive=false;s={...s,fillExtinction:0,extinctionView:0};}
@@ -622,6 +678,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(!Number.isSafeInteger(slots)||slots>0xffffffff)throw Error('Particle population exceeds u32 indexing');
   const targetWidth=Math.max(1,Math.ceil(outputWidth*s.targetScale)),targetHeight=Math.max(1,Math.ceil(outputHeight*s.targetScale));
   const plannedDepth=particleDepthLayout(s,{width:targetWidth,height:targetHeight,limit:device.limits});
+
   if(Math.max(targetWidth,targetHeight)>device.limits.maxTextureDimension2D)throw Error('Particle target exceeds device texture dimensions');
   if(slots*96>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error(`Particle population requires ${slots*96} bytes; exceeds effective device binding capacity`);
   if(Math.ceil(slots/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Particle population exceeds effective device compute dispatch capacity');
@@ -629,9 +686,13 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   particleFieldPlan(device.limits,{slots,dims,pitch:2/dims[0],cellSize:fieldSettings(s,dims).cellSize});
   const nextKey=particlePoolIdentity(s,width,height,identity);
   const resetNeeded=key!==nextKey||lastStep===null||step<lastStep;const held=source.held===true;const requestedDt=resetNeeded?0:step-lastStep,dt=!held&&s.updateEnabled?requestedDt:0;
+  smokeHandoff.validate({dims,settings:s,reset:resetNeeded});
+  validateSmokeHandoffRoute(s,{retained:!!smokeHandoff.current&&!resetNeeded,inspectionView:!!inspectionView,cohort:comparingCohorts});
+  validationContext={width,height,identity,dims};
   const emitterMode=s.acquisitionMode===2;
   const emitterPlan=emitterMode&&!held?emitterBirthDispatch(device,s,emitter,dims,step,requestedDt,source.backtrace):null;
-  if(resetNeeded){lastStretch=null;lastLightStep=null;lastLightGeneration=null;lastLightAppearanceEdit=null;}
+  if(resetNeeded){lastStretch=null;lastLightStep=null;lastLightGeneration=null;lastLightAppearanceEdit=null;detailAdvectY=0;}
+  if(dt>0&&s.transportEnabled)detailAdvectY+=dt*(source.reactionStepScale??1)*s.flow*.02;
   const refreshDue=requestedDt>0&&s.lightRefreshEvery>0&&(lastLightStep===null||step-lastLightStep>=s.lightRefreshEvery);
   const refreshAppearance=incident?.appearanceEdit!=null&&incident.appearanceEdit!==lastLightAppearanceEdit;
   // A deliberate lighting edit also relights stationary carriers in a held frame.
@@ -662,18 +723,35 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(resetNeeded)opticalView.reset();
   const opticalFrame=opticalView.select({viewProj:source.viewProj,inverse:invViewProj,size:[targetWidth,targetHeight]},s.lockIntegrationView,inspectionView?{...inspectionView,size:[targetWidth,targetHeight]}:null);
   const data=new ArrayBuffer(592),f=new Float32Array(data),u=new Uint32Array(data);f.set(opticalFrame.viewProj);f.set(opticalFrame.inverse,16);f.set(source.viewProj,128);f.set([targetWidth,targetHeight,Number(opticalFrame.locked),s.visiblePercent/100],144);u.set([width,height,slots,frame],32);
-  const floorWidth=s.acquisitionMode?(source.displayWidth??outputWidth):width,floorHeight=s.acquisitionMode?(source.displayHeight??outputHeight):height;
+  const floorWidth=s.acquisitionMode?(source.displayWidth??outputWidth):width,floorHeight=s.acquisitionMode?(source.displayHeight??outputHeight):height,displayScale=Math.min(targetWidth/floorWidth,targetHeight/floorHeight);
   f.set([dt,s.refresh,source.backtrace,s.smokeLife],36);f.set([s.burnTime,s.cooling,s.heatRelease,s.sootYield],40);f.set([s.radius,s.stretch,columns,rows],44);f.set([s.flow,s.rise,s.drag,s.expansion],48);f.set([...dims,source.reactionStepScale??1],52);f.set([s.gain,s.opacity,s.maxAge,depthZeroToOne?1:0],56);f.set([...opticalFrame.size,s.flowAlignment,s.pixelFloor*Math.min(targetWidth/floorWidth,targetHeight/floorHeight)],60);f.set([s.supportFloor,s.carriedSmokeGain,s.generatedSmokeGain,s.projection],64);u.set([s.acquisitionMode,source.samples??pixels,outputWidth,outputHeight],68);f.set([s.scatteredGain,s.scatteredLife,material.sharedIncidentEnabled===false?0:1,Number(material.captureDistributedScatter===true)],72);f.set([s.reactionSeedLength,s.reactionSupportCoupling,s.renewalDiagnostics?1:0,0],76);f.set([s.fillExtinction,s.extinctionSlack,s.extinctionView,0],80);
   f.set([model.oxidizerRequirement,s.heatRelease,...model.ignitionBand],84);f.set([material.density??1,material.extinction??2,material.albedo??.35,material.smokeVisible??1],88);f.set([material.kelvinPerHeat??1600,material.thermalGain??1,material.cleanGain??.08,model.appearanceBurnReference??.01],92);f.set([s.lifeFuel,s.lifeHeat,s.lifeSmoke,s.lifeQuiet],96);f.set([s.stateLife,s.lifeFade,material.sootReference??1,s.debugView],100);f.set([s.profileMode?s.emissionFalloff:1,s.emissionEdgeSoftness,particleKernelNormalization(s.profileMode?s.emissionFalloff:1,s.emissionEdgeSoftness),fieldSettings(s,dims).cellSize],104);f.set([s.profileMode?s.extinctionFalloff:1,s.extinctionEdgeSoftness,particleKernelNormalization(s.profileMode?s.extinctionFalloff:1,s.extinctionEdgeSoftness),s.profileMode],108);f.set([material.sootBurnoutRate??0,material.sootBurnoutKelvin??1300,Math.min(targetWidth/floorWidth,targetHeight/floorHeight)/5,0],112);f.set([Number(s.reactionEnabled),Number(s.transportEnabled),s.maxFootprint>0?s.maxFootprint/5*Math.min(targetWidth/floorWidth,targetHeight/floorHeight):0,s.opticalCutoff],116);f.set([s.largeSupportFade,requestedDt,Number(s.birthsEnabled&&s.acquisitionEnabled&&(source.samples??pixels)>0),0],120);
   const advancing=s.updateEnabled&&dt>0,birthsThisDraw=!held&&!emitterMode&&s.birthsEnabled&&s.acquisitionEnabled&&(source.samples??pixels)>0&&(requestedDt>0||frame===1),updatePass=advancing||(!s.acquisitionMode&&birthsThisDraw);
+  const shutterRequested=s.shutterSteps>0||s.shutterFraction<1;
+  const shutterActive=shutterRequested&&s.showParticles&&!s.debugView&&!s.extinctionView&&!s.lockIntegrationView&&!inspectionView&&!s.showSeedNeighbors&&cohortView==='off'&&!s.detailStrength&&s.depthMode!==2;
+  const shutterBuffer=history.prepare(encoder,shutterActive,slots,resetNeeded,advancing);
+  const shutterSlots=Math.max(1,Math.round(s.shutterFraction*slots));
+  if(shutterActive){const controls=new Float32Array([s.shutterSteps,s.shutterFraction,s.shutterWidths,0,s.shutterStyle,s.shutterCore,s.shutterHalo,s.shutterHead,s.shutterTaper,0,0,0]);new Uint32Array(controls.buffer)[3]=shutterSlots;device.queue.writeBuffer(shutterParams,0,controls);}
   statisticsResources={source,fine};
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),requireGrouping:false,profileWrites});
   stagedAcquisition=null;
   f.set([...(exchangeState?.field?.nodeDims??[0,0,0]),Number(exchangeState?.field?.valid??false)],124);f[123]=exchangeState?.field?.spacing??0;
   f[79]=s.phaseBurnThreshold;f[83]=s.phaseFilter;f[115]=s.phaseGlowThreshold;
   device.queue.writeBuffer(options,0,data);
+  const curveKey=JSON.stringify(s.coverage);
+  if(curveKey!==coverageKey){
+   const data=coverageBufferData(s.coverage),bytes=data.byteLength;
+   if(bytes>device.limits.maxStorageBufferBindingSize||bytes>device.limits.maxBufferSize)throw Error('Coverage curve exceeds the device storage limit');
+   if(!coverageBuffer||coverageBuffer.size<bytes){
+    if(coverageBuffer)retire([coverageBuffer]);
+    coverageBuffer=device.createBuffer({label:'particle coverage curves',size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   }
+   device.queue.writeBuffer(coverageBuffer,0,data);coverageKey=curveKey;
+  }
+  const smokeState=smokeHandoff.encode(encoder,{particles,generations:birthGenerations,options,fine,coverageBuffer,slots,dims,settings:s,dt:dt*(source.reactionStepScale??1),flowStep:s.transportEnabled?dt*source.backtrace*s.flow:0,staggered:source.staggered===true,reset:resetNeeded,profileWrites});
   if(emitterMode)followState={effective:'off',reason:'carriers-born-from-emitter'};else if(!s.groupingEnabled)followState={effective:"off",reason:"grouping-disabled"};else if(!s.acquisitionMode||s.followFraction<=0||!(source.samples>0))followState={effective:"off",reason:"no-tracking-acquisition-this-step"};
   if(resetNeeded||!held&&requestedDt>0||frame===1){encoder.clearBuffer(pool,4,20);lastRenewal={frame,step,stepDelta:dt,reactionDelta:dt*(source.reactionStepScale??1),tracked:s.renewalDiagnostics};}
+  if(shutterActive&&advancing)history.capture(encoder,particles,birthGenerations,options,OPTIONS+PARTICLE_STATE_WGSL+PARTICLE_MATERIAL_WGSL,slots,profileWrites);
   if(updatePass){const c=encoder.beginComputePass({label:'particle carried reaction, survival and native grid flow',...profileWrites('update')});c.setPipeline(compute);c.setBindGroup(0,device.createBindGroup({layout:compute.getBindGroupLayout(0),entries:[... [particles,source.buffer,fine,source.uniform,options,pool].map((buffer,binding)=>({binding,resource:{buffer}})),{binding:7,resource:reactants.createView()},{binding:8,resource:{buffer:thermal}},{binding:16,resource:{buffer:birthGenerations}}]}));c.dispatchWorkgroups(Math.ceil(slots/64));c.end();}
   const stretchInputs={flow:s.flow,backtrace:source.backtrace,referenceStepScale:source.reactionStepScale??1};
   if(advancing){
@@ -749,6 +827,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    {effective:'legacy-light',reason:sliceViewActive?'selected-volume-or-beam':'hidden-or-diagnostic'};
   const {buffer:packetBuffer,...packetReceipt}=packet;
   const sliceIntrinsic=sliceViewRoute==='resident-volume-flame';
+  const trailDrawActive=shutterActive&&(!activeLightView.entries(materialHandoff.epoch,step,materialStamp).length||sliceIntrinsic);
   if(sliceViewActive)s={...s,showRaymarch:false};
   let displayKeys=birthGenerations;
   if(neighborhood&&(!inspectionPaused||resetNeeded||updatePass||birthsThisDraw||emitterPlan))clearNeighborhood();
@@ -773,27 +852,37 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    device.queue.writeBuffer(cohortFootprintBuffer,0,new Float32Array([s.cohortFootprintScale]));
   }
   const neighborhoodBytes=neighborhood?.bytes??0;
-  const readState=()=>({neighborhoodBytes,seedNeighborhood:inspectNeighbors?'paused-gather':'off',lightSliceView:sliceViewRoute,residentVolume:volumeState,packetIncident:packetReceipt,materialHeld:held,opticalView:{locked:opticalFrame.locked,manual:!!opticalFrame.manual,viewProj:[...opticalFrame.viewProj],size:[...opticalFrame.size],solidClipping:opticalFrame.locked?'viewing-camera-only':'viewing-and-optical-camera'},stretch,lightRefresh:lightState,emitter:emitterMode?{effective:emitter?'admitted-immersed-source':'unavailable',reason:emitter?null:source.emitterUnavailable??'no-admitted-immersed-source',birthStep:emitterPlan?.sourceStep??null,birthsRequested:emitterPlan?.count??0,uncapturedSteps:Math.max(0,requestedDt-(emitterPlan?1:0)),light:lightState,scratchBytes:emitterScratchBytes}:null,requested:true,effective:'world-optical-particles',width,height,slots,spacing:s.spacing,populationSize:s.capacity?[slots,1]:[columns,rows],sourcePixels:pixels,targetSize:[targetWidth,targetHeight],bytes:neighborhoodBytes+emitterScratchBytes+particles.size+birthGenerations.size+textureBytes+(depthPlan?.bytes??0)+(quadIndices?.size??0)+(exchangeState?.bytes??0)+options.size+thermal.size+camera.size+pool.size+emptyField.size+(coverageBuffer?.size??0),sourceBytes:source.buffer.size,totalBytes:neighborhoodBytes+emitterScratchBytes+particles.size+birthGenerations.size+textureBytes+source.buffer.size+(depthPlan?.bytes??0)+(quadIndices?.size??0)+(exchangeState?.bytes??0)+options.size+thermal.size+camera.size+pool.size+emptyField.size+(coverageBuffer?.size??0),memoryScope:"current pool, targets, grouping and uniforms; excludes in-flight retired resources and external fields",frames:frame,step,stepDelta:dt,requestedStepDelta:requestedDt,reactionStepDelta:dt*(source.reactionStepScale??1),renewal:lastRenewal?{...lastRenewal}:null,settings:requested,effectiveDepthMode:s.depthMode,
-   presentation:directTransfer?'direct-optical-transfer':'resolved-image',resolvePass:!directTransfer,geometry:indexedQuads?'indexed-quad':'expanded-quad',geometryBytes:quadIndices?.size??0,uniqueVertexReferences:indexedQuads?4:6,outputSize:[outputWidth,outputHeight],freshSamples:source.samples??pixels,work:{updateSlots:advancing?slots:0,updatePassSlots:updatePass?slots:0,reactionEnabled:advancing&&s.reactionEnabled,transportEnabled:advancing&&s.transportEnabled,birthCapacityPerFrame:birthsThisDraw?Math.min(source.samples??pixels,slots):0,drawInstances:s.showParticles?slots:0,particlePixels:s.showParticles?targetWidth*targetHeight:0,exchange:exchangeState?.work,maxFootprint:s.maxFootprint,profileMode:s.profileMode,opticalCutoff:s.opticalCutoff},follow:followState,collection:s.acquisitionMode?'rotating world-space pool':'camera-stratified slots',screenSupportUnits:s.acquisitionMode?'display pixels':'source pixels',drawn:s.showParticles,raymarchVisible:s.showRaymarch,recordFloats:24,shapeEncoding:'birth pitch; octahedral flow direction XY; represented ray length',footprintTransfer:emitterMode?'emitter optical weight retained at footprint ceiling':'ray observation footprint',
+  const detailActive=s.showParticles&&s.debugView===0&&s.detailStrength>0;
+  if(detailActive)detailResources.update(s,detailAdvectY);
+  const detailBytes=detailResources.bytes;
+  const overdrawEligible=s.showParticles&&s.debugView===0;
+  const thinningActive=overdrawEligible&&!inspectNeighbors&&cohortFilter===0&&s.overdrawTargetPx>0&&s.overdrawThinStrength>0;
+  const tightActive=overdrawEligible&&s.tightSupportCutoff>0;
+  const overdrawActive=thinningActive||tightActive;
+  const useBirthGenerations=detailActive||thinningActive;
+  const overdrawExposureScale=particleOverdrawExposureScale(cameraValues);
+  const overdrawBypassReason=s.debugView>0?'debug-view':inspectNeighbors?'seed-neighbors':cohortFilter!==0?'live-cohort':null;
+  if(overdrawActive)overdrawResources.update(s,displayScale,detailActive,overdrawExposureScale);
+  const overdrawBytes=overdrawResources.bytes;
+  const compactActive=s.autoCull&&!inspectNeighbors&&cohortFilter===0;
+  if(!compactActive)drawList.dispose();if(!smokeState)smokeRenderer.dispose();
+  let drawState=null;
+  const readState=()=>({neighborhoodBytes,seedNeighborhood:inspectNeighbors?'paused-gather':'off',lightSliceView:sliceViewRoute,residentVolume:volumeState,packetIncident:packetReceipt,materialHeld:held,opticalView:{locked:opticalFrame.locked,manual:!!opticalFrame.manual,viewProj:[...opticalFrame.viewProj],size:[...opticalFrame.size],solidClipping:opticalFrame.locked?'viewing-camera-only':'viewing-and-optical-camera'},stretch,lightRefresh:lightState,emitter:emitterMode?{effective:emitter?'admitted-immersed-source':'unavailable',reason:emitter?null:source.emitterUnavailable??'no-admitted-immersed-source',birthStep:emitterPlan?.sourceStep??null,birthsRequested:emitterPlan?.count??0,uncapturedSteps:Math.max(0,requestedDt-(emitterPlan?1:0)),light:lightState,scratchBytes:emitterScratchBytes}:null,requested:true,effective:'world-optical-particles',width,height,slots,spacing:s.spacing,populationSize:s.capacity?[slots,1]:[columns,rows],sourcePixels:pixels,targetSize:[targetWidth,targetHeight],bytes:(shutterBuffer?.size??0)+neighborhoodBytes+detailBytes+overdrawBytes+(smokeState?.bytes??0)+smokeRenderer.bytes+drawList.bytes+emitterScratchBytes+particles.size+birthGenerations.size+textureBytes+(depthPlan?.bytes??0)+(quadIndices?.size??0)+(exchangeState?.bytes??0)+options.size+thermal.size+camera.size+pool.size+emptyField.size+(coverageBuffer?.size??0),sourceBytes:source.buffer.size,totalBytes:(shutterBuffer?.size??0)+neighborhoodBytes+detailBytes+overdrawBytes+(smokeState?.bytes??0)+smokeRenderer.bytes+drawList.bytes+emitterScratchBytes+particles.size+birthGenerations.size+textureBytes+source.buffer.size+(depthPlan?.bytes??0)+(quadIndices?.size??0)+(exchangeState?.bytes??0)+options.size+thermal.size+camera.size+pool.size+emptyField.size+(coverageBuffer?.size??0),memoryScope:"current pool, targets, grouping and uniforms; excludes in-flight retired resources and external fields",frames:frame,step,stepDelta:dt,requestedStepDelta:requestedDt,reactionStepDelta:dt*(source.reactionStepScale??1),renewal:lastRenewal?{...lastRenewal}:null,settings:requested,effectiveDepthMode:s.depthMode,
+   smokeHandoff:smokeState?{effective:'persistent-particle-origin-smoke',shape:smokeState.shape,bytes:smokeState.bytes,transferring:smokeState.transferring,measure:smokeState.measure,advection:smokeState.advection,lighting:incident?'current-shared-incident':'unavailable-dark'}:null,
+   shutter:{active:trailDrawActive,historyActive:shutterActive,requested:shutterRequested,reason:shutterRequested&&!shutterActive?'Use the ordinary particle camera, detail off, and depth off or mixed-slab.':null,submittedSlots:trailDrawActive?shutterSlots:0,submittedLegInstances:trailDrawActive?2*shutterSlots:0,bytes:shutterBuffer?.size??0},
+   detail:{effective:detailActive?'active':'off',strength:s.detailStrength,space:s.detailSpace,taps:s.detailTaps,scale:s.detailScale,coreShift:s.detailCoreShift,smokeCarve:s.detailSmokeCarve,burialFade:s.detailBurialFade,bytes:detailBytes},
+   overdraw:{effective:overdrawActive?'active':'off',thinning:thinningActive?'active':'off',tightSupport:tightActive?'active':'off',targetPx:s.overdrawTargetPx,thinStrength:s.overdrawThinStrength,minKeep:s.overdrawMinKeep,maxTau:s.overdrawMaxTau,tightSupportCutoff:s.tightSupportCutoff,exposureScale:overdrawExposureScale,bypassReason:overdrawBypassReason,bytes:overdrawBytes},
+   presentation:directTransfer?'direct-optical-transfer':'resolved-image',resolvePass:!directTransfer,geometry:indexedQuads?'indexed-quad':'expanded-quad',geometryBytes:quadIndices?.size??0,uniqueVertexReferences:indexedQuads?4:6,outputSize:[outputWidth,outputHeight],freshSamples:source.samples??pixels,work:{updateSlots:advancing?slots:0,updatePassSlots:updatePass?slots:0,reactionEnabled:advancing&&s.reactionEnabled,transportEnabled:advancing&&s.transportEnabled,birthCapacityPerFrame:birthsThisDraw?Math.min(source.samples??pixels,slots):0,drawInstances:s.showParticles?(compactActive?null:slots+(trailDrawActive?2*shutterSlots:0)):0,sourceInstances:s.showParticles?(compactActive?null:slots):0,depthInstances:s.showParticles&&s.depthMode?(compactActive?null:slots):0,trailInstances:trailDrawActive?2*shutterSlots:0,historyUpdateSlots:shutterActive&&advancing?slots:0,drawSubmission:compactActive?'gpu-indirect-live-slots':'capacity-wide',particlePixels:s.showParticles?targetWidth*targetHeight:0,exchange:exchangeState?.work,maxFootprint:s.maxFootprint,profileMode:s.profileMode,opticalCutoff:s.opticalCutoff},follow:followState,collection:s.acquisitionMode?'rotating world-space pool':'camera-stratified slots',screenSupportUnits:s.acquisitionMode?'display pixels':'source pixels',drawn:s.showParticles,raymarchVisible:s.showRaymarch,recordFloats:24,shapeEncoding:'birth pitch; octahedral flow direction XY; represented ray length',footprintTransfer:emitterMode?'emitter optical weight retained at footprint ceiling':'ray observation footprint',
    clipDepth:depthZeroToOne?'zero-to-one':'minus-one-to-one',source:'native optical observation plus actual interpolated Fine fuel/heat/soot/oxidizer',flow:'current sampled Fine velocity plus authored heat-driven residual',reaction:'carried reactants; stoichiometric burn, thermal release, cooling and soot retirement',exchange:exchangeState?{bytes:exchangeState.bytes,cellDims:exchangeState.cellDims,cellCount:exchangeState.cellCount,planned:exchangeState.planned,residentGrouping:exchangeState.residentGrouping,fraction:exchangeState.effectiveFraction,fractions:exchangeState.fractions,grouping:exchangeState.grouping,mixing:exchangeState.mixing,field:exchangeState.field?{valid:exchangeState.field.valid,step:exchangeState.lastFieldStep,nodeDims:exchangeState.field.nodeDims,nodeCount:exchangeState.field.nodeCount,spacing:exchangeState.field.spacing,bytes:exchangeState.field.bytes}:null,work:exchangeState.work,counts:'pending explicit readback'}:null,lifetime:'state-weighted representation clock; independent advanced maximum age',view:s.debugView===9?'fine-flow-stretch':s.debugView?'carried-material-diagnostic':'optical' ,gridAssist:{requested:gridRequested,effective:gridActive?'current-single-grid-extinction':gridUnavailable?'unavailable':'off',reason:gridUnavailable,strength:requested.fillExtinction,effectiveStrength:s.fillExtinction,slack:s.extinctionSlack,view:requested.extinctionView,frame:gridActive?gridExtinction.frame:null,generation:gridActive?gridExtinction.generation:null,dimensions:gridActive?gridExtinction.dimensions:null,coefficientSampling:gridActive?'prepared cell coefficients, exact cell traversal':'none'},depthField:depthPlan?{...depthPlan,mode:s.depthMode===1?'uniform-slice-mixture':'fractional-source-depth',range:'GPU retained positive camera-depth min/max',support:'one billboard center slice; piecewise-constant XY',cost:'bounds + one deposition + prefix + source raster'}:null,composition:s.depthMode?'depth-sliced particle extinction; ordered slices':'additive optical moments; approximate mixed-depth attenuation',generatedSmoke:'actual carried soot, updated by reaction and exchange; total visibility controlled by extinction gain',reset:resetNeeded});
   if(afterMaterialSubmit&&materialTransform){
    const snapshot={step,frame,slots,dims:[...dims],transform:{scale:materialTransform.scale,translate:[...materialTransform.translate]},particles,birthGenerations,options,fine,sourceOptions:source.uniform,acquisitionMode:s.acquisitionMode,materialStamp,isCurrent:materialSourceIsCurrent};
    afterMaterialSubmit(()=>materialHandoff.publish(snapshot,materialRevision));
   }
   if(!s.showParticles){if(!s.showRaymarch){const clear=encoder.beginRenderPass({label:'hidden particle display clear',...profileWrites('present'),colorAttachments:[{view,loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});clear.end();}if(retired.length){const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(x=>x.destroy())));}info=readState();return info;}
-  const curveKey=JSON.stringify(s.coverage);
-  if(curveKey!==coverageKey){
-   const data=coverageBufferData(s.coverage),bytes=data.byteLength;
-   if(bytes>device.limits.maxStorageBufferBindingSize||bytes>device.limits.maxBufferSize)throw Error('Coverage curve exceeds the device storage limit');
-   if(!coverageBuffer||coverageBuffer.size<bytes){
-    if(coverageBuffer)retire([coverageBuffer]);
-    coverageBuffer=device.createBuffer({label:'particle coverage curves',size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-   }
-   device.queue.writeBuffer(coverageBuffer,0,data);coverageKey=curveKey;
-  }
   const ms=depth.sampleCount>1;
-  const depthCode=(deposit)=>s.depthMode?{declarations:`override PARTICLE_DEPTH_MODE:u32=${s.depthMode}u;${PARTICLE_DEPTH_RENDER_WGSL}${gridActive&&!deposit?PARTICLE_EXTINCTION_QUERY_WGSL:""}`,
+  const depthCode=(deposit,scatterWeight='weight',useThinOwn=false)=>s.depthMode?{declarations:`override PARTICLE_DEPTH_MODE:u32=${s.depthMode}u;${PARTICLE_DEPTH_RENDER_WGSL}${gridActive&&!deposit?PARTICLE_EXTINCTION_QUERY_WGSL:""}`,
    filter:deposit?`let ratio=vec2<f32>(particleDepth.size.xy)/u.raster.xy;
+    detailLodRawMinorPx=max(detailLodRawMinorPx*min(ratio.x,ratio.y),0.5);
     if(any(ratio<vec2<f32>(1))){
      let ax=axis*major*ratio;let ay=vec2<f32>(-axis.y,axis.x)*minor*ratio;
      let a=ax.x*ax.x+ay.x*ay.x;let b=ax.y*ax.y+ay.y*ay.y;let c=ax.x*ax.y+ay.x*ay.y;
@@ -805,25 +894,48 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    field:', @location(3) @interpolate(flat) depthInfo:vec2<f32>, @location(4) opticalUv:vec2<f32>',
    vertex:`out.depthInfo=particleDepthCoordinate(center);out.opticalUv=center.xy/center.w*vec2<f32>(.5,-.5)+.5;${deposit?`let tile=particleDepthTile(u32(out.depthInfo.x));let size=vec2<f32>(particleDepth.size.xy);let dims=vec2<f32>(f32(particleDepth.size.z)*size.x,f32((particleDepth.size.w+particleDepth.size.z-1u)/particleDepth.size.z)*size.y);let at=(center.xy/center.w*vec2<f32>(.5,-.5)+.5)*size+vec2<f32>(tile)*size;center.xy=(at/dims*vec2<f32>(2,-2)+vec2<f32>(-1,1))*center.w;`:''}`,
    coords:deposit?'let local=v.clip.xy-vec2<f32>(particleDepthTile(u32(v.depthInfo.x))*particleDepth.size.xy);if(any(local<vec2<f32>(0))||any(local>=vec2<f32>(particleDepth.size.xy))){discard;}let sceneUv=local/vec2<f32>(particleDepth.size.xy);':'let sceneUv=v.clip.xy/u.viewRaster.xy;',
-   output:deposit?'return vec4<f32>(min(v.tau*weight,65504.0),0,0,0);':gridActive?'var visibility=particleAssistedWeight(v.clip.xy,v.depthInfo,v.tau*weight);if(u.visibility.z>1.5){visibility=max(0.0,particleDepthWeight(v.opticalUv*u.raster.xy,v.depthInfo,v.tau*weight)-visibility);}return vec4<f32>((v.light*lightWeight+v.scatter*weight)*visibility,v.tau*weight);':'return vec4<f32>((v.light*lightWeight+v.scatter*weight)*particleDepthWeight(v.opticalUv*u.raster.xy,v.depthInfo,v.tau*weight),v.tau*weight);'}:
-   {declarations:'',filter:'',field:'',vertex:'',coords:'let sceneUv=v.clip.xy/u.viewRaster.xy;',output:'return vec4<f32>(v.light*lightWeight+v.scatter*weight,v.tau*weight);'};
-  function raster(deposit=false){
+   output:deposit?(detailActive?'let baseTau=v.tau*weight;let du=particleDetailSample(v.detailUvw,v.detailStep,v.detailState,v.local,1.0);let wispTau=max(0.0,1.0+du*detailParams.controls.w);return vec4<f32>(min(baseTau*wispTau,65504.0),0,0,0);':'return vec4<f32>(min(v.tau*weight,65504.0),0,0,0);')
+    :gridActive?(detailActive?`let baseTau=v.tau*weight;let pPrefix=particleAssistedPrefixSample(v.clip.xy,v.depthInfo);let burialKeep=particleDetailBurialKeep(pPrefix.x,v.light+v.scatter,v.tau,v.detailState.z);let du=particleDetailSample(v.detailUvw,v.detailStep,v.detailState,v.local,burialKeep);let wispTau=max(0.0,1.0+du*detailParams.controls.w);let modTau=baseTau*wispTau;let ownTau=${useThinOwn?'modTau*v.thinInvScale':'modTau'};let modLight=particleDetailEmission(v.light*lightWeight,du)+v.scatter*${scatterWeight}*wispTau;var visibility=particleDepthApplyOwn(pPrefix.x,pPrefix.y,v.depthInfo.y,modTau,ownTau);if(u.visibility.z>1.5){let bPrefix=particleDepthPrefixSample(v.opticalUv*u.raster.xy,v.depthInfo);visibility=max(0.0,particleDepthApplyOwn(bPrefix.x,bPrefix.y,v.depthInfo.y,modTau,ownTau)-visibility);}return vec4<f32>(modLight*visibility,modTau);`:useThinOwn?`let baseTau=v.tau*weight;let ownTau=baseTau*v.thinInvScale;let pPrefix=particleAssistedPrefixSample(v.clip.xy,v.depthInfo);var visibility=particleDepthApplyOwn(pPrefix.x,pPrefix.y,v.depthInfo.y,baseTau,ownTau);if(u.visibility.z>1.5){let bPrefix=particleDepthPrefixSample(v.opticalUv*u.raster.xy,v.depthInfo);visibility=max(0.0,particleDepthApplyOwn(bPrefix.x,bPrefix.y,v.depthInfo.y,baseTau,ownTau)-visibility);}return vec4<f32>((v.light*lightWeight+v.scatter*weight)*visibility,baseTau);`:'var visibility=particleAssistedWeight(v.clip.xy,v.depthInfo,v.tau*weight);if(u.visibility.z>1.5){visibility=max(0.0,particleDepthWeight(v.opticalUv*u.raster.xy,v.depthInfo,v.tau*weight)-visibility);}return vec4<f32>((v.light*lightWeight+v.scatter*weight)*visibility,v.tau*weight);')
+    :(detailActive?`let baseTau=v.tau*weight;let pPrefix=particleDepthPrefixSample(v.opticalUv*u.raster.xy,v.depthInfo);let burialKeep=particleDetailBurialKeep(pPrefix.x,v.light+v.scatter,v.tau,v.detailState.z);let du=particleDetailSample(v.detailUvw,v.detailStep,v.detailState,v.local,burialKeep);let wispTau=max(0.0,1.0+du*detailParams.controls.w);let modTau=baseTau*wispTau;let ownTau=${useThinOwn?'modTau*v.thinInvScale':'modTau'};let modLight=particleDetailEmission(v.light*lightWeight,du)+v.scatter*${scatterWeight}*wispTau;let visibility=particleDepthApplyOwn(pPrefix.x,pPrefix.y,v.depthInfo.y,modTau,ownTau);return vec4<f32>(modLight*visibility,modTau);`:useThinOwn?'let baseTau=v.tau*weight;let pPrefix=particleDepthPrefixSample(v.opticalUv*u.raster.xy,v.depthInfo);return vec4<f32>((v.light*lightWeight+v.scatter*weight)*particleDepthApplyOwn(pPrefix.x,pPrefix.y,v.depthInfo.y,baseTau,baseTau*v.thinInvScale),baseTau);':'return vec4<f32>((v.light*lightWeight+v.scatter*weight)*particleDepthWeight(v.opticalUv*u.raster.xy,v.depthInfo,v.tau*weight),v.tau*weight);')}:
+   {declarations:'',filter:'',field:'',vertex:'',coords:'let sceneUv=v.clip.xy/u.viewRaster.xy;',output:detailActive?`let baseTau=v.tau*weight;let du=particleDetailSample(v.detailUvw,v.detailStep,v.detailState,v.local,1.0);let wispTau=max(0.0,1.0+du*detailParams.controls.w);let modLight=particleDetailEmission(v.light*lightWeight,du)+v.scatter*${scatterWeight}*wispTau;return vec4<f32>(modLight,baseTau*wispTau);`:'return vec4<f32>(v.light*lightWeight+v.scatter*weight,v.tau*weight);'};
+  if(compactActive)drawState=drawList.encode(encoder,{particles,count:slots,indexed:indexedQuads,profileWrites});
+  function raster(deposit=false,trail=false){
    const sliceEntries=deposit?[]:activeLightView.entries(materialHandoff.epoch,step,materialStamp),useSlice=sliceEntries.length>0,usePacket=!!packetBuffer&&!useSlice;
-   const key=`${inspectNeighbors}:${ms}:${s.depthMode}:${deposit}:${gridActive&&!deposit}:${s.debugView===8}:${usePacket}:${useSlice}:${sliceIntrinsic}:cohort=${cohortFilter}`;let rp=render.get(key);
-   if(!rp){const dc=depthCode(deposit);const code=RENDER.replace('PACKET_INCIDENT_DECLARATIONS',useSlice?PACKET_SCATTER_WGSL+PARTICLE_LIGHT_SLICE_VIEW_WGSL:usePacket?PACKET_SCATTER_WGSL+'@group(0) @binding(11) var<storage,read> currentPacketLight:array<vec4<f32>>;':'')
-    .replace('PACKET_INCIDENT_MATERIAL',useSlice?`optical=vec4<f32>(${sliceIntrinsic?'packetIntrinsic(p,u)':'vec3<f32>(0)'},optical.w);incidentScatter=packetScatter(p,u,sliceIncident(p.anchor.xyz));`:usePacket?'optical=vec4<f32>(packetIntrinsic(p,u),optical.w);incidentScatter=packetScatter(p,u,currentPacketLight[i].xyz);':'')
+   const useThinOwn=thinningActive&&!deposit&&s.depthMode===2;
+   const key=`${inspectNeighbors}:${ms}:${s.depthMode}:${deposit}:${gridActive&&!deposit}:${s.debugView===8}:${usePacket}:${useSlice}:${sliceViewActive}:${sliceIntrinsic}:cohort=${cohortFilter}:detail=${detailActive}:thin=${thinningActive}:tight=${tightActive}:compact=${compactActive&&!trail}:shutter=${shutterActive}:${trail}`;let rp=render.get(key);
+   if(!rp){const scatterWeight=usePacket||useSlice?'weight':'lightWeight';const dc=depthCode(deposit,scatterWeight,useThinOwn);const smokeOnly=shutterActive&&!deposit&&!trail;
+    const thinEmitExpr=trail?'max(particleMaterialIntrinsic(p,u),shutterHistoryPeak(history[i],displayKeys[i],p.anchor.w)*u.gain.x)*shutterGain*u.kernelE.z':shutterActive&&!sliceViewActive?(usePacket?'(packetIntrinsic(p,u)+packetScatter(p,u,currentPacketLight[i].xyz))*thinWeightScale*u.kernelE.z':'(particleMaterialIntrinsic(p,u)+particleMaterialScatter(p,u))*thinWeightScale*u.kernelE.z'):!sliceViewActive
+     ?`optical.xyz*u.kernelE.z+incidentScatter*${usePacket?'u.kernelT.z':'u.kernelE.z'}`
+     :sliceIntrinsic?'particleMaterialIntrinsic(p,u)*thinWeightScale*u.kernelE.z':'vec3<f32>(0.0)';
+    const overdrawVertexWork=[
+     thinningActive?`let thinEmitRgb=${thinEmitExpr};let thinPeakOptical=max(optical.w*u.kernelT.z*overdrawParams.bounds.z,max(thinEmitRgb.r,max(thinEmitRgb.g,thinEmitRgb.b))*overdrawParams.bounds.w*0.25);let overdrawWeight=particleOverdrawThinWeight(i,particleBirthGenerations[i],major,minor,thinPeakOptical,overdrawParams.thin);if(overdrawWeight<=0.0){out.clip=vec4<f32>(2,2,2,1);return out;}optical*=overdrawWeight;incidentScatter*=overdrawWeight;${trail?'shutterGain*=overdrawWeight;':''}thinInvScale=min(1.0,1.0/max(overdrawWeight,1e-6));`:'',
+     tightActive&&!trail?`supportRadius=particleTightSupportRadius(optical.w,u.kernelE,u.kernelT,overdrawParams.bounds.x,${deposit});if(supportRadius<=0.0){out.clip=vec4<f32>(2,2,2,1);return out;}`:(thinningActive&&deposit?'if(optical.w<=0.0){out.clip=vec4<f32>(2,2,2,1);return out;}':''),
+     useThinOwn?'out.thinInvScale=thinInvScale;':'',
+    ].filter(Boolean).join('\n ');
+    const code=renderSource(trail,!smokeOnly?'':usePacket||useSlice?'optical=vec4<f32>(vec3<f32>(0),optical.w);':'optical=vec4<f32>(incidentScatter,optical.w);incidentScatter=vec3<f32>(0);').replace('PACKET_INCIDENT_DECLARATIONS',useSlice?PACKET_SCATTER_WGSL+PARTICLE_LIGHT_SLICE_VIEW_WGSL:usePacket?PACKET_SCATTER_WGSL+'@group(0) @binding(11) var<storage,read> currentPacketLight:array<vec4<f32>>;':'')
+    .replace('PACKET_INCIDENT_MATERIAL',useSlice?`optical=vec4<f32>(${sliceIntrinsic?'packetIntrinsic(p,u)':'vec3<f32>(0)'},optical.w);incidentScatter=packetScatter(p,u,sliceIncident(p.anchor.xyz));`:usePacket?'optical=vec4<f32>(packetIntrinsic(p,u),optical.w);incidentScatter=packetScatter(p,u,currentPacketLight[i].xyz);':(detailActive||smokeOnly)?'optical=vec4<f32>(particleMaterialIntrinsic(p,u),optical.w);incidentScatter=particleMaterialScatter(p,u);':'')
+    .replace('BIRTH_GENERATION_DECLARATION',(compactActive&&!trail?'@group(0) @binding(22) var<storage,read> drawSlots:array<u32>;':'')+(useBirthGenerations?'@group(0) @binding(15) var<storage,read> particleBirthGenerations:array<u32>;':''))
+    .replace('let i=instance;',compactActive&&!trail?'let i=drawSlots[instance];':'let i=instance;')
+    .replace('OVERDRAW_DECLARATIONS',overdrawActive?PARTICLE_OVERDRAW_WGSL:'')
+    .replace('OVERDRAW_VERTEX_FIELD',useThinOwn?', @location(9) @interpolate(flat) thinInvScale:f32':'')
+    .replace('OVERDRAW_VERTEX_WORK',overdrawVertexWork)
+    .replace('DETAIL_DECLARATIONS',detailActive?PARTICLE_DETAIL_WGSL:'')
+    .replace('DETAIL_VERTEX_FIELD',detailActive?', @location(6) detailUvw:vec3<f32>, @location(7) detailStep:vec3<f32>, @location(8) @interpolate(flat) detailState:vec4<f32>':'')
+    .replace('DETAIL_VERTEX_TRANSFORM',detailActive?'let detailAxisY=select(vec3<f32>(0.0,1.0,0.0),flowAxis,u.support.w>=0.5);let dv=particleDetailVertex(i,particleBirthGenerations[i],p.anchor.xyz,center,u.inverse,radius*detailSpread,detailAxisY,detailTargetEffPx,detailLodRawMinorPx);out.detailUvw=dv.uvwMid;out.detailStep=dv.uvwStep;out.detailState=vec4<f32>(dv.state.xy,thinInvScale,dv.state.w);':'')
     .replace('FIELD_DECLARATIONS',s.debugView===8?`struct ExchangeNode {state:vec4<f32>,mass:vec4<f32>}
 @group(0) @binding(9) var<storage,read> exchangeNodes:array<ExchangeNode>;
 fn exchangeNeighborhoodHeat(point:vec3<f32>)->f32{
  let dims=vec3<u32>(u.reservedWork.xyz);let q=max(vec3<f32>(0),(point+vec3<f32>(1))/u.workExtra.w);let base=min(vec3<u32>(floor(q)),dims-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var heat=0.0;
  for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){let at=base+vec3<u32>(x,y,z);let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1u,y==1u,z==1u));heat+=exchangeNodes[at.x+dims.x*(at.y+dims.y*at.z)].state.y*w.x*w.y*w.z;}}}return heat;}
-`:'').replace('FIELD_VIEW_ADMISSION',s.debugView===8?'if(u.reservedWork.w<.5){out.clip=vec4<f32>(2,2,2,1);return out;}':'').replace('FIELD_VIEW_COLOR',s.debugView===8?'else if(viewMode==8u){color=vec3<f32>(1,.4,.05)*exchangeNeighborhoodHeat(p.anchor.xyz);}':'').replace('DEPTH_DECLARATIONS',dc.declarations).replace('DEPTH_FOOTPRINT_FILTER',dc.filter).replace('DEPTH_VERTEX_FIELD',dc.field).replace('DEPTH_VERTEX_TRANSFORM',dc.vertex).replace('VIEW_VERTEX_TRANSFORM',deposit?'':'if(u.viewRaster.z>.5){center=u.viewProj*(u.inverse*center);}').replace('DEPTH_FRAGMENT_COORDINATES',dc.coords).replace('if(v.clip.z>depth+.00001)',deposit?'if(u.viewRaster.z<.5&&v.clip.z>depth+.00001)':'if(v.clip.z>depth+.00001)').replace('DEPTH_FRAGMENT_OUTPUT',dc.output).replace('DEPTH_TYPE',ms?'texture_depth_multisampled_2d':'texture_depth_2d').replace('DEPTH_LOAD','textureLoad(sceneDepth,pixel,0)').replace('DEPTH_REDUCE',ms?'for(var sample=1u;sample<textureNumSamples(sceneDepth);sample++){depth=min(depth,textureLoad(sceneDepth,pixel,sample));}':'');const module=device.createShaderModule({code});
+`:'').replace('FIELD_VIEW_ADMISSION',s.debugView===8?'if(u.reservedWork.w<.5){out.clip=vec4<f32>(2,2,2,1);return out;}':'').replace('FIELD_VIEW_COLOR',s.debugView===8?'else if(viewMode==8u){color=vec3<f32>(1,.4,.05)*exchangeNeighborhoodHeat(p.anchor.xyz);}':'').replace('DEPTH_DECLARATIONS',dc.declarations).replace('DEPTH_FOOTPRINT_FILTER',dc.filter).replace('DEPTH_VERTEX_FIELD',trail?dc.field.replace('@interpolate(flat) depthInfo','depthInfo'):dc.field).replace('DEPTH_VERTEX_TRANSFORM',dc.vertex).replace('VIEW_VERTEX_TRANSFORM',deposit?'':'if(u.viewRaster.z>.5){center=u.viewProj*(u.inverse*center);}').replace('DEPTH_FRAGMENT_COORDINATES',dc.coords).replace('if(v.clip.z>depth+.00001)',deposit?'if(u.viewRaster.z<.5&&v.clip.z>depth+.00001)':'if(v.clip.z>depth+.00001)').replace('DEPTH_FRAGMENT_OUTPUT',trail?dc.output.replace('v.light*lightWeight+v.scatter*weight','trailLight').replaceAll('v.opticalUv*u.raster.xy','v.clip.xy').replaceAll('v.depthInfo','particleDepthCoordinate(vec4<f32>(0,0,0,1.0/v.clip.w))'):dc.output).replace('DEPTH_TYPE',ms?'texture_depth_multisampled_2d':'texture_depth_2d').replace('DEPTH_LOAD','textureLoad(sceneDepth,pixel,0)').replace('DEPTH_REDUCE',ms?'for(var sample=1u;sample<textureNumSamples(sceneDepth);sample++){depth=min(depth,textureLoad(sceneDepth,pixel,sample));}':'');
+    const module=device.createShaderModule({code});
     const blend={color:{srcFactor:'one',dstFactor:'one',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one',operation:'add'}};
     rp=device.createRenderPipeline({label:deposit?'particle extinction slice deposition':'particle depth-weighted source',layout:'auto',vertex:{module,entryPoint:'vs',constants:{PARTICLE_INDEXED_QUADS:indexedQuads,DISPLAY_NEIGHBORS:inspectNeighbors,COHORT_VIEW:cohortFilter}},fragment:{module,entryPoint:'fs',targets:[{format:deposit?'r16float':'rgba16float',blend}]},primitive:{topology:'triangle-list'}});render.set(key,rp);}
-   const r=encoder.beginRenderPass({label:deposit?'particle extinction deposition':'spatial material support',...profileWrites(deposit?'depthDeposit':'raster'),colorAttachments:[{view:(deposit?depthField.target:textures[0]).createView(),loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});r.setPipeline(rp);r.setBindGroup(0,device.createBindGroup({layout:rp.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:particles}},{binding:1,resource:{buffer:options}},{binding:2,resource:depth.createView()},{binding:10,resource:{buffer:coverageBuffer}},...(usePacket?[{binding:11,resource:{buffer:packetBuffer}}]:[]),{binding:16,resource:{buffer:displayKeys}},{binding:17,resource:{buffer:cohortFootprintBuffer}},...sliceEntries,...(s.depthMode?depthField.entries(!deposit):[]),...(gridActive&&!deposit?gridField.entries():[]),...(s.debugView===8?[{binding:9,resource:{buffer:exchangeState?.field?.buffer??emptyField}}]:[])]}));if(quadIndices){r.setIndexBuffer(quadIndices,'uint16');r.drawIndexed(6,slots);}else r.draw(6,slots);r.end();
+   const r=encoder.beginRenderPass({label:deposit?'particle extinction deposition':'spatial material support',...profileWrites(trail?'shutterRaster':deposit?'depthDeposit':'raster'),colorAttachments:[{view:(deposit?depthField.target:textures[0]).createView(),loadOp:trail?'load':'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});r.setPipeline(rp);r.setBindGroup(0,device.createBindGroup({layout:rp.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:particles}},{binding:1,resource:{buffer:options}},{binding:2,resource:depth.createView()},{binding:10,resource:{buffer:coverageBuffer}},...(usePacket?[{binding:11,resource:{buffer:packetBuffer}}]:[]),{binding:16,resource:{buffer:displayKeys}},...(detailActive?detailResources.entries():[]),...(overdrawActive?overdrawResources.entries():[]),...(useBirthGenerations?[{binding:15,resource:{buffer:birthGenerations}}]:[]),{binding:17,resource:{buffer:cohortFootprintBuffer}},...(trail?[{binding:20,resource:{buffer:shutterBuffer}},{binding:21,resource:{buffer:shutterParams}}]:[]),...(compactActive&&!trail?[{binding:22,resource:{buffer:drawState.slots}}]:[]),...sliceEntries,...(s.depthMode?depthField.entries(!deposit):[]),...(gridActive&&!deposit?gridField.entries():[]),...(s.debugView===8?[{binding:9,resource:{buffer:exchangeState?.field?.buffer??emptyField}}]:[])]}));if(quadIndices){r.setIndexBuffer(quadIndices,'uint16');if(compactActive&&!trail)r.drawIndexedIndirect(drawState.args,0);else r.drawIndexed(6,trail?2*shutterSlots:slots);}else if(compactActive&&!trail)r.drawIndirect(drawState.args,0);else r.draw(6,trail?2*shutterSlots:slots);r.end();
   }
-  if(s.depthMode){depthField??=createParticleDepthField(device,{optionsWgsl:OPTIONS+PARTICLE_STATE_WGSL+PARTICLE_MATERIAL_WGSL+PARTICLE_COVERAGE_WGSL,options});depthPlan=depthField.prepare(encoder,s,{width:targetWidth,height:targetHeight,limit:device.limits},particles,slots,profileWrites,coverageBuffer);raster(true);depthField.prefix(encoder,profileWrites);if(gridActive){gridField??=createParticleGridExtinction(device,{optionsWgsl:OPTIONS,options});gridField.encode(encoder,{field:gridExtinction,depthField,layout:depthPlan,sceneDepth:depth,profileWrites});}}
-  raster();
+  if(s.depthMode){depthField??=createParticleDepthField(device,{optionsWgsl:OPTIONS+PARTICLE_STATE_WGSL+PARTICLE_MATERIAL_WGSL+PARTICLE_COVERAGE_WGSL,options});depthPlan=depthField.prepare(encoder,s,{width:targetWidth,height:targetHeight,limit:device.limits},particles,slots,profileWrites,coverageBuffer);if(smokeState)smokeRenderer.includeBounds(encoder,{state:smokeState,options,depthField,profileWrites});raster(true);if(smokeState){smokeRenderer.prepare(encoder,{state:smokeState,options,depthField,layout:depthPlan,depth,incident,profileWrites});smokeRenderer.deposit(encoder,depthField,profileWrites);}depthField.prefix(encoder,profileWrites);if(gridActive){gridField??=createParticleGridExtinction(device,{optionsWgsl:OPTIONS,options});gridField.encode(encoder,{field:gridExtinction,depthField,layout:depthPlan,sceneDepth:depth,profileWrites});}}
+  raster();if(trailDrawActive)raster(false,true);
+  if(smokeState)smokeRenderer.render(encoder,{target:textures[0],options,depthField,profileWrites});
   if(!directTransfer){let resolvePipeline=resolvePipelines.get(gridActive?"assist":!!s.depthMode);if(!resolvePipeline){const module=device.createShaderModule({code:gridActive?ASSIST_RESOLVE:s.depthMode?RESOLVE.replace(OPTICAL_TRANSFER,DEPTH_TRANSFER):RESOLVE});
   resolvePipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format:'rgba32float'}]}});resolvePipelines.set(gridActive?"assist":!!s.depthMode,resolvePipeline);}
   const resolve=encoder.beginRenderPass({label:'material optical moment transfer',...profileWrites('resolve'),colorAttachments:[{view:textures[1].createView(),loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:1}}]});resolve.setPipeline(resolvePipeline);resolve.setBindGroup(0,device.createBindGroup({layout:resolvePipeline.getBindGroupLayout(0),entries:[{binding:0,resource:textures[0].createView()},...(gridActive?assistEntries():[])]}));resolve.draw(3);resolve.end();}
@@ -848,5 +960,5 @@ fn exchangeNeighborhoodHeat(point:vec3<f32>)->f32{
    return {available:true,state:snapshot,droppedBirths:snapshot.settings.acquisitionMode===2?u[15]:null,active:u[0],evaluated:u[1],valid:u[2],emissive:u[3],extinctive:u[4],accepted:snapshot.settings.acquisitionMode||tracked?u[5]:null,placed,overwritten:tracked?u[7]:null,expired:tracked?u[8]:null,escaped:tracked?u[9]:null,followed:u[10],age:{min:f[12],max:f[13],mean:u[0]?f[14]/u[0]:0},renewal:snapshot.renewal,reactionDelta:snapshot.renewal?.reactionDelta??0,overwriteUpdates:placed&&snapshot.settings.acquisitionMode!==2?snapshot.slots/placed:null,identity:{frame:u[11],step:snapshot.step},definition:'evaluated/valid rows describe the current anchored source batch; renewal counters and reactionDelta describe the last population update, retained across paused draws; diagnostic counters require tracking during that update'};
   }finally{read.unmap();read.destroy();output.destroy();}
  }
- return {encode,prepareAcquisition,reset,submitMaterialQuery:materialHandoff.submit,setSliceView:sliceView.set,setPacketIncident:field=>packetIncident.set(field,materialHandoff.current()),needsReset({width,height,step,settings,identity}){return key===null||lastStep===null||step<lastStep||key!==particlePoolIdentity(opticalParticleSettings(settings),width,height,identity);},workStatistics:()=>exchange.statistics(),read:()=>info,sample,statistics,setLiveCohort,liveCohortState,dispose(){liveCohort?.dispose();candidateIndex.dispose();clearNeighborhood();clearVolume();volumeView.dispose();materialHandoff.reset();sliceView.dispose();packetIncident.dispose();exchange.dispose();gridField?.dispose();gridField=null;depthField?.dispose();depthField=null;retire([options,thermal,camera,pool,emptyField,cohortFootprintBuffer,...(coverageBuffer?[coverageBuffer]:[]),...[emitterOptions,emitterCdf,emitterFree].filter(Boolean),...(quadIndices?[quadIndices]:[]),...textures,...(particles?[particles,birthGenerations]:[])]);const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(x=>x.destroy())));particles=null;birthGenerations=null;textures=[];}};
+ return {validateSettings,validateView(settings){if(smokeHandoff.current||settings?.enabled&&settings.smokeHandoff)throw Error('Reset and disable persistent smoke before entering a separate inspection view');},drawListSnapshot:drawList.snapshot,smokeSnapshot:smokeHandoff.snapshot,encode,prepareAcquisition,reset,submitMaterialQuery:materialHandoff.submit,setSliceView:sliceView.set,setPacketIncident:field=>packetIncident.set(field,materialHandoff.current()),needsReset({width,height,step,settings,identity}){return key===null||lastStep===null||step<lastStep||key!==particlePoolIdentity(opticalParticleSettings(settings),width,height,identity);},workStatistics:()=>exchange.statistics(),read:()=>info,sample,statistics,setLiveCohort,liveCohortState,dispose(){liveCohort?.dispose();candidateIndex.dispose();clearNeighborhood();clearVolume();volumeView.dispose();materialHandoff.reset();sliceView.dispose();packetIncident.dispose();exchange.dispose();drawList.dispose();smokeHandoff.dispose();smokeRenderer.dispose();detailResources.dispose();overdrawResources.dispose();history.dispose();retire([shutterParams]);gridField?.dispose();gridField=null;depthField?.dispose();retire([options,thermal,camera,pool,emptyField,cohortFootprintBuffer,...(coverageBuffer?[coverageBuffer]:[]),...[emitterOptions,emitterCdf,emitterFree].filter(Boolean),...(quadIndices?[quadIndices]:[]),...textures,...(particles?[particles,birthGenerations]:[])]);const old=retired.splice(0);queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>old.forEach(x=>x.destroy())));particles=null;birthGenerations=null;textures=[];}};
 }
