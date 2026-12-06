@@ -3,27 +3,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Train · Kaminos</title>
-<style>
-:root{color-scheme:dark;font:15px/1.5 system-ui;color:#dfebe8;background:#191d20}*{box-sizing:border-box}
-main{max-width:44rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1{font-size:1.8rem;margin:0 0 1.4rem}h2{font-size:1rem;margin:0 0 .5rem}
-section{border-top:1px solid #424d50;padding:1rem 0}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.25rem 1rem;margin:.6rem 0 1rem}
-dt,small{color:#adbcb9}dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-button,input::file-selector-button{border:1px solid #586463;border-radius:.35rem;background:#303a3c;color:inherit;padding:.5rem .75rem;font:inherit;cursor:pointer}
-select{max-width:100%;padding:.5rem;font:inherit}a{color:#a6d8cd}table{border-collapse:collapse}th,td{text-align:left;padding:.3rem .8rem .3rem 0}button:disabled{opacity:.48;cursor:default}button:not(:disabled):first-of-type{background:#305d52}button:focus-visible,input:focus-visible{outline:2px solid #98e1d0}
-progress{width:100%;accent-color:#84c9b4}p{margin:.65rem 0}input{max-width:100%}output{display:block;margin-top:.6rem}
-</style>
-<main>
-<h1>Training checkpoints</h1>
-<section><h2><label for="library">Local checkpoint library</label></h2>
-<select id="library"></select> <button id="refresh">Refresh</button><p id="registration" role="status"></p>
-<button id="first" hidden>Train first example</button>
-<div id="details" hidden><dl id="facts"></dl>
-<p><button id="train">Train again</button> <button id="resume">Resume from here</button> <button id="sample">Try saved examples</button></p>
-<small id="reason"></small><div id="results" aria-live="polite"></div>
-<details><summary>Checkpoint file</summary><code id="location" style="overflow-wrap:anywhere"></code></details>
-<p><small>This adapter changes one projection. Use the saved examples to compare its output loss before and after training.</small></p></div>
-<output id="job" aria-live="polite"></output><output id="issues" aria-live="polite"></output></section>
-<p><a id="chat" hidden>Open installed Qwen chat (separate model)</a></p>
-<section><details><summary>Inspect an external checkpoint</summary>
-<label for="file">Checkpoint JSON</label> <input type="file" id="file" accept=".json,application/json"><output id="preview" aria-live="polite"></output></details></section>
-</main><script type="module" src="./train-workspace.mjs"></script></html>
+<link rel="stylesheet" href="./train-panel.css">
+<body style="margin:0;background:#191d20;color:#dfebe8;color-scheme:dark;font:15px/1.5 system-ui">
+<main style="max-width:44rem;margin:auto;padding:1rem"></main>
+<script type="module">
+import {mountTrainPanel} from './train-workspace.mjs';
+await mountTrainPanel(document.querySelector('main'));
+</script>
+</body></html>

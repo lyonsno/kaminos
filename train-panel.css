@@ -1,0 +1,17 @@
+.training-panel { color-scheme:dark; font:inherit; line-height:1.45; }
+.training-panel h1 { font-size:1.25rem; margin:0 0 .8rem; }
+.training-panel h2 { margin:0 0 .45rem; font-size:.82rem; color:#bec8c7; }
+.training-panel section { padding:.8rem 0; border-top:1px solid #384040; }
+.training-panel dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.25rem .8rem; font-variant-numeric:tabular-nums; }
+.training-panel dd { margin:0; overflow-wrap:anywhere; }
+.training-panel dt,.training-panel small { color:#aeb9b7; }
+.training-panel p { margin:.65rem 0; }
+.training-panel select,.training-panel button,.training-panel input::file-selector-button { max-width:100%; padding:.4rem .6rem; border:1px solid #50595a; border-radius:4px; background:#2b3032; color:inherit; font:inherit; }
+.training-panel button { margin:.15rem 0; cursor:pointer; }
+.training-panel button:disabled { opacity:.5; cursor:default; }
+.training-panel select { display:block; width:100%; }
+.training-panel input { max-width:100%; }
+.training-panel a { color:#a6d8cd; }
+.training-panel table { border-collapse:collapse; }
+.training-panel th,.training-panel td { text-align:left; padding:.3rem .7rem .3rem 0; }
+.training-panel output { display:block; overflow-wrap:anywhere; }
