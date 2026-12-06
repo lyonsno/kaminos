@@ -81,3 +81,25 @@ test('local extent moves the refinement boundary independently of three-way subd
  assert.equal(unity.state.field.patch,null);
  assert.deepEqual(unity.records,coarse.records);
 }));
+
+test('reacting peer density excludes self and cold neighbors, follows material weight per volume, and carries slot identity',async()=>withKaminosGpu(async({device:d})=>{
+ for(const divisions of [1,2]){
+  const rows=[1,2,4].map(weight=>rec([-.5,-.5,-.5],[1,.4,1,1],weight));
+  rows[0][12]=rows[1][12]=1;rows[2][12]=-1;
+  await fixture(d,rows,async({update})=>{
+   const generations=d.createBuffer({size:12,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+   d.queue.writeBuffer(generations,0,new Uint32Array([3,7,2]));
+   try{
+    const {state,records}=await update({peerGenerations:generations,burnReference:1,exchangeEmitterSubdivisions:divisions,refineEmitter:{lo:[0,0,0],span:[4,4,4]}});
+    assert.ok(state.peerSupport,'field supplies raw per-carrier support to the draw');
+    const raw=await read(d,state.peerSupport),keys=new Uint32Array(raw.buffer);
+    assert.deepEqual([keys[1],keys[3],keys[5]],[3,7,2]);
+    const volume=(.5/divisions)**3;
+    near(raw[0],2/volume,'only the other hot carrier supplies support');
+    near(raw[2],1/volume,'own reacting mass is excluded');
+    near(raw[4],3/volume,'cold particle contributes zero burning mass');
+    for(let i=0;i<rows.length;i++)assert.deepEqual([...records.slice(24*i,24*i+20)],[...new Float32Array(rows[i].slice(0,20))]);
+   }finally{generations.destroy();}
+  });
+ }
+}));
