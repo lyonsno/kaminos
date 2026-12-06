@@ -5,6 +5,7 @@ export async function mountTrainPanel(host) {
   const prefix = host.id ? host.id + '-' : '';
   host.classList.add('training-panel');
   host.innerHTML = `<h1>Training checkpoints</h1>
+<section hidden data-control="adapters"><h2>Trained chat adapters</h2><div data-control="adapter-list"></div></section>
 <section><h2><label for="${prefix}library">Local checkpoint library</label></h2>
 <select data-control="library" id="${prefix}library"></select> <button data-control="refresh" id="${prefix}refresh">Refresh</button><p data-control="registration" id="${prefix}registration" role="status"></p>
 <button data-control="first" id="${prefix}first" hidden>Train first example</button>
@@ -60,8 +61,8 @@ export async function mountTrainPanel(host) {
   }
   let lastIndex;
   async function load(prefer, onlyChanged=false) {
-    const {entries,issues,chatUrl}=await api();
-    const identity=JSON.stringify([entries,issues,chatUrl]);
+    const {entries,issues,chatUrl,adapters=[]}=await api();
+    const identity=JSON.stringify([entries,issues,chatUrl,adapters]);
     if(onlyChanged && identity===lastIndex)return;
     lastIndex=identity;
     const menu=el('library');
@@ -70,6 +71,17 @@ export async function mountTrainPanel(host) {
     if(entries.some(c=>c.digest===prefer))menu.value=prefer;
     el('chat').hidden=!chatUrl;
     if(chatUrl)el('chat').href=chatUrl;
+    el('adapters').hidden=!adapters.length;
+    el('adapter-list').replaceChildren(...adapters.map(adapter=>{
+      const row=document.createElement('p');
+      row.textContent=adapter.name+' · rank '+adapter.rank+' · '+adapter.targets+' projections ';
+      if(chatUrl){
+        const link=document.createElement('a'), url=new URL(chatUrl);
+        url.searchParams.set('trained',adapter.digest);
+        link.href=url.href;link.textContent='Try in chat';row.append(link);
+      }
+      return row;
+    }));
     el('issues').textContent=issues.join('\n');
     if(!onlyChanged || selected!==menu.value)await select(menu.value);
   }

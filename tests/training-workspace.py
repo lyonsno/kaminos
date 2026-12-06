@@ -123,6 +123,21 @@ class WorkspaceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Invalid training attempt"):
                 workspace.start_library_run(digest,"train","../elsewhere",lambda:config)
 
+    def test_saved_chat_adapter_list_uses_manifest_digest(self):
+        lib=self.root / "library"
+        raw=json.dumps({"schema":"kaminos.qwen35-lora.v1", "name":"Pilot", "baseManifestSha256":"b"*64,
+                        "projections":{"layer":{}}, "maxRank":3}).encode()
+        digest=hashlib.sha256(raw).hexdigest()
+        folder=lib/"adapters"/digest
+        folder.mkdir(parents=True)
+        (folder/"adapter.json").write_bytes(raw)
+        with patch.dict(workspace.os.environ, {"KAMINOS_TRAIN_LIBRARY":str(lib)}):
+            self.assertEqual(workspace.library_index()["adapters"], [])
+            (folder/"factors.bin").write_bytes(b"saved")
+            self.assertEqual(workspace.library_index()["adapters"][0]["digest"], digest)
+            (folder/"adapter.json").write_bytes(raw+b" ")
+            self.assertEqual(workspace.library_index()["adapters"], [])
+
     def test_first_run_uses_bundled_recipe_in_empty_library(self):
         lib = self.root / "empty"
         with patch.dict(workspace.os.environ, {"KAMINOS_TRAIN_LIBRARY": str(lib)}), \

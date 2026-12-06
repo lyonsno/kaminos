@@ -316,7 +316,21 @@ def library_index():
         parsed = urlsplit(chat)
         if parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("KAMINOS_CHAT_URL must be a local chat page")
-    return {"entries": entries, "issues": issues, "chatUrl": chat}
+    adapters = []
+    for path in sorted((root / "adapters").glob("*/adapter.json")):
+        try:
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if path.parent.name != digest or not (path.parent / "factors.bin").is_file():
+                raise ValueError("Incomplete adapter or changed manifest")
+            saved = json.loads(raw)
+            if saved["schema"] != "kaminos.qwen35-lora.v1" or not re.fullmatch("[a-f0-9]{64}", saved["baseManifestSha256"]):
+                raise ValueError("Invalid trained adapter identity")
+            adapters.append({"digest": digest, "name": saved["name"], "rank": saved["maxRank"],
+                             "targets": len(saved["projections"]), "base": saved["baseManifestSha256"]})
+        except (OSError, TypeError, ValueError, KeyError) as error:
+            issues.append(f"{path.parent.name}: {error}")
+    return {"entries": entries, "issues": issues, "chatUrl": chat, "adapters": adapters}
 
 
 def runtime_settings():
