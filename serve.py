@@ -4140,6 +4140,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def mounted_package(self, path):
+        if re.fullmatch(r"/training-adapters/[a-f0-9]{64}/(adapter\.json|factors\.bin)", path):
+            return "/training-adapters/"
         return next((prefix for prefix in MOUNTED_PACKAGES if path.startswith(prefix)), None)
 
     def send_klein_weight(self, path):
@@ -4148,7 +4150,16 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         from urllib.parse import unquote
         target = None
         prefix = self.mounted_package(path)
-        root = MODEL_INSTALLATIONS.root(MOUNTED_PACKAGES[prefix]) if prefix else None
+        if prefix == "/training-adapters/":
+            if self.client_address[0] not in {"127.0.0.1", "::1"} or not re.fullmatch(
+                r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", self.headers.get("Host", "")
+            ):
+                self.send_error(403, "Open trained adapters on localhost")
+                return
+            data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            root = (Path(os.environ.get("KAMINOS_TRAIN_LIBRARY") or data / "kaminos/training") / "adapters").resolve()
+        else:
+            root = MODEL_INSTALLATIONS.root(MOUNTED_PACKAGES[prefix]) if prefix else None
         if root:
             candidate = (root / unquote(path[len(prefix):])).resolve()
             if candidate.is_relative_to(root) and candidate.is_file():

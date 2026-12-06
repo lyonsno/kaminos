@@ -5,9 +5,22 @@ const shapeEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const offsetNorm=name=>/\.(input_layernorm|post_attention_layernorm|q_norm|k_norm)\.weight$/.test(name)||name==='model.norm.weight';
 function roundedBf16(value){const f=new Float32Array([value]),u=new Uint32Array(f.buffer);u[0]=(u[0]+0x7fff+((u[0]>>>16)&1))&0xffff0000;return f[0];}
 export function deltaLayout(manifest,model){
- if(manifest?.schema!=='kaminos.qwen35-delta.v1'||manifest.complete!==true)throw Error('complete native delta adapter required');
+ const trained=manifest?.schema==='kaminos.qwen35-lora.v1';
+ if(!trained && (manifest?.schema!=='kaminos.qwen35-delta.v1'||manifest.complete!==true))throw Error('complete native delta adapter required');
  if(model.manifest.source?.baseRole!=='qwen'||model.manifest.source?.sourceRevision!==manifest.qwenRevision||manifest.baseConfigSha256!==model.manifest.source.configSha256)throw Error('delta adapter requires its identified base Qwen weights');
  if(!Number.isSafeInteger(manifest.maxRank)||manifest.maxRank<1)throw Error('invalid adapter rank');
+ if(trained){
+   if(!/^[0-9a-f]{64}$/.test(manifest.baseManifestSha256)||model.manifestSha256!==manifest.baseManifestSha256)throw Error('trained adapter base manifest mismatch');
+   if(manifest.alpha!==manifest.maxRank||Object.keys(manifest.exact).length)throw Error('unsupported trained adapter scale or exact weights');
+   const targets=Object.entries(manifest.projections);
+   if(!targets.length)throw Error('empty trained adapter');
+   for(const [name,row] of targets){
+     const e=model.layout.projections.get(name);
+     if(!e||!shapeEqual(row.a.shape,[manifest.maxRank,e.columns])||!shapeEqual(row.b.shape,[e.rows,manifest.maxRank])||
+        [row.a,row.b].some(t=>t.dtype!=='F32'||t.file!=='factors.bin'))throw Error('invalid trained projection '+name);
+   }
+   return manifest;
+ }
  const expected=new Set([...model.layout.projections.keys(),...model.layout.vectors.keys()]);
  for(const name of model.layout.projections.keys()){
   const e=model.layout.projections.get(name),r=manifest.projections?.[name],x=manifest.exact?.[name+'.weight'];

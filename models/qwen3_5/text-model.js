@@ -225,7 +225,7 @@ export class Qwen35TextModel {
   setDeltaMode(options) { return setDeltaMode(this,options); }
   async embed(input,hidden,tokens,ctx) {
     for (const part of this.weights.get('model.embed_tokens').slices) await this.dispatch('embedding', embeddingShader, [input, part.weight, part.scales, part.biases, hidden], new Uint32Array([tokens, this.config.hiddenSize, part.rowStart, part.rows]), [Math.ceil(this.config.hiddenSize / 256), tokens, 1], ctx);
-    if(this.delta?.enabled){const e=this.delta.projections.get('model.embed_tokens');for(const p of e.slices)await this.dispatch('delta-embedding',deltaEmbeddingShader,[input,p.weight,e.a,hidden],new Uint32Array([tokens,this.config.hiddenSize,p.rowStart,p.rows,this.delta.rank,this.delta.maxRank,0,0]),[Math.ceil(this.config.hiddenSize/256),tokens,1],ctx);}
+    if(this.delta?.enabled && this.delta.projections.has('model.embed_tokens')){const e=this.delta.projections.get('model.embed_tokens');for(const p of e.slices)await this.dispatch('delta-embedding',deltaEmbeddingShader,[input,p.weight,e.a,hidden],new Uint32Array([tokens,this.config.hiddenSize,p.rowStart,p.rows,this.delta.rank,this.delta.maxRank,0,0]),[Math.ceil(this.config.hiddenSize/256),tokens,1],ctx);}
   }
   async createState({ capacity, signal = null, control = this.control } = {}) {
     control ??= this.control;
