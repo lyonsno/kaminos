@@ -37,3 +37,29 @@ test('field cadence accumulates elapsed reaction time and grouping remains avail
 test('all dense contributors participate and a two-dimensional node dispatch covers the final node',async()=>withKaminosGpu(async({device:d})=>{const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?8:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});const rows=Array.from({length:131},(_,i)=>rec([.99,.99,.99],[0,i===130?131:0,0,0]));await fixture(limited,rows,async({update})=>{const r=await update({dims:[2,2,2],pitch:1,time:1e-6});assert.ok(r.state.field.nodeCount>8,'fixture must use more than one node-dispatch row');for(let i=0;i<rows.length;i++)near(r.records[i*24+21],1,'complete dense weighted mean');});}));
 
 test('paused spacing edits keep resident grouping and field distinct from the next plan',async()=>withKaminosGpu(async({device:d})=>fixture(d,[rec([-.51,-.75,-.75],[1,2,1,1]),rec([-.49,-.75,-.75],[0,0,0,0])],async({update})=>{const a=await update({step:1});const b=await update({step:1,stepDelta:0,cellSize:2});assert.deepEqual(b.state.cellDims,a.state.cellDims,'current grouping dimensions belong to its resident ID buffers');assert.equal(b.state.work.nodeCount,0,'held field does not reduce any nodes');assert.deepEqual(b.state.planned.cellDims,[2,2,2]);assert.deepEqual(b.state.field.nodeDims,a.state.field.nodeDims);assert.equal(b.state.field.spacing,a.state.field.spacing);assert.equal(b.state.lastFieldStep,1);const next=await update({step:2,cellSize:2});assert.deepEqual(next.state.cellDims,[2,2,2]);assert.deepEqual(next.state.field.nodeDims,[3,3,3]);})));
+
+test('emitter patch matches half spacing in its core and ordinary spacing far away, and conserves unequal carriers through the transition',async()=>withKaminosGpu(async({device:d})=>{
+ const rows=Array.from({length:31},(_,i)=>rec([-.99+i*.065,-.63,-.63],[i%3,i%5,i%4,i%7],1+i%5));
+ const options={dims:[8,8,8],pitch:.25,cellSize:1};
+ const run=async(extra)=>{let result;await fixture(d,rows,async({update})=>{result=await update({...options,...extra});});return result;};
+ const coarse=await run({}),fine=await run({cellSize:.5}),patch=await run({refineEmitter:{lo:[0,0,0],span:[2,3,3]}});
+ assert.ok(Math.abs(fine.records[21]-coarse.records[21])>.01,'fixture distinguishes the two exchange lengths');
+ for(let k=0;k<4;k++){
+  near(patch.records[20+k],fine.records[20+k],'core exchanges at half spacing');
+  near(patch.records[30*24+20+k],coarse.records[30*24+20+k],'far plume keeps coarse spacing');
+  const total=rows.reduce((sum,row,i)=>sum+row[19]*patch.records[i*24+20+k],0);
+  near(total,rows.reduce((sum,row)=>sum+row[19]*row[20+k],0),'weighted total including cross-boundary exchange');
+ }
+ assert.deepEqual(patch.state.fractions,coarse.state.fractions);
+ assert.ok(patch.state.field.patch.nodeCount<fine.state.field.nodeCount);
+}));
+
+test('fine exchange reports the actual mass-weighted contribution from other carriers',async()=>withKaminosGpu(async({device:d})=>{
+ const rows=[rec([-.85,-.85,-.85],[1,0,0,1]),rec([-.85,-.85,-.85],[0,1,0,1],3)];
+ for(const count of [1,2])await fixture(d,rows.slice(0,count),async({owner,update})=>{
+  await update({refineEmitter:{lo:[0,0,0],span:[1,1,1]}});
+  const stats=await owner.statistics({fineSupport:true});
+  // With coincident weights 1 and 3, average self fraction is (1²+3²)/4².
+  near(stats.finePeerShare,count===1?0:0.375,'non-self weight on the fine lattice');
+ });
+}));

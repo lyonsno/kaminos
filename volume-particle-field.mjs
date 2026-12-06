@@ -2,64 +2,134 @@ import {createParticleExchange,particleExchangePlan} from './volume-particle-exc
 const GROUP=64;
 const WGSL=/* wgsl */`
 struct FieldNode {state:vec4<f32>,mass:vec4<f32>}
-struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec4<f32>,dispatch:vec4<u32>}
+struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec4<f32>,dispatch:vec4<u32>,fineStart:vec4<u32>,fineNodes:vec4<u32>,coreLo:vec4<f32>,coreHi:vec4<f32>}
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read> offsets:array<u32>;
 @group(0) @binding(2) var<storage,read> ids:array<u32>;
 @group(0) @binding(3) var<storage,read_write> nodes:array<FieldNode>;
 @group(0) @binding(4) var<uniform> u:FieldParams;
 var<workgroup> totals:array<vec4<f32>,64>;
-var<workgroup> masses:array<f32,64>;
+var<workgroup> masses:array<vec2<f32>,64>;
+override refined:bool=false;
+fn fineShare(q:vec3<f32>)->f32{
+ let outside=max(u.coreLo.xyz-q,q-u.coreHi.xyz);
+ return 1.0-smoothstep(0.0,1.0,max(outside.x,max(outside.y,outside.z)));
+}
 fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);}
 @compute @workgroup_size(64) fn reduceField(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) tid:u32){
- let n=group.x+group.y*u.dispatch.x;if(n>=u.nodes.w){return;}
- let node=vec3<i32>(i32(n%u.nodes.x),i32(n/u.nodes.x%u.nodes.y),i32(n/(u.nodes.x*u.nodes.y)));
- var sum=vec4<f32>(0);var mass=0.0;
- // Each node sees the eight touching bins. The per-lane loops have no
- // population cap; count/prefix/scatter has retained every admitted ID.
- for(var z=0;z<2;z++){for(var y=0;y<2;y++){for(var x=0;x<2;x++){
-  let cell=node+vec3<i32>(x,y,z)-vec3<i32>(1);if(any(cell<vec3<i32>(0))||any(cell>=vec3<i32>(u.grid.xyz))){continue;}
+ let n=group.x+group.y*u.dispatch.x;
+ if(n>=u.nodes.w+u.fineNodes.w){return;}
+ let fine=refined && n>=u.nodes.w;
+ let index=select(n,n-u.nodes.w,fine);
+ let dims=select(u.nodes.xyz,u.fineNodes.xyz,fine);
+ var node=vec3<i32>(i32(index%dims.x),i32(index/dims.x%dims.y),i32(index/(dims.x*dims.y)));
+ var first=node-vec3<i32>(1);var last=node;
+ if(fine){
+  node+=vec3<i32>(u.fineStart.xyz);
+  // Even fine nodes straddle a coarse bin face. Odd ones lie inside one bin.
+  first=(node+vec3<i32>(1))/2-vec3<i32>(1);last=node/2;
+ }
+ first=max(vec3<i32>(0),first);last=min(last,vec3<i32>(u.grid.xyz)-vec3<i32>(1));
+ var sum=vec4<f32>(0);var moments=vec2<f32>(0);
+ for(var z=first.z;z<=last.z;z++){for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
+  let cell=vec3<i32>(x,y,z);
   let c=u32(cell.x)+u.grid.x*(u32(cell.y)+u.grid.y*u32(cell.z));
   for(var at=offsets[c]+tid;at<offsets[c+1u];at+=64u){
-   let p=particles[ids[at]];let w=max(vec3<f32>(0),vec3<f32>(1)-abs((p.anchor.xyz+vec3<f32>(1))/u.domain.w-vec3<f32>(node)));
-   let weight=w.x*w.y*w.z*fieldWeight(p);sum+=p.state*weight;mass+=weight;
+   let p=particles[ids[at]];let q=(p.anchor.xyz+vec3<f32>(1))/u.domain.w;
+   let w=max(vec3<f32>(0),vec3<f32>(1)-abs(q*select(1.0,2.0,fine)-vec3<f32>(node)));
+   var weight=w.x*w.y*w.z*fieldWeight(p);
+   if(refined){let share=fineShare(q);weight*=select(1.0-share,share,fine);}
+   sum+=p.state*weight;moments.x+=weight;
+   if(fine){moments.y+=weight*weight;}
+
   }
  }}}
- totals[tid]=sum;masses[tid]=mass;workgroupBarrier();
+ totals[tid]=sum;masses[tid]=moments;workgroupBarrier();
  for(var stride=32u;stride>0u;stride/=2u){if(tid<stride){totals[tid]+=totals[tid+stride];masses[tid]+=masses[tid+stride];}workgroupBarrier();}
- if(tid==0u){var mean=vec4<f32>(0);if(masses[0]>0){mean=totals[0]/masses[0];}nodes[n]=FieldNode(mean,vec4<f32>(masses[0],0,0,0));}
+ if(tid==0u){var mean=vec4<f32>(0);if(masses[0].x>0){mean=totals[0]/masses[0].x;}nodes[n]=FieldNode(mean,vec4<f32>(masses[0],0,0));}
+}
+fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>)->vec4<f32>{
+ let base=min(vec3<u32>(floor(max(q,vec3<f32>(0)))),dims-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var mean=vec4<f32>(0);
+ for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){
+  let at=base+vec3<u32>(x,y,z);let node=nodes[offset+at.x+dims.x*(at.y+dims.y*at.z)];let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1u,y==1u,z==1u));
+  mean+=select(fallback,node.state,node.mass.x>0)*w.x*w.y*w.z;
+ }}}
+ return mean;
 }
 @compute @workgroup_size(64) fn gatherField(@builtin(global_invocation_id) gid:vec3<u32>){
  let i=gid.x+gid.y*u.dispatch.y;if(i>=u.dispatch.z){return;}let p=particles[i];if(!(p.anchor.w>0)){return;}
  let position=p.anchor.xyz+vec3<f32>(1);if(any(position<vec3<f32>(0))||any(position>u.domain.xyz)){return;}
- let q=position/u.domain.w;let base=min(vec3<u32>(floor(q)),u.nodes.xyz-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var neighborhood=vec4<f32>(0);
- for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){
-  let at=base+vec3<u32>(x,y,z);let node=nodes[at.x+u.nodes.x*(at.y+u.nodes.y*at.z)];let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1u,y==1u,z==1u));
-  neighborhood+=select(p.state,node.state,node.mass.x>0)*w.x*w.y*w.z;
- }}}
+ let q=position/u.domain.w;var share=0.0;if(refined){share=fineShare(q);}
+ var neighborhood=vec4<f32>(0);
+ if(share<1){neighborhood=(1.0-share)*interpolate(q,u.nodes.xyz,0u,p.state);}
+ if(share>0){neighborhood+=share*interpolate(2.0*q-vec3<f32>(u.fineStart.xyz),u.fineNodes.xyz,u.nodes.w,p.state);}
  // Matched trilinear scatter/gather gives a convex local exchange. With
  // constant per-component fractions it preserves the declared weighted sums.
  particles[i].state=mix(p.state,neighborhood,u.fraction);
 }
 `;
 function dispatch(groups,limit){const x=Math.min(groups,limit),y=groups?Math.ceil(groups/x):0;if(y>limit)throw Error('Particle exchange field exceeds effective dispatch capacity');return {x,y};}
+// Bounds come from the same Fine-cell emitter support used for births.
+function emitterPatch(emitter,plan,pitch){
+ if(!emitter||emitter.span.some(n=>n<=0))return null;
+ const coreLo=emitter.lo.map(n=>n*pitch/plan.cellPitch-1);
+ const coreHi=emitter.lo.map((n,i)=>(n+emitter.span[i])*pitch/plan.cellPitch+1);
+ const start=coreLo.map(n=>Math.max(0,Math.floor(2*(n-1))));
+ const nodeDims=coreHi.map((n,i)=>1+Math.min(Math.ceil(2*(n+1)),Math.ceil(2*plan.extent[i]/plan.cellPitch))-start[i]);
+ return {coreLo,coreHi,start,nodeDims,nodeCount:nodeDims.reduce((a,b)=>a*b,1),spacing:plan.cellPitch/2};
+}
 export function particleFieldPlan(limits,input){
- const plan=particleExchangePlan(limits,input),nodeDims=plan.cellDims.map(n=>n+1),nodeCount=nodeDims.reduce((a,b)=>a*b,1),fieldBytes=nodeCount*32;
+ const plan=particleExchangePlan(limits,input),nodeDims=plan.cellDims.map(n=>n+1);
+ const coarseCount=nodeDims.reduce((a,b)=>a*b,1),patch=emitterPatch(input.refineEmitter,plan,input.pitch);
+ const nodeCount=coarseCount+(patch?.nodeCount??0),fieldBytes=nodeCount*32;
  if(!Number.isSafeInteger(nodeCount)||nodeCount>0xffffffff||fieldBytes>Math.min(limits.maxBufferSize,limits.maxStorageBufferBindingSize))throw Error('Particle exchange field exceeds effective storage capacity');
  const fieldDispatch=dispatch(nodeCount,limits.maxComputeWorkgroupsPerDimension),gatherDispatch=dispatch(Math.ceil(input.slots/GROUP),limits.maxComputeWorkgroupsPerDimension);
- return {...plan,nodeDims,nodeCount,fieldBytes,fieldDispatch,gatherDispatch,bytes:plan.bytes+fieldBytes,fieldProfilePasses:['exchangeField','exchangeGather']};
+ return {...plan,nodeDims,coarseCount,patch,nodeCount,fieldBytes,fieldDispatch,gatherDispatch,bytes:plan.bytes+fieldBytes,fieldProfilePasses:['exchangeField','exchangeGather']};
 }
 const positive=(v,name)=>{if(!(Number.isFinite(v)&&v>0&&Math.fround(v)>0))throw Error('Invalid particle exchange '+name);};
 const nonnegative=(v,name)=>{if(!(Number.isFinite(v)&&v>=0&&Number.isFinite(Math.fround(v))))throw Error('Invalid particle exchange '+name);};
 export function createParticleField(device,{particleWgsl}){
  const grouping=createParticleExchange(device,{particleWgsl}),module=device.createShaderModule({code:particleWgsl+WGSL});
  const layout=device.createBindGroupLayout({entries:[0,1,2,3,4].map(binding=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type:binding===4?'uniform':binding===1||binding===2?'read-only-storage':'storage'}}))}),pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
- const reduce=device.createComputePipeline({label:'overlapping particle composition moments',layout:pipelineLayout,compute:{module,entryPoint:'reduceField'}}),gather=device.createComputePipeline({label:'connected particle composition exchange',layout:pipelineLayout,compute:{module,entryPoint:'gatherField'}});
+ const pipelines=new Map();
+ function fieldPipelines(refined){
+  if(!pipelines.has(refined)){
+   const pipeline=entryPoint=>device.createComputePipeline({label:entryPoint,layout:pipelineLayout,compute:{module,entryPoint,constants:{refined}}});
+   pipelines.set(refined,{reduce:pipeline('reduceField'),gather:pipeline('gatherField')});
+  }
+  return pipelines.get(refined);
+ }
  let field=null,fieldPlan=null,lastGroupedStep=null,groupState=null,groupKey=null,dirty=true,lastSeen=null,lastField=null,pending=0,latest=null,disposed=false;
+ // A read-on-demand reduction. The fine branch already knows every deposit w.
+ // Its mass-averaged self share is sum_nodes(sum(w²)/sum(w)) / sum_nodes(sum(w)).
+ let peerPipeline=null;
+ function samplePeers(encoder,readback){
+  peerPipeline??=device.createComputePipeline({layout:'auto',compute:{entryPoint:'sample',module:device.createShaderModule({code:`
+   struct Node {state:vec4<f32>,mass:vec4<f32>}
+   @group(0) @binding(0) var<storage,read> field:array<Node>;
+   @group(0) @binding(1) var<uniform> first:u32;
+   @group(0) @binding(2) var<storage,read_write> result:vec2<f32>;
+   var<workgroup> parts:array<vec2<f32>,64>;
+   @compute @workgroup_size(64) fn sample(@builtin(local_invocation_index) lane:u32){
+    var sum=vec2<f32>(0);
+    for(var i=first+lane;i<arrayLength(&field);i+=64u){
+     let m=field[i].mass.xy;if(m.x>0.0){sum+=vec2<f32>(m.x,m.y/m.x);}
+    }
+    parts[lane]=sum;workgroupBarrier();
+    for(var stride=32u;stride>0u;stride/=2u){if(lane<stride){parts[lane]+=parts[lane+stride];}workgroupBarrier();}
+    if(lane==0u){result=parts[0];}
+   }`})}});
+  const first=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});
+  new Uint32Array(first.getMappedRange())[0]=fieldPlan.coarseCount;first.unmap();
+  const result=device.createBuffer({size:8,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const bind=device.createBindGroup({layout:peerPipeline.getBindGroupLayout(0),entries:[field,first,result].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  const pass=encoder.beginComputePass({label:'inspect emitter peer support'});pass.setPipeline(peerPipeline);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(1);pass.end();
+  encoder.copyBufferToBuffer(result,0,readback,24,8);retire(first);retire(result);
+ }
  const retire=buffer=>{if(buffer)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  function pass(encoder,label,pipeline,bind,work,profileWrites){if(!work.x)return;const p=encoder.beginComputePass({label,...profileWrites(label)});p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(work.x,work.y);p.end();}
- return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
-  if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize});
+ return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
+  if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize,refineEmitter});
   if(!particles||particles.size<slots*96||!(particles.usage&GPUBufferUsage.STORAGE))throw Error('Particle exchange requires its complete storage population');
   for(const [k,v] of Object.entries({stepDelta,step,frame,heatRate,speciesRate,sootRate,rate}))nonnegative(v,k);positive(time,'time');
   if(!(strength>=0&&strength<=1&&Number.isFinite(strength))||!Number.isSafeInteger(interval)||interval<1)throw Error('Invalid particle exchange strength or cadence');
@@ -76,14 +146,17 @@ export function createParticleField(device,{particleWgsl}){
    if(!field||field.size!==plan.fieldBytes){retire(field);field=device.createBuffer({label:'weighted overlapping carrier field',size:plan.fieldBytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});}
    fieldPlan=plan;
    fractions=[speciesRate,heatRate,sootRate,speciesRate].map(r=>Math.fround(strength*-Math.expm1(-pending*rate*r/time)));
-   const data=new ArrayBuffer(80),u=new Uint32Array(data),f=new Float32Array(data);u.set([...plan.cellDims,plan.cellCount]);u.set([...plan.nodeDims,plan.nodeCount],4);f.set([...plan.extent,plan.cellPitch],8);f.set(fractions,12);u.set([plan.fieldDispatch.x,plan.gatherDispatch.x*64,slots,0],16);
-   const params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});new Uint8Array(params.getMappedRange()).set(new Uint8Array(data));params.unmap();
+   const data=new ArrayBuffer(144),u=new Uint32Array(data),f=new Float32Array(data);u.set([...plan.cellDims,plan.cellCount]);u.set([...plan.nodeDims,plan.coarseCount],4);f.set([...plan.extent,plan.cellPitch],8);f.set(fractions,12);u.set([plan.fieldDispatch.x,plan.gatherDispatch.x*64,slots,0],16);
+   const patch=plan.patch;
+   if(patch){u.set(patch.start,20);u.set([...patch.nodeDims,patch.nodeCount],24);f.set(patch.coreLo,28);f.set(patch.coreHi,32);}
+   const {reduce,gather}=fieldPipelines(Boolean(patch));
+   const params=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});new Uint8Array(params.getMappedRange()).set(new Uint8Array(data));params.unmap();
    const bind=device.createBindGroup({layout,entries:[particles,groupState.offsets,groupState.ids,field,params].map((buffer,binding)=>({binding,resource:{buffer}}))});
    pass(encoder,'exchangeField',reduce,bind,plan.fieldDispatch,profileWrites);pass(encoder,'exchangeGather',gather,bind,plan.gatherDispatch,profileWrites);retire(params);lastField=step;pending=0;
   }
-  latest={...(groupState??{}),bytes:(groupState?.bytes??0)+(field?.size??0),field:field?{buffer:field,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?'overlapping-trilinear-field':active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
- },async statistics(){
-  if(!groupState)return {available:false,reason:'Grouping has not run'};const atStep=lastGroupedStep,buffer=groupState.metadata,read=device.createBuffer({size:24,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-  try{const e=device.createCommandEncoder();e.copyBufferToBuffer(buffer,0,read,0,24);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);const a=new Uint32Array(read.getMappedRange().slice(0));return {available:true,step:atStep,active:a[0],nonemptyCells:a[2],outside:a[3],inactive:a[4],phase:'grouping before carrier advance and births',authority:'GPU compact counters'};}finally{read.unmap();read.destroy();}
+  latest={...(groupState??{}),bytes:(groupState?.bytes??0)+(field?.size??0),field:field?{buffer:field,patch:fieldPlan.patch,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{patch:plan.patch,cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?'overlapping-trilinear-field':active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
+ },async statistics({fineSupport=false}={}){
+  if(!groupState)return {available:false,reason:'Grouping has not run'};const inspect=fineSupport&&lastField!==null&&Boolean(fieldPlan?.patch),fieldStep=lastField;const atStep=lastGroupedStep,buffer=groupState.metadata,read=device.createBuffer({size:inspect?32:24,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  try{const e=device.createCommandEncoder();e.copyBufferToBuffer(buffer,0,read,0,24);if(inspect)samplePeers(e,read);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);const a=new Uint32Array(read.getMappedRange().slice(0));const peer=new Float32Array(a.buffer,24);return {available:true,...(fineSupport?{fineFieldStep:inspect?fieldStep:null,finePeerShare:inspect&&peer[0]>0?Math.min(1,Math.max(0,1-peer[1]/peer[0])):null}:{}),step:atStep,active:a[0],nonemptyCells:a[2],outside:a[3],inactive:a[4],phase:'grouping before carrier advance and births',authority:'GPU compact counters'};}finally{read.unmap();read.destroy();}
  },invalidate(){dirty=true;},reset(){dirty=true;lastSeen=null;lastField=null;lastGroupedStep=null;groupState=null;groupKey=null;pending=0;latest=null;},get buffers(){return latest;},dispose(){disposed=true;grouping.dispose();retire(field);field=null;}};
 }
