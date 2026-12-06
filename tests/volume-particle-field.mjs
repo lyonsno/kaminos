@@ -63,3 +63,21 @@ test('fine exchange reports the actual mass-weighted contribution from other car
   near(stats.finePeerShare,count===1?0:0.375,'non-self weight on the fine lattice');
  });
 }));
+
+test('local extent moves the refinement boundary independently of three-way subdivision',async()=>withKaminosGpu(async({device:d})=>{
+ const rows=Array.from({length:31},(_,i)=>rec([-.99+i*.06,-.7,-.7],[1,i%5,0,1],1+i%3));
+ const run=async(opts)=>{let res;await fixture(d,rows,async({update})=>{res=await update({dims:[8,8,8],pitch:.25,...opts});});return res;};
+ const refineEmitter={lo:[0,0,0],span:[1,3,3]};
+ const fine=await run({cellSize:1/3}),coarse=await run({});
+ const small=await run({refineEmitter,exchangeEmitterPadding:0,exchangeEmitterSubdivisions:3});
+ const large=await run({refineEmitter,exchangeEmitterPadding:5,exchangeEmitterSubdivisions:3});
+ const i=14*24+21;
+ assert.ok(Math.abs(coarse.records[i]-fine.records[i])>.01);
+ near(large.records[i],fine.records[i],'expanded core reaches the three-way neighborhood');
+ near(small.records[i],coarse.records[i],'unexpanded region leaves that carrier coarse');
+ near(small.records[21],fine.records[21],'root granularity stays fixed');
+ near(large.state.field.patch.spacing,small.state.field.patch.spacing,'extent preserves granular spacing');
+ const unity=await run({refineEmitter,exchangeEmitterSubdivisions:1});
+ assert.equal(unity.state.field.patch,null);
+ assert.deepEqual(unity.records,coarse.records);
+}));

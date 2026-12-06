@@ -78,7 +78,7 @@ fn particleReact(state:vec4<f32>,dt:f32,burnTime:f32,cooling:f32,heatRelease:f32
 `;
 const particleMaterialCoverage=acquisitionMode=>({kind:acquisitionMode===2?'emitter-born':'camera-acquired',unsampled:'unknown'});
 function particlePoolIdentity(s,width,height,identity){const columns=s.populationWidth||Math.ceil(width/s.spacing),rows=s.populationHeight||Math.ceil(height/s.spacing),slots=s.capacity||columns*rows;return JSON.stringify([slots,s.acquisitionMode,s.capacity?null:[columns,rows],identity]);}
-function fieldSettings(s,dims){return {strength:s.exchangeStrength,time:s.exchangeTime,cellSize:s.exchangeSpacing>0?s.exchangeSpacing/(2/dims[0]):s.exchangeCellSize,heatRate:s.exchangeHeat,speciesRate:s.exchangeSpecies,sootRate:s.exchangeSoot,rate:s.exchangeRate,interval:s.exchangeEvery,enabled:s.exchangeEnabled,groupingEnabled:s.groupingEnabled};}
+function fieldSettings(s,dims){return {exchangeEmitterPadding:s.exchangeEmitterPadding,exchangeEmitterSubdivisions:s.exchangeEmitterSubdivisions,strength:s.exchangeStrength,time:s.exchangeTime,cellSize:s.exchangeSpacing>0?s.exchangeSpacing/(2/dims[0]):s.exchangeCellSize,heatRate:s.exchangeHeat,speciesRate:s.exchangeSpecies,sootRate:s.exchangeSoot,rate:s.exchangeRate,interval:s.exchangeEvery,enabled:s.exchangeEnabled,groupingEnabled:s.groupingEnabled};}
 export function particleReactionFromSimulation(config){
  const e=config?.effective;if(!e?.admitted)return null;
  return {burnTime:e.mixingTimeSteps,cooling:e.coolingTimeSteps,heatRelease:e.model.heatOfCombustion,sootYield:e.model.sootYield,smokeLife:e.model.sootRetirementSteps};
@@ -652,7 +652,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(slots*96>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error(`Particle population requires ${slots*96} bytes; exceeds effective device binding capacity`);
   if(Math.ceil(slots/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Particle population exceeds effective device compute dispatch capacity');
   if(s.acquisitionMode===1&&Math.ceil((source.samples??pixels)/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Fresh particle observations exceed effective device compute dispatch capacity');
-  particleFieldPlan(device.limits,{slots,dims,pitch:2/dims[0],cellSize:fieldSettings(s,dims).cellSize,refineEmitter:s.exchangeRefineEmitter&&s.acquisitionMode===2?emitter:null});
+  particleFieldPlan(device.limits,{slots,dims,pitch:2/dims[0],...fieldSettings(s,dims),refineEmitter:s.exchangeRefineEmitter&&s.acquisitionMode===2?emitter:null});
   const nextKey=particlePoolIdentity(s,width,height,identity);
   const resetNeeded=key!==nextKey||lastStep===null||step<lastStep;const held=source.held===true;const requestedDt=resetNeeded?0:step-lastStep,dt=!held&&s.updateEnabled?requestedDt:0;
   const emitterMode=s.acquisitionMode===2;
@@ -697,7 +697,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),refineEmitter:s.exchangeRefineEmitter&&emitterMode?emitter:null,requireGrouping:false,profileWrites});
   stagedAcquisition=null;
   const fieldPatch=exchangeState?.field?.patch;
-  if(fieldPatch){f.set(fieldPatch.start,148);u.set([...fieldPatch.nodeDims,fieldPatch.nodeCount],152);f.set(fieldPatch.coreLo,156);f.set(fieldPatch.coreHi,160);}
+  if(fieldPatch){f.set([...fieldPatch.start,fieldPatch.subdivisions],148);u.set([...fieldPatch.nodeDims,fieldPatch.nodeCount],152);f.set(fieldPatch.coreLo,156);f.set(fieldPatch.coreHi,160);}
   f.set([...(exchangeState?.field?.nodeDims??[0,0,0]),Number(exchangeState?.field?.valid??false)],124);f[123]=exchangeState?.field?.spacing??0;
   f[79]=s.phaseBurnThreshold;f[83]=s.phaseFilter;f[115]=s.phaseGlowThreshold;
   device.queue.writeBuffer(options,0,data);
@@ -884,7 +884,7 @@ fn exchangeNeighborhoodHeat(point:vec3<f32>)->f32{
  let q=max(vec3<f32>(0),(point+vec3<f32>(1))/u.workExtra.w);let dims=vec3<u32>(u.reservedWork.xyz);
  var share=0.0;if(u.patchDims.w>0u){let d=max(u.patchLo.xyz-q,q-u.patchHi.xyz);share=1.0-smoothstep(0.0,1.0,max(d.x,max(d.y,d.z)));}
  var heat=0.0;if(share<1){heat=(1.0-share)*exchangeHeatAt(q,dims,0u);}
- if(share>0){heat+=share*exchangeHeatAt(max(vec3<f32>(0),2*q-u.patchStart.xyz),u.patchDims.xyz,dims.x*dims.y*dims.z);}
+ if(share>0){heat+=share*exchangeHeatAt(max(vec3<f32>(0),u.patchStart.w*q-u.patchStart.xyz),u.patchDims.xyz,dims.x*dims.y*dims.z);}
  return heat;}
 `:'').replace('FIELD_VIEW_ADMISSION',s.debugView===8?'if(u.reservedWork.w<.5){out.clip=vec4<f32>(2,2,2,1);return out;}':'').replace('FIELD_VIEW_COLOR',s.debugView===8?'else if(viewMode==8u){color=vec3<f32>(1,.4,.05)*exchangeNeighborhoodHeat(p.anchor.xyz);}':'').replace('DEPTH_DECLARATIONS',dc.declarations).replace('DEPTH_FOOTPRINT_FILTER',dc.filter).replace('DEPTH_VERTEX_FIELD',dc.field).replace('DEPTH_VERTEX_TRANSFORM',dc.vertex).replace('VIEW_VERTEX_TRANSFORM',deposit?'':'if(u.viewRaster.z>.5){center=u.viewProj*(u.inverse*center);}').replace('DEPTH_FRAGMENT_COORDINATES',dc.coords).replace('if(v.clip.z>depth+.00001)',deposit?'if(u.viewRaster.z<.5&&v.clip.z>depth+.00001)':'if(v.clip.z>depth+.00001)').replace('DEPTH_FRAGMENT_OUTPUT',dc.output).replace('DEPTH_TYPE',ms?'texture_depth_multisampled_2d':'texture_depth_2d').replace('DEPTH_LOAD','textureLoad(sceneDepth,pixel,0)').replace('DEPTH_REDUCE',ms?'for(var sample=1u;sample<textureNumSamples(sceneDepth);sample++){depth=min(depth,textureLoad(sceneDepth,pixel,sample));}':'');const module=device.createShaderModule({code});
     const blend={color:{srcFactor:'one',dstFactor:'one',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one',operation:'add'}};

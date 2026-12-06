@@ -2,21 +2,26 @@ import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {installRelativeNumberDrag} from '../scene-control-history.mjs';
 import {particleCoverage} from '../volume-particle-coverage.mjs';
 
+const refinement=settings=>({
+ exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
+ exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
+ exchangeEmitterSubdivisions:settings.exchangeEmitterSubdivisions??2,
+});
 const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFootprint});
 
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter'].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions'].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
   if(!before.sceneOwnsSetup)settings=await flame.setOpticalParticles({enabled:true,...inputs.particles},before.generation);
   if(!before.sceneOwnsSetup&&inputs.sharedLighting)lighting=await flame.setLighting(inputs.sharedLighting,before.generation);
- }catch(error){await flame.setOpticalParticles({enabled:before.settings.enabled,exchangeRefineEmitter:before.settings.exchangeRefineEmitter??false,...support(before.settings)},before.generation);throw error;}
+ }catch(error){await flame.setOpticalParticles({enabled:before.settings.enabled,...refinement(before.settings),...support(before.settings)},before.generation);throw error;}
  let tail=Promise.resolve(),pending=0,gesture=null,stop=()=>{},popups,status,disposed=false;
  let generation=before.generation,revision=0,queuedPreview=null;
- const persist=()=>!disposed&&updateInputs({particles:{enabled:settings.enabled,exchangeRefineEmitter:settings.exchangeRefineEmitter??false,...support(settings)},...(lighting?.requested?{sharedLighting:lighting.requested}:{})});
+ const persist=()=>!disposed&&updateInputs({particles:{enabled:settings.enabled,...refinement(settings),...support(settings)},...(lighting?.requested?{sharedLighting:lighting.requested}:{})});
  const fail=error=>{if(status&&!disposed)status.textContent=error.message;};
  function ordered(fn){
   pending++;revision++;
@@ -32,6 +37,10 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  });
  const setRefinement=value=>ordered(async()=>{
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
+ });
+ const setEmitterNeighborhood=patch=>ordered(async()=>{
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions'].includes(k)))throw Error('Expected emitter extent or subdivisions');
+  settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
  const history={
@@ -62,7 +71,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   await flame.edits[method]();
   settings=(await flame.readOpticalParticles()).settings;persist();
  });
- return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setRefinement,setLighting,setPaused:flame.setPaused},
+ return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setRefinement,setEmitterNeighborhood,setLighting,setPaused:flame.setPaused},
   mount({root,document,invoke}){
    const label=document.createElement('label'),toggle=document.createElement('input');
    status=document.createElement('p');toggle.type='checkbox';toggle.checked=settings.enabled;
@@ -72,6 +81,21 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    patchLabel.append(patch,' Refine exchange near emitter');root.append(label,patchLabel,status);
    patch.onchange=async()=>{patch.disabled=true;try{await invoke('setRefinement',patch.checked);}
     catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
+   const neighborhood=[];
+   for(const [key,title,min,step] of [
+    ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25],
+    ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1]
+   ]){
+    const label=document.createElement('label'),input=document.createElement('input');
+    input.type='number';input.min=String(min);input.step=String(step);input.value=String(refinement(settings)[key]);
+    input.setAttribute('aria-label',title);input.dataset.particle=key;label.append(title,input);root.append(label);
+    neighborhood.push([key,input]);
+    input.onchange=async()=>{
+     input.disabled=true;
+     try{await invoke('setEmitterNeighborhood',{[key]:input.valueAsNumber});}
+     catch(error){fail(error);}finally{input.value=String(refinement(settings)[key]);input.disabled=false;}
+    };
+   }
    popups=mountParticleLivePopups({document,root,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
     readCoverage:()=>settings.coverage,coverageHistory:history,readSupport:()=>settings,
     readSmokeAvailable:()=>settings.acquisitionMode===2&&!settings.debugView,readLighting:()=>lighting,setLighting});
@@ -86,6 +110,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        if(replaced){before=state;priorLight=light;generation=state.generation;}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
        settings=state.settings;lighting=light;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
+       for(const [key,input] of neighborhood)if(!input.disabled&&document.activeElement!==input)input.value=String(refinement(settings)[key]);
        popups.sync();status.textContent=state.effective==='world-optical-particles'?'Rendering with optical particles':state.reason??state.effective;
       }
      }
@@ -102,7 +127,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    await send('release',null);
    if(before.sceneOwnsSetup)return;
    if(lighting?.requested||priorLight?.requested)await flame.setLighting(priorLight?.requested??null,generation);
-   await flame.setOpticalParticles({enabled:before.settings.enabled,exchangeRefineEmitter:before.settings.exchangeRefineEmitter??false,...support(before.settings)},generation);
+   await flame.setOpticalParticles({enabled:before.settings.enabled,...refinement(before.settings),...support(before.settings)},generation);
   }
  };
 }
