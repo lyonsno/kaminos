@@ -2,12 +2,15 @@ import {PARTICLE_LIGHT_MATERIAL_WGSL} from './volume-optical-particles.mjs';
 import {PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
 import {PACKET_BUNDLE_STRUCT_WGSL,packetBundlePlan,createPacketBundleTransport} from './volume-packet-bundle.mjs';
 
+import {createObliqueComparison} from './volume-oblique-receiver-reuse.mjs';
+
 export function packetNetworkSettings(input={}){
- const s={mode:"fine-reference",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
- for(const key of Object.keys(s))if(!['mode','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
+ const s={mode:"fine-reference",reuseEvery:6,reuseDisplay:"borrowed",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
+ for(const key of Object.keys(s))if(!['mode','reuseEvery','reuseDisplay','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
  if(!['off','packets','emission','extinction'].includes(s.view))throw Error('Unknown packet support view');
- if(!['fine-reference','material-packets'].includes(s.mode))throw Error('Unknown packet network mode');
- for(const key of ['packetWidth','materialSubdivisions','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
+ if(!['fine-reference','material-packets','oblique-reuse'].includes(s.mode))throw Error('Unknown packet network mode');
+ if(!['borrowed','fresh','difference'].includes(s.reuseDisplay))throw Error('Unknown oblique comparison display');
+ for(const key of ['reuseEvery','packetWidth','materialSubdivisions','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
  for(const key of ['receiverRadius','nearRatio','receiverBlend','receiverPatch','packetSmoothing','supportSigmas'])if(!(s[key]>0&&Number.isFinite(Math.fround(s[key]))))throw Error('Invalid packet network '+key);
  if(!(s.gain>=0&&Number.isFinite(Math.fround(s.gain))))throw Error('Invalid packet network gain');return s;
 }
@@ -99,12 +102,12 @@ fn packetPower(p:Particle)->f32{
 export function createPacketNetwork(device){
  const module=device.createShaderModule({label:'current material packet network',code:PACKET_NETWORK_WGSL}),transport=createPacketBundleTransport(device),pipelines={};
  let resources=null,key=null,latest=null,epoch=null;const retire=items=>queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>items.forEach(b=>b.destroy())));
- let preparing=null;
+ let preparing=null,comparison=null;
  return {
-  prepare(){return preparing??=Promise.all([transport.prepare(),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
+  prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(s.mode==='oblique-reuse'?[(comparison??=createObliqueComparison(device,retire)).prepare()]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
   encode(encoder,{material,settings,triangles=null,triangleCount=0}){
    if(!material.birthGenerations||material.birthGenerations.size<material.slots*4)throw Error('Packet anchors require current primary birth generations');
-   const s=packetNetworkSettings(settings),count=s.receivers*s.sources*s.nearDirections;
+   const s=packetNetworkSettings(settings),paired=s.mode==='oblique-reuse',count=paired?2*s.receivers:s.receivers*s.sources*s.nearDirections;
    const plan=packetBundlePlan(device.limits,{width:s.width,height:s.width,sections:s.sections,bundles:count,slots:material.slots,receivers:s.receivers});
    if(Math.max(s.sources,s.receivers)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Packet network exceeds effective reduction dispatch');
    const next=JSON.stringify([material.slots,s.receivers,s.sources]);
@@ -119,17 +122,21 @@ export function createPacketNetwork(device){
     ['refitSources',[[0,material.particles],[1,material.options],[2,r.params],[4,r.membership],[5,r.groups]],s.sources],
     ['receiverSeeds',[[0,material.particles],[1,material.options],[2,r.params],[6,r.centers],[8,material.birthGenerations],[10,r.receiverKeys]],s.receivers],
     ['buildBundles',[[2,r.params],[5,r.groups],[6,r.centers],[7,r.bundles]],Math.ceil(count/64)]]){
+    if(paired&&entry==='buildBundles'){(comparison??=createObliqueComparison(device,retire)).begin(encoder,material,s,r);continue;}
     const p=pipelines[entry]??=device.createComputePipeline({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});
     const bind=device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
     const pass=encoder.beginComputePass({label:'packet network '+entry});pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
    }
-   const result=transport.encode(encoder,{material,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
+   const result=transport.encode(encoder,{material,cull:paired,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
    const domain=material.domain,extent=domain.dims.map(n=>n*domain.pitch),pitch=s.receiverRadius;
-   latest={...result.receipt,settings:s,sourcePartition:'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:plan.bytes+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
-   return {identity:result.identity,centers:r.centers,radiance:result.buffer,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
+   latest={...result.receipt,settings:s,sourcePartition:'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
+   const field=paired?comparison.finish(encoder,r,transport.buffers.means,s.receivers):result.buffer;
+   if(paired)Object.assign(latest,{history:'previous neighbor observation with independent current-path audit',quantity:'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
+   return {identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
   },
+  inspectReuse:()=>comparison?.inspect()??Promise.resolve({available:false,reason:'No oblique comparison'}),
   read:()=>latest,
   get buffers(){return {...resources,...(transport.buffers?{transport:transport.buffers}:{})};},
-  dispose(){transport.dispose();if(resources)retire(Object.values(resources));resources=null;key=null;latest=null;epoch=null;},
+  dispose(){comparison?.dispose();transport.dispose();if(resources)retire(Object.values(resources));resources=null;key=null;latest=null;epoch=null;},
  };
 }
