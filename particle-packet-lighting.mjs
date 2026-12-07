@@ -6,7 +6,7 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
  let settings=packetNetworkSettings(),enabled=false,owner=null,device=null,network=null,networkMode=null,preparing=null,preparedKey=null,disposed=false,last=null,error=null,geometryKey=null,geometry=null,triangles=null,receipt=null,heldReceipt=null,revision=0;
  const retire=(buffer,ownDevice)=>{if(buffer)queueMicrotask(()=>ownDevice.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  const targetKey=()=>network?.preparationKey?.(settings)??'default';
- const read=()=>({enabled,settings:{...settings},phase:disposed?'disposed':error?'failed':!enabled?'off':!network?'awaiting-current-material':preparedKey!==targetKey()?'preparing':last&&receipt?.available?(settings.mode==='material-packets'?'fresh-material-packets':'fresh-packet-network'):'awaiting-current-material',error,receipt});
+ const read=()=>({enabled,settings:{...settings},phase:disposed?'disposed':error?'failed':!enabled?'off':!network?'awaiting-current-material':preparedKey!==targetKey()?'preparing':last&&receipt?.available?(settings.mode==='material-packets'?'fresh-material-packets':settings.mode==='oblique-reuse'?'matched-oblique-comparison':'fresh-packet-network'):'awaiting-current-material',error,receipt});
  function clear(){if(owner)owner.setOpticalParticleIncident(null);last=null;receipt=null;heldReceipt=null;}
  function prepare(){if(preparing)return;const key=targetKey(),generation=revision,chosen=network;preparing=Promise.resolve(chosen.prepare({...settings})).then(()=>{if(disposed||generation!==revision)return;preparedKey=key;error=null;}).catch(e=>{if(generation===revision)error=e.message;}).finally(()=>{if(generation===revision){preparing=null;onChange(read());}});}
  function solids(frame){
@@ -39,6 +39,7 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
   read,tick,
   configure(patch){if(disposed)throw Error('Packet lighting is disposed');const {enabled:nextEnabled=enabled,...quality}=patch;if(typeof nextEnabled!=='boolean')throw Error('Packet lighting enabled must be boolean');settings=packetNetworkSettings({...settings,...quality});enabled=nextEnabled;error=null;
    const changed=Object.keys(quality).some(k=>k!=='view');if(changed)last=null;if(!enabled)clear();onChange(read());return read();},
+  inspectReuse:()=>enabled&&networkMode==='oblique-reuse'&&receipt?.available?network.inspectReuse():Promise.resolve({available:false,reason:'No current oblique comparison'}),
   inspect:()=>network?.inspect?.()??Promise.resolve({available:false,reason:'Choose current material packets to inspect packet supports'}),
   get buffers(){return network?.buffers;},
   dispose(){disposed=true;revision++;clear();network?.dispose();retire(triangles,device);network=null;triangles=null;},
