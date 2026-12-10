@@ -39,13 +39,13 @@ test('current spatial candidates reach the production bundle raster without losi
   const axial=finitePacketBundle({origin:[.2,0,-1],target:[.2,0,1],halfSize:[.03125,.0625],far:2,weight:1});
   const diagonal=finitePacketBundle({origin:[-.6,-.4,-1],target:[.6,.4,1],halfSize:[.0625,.0625],far:2.5,weight:.5});
   const transport=createPacketBundleTransport(device);
-  async function solve(bundles,cull){
+  async function solve(bundles,cull,sampling={}){
    const read=device.createBuffer({size:32,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
    try {
     device.pushErrorScope('validation');
     device.queue.writeBuffer(particles,0,data);
     const encoder=device.createCommandEncoder();
-    const result=transport.encode(encoder,{material,bundles,width:1,height:1,sections:12,receivers:1,cull});
+    const result=transport.encode(encoder,{material,bundles,width:1,height:1,sections:12,receivers:1,cull,...sampling});
     encoder.copyBufferToBuffer(result.buffer,0,read,0,16);
     if(result.submission)encoder.copyBufferToBuffer(result.submission,0,read,16,16);
     device.queue.submit([encoder.finish()]);
@@ -86,6 +86,14 @@ test('current spatial candidates reach the production bundle raster without losi
    const wideResult=await solve(wideRequests,true);
    assert.equal(wideResult.draw[1],slots*wideRequests.length,'workspace overflow selects the complete dense draw');
    equivalent(wideResult.light,(await solve(wideRequests,false)).light);
+
+   for(let i=0;i<slots;i++)row(i,[.2,0,.25],{emission:.03125});
+   for(const [requests,n] of [[3,4],[9,3],[6,511]]){
+    const bs=Array(requests).fill(wide);
+    const full=await solve(bs,true),sampled=await solve(bs,true,{rayStride:n});
+    assert.equal(sampled.draw[1],requests*Math.ceil(slots/n),'indirect draw preserves thinning on compact and overflow paths');
+    assert.ok(full.light[0]>0 && Math.abs(sampled.light[0]/full.light[0]-1)<.02,'homogeneous material retains its emission');
+   }
 
    const empty={...axial,weight:0};
    const emptyResult=await solve([empty],true);

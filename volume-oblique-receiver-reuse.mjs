@@ -90,7 +90,7 @@ export function createObliqueComparison(device,retire){
     const storage=size=>device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
     allocated={params:device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),prior:storage(n*80),next:storage(n*80),picks:storage(n*4),readings:storage(n*112),result:storage(n*16)};
    }
-   const a=allocated,step=material.identity.step,key=JSON.stringify([material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,s.reuseEvery]);
+   const a=allocated,step=material.identity.step,key=JSON.stringify([material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,s.reuseEvery,s.emitterStride,s.rayStride]);
    if(key!==cacheKey||step<previousStep){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);previousStep=null;cacheKey=key;}
    if(previousStep!==null&&previousStep!==step)encoder.copyBufferToBuffer(a.next,0,a.prior,0,a.next.size);
    previousStep=step;identity={...material.identity};
@@ -102,13 +102,13 @@ export function createObliqueComparison(device,retire){
    const a=allocated;dispatch(encoder,'remember',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior],[6,r.bundles],[8,means],[9,a.next]],n);
    dispatch(encoder,'compare',[[0,a.params],[1,r.groups],[5,a.prior],[6,r.bundles],[7,a.picks],[8,means],[10,a.readings],[11,a.result]],n);return a.result;
   },
-  async inspect(){
+  async inspect(submission){
    if(!allocated||!identity)return {available:false,reason:'No measured connections'};
-   const a=allocated,stamp={...identity},read=device.createBuffer({size:a.readings.size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-   try{const e=device.createCommandEncoder();e.copyBufferToBuffer(a.readings,0,read,0,read.size);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);
-    const data=read.getMappedRange(),u=new Uint32Array(data),f=new Float32Array(data);const rows=[];
+   const a=allocated,stamp={...identity},read=device.createBuffer({size:a.readings.size+24,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+   try{const e=device.createCommandEncoder();e.copyBufferToBuffer(a.readings,0,read,0,a.readings.size);e.copyBufferToBuffer(submission,0,read,a.readings.size,24);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);
+    const data=read.getMappedRange(),u=new Uint32Array(data,0,a.readings.size/4),f=new Float32Array(data);const rows=[];
     for(let i=0;i<u.length;i+=28){const xyz=j=>Array.from(f.subarray(i+j,i+j+3)),origin=xyz(4),end=xyz(8),delta=end.map((v,k)=>v-origin[k]);rows.push({receiver:i/28,valid:u[i]!==0xffffffff&&f[i+27]>0,donor:u[i]===0xffffffff?null:u[i],source:u[i]===0xffffffff?null:u[i+1],age:u[i]===0xffffffff?null:u[i+2],origin,end,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:xyz(24)});}
-    return {available:true,identity:stamp,rows};
+    const d=new Uint32Array(data,a.readings.size,6);return {available:true,identity:stamp,rows,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};
    }finally{read.destroy();}
   },dispose:release
  };
