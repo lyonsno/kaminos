@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {chromium} from '/Users/noahlyons/.local/state/kaminos/beaming-browser-deps-1007/node_modules/playwright/index.mjs';
-import {visualWork,assertMountedScene} from '../visual-work.mjs';
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
+import {visualWork,assertMountedScene} from '../tools/visual-work.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 const out=process.argv[2],origin=process.argv[3]||'http://127.0.0.1:18586';
 const smokeRefinement=Number(process.argv[4]??4);
 const pointCount=Number(process.argv[5]??4);
@@ -34,7 +34,7 @@ try {
   const adapter=await navigator.gpu.requestAdapter();if(!adapter)throw Error('native WebGPU adapter unavailable');
   if(adapter.info.isFallbackAdapter||/swiftshader|software/i.test(adapter.info.description))throw Error('software fallback is not native GPU evidence');
   const device=await adapter.requestDevice();device.pushErrorScope('validation');
-  const {createPointRegions,reducePointRegionsReference}=await import('/scene-point-regions.mjs');
+  const {createPointRegions,reducePointRegionsReference}=await import('/src/scene-point-regions.mjs');
   const dims=[2,4,2],values=new Float32Array(64);values.set([2,1,0,100],0);values.set([0,0,3,0],4*(1+2*(3+4)));
   const texture=device.createTexture({size:dims,dimension:'3d',format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
   device.queue.writeTexture({texture},values,{bytesPerRow:32,rowsPerImage:4},dims);
@@ -48,7 +48,7 @@ try {
     if(a.some((v,j)=>!Number.isFinite(v)||Math.abs(v-b[j])>1e-6*Math.max(1,Math.abs(b[j]))))throw Error('GPU source reduction differs: '+JSON.stringify({actual,expected}));
   }
   read.destroy();lights.destroy();texture.destroy();
-  const {buildTriangleVisibility}=await import('/scene-light-visibility.mjs'),{createBvhReproject}=await import('/scene-bvh-reproject.mjs');
+  const {buildTriangleVisibility}=await import('/src/scene-light-visibility.mjs'),{createBvhReproject}=await import('/src/scene-bvh-reproject.mjs');
   const geometry=buildTriangleVisibility([{a:[0,0,0],b:[2,0,0],c:[0,2,0]}]).packGpu();
   const make=data=>device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
   const nodes=make(geometry.nodes),triangles=make(geometry.triangles),project=createBvhReproject(device,{geometry,nodes,triangles});
@@ -61,7 +61,7 @@ try {
   const words=new Uint32Array(mapped),originalWords=new Uint32Array(geometry.nodes.buffer);
   for(let i=8;i<12;i++)if(words[i]!==originalWords[i])throw Error('GPU BVH topology changed');
   copied.destroy();nodes.destroy();triangles.destroy();project.destroy();
-  const THREE=await import('/lib/three.webgpu.js'),{createLocalSceneVisibility}=await import('/scene-local-visibility.mjs');
+  const THREE=await import('/lib/three.webgpu.js'),{createLocalSceneVisibility}=await import('/src/scene-local-visibility.mjs');
   const scene=new THREE.Scene(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());mesh.castShadow=true;scene.add(mesh);
   const second=mesh.clone();scene.add(second);second.position.set(-2,1,3);
   const local=createLocalSceneVisibility(),initial=local.snapshot(scene),forest=initial.geometry;

@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 
-assert.ok(existsSync(new URL('../volume-optical-refinement.mjs',import.meta.url)),
+assert.ok(existsSync(new URL('../src/volume-optical-refinement.mjs',import.meta.url)),
   'shared numerical and teacher-informed refinement controller missing');
-const {buildOpticalHierarchy,refineOpticalHierarchy}=await import('../volume-optical-refinement.mjs');
+const {buildOpticalHierarchy,refineOpticalHierarchy}=await import('../src/volume-optical-refinement.mjs');
 const probe=e=>({sigma:0,emission:[e,0,0],scattered:[0,0,0],flags:[0,0]});
 const flat=Array.from({length:65},()=>probe(2));
 for(const count of [3,5]) {

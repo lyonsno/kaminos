@@ -11,7 +11,7 @@ import {
   allocateShadowCasterLods,
   createSceneBeautyLodController,
   seedInitialBeautyLevels,
-} from '../scene-lod-budget.mjs';
+} from '../src/scene-lod-budget.mjs';
 import {
   buildSurfelField,
   mergeSurfelLevel,
@@ -19,12 +19,12 @@ import {
   surfelNormals,
   createSurfelObject,
   attachStoredSurfelLevels,
-} from '../trellis-surfels.mjs';
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
-import {createFireShadowCasters} from '../fire-shadow-casters.mjs';
-import {registerPresentedSurface} from '../scene-presented-surface.mjs';
-import {visibleSceneIntersections} from '../scene-visible-picking.mjs';
-import {navigationPivot} from '../scene-navigation.mjs';
+} from '../src/trellis-surfels.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {createFireShadowCasters} from '../src/fire-shadow-casters.mjs';
+import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
+import {visibleSceneIntersections} from '../src/scene-visible-picking.mjs';
+import {navigationPivot} from '../src/scene-navigation.mjs';
 
 const sha = text => createHash('sha256').update(text).digest('hex');
 
@@ -587,11 +587,11 @@ test('review M1: createFireShadowCasters allocates and selects GI proxy shadow t
 });
 
 test('review M2, N1, N2: withFrame restores heroes after render; colliders, burnable, export, and repetition remain uncorrupted even while beauty LOD is mounted; hidden roots keep cache; partial-frustum and budget-relief hysteresis behave accurately', async () => {
-  const {createSceneColliderCollection} = await import('../scene-collider.mjs');
-  const {FIRE_DOMAIN_ID} = await import('../scene-fire-domain.mjs');
-  const {resolveBurnableTarget} = await import('../burnable-target.mjs');
-  const {exportCloneInWorld} = await import('../scene-export.mjs');
-  const {withoutRepetitionCopies, createRepetitionView} = await import('../scene-repetition.mjs');
+  const {createSceneColliderCollection} = await import('../src/scene-collider.mjs');
+  const {FIRE_DOMAIN_ID} = await import('../src/scene-fire-domain.mjs');
+  const {resolveBurnableTarget} = await import('../src/burnable-target.mjs');
+  const {exportCloneInWorld} = await import('../src/scene-export.mjs');
+  const {withoutRepetitionCopies, createRepetitionView} = await import('../src/scene-repetition.mjs');
 
   const HERO = 'f'.repeat(64);
   const scene = new THREE.Scene();
@@ -756,7 +756,7 @@ test('review M2, N1, N2: withFrame restores heroes after render; colliders, burn
 });
 
 test('review M3: prepareLowTiers, prepareGenerationLevels, and tools/prepare-lod-tiers.mjs default to [25000, 10000, 5000, 1000, 500]', async () => {
-  const {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
+  const {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
   const fs = await import('node:fs');
   const cliSource = fs.readFileSync(new URL('../tools/prepare-lod-tiers.mjs', import.meta.url), 'utf8');
   assert.match(cliSource, /25000,10000,5000,1000,500/, 'CLI tool defaults --targets to 25000,10000,5000,1000,500');
@@ -935,8 +935,8 @@ test('Stockroom kaminosVertexWarp: beauty LOD rungs and fire shadow casters defo
 });
 
 test('Stockroom deformStock contract: domain clamping handles remeshed LOD frameDrift, texelStretch scales free-span error, blocked variants do not loop or leak, and repetition copies stay synchronized', async () => {
-  const {applyRootVertexWarpToRung} = await import('../scene-lod-budget.mjs');
-  const {runGenerationLevels} = await import('../generation-levels-runner.mjs');
+  const {applyRootVertexWarpToRung} = await import('../src/scene-lod-budget.mjs');
+  const {runGenerationLevels} = await import('../src/generation-levels-runner.mjs');
 
   // Stockroom Shocktroops' exact fitted half-pipe-trough profile & deformStock implementation
   const profile = {
@@ -1040,7 +1040,7 @@ test('Stockroom deformStock contract: domain clamping handles remeshed LOD frame
   heroMesh.castShadow = true;
   root.add(heroMesh);
 
-  // Add a kaminosRepetitionCopy child whose Mesh shares heroGeom (like scene-repetition.mjs cloneBorrowed)
+  // Add a kaminosRepetitionCopy child whose Mesh shares heroGeom (like src/scene-repetition.mjs cloneBorrowed)
   const repGroup = new THREE.Group();
   repGroup.userData.kaminosRepetitionCopy = true;
   repGroup.position.set(1.5, 0, 0);
@@ -1205,8 +1205,8 @@ test('Stockroom deformStock contract: domain clamping handles remeshed LOD frame
 });
 
 test('Stockroom surfelSource: prepareGenerationLevels builds hero-normal surfel levels from a stored surfel GLB alongside a hero GLB without raw voxel fields', async () => {
-  const {prepareGenerationLevels} = await import('../lod-generation-levels.mjs');
-  const {encodeSurfelGLB} = await import('../trellis-surfels.mjs');
+  const {prepareGenerationLevels} = await import('../src/lod-generation-levels.mjs');
+  const {encodeSurfelGLB} = await import('../src/trellis-surfels.mjs');
   const {MeshBVH} = await import('three-mesh-bvh');
 
   const resolution = 32, coords = [[2, 2, 16], [29, 2, 16], [2, 29, 16], [29, 29, 16]];
@@ -1291,7 +1291,7 @@ test('Stockroom surfelSource: prepareGenerationLevels builds hero-normal surfel 
 });
 
 test('Kiln side-pipe drop vs. beam crack-seal: footprint and budget allocators penalize dropped silhouette features and coarsen prismatic beams first', async () => {
-  const {measureGeometricError} = await import('../mesh-lod-ladder.mjs');
+  const {measureGeometricError} = await import('../src/mesh-lod-ladder.mjs');
 
   // Helper to build an axis-aligned box mesh [x0..x1, y0..y1, z0..z1]
   function appendBox(verts, faces, [x0, y0, z0], [x1, y1, z1]) {
@@ -1720,7 +1720,7 @@ test('prepareCapture settles demoted shadow caster tiers before frame 1 and borr
 });
 
 test('solid collider LOD selection and budget allocation: voxelSolidError, selectColliderTier, and allocateColliderLods preserve kiln chamber/pipe at 5k while demoting beam to 500 faces', async () => {
-  const mod = await import('../scene-lod-budget.mjs');
+  const mod = await import('../src/scene-lod-budget.mjs');
   assert.equal(typeof mod.voxelSolidError, 'function', 'scene-lod-budget exports voxelSolidError');
   assert.equal(typeof mod.selectColliderTier, 'function', 'scene-lod-budget exports selectColliderTier');
   assert.equal(typeof mod.allocateColliderLods, 'function', 'scene-lod-budget exports allocateColliderLods');
@@ -1803,10 +1803,10 @@ test('solid collider LOD selection and budget allocation: voxelSolidError, selec
 });
 
 test('bakeRungMeshesToRootSpace aligns Z-up GLB node transforms to hero local bounds, resolveBurnableSurface selects cell-matched thermal stunt-double geometry, and formatLodBudgetReadout formats live inspector status', async () => {
-  const mod = await import('../scene-lod-budget.mjs');
-  const {createSceneColliderCollection} = await import('../scene-collider.mjs');
-  const {createLogSurfaceMask} = await import('../live-log-surface-mask.mjs');
-  const {LIVE_LOG_GRID} = await import('../live-log-heat-core.mjs');
+  const mod = await import('../src/scene-lod-budget.mjs');
+  const {createSceneColliderCollection} = await import('../src/scene-collider.mjs');
+  const {createLogSurfaceMask} = await import('../src/live-log-surface-mask.mjs');
+  const {LIVE_LOG_GRID} = await import('../src/live-log-heat-core.mjs');
 
   assert.equal(typeof mod.bakeRungMeshesToRootSpace, 'function', 'scene-lod-budget exports bakeRungMeshesToRootSpace');
   assert.equal(typeof mod.formatLodBudgetReadout, 'function', 'scene-lod-budget exports formatLodBudgetReadout');
@@ -1989,7 +1989,7 @@ test('automatic beauty retains its displayed rung when shadow proxies are disabl
 });
 
 test('the beauty readout identifies a reduction forced by the scene face budget', async () => {
-  const {formatLodBudgetReadout} = await import('../scene-lod-budget.mjs');
+  const {formatLodBudgetReadout} = await import('../src/scene-lod-budget.mjs');
   const readout = formatLodBudgetReadout({objectId: 'kiln', beautyState: {
     enabled: true, totalFaces: 25000, faceBudget: 150000,
     objects: [{id: 'kiln', displayedTier: 'coarse', faces: 25000, pixelError: 20, demotedByBudget: true}],

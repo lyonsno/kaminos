@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-const smoke=await import('../fire-smoke-shadow.mjs').catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND')return {};throw error;});
-import {integrateSceneMediumSegment} from '../scene-volume-source.mjs';
+const smoke=await import('../src/fire-smoke-shadow.mjs').catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND')return {};throw error;});
+import {integrateSceneMediumSegment} from '../src/scene-volume-source.mjs';
 assert.equal(typeof smoke.smokeShadowPlan,'function','smoke attenuation needs a bounded light-space prefix atlas');
 const plan=smoke.smokeShadowPlan({resolution:12,steps:18,count:4},{maxTextureDimension2D:8192});
 assert.deepEqual(plan.size,[288,60]);

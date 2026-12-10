@@ -1,7 +1,7 @@
 import * as THREE from '../lib/three.webgpu.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {readSurfelGLBExtension,createSurfelObject} from '../trellis-surfels.mjs';
-import {disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {readSurfelGLBExtension,createSurfelObject} from '../src/trellis-surfels.mjs';
+import {disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 
 const assetURL=sha=>'/api/read?'+new URLSearchParams({root:'generated-meshes',path:sha+'.glb'});
 const sha=value=>{if(!/^[a-f0-9]{64}$/.test(value??''))throw Error('A stored asset SHA256 is required');return value;};
@@ -19,7 +19,7 @@ export default {
     const fetchJSON=async url=>{const r=await fetch(url,{signal:abort.signal});if(!r.ok)throw Error(`Asset catalog HTTP ${r.status}`);return r.json();};
     const prepare=(field,k)=>new Promise((resolve,reject)=>{
       if(worker){worker.terminate();rejectWorker?.(Error('Surfel preparation superseded'));}
-      const w=new Worker(new URL('../gi-source-preparation.worker.mjs',import.meta.url),{type:'module'});worker=w;rejectWorker=reject;
+      const w=new Worker(new URL('../src/gi-source-preparation.worker.mjs',import.meta.url),{type:'module'});worker=w;rejectWorker=reject;
       const finish=()=>{w.terminate();if(worker===w){worker=null;rejectWorker=null;}};
       w.onmessage=({data})=>{finish();data.error?reject(Error(data.error)):resolve(data.field);};
       w.onerror=e=>{finish();reject(Error(e.message));};w.postMessage({field,factor:k});

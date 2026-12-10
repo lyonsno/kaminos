@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};
 globalThis.GPUTextureUsage={STORAGE_BINDING:1,TEXTURE_BINDING:2,COPY_SRC:4};
 const passes=[];

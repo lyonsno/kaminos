@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import experiment from '../experiments/neumip.experiment.mjs';
-import {createNeumipCarrier,NEUMIP_CARRIER_SOURCE} from '../neumip-carrier.mjs';
+import {createNeumipCarrier,NEUMIP_CARRIER_SOURCE} from '../src/neumip-carrier.mjs';
 test('experiment controls and URL follow native recipes, custom names and reconstructed carriers',async()=>{
  const fetchBefore=globalThis.fetch;globalThis.fetch=async()=>({ok:true,json:async()=>({schema:'kaminos.neumip.author-models.v1',materials:{wool2:{filename:'wool2_web.model',sha256:'a'.repeat(64)}}})});
  const make=()=>{const m=createNeumipCarrier({surface:'sphere'});m.userData.kaminosSceneObject={neuralCarrier:{surface:'sphere'}};return m;};

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export async function checkJitteredOpticalGpu(page, observed=async()=>{}, source=null) {
   const rows=await page.evaluate(async source=>{
-    const code=source??(await import('/volume-optical-native.mjs')).OPTICAL_STEPPING_WGSL;
+    const code=source??(await import('/src/volume-optical-native.mjs')).OPTICAL_STEPPING_WGSL;
     // The pre-fix implementation runs too: its regular nodes fail the geometry assertion.
     const position=code.includes('fn opticalStepPositionJittered(')
       ? 'opticalStepPositionJittered(&s,noise)' : 'opticalStepPosition(s)';

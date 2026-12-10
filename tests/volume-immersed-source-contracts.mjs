@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from '../volume-core.js';
-import { effectiveMismatches } from '../volume-arm-capture-checks.mjs';
+import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');

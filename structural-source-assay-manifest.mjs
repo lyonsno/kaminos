@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
-import { buildStructuralSourceGenerationManifest } from './structural-source-assay-core.mjs';
+import { buildStructuralSourceGenerationManifest } from './tools/structural-source-assay-core.mjs';
 
 const REPORT_SCHEMA = 'kaminos.structural-source-manifest-report.v0';
 

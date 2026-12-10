@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertDriftReplayRoute} from '../open-world-drift-contract.mjs';
+import {assertDriftReplayRoute} from '../tools/open-world-drift-contract.mjs';
 const live=()=>({controls:{windStrength:0,pressureSolver:'converged-open-top',waveletTurbulence:1},simGridDimensions:[32,64,32],pressureResolution:{effective:'half'},pressureSolver:{effective:{solver:'converged'}},openWorldBoundary:{effective:'ambient-pressure-open-faces'},worldSmoke:{effective:'one-way-world-field',flowDims:[8,16,8],materialDims:[32,64,32]},error:null});
 test('replay accepts the effective open boundary route',()=>assert.doesNotThrow(()=>assertDriftReplayRoute(live(),'half')));
 test('legacy boundary cannot masquerade as open-world drift evidence',()=>{

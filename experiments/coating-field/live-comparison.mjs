@@ -1,4 +1,4 @@
-import {registerViewportComparison} from '../../viewport-comparison.mjs';
+import {registerViewportComparison} from '../../src/viewport-comparison.mjs';
 
 export function mountComparisonMeshes({renderer,root,screen},appearance){
   let stop=null;

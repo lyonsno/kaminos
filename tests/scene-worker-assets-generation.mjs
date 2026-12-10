@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneWorkerAssetsController} from '../scene-worker-assets-page.mjs';
+import {createSceneWorkerAssetsController} from '../src/scene-worker-assets-page.mjs';
 
 function fixture(){
  const selected={kind:'image',name:'source.png',source:'/api/read?root=image-inbox&path=source.png'};

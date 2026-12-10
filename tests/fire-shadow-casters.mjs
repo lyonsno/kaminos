@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireShadowCasters,KILN_CASTER_SOURCE,loadFireCaster} from '../fire-shadow-casters.mjs';
-import {renderFireShadowBatch} from '../fire-light-field-shadow.mjs';
+import {createFireShadowCasters,KILN_CASTER_SOURCE,loadFireCaster} from '../src/fire-shadow-casters.mjs';
+import {renderFireShadowBatch} from '../src/fire-light-field-shadow.mjs';
 const scene=new THREE.Scene(),root=new THREE.Group(),hero=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({side:THREE.DoubleSide}));
 root.userData.kaminosSceneObject={source:`/api/read?root=generated-meshes&path=${KILN_CASTER_SOURCE}.glb`};
 hero.castShadow=true;root.add(hero);scene.add(root);root.position.set(2,3,4);root.scale.set(2,3,4);
@@ -51,8 +51,8 @@ try{
 
 // GI proxy and procedural annular burner stunt-double integration at default 'original' level
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {BURNER_DEFAULTS,createAnnularBurner} from '../annular-burner.mjs';
-import {createSurfelObject} from '../trellis-surfels.mjs';
+import {BURNER_DEFAULTS,createAnnularBurner} from '../src/annular-burner.mjs';
+import {createSurfelObject} from '../src/trellis-surfels.mjs';
 {
   const giScene=new THREE.Scene();
   const meshRoot=new THREE.Group(),meshHero=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({side:THREE.DoubleSide}));

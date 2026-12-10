@@ -1,7 +1,7 @@
 // kaminos-test: node
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSceneEdits } from '../scene-edit-session.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
 
 function fixture() {
   let value={present:false},rejectNext=false,resolveMount;

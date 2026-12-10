@@ -2,10 +2,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import * as display from '../viewport-display-settings.mjs';
+import * as display from '../src/viewport-display-settings.mjs';
 import {createFullBodyRuntime} from '../experiments/creature-motion/full-body-runtime.mjs';
 import {createWalkingPoseAdapter} from '../experiments/creature-motion/walking-pose.mjs';
-import {frameObjects,sceneContentBounds} from '../scene-frame-selected.mjs';
+import {frameObjects,sceneContentBounds} from '../src/scene-frame-selected.mjs';
 const I=new THREE.Matrix4().toArray();
 test('deforming creature casts and receives shadows; Bone markers are editor helpers',()=>{
  const runtime=createFullBodyRuntime({THREE,manifest:{bones:[{name:'pelvis',parent:null,restMatrix:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}],channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1])});

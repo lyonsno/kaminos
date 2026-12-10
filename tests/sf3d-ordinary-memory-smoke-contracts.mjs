@@ -3,7 +3,7 @@ import {existsSync, mkdtempSync, readFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-const witness = new URL('../sf3d-ordinary-memory-smoke.mjs', import.meta.url);
+const witness = new URL('../tools/sf3d-ordinary-memory-smoke.mjs', import.meta.url);
 const module = existsSync(witness) ? await import(witness) : {};
 assert.equal(typeof module.judgeOrdinaryMemorySmoke, 'function', 'ordinary consumer evidence must have an explicit false-closure judge');
 // Execute the real injected observation callback against the canonical current

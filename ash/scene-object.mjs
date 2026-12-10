@@ -1,8 +1,8 @@
 import {Group,Mesh,Matrix4,Matrix3,Vector2,Vector3,Quaternion,BoxGeometry,LatheGeometry,CylinderGeometry,EdgesGeometry,LineSegments,LineBasicMaterial,TorusGeometry,MeshBasicMaterial,MeshStandardMaterial} from '../lib/three.core.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {normalizeBurner,annularBurnerCasterKey,createAnnularBurnerCaster} from '../annular-burner.mjs';
+import {normalizeBurner,annularBurnerCasterKey,createAnnularBurnerCaster} from '../src/annular-burner.mjs';
 import {checkedAshRecord,checkedAshSettings,ashObjectLayout,ASH_OBJECT_TYPE} from './scene-record.mjs';
-import {selectAshCollisionLod,applyRootVertexWarpToRung} from '../scene-lod-budget.mjs';
+import {selectAshCollisionLod,applyRootVertexWarpToRung} from '../src/scene-lod-budget.mjs';
 
 export {selectAshCollisionLod};
 

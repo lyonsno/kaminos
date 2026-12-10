@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createDeviceRecovery} from '../scene-device-recovery.mjs';
+import {createDeviceRecovery} from '../src/scene-device-recovery.mjs';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const device=()=>{const loss=deferred();return {lost:loss.promise,destroy(){loss.resolve({reason:'destroyed',message:'test loss'});}};};
 const tick=()=>new Promise(r=>setImmediate(r));

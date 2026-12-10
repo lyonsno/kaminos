@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {compileSceneLighting} from '../scene-lighting-compile.mjs';
+import {compileSceneLighting} from '../src/scene-lighting-compile.mjs';
 import {TSL} from '../lib/three.webgpu.js';
 const initial={target:{screen:true},mrt:{screen:true},contextNode:TSL.context({base:1}),transparent:true,opaque:false,autoClear:false};
 const renderer={...initial,getRenderTarget(){return this.target;},getMRT(){return this.mrt;},setRenderTarget(v){this.target=v;},setMRT(v){this.mrt=v;}};

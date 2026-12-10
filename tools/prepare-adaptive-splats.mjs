@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {adaptSurfaceSplats} from '../adaptive-surface-splats.mjs';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {adaptSurfaceSplats} from '../src/adaptive-surface-splats.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 const [source,output,target,...extra]=process.argv.slice(2);
 if(!output)throw Error('Usage: node tools/prepare-adaptive-splats.mjs SOURCE_DIR OUTPUT_DIR TARGET_COUNT [--triangle-support] [--surface-only] [--max-factor N]');
 // Refuse before creating any output or entering the failure-report writer.

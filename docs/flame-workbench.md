@@ -49,7 +49,7 @@ library. These are authored operations, not renderer-only overrides.
 Use the existing attached Playwright page and a caller-owned output directory:
 
 ```js
-import {mountFlameInvestigation} from '../flame-investigation-mount.mjs';
+import {mountFlameInvestigation} from '../src/flame-investigation-mount.mjs';
 
 const handle = await mountFlameInvestigation({
   page, out, source,

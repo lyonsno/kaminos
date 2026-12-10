@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as queueModule from '../asset-preview-queue.mjs';
+import * as queueModule from '../src/asset-preview-queue.mjs';
 const tick=()=>new Promise(r=>setImmediate(r));
 test('selected high-resolution preview overtakes queued tiles, with one renderer and deduplicated sources',async()=>{
  assert.equal(typeof queueModule.createAssetPreviewQueue,'function');let release;const gate=new Promise(r=>release=r),calls=[];

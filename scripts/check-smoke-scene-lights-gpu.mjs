@@ -1,7 +1,7 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {collectSceneSmokeLights} from '../scene-smoke-lights.mjs';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
+import {collectSceneSmokeLights} from '../src/scene-smoke-lights.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
 
 // Actual Three light records and production WGSL; tiny deterministic fields.
 export async function checkSmokeSceneLightsGpu(device){

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as generation from '../authoring-image-generation.mjs';
+import * as generation from '../src/authoring-image-generation.mjs';
 
 test('caller output presentation retains pixels and only selects on explicit View',async()=>{
  assert.equal(typeof generation.installKleinCallerOutputs,'function','caller output needs its own visible destination');

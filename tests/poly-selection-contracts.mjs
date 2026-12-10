@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {buildPolyMesh} from '../poly-mesh-core.mjs';
-import {createComponentSelection,setSelectMode,clickComponent,selectAll,boxSelect,selectLinkedComponents,selectedFaces,selectionCounts} from '../poly-selection.mjs';
+import {buildPolyMesh} from '../src/poly-mesh-core.mjs';
+import {createComponentSelection,setSelectMode,clickComponent,selectAll,boxSelect,selectLinkedComponents,selectedFaces,selectionCounts} from '../src/poly-selection.mjs';
 
 // 2 x 1 quads: vertices 0..5 in a row of three columns, four triangles.
 //  3---4---5

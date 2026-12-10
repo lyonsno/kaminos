@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as generation from '../authoring-generation.mjs';
+import * as generation from '../src/authoring-generation.mjs';
 const {createAuthoringGeneration,generationProgress}=generation;
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 const source={image:{},identity:{source:'image',sha256:'input'}};

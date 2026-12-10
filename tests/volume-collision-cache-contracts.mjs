@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../lib/three.core.js';
-import * as solid from '../volume-scene-solid.mjs';
+import * as solid from '../src/volume-scene-solid.mjs';
 import * as core from '../volume-core.js';
 const source=readFileSync(process.env.KAMINOS_CACHE_SOURCE || new URL('../volume-core.js',import.meta.url),'utf8');
 const base={pressureSolver:'converged-open-top',projection:1,advectionScheme:'maccormack',commonGasTransport:true,emitterSourceLaw:'immersed-source',immersedRadius:.2,immersedCentreY:0,immersedBackWall:1};

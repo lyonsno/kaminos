@@ -15,8 +15,8 @@ test('viewport reserves LMB for selection and leaves navigation buttons to the m
   assert.equal(controls.maxDistance,Infinity,'authored geometry framing must not hit the old ten-unit wall');
 });
 
-const {navigationPivot,prepareNavigationGeometry,invalidateNavigationGeometry,adoptNavigationDepth,orbitCamera,panCamera,zoomCamera,installSceneNavigation} = await import('../scene-navigation.mjs');
-const {frameObjects,frameObject,frameSceneObjectRecord,sceneObjectsForFraming}=await import('../scene-frame-selected.mjs');
+const {navigationPivot,prepareNavigationGeometry,invalidateNavigationGeometry,adoptNavigationDepth,orbitCamera,panCamera,zoomCamera,installSceneNavigation} = await import('../src/scene-navigation.mjs');
+const {frameObjects,frameObject,frameSceneObjectRecord,sceneObjectsForFraming}=await import('../src/scene-frame-selected.mjs');
 const near=(a,b,message='vectors agree')=>assert.ok(a.distanceTo(b)<1e-8,`${message}: ${a.toArray()} vs ${b.toArray()}`);
 function cameraAt(z=10){const c=new THREE.PerspectiveCamera(40,4/3,.01,100);c.position.set(0,0,z);c.lookAt(0,0,0);c.updateMatrixWorld(true);return c;}
 

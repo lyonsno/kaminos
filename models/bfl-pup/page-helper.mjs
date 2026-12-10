@@ -1,4 +1,4 @@
-import{withGreenroomLease}from'../../greenroom-lease.mjs';
+import{withGreenroomLease}from'../../src/greenroom-lease.mjs';
 import{createWorkerPromptHelper}from'./worker-client.mjs';
 
 export function createPagePromptHelper({modelUrl,post,providerFactory=createWorkerPromptHelper,onProgress=()=>{},onWait=()=>{},onLease=()=>{},keepLoaded=false}){

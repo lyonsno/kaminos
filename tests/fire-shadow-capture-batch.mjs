@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import * as shadow from '../fire-light-field-shadow.mjs';
+import * as shadow from '../src/fire-light-field-shadow.mjs';
 assert.equal(typeof shadow.renderFireShadowBatch,'function','source captures must share one current scene preparation');
 const scene=new THREE.Scene(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
 mesh.castShadow=true;scene.add(mesh);

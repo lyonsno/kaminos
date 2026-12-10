@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyPreviewQualityCaps, PREVIEW_QUALITY_CAPS, previewScenePixelRatio} from '../preview-quality.mjs';
+import {applyPreviewQualityCaps, PREVIEW_QUALITY_CAPS, previewScenePixelRatio} from '../src/preview-quality.mjs';
 
 test('the preview tier caps fire ray steps and render scale and leaves the sim alone', () => {
  const authored = {raySteps: 160, renderScale: 1, pressureIterations: 60, pressureStrategy: 'spatial_tiers', adaptiveRays: 0.65, speed: 1.6};
@@ -27,7 +27,7 @@ test('the scene renders at device pixel ratio 1 in preview and up to 2 otherwise
  assert.equal(previewScenePixelRatio('full', 1), 1);
 });
 
-import {checkedViewportDisplay, VIEWPORT_QUALITY_TOGGLE_HTML} from '../viewport-display-settings.mjs';
+import {checkedViewportDisplay, VIEWPORT_QUALITY_TOGGLE_HTML} from '../src/viewport-display-settings.mjs';
 test('quality is a validated viewport preference with a toolbar toggle', () => {
  assert.equal(checkedViewportDisplay().quality, 'full');
  assert.equal(checkedViewportDisplay({quality: 'preview'}).quality, 'preview');

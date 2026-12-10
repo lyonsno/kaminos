@@ -1,13 +1,13 @@
 // kaminos-test: node
-import {rayHistorySettings} from '../volume-history-allocation.mjs';
-import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../volume-world-calibration.mjs';
+import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
+import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
 const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
-import {GRID_TUNING_FIELDS} from '../volume-grid-tuning.mjs';
-import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../volume-adaptive-material-controls.mjs';
+import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
+import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import nodeVm from 'node:vm';
-import { volumeSceneReceipt } from '../volume-scene-ontology.mjs';
+import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
 const vm = {
   ...nodeVm,
   runInNewContext: (code, context) => nodeVm.runInNewContext(code, {

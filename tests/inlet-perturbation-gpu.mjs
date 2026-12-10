@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {existsSync} from 'node:fs';
-const url=new URL('../volume-inlet-perturbation-gpu.mjs',import.meta.url),api=existsSync(url)?await import(url):{};
+const url=new URL('../src/volume-inlet-perturbation-gpu.mjs',import.meta.url),api=existsSync(url)?await import(url):{};
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8};
 test('steady inlet evolution submits a scalar clock and keeps lattice work resident',()=>{
  assert.equal(typeof api.createGPUStochasticSignalSet,'function','the inlet lattice must have a GPU evolution route');

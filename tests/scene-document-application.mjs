@@ -5,15 +5,15 @@ import {readFileSync} from 'node:fs';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
 import {registerHooks} from 'node:module';
-import {sceneObjectTransformState,applySceneObjectTransformState,getMaterialStateForObject,applyMaterialStateToObject} from '../scene-object-state.mjs';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
-import {createSceneWorkerClient,installSceneWorkerHost} from '../scene-worker-handoff.mjs';
+import {sceneObjectTransformState,applySceneObjectTransformState,getMaterialStateForObject,applyMaterialStateToObject} from '../src/scene-object-state.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
+import {createSceneWorkerClient,installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 // Match the ordinary page's actual namespace and addon resolution.
 registerHooks({resolve(specifier,context,next){
  const local={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
  return local?{url:new URL(local,import.meta.url).href,shortCircuit:true}:next(specifier,context);
 }});
-const {createSceneGltfLoaderClass}=await import('../scene-gltf-loader.mjs');
+const {createSceneGltfLoaderClass}=await import('../src/scene-gltf-loader.mjs');
 const renderer={isWebGPURenderer:true,hasFeature:()=>false};
 const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
 // The production parser expects the browser/worker alias even for embedded GLB geometry.
@@ -21,7 +21,7 @@ const previousSelf=globalThis.self;
 test.before(()=>{globalThis.self=globalThis;});
 test.after(()=>{if(previousSelf===undefined)delete globalThis.self;else globalThis.self=previousSelf;});
 const load=async name=>{try{return await import(new URL(name,import.meta.url));}catch(e){if(e.code==='ERR_MODULE_NOT_FOUND'&&e.url===new URL(name,import.meta.url).href)return {};throw e;}};
-const authored=await load('../scene-authored-runtime.mjs'),application=await load('../scene-document-application.mjs');
+const authored=await load('../src/scene-authored-runtime.mjs'),application=await load('../src/scene-document-application.mjs');
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const source='demos/material-recipes/two-finishes.glb';
 const bytes=readFileSync(new URL('../'+source,import.meta.url));

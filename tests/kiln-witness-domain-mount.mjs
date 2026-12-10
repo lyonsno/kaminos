@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {assertMountedScene} from '../visual-work.mjs';
+import {assertMountedScene} from '../tools/visual-work.mjs';
 const domain={id:'flame-field',type:'simulation-domain',source:'kaminos:simulation-domain',transform:{position:[1,5,3],rotation:[0,0,0],scale:[2,2,2]}};
 // Observed runtime convention: source translation is one world scale below
 // the authored center for the tall [-1,3] local domain.

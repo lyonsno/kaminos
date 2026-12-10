@@ -1,4 +1,4 @@
-import {createDomainRemap} from '../volume-domain-remap.mjs';
+import {createDomainRemap} from '../src/volume-domain-remap.mjs';
 
 // Native transfer conformance against analytic world-space fields. The
 // independent reference evaluates physical sample positions, not the shader.

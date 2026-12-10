@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const webgpuCorePath = join(root, 'finger-fluid-webgpu-core.js');
 const benchCorePath = join(root, 'finger-fluid-bench-core.js');
-const witnessPath = join(root, 'finger-fluid-bench-witness.mjs');
+const witnessPath = join(root, 'tools/finger-fluid-bench-witness.mjs');
 const webgpuCoreSource = readFileSync(webgpuCorePath, 'utf8');
 const benchCoreSource = readFileSync(benchCorePath, 'utf8');
 const witnessSource = readFileSync(witnessPath, 'utf8');

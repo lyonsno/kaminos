@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {visibleSceneIntersections} from '../scene-visible-picking.mjs';
-let api={};try{api=await import('../scene-presented-surface.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
+import {visibleSceneIntersections} from '../src/scene-visible-picking.mjs';
+let api={};try{api=await import('../src/scene-presented-surface.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
 assert.equal(typeof api.registerPresentedSurface,'function','A posed surface must replace authored rest geometry for native selection');
 const source=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial()),surface=new THREE.Mesh(),root=new THREE.Group();root.add(source);root.updateMatrixWorld(true);
 const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.z=10;camera.updateMatrixWorld(true);const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(),camera);

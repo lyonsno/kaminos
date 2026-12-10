@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Three from '../lib/three.webgpu.js';
-import {createSceneRenderResources} from '../scene-render-resources.mjs';
+import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
 const context={assertCurrent(){}};
 
 function fixture(){

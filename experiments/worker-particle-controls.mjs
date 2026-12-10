@@ -1,6 +1,6 @@
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
-import {installRelativeNumberDrag} from '../scene-control-history.mjs';
-import {particleCoverage} from '../volume-particle-coverage.mjs';
+import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
+import {particleCoverage} from '../src/volume-particle-coverage.mjs';
 
 const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFootprint});
 

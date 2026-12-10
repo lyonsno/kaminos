@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as sampling from '../fire-shadow-sampling.mjs';
+import * as sampling from '../src/fire-shadow-sampling.mjs';
 assert.equal(sampling.validateShadowComparison({grain:'screen-animated'}).grain,'screen-animated');
 let temporalChanges=0;
 for(let x=0;x<256;x++) {

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createAuthoringAssets,assetSource} from '../authoring-assets.mjs';
-import {createAuthoringGeneration} from '../authoring-generation.mjs';
+import {createAuthoringAssets,assetSource} from '../src/authoring-assets.mjs';
+import {createAuthoringGeneration} from '../src/authoring-generation.mjs';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 test('held catalog selections retain their identity but cannot load, prepare or generate',async()=>{

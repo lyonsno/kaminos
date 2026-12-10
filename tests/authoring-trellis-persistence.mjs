@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
-const url=new URL('../authoring-trellis-persistence.mjs',import.meta.url);
+const url=new URL('../src/authoring-trellis-persistence.mjs',import.meta.url);
 const module=await import(url).catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND'&&e.url===url.href)return {};throw e;});
 const create=options=>{assert.equal(typeof module.createTrellisAuthoringPersistence,'function','worker must retain ordinary mesh/origin/recovery/levels persistence');return module.createTrellisAuthoringPersistence(options);};
 const glb=new Uint8Array([103,108,84,70,2,0,0,0,12,0,0,0]).buffer;

@@ -2,7 +2,7 @@
 // Edit Mode keys through the app's capture listeners, with Node's EventTarget as the document.
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {installPolyEditMode} from '../poly-edit-host.mjs';
+import {installPolyEditMode} from '../src/poly-edit-host.mjs';
 
 const geometry=new THREE.BoxGeometry(2,2,2),object=new THREE.Group();object.add(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial()));object.updateMatrixWorld(true);
 const camera=new THREE.PerspectiveCamera(50,1,.01,100);camera.position.set(0,0,5);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);

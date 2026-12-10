@@ -1,4 +1,4 @@
-import {ensureKilnSceneDomain} from '../inference-kiln-scene.mjs';
+import {ensureKilnSceneDomain} from '../src/inference-kiln-scene.mjs';
 
 export default {id:'inference-kiln-material',title:'Inference Kiln · material',async create({host,inputs={},record}){
  const doc=host.controls.document,app=doc.defaultView.kaminosSceneAuthoring,session=await host.scene.open();

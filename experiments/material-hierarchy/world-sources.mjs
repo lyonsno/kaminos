@@ -1,5 +1,5 @@
-import {createWorldSmoke,worldSmokePlan} from '../../volume-world-smoke.mjs';
-import {compileImmersedSourceCollection,compileWorldSourceParcels} from '../../volume-immersed-source-collection.mjs';
+import {createWorldSmoke,worldSmokePlan} from '../../src/volume-world-smoke.mjs';
+import {compileImmersedSourceCollection,compileWorldSourceParcels} from '../../src/volume-immersed-source-collection.mjs';
 
 // A source wholly outside Fine deposits into world cells whose centers are
 // inside Fine. Zero refinement must still preserve its fuel/heat and history.

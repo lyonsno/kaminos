@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-assert.ok(fs.existsSync(new URL('../playback-controls.mjs',import.meta.url)),'Shared playback controls are absent; creature and fluid still construct separate button panels');
-const {mountPlaybackControls}=await import('../playback-controls.mjs');
+assert.ok(fs.existsSync(new URL('../src/playback-controls.mjs',import.meta.url)),'Shared playback controls are absent; creature and fluid still construct separate button panels');
+const {mountPlaybackControls}=await import('../src/playback-controls.mjs');
 class Element extends EventTarget {
  constructor(tag){super();this.tagName=tag;this.children=[];this.attributes={};this.value='';this.hidden=false;this.disabled=false;}
  append(...nodes){for(const n of nodes){n.remove?.();this.children.push(n);n.parent=this;}}

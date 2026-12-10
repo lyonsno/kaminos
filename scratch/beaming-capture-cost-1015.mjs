@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {visualWork} from '../visual-work.mjs';
+import {visualWork} from '../tools/visual-work.mjs';
 import {validateCaptureProfile} from './beaming-capture-profiler.mjs';
 const [out,store,origin,sceneFile,assay]=process.argv.slice(2);
 if(!out||!store||!origin||!sceneFile)throw Error('explicit output, store, origin and scene required');

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
-import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../volume-runtime-control-values.mjs';
+import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../src/volume-runtime-control-values.mjs';
 // Wavelet turbulence (Kim, Thürey, James & Gross 2008) as a spectral closure on
 // the fine grid: the sub-band the grid cannot sustain is relaxed toward a
 // divergence-free curl-noise field whose amplitude is extrapolated from the
@@ -31,7 +31,7 @@ import {
   WAVELET_DETAIL_HIGHPASS_GAIN,
   WAVELET_TARGET_PER_ROOT_ENERGY,
   WAVELET_TURBULENCE_WGSL,
-} from '../volume-wavelet-turbulence.mjs';
+} from '../src/volume-wavelet-turbulence.mjs';
 
 const seeded = (n, seed = 11) => { let s = seed >>> 0; return Array.from({ length: n }, () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; }); };
 
@@ -202,8 +202,8 @@ test('parity: the coordinate textures ride the quench parity, which flips once p
 });
 
 test('capture: the band-energy readback must be its own arm and must postdate the configuration it is evidence for', async () => {
-  const { waveletBandEnergyMismatch, armSetsConfiguration } = await import('../volume-arm-capture-checks.mjs');
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const { waveletBandEnergyMismatch, armSetsConfiguration } = await import('../tools/volume-arm-capture-checks.mjs');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /if \(cid === '@waveletBandEnergy'\) \{\s*if \(armSetsConfiguration\(arm\.set\)\) fail\(/, 'a configuring arm cannot carry the readback');
   assert.match(capture, /waveletBandEnergyMismatch\(sample, \{ minStep: lastConfigStep \}\)/);
   assert.equal(armSetsConfiguration([['volume-wavelet-turbulence', '0.5'], ['@waveletBandEnergy', '1']]), true);
@@ -223,7 +223,7 @@ test('WGSL: the kernel module carries the same slope, period and no trigonometri
   assert.match(WAVELET_TURBULENCE_WGSL, /fn waveletDetail\(p: vec3<f32>, octaves: u32\) -> vec3<f32>/);
   assert.match(WAVELET_TURBULENCE_WGSL, /fn waveletTargetAmplitude\(energy: f32\) -> f32/);
   assert.doesNotMatch(WAVELET_TURBULENCE_WGSL, /(?<![\w.])(?:sin|cos|tan)\s*\(/);
-  const source = readFileSync(new URL('../volume-wavelet-turbulence.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/volume-wavelet-turbulence.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /Math\.(?:sin|cos|tan)\b/);
 });
 

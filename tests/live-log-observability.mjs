@@ -2,8 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createBurnMaterial} from '../burn-table-material.mjs';
-import {createLiveLogHeatGpu} from '../live-log-heat-gpu.mjs';
+import {createBurnMaterial} from '../src/burn-table-material.mjs';
+import {createLiveLogHeatGpu} from '../src/live-log-heat-gpu.mjs';
 
 const bounds=new THREE.Box3(new THREE.Vector3(0,0,0),new THREE.Vector3(1,1,1));
 const renderer={library:{fromMaterial:source=>new THREE.MeshStandardNodeMaterial().copy(source)}};

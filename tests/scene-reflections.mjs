@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import SceneReflections,{resolveReflectionSettings} from '../scene-reflections.mjs';
-import {installSceneReflectionLighting} from '../scene-reflection-lighting.mjs';
+import SceneReflections,{resolveReflectionSettings} from '../src/scene-reflections.mjs';
+import {installSceneReflectionLighting} from '../src/scene-reflection-lighting.mjs';
 import {StandardNodeLibrary,MeshStandardMaterial,PerspectiveCamera,Vector3,Texture,TSL} from '../lib/three.webgpu.js';
-import {createViewProjection} from '../view-projection.mjs';
+import {createViewProjection} from '../src/view-projection.mjs';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';

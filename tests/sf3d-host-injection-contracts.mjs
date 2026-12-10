@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {SF3D_PRODUCER_COMMIT} from '../sf3d-host-device.mjs';
+import {SF3D_PRODUCER_COMMIT} from '../src/sf3d-host-device.mjs';
 import {createLoaderMemoryBudget} from '../lib/sf3d/sf3d-producer.js';
 
-const source = readFileSync(new URL('../sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
 const mountSource = source.slice(source.indexOf('export async function mountComposition'));
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const device = {queue: {submit() {}}, limits: {maxBufferSize: 1073741824, maxStorageBufferBindingSize: 1073741824}, features: new Set(),
@@ -35,14 +35,14 @@ const invoke = new AsyncFunction('window','injectHud','startFrameMonitor','mirro
   `${mountSource.replace('export ', '')}; return mountComposition(input);`);
 const run = input => invoke(window, () => {}, () => {}, () => {}, {}, producerFactory,
   './lib/sf3d/weights.bin', './fixtures/sf3d-demo-chair.png', async () => ({}), hud, () => {},
-  async (...args) => (await import('../sf3d-host-device.mjs')).createSharedDeviceSf3dProducer(...args),
+  async (...args) => (await import('../src/sf3d-host-device.mjs')).createSharedDeviceSf3dProducer(...args),
   (...args) => host.snapshotSf3dSharedDevice(...args), () => {},
   value => ({authority: hostMemoryBudgets.has(value) ? 'observation-only' : 'unverified'}), hostMemoryBudgets,
   preflight, {randomUUID: () => 'current-injection-test'}, input);
 let host;
 // Baseline mount never calls the new helpers, and fails below on the actual
 // missing device forwarding, not an import error.
-if (source.includes('createSharedDeviceSf3dProducer')) host = await import('../sf3d-host-device.mjs');
+if (source.includes('createSharedDeviceSf3dProducer')) host = await import('../src/sf3d-host-device.mjs');
 await run({prototype: {}, params: new URLSearchParams(), sharedGpu});
 assert.equal(calls[0].device, device, 'mount must pass the exact host device into the real producer factory');
 assert.equal(calls[0].adapter, sharedGpu.adapter);

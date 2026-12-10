@@ -9,7 +9,7 @@ const browser=await puppeteer.launch({executablePath:chrome,headless:true,args:[
 try{
   const page=await browser.newPage();await page.goto(url+'/favicon.ico').catch(()=>{});
   const rows=await page.evaluate(async()=>{
-    const {prepareImageForTrellis}=await import('/authoring-trellis-page.mjs');
+    const {prepareImageForTrellis}=await import('/src/authoring-trellis-page.mjs');
     const canvas=new OffscreenCanvas(8,8),ctx=canvas.getContext('2d');ctx.fillStyle='rgb(200,100,50)';ctx.fillRect(0,0,8,8);
     const out=[];
     for(const type of ['image/jpeg','image/webp','image/png']){

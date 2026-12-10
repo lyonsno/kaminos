@@ -2,8 +2,8 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moveGroupMembers } from '../scene-group.mjs';
-import { bindSceneHierarchyRows } from '../scene-hierarchy-interaction.mjs';
+import { moveGroupMembers } from '../src/scene-group.mjs';
+import { bindSceneHierarchyRows } from '../src/scene-hierarchy-interaction.mjs';
 
 const pose = (position, rotation = [0,0,0]) => ({position,rotation,scale:[1,1,1]});
 test('individual-origin selection rotation preserves each chosen origin', () => {
@@ -23,8 +23,8 @@ test('Shift hierarchy selection forwards extension, including an already selecte
   assert.deepEqual(selected,{id:'mesh',options:{extend:true}});
 });
 
-const {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,createSelectionTransformTarget}=await import('../scene-selection.mjs');
-const {createSceneEdits}=await import('../scene-edit-session.mjs');
+const {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,createSelectionTransformTarget}=await import('../src/scene-selection.mjs');
+const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
 test('selection retains a distinct active member and Shift toggles without writing poses',()=>{
  let selected=checkedSelection(['a'],'a');selected=changeSelection(selected,'b',{extend:true});assert.deepEqual(selected,{ids:['a','b'],activeId:'b'});
  selected=changeSelection(selected,'b',{extend:true});assert.deepEqual(selected,{ids:['a'],activeId:'a'});
@@ -59,9 +59,9 @@ test('a provider write failure restores every selected root',()=>{
 });
 
 const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
-const {checkedPose,transformPose}=await import('../scene-edit-session.mjs');const {checkedGroupPose}=await import('../scene-group.mjs');
-const {createLocalLiquidEmitterSceneRecord}=await import('../local-liquid-scene-object.mjs');
-const {normalizeLocalLiquidEmitter,LOCAL_LIQUID_EMITTER_TYPE}=await import('../local-liquid-setup.mjs');
+const {checkedPose,transformPose}=await import('../src/scene-edit-session.mjs');const {checkedGroupPose}=await import('../src/scene-group.mjs');
+const {createLocalLiquidEmitterSceneRecord}=await import('../src/local-liquid-scene-object.mjs');
+const {normalizeLocalLiquidEmitter,LOCAL_LIQUID_EMITTER_TYPE}=await import('../src/local-liquid-setup.mjs');
 test('actual water provider rejects a nonuniform batch before its mesh sibling moves',()=>{
  const record=createLocalLiquidEmitterSceneRecord({id:'water',transform:pose([2,0,0]),createdAt:'2026-10-06T00:00:00Z'}),states={mesh:pose([0,0,0]),water:record.transform},writes=[];
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');const a=html.indexOf('function checkSelectionRoot('),b=html.indexOf('function selectionTransformProxy(',a);

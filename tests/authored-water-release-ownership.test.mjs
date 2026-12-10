@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
 function fixture(){
  const pending=[];

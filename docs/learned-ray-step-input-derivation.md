@@ -9,7 +9,7 @@ outside clipping, subject to evidence, rather than opening a lighting investigat
 ## Source Scope
 
 The audited emission/extinction path is `volume-core.js` and
-`volume-emissive-transport.mjs` at `35b04507bf0f743a52fcbcd4a755ec6b7f3d1fec`.
+`src/volume-emissive-transport.mjs` at `35b04507bf0f743a52fcbcd4a755ec6b7f3d1fec`.
 This branch was fast-forwarded to fetched main
 `2620c81e6d516758cf0fb7b55948c5bc1959d305` before writing. Those intervening
 changes affect source dynamics and host acquisition, not the audited optical law.
@@ -32,7 +32,7 @@ Source anchors:
   `boundaryMaterialSupport` calculation inside `raymarchVolume`.
 - `emissiveMaterial`, `emissionIntegral`, and the mode-2 camera accumulation.
 - `encodeDraw` selects plain, point-light, or distributed smoke illumination.
-  `scene-smoke-reconstruction.mjs:distributedMeanIncident` is the distributed
+  `src/scene-smoke-reconstruction.mjs:distributedMeanIncident` is the distributed
   path; inspecting only `incidentAt` misses the consumer's effective lighting.
 
 ## What Must Be Predicted
@@ -254,8 +254,8 @@ or whole-ray sequence model by default. Image-space arm B remains independent.
 ## Accountability
 
 Executed source reads and comparisons on the owned worktree, including
-`git diff 35b04507 e3ea9c08 -- volume-core.js volume-emissive-transport.mjs`,
-`git diff HEAD origin/main -- volume-core.js scene-smoke-reconstruction.mjs volume-emissive-transport.mjs`
+`git diff 35b04507 e3ea9c08 -- volume-core.js src/volume-emissive-transport.mjs`,
+`git diff HEAD origin/main -- volume-core.js src/scene-smoke-reconstruction.mjs src/volume-emissive-transport.mjs`
 before the fast-forward, `git show fe5d107a -- volume-core.js`, and
 `git show fe5d107a:volume-cubic-reconstruction.mjs`.
 `git fetch origin main` and `git merge --ff-only origin/main` succeeded;

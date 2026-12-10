@@ -4,9 +4,9 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, chmod
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { effectiveMismatches, resolveHeadlessBrowser } from '../volume-arm-capture-checks.mjs';
+import { effectiveMismatches, resolveHeadlessBrowser } from '../tools/volume-arm-capture-checks.mjs';
 
-const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
 
 test('swirl check: a missing or nonfinite effective swirl is a mismatch, not a pass', () => {
   const arm = { set: [['volume-emitter-swirl', '0.6']] };
@@ -101,7 +101,7 @@ test('capture: an asynchronous launch error is a terminal browser-launch failure
   const preload = join(root, 'preload.mjs');
   writeFileSync(preload, `globalThis.fetch = async (url) => { if (String(url).includes('/api/runtime-config')) return { ok: true, json: async () => ({ source: { repoRoot: ${JSON.stringify(root)}, commit: 'synthetic', dirty: false } }) }; throw new Error('no network in this test: ' + url); };\n`);
   const out = join(root, 'out');
-  const run = spawnSync(process.execPath, ['--import', preload, new URL('../volume-transport-arm-capture.mjs', import.meta.url).pathname, 'http://127.0.0.1:1/volume-settings-preset.html?preset=x', out, 'arm,volume-speed=1', '5000', '--settle-steps', '1', '--expected-repo-root', root, '--expected-commit', 'synthetic'],
+  const run = spawnSync(process.execPath, ['--import', preload, new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url).pathname, 'http://127.0.0.1:1/volume-settings-preset.html?preset=x', out, 'arm,volume-speed=1', '5000', '--settle-steps', '1', '--expected-repo-root', root, '--expected-commit', 'synthetic'],
     { env: { ...process.env, KAMINOS_HEADLESS_BROWSER: bogus, TMPDIR: root }, encoding: 'utf8', timeout: 60000 });
   assert.notEqual(run.status, 0, 'nonzero exit');
   const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
@@ -138,7 +138,7 @@ test('capture: a pending browser-version response is bounded by --call-timeout-m
 };\n`);
   const out = join(root, 'out');
   const started = Date.now();
-  const run = spawnSync(process.execPath, ['--import', preload, new URL('../volume-transport-arm-capture.mjs', import.meta.url).pathname, 'http://127.0.0.1:1/volume-settings-preset.html?preset=x', out, 'arm,volume-speed=1', '5000', '--settle-steps', '1', '--call-timeout-ms', '1500', '--expected-repo-root', root, '--expected-commit', 'synthetic'],
+  const run = spawnSync(process.execPath, ['--import', preload, new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url).pathname, 'http://127.0.0.1:1/volume-settings-preset.html?preset=x', out, 'arm,volume-speed=1', '5000', '--settle-steps', '1', '--call-timeout-ms', '1500', '--expected-repo-root', root, '--expected-commit', 'synthetic'],
     { env: { ...process.env, KAMINOS_HEADLESS_BROWSER: fake, TMPDIR: root }, encoding: 'utf8', timeout: 30000 });
   assert.notEqual(run.signal, 'SIGTERM', 'the capture ended on its own, not by the test timeout');
   assert.notEqual(run.status, 0, 'nonzero exit');
@@ -182,7 +182,7 @@ test('capture: devtools discovery waits for a page target and names its absence'
 // that the comma grammar would swallow silently (the run then reports the saved
 // basin under the arm's label), so the parser refuses it.
 test('arm parsing refuses a name that hides controls', async () => {
-  const { parseArms } = await import('../volume-arm-capture-checks.mjs');
+  const { parseArms } = await import('../tools/volume-arm-capture-checks.mjs');
   assert.deepEqual(parseArms('saved;legacy,volume-pressure-solver=legacy'), [
     { name: 'saved', set: [] },
     { name: 'legacy', set: [['volume-pressure-solver', 'legacy']] },
@@ -216,7 +216,7 @@ test('inflow-dependent arms require an admitted inflow, not just a matching fiel
 // the box (review of the grid height control, GH-01). The arm fails on a
 // malformed value or when the effective camera differs from the request.
 test('camera-frame arm: parsed strictly, and the effective frame must match the request', async () => {
-  const { parseCameraFrame, cameraFrameMismatch } = await import('../volume-arm-capture-checks.mjs');
+  const { parseCameraFrame, cameraFrameMismatch } = await import('../tools/volume-arm-capture-checks.mjs');
   assert.deepEqual(parseCameraFrame('0:2:9:0:2:0'), { position: [0, 2, 9], target: [0, 2, 0] });
   assert.equal(parseCameraFrame('0:2:9:0:2'), null, 'five numbers');
   assert.equal(parseCameraFrame('0:2:9:0:x:0'), null, 'a non-number');
@@ -226,7 +226,7 @@ test('camera-frame arm: parsed strictly, and the effective frame must match the 
   assert.match(cameraFrameMismatch(requested, { position: [0, 2, 8], target: [0, 2, 0] }), /camera frame requested/);
   assert.match(cameraFrameMismatch(requested, null), /no effective camera frame/);
   assert.match(cameraFrameMismatch(requested, { position: [0, 2, 9] }), /no effective camera frame/);
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /if \(cid === '@cameraFrame'\) \{\n\s+const frame = parseCameraFrame\(value\);/);
   assert.match(capture, /const mismatch = cameraFrameMismatch\(frame, effective\);/);
   assert.match(capture, /if \(mismatch\) \{ report\.lastTrustworthyEvidence\.applied = applied; fail\(report\.failurePhase, mismatch\); \}/);

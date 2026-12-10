@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
-import {buildSmokeReconstructionCells,createDistributedSmokeBindings} from '../scene-smoke-reconstruction.mjs';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
+import {buildSmokeReconstructionCells,createDistributedSmokeBindings} from '../src/scene-smoke-reconstruction.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
 
 const dimensions=[4,8,4],pitch=.5;
 const triangles=[

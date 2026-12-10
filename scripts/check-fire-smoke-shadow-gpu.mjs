@@ -1,5 +1,5 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireSmokeShadow} from '../fire-smoke-shadow.mjs';
+import {createFireSmokeShadow} from '../src/fire-smoke-shadow.mjs';
 
 // Browser-side, tiny production-kernel + production-TSL conformance witness.
 // Caller owns the adapter/browser and persistent report destination.

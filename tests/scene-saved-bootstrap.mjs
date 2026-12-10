@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {sceneContext} from './helpers/scene-context.mjs';
-import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';import{compositionRestoreUrl}from'../scene-authoring.mjs';
-import {readOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';import{compositionRestoreUrl}from'../src/scene-authoring.mjs';
+import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 const startupSceneRedirect=Symbol('saved-scene-recovery-redirect');
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');const start=html.indexOf('    const owner=plan.opticalParticleSetup?',html.indexOf('const startupSceneRedirect ='));const end=html.indexOf('    return {data, plan};',start);assert.ok(start>=0&&end>start);const code=html.slice(start,end);
 const comp={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:'vsp-'+ 'a'.repeat(64),label:'Saved tuning',stationary:true},route:{volume_light_field:'1',volume_light_field_scene_depth:'1'},lightGainStops:0};
@@ -17,7 +17,7 @@ test('matching or ordinary documents do not redirect',()=>{for(const composition
 }});
 
 test('saved document address preserves renderer and unknown view parameters',async()=>{
- const {savedSceneLocation}=await import('../scene-authoring.mjs');const before=new URL('http://localhost:50825/index.html?renderer=custom&mesh_root=assets#workspace=workbench&extra=kept&scene=old.kaminos.json'),after=new URL(savedSceneLocation(before.href,'new.kaminos.json'));
+ const {savedSceneLocation}=await import('../src/scene-authoring.mjs');const before=new URL('http://localhost:50825/index.html?renderer=custom&mesh_root=assets#workspace=workbench&extra=kept&scene=old.kaminos.json'),after=new URL(savedSceneLocation(before.href,'new.kaminos.json'));
  assert.equal(after.origin,before.origin);assert.equal(after.pathname,before.pathname);assert.equal(after.search,before.search);const hash=new URLSearchParams(after.hash.slice(1));assert.equal(hash.get('scene'),'new.kaminos.json');assert.equal(hash.get('workspace'),'workbench');assert.equal(hash.get('extra'),'kept');assert.equal(hash.has('authoring'),false,'Save does not change workspace selection');
  for(const filename of ['../escape.kaminos.json','wrong.json',null])assert.throws(()=>savedSceneLocation(before.href,filename),/Saved scene filename/);
 });
@@ -36,7 +36,7 @@ test('successful current in-place Load adopts the document address; superseded l
 });
 
 test('canonical stale-recipe recovery carries explicit Workbench through the actual preset forwarder',async()=>{
- const {forwardCompositionHash}=await import('../scene-authoring.mjs');
+ const {forwardCompositionHash}=await import('../src/scene-authoring.mjs');
  let recovery;const search='?workspace=workbench&settings_preset=vsp-'+ 'b'.repeat(64);
  vm.runInNewContext('(function(){'+code+'})()',{sceneWorkerRequested:false,plan:{composition:comp},sceneFile:'tuned.kaminos.json',compositionRestoreUrl,readOwnerExperimentAddress,startupSceneRedirect,hash:new URLSearchParams(),URLSearchParams,setInfo(){},location:{origin:'http://localhost',search,replace:url=>recovery=url}});
  assert.equal(new URL(recovery).searchParams.get('workspace'),null,'workspace must not enter the canonical recipe parameter channel');

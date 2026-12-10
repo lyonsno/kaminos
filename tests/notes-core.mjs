@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {NOTES_SCHEMA, normalizeName, parseAddressees, checkedAnchor, checkedPost, foldNotes, notesFor,
-  parseRef, formatRef, noteLink, describeNote, mentionQueryAt, rankParticipants, completeMention, addresseesIn} from '../notes-core.mjs';
+  parseRef, formatRef, noteLink, describeNote, mentionQueryAt, rankParticipants, completeMention, addresseesIn} from '../src/notes-core.mjs';
 
 const at = seq => `2026-10-14T18:${String(seq).padStart(2, '0')}:00.000Z`;
 const ev = (seq, fields) => ({schema: NOTES_SCHEMA, seq, at: at(seq), ...fields});

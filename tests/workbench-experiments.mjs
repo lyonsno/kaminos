@@ -1,12 +1,12 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createInvestigationRecording} from '../investigation-recording.mjs';
+import {createInvestigationRecording} from '../src/investigation-recording.mjs';
 
 const unavailable = () => {throw Error('Owner module entry is unavailable on the baseline');};
 const {loadExperimentContributions = unavailable, openExperiment = unavailable} =
-  await import('../workbench-experiments.mjs').catch(error => {
-    if(error.code === 'ERR_MODULE_NOT_FOUND' && error.url?.endsWith('/workbench-experiments.mjs'))return {};
+  await import('../src/workbench-experiments.mjs').catch(error => {
+    if(error.code === 'ERR_MODULE_NOT_FOUND' && error.url?.endsWith('/src/workbench-experiments.mjs'))return {};
     throw error;
   });
 
@@ -68,7 +68,7 @@ test('duplicate identity, import errors and invalid factories fail with source c
 
 async function mountedMaterial() {
   const {default:definition}=await import('../experiments/material-study.experiment.mjs');
-  const {installRelativeNumberDrag}=await import('../scene-control-history.mjs');
+  const {installRelativeNumberDrag}=await import('../src/scene-control-history.mjs');
   class Element extends EventTarget {
     constructor(tag){super();this.tagName=tag;this.children=[];this.style={};this.classList={add(){},remove(){}};this.captures=0;this.ownerDocument=doc;}
     append(...children){for(const child of children){child.parentNode=this;this.children.push(child);}}

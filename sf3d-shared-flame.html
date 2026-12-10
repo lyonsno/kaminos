@@ -14,7 +14,7 @@ try {
   const hash = new URLSearchParams(url.hash.slice(1));
   hash.set('volume_light_field','1');
   hash.set('volume_light_field_scene_depth','1');
-  hash.set('composition_module_url','./sf3d-live-flame-inject.mjs');
+  hash.set('composition_module_url','./src/sf3d-live-flame-inject.mjs');
   url.hash = hash.toString();
   location.replace(url);
 } catch (error) {

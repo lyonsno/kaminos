@@ -1,8 +1,8 @@
 // Native transfer-only GPU cost; compilation, pressure iterations, dynamics,
 // rendering and query readback are outside each timestamp interval.
-import {createFineVelocityGrid,fineGridPlan} from '../volume-fine-grid.mjs';
-import {createPressureTransfer,pressureResolutionPlan} from '../volume-pressure-resolution.mjs';
-import {transferWork} from '../volume-grid-transfer.mjs';
+import {createFineVelocityGrid,fineGridPlan} from '../src/volume-fine-grid.mjs';
+import {createPressureTransfer,pressureResolutionPlan} from '../src/volume-pressure-resolution.mjs';
+import {transferWork} from '../src/volume-grid-transfer.mjs';
 export async function benchmarkTransfers(device){
  const results=[];
  for(const kind of ['velocity','pressure'])for(const width of [24,25,36,47,48,49,64]){

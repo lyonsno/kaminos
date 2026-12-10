@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
-const migration = readFileSync(new URL('../volume-retired-control-migration.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../src/volume-retired-control-migration.mjs', import.meta.url), 'utf8');
 const executable = source.replace(
   "import { migrateRetiredVolumeCockpitLayoutDocument } from './volume-retired-control-migration.mjs';", migration,
 ) + '\nexport { buildSourceDefaultLayout, controlCluster };';

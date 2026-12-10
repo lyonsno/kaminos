@@ -13,8 +13,8 @@ test('scene active camera rejects dangling or non-camera references before resto
  assert.throws(()=>planSceneRestore({...doc,sceneCamera:{...sceneCamera,activeId:'absent'}}),/camera/i);
 });
 
-import {createSceneCameras,cameraViewFromRecord,cameraPoseFromView,cameraFrameRect,normalizeSceneCamera} from '../scene-camera.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createSceneCameras,cameraViewFromRecord,cameraPoseFromView,cameraFrameRect,normalizeSceneCamera} from '../src/scene-camera.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const view={position:[2,3,5],target:[0,1,0],up:[0,1,0],fov:40,near:.01,far:1000};
 function fixture(){let objects=[],viewport=structuredClone(view),counter=0;const writes=[];const edits=createSceneEdits({read:id=>structuredClone(objects.find(o=>o.id===id)?.transform),write:(id,pose)=>{objects.find(o=>o.id===id).transform=structuredClone(pose);}});const service=createSceneCameras({edits,readObjects:()=>objects,writeCameras:next=>{objects=structuredClone(next);},readViewport:()=>viewport,writeViewport:value=>{viewport=value;writes.push(structuredClone(value));},size:()=>({width:1000,height:800}),makeId:()=>String(++counter),capture:async(record,frame)=>({record,frame})});return {service,edits,writes,get objects(){return objects;},get viewport(){return viewport;},navigate(value){viewport=structuredClone(value);}};}
 test('camera objects, active scene camera and the freely navigated viewport remain distinct',()=>{

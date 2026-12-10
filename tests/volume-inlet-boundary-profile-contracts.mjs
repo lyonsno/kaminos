@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import * as volumeCore from '../volume-core.js';
-import * as emitterBasis from '../volume-emitter-basis.mjs';
-import { applyVolumeEmitterFamilyRuntime } from '../volume-emitter-runtime.mjs';
+import * as emitterBasis from '../src/volume-emitter-basis.mjs';
+import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.mjs';
 
 const root = new URL('../', import.meta.url);
 const coreSource = readFileSync(new URL('volume-core.js', root), 'utf8');

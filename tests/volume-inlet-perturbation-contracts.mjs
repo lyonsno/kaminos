@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as inlet from '../volume-inlet-perturbation.mjs';
+import * as inlet from '../src/volume-inlet-perturbation.mjs';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 
@@ -18,7 +18,7 @@ test('a stochastic signal set is seeded, step-locked, bounded, slowly varying, a
   const long = new inlet.StochasticSignalSet(3, 1); let lo = 1; let hi = -1;
   for (let step = 0; step <= 20000; step += 100) { const s = long.sampleAt(step, 480); lo = Math.min(lo, s[0]); hi = Math.max(hi, s[0]); }
   assert.ok(lo < -0.3 && hi > 0.3, `visits both signs (${lo.toFixed(2)} … ${hi.toFixed(2)})`);
-  const moduleSource = readFileSync(new URL('../volume-inlet-perturbation.mjs', import.meta.url), 'utf8');
+  const moduleSource = readFileSync(new URL('../src/volume-inlet-perturbation.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(moduleSource, /Math\.(sin|cos|tan)\(/, 'no periodic math animates the inlet (periodic-authorship inventory)');
 });
 

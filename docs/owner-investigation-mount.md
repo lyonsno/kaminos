@@ -1,6 +1,6 @@
 # Mount An Owner Investigation
 
-`mountInvestigation` in `investigation-mount.mjs` supplies the Node-side capture,
+`mountInvestigation` in `tools/investigation-mount.mjs` supplies the Node-side capture,
 final recording writer and page-loss lifecycle. It uses the existing
 `retainInvestigationCapture` writer and `investigation.json` / `recording.v8`
 layout. `mountFluidInvestigation` remains the Fluid-specific entry over it.

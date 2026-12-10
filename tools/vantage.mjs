@@ -5,7 +5,7 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {checkedCommand, poseAxes, pickRunAt, depthAtPixel, base64ToBytes, DEFAULT_PILOT} from '../agent-vantage-core.mjs';
+import {checkedCommand, poseAxes, pickRunAt, depthAtPixel, base64ToBytes, DEFAULT_PILOT} from '../src/agent-vantage-core.mjs';
 
 const USAGE = `Usage: node tools/vantage.mjs [options] <command> [arguments]
 

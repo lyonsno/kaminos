@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {buildPolyMesh,polyMeshCensus} from '../poly-mesh-core.mjs';
-import {bisectFaces,extractFaces,capPlanarOpenings,signedVolume,cutBarrier,sectionCap} from '../poly-mesh-edit.mjs';
-import {selectLinkedFaces} from '../poly-mesh-core.mjs';
+import {buildPolyMesh,polyMeshCensus} from '../src/poly-mesh-core.mjs';
+import {bisectFaces,extractFaces,capPlanarOpenings,signedVolume,cutBarrier,sectionCap} from '../src/poly-mesh-edit.mjs';
+import {selectLinkedFaces} from '../src/poly-mesh-core.mjs';
 
 const near=(a,b,tolerance=1e-5)=>Math.abs(a-b)<=tolerance;
 function seamCube(){

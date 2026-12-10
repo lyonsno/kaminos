@@ -1,5 +1,5 @@
 import {Vector3,Matrix4,Quaternion,Euler} from '../../lib/three.core.js';
-import {checkedPose} from '../../scene-edit-session.mjs';
+import {checkedPose} from '../../src/scene-edit-session.mjs';
 import {validateRestPlan,restHeads,withRestHeads,restJointPartner} from './rest-skeleton-edit.mjs';
 
 const matrix=value=>{if(!Array.isArray(value)||value.length!==16||!value.every(Number.isFinite))throw Error('Explicit finite skeleton frame required');const m=new Matrix4().fromArray(value);if(Math.abs(m.determinant())<1e-12||m.elements[3]||m.elements[7]||m.elements[11]||m.elements[15]!==1)throw Error('Invertible affine skeleton frame required');return m;};

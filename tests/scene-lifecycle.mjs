@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneLifecycle} from '../scene-lifecycle.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 function fixture(){
  const state=createWorkingScene(),world=new THREE.Scene(),events=[],disposed=[];
  const add=id=>{const object=new THREE.Group();world.add(object);return state.put({id,type:'glb',object});};
@@ -77,7 +77,7 @@ test('domain startup failure during replacement retires the loaded roots',async(
 });
 
 for(const parked of [false,true])test(`presentation owner cleanup protects authored comparison resources (parked=${parked})`,async()=>{
- const {createWorkbenchSceneHost}=await import('../workbench-scene-host.mjs');const f=fixture();
+ const {createWorkbenchSceneHost}=await import('../src/workbench-scene-host.mjs');const f=fixture();
  const geometry=new THREE.BoxGeometry(),material=new THREE.MeshBasicMaterial(),unique=new THREE.BoxGeometry(),events=[];
  const authored=f.add('authored');authored.object.add(new THREE.Mesh(geometry,material));
  for(const [resource,name]of [[geometry,'shared-geometry'],[material,'shared-material'],[unique,'unique']])resource.addEventListener('dispose',()=>events.push(name));

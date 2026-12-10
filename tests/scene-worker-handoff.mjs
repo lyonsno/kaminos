@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MessageChannel,Worker} from 'node:worker_threads';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -124,7 +124,7 @@ test('pre-initialization commands fail promptly instead of leaving an unresolved
   assert.equal(client.read().closed,true);
 });
 test('malformed response kinds and impossible request/control identities fail closed',async()=>{
-  const {createSceneWorkerClient,SCENE_WORKER_REPLY}=await import('../scene-worker-handoff.mjs');
+  const {createSceneWorkerClient,SCENE_WORKER_REPLY}=await import('../src/scene-worker-handoff.mjs');
   for(const bad of [{kind:'bogus'},{kind:'result',requestId:'bad:99',ok:true},{kind:'progress'},{kind:'control-result',controlId:'bad:control:99'}]){
     const {port1,port2}=new MessageChannel(),client=createSceneWorkerClient({port:port1,sessionId:'bad'});
     const request=client.initialize({});request.completion.catch(()=>{});
@@ -188,7 +188,7 @@ test('an unawaited cooperative scope still holds command completion and retireme
   assert.equal(retired,true);
 });
 async function harness(t,createRuntime){
-  const {createSceneWorkerClient,installSceneWorkerHost}=await import('../scene-worker-handoff.mjs');
+  const {createSceneWorkerClient,installSceneWorkerHost}=await import('../src/scene-worker-handoff.mjs');
   const {port1,port2}=new MessageChannel();
   const host=installSceneWorkerHost({port:port2,createRuntime});
   const client=createSceneWorkerClient({port:port1,sessionId:'scene-test'});
@@ -289,7 +289,7 @@ test('native MessagePort transfers CPU buffers, forwards progress and rejects un
 });
 
 test('malformed or wrong-session receipts fail pending requests without claiming GPU settlement',async t=>{
-  const {createSceneWorkerClient}=await import('../scene-worker-handoff.mjs');
+  const {createSceneWorkerClient}=await import('../src/scene-worker-handoff.mjs');
   for(const message of [null,{schema:'kaminos.scene-worker.reply.v0',sessionId:'wrong',kind:'result',requestId:'scene-test:1',epoch:{scene:0,load:0,device:0},ok:true,output:'counterfeit'}]){
     const {port1,port2}=new MessageChannel();const client=createSceneWorkerClient({port:port1,sessionId:'scene-test'});
     const request=client.initialize({});port2.postMessage(message);
@@ -307,7 +307,7 @@ test('abort before dispatch retains caller buffer ownership',async t=>{
 });
 
 test('a real worker runs the production frame owner and applied scene edits',async t=>{
-  const {createSceneWorkerClient}=await import('../scene-worker-handoff.mjs');
+  const {createSceneWorkerClient}=await import('../src/scene-worker-handoff.mjs');
   const {port1,port2}=new MessageChannel();
   const worker=new Worker(new URL('./fixtures/scene-worker-handoff-runtime.mjs',import.meta.url),{workerData:{port:port2},transferList:[port2]});
   const client=createSceneWorkerClient({port:port1,sessionId:'off-page'});

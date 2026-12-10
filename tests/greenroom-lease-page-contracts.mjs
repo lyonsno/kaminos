@@ -1,7 +1,7 @@
 // kaminos-test: node — a page model run holds a Greenroom lease: it waits while the GPU is held,
 // renews while it runs, and always releases, whether the run succeeds, fails or is stopped
 import test from 'node:test';import assert from 'node:assert/strict';
-import {withGreenroomLease} from '../greenroom-lease.mjs';
+import {withGreenroomLease} from '../src/greenroom-lease.mjs';
 
 function server(script){
   const calls=[];let i=0;
@@ -53,7 +53,7 @@ test('a server that cannot be reached for the claim fails the run loudly instead
 });
 
 // GL-01: a run whose GPU work did not settle must keep Greenroom blocked.
-import {runTrellisInPage} from '../authoring-trellis-page.mjs';
+import {runTrellisInPage} from '../src/authoring-trellis-page.mjs';
 function heldTrellis(release){
   const route={routeId:'trellis2.image-generation.webgpu.v0',runtime:{readTensor(){}},
     enqueue(job){return {completion:(async()=>({status:'succeeded',output:await job.execute('i')}))()};}};

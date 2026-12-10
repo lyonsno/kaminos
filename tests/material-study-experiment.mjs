@@ -3,8 +3,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
 import definition from '../experiments/material-study.experiment.mjs';
-import {openExperiment} from '../workbench-experiments.mjs';
-import {createWorkbenchSceneHost} from '../workbench-scene-host.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
+import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
 
 function fixture() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();

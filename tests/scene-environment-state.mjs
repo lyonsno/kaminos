@@ -1,8 +1,8 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
-import {bindSceneEnvironmentControls,ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings} from '../scene-environment-controls.mjs';
+import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
+import {bindSceneEnvironmentControls,ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings} from '../src/scene-environment-controls.mjs';
 import {buildSceneDocument} from '../scene-persistence-core.js';
 const presets={studio:{exposure:1.1,intensity:.7},neutral:{exposure:1.5,intensity:1}};
 const create=()=>createSceneEnvironmentState({presets});

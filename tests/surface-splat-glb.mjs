@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {embedSurfaceSplats} from '../surface-splat-glb.mjs';
-import {SURFACE_SPLAT_EXTENSION,surfaceSplatsGLTFPlugin} from '../surface-splat-object.mjs';
+import {embedSurfaceSplats} from '../src/surface-splat-glb.mjs';
+import {SURFACE_SPLAT_EXTENSION,surfaceSplatsGLTFPlugin} from '../src/surface-splat-object.mjs';
 import {Mesh,BoxGeometry,MeshStandardMaterial} from '../lib/three.core.js';
 
 function source(){

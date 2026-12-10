@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.webgpu.js';
-import {installSceneWorkerHost} from '../scene-worker-handoff.mjs';
-import {createSceneWorkerPage,captureSceneWorkerCamera,applySceneWorkerSurfaces,mergeSceneWorkerUi} from '../scene-worker-page.mjs';
+import {installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
+import {createSceneWorkerPage,captureSceneWorkerCamera,applySceneWorkerSurfaces,mergeSceneWorkerUi} from '../src/scene-worker-page.mjs';
 const tick=()=>new Promise(r=>setImmediate(r));
 const gate=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 async function fixture(t,{holdFrame=null,retire=()=>true,commandsOverride={}}={}){
@@ -17,7 +17,7 @@ async function fixture(t,{holdFrame=null,retire=()=>true,commandsOverride={}}={}
   frame:input=>{frames.push(input);return {ui:{surfaces:{volume:{active:true,transparent:true}}},drawn:true};},retire,
  })});
  const canvas=()=>({transferControlToOffscreen:()=>new ArrayBuffer(8)});
- const page=createSceneWorkerPage({entryUrl:'/scene-worker.entry.bundle.mjs',createWorker:()=>worker,sceneCanvas:canvas(),volumeCanvas:canvas(),
+ const page=createSceneWorkerPage({entryUrl:'/src/scene-worker.entry.bundle.mjs',createWorker:()=>worker,sceneCanvas:canvas(),volumeCanvas:canvas(),
   readViewport:()=>({width:32,height:24,pixelRatio:2}),readCamera:()=>({value:x}),readFlameControls:()=>({resolution:16}),
   requestAnimationFrame:run=>{raf.set(++serial,run);return serial;},cancelAnimationFrame:id=>raf.delete(id),
   now:()=>12,timeOrigin:1000,applyUi:(ui,meta)=>surfaces.push({ui,meta}),onProgress:event=>progress.push(event)});

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorkingScene} from '../working-scene.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
 
 const row=id=>({id,object:{userData:{kaminosSceneObject:{id}}},type:'glb'});
 

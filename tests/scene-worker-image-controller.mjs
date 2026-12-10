@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneWorkerImageController} from '../scene-worker-image-controller.mjs';
+import {createSceneWorkerImageController} from '../src/scene-worker-image-controller.mjs';
 const gate=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 function fixture(){
  const done=gate(),calls=[];let progress,failRead=false,canceled=0;

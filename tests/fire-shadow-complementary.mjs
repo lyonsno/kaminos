@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
 const options={renderer:{},scene:{},sourceNode:THREE.TSL.vec3(0),receiverNode:THREE.TSL.vec3(0,0,4),normalNode:THREE.TSL.vec3(0,0,-1),sourceSizeNode:THREE.TSL.float(.4),shadowSoftness:1};
 assert.throws(()=>createFireLightFieldShadow({...options,shadowSampling:'blur'}),/sampling/,'unsupported sampling must not silently restore fixed mode');
-const {complementaryDiskSample,validateShadowSampling}=await import('../fire-shadow-sampling.mjs');
+const {complementaryDiskSample,validateShadowSampling}=await import('../src/fire-shadow-sampling.mjs');
 const all=[],ids=new Set();
 for(let py=0;py<4;py++)for(let px=0;px<4;px++){
   const cells=new Set();

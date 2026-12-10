@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const witness = readFileSync(join(root, 'motion-witness.mjs'), 'utf8');
+const witness = readFileSync(join(root, 'tools/motion-witness.mjs'), 'utf8');
 
 assert.match(index, /kaminos_motion_phrase_controls/, 'URL route can enable the phrase-control harness');
 assert.match(index, /DEFAULT_MOTION_PHRASE_CONTROL_PRESETS/, 'browser imports phrase-control presets');

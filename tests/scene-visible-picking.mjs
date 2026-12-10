@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-let api={};try{api=await import('../scene-visible-picking.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
+let api={};try{api=await import('../src/scene-visible-picking.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
 assert.equal(typeof api.visibleSceneIntersections,'function','Viewport picking needs visible descendants and screen-sized line hits');
 const camera=new THREE.PerspectiveCamera(40,1,.01,1000);camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld();
 const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
@@ -21,8 +21,8 @@ assert.equal(raycaster.params.Line.threshold,1,'Picking leaked its temporary lin
 console.log('Actual visible geometry, hidden descendants, screen-space outlines and threshold restoration');
 
 test('widened emitter rings own their visible screen footprint before the field',async()=>{
- const {createFlameEmitterHandle}=await import('../scene-flame-emitter.mjs');
- const {styleHelperLines}=await import('../scene-helper-lines.mjs');
+ const {createFlameEmitterHandle}=await import('../src/scene-flame-emitter.mjs');
+ const {styleHelperLines}=await import('../src/scene-helper-lines.mjs');
  const THREE=await import('../lib/three.core.js');
  for(const scale of [1,.1,.01]){
  const emitter=createFlameEmitterHandle(THREE);emitter.scale.setScalar(scale);styleHelperLines(emitter,{width:8,opacity:1});emitter.updateMatrixWorld(true);

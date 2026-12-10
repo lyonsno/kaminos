@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mountSceneWorkerEditor} from '../scene-worker-editor-page.mjs';
+import {mountSceneWorkerEditor} from '../src/scene-worker-editor-page.mjs';
 
 function fixture(request,options={}){
  const listeners=new Map(),document={getElementById:()=>null,querySelectorAll:()=>[]};

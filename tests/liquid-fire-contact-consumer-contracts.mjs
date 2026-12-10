@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const consumerUrl = new URL('../liquid-fire-contact-consumer.mjs', import.meta.url);
+const consumerUrl = new URL('../src/liquid-fire-contact-consumer.mjs', import.meta.url);
 const coreUrl = new URL('../volume-core.js', import.meta.url);
 const indexUrl = new URL('../index.html', import.meta.url);
-const witnessUrl = new URL('../finger-fluid-bench-witness.mjs', import.meta.url);
+const witnessUrl = new URL('../tools/finger-fluid-bench-witness.mjs', import.meta.url);
 
 const consumerSource = await readFile(consumerUrl, 'utf8');
 const volumeSource = await readFile(coreUrl, 'utf8');

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { persistSamEvidenceArtifact, writeSamTerminalFailure } = await import('../sam-image-witness-report.mjs');
+const { persistSamEvidenceArtifact, writeSamTerminalFailure } = await import('../tools/sam-image-witness-report.mjs');
 const { createSamImageTools } = await import('../sam-image-tools.js');
 const elements = new Map();
 globalThis.document = {

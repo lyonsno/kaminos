@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../lib/three.webgpu.js';
-import {createSceneLightingGraph} from '../scene-lighting-graph.mjs';
+import {createSceneLightingGraph} from '../src/scene-lighting-graph.mjs';
 registerHooks({resolve(specifier,context,next){
  const local={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
  return local?{url:new URL(local,import.meta.url).href,shortCircuit:true}:next(specifier,context);
 }});
-let api={};try{api=await import('../scene-worker-scene-resources.mjs');}catch(error){if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-worker-scene-resources.mjs',import.meta.url).href)throw error;}
+let api={};try{api=await import('../src/scene-worker-scene-resources.mjs');}catch(error){if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../src/scene-worker-scene-resources.mjs',import.meta.url).href)throw error;}
 const context=()=>{const signal=new AbortController().signal;const ctx={signal,assertCurrent(){signal.throwIfAborted();},reports:[],report(value){this.reports.push(value);}};ctx.withFrames=async run=>run();ctx.commitForeground=async run=>({mutationApplied:true,value:run(ctx,{})});return ctx;};
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
@@ -99,7 +99,7 @@ test('failed initial document never publishes initialization markers and remains
 });
 
 test('actual selection cleanup releases owned feedback while leaving authored geometry intact',async()=>{
- const {createSelectionFeedback}=await import('../scene-selection-feedback.mjs');const feedback=createSelectionFeedback(new THREE.PerspectiveCamera());
+ const {createSelectionFeedback}=await import('../src/scene-selection-feedback.mjs');const feedback=createSelectionFeedback(new THREE.PerspectiveCamera());
  const object=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial());let disposed=0;
  object.geometry.addEventListener('dispose',()=>disposed++);object.material.addEventListener('dispose',()=>disposed++);
  feedback.update([{id:'owned-by-author',object}],['owned-by-author']);feedback.dispose();feedback.dispose();assert.equal(disposed,0);assert.equal(feedback.state().meshCount,0);
@@ -107,7 +107,7 @@ test('actual selection cleanup releases owned feedback while leaving authored ge
 
 
 test('actual common factory draws dormant ordinary scene through the real Kit foreground service',async()=>{
- const {createSceneWorkerRuntimeFactory}=await import('../scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
+ const {createSceneWorkerRuntimeFactory}=await import('../src/scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
  const f=fixture({domainOverrides:{initialVolumeActive:false}}),shared=f.shell.ordinary.sharedGpu;
  const volume={setActive:async value=>f.events.push(['active',value]),setSceneLightingRebuildPending(){},
   foregroundGpuContext:()=>({active:false,device:null,queue:null,renderer:'ordinary-volume',productFrameOwner:'prototype'}),
@@ -124,8 +124,8 @@ test('actual common factory draws dormant ordinary scene through the real Kit fo
 test('actual worker host and Kit admit retained mesh and material history through their real ordered contexts',async()=>{
  globalThis.self=globalThis;
  const {MessageChannel}=await import('node:worker_threads');
- const {createSceneWorkerClient,installSceneWorkerHost}=await import('../scene-worker-handoff.mjs');
- const {createSceneWorkerRuntimeFactory}=await import('../scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
+ const {createSceneWorkerClient,installSceneWorkerHost}=await import('../src/scene-worker-handoff.mjs');
+ const {createSceneWorkerRuntimeFactory}=await import('../src/scene-worker-runtime.mjs');const kit=await import('../webgpu-inference-kit/src/core.js');
  const f=fixture({document:saved(),domainOverrides:{initialVolumeActive:false}}),shared=f.shell.ordinary.sharedGpu;
  const volume={setActive:async()=>{},setSceneLightingRebuildPending(){},foregroundGpuContext:()=>({active:false,device:null,queue:null,renderer:'ordinary-volume',productFrameOwner:'prototype'}),renderSharedFrame:()=>({flameDrawn:false}),dispose(){}};
  const factory=createSceneWorkerRuntimeFactory({THREE,createSceneResources:()=>f.shell,
@@ -192,7 +192,7 @@ test('actual merged domain route chooses distributed ground after domain initial
 });
 
 test('ordinary bloom graph consumes the same authored-width node as the actual page',async()=>{
- const {SceneBloomNode}=await import('../scene-bloom-node.mjs');const f=fixture();
+ const {SceneBloomNode}=await import('../src/scene-bloom-node.mjs');const f=fixture();
  f.payload.preferences={schema:'kaminos.preferences.v1',sceneDefaults:{postprocessing:{bloom:{enabled:true,radius:.2,strength:.3,threshold:.4,composeFlame:true}}}};
  await f.shell.initialize(f.ctx);const output=f.shell.ordinary.bloom.output(THREE.TSL.vec4(0),THREE.TSL.texture(new THREE.Texture())),nodes=[];
  output.traverse(node=>nodes.push(node));assert(nodes.some(node=>node instanceof SceneBloomNode),'actual SceneBloomNode must be wired; shader equations are unchanged');await f.shell.retire(f.ctx);
@@ -515,7 +515,7 @@ test('recovery releases volume presentation through its domain without retiring 
 test('retained beauty proxy roots register on the new surface-lighting owner and keep releasable identities',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});try{
  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
- const {seedInitialBeautyLevels}=await import('../scene-lod-budget.mjs'),ordinary=f.shell.ordinary,root=ordinary.workingScene.find('mesh').object;
+ const {seedInitialBeautyLevels}=await import('../src/scene-lod-budget.mjs'),ordinary=f.shell.ordinary,root=ordinary.workingScene.find('mesh').object;
  const rung=new THREE.Group();rung.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial()));
  seedInitialBeautyLevels(root,[{sha:'retained-rung',faces:12,root:rung}]);ordinary.beautyLods.update(f.camera,{viewportHeight:32});
  const old=ordinary.surfaceLighting;assert(old.proxyRoots.has(rung));assert(ordinary.beautyLods.materialRoots(root).includes(rung));

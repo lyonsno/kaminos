@@ -23,7 +23,7 @@ The reviewed relational compiler at `4bcfd8c6` contributes generic custody invar
 
 Its public schemas and planner are not reusable for Track M. They encode `generator-relational-sensitivity`, signed parent/positive/negative variants, participant relations, the L/H matrix, and H-only role-mask enrichment. Importing those fields would let Track R semantics impersonate shape-bearing authority.
 
-Track M therefore has one new public surface in `track-m-evidence-bundle-core.mjs`:
+Track M therefore has one new public surface in `tools/track-m-evidence-bundle-core.mjs`:
 
 - `kaminos.track-m-evidence-source.v0`
 - `kaminos.track-m-evidence-plan.v0`
@@ -111,7 +111,7 @@ The Track M source-validator owner can compare validated source output to `build
 Focused verification:
 
 ```sh
-node --check track-m-evidence-bundle-core.mjs
+node --check tools/track-m-evidence-bundle-core.mjs
 node --test tests/track-m-evidence-bundle-contracts.mjs
 ```
 

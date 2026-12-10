@@ -1,8 +1,8 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
-import {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusBounds,defaultFlameEmitterPose} from '../scene-flame-emitter.mjs';
-import {flameSourceInputs} from '../scene-fire-domain.mjs';
+import {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusBounds,defaultFlameEmitterPose} from '../src/scene-flame-emitter.mjs';
+import {flameSourceInputs} from '../src/scene-fire-domain.mjs';
 const pose=scale=>({...defaultFlameEmitterPose(),scale:[scale,scale,scale]});
 test('uniform emitter scale stops at zero and has no upper bound',()=>{
  for(const value of [-3,0,.00001,1,1e5])assert.deepEqual(normalizeFlameEmitterPose(pose(value)).scale,[Math.max(0,value),Math.max(0,value),Math.max(0,value)]);
@@ -19,9 +19,9 @@ test('zero radius or zero scale stops new supply without changing authored enabl
  assert.equal(immersedControlsForFlamePose({immersedRadius:.1},pose(1e5)).immersedRadius,1e4);
 });
 
-import {createSceneEdits,transformPose} from '../scene-edit-session.mjs';
+import {createSceneEdits,transformPose} from '../src/scene-edit-session.mjs';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import {portableFlamePreset,flamePresetForLocalControls} from '../flame-authoring.mjs';
+import {portableFlamePreset,flamePresetForLocalControls} from '../src/flame-authoring.mjs';
 test('a clamped gesture keeps its baseline for regrowth, cancel and history',()=>{
  let current=pose(1);const edits=createSceneEdits({read:()=>current,write:(_id,next)=>{current=normalizeFlameEmitterPose(next);}});
  edits.begin('source');const base=edits.state().active.before;

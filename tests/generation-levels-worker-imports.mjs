@@ -9,7 +9,7 @@ const specifiers=source=>[...source.matchAll(/(?:^|[;\s}])(?:import|export)\s*(?
   ...[...source.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)].filter(m=>!m[1].startsWith('node:'))].map(m=>m[1]);
 
 test('every module the GI levels worker reaches is imported by URL, not by bare specifier',()=>{
-  const seen=new Set(),bare=[],queue=[resolve(root,'generation-levels-worker.mjs')];
+  const seen=new Set(),bare=[],queue=[resolve(root,'src/generation-levels-worker.mjs')];
   while(queue.length){const file=queue.pop();if(seen.has(file))continue;seen.add(file);
     for(const s of specifiers(readFileSync(file,'utf8'))){
       if(/^(\.{1,2}\/|\/)/.test(s))queue.push(resolve(dirname(file),s));

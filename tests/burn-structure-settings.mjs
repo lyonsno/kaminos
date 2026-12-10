@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {checkedBurnable} from '../scene-burning-settings.mjs';
+import {checkedBurnable} from '../src/scene-burning-settings.mjs';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
 const record={id:'wood',type:'glb',source:'/api/read?root=assets&path=wood.glb',burnable:{enabled:true,material:'wood',structure:true}};
 assert.equal(checkedBurnable(record).structure,true,'The ordinary burn property must retain requested structural analysis');

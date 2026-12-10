@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../finger-fluid-bench-witness.mjs',import.meta.url),'utf8');
+const source=readFileSync(new URL('../tools/finger-fluid-bench-witness.mjs',import.meta.url),'utf8');
 const a=source.indexOf('(window.__kaminosCaptureComposedFireSample = async'),b=source.indexOf('})()`);',a);
 assert.ok(a>=0&&b>a);
 const expression=source.slice(a,b+4);

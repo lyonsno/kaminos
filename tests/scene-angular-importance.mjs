@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {importanceDistribution,importanceSelect,importanceWeight} from '../scene-angular-importance.mjs';
-import {volumeGatherPlan} from '../scene-volume-gather.mjs';
+import {importanceDistribution,importanceSelect,importanceWeight} from '../src/scene-angular-importance.mjs';
+import {volumeGatherPlan} from '../src/scene-volume-gather.mjs';
 const q=importanceDistribution([0,0,10,0]);
 assert.deepEqual(q,[.0625,.0625,.8125,.0625]);
 assert.deepEqual(importanceDistribution([0,0,0,0]),[.25,.25,.25,.25]);

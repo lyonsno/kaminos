@@ -4,7 +4,7 @@ import {
   BEAMING_KILN_VOLUME_BRIDGE_SCHEMA,
   bridgeKilnRouteRunToVolumeFire,
   buildKilnVolumeFireWitness,
-} from '../kiln-volume-fire-bridge.mjs';
+} from '../src/kiln-volume-fire-bridge.mjs';
 
 function routeActivity(overrides = {}) {
   const fire = {

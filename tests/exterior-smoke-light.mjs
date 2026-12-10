@@ -1,12 +1,12 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {createSceneVolumeSource, SCENE_VOLUME_SOURCE_WGSL} from '../scene-volume-source.mjs';
-import {WORLD_SMOKE_OPTICS_WGSL} from '../volume-world-smoke-optics.mjs';
-import {exteriorSegments} from '../scene-exterior-medium.mjs';
-import {createExteriorSmokeLight} from '../scene-exterior-light.mjs';
-import {resolveWorldRegions} from '../volume-region-controls.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {createSceneVolumeSource, SCENE_VOLUME_SOURCE_WGSL} from '../src/scene-volume-source.mjs';
+import {WORLD_SMOKE_OPTICS_WGSL} from '../src/volume-world-smoke-optics.mjs';
+import {exteriorSegments} from '../src/scene-exterior-medium.mjs';
+import {createExteriorSmokeLight} from '../src/scene-exterior-light.mjs';
+import {resolveWorldRegions} from '../src/volume-region-controls.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};
 globalThis.GPUTextureUsage={STORAGE_BINDING:1,TEXTURE_BINDING:2,COPY_SRC:4};
 const uploads=new Map(),groups=[];

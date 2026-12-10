@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {createViewProjection} from '../view-projection.mjs';
-import {createFiniteFluidHost} from '../finite-fluid-host.mjs';
-import {createFireProxySync} from '../fire-proxy-sync.mjs';
-import {createProxySnapshotRegistry} from '../proxy-snapshot.mjs';
+import {createViewProjection} from '../src/view-projection.mjs';
+import {createFiniteFluidHost} from '../src/finite-fluid-host.mjs';
+import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
+import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=source.indexOf('  function syncAuthoredWaterFlameTransport()');

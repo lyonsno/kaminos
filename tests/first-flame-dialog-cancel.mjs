@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInContext } from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { createWorkingScene } from '../working-scene.mjs';
-import { resolveFlameLightingRoute } from '../scene-authoring.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { createWorkingScene } from '../src/working-scene.mjs';
+import { resolveFlameLightingRoute } from '../src/scene-authoring.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = source.indexOf('async function addFirstFlameField(');
@@ -47,7 +47,7 @@ function fixture({ holdActivation = false, coldBoot = false } = {}) {
   };
   const context = {
     workingScene: createWorkingScene(),
-    // The fluid route is already up unless coldBoot; a scene without it boots it first (fire-boot.mjs).
+    // The fluid route is already up unless coldBoot; a scene without it boots it first (src/fire-boot.mjs).
     volumePrototype: coldBoot ? null : {},
     initKaminosVolumeRoute: () => { bootCalls++; return new Promise((resolve, reject) => {
       boot = { resolve: () => { context.volumePrototype = {}; resolve(); }, reject }; }); },

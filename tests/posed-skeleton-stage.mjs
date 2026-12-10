@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';import * as T from '../lib/three.core.js';
 import {createPosedSkeleton} from '../experiments/creature-motion/posed-skeleton.experiment.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';import {sceneContentBounds,frameSceneObjectRecord} from '../scene-frame-selected.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';import {sceneContentBounds,frameSceneObjectRecord} from '../src/scene-frame-selected.mjs';
 const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I}],data={manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:{frames:3,joints:1,skeleton:{fps:30,jointNames:['pelvis'],parents:[-1]},positions:[0,0,0,0,0,1,0,0,2],localRotations:[1,0,0,0,1,0,0,0,1,0,0,0]},source:{caseSha256:'a'.repeat(64)}};
 const scene=new T.Scene(),assets=[],edits=createSceneEdits({read:()=>null,write:()=>{}}),document={getElementById:()=>null,defaultView:{kaminosSceneEdits:edits,kaminosSelection:{set(){}}}};
 const session={attach:async root=>{scene.add(root);const asset={id:'object-'+assets.length,root};assets.push(asset);return asset;},redraw(){},setView(){},readView:()=>({position:[3,2,3],target:[0,0,0]}),dispose:async()=>{for(const a of assets)a.root.removeFromParent();}};

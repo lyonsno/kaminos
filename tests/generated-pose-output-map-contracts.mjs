@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url).pathname;
-const mapperPath = join(root, 'generated-pose-output-map.mjs');
+const mapperPath = join(root, 'tools/generated-pose-output-map.mjs');
 
-assert.ok(existsSync(mapperPath), 'generated-pose-output-map.mjs must provide pose-feature-to-output socket mapping');
+assert.ok(existsSync(mapperPath), 'tools/generated-pose-output-map.mjs must provide pose-feature-to-output socket mapping');
 
 const mapper = readFileSync(mapperPath, 'utf8');
 

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as optical from '../volume-optical-trace.mjs';
+import * as optical from '../src/volume-optical-trace.mjs';
 assert.equal(typeof optical.compareOpticalTraces,'function');
 const plan=optical.traceChunkPlan({firstRay:0,rayCount:1,sampleOffset:0,sampleCount:3,subdivisions:2,width:1,height:1,maxBytes:384});
 const a=new Float32Array(96);

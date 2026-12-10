@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAuthoringAssets} from '../authoring-assets.mjs';
+import {createAuthoringAssets} from '../src/authoring-assets.mjs';
 
 test('a selected generated asset opens its own retained TRELLIS history',async()=>{
   const opened=[];

@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,Matrix4,WebGPUCoordinateSystem} from '../lib/three.core.js';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createSplitIntegral,SPLIT_OPTICAL_WGSL} from '../volume-split-integral.mjs';
-import {particleAcquisitionData} from '../volume-particle-acquisition.mjs';
+import {createSplitIntegral,SPLIT_OPTICAL_WGSL} from '../src/volume-split-integral.mjs';
+import {particleAcquisitionData} from '../src/volume-particle-acquisition.mjs';
 
 test('off-center follow targets survive native UV, ray and depth reconstruction without vertical mirroring',async()=>{
  await withKaminosGpu(async({device:d})=>{

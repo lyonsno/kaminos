@@ -191,7 +191,7 @@ VOLUME_SETTINGS_PRESET_IDENTITY = "kaminos-volume-settings-preset-v2"
 VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY = "kaminos-volume-settings-preset-artifact-v2"
 VOLUME_SETTINGS_PRESET_SCHEMA_IDENTITY = "kaminos-volume-settings-preset-schema-v2"
 VOLUME_BASIN_PROMOTION_CLI = ROOT / "volume-basin-promotion-package.mjs"
-VOLUME_BASIN_DRIVE_SESSION_CLI = ROOT / "volume-basin-drive-session-cli.mjs"
+VOLUME_BASIN_DRIVE_SESSION_CLI = ROOT / "tools/volume-basin-drive-session-cli.mjs"
 
 
 def write_volume_basin_drive_session(store_path, session):
@@ -4570,6 +4570,16 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         # aliases and symlinks; refuse before SimpleHTTP opens the source.
         if self.refuse_sf3d_source(self.translate_path(self.path)):
             return None
+        # Older experiment modules and saved links can still request the flat URLs.
+        request = urlparse(self.path)
+        if re.fullmatch(r"/[\w.-]+\.mjs", request.path):
+            name = request.path[1:]
+            if not (ROOT / name).exists() and (ROOT / "src" / name).is_file():
+                self.send_response(307)
+                self.send_header("Location", "/src/" + self.path.lstrip("/"))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
         # SimpleHTTP supplies file lengths and the bodyless HEAD/304 rules.
         # Reuse those connections across the application module graph while
         # preserving no-store freshness and explicit client close requests.

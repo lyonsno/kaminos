@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostCorePath = join(root, 'finger-juice-host-core.js');
-const hostWitnessPath = join(root, 'finger-juice-host-witness.mjs');
+const hostWitnessPath = join(root, 'tools/finger-juice-host-witness.mjs');
 const indexPath = join(root, 'index.html');
 
 assert.ok(existsSync(hostCorePath), 'Kaminos native finger-juice host core exists');

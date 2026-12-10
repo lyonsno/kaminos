@@ -2,10 +2,10 @@
 // they persist with the scene (the load allowlist keeps them) and drive the GI proxy registry
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {checkedGiProxySetting,giProxySettingFor,DEFAULT_GI_PROXY_SETTING} from '../scene-gi-proxy-settings.mjs';
+import {checkedGiProxySetting,giProxySettingFor,DEFAULT_GI_PROXY_SETTING} from '../src/scene-gi-proxy-settings.mjs';
 import {getSceneObjectRecords} from '../scene-persistence-core.js';
 const normalizeSceneObjectRecord=record=>getSceneObjectRecords({version:10,objects:[record]})[0];
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
 
 test('a mesh object defaults to its GI proxy on at the 1000-face tier; other objects have no setting',()=>{
   assert.deepEqual(giProxySettingFor({type:'glb'}),{enabled:true,selection:{faces:1000}});
@@ -37,7 +37,7 @@ test('a disabled object holds no proxy and its handle says it is disabled',async
   assert.equal(registry.get(root).state,'disabled');assert.equal(registry.get(root).proxyRoot,null);
 });
 
-import {giProxySettingFromControls} from '../scene-gi-proxy-settings.mjs';
+import {giProxySettingFromControls} from '../src/scene-gi-proxy-settings.mjs';
 test('RENDER-02: inspector edits keep an existing error statistic; choosing By error fresh uses p95',()=>{
   const mean={enabled:true,selection:{maxError:.005,stat:'mean'}};
   assert.deepEqual(giProxySettingFromControls({enabled:false,detail:'error',maxError:'0.005'},mean),{enabled:false,selection:{maxError:.005,stat:'mean'}});

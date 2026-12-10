@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {createSceneSolidGeometryCache} from '../volume-scene-solid.mjs';
+import {createSceneSolidGeometryCache} from '../src/volume-scene-solid.mjs';
 import { readFileSync } from 'node:fs';
-import { voxelizeTriangleSolid, solidFieldIndex, trianglesFromSceneObject, sceneSolidRevision, packSolidTextureRows, countEmitterChemicalSupport, assertEffectiveSceneCollision } from '../volume-scene-solid.mjs';
+import { voxelizeTriangleSolid, solidFieldIndex, trianglesFromSceneObject, sceneSolidRevision, packSolidTextureRows, countEmitterChemicalSupport, assertEffectiveSceneCollision } from '../src/volume-scene-solid.mjs';
 
 const box = [
   [[-.25, -.25, -.25], [-.25, .25, -.25], [-.25, .25, .25]],

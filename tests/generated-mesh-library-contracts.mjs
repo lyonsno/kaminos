@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const app = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const witness = readFileSync(new URL('../sf3d-kiln-save-reopen-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/sf3d-kiln-save-reopen-witness.mjs', import.meta.url), 'utf8');
 assert.ok(/const GR_OUTPUT_ROOTS = \[[^\]]*'generated-meshes'/.test(app),
   'the cockpit must browse persisted generated meshes for later scene import');
 assert.ok(/function addGreenroomMeshActions[\s\S]*?greenroomImportMesh\(url, fileName, display\)/.test(app),
@@ -18,7 +18,7 @@ assert.ok(witness.includes('debugState().frameCount >= 3'),
 const out = mkdtempSync(join(tmpdir(), 'sf3d-reopen-failure-'));
 const prior = join(out, 'malformed.json');
 writeFileSync(prior, '{broken');
-const failed = spawnSync(process.execPath, [new URL('../sf3d-kiln-save-reopen-witness.mjs', import.meta.url).pathname,
+const failed = spawnSync(process.execPath, [new URL('../tools/sf3d-kiln-save-reopen-witness.mjs', import.meta.url).pathname,
   '--url', 'http://127.0.0.1:1/#scene=kiln.kaminos.json', '--out', out,
   '--puppeteer', '/absent/puppeteer.mjs', '--inference-report', prior], { encoding: 'utf8' });
 assert.notEqual(failed.status, 0, 'malformed prior receipt must fail');

@@ -59,8 +59,8 @@ test('World readout follows this draw resolution rather than the invalidated pri
 });
 
 test('shared transport initializes, advances and invalidates actual spatial guidance before binding',async()=>{
- const {opticalSteppingConfig,resolveOpticalStepping,raymarchAdaptivity}=await import('../volume-optical-native.mjs');
- const {createRayAllocationHistory}=await import('../volume-history-allocation.mjs');
+ const {opticalSteppingConfig,resolveOpticalStepping,raymarchAdaptivity}=await import('../src/volume-optical-native.mjs');
+ const {createRayAllocationHistory}=await import('../src/volume-history-allocation.mjs');
  globalThis.GPUBufferUsage??={STORAGE:128,COPY_DST:8,COPY_SRC:4,UNIFORM:64};
  const start=source.indexOf('  function renderSceneTransportHost('),body=source.slice(start,source.indexOf('\n  function ',start+3));
  const helperStart=source.indexOf('  function prepareFixedCountAllocation('),helper=helperStart<0?'':source.slice(helperStart,source.indexOf('\n  function ',helperStart+3));

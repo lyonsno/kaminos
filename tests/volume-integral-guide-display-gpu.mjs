@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createIntegralReconstruction} from '../volume-integral-reconstruction.mjs';
+import {createIntegralReconstruction} from '../src/volume-integral-reconstruction.mjs';
 test('guide inspection is source-bound, distinguishes optical components, and preserves held reconstruction',async()=>{
  await withKaminosGpu(async({device:d})=>{
   const n=11,h=createIntegralReconstruction(d),camera=new Float32Array(20),target=d.createTexture({size:[n,n],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});

@@ -4,13 +4,13 @@ import * as THREE from '../lib/three.webgpu.js';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {applySceneObjectTransformState,sceneObjectTransformState,getMaterialStateForObject} from '../scene-object-state.mjs';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
-import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
-import {FLAME_EMITTER_SOURCE} from '../scene-flame-emitter.mjs';
-const path=new URL('../scene-worker-fire-resources.mjs',import.meta.url);
+import {applySceneObjectTransformState,sceneObjectTransformState,getMaterialStateForObject} from '../src/scene-object-state.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
+import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
+import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
+import {FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
+const path=new URL('../src/scene-worker-fire-resources.mjs',import.meta.url);
 const api=await import(path).catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url===path.href)return {};throw error;});
 const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 const historicalBasin=JSON.parse(readFileSync(new URL('./fixtures/worker-fire-basin-1685273e.json',import.meta.url)));
@@ -125,7 +125,7 @@ test('actual authored water preview restores beside fire without allocating a wa
 
 test('ordinary and fire replacements update the actual inactive volume surface presentation',async()=>{
  const {createKaminosVolumePrototype}=await import('../volume-core.js');
- const {createOffscreenVolumeSurface}=await import('../volume-runtime-surface.mjs');
+ const {createOffscreenVolumeSurface}=await import('../src/volume-runtime-surface.mjs');
  const f=fixture({realLoader:true});f.input.payload.admission=null;
  const r=api.createSceneWorkerFireResources(f.input,{definitions:JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls,fetch:async url=>({ok:true,json:async()=>url.includes('schema')?schema:basin})});
  await r.initialize(f.ctx);let transparent=null;
@@ -253,8 +253,8 @@ test('worker inspector applies and reopens shared glow and source-owned inlet ed
 });
 
 test('changing selection between fire preview and release restores the original value and frees history',async()=>{
- const {createSceneEdits}=await import('../scene-edit-session.mjs');
- const {createSceneWorkerEditing}=await import('../scene-worker-editing.mjs');
+ const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+ const {createSceneWorkerEditing}=await import('../src/scene-worker-editing.mjs');
  const id='flame-field',key='volume-steps',scene={selection:{ids:[id],activeId:id},generation:1};
  let value=6;const edits=createSceneEdits({});
  const inspector={value:()=>({id,key,value}),write:next=>{value=next.value;},inspect:()=>({id,settings:{[key]:{value}}})};

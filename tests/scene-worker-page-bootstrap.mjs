@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const module=await import('../scene-worker-page-bootstrap.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-worker-page-bootstrap.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 test('a worker initialize acknowledgement cannot impersonate applied saved scene or preferences',()=>{
  assert.equal(typeof module.assertSceneWorkerStartup,'function');
  const admission={data:{objects:[{id:'authored'}]},plan:{}};
@@ -29,7 +29,7 @@ function fixture({retireFailure=false,sceneInput={data:{camera:{position:[1,2,3]
  return {instance,elements,listeners,input,config,requests,framed:()=>framed,disposed:()=>({controls:disposed,navigation:navDisposed})};
 }
 test('actual mount captures saved camera and clock inputs without creating a page renderer or scene copy',async()=>{
- const f=fixture();assert.equal(f.elements.size,5);assert.equal(f.config.entryUrl,'/scene-worker.entry.bundle.mjs');
+ const f=fixture();assert.equal(f.elements.size,5);assert.equal(f.config.entryUrl,'/src/scene-worker.entry.bundle.mjs');
  assert.deepEqual(f.config.initializePayload.camera.position,[1,2,3]);assert.deepEqual(f.config.initializePayload.camera.target,[0,1,0]);
  assert.equal(f.input.inputMode(),'mouse');assert.deepEqual(f.input.roots(),[]);
  f.config.beforeFrame();assert.equal(f.config.readCamera().aspect,2);

@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import * as burnTargetMod from '../burnable-target.mjs';
-import {createSceneBurnBody} from '../scene-burn-body.mjs';
-import {residentLightCoverage} from '../scene-resident-coverage.mjs';
-import {createFireShadowCasters} from '../fire-shadow-casters.mjs';
-import {createLocalSceneVisibility} from '../scene-local-visibility.mjs';
+import * as burnTargetMod from '../src/burnable-target.mjs';
+import {createSceneBurnBody} from '../src/scene-burn-body.mjs';
+import {residentLightCoverage} from '../src/scene-resident-coverage.mjs';
+import {createFireShadowCasters} from '../src/fire-shadow-casters.mjs';
+import {createLocalSceneVisibility} from '../src/scene-local-visibility.mjs';
 
 const {resolveBurnableTarget}=burnTargetMod;
 const object=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());object.add(mesh);

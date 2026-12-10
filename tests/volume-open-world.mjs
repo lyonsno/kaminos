@@ -3,13 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
-const transfer=readFileSync(new URL('../volume-pressure-resolution.mjs',import.meta.url),'utf8');
+const transfer=readFileSync(new URL('../src/volume-pressure-resolution.mjs',import.meta.url),'utf8');
 test('full projection timestamps finish on the lower-face correction',()=>{
   assert.match(core,/open \? \{ querySet: options.timestampWrites.querySet, beginningOfPassWriteIndex: options.timestampWrites.beginningOfPassWriteIndex \}/);
   assert.match(core,/openBoundary.encode\(encoder,true,options.timestampWrites/);
 });
 test('world timing cannot pass with absent or reversed stage timestamps',async()=>{
-  const {worldProfileWindows}=await import('../volume-pressure-resolution.mjs');
+  const {worldProfileWindows}=await import('../src/volume-pressure-resolution.mjs');
   assert.equal(typeof worldProfileWindows,'function');
   assert.deepEqual(worldProfileWindows([1000n,3000n,4000n,7000n]),{flowUs:2,materialUs:3});
   for(const values of [[0n,3000n,4000n,7000n],[1000n,3000n,0n,7000n],[1000n,3000n,4000n,2000n]])assert.equal(worldProfileWindows(values),null);

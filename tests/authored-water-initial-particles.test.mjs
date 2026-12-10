@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createLocalLiquidEmitterObject} from '../local-liquid-scene-object.mjs';
-import {createAuthoredWaterDrop} from '../authored-water-drop.mjs';
+import {createLocalLiquidEmitterObject} from '../src/local-liquid-scene-object.mjs';
+import {createAuthoredWaterDrop} from '../src/authored-water-drop.mjs';
 const transform={position:[.3,1,-.2],rotation:[.2,.4,.1],scale:[1.2,1.2,1.2]};
 const drop={width:.5,samplesPerUnit:16};
 const {object}=createLocalLiquidEmitterObject(THREE,{id:'initial',transform,settings:{schema:'kaminos.local-liquid-emitter.v1',mode:'finite_drop',baseRadius:.08,strength:1.15,rate:1200,drop}});

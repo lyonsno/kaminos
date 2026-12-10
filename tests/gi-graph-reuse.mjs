@@ -6,8 +6,8 @@ registerHooks({resolve(specifier,context,next){
  if(specifier==='three/tsl')return {url:new URL('../lib/three.tsl.js',import.meta.url).href,shortCircuit:true};
  return next(specifier,context);
 }});
-const {default:History}=await import('../scene-gi-history.mjs');
-const {default:Filter}=await import('../scene-lighting-filter.mjs');
+const {default:History}=await import('../src/scene-gi-history.mjs');
+const {default:Filter}=await import('../src/scene-lighting-filter.mjs');
 const {default:SSGI}=await import('../lib/addons/tsl/display/SSGINode.js');
 const {PerspectiveCamera,TSL}=await import('../lib/three.webgpu.js');
 for(const Type of [History,Filter,SSGI]) {

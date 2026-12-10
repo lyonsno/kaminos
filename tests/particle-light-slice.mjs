@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveDirectionalProfile,compareSliceSections,readOpticalAtlas,packLightSliceView} from '../particle-light-slice.mjs';
+import {resolveDirectionalProfile,compareSliceSections,readOpticalAtlas,packLightSliceView} from '../src/particle-light-slice.mjs';
 
 test('emitter light loses transmission downstream while local emission is attenuated only by later sections',()=>{
  const profile=resolveDirectionalProfile([0,0,0,Math.log(2), 2,0,0,0, 0,0,0,Math.log(4)],{incoming:[8,0,0],native:true});

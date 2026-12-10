@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createBurnableSelection} from '../burnable-selection.mjs';
+import {createBurnableSelection} from '../src/burnable-selection.mjs';
 const root=()=>new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
 const objects=[{id:'bear',object:root()},{id:'cube',object:root()},{id:'empty',object:new THREE.Group()}],events=[];
 const selection=createBurnableSelection({objects:()=>objects,create:async id=>({read:()=>({id}),dispose:async()=>events.push('dispose:'+id)})});

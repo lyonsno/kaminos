@@ -20,7 +20,7 @@ writeFileSync(variantPath, JSON.stringify({
 }, null, 2));
 
 const result = spawnSync(process.execPath, [
-  'volume-render-pair-corpus.mjs',
+  'tools/volume-render-pair-corpus.mjs',
   '--dry-run',
   '--out-root', outRoot,
   '--manifest', manifestPath,
@@ -66,7 +66,7 @@ writeFileSync(heldLeasePath, JSON.stringify({
 }, null, 2));
 
 const heldResult = spawnSync(process.execPath, [
-  'volume-render-pair-corpus.mjs',
+  'tools/volume-render-pair-corpus.mjs',
   '--dry-run',
   '--out-root', join(workDir, 'held-out-root'),
   '--manifest', heldManifestPath,

@@ -1,6 +1,6 @@
 import {Box3,Vector3} from '../lib/three.core.js';
-import {createBurnRegionBodiesGpu} from '../burn-region-bodies-gpu.mjs';
-import {remainingBurnBody} from '../burn-fracture-core.mjs';
+import {createBurnRegionBodiesGpu} from '../src/burn-region-bodies-gpu.mjs';
+import {remainingBurnBody} from '../src/burn-fracture-core.mjs';
 
 export async function probeLiveBodies(){
  const adapter=await navigator.gpu.requestAdapter();

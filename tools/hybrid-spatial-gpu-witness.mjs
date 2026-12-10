@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {reducePointRegionsReference} from '../scene-point-regions.mjs';
+import {reducePointRegionsReference} from '../src/scene-point-regions.mjs';
 const [url,out]=process.argv.slice(2);
 assert(url&&out,'runtime URL and output directory required');await fs.mkdir(out,{recursive:true});
 const report={status:'running',phase:'launch',url,executable:process.env.KAMINOS_TEST_BROWSER,fixtures:[]};
@@ -23,7 +23,7 @@ try{
  });
  report.phase='native-reduction';await save();
  report.signal=await page.evaluate(async ({fixtures,trajectory})=>{
-  const {createPointRegions}=await import('/scene-point-regions.mjs');
+  const {createPointRegions}=await import('/src/scene-point-regions.mjs');
   const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('native GPU required');
   const info={vendor:adapter.info.vendor,architecture:adapter.info.architecture,description:adapter.info.description};if(/swiftshader/i.test(JSON.stringify(info)))throw Error('fallback GPU');
   const device=await adapter.requestDevice(),errors=[],rows=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');

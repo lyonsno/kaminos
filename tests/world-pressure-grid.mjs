@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {worldSmokePlan, createWorldSmoke} from '../volume-world-smoke.mjs';
+import {worldSmokePlan, createWorldSmoke} from '../src/volume-world-smoke.mjs';
 
 test('pressure allocation has its own resolution without changing velocity, material or bounds',()=>{
  const base=worldSmokePlan({flow:16,material:32,extent:3});

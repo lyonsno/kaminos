@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group} from '../lib/three.core.js';
-import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
+import {createParticlePacketLighting} from '../src/particle-packet-lighting.mjs';
 
 test('an unchanged held observation becomes available again after a transient material miss',async()=>{
  globalThis.GPUBufferUsage??={STORAGE:128,COPY_DST:8};

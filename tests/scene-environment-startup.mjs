@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
-import {applySceneEnvironmentMap} from '../scene-environment-map.mjs';
+import {applySceneEnvironmentMap} from '../src/scene-environment-map.mjs';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX || new URL('../index.html',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('async function loadEnvironment('),source.indexOf('\nfunction applyEnvMap('));

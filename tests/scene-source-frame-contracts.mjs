@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as source from '../scene-volume-source.mjs';
+import * as source from '../src/scene-volume-source.mjs';
 
 assert.equal(typeof source.prepareSceneSourceFrame, 'function', 'shared source requires a submit-before-host frame boundary');
 const events = [];

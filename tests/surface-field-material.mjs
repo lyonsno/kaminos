@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Mesh,Group,BufferGeometry,Float32BufferAttribute,MeshStandardMaterial} from '../lib/three.core.js';
-import {installSurfaceFieldMaterials} from '../surface-field-material.mjs';
+import {installSurfaceFieldMaterials} from '../src/surface-field-material.mjs';
 
 test('raw field material preserves local PBR attributes and restores the source',()=>{
  const geometry=new BufferGeometry();geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));

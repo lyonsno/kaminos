@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as filter from '../fire-shadow-filter.mjs';
+import * as filter from '../src/fire-shadow-filter.mjs';
 assert.equal(typeof filter.cubeComparisonFootprint,'function','solid shadow taps need a comparison footprint at cubemap texel boundaries');
 const resolution=8;
 const visibility=ray=>filter.cubeComparisonFootprint(ray,resolution).reduce((sum,t)=>sum+t.weight*(t.direction[0]>=0?1:0),0);

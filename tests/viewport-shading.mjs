@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedViewportDisplay,viewportShortcut,VIEWPORT_SHADING_TOGGLE_HTML} from '../viewport-display-settings.mjs';
-import {createViewportShading} from '../viewport-shading.mjs';
+import {checkedViewportDisplay,viewportShortcut,VIEWPORT_SHADING_TOGGLE_HTML} from '../src/viewport-display-settings.mjs';
+import {createViewportShading} from '../src/viewport-shading.mjs';
 
 const node=(props={},children=[])=>({...props,userData:props.userData??{},children,traverse(fn){fn(this);for(const child of this.children)child.traverse(fn);}});
 const wire={name:'wire',wireframe:true};

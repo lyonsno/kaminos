@@ -1,5 +1,9 @@
 # Kaminos Agent Guidance
 
+## Repository layout
+
+Workbench ES modules and worker entries live in `src/`. Node command-line tools and witnesses live in `tools/`. The root retains established CLI entry points, including `scene-object-witness.mjs` for the revision hub. Experiments live in `experiments/` and tests in `tests/`.
+
 ## Start Visual Work In The Shared Workbench
 
 For work understood by viewing, manipulating or comparing a scene over time,
@@ -70,7 +74,7 @@ motion or material loss.
 
 ## Scene Lighting Default (SSGI)
 
-Kaminos uses **SSGI (`mode: 'combined'` in `scene-gi.mjs` and `scene-gi-settings.mjs`)** by default, not standalone GTAO (`mode: 'gtao'` in `scene-ao-depth.mjs`). In `mode: 'combined'`, opaque scene geometry renders in two passes per frame: `SSGI opaque linear source` (`samples: 0`, exporting linear color, view normal, and cached `SceneSurfaceLighting` irradiance) and `SSGI material receiving` (`beauty`). When profiling or optimizing scene rendering, materials, or procedural geometry, target the default SSGI (`mode: 'combined'`) route rather than only standalone GTAO.
+Kaminos uses **SSGI (`mode: 'combined'` in `src/scene-gi.mjs` and `src/scene-gi-settings.mjs`)** by default, not standalone GTAO (`mode: 'gtao'` in `src/scene-ao-depth.mjs`). In `mode: 'combined'`, opaque scene geometry renders in two passes per frame: `SSGI opaque linear source` (`samples: 0`, exporting linear color, view normal, and cached `SceneSurfaceLighting` irradiance) and `SSGI material receiving` (`beauty`). When profiling or optimizing scene rendering, materials, or procedural geometry, target the default SSGI (`mode: 'combined'`) route rather than only standalone GTAO.
 
 ## Feature Branch Ancestry
 

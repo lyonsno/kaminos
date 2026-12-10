@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 const {THREE,createSceneAppearanceResources,SCENE_HDR_PRESETS}=await loadSceneAppearance();
 function appearance(options){
  return createSceneAppearanceResources({THREE,readRenderer:()=>({}),readPMREM:()=>null,readEntries:()=>[],
   readStudio:()=>({}),readLighting:()=>({}),environmentState:createSceneEnvironmentState({presets:SCENE_HDR_PRESETS}),...options});
 }
-import {applySceneEnvironmentMap} from '../scene-environment-map.mjs';
-import {applySceneEnvironmentBackground} from '../scene-environment-background.mjs';
+import {applySceneEnvironmentMap} from '../src/scene-environment-map.mjs';
+import {applySceneEnvironmentBackground} from '../src/scene-environment-background.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('upgrading the environment preserves scene material versions and the authored intensity',()=>{
  const material=new THREE.MeshStandardMaterial(),root=new THREE.Mesh(new THREE.BoxGeometry(),material);

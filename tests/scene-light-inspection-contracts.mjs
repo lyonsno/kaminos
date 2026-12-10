@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {progressiveSourcePoint,sourceRaySample,integrateCellRay} from '../scene-source-aware.mjs';
-import {inspectSourceRays,validateInspectionSnapshot} from '../scene-light-inspection.mjs';
-import {deriveSourceGuide,sourceGuideRaySample} from '../scene-source-guide.mjs';
+import {progressiveSourcePoint,sourceRaySample,integrateCellRay} from '../src/scene-source-aware.mjs';
+import {inspectSourceRays,validateInspectionSnapshot} from '../src/scene-light-inspection.mjs';
+import {deriveSourceGuide,sourceGuideRaySample} from '../src/scene-source-guide.mjs';
 // Analytic chord/PDF, independent of the sampler being replayed.
 for(const [height,pdf,output,guidedMode] of [[2,13/12,24/13,false],[6,19/4,24/19,true]]){
  const dimensions=[2,height,2],sourceDomain={lo:[-1,-1,-1],hi:[1,height-1,1]};

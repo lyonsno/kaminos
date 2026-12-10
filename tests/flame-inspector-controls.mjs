@@ -3,8 +3,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import * as optical from '../volume-optical-native.mjs';
-import * as flame from '../flame-authoring.mjs';
+import * as optical from '../src/volume-optical-native.mjs';
+import * as flame from '../src/flame-authoring.mjs';
 
 test('the contextual inspector includes current appearance, structure, motion and raymarch controls once',()=>{
   const ids=flame.FLAME_PROPERTY_GROUPS.flatMap(group=>group.fields.map(([id])=>id));
@@ -72,7 +72,7 @@ test('physics material status cannot promote a requested or stale mode into effe
 
 
 test('actual inspector synchronization follows effective fallback and marks unmatched receipts pending',()=>{
-  const sourceText=fs.readFileSync(new URL('../flame-authoring.mjs',import.meta.url),'utf8');
+  const sourceText=fs.readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8');
   const body=sourceText.slice(sourceText.indexOf('function syncField(force=false)'),sourceText.indexOf('const eventName=',sourceText.indexOf('function syncField(force=false)')));
   const resolved=optical.resolveOpticalStepping(optical.opticalSteppingConfig({mode:'numerical'}),{emissive:true,exterior:true});
   const fallback={...resolved,effective:resolved.mode}; // Runtime publishes the effective mode after resolution.

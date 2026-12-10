@@ -1,10 +1,10 @@
 // kaminos-test: node
-import {readVolumeRuntimeControlValues} from '../volume-runtime-control-values.mjs';
+import {readVolumeRuntimeControlValues} from '../src/volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { collectVolumeCockpitControlElements, VOLUME_COCKPIT_CONTROL_ROOT_IDS } from '../volume-cockpit-layout.mjs';
-import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from '../volume-scene-ontology.mjs';
+import { collectVolumeCockpitControlElements, VOLUME_COCKPIT_CONTROL_ROOT_IDS } from '../src/volume-cockpit-layout.mjs';
+import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
 
 assert.equal(DEFAULT_VOLUME_SCENE, 'flame');
 for (const previous of ['tall_plume', 'compact_plume', 'canonical_plume', 'bonfire_plume']) {
@@ -26,7 +26,7 @@ for (const id of ['volume-scene', 'volume-canonical-spread', 'volume-canonical-c
 }
 console.log('single simulator admission and retired scene inventory: OK');
 
-const sweep = await readFile(new URL('../volume-sweep.mjs', import.meta.url), 'utf8');
+const sweep = await readFile(new URL('../tools/volume-sweep.mjs', import.meta.url), 'utf8');
 const checkExact = vm.runInNewContext('(' + sweep.match(/function checkExact\([^]*?\n\}/)[0] + ')', {
   normalizeVolumeScene,
   throwSweepFailure: (_code, _phase, message) => { throw new Error(message); },

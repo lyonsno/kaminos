@@ -1,17 +1,17 @@
 // kaminos-test: node
-import {rayHistorySettings} from '../volume-history-allocation.mjs';
-import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../volume-world-calibration.mjs';
+import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
+import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
 const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
-import {GRID_TUNING_FIELDS} from '../volume-grid-tuning.mjs';
-import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../volume-adaptive-material-controls.mjs';
+import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
+import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyVolumeEmitterFamilyRuntime, resolveVolumeCoreEmitterSource } from '../volume-emitter-runtime.mjs';
+import { applyVolumeEmitterFamilyRuntime, resolveVolumeCoreEmitterSource } from '../src/volume-emitter-runtime.mjs';
 import { resolveImmersedSourceConfig } from '../volume-core.js';
 import { flamePoseToDomain, flamePoseFromImmersedControls, flameEmitterFrame,
-  updateFlameEmitterSupportOutline } from '../scene-flame-emitter.mjs';
+  updateFlameEmitterSupportOutline } from '../src/scene-flame-emitter.mjs';
 import * as THREE from '../lib/three.core.js';
-import { flameEmissionControlApplies } from '../flame-authoring.mjs';
+import { flameEmissionControlApplies } from '../src/flame-authoring.mjs';
 
 // Doctor's landed 1e09d042 contract: centre is in domain coordinates, direction
 // is yaw/pitch degrees, and positive supply requires converged open top.
@@ -89,7 +89,7 @@ test('new source properties exclude old analytic knobs, while legacy source cont
 // clamp list names the scaled radius that will actually run.
 test('whole-settings check clamps apertures outside the scaled source contract and reports them', async () => {
   const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
-  const {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusClamp}=await import('../scene-flame-emitter.mjs');
+  const {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusClamp}=await import('../src/scene-flame-emitter.mjs');
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const grab=name=>html.slice(html.indexOf(`function ${name}(`)).split('\n}')[0]+'\n}';
   let current;const controls={'volume-emitter-source-law':{tagName:'SELECT',options:[{value:'immersed-source'}]},'volume-immersed-radius':{tagName:'INPUT',type:'range',min:'.02',max:'.5'}};

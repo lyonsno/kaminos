@@ -4,7 +4,7 @@
 // view is orbited away (Auto Perspective), while one chosen explicitly stays.
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createViewProjection} from '../view-projection.mjs';
+import {createViewProjection} from '../src/view-projection.mjs';
 
 const camera=new THREE.PerspectiveCamera(40,1.5,.01,100),target=new THREE.Vector3(0,0,0);
 camera.position.set(0,0,5);camera.lookAt(target);camera.updateMatrixWorld(true);camera.updateProjectionMatrix();

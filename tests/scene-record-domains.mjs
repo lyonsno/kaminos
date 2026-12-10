@@ -2,16 +2,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../lib/three.core.js';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
 import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
-import {sceneRecordDomains} from '../scene-record-domains.mjs';
-import {restorePromptRelief} from '../inference-kiln-record.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
+import {sceneRecordDomains} from '../src/scene-record-domains.mjs';
+import {restorePromptRelief} from '../src/inference-kiln-record.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 
-// Actual source shape from Dark Side's reviewed inference-kiln-record.mjs@9add5e70.
+// Actual source shape from Dark Side's reviewed src/inference-kiln-record.mjs@9add5e70.
 // A small complete triangle exercises the same BufferGeometry decoder contract.
 function relief() {
   const geometry=new THREE.BufferGeometry();

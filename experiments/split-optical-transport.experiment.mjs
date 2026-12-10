@@ -1,4 +1,4 @@
-import {splitIntegralSettings} from '../volume-split-integral.mjs';
+import {splitIntegralSettings} from '../src/volume-split-integral.mjs';
 export default {
  id:'split-optical-transport',title:'Retained optical contributions',
  async create({host,inputs={},record,updateInputs}){

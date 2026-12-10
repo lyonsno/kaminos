@@ -24,9 +24,9 @@ history** reuses the captured coordinates; it does not restart generation.
 
 ## Storage and integration
 
-`authoring-trellis-history.mjs` consumes model preview events through the app's
+`src/authoring-trellis-history.mjs` consumes model preview events through the app's
 existing foreground service and presents retained GPU coordinates with
-`trellis-voxel-view.mjs`. Coordinates stay on the GPU for live display. A separate,
+`src/trellis-voxel-view.mjs`. Coordinates stay on the GPU for live display. A separate,
 optional readback retains the complete coordinates for later replay, outside
 model completion and its pending-read bookkeeping.
 

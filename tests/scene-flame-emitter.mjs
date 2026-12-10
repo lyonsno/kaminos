@@ -2,8 +2,8 @@ import {sceneContext,runInSceneContext,composePageSceneLifecycle} from './helper
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../scene-persistence-core.js';
-import { createSceneEdits } from '../scene-edit-session.mjs';
-import { flamePoseInDomain,effectiveFlameDomainControls } from '../scene-flame-emitter.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -94,7 +94,7 @@ test('clearing a scene removes its old flame member before the next scene saves'
   const removed=[];
   const context={activeSceneComposition:{flame:{presetId:'old'}},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
     authoringControlSessions:[],sceneControlHistory:null,assemblyProxies:new Map(),assemblyEditTargets:new Set(),authoredBurnerBeds:new Map(),FLAME_EMITTER_TYPE:'flame-emitter',scenePlacementTools:null,sceneMutationToken:0,sceneObjects:[flame],localLiquidDomainGuide:null,flameDomainGuide:null,
-    sceneLoadRequests:(await import('../scene-load-generation.mjs')).createSceneLoadRequests(),sceneMembershipEditTargets:new Set(),localLiquidGeneration:0,localLiquidHost:null,
+    sceneLoadRequests:(await import('../src/scene-load-generation.mjs')).createSceneLoadRequests(),sceneMembershipEditTargets:new Set(),localLiquidGeneration:0,localLiquidHost:null,
     scene:{remove:object=>removed.push(object)},disposeObjectTree:()=>{},
     greenroomPreviewState:null,currentMesh:null,sceneGroups:[],activeSceneObjectId:flame.id,
     activeSceneGroupId:null,glbSourceScene:null,transformControls:null,

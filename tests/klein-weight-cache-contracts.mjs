@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gzipSync} from 'node:zlib';
 import {KleinPipeline} from '../models/flux2-klein/klein-pipeline.js';
-import {createAuthoringImagePipeline} from '../authoring-image-generation.mjs';
+import {createAuthoringImagePipeline} from '../src/authoring-image-generation.mjs';
 
 const payload=Uint8Array.of(7,8,9,10),bundle={file:'weight.bin',bytes:4,sha256:'fixture-digest'};
 const urls={textEncoderUrl:'https://weights.test/te',transformerUrl:'https://weights.test/dit',vaeUrl:'https://weights.test/vae'};

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import {execFileSync} from 'node:child_process';import {webcrypto,createHash}from 'node:crypto';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';
-import {runTrellisInPage,createTrellisPageAuthoringGeneration}from '../authoring-trellis-page.mjs';
-import {createTrellisAuthoringPersistence} from '../authoring-trellis-persistence.mjs';
-const operation=await fs.readFile(new URL('../authoring-trellis-operation.mjs',import.meta.url),'utf8');
+import {runTrellisInPage,createTrellisPageAuthoringGeneration}from '../src/authoring-trellis-page.mjs';
+import {createTrellisAuthoringPersistence} from '../src/authoring-trellis-persistence.mjs';
+const operation=await fs.readFile(new URL('../src/authoring-trellis-operation.mjs',import.meta.url),'utf8');
 const decoration=operation.slice(operation.indexOf('      // Decoding succeeded and mesh finishing failed:'),operation.indexOf('      if(error?.trellisCapture)'));
 const fields=()=>({decode:{vertices:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2])},materialFields:{features:new Float32Array([1,-1,.5,0,.8,1]),coordinates:new Int32Array([800,900,1000]),resolution:1024}});
 async function actualFinishingFailure(inputs){
@@ -44,14 +44,14 @@ with tempfile.TemporaryDirectory() as d:
  await assert.rejects(service.run({source:'/original.png',label:'elbow'}),/UV unwrap failed/);
  if(retry){assert.equal(service.busy(),true,'raw inputs remain pending after failed storage');diskFails=false;await service.retryPersistence();}
  assert.equal(stored.length,1,'a recovery artifact is stored even without either finished export');assert.equal(runs,1);
- const {decodeTrellisReconstruction}=await import('../trellis-reconstruction.mjs');
+ const {decodeTrellisReconstruction}=await import('../src/trellis-reconstruction.mjs');
  const restored=decodeTrellisReconstruction(stored[0].glb);assert.deepEqual(restored.levelInputs,inputs);
  assert.deepEqual(stored[0].generation.receiptValidation.checks,['route-released','raw-reconstruction-glb-encoded']);assert.equal(stored[0].generation.runId,'run-raw');assert.equal(stored[0].generation.input.source,'/original.png');assert.equal(stored[0].generation.meshFinishing.status,'failed');
  assert.equal(service.read().status,'failed');assert.match(service.read().error,/UV unwrap failed/);assert.equal(service.busy(),false);
 });
 
 test('recovery copies offset array views losslessly and rejects unknown schemas',async()=>{
- const {encodeTrellisReconstruction,decodeTrellisReconstruction}=await import('../trellis-reconstruction.mjs');
+ const {encodeTrellisReconstruction,decodeTrellisReconstruction}=await import('../src/trellis-reconstruction.mjs');
  const original=fields(),offsetCopy=(T,a)=>{const backing=new T(a.length+4);backing.set(a,2);return backing.subarray(2,2+a.length);};
  original.decode.vertices=offsetCopy(Float32Array,original.decode.vertices);original.decode.triangles=offsetCopy(Uint32Array,original.decode.triangles);
  original.materialFields.features=offsetCopy(Float32Array,original.materialFields.features);original.materialFields.coordinates=offsetCopy(Int32Array,original.materialFields.coordinates);
@@ -63,7 +63,7 @@ test('recovery copies offset array views losslessly and rejects unknown schemas'
 });
 
 test('raw recovery stays a viewable GLB for the existing Three loader',async()=>{
- const {encodeTrellisReconstruction}=await import('../trellis-reconstruction.mjs');
+ const {encodeTrellisReconstruction}=await import('../src/trellis-reconstruction.mjs');
  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
  const glb=encodeTrellisReconstruction(fields());
  const parsed=await new GLTFLoader().parseAsync(glb,'');let mesh;parsed.scene.traverse(o=>{if(o.isMesh)mesh=o;});

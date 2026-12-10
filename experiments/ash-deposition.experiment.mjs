@@ -1,7 +1,7 @@
 import {Group,Mesh,Box3,Vector3,BufferGeometry,Float32BufferAttribute,MeshStandardMaterial,SphereGeometry} from '../lib/three.core.js';
 import {AshDeposit} from '../ash/deposit.mjs';
 import {ashBlockSurface} from '../ash/surface.mjs';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
 
 const kilnSha='f8e6ce918e3e5cf234d186724dc21b40b3f9cf7cbc9e776000cf55f24801c91b';
 const cellSize=.06,grid=64,scale=grid*cellSize/2;

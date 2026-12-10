@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {writeFile} from 'node:fs/promises';
-import {createWorldSmoke, worldSmokePlan, intermediateSmokePlan} from '../volume-world-smoke.mjs';
+import {createWorldSmoke, worldSmokePlan, intermediateSmokePlan} from '../src/volume-world-smoke.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 
 // Tiny production dispatches, including transport, pressure restriction, Jacobi,

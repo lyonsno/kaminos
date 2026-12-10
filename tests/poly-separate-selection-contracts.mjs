@@ -2,8 +2,8 @@
 // Separate > Selection on a GLB: the selected faces leave as one mesh, the rest stays as another,
 // both keep the source material and node placement, and nothing is lost or invented.
 import assert from 'node:assert/strict';
-import {encodeGlb,parseGlb,readTrianglePrimitives} from '../poly-glb-io.mjs';
-import {moveOrigin,separateSelection} from '../poly-separate-selection.mjs';
+import {encodeGlb,parseGlb,readTrianglePrimitives} from '../src/poly-glb-io.mjs';
+import {moveOrigin,separateSelection} from '../src/poly-separate-selection.mjs';
 
 // A strip of two quads (four triangles) placed by a rotating, moving node.
 const positions=new Float32Array([0,0,0, 1,0,0, 2,0,0, 0,1,0, 1,1,0, 2,1,0]),uvs=new Float32Array([0,0, .5,0, 1,0, 0,1, .5,1, 1,1]);

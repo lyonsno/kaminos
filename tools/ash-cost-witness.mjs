@@ -1,5 +1,5 @@
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {resolve} from 'node:path';import {createHash} from 'node:crypto';import assert from 'node:assert/strict';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';import {validateAshCostReport} from './ash-cost-contracts.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';import {validateAshCostReport} from './ash-cost-contracts.mjs';
 const args=new Map();for(let i=2;i<process.argv.length;i+=2)args.set(process.argv[i],process.argv[i+1]);
 const out=resolve(args.get('--out')),repo=resolve(args.get('--repo')),origin=args.get('--url'),mode=args.get('--mode')??'cells',width=Number(args.get('--width')??7.68),samples=Number(args.get('--samples')??12);
 mkdirSync(out,{recursive:true});const r={status:'running',phase:'source',route:'shared-webgpu-pass-timestamps',requested:{mode,width,samples},errors:[],consoleErrors:[],cases:{}};let browser,page;const save=()=>writeFileSync(out+'/report.json',JSON.stringify(r,null,2));save();

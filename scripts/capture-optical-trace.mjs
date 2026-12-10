@@ -5,10 +5,10 @@ import {once} from 'node:events';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {getSceneObjectRecords} from '../scene-persistence-core.js';
-import {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE} from '../scene-fire-domain.mjs';
-import {validateTraceSpecialization,compareOpticalTraces} from '../volume-optical-trace.mjs';
+import {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE} from '../src/scene-fire-domain.mjs';
+import {validateTraceSpecialization,compareOpticalTraces} from '../src/volume-optical-trace.mjs';
 import {VOLUME_UNIFORM_FLOATS} from '../volume-core.js';
 
 const [root,input,out,portText,subdivisionText]=process.argv.slice(2);

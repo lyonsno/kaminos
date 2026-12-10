@@ -11,7 +11,7 @@ import {
   buildAssetArrivalProjectionPlan,
   compileAssetArrivalProjections,
   validateAssetArrivalProjectionReport,
-} from '../asset-arrival-projection-compiler-core.mjs';
+} from '../tools/asset-arrival-projection-compiler-core.mjs';
 import { createPng } from './png-fixture.mjs';
 
 const hash = digit => digit.repeat(64);

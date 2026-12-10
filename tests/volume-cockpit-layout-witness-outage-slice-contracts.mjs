@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   TerminalWitnessError,
   auditBrowserEvents,
-} from '../volume-cockpit-layout-witness-contract.mjs';
+} from '../tools/volume-cockpit-layout-witness-contract.mjs';
 
 const expectedStoreUrl = 'http://example.test/api/volume-cockpit-layouts';
 

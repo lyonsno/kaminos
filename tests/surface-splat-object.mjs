@@ -2,13 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BoxGeometry,Mesh,MeshStandardMaterial,Raycaster,Vector3} from '../lib/three.core.js';
-import {createSurfaceSplatObject} from '../surface-splat-object.mjs';
-import {createResidentSolidMeshes} from '../scene-solid-gpu.mjs';
-import {sceneContentBounds} from '../scene-frame-selected.mjs';
-import {trianglesFromSceneObject} from '../volume-scene-solid.mjs';
+import {createSurfaceSplatObject} from '../src/surface-splat-object.mjs';
+import {createResidentSolidMeshes} from '../src/scene-solid-gpu.mjs';
+import {sceneContentBounds} from '../src/scene-frame-selected.mjs';
+import {trianglesFromSceneObject} from '../src/volume-scene-solid.mjs';
 import * as T from '../lib/three.core.js';
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
-import {createSceneBeautyLodController} from '../scene-lod-budget.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {createSceneBeautyLodController} from '../src/scene-lod-budget.mjs';
 
 const payload=()=>({data:new Float32Array([0,0,0,0,0,1,.8,.3,.1,0,.5,1]),meta:{count:1,stride:12,radius:.03},footprints:new Float32Array([1,0,0,.06,0,1,0,.06])});
 test('scene consumers see the placed source shape, not fullscreen resolve triangles',()=>{

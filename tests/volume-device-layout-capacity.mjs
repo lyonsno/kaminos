@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import {createSplitIntegral} from '../volume-split-integral.mjs';
-import { createDistributedSmokeBindings } from '../scene-smoke-reconstruction.mjs';
+import {createSplitIntegral} from '../src/volume-split-integral.mjs';
+import { createDistributedSmokeBindings } from '../src/scene-smoke-reconstruction.mjs';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const ensureGpuStart = source.indexOf('async function ensureGpu()');

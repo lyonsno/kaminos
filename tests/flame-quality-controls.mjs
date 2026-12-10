@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0);return html.slice(a,html.indexOf('\n}',a)+2);};
 test('quality tab contains simulation and sampling in distinct groups without duplicate aliases',()=>{
@@ -18,7 +18,7 @@ test('screen resolution has one exact full-range value rather than a hidden effe
  ctx.setVolumeRenderScaleControlValue(1);assert.equal(control.value,'1');
 });
 
-import {flameControlDisplayValue,flameControlSourceValue} from '../flame-authoring.mjs';
+import {flameControlDisplayValue,flameControlSourceValue} from '../src/flame-authoring.mjs';
 test('screen percentage converts at the UI boundary while saved rendering keeps fractional scale',()=>{
  assert.equal(flameControlDisplayValue('volume-render-scale',.735),73.5);
  assert.equal(flameControlSourceValue('volume-render-scale',73.5),.735);
@@ -26,7 +26,7 @@ test('screen percentage converts at the UI boundary while saved rendering keeps 
  assert.equal(flameControlDisplayValue('volume-adaptive-rays',.45),.45);
 });
 
-import * as flameControls from '../flame-authoring.mjs';
+import * as flameControls from '../src/flame-authoring.mjs';
 test('an unbounded radius retains its value and expands the slider extent',()=>{
  const source={min:'.02',max:'.5',value:'135.764753512356',cloneNode(){return{...this};}};
  flameControls.syncFlameRangeBounds(source,{min:.01,max:null});

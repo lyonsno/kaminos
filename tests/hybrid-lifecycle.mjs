@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {mountDistributedSceneRadiance} from '../scene-hybrid-radiance.mjs';
-import {fireShadowSceneRoute} from '../fire-shadow-scene-settings.mjs';
+import {mountDistributedSceneRadiance} from '../src/scene-hybrid-radiance.mjs';
+import {fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};
 globalThis.GPUTextureUsage={STORAGE_BINDING:1,TEXTURE_BINDING:2,COPY_SRC:4};
 const passes=[],uploads=[],pipelines=[];
@@ -258,7 +258,7 @@ queuedChange();assert.notEqual(mesh.material.customProgramCacheKey(),beforeQueue
 compileRelease();await queued.whenRebuilt();queued.dispose();
 
 // Public retry must resume the failed flame owner as well as shared compilation.
-const {createLightingPreparation}=await import('../scene-lighting-compile.mjs');
+const {createLightingPreparation}=await import('../src/scene-lighting-compile.mjs');
 let failShared=true,composed;
 const owner=createLightingPreparation({hold(){},compile:async()=>{if(failShared)throw Error('composed pipeline rejection');},
  recover:()=>composed.debugState().status==='lighting-compile-failed'?composed.retryRebuild():undefined});
@@ -277,7 +277,7 @@ composed.dispose();
 // Parallel wrong-object check: a TRELLIS surfel object with a loaded GI proxy must succeed in hybrid prepare(field)
 // (including localVisibility.snapshot(scene)) and build smoke visibility from the stunt-double proxy rather than
 // throwing static-light-dynamic-caster on SurfelChunkMesh (InstancedMesh).
-const {createSurfelObject}=await import('../trellis-surfels.mjs');
+const {createSurfelObject}=await import('../src/trellis-surfels.mjs');
 const surfelHolder=new THREE.Group();
 const surfelRoot=createSurfelObject(THREE,{
   resolution:16,radiusVoxels:1.5,count:2,

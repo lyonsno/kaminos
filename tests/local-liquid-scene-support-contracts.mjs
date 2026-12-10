@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {defaultLocalLiquidSetup,normalizeLocalLiquidSetup} from '../local-liquid-setup.mjs';
+import {defaultLocalLiquidSetup,normalizeLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
 assert.equal(defaultLocalLiquidSetup().support,'scene_primitives','new authored water must not acquire the fixed playground');
 assert.equal(normalizeLocalLiquidSetup({...defaultLocalLiquidSetup(),support:'retained_analytical_basin'}).support,'retained_analytical_basin','explicit legacy scenes remain reconstructible');
-const {sceneLiquidCollider,sceneLiquidDistance,packSceneLiquidColliders,SCENE_LIQUID_SUPPORT_WGSL}=await import('../scene-liquid-support.mjs');
+const {sceneLiquidCollider,sceneLiquidDistance,packSceneLiquidColliders,SCENE_LIQUID_SUPPORT_WGSL}=await import('../src/scene-liquid-support.mjs');
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 const shape=(kind,parameters={},transform=pose)=>sceneLiquidCollider({id:'shape',type:'procedural-mesh',geometry:{kind,parameters},transform});
 const sphere=shape('sphere',{radius:1});
@@ -31,8 +31,8 @@ const restored=planSceneRestore(saved);
 assert.equal(restored.localLiquid.support,'scene_primitives');assert.equal(restored.objects[0].waterCollision,false);assert.equal(restored.objects[0].geometry.kind,'bowl');
 // Viewport presentation may mask an object/group around the actual host step.
 const {Object3D,Group}=await import('../lib/three.core.js');
-const {withViewportVisibility,sceneItemVisible}=await import('../scene-visibility.mjs');
-const {createSceneLiquidSupport}=await import('../scene-liquid-support.mjs');
+const {withViewportVisibility,sceneItemVisible}=await import('../src/scene-visibility.mjs');
+const {createSceneLiquidSupport}=await import('../src/scene-liquid-support.mjs');
 const priorBufferUsage=globalThis.GPUBufferUsage,priorTextureUsage=globalThis.GPUTextureUsage;
 globalThis.GPUBufferUsage={UNIFORM:1,COPY_DST:2};globalThis.GPUTextureUsage={TEXTURE_BINDING:1,COPY_DST:2};
 try{

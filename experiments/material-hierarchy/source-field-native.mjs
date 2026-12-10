@@ -1,8 +1,8 @@
-import {IMMERSED_COLLECTION_WGSL} from '../../volume-immersed-source-collection-wgsl.mjs';
+import {IMMERSED_COLLECTION_WGSL} from '../../src/volume-immersed-source-collection-wgsl.mjs';
 import {immersedSourceWeights,immersedSlabLookup} from '../../volume-core.js';
-import {createGPUImmersedCollection} from '../../volume-immersed-source-gpu.mjs';
-import {createRuntimeImmersedSourceCache,compileImmersedSourceCollection} from '../../volume-immersed-source-collection.mjs';
-import {StochasticSignalSet,InletPerturbationField,inletDynamicsTauSteps,resolveInletDynamicsConfig,INLET_TURBULENCE_CORRELATION_SECONDS} from '../../volume-inlet-perturbation.mjs';
+import {createGPUImmersedCollection} from '../../src/volume-immersed-source-gpu.mjs';
+import {createRuntimeImmersedSourceCache,compileImmersedSourceCollection} from '../../src/volume-immersed-source-collection.mjs';
+import {StochasticSignalSet,InletPerturbationField,inletDynamicsTauSteps,resolveInletDynamicsConfig,INLET_TURBULENCE_CORRELATION_SECONDS} from '../../src/volume-inlet-perturbation.mjs';
 export async function run(){
  const adapter=await navigator.gpu.requestAdapter();if(adapter?.info.vendor!=='apple'||adapter.isFallbackAdapter)throw Error('Native Apple GPU required');const device=await adapter.requestDevice(),errors=[],result={adapter:{vendor:adapter.info.vendor},cases:[],errors};device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');let scopeOpen=true,gpu;
  try{

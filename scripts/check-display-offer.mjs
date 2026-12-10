@@ -14,7 +14,7 @@ try {
   const witness=await fs.readFile(new URL(import.meta.url));
   await fs.writeFile(out+'/witness.mjs',witness);
   report.witnessSha256=createHash('sha256').update(witness).digest('hex');
-  const identity=await import(pathToFileURL(root+'/scene-authoring-witness-identity.mjs'));
+  const identity=await import(pathToFileURL(root+'/tools/scene-authoring-witness-identity.mjs'));
   report.serving=await identity.verifyAuthoringServer({origin,repoRoot:process.env.OFFER_SERVED_ROOT});
   assert.ok(process.env.OFFER_EXPECTED_SHA,'Exact offered source revision is required');
   assert.equal(report.serving.source.commit,process.env.OFFER_EXPECTED_SHA);

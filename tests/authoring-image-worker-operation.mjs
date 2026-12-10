@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
-import * as page from '../authoring-image-generation.mjs';
-import * as operation from '../authoring-image-operation.mjs';
+import * as page from '../src/authoring-image-generation.mjs';
+import * as operation from '../src/authoring-image-operation.mjs';
 
 test('the page keeps the existing operation exports',()=>{
   for(const [name,value] of Object.entries(operation))assert.equal(page[name],value,name);
@@ -15,7 +15,7 @@ test('a worker executes preparation and repeated generation using only its injec
   const worker=new Worker(`
     const {parentPort,isMainThread}=require('node:worker_threads');
     (async()=>{
-      const {createKleinAuthoringImageGeneration,readPngProvenance}=await import(${JSON.stringify(new URL('../authoring-image-operation.mjs',import.meta.url).href)});
+      const {createKleinAuthoringImageGeneration,readPngProvenance}=await import(${JSON.stringify(new URL('../src/authoring-image-operation.mjs',import.meta.url).href)});
       const log=[],device={features:new Set(['shader-f16']),queue:{onSubmittedWorkDone:async()=>{}}},png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64'));
       let loads=0,prepared=0;
       const session={registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},

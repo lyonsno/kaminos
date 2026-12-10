@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createEnvironmentLoader} from '../scene-environment-loader.mjs';
+import {createEnvironmentLoader} from '../src/scene-environment-loader.mjs';
 let resolveOld;const old=new Promise(r=>resolveOld=r);let calls=0;const shown=[];
 const loader=createEnvironmentLoader({presets:{studio:{url:'hdr'}},load:()=>++calls===1?old:Promise.resolve('new-device-map'),apply:map=>shown.push(map),fallback:()=> 'neutral'});
 loader.releaseFull();loader.select('studio');await new Promise(r=>setImmediate(r));

@@ -8,15 +8,15 @@ import test from 'node:test';
 
 import {
   HOLD_MUSCULATURE_SOURCE_EVIDENCE,
-} from '../musculature-source-m0-core.mjs';
+} from '../tools/musculature-source-m0-core.mjs';
 import {
   TRACK_M_SOURCE_SCHEMA,
   buildTrackMEvidencePlan,
-} from '../track-m-evidence-bundle-core.mjs';
+} from '../tools/track-m-evidence-bundle-core.mjs';
 import {
   TRACK_M_AUTHORED_SOURCE_M0_PREFLIGHT_SCHEMA,
   validateTrackMAuthoredSourceM0Preflight,
-} from '../track-m-authored-source-m0-preflight.mjs';
+} from '../src/track-m-authored-source-m0-preflight.mjs';
 
 const H = value => value.repeat(64).slice(0, 64);
 const MATRIX = [

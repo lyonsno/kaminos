@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-const module=await import('../scene-display-owner.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-display-owner.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 function fixture(){
  assert.equal(typeof module.createSceneDisplayOwner,'function','the ordinary page and worker need the same retained display policy');
  const calls=[],graphs=new Map(),settings={mode:'gtao',view:'scene',denoise:1,temporal:false,fireLightFieldRoute:true,distributed:false,sharedDeviceAvailable:true};

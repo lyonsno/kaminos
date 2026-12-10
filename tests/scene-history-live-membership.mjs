@@ -2,12 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneMembershipBatch} from '../scene-membership-batch.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneEdits,checkedPose} from '../scene-edit-session.mjs';
-import {checkedSelection} from '../scene-selection.mjs';
-import {checkedRepetition} from '../scene-repetition.mjs';
+import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneEdits,checkedPose} from '../src/scene-edit-session.mjs';
+import {checkedSelection} from '../src/scene-selection.mjs';
+import {checkedRepetition} from '../src/scene-repetition.mjs';
 import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){

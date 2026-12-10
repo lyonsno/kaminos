@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
 const root={userData:{}};
 const metadata={type:'glb',burnable:{enabled:true,material:'wood'}};
 const entry=createSceneObjectRecord(root,metadata,{id:'prompt'});

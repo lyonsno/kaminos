@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const webgpuCorePath = join(root, 'finger-fluid-webgpu-core.js');
 const webgpuCoreSource = readFileSync(webgpuCorePath, 'utf8');
-const witnessSource = readFileSync(join(root, 'finger-fluid-bench-witness.mjs'), 'utf8');
+const witnessSource = readFileSync(join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
 const webgpuCore = await import(webgpuCorePath);
 
 assert.equal(

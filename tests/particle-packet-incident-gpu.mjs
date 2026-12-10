@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch,withGpuErrorScopes} from '../tools/shader-herder.mjs';
-import {PARTICLE_LIGHT_MATERIAL_WGSL} from '../volume-optical-particles.mjs';
-import {PARTICLE_STATE_WGSL} from '../volume-particle-state.mjs';
-import {createPacketIncidentGather,PACKET_SCATTER_WGSL} from '../volume-particle-packet-incident.mjs';
+import {PARTICLE_LIGHT_MATERIAL_WGSL} from '../src/volume-optical-particles.mjs';
+import {PARTICLE_STATE_WGSL} from '../src/volume-particle-state.mjs';
+import {createPacketIncidentGather,PACKET_SCATTER_WGSL} from '../src/volume-particle-packet-incident.mjs';
 
 test('native packet lookup retains valid dark receivers, ignores inactive rows and sees a wide support across bins',async()=>{
  await withKaminosGpu(async({device:d})=>{

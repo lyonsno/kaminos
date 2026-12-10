@@ -1,8 +1,8 @@
 // kaminos-test: node
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
-import {installRenderOutput} from '../render-output-ui.mjs';
-import {captureStill} from '../render-output.mjs';
-import SceneGIHistory from '../scene-gi-history.mjs';
+import {installRenderOutput} from '../src/render-output-ui.mjs';
+import {captureStill} from '../src/render-output.mjs';
+import SceneGIHistory from '../src/scene-gi-history.mjs';
 const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
 function heldFixture(){
  const at=source.indexOf('    async holdPresentationForStill('),end=source.indexOf('    setCapturePaused(',at);

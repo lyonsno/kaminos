@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {cropSurfaceField} from '../surface-field-crop.mjs';
+import {cropSurfaceField} from '../src/surface-field-crop.mjs';
 const data=new Float32Array([
   0,0,0, 0,1,0, .1,.2,.3,.4,.5,.6,
   2,0,0, 0,1,0, .2,.3,.4,.5,.6,.7,

@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createFireUnitObject} from '../fire-unit-runtime.mjs';
-import {FINE_COVERAGE_FIELDS} from '../volume-fine-coverage-controls.mjs';
+import {createFireUnitObject} from '../src/fire-unit-runtime.mjs';
+import {FINE_COVERAGE_FIELDS} from '../src/volume-fine-coverage-controls.mjs';
 const pose=()=>({position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]});
 function fixture(fireUnit={}){
  const original={document:globalThis.document,window:globalThis.window,cancelAnimationFrame:globalThis.cancelAnimationFrame};

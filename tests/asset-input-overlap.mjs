@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
@@ -33,14 +33,14 @@ test('actual GLB path rejects a scene change during byte acquisition without pub
 });
 
 test('late progress/failure/completion from an old asset cannot overwrite the current operation',async()=>{
- const {createLoadingTelemetryTracker}=await import('../asset-arrival.mjs');const tracker=createLoadingTelemetryTracker();const old=tracker.start('asset',{label:'Old'});tracker.start('asset',{label:'Current'});
+ const {createLoadingTelemetryTracker}=await import('../src/asset-arrival.mjs');const tracker=createLoadingTelemetryTracker();const old=tracker.start('asset',{label:'Old'});tracker.start('asset',{label:'Current'});
  tracker.progress('asset',{token:old.token,label:'Old',phase:'decoding'});assert.equal(tracker.read().primary.label,'Current');
  tracker.fail('asset',Error('old failure'),{token:old.token});assert.equal(tracker.read().primary.label,'Current');assert.equal(tracker.read().lastFailed,null);
  tracker.complete('asset',{token:old.token});assert.equal(tracker.read().primary.label,'Current');
 });
 
 test('byte reader preserves all streamed bytes, forwards cancellation, and rejects HTTP errors',async()=>{
- const {readAssetBytes}=await import('../asset-input-preparation.mjs');const controller=new AbortController(),updates=[];let seenSignal;
+ const {readAssetBytes}=await import('../src/asset-input-preparation.mjs');const controller=new AbortController(),updates=[];let seenSignal;
  const bytes=await readAssetBytes('/mesh.glb',{signal:controller.signal,progress:p=>updates.push(p),fetch:async(url,options)=>{seenSignal=options.signal;return new Response(new ReadableStream({start(c){c.enqueue(new Uint8Array([1,2]));c.enqueue(new Uint8Array([3,4,5]));c.close();}}),{headers:{'content-length':'5'}});}});
  assert.equal(seenSignal,controller.signal);assert.deepEqual([...new Uint8Array(bytes)],[1,2,3,4,5]);assert.equal(updates.at(-1).loadedBytes,5);assert.equal(updates.at(-1).totalBytes,5);
  await assert.rejects(readAssetBytes('/missing',{fetch:async()=>new Response('missing',{status:404})}),/HTTP 404/);

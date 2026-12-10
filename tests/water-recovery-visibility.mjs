@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
-import {sceneItemVisible} from '../scene-visibility.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
+import {sceneItemVisible} from '../src/scene-visibility.mjs';
 const records=['visible','hidden','grouped'].map(id=>({id,type:'local-liquid-emitter',localLiquidEmitter:{mode:'finite_drop'}}));
 const scene={objects:records,groups:[{id:'off',objectIds:['grouped']}]};
 const display={hiddenIds:['water-field','hidden','@group:off']};let options,inputs;

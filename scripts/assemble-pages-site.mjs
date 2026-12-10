@@ -70,7 +70,7 @@ export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
   }
   for(const dir of ["images","examples","icons"])fs.cpSync(path.join(repoRoot,"demos","material-photo",dir),path.join(photograph,dir),{recursive:true});
   fs.writeFileSync(path.join(photograph,"deployment.js"),`export const GENERATION_AVAILABLE=${!!supermatWeightsUrl};\nexport const SUPERMAT_WEIGHTS_URL=${JSON.stringify(supermatWeightsUrl)};\n`);
-  for(const file of ["finger-fluid-webgpu-core.js","scene-gi.mjs","scene-gi-settings.mjs","scene-gi-history.mjs","scene-gi-convergence.mjs","scene-gi-source-comparison.mjs","scene-lighting-filter.mjs","scene-surface-lighting.mjs",
+  for(const file of ["finger-fluid-webgpu-core.js","src/scene-gi.mjs","src/scene-gi-settings.mjs","src/scene-gi-history.mjs","src/scene-gi-convergence.mjs","src/scene-gi-source-comparison.mjs","src/scene-lighting-filter.mjs","src/scene-surface-lighting.mjs",
     "lib/three.webgpu.js","lib/three.core.js","lib/three.tsl.js",
     "lib/addons/tsl/display/BloomNode.js","lib/addons/tsl/display/BloomNode.LICENSE",
     "lib/addons/tsl/display/FullscreenGraphContext.js",
@@ -82,7 +82,7 @@ export function assemblePagesSite(out, { supermatWeightsUrl = null } = {}) {
   }
   // Material Photograph shares both the fluid solver and scene illumination.
   // Preserve their static module graphs as reusable browser owners evolve.
-  const pending=["finger-fluid-webgpu-core.js","scene-gi.mjs"],seen=new Set();
+  const pending=["finger-fluid-webgpu-core.js","src/scene-gi.mjs"],seen=new Set();
   while(pending.length){
     const file=pending.pop();if(seen.has(file))continue;seen.add(file);
     const source=fs.readFileSync(path.join(repoRoot,file),"utf8");

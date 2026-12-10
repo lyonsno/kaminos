@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {createMlsJuiceSolver} from '../mls-juice-solver.mjs';
+import {createMlsJuiceSolver} from '../src/mls-juice-solver.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8,MAP_READ:16};
 const saved=globalThis.fetch;
 globalThis.fetch=async url=>({ok:true,text:()=>fs.readFile(url,'utf8')});

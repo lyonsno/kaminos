@@ -2,7 +2,7 @@ import * as THREE from '../../lib/three.core.js';
 import {validateRestPlan,restHeads,authoredRestPlan,referenceRestPlan,restJointPartner,shapeRestPlan} from './rest-skeleton-edit.mjs';
 import {mountSkeletonShapeControls} from './skeleton-shape-controls.mjs';
 import {captureRestTransform,applyRestTransform} from './rest-skeleton-transform.mjs';
-import {checkedPose} from '../../scene-edit-session.mjs';
+import {checkedPose} from '../../src/scene-edit-session.mjs';
 import {validateProportionAtlas,measureProportionAtlas} from './skeleton-proportions.mjs';
 
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');

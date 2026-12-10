@@ -2,7 +2,7 @@ import {writeFile,mkdir,readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {parseArgs} from 'node:util';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 const {values:a}=parseArgs({options:Object.fromEntries(['origin','repo-root','out','browser-module','executable'].map(k=>[k,{type:'string'}]))});
 if(!a.out)throw Error('--out is required');await mkdir(a.out,{recursive:true});
 const report={ok:false,phase:'arguments',requested:a,errors:[]};let browser,page;
@@ -10,14 +10,14 @@ try{
  for(const k of ['origin','repo-root','browser-module','executable'])assert.ok(a[k],`--${k} is required`);
  report.phase='identity';report.serving=await verifyAuthoringServer({origin:a.origin,repoRoot:a['repo-root']});
  const sha=b=>createHash('sha256').update(b).digest('hex');report.source={};
- for(const name of ['finger-fluid-webgpu-core.js','authored-water-drop.mjs']){const response=await fetch(a.origin+'/'+name);assert.ok(response.ok);const served=Buffer.from(await response.arrayBuffer());assert.equal(sha(served),sha(await readFile(a['repo-root']+'/'+name)));report.source[name]=sha(served);}
+ for(const name of ['finger-fluid-webgpu-core.js','src/authored-water-drop.mjs']){const response=await fetch(a.origin+'/'+name);assert.ok(response.ok);const served=Buffer.from(await response.arrayBuffer());assert.equal(sha(served),sha(await readFile(a['repo-root']+'/'+name)));report.source[name]=sha(served);}
  const {chromium}=await import(a['browser-module']);
  browser=await chromium.launch({executablePath:a.executable,headless:true,args:['--enable-automation','--use-mock-keychain','--password-store=basic','--enable-unsafe-webgpu']});
  report.browser=await browser.version();report.commandLine=await (await browser.newBrowserCDPSession()).send('Browser.getBrowserCommandLine');assert.ok(report.commandLine.arguments.some(a=>a.startsWith('--user-data-dir=')));
  page=await browser.newPage();page.on('pageerror',e=>report.errors.push(e.message));
- await page.goto(a.origin+'/authored-water-drop.mjs');report.phase='effective-gpu';
+ await page.goto(a.origin+'/src/authored-water-drop.mjs');report.phase='effective-gpu';
  report.gpu=await page.evaluate(async()=>{
-  const {authoredDropSetup}=await import('/authored-water-host.mjs');
+  const {authoredDropSetup}=await import('/src/authored-water-host.mjs');
   const {createWebGPUFingerFluidSolver}=await import('/finger-fluid-webgpu-core.js');
   const result=window.__worldNeighborEvidence={errors:[],cases:[]};const old=GPUDevice.prototype.createShaderModule;
   addEventListener('unhandledrejection',e=>result.errors.push(String(e.reason)));

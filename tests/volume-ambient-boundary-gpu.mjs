@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {AMBIENT_BOUNDARY_WGSL} from '../volume-ambient-boundary.mjs';
+import {AMBIENT_BOUNDARY_WGSL} from '../src/volume-ambient-boundary.mjs';
 
 test('authored contact width changes boundary coverage independently of cell width',async()=>withKaminosGpu(async ctx=>{
  const v=await evalWgslBatch(ctx,{preamble:AMBIENT_BOUNDARY_WGSL,argTypes:['f32'],returnType:'f32',body:'return ambientMaterialWallFade(5.0/6.0,1.0/3.0,arg0);',inputs:[[.14],[.28],[0]]});

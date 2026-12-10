@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readNeumipModel} from '../neumip-model.mjs';
+import {readNeumipModel} from '../src/neumip-model.mjs';
 
 // Author's Cereal PortableBinary archive schema, cpputils/storage_model.h.
 function fixture() {

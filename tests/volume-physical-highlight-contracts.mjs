@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { displayPhysicalRGB, thermalLinearRGB, srgbToLinear, linearLuminance } from '../volume-physical-color.mjs';
+import { displayPhysicalRGB, thermalLinearRGB, srgbToLinear, linearLuminance } from '../src/volume-physical-color.mjs';
 
 // Operator defect: mid-bright warm thermal radiance becomes broad salmon even
 // with zero blue emission and zero smoke. These are display-policy bounds, not

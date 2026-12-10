@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {configureAssetTextures,prepareKtx2Texture} from '../asset-texture-support.mjs';
+import {configureAssetTextures,prepareKtx2Texture} from '../src/asset-texture-support.mjs';
 import {CompressedTexture,RGBAFormat,RGBA_ASTC_4x4_Format,SRGBColorSpace,LinearMipmapLinearFilter} from '../lib/three.core.js';
 let created=0,detected=[];
 const create=()=>({setTranscoderPath(path){assert.match(path,/\/lib\/addons\/libs\/basis\/$/);return this;},detectSupport(r){detected.push(r);return this;}});

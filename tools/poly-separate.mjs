@@ -8,9 +8,9 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { readTrianglePrimitives, writeDerivedGlb } from '../poly-glb-io.mjs';
-import { buildPolyMesh, polyMeshCensus, selectLinkedFaces } from '../poly-mesh-core.mjs';
-import { bisectFaces, cutBarrier, extractFaces, sectionCap } from '../poly-mesh-edit.mjs';
+import { readTrianglePrimitives, writeDerivedGlb } from '../src/poly-glb-io.mjs';
+import { buildPolyMesh, polyMeshCensus, selectLinkedFaces } from '../src/poly-mesh-core.mjs';
+import { bisectFaces, cutBarrier, extractFaces, sectionCap } from '../src/poly-mesh-edit.mjs';
 
 function parseArgs(argv) {
   const args = new Map();

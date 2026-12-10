@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 import {resolveBoundaryFieldExecutionPlan} from '../volume-core.js';
-import {OPTICAL_STEPPING_WGSL} from '../volume-optical-native.mjs';
-import {RAY_START_WGSL} from '../volume-ray-start.mjs';
+import {OPTICAL_STEPPING_WGSL} from '../src/volume-optical-native.mjs';
+import {RAY_START_WGSL} from '../src/volume-ray-start.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('Quality offers saved animation and flame guidance, preserving older basins',()=>{
  const fields=FLAME_PROPERTY_GROUPS.find(g=>g.name==='Ray marching').fields;

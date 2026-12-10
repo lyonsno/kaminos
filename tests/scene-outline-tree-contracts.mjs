@@ -4,7 +4,7 @@
 // hides its descendants without changing selection or order.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneOutline, visibleOutlineRows} from '../scene-outline-tree.mjs';
+import {buildSceneOutline, visibleOutlineRows} from '../src/scene-outline-tree.mjs';
 
 const EMITTERS = {'flame-emitter': 'flame-field', 'local-liquid-emitter': 'water-field'};
 const scene = {

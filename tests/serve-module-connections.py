@@ -36,22 +36,22 @@ class ModuleConnections(unittest.TestCase):
         self.worker.join()
 
     def test_module_requests_share_connection_and_keep_source_fresh(self):
-        self.conn.request('GET', '/scene-selection-feedback.mjs')
+        self.conn.request('GET', '/src/scene-selection-feedback.mjs')
         first = self.conn.getresponse()
         data = first.read()
         self.assertEqual(first.status, 200)
-        self.assertEqual(data, (Path(__file__).resolve().parents[1] / 'scene-selection-feedback.mjs').read_bytes())
+        self.assertEqual(data, (Path(__file__).resolve().parents[1] / 'src/scene-selection-feedback.mjs').read_bytes())
         self.assertEqual(first.getheader('Cache-Control'), 'no-store')
         self.assertFalse(first.will_close, 'a module graph must not reconnect after every module')
         sock = self.conn.sock
-        self.conn.request('GET', '/scene-visible-picking.mjs')
+        self.conn.request('GET', '/src/scene-visible-picking.mjs')
         second = self.conn.getresponse()
         second.read()
         self.assertEqual(second.status, 200)
         self.assertIs(self.conn.sock, sock)
 
     def test_api_without_length_still_ends_at_eof_after_static_request(self):
-        self.conn.request('GET', '/scene-selection-feedback.mjs')
+        self.conn.request('GET', '/src/scene-selection-feedback.mjs')
         self.conn.getresponse().read()
         self.conn.request('GET', '/api/test-unframed')
         response = self.conn.getresponse()
@@ -69,7 +69,7 @@ class ModuleConnections(unittest.TestCase):
         cached = self.conn.getresponse()
         self.assertEqual(cached.status, 304)
         self.assertEqual(cached.read(), b'')
-        self.conn.request('GET', '/scene-selection-feedback.mjs', headers={'Connection': 'close'})
+        self.conn.request('GET', '/src/scene-selection-feedback.mjs', headers={'Connection': 'close'})
         closing = self.conn.getresponse()
         closing.read()
         self.assertTrue(closing.will_close)

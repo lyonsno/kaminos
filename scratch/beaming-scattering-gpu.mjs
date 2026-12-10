@@ -1,6 +1,6 @@
-import {createVolumeGather,sourceRaySample,integrateCellRay} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
-import {composeScatteredSource} from '../scene-volume-scattering.mjs';
+import {createVolumeGather,sourceRaySample,integrateCellRay} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
+import {composeScatteredSource} from '../src/scene-volume-scattering.mjs';
 export async function checkSourceAwareGPU(){
  const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw new Error('native WebGPU required');
  const device=await adapter.requestDevice(),errors=[],outputs=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));

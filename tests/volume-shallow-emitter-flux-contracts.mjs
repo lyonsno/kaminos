@@ -7,8 +7,8 @@ import {
   VOLUME_EMITTER_FIELD_COMMIT_WGSL,
   applyVolumeEmitterFieldWritePolicy,
   compileVolumeEmitterFamily,
-} from '../volume-emitter-basis.mjs';
-import { applyVolumeEmitterFamilyRuntime } from '../volume-emitter-runtime.mjs';
+} from '../src/volume-emitter-basis.mjs';
+import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.mjs';
 
 const root = new URL('../', import.meta.url);
 const coreSource = readFileSync(new URL('volume-core.js', root), 'utf8');

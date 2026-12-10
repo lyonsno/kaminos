@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
-import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../local-liquid-setup.mjs';
+import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../src/local-liquid-setup.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const lighting = readFileSync(new URL('../scene-lighting-graph.mjs', import.meta.url), 'utf8');
-const editTools = readFileSync(new URL('../scene-placement-tools.mjs', import.meta.url), 'utf8');
+const lighting = readFileSync(new URL('../src/scene-lighting-graph.mjs', import.meta.url), 'utf8');
+const editTools = readFileSync(new URL('../src/scene-placement-tools.mjs', import.meta.url), 'utf8');
 const persistence = readFileSync(new URL('../scene-persistence-core.js', import.meta.url), 'utf8');
 
 test('viewport modal edits read and write the same scene-object pose that save serializes', () => {
@@ -27,7 +27,7 @@ test('F frames the selected authored object through generic geometry bounds', ()
   assert.match(html, /import \{[^}]*frameSceneObjectRecord[^}]*\} from '\.\/scene-frame-selected\.mjs'/);
   assert.match(html, /frameSelected: window\.kaminosFrameSelected/);
   assert.match(html, /const entry = sceneObjects\.find\(item => item\.id === activeSceneObjectId\);\s*const changed = frameSceneObjectRecord\(entry, camera, controls\)/);
-  const framing = readFileSync(new URL('../scene-frame-selected.mjs', import.meta.url), 'utf8');
+  const framing = readFileSync(new URL('../src/scene-frame-selected.mjs', import.meta.url), 'utf8');
   assert.match(framing, /return frameObjects\(record\?\.object\?\[record\.object\]:\[\],camera,controls\)/);
   assert.doesNotMatch(framing, /record\?\.type\s*===?\s*['"]splat['"]/);
 });
@@ -44,8 +44,8 @@ test('clearing resets scene history while typed water objects join chronological
   assert.match(html, /mergeAndValidateLocalLiquidEmitterPose\(entry\.localLiquidEmitter, sceneObjectTransformState\(entry\.object\), transform\)/,
     'partial scene transform patches are checked against the full accepted emitter pose');
   // Membership admission, retention, selection and restoration run as imported
-  // behavior in scene-membership-operations.mjs and consumer-regressions.mjs.
-  // Clear ordering is exercised by scene-lifecycle.mjs with the real owner.
+  // behavior in src/scene-membership-operations.mjs and consumer-regressions.mjs.
+  // Clear ordering is exercised by src/scene-lifecycle.mjs with the real owner.
   assert.match(html, /if \(id !== activeSceneObjectId\) scenePlacementTools\?\.selectionChanged\(\);/);
   assert.match(html, /historyScope: document\.getElementById\('scene-object-list'\)/);
   assert.match(editTools, /const neutralPageFocus = document\.activeElement === document\.body/);

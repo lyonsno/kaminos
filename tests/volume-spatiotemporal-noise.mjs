@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as noise from '../volume-ray-start.mjs';
+import * as noise from '../src/volume-ray-start.mjs';
 
 assert.equal(noise.BLUE_NOISE_FRAMES,32,'temporal slices must exist, not a translated 2D tile');
 assert.equal(noise.BLUE_NOISE_SIZE,128);

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../scene-authoring-witness.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../tools/scene-authoring-witness.mjs', import.meta.url), 'utf8');
 const verified = source.indexOf('await verifyAuthoringServer(');
 assert.ok(verified >= 0 && verified < source.indexOf("report.phase = 'lease'"),
   'serving identity must be checked before acquiring GPU resources or writing a fixture');
-const { verifyAuthoringServer } = await import('../scene-authoring-witness-identity.mjs');
+const { verifyAuthoringServer } = await import('../tools/scene-authoring-witness-identity.mjs');
 const root = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 let wrongRoot = false, wrongSource = false;
 const fetch = async url => {

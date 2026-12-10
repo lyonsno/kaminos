@@ -5,7 +5,7 @@ stream that a browser's shared worker holds for every tab on this server, so
 open tabs never use up the browser's few connections to one host. A
 terminal posts a command and waits for that page's reply. The relay does not
 interpret commands: the page and the CLI validate them with the shared
-`agent-vantage-core.mjs` module.
+`src/agent-vantage-core.mjs` module.
 """
 
 import itertools

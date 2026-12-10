@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {particleBatch,particleResourceBudget,particleSourceEnvelope,particleProjectedRect,particleAcquisitionData,PARTICLE_ACQUISITION_MATH_WGSL} from '../volume-particle-acquisition.mjs';
-import {opticalParticleSettings} from '../volume-optical-particles.mjs';
+import {particleBatch,particleResourceBudget,particleSourceEnvelope,particleProjectedRect,particleAcquisitionData,PARTICLE_ACQUISITION_MATH_WGSL} from '../src/volume-particle-acquisition.mjs';
+import {opticalParticleSettings} from '../src/volume-optical-particles.mjs';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const fine={lo:[-1,-1,-1],hi:[1,1,1]},source={lo:[-.2,-.4,-.1],hi:[.2,.1,.1]};

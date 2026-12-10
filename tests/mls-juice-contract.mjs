@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as module from '../mls-juice-contract.mjs';
+import * as module from '../src/mls-juice-contract.mjs';
 const {mlsConfig,createMlsClock,createMlsEmissionPlan,validateMlsPacket}=module;
 assert.equal(typeof module.analyzeMlsParticles,'function','native population validation is absent');
 const words=new Float32Array(40);words.set([32,32,32,6,1,0,0]);

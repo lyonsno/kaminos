@@ -36,7 +36,7 @@ try{
   const startup=await page.evaluate(()=>({state:window.kaminosWorkbenchExperiments?.state(),error:window.kaminosWorkbenchExperimentError||document.querySelector('#status.failed')?.textContent}));
   assert.equal(startup.error,undefined,JSON.stringify(startup));assert.equal(startup.state.id,'live-log-heat');
   report.effectiveUrl=page.url();report.sources=[];
-  for(const name of ['volume-core.js','scene-solid-gpu.mjs','scene-collision-debug.mjs','live-log-experiment.mjs','experiments/sinter/live-log-heat.experiment.mjs','live-log-heat-gpu.mjs','live-log-heat-core.mjs','live-log-gas-source.mjs']){
+  for(const name of ['volume-core.js','src/scene-solid-gpu.mjs','src/scene-collision-debug.mjs','src/live-log-experiment.mjs','experiments/sinter/live-log-heat.experiment.mjs','src/live-log-heat-gpu.mjs','src/live-log-heat-core.mjs','src/live-log-gas-source.mjs']){
     const actual=await(await page.request.get(origin+'/'+name)).body(),expected=await fs.readFile(path.join(report.repoRoot,name));
     const sha=b=>createHash('sha256').update(b).digest('hex');assert.equal(sha(actual),sha(expected),name);report.sources.push({name,sha256:sha(actual)});
   }

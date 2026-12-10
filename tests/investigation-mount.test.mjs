@@ -7,11 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
 import {deserialize} from 'node:v8';
-import {createInvestigationRecording, investigationOperations} from '../investigation-recording.mjs';
-import {readObservationSession} from '../observation-session.mjs';
+import {createInvestigationRecording, investigationOperations} from '../src/investigation-recording.mjs';
+import {readObservationSession} from '../tools/observation-session.mjs';
 import {createRgbPng} from './png-fixture.mjs';
 
-const moduleUrl = new URL('../investigation-mount.mjs', import.meta.url);
+const moduleUrl = new URL('../tools/investigation-mount.mjs', import.meta.url);
 const source = {route: 'synthetic-owner-mount', revision: 'test-1'};
 const png = createRgbPng(2, 1, [200, 0, 0, 0, 200, 0]);
 async function fixture(t, overrides = {}) {

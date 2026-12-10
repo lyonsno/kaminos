@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as collection from '../volume-immersed-source-collection.mjs';
+import * as collection from '../src/volume-immersed-source-collection.mjs';
 import {createImmersedSourceWeightCache} from '../volume-core.js';
 const controls={resolution:16,emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedRadius:.2,immersedSpeed:.1,immersedFuel:.56,immersedTemperature:1.2};
 test('runtime source preparation is parameters-only even when source pose and GPU collision revision change',()=>{
@@ -17,7 +17,7 @@ test('runtime source preparation is parameters-only even when source pose and GP
 });
 
 test('runtime source fields evolve on GPU without uploading another CPU image',async()=>{
- const {existsSync}=await import('node:fs'),url=new URL('../volume-immersed-source-gpu.mjs',import.meta.url),api=existsSync(url)?await import(url):{};
+ const {existsSync}=await import('node:fs'),url=new URL('../src/volume-immersed-source-gpu.mjs',import.meta.url),api=existsSync(url)?await import(url):{};
  assert.equal(typeof api.createGPUImmersedCollection,'function','live source fields need a GPU producer');
  globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8,INDIRECT:16};globalThis.GPUTextureUsage={TEXTURE_BINDING:1,COPY_DST:2,STORAGE_BINDING:4};
  const uploads=[],writes=[],passes=[];const d={limits:{maxTextureArrayLayers:256,maxStorageBufferBindingSize:2**27,maxBufferSize:2**28,maxComputeWorkgroupsPerDimension:65535},createBuffer:s=>({...s,destroy(){}}),createTexture:s=>({...s,createView(){return this;},destroy(){}}),createShaderModule:s=>s,createComputePipeline:s=>({...s,getBindGroupLayout:()=>({})}),createBindGroup:s=>s,queue:{writeBuffer(b,offset,data){writes.push(data.byteLength);},writeTexture(...args){uploads.push(args);},onSubmittedWorkDone:async()=>{}}};
@@ -27,7 +27,7 @@ test('runtime source fields evolve on GPU without uploading another CPU image',a
 });
 
 test('exterior source submission borrows GPU compact geometry and actual count without a CPU cell list',async()=>{
- const {createGPUImmersedWorldSources}=await import('../volume-immersed-world-source-gpu.mjs');
+ const {createGPUImmersedWorldSources}=await import('../src/volume-immersed-world-source-gpu.mjs');
  globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8};
  const writes=[],passes=[];const d={limits:{maxStorageBufferBindingSize:2**27,maxBufferSize:2**28,maxComputeWorkgroupsPerDimension:65535},createBuffer:s=>({...s,destroy(){}}),createShaderModule:s=>s,createComputePipeline:s=>({...s,getBindGroupLayout:()=>({})}),createBindGroup:s=>s,queue:{writeBuffer(b,offset,data){writes.push(data.byteLength);},onSubmittedWorkDone:async()=>{}}};
  const packet=collection.createRuntimeImmersedSourceCache().collection([{id:'a',worldSource:true,controls:{...controls,immersedCentreX:1.1}}],{controls,grid:16,gridHeight:32}),g=createGPUImmersedWorldSources(d),texture={createView(){return this;}},geometry={cells:{size:3200},stats:{size:16},counts:{size:16},maxParcels:100,activeMaxParcels:100};
@@ -37,7 +37,7 @@ test('exterior source submission borrows GPU compact geometry and actual count w
 });
 
 test('Fine source priorities retain measured GPU puff modulation over the cached nominal supply',async()=>{
- const {sourceCoverageBounds}=await import('../volume-fine-coverage.mjs'),cache=collection.createRuntimeImmersedSourceCache(),packet=cache.collection([{id:'a',worldSource:true,controls:{...controls,emitterPuff:.4}}],{controls,grid:16,gridHeight:32,weightCaches:new Map()}),frame={translate:[0,0,0],scale:1},base=sourceCoverageBounds(packet,{dims:[16,32,16],frame}),observed=sourceCoverageBounds(packet,{dims:[16,32,16],frame,puffFactors:new Map([['a',.25]])});
+ const {sourceCoverageBounds}=await import('../src/volume-fine-coverage.mjs'),cache=collection.createRuntimeImmersedSourceCache(),packet=cache.collection([{id:'a',worldSource:true,controls:{...controls,emitterPuff:.4}}],{controls,grid:16,gridHeight:32,weightCaches:new Map()}),frame={translate:[0,0,0],scale:1},base=sourceCoverageBounds(packet,{dims:[16,32,16],frame}),observed=sourceCoverageBounds(packet,{dims:[16,32,16],frame,puffFactors:new Map([['a',.25]])});
  assert.ok(base[0].weight>0);assert.equal(observed[0].weight,base[0].weight*.25,'following uses the sampled source rate rather than silently freezing all sources at their nominal rate');
 });
 
@@ -48,7 +48,7 @@ test('GPU source diagnostics preserve unread totals rather than reporting zero o
 });
 
 test('GPU source integer bounds retain every reference cell while avoiding a thick slab reach cube',async()=>{
- const {immersedSourceIntegerBounds}=await import('../volume-immersed-source-geometry-gpu.mjs'),{resolveImmersedSourceConfig,immersedSourceWeights}=await import('../volume-core.js');
+ const {immersedSourceIntegerBounds}=await import('../src/volume-immersed-source-geometry-gpu.mjs'),{resolveImmersedSourceConfig,immersedSourceWeights}=await import('../volume-core.js');
  for(const yaw of [0,64])for(const pitch of [90,37])for(const x of [0,1.2]){
   const e=resolveImmersedSourceConfig({...controls,immersedRadius:.5,immersedYaw:yaw,immersedPitch:pitch,immersedCentreX:x},{grid:8,gridHeight:16,worldSource:true,geometryOnly:true}).effective,b=immersedSourceIntegerBounds(e,{grid:8,gridHeight:16,worldSource:true}),reference=immersedSourceWeights(e,{grid:8,gridHeight:16,unbounded:true});
   for(const c of reference.cells)assert.ok([c.x,c.y,c.z].every((v,a)=>v>=b.lo[a]&&v<b.lo[a]+b.span[a]),'conservative bounds omitted positive reference weight');

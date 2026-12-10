@@ -11,8 +11,8 @@ import {
   physicsSootKelvin,
   sootBurnoutSurvival,
   physicsEmissiveMaterial,
-} from '../volume-physics-appearance.mjs';
-import { thermalRadianceRGB } from '../volume-emissive-transport.mjs';
+} from '../src/volume-physics-appearance.mjs';
+import { thermalRadianceRGB } from '../src/volume-emissive-transport.mjs';
 
 // Physics appearance (operator, 2026-10-14): under the reactant law the flame is
 // drawn from the simulated soot and temperature alone. Hot soot emits as a
@@ -127,7 +127,7 @@ test('the uncoupled-control list names real cockpit controls and the switch live
 });
 
 test('in a saved layout the new controls join the material law; an existing placement is left alone; they show only under the physics law', async () => {
-  const { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument, volumeCockpitModeAvailability } = await import('../volume-cockpit-layout.mjs');
+  const { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument, volumeCockpitModeAvailability } = await import('../src/volume-cockpit-layout.mjs');
   const layout = { identity: VOLUME_COCKPIT_LAYOUT_IDENTITY, layoutId: 'physics-test', label: 'Physics', groups: [
     { id: 'source', label: 'Source', surface: 'primary', collapsed: false, controlIds: ['volume-flow-rate'] },
     { id: 'flame', label: 'Flame', surface: 'primary', collapsed: false, controlIds: ['volume-physical-mode', 'volume-physical-material-law', 'volume-physical-temperature'] },

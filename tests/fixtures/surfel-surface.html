@@ -2,8 +2,8 @@
 <script type="importmap">{"imports":{"three":"/lib/three.core.js","three/webgpu":"/lib/three.webgpu.js","three/tsl":"/lib/three.tsl.js"}}</script>
 <script type="module">
 import {WebGPURenderer,Scene,OrthographicCamera,PerspectiveCamera,RenderTarget,Color,AmbientLight,DataUtils} from '/lib/three.webgpu.js';
-import {createSurfelGlass} from '/trellis-surfel-glass.mjs';
-import {createRawFieldMesh} from '/trellis-raw-mesh.mjs';
+import {createSurfelGlass} from '/src/trellis-surfel-glass.mjs';
+import {createRawFieldMesh} from '/src/trellis-raw-mesh.mjs';
 window.runDiagnosticWitness=async()=>{
  const renderer=new WebGPURenderer();renderer.setSize(64,64);await renderer.init();
  if(!renderer.backend.isWebGPUBackend)throw Error('Expected WebGPU');

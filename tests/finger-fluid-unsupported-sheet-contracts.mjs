@@ -10,7 +10,7 @@ const root = path.resolve(here, '..');
 const coreSource = fs.readFileSync(path.join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
 const cockpitSource = fs.readFileSync(path.join(root, 'finger-fluid-oracle-cockpit.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const witnessSource = fs.readFileSync(path.join(root, 'finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
+const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
 
 assert.equal(
   core.KAMINOS_FINGER_FLUID_UNSUPPORTED_SHEET_CONTRACT,

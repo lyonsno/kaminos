@@ -3,11 +3,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
-const layoutSource = readFileSync(join(root, 'volume-cockpit-layout.mjs'), 'utf8');
-const retiredMigrationSource = readFileSync(join(root, 'volume-retired-control-migration.mjs'), 'utf8');
+const layoutSource = readFileSync(join(root, 'src/volume-cockpit-layout.mjs'), 'utf8');
+const retiredMigrationSource = readFileSync(join(root, 'src/volume-retired-control-migration.mjs'), 'utf8');
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
-const layoutModule = await import('../volume-cockpit-layout.mjs');
+const layoutModule = await import('../src/volume-cockpit-layout.mjs');
 const executableLayoutSource = layoutSource
   .replace(
     "import { migrateRetiredVolumeCockpitLayoutDocument } from './volume-retired-control-migration.mjs';",

@@ -1,6 +1,6 @@
 import { createSam3BrowserImageRuntime, createSam3SourceMask } from './webgpu-inference-kit/src/sam.js';
 import { createSamWorkbenchForeground } from './webgpu-inference-kit/smokes/sam-workbench-foreground.js';
-import { withPngProvenance } from './authoring-image-generation.mjs';
+import { withPngProvenance } from './src/authoring-image-generation.mjs';
 
 const COLORS = [[50, 203, 222], [233, 184, 78], [208, 115, 185], [129, 217, 137]];
 

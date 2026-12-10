@@ -68,7 +68,7 @@ test('stamp dispatches each collider only over its own overlapping marked tiles 
   c.geometry.dispose();c.material.dispose();
  }finally{s.dispose();}
 });
-import {BURNER_DEFAULTS,normalizeBurner} from '../annular-burner.mjs';
+import {BURNER_DEFAULTS,normalizeBurner} from '../src/annular-burner.mjs';
 test('analytic annular burner collider bypasses 3D texture voxelization and stamps synthetic ring recipe directly',()=>{
  const s=setup();try{
   const proxy=new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial());

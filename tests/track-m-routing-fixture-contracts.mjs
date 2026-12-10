@@ -11,7 +11,7 @@ import {
   TRACK_M_ROUTING_FIXTURE_SCHEMA,
   compileTrackMRoutingFixture,
   validateMatchedRoutePreservation,
-} from '../track-m-routing-fixture-core.mjs';
+} from '../tools/track-m-routing-fixture-core.mjs';
 
 const SOURCE_SHA256 = 'a6a4650f0114f7bb56ffcc6a336b6fd6f2db756e3a137857d92ff6571f9568e3';
 const GRAPH_SHA256 = 'f11075a8f7afcb913c23190cfa78dd9b73401b840b0a2df8fc96bfaacbcdbcb0';

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createOpticalParticles} from '../volume-optical-particles.mjs';
+import {createOpticalParticles} from '../src/volume-optical-particles.mjs';
 import {Matrix4} from 'three';
 
 async function fixture(d,run){

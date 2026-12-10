@@ -7,8 +7,8 @@ import { join } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const benchCorePath = join(root, 'finger-fluid-bench-core.js');
 const webgpuCorePath = join(root, 'finger-fluid-webgpu-core.js');
-const benchWitnessPath = join(root, 'finger-fluid-bench-witness.mjs');
-const truthWitnessPath = join(root, 'finger-fluid-truth-witness.mjs');
+const benchWitnessPath = join(root, 'tools/finger-fluid-bench-witness.mjs');
+const truthWitnessPath = join(root, 'tools/finger-fluid-truth-witness.mjs');
 const indexPath = join(root, 'index.html');
 const hdrEnvironmentPath = join(root, 'assets/hdr/studio_small_09_1k.hdr');
 

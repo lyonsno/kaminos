@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneFrameRuntime} from '../scene-frame-runtime.mjs';
+import {createSceneFrameRuntime} from '../src/scene-frame-runtime.mjs';
 function fixture(){
   let count=0,lastPlan=null,device={queue:{}},prepares=0,depthReads=0;
   const inputs={},plans=[],draws=[],camera={},texture={};

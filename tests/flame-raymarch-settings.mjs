@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
-import {opticalSteppingConfig,resolveOpticalStepping} from '../volume-optical-native.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
+import {opticalSteppingConfig,resolveOpticalStepping} from '../src/volume-optical-native.mjs';
 
 test('Quality exposes the marcher, continuous tolerance and optional GPU telemetry once',()=>{
   const fields=FLAME_PROPERTY_GROUPS.find(group=>group.name==='Ray marching').fields;

@@ -1,5 +1,5 @@
 import {Matrix4,Vector3,Quaternion,Euler} from '../../lib/three.core.js';
-import {checkedPose} from '../../scene-edit-session.mjs';
+import {checkedPose} from '../../src/scene-edit-session.mjs';
 export function boneWorldPose(bone){bone.updateWorldMatrix(true,false);const p=new Vector3(),q=new Quaternion(),s=new Vector3();bone.matrixWorld.decompose(p,q,s);const e=new Euler().setFromQuaternion(q);return {position:p.toArray(),rotation:[e.x,e.y,e.z],scale:s.toArray()};}
 export function checkedBoneWorldPose(bone,pose){
  pose=checkedPose(pose);bone.parent?.updateWorldMatrix(true,false);

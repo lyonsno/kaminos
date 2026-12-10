@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {configureMaterialSideAODepth} from '../scene-ao-depth.mjs';
+import {configureMaterialSideAODepth} from '../src/scene-ao-depth.mjs';
 // Conformance to bundled WebGPURenderer.renderObject: execute its unchanged
 // material-override path, recording only the final draw endpoint. No pixel claim.
 const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();

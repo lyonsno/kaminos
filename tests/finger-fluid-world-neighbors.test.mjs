@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {createFingerFluidDiagnosticShaderFixture} from '../finger-fluid-webgpu-core.js';
-import {applyWorldSpaceNeighbors,worldNeighborFunctions} from '../finger-fluid-world-neighbors.mjs';
+import {applyWorldSpaceNeighbors,worldNeighborFunctions} from '../src/finger-fluid-world-neighbors.mjs';
 const original=createFingerFluidDiagnosticShaderFixture();
 const transformed=applyWorldSpaceNeighbors(original,{cellWidth:.185});
 assert.ok(original.includes('clamp((position - params.boundsMin.xyz) / span'),'The legacy route retains its original bounded grid');

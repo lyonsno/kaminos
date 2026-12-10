@@ -5,8 +5,8 @@
 // failed startup leaves its error visible.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {settleStartupVeil, updateStartupVeil, STARTING_CLASS} from '../startup-veil.mjs';
-import {createRuntimeConfigLoader} from '../runtime-config-once.mjs';
+import {settleStartupVeil, updateStartupVeil, STARTING_CLASS} from '../src/startup-veil.mjs';
+import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
 
 function fakeDocument() {
   const classes = new Set([STARTING_CLASS]);

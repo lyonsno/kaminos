@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createBurnMaterial} from '../burn-table-material.mjs';
+import {createBurnMaterial} from '../src/burn-table-material.mjs';
 
 test('GPU local material state replaces the held exposure mask without altering the source maps',()=>{
   const original=new THREE.MeshStandardMaterial();original.map=new THREE.Texture();

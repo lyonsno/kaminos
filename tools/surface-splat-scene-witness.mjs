@@ -18,7 +18,7 @@ try{
  page.on('pageerror',pageFailure);page.on('console',m=>{if(m.type()==='error')pageFailure(m.text());});
  await page.route('**/favicon.ico',r=>r.fulfill({status:204}));
  report.phase='source';await save();
- for(const name of ['surface-splat-object.mjs','surface-splat-glb.mjs','deferred-surface-splats.mjs','surface-field-material.mjs','scene-solid-gpu.mjs','volume-scene-solid.mjs','ash/scene-object.mjs','tools/surface-splat-scene-fixture.html']){
+ for(const name of ['src/surface-splat-object.mjs','src/surface-splat-glb.mjs','src/deferred-surface-splats.mjs','src/surface-field-material.mjs','src/scene-solid-gpu.mjs','src/volume-scene-solid.mjs','ash/scene-object.mjs','tools/surface-splat-scene-fixture.html']){
   const served=await (await page.request.get(origin+'/'+name)).body(),local=await fs.readFile(path.join(report.repoRoot,name)),hash=b=>createHash('sha256').update(b).digest('hex');assert.equal(hash(served),hash(local),name);report.sources.push({name,sha256:hash(served)});
  }
  report.phase='load';await save();await page.goto(origin+'/tools/surface-splat-scene-fixture.html');await Promise.race([page.waitForFunction(()=>window.fixtureLoaded),failure]);report.phase='native';await save();

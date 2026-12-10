@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import {
   buildVolumeSettingsPresetTarget,
   validateVolumeSettingsPresetDocument,
-} from './volume-settings-preset-contract.mjs';
+} from './src/volume-settings-preset-contract.mjs';
 
 export const BASIN_PROMOTION_PACKAGE_SCHEMA = 'kaminos.volume.basin-promotion-package.v1';
 export const BASIN_PROMOTION_CHANNEL_SCHEMA = 'kaminos.volume.basin-promotion-channel.v1';

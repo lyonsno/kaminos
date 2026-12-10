@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {seedSourceHistory,predictSourceHistory,scoreSourceHistory,sourceHistoryTarget} from '../particle-source-history.mjs';
+import {seedSourceHistory,predictSourceHistory,scoreSourceHistory,sourceHistoryTarget} from '../src/particle-source-history.mjs';
 const stamp=(step, materialStamp=step)=>({epoch:13,step,materialStamp});
 const hit=(step,power,point=[0,0,.45],extras={})=>({identity:stamp(step),slot:2,birth:19,point,sourcePower:power,...extras});
 const ray=(emission,tau)=>[emission,0,0,0,0,0,0,tau];

@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /sceneVolumeSourceField/, 'volume runtime must expose raw same-state source coefficients');
-const {createSceneVolumeSource, SCENE_VOLUME_SOURCE_WGSL, integrateSceneMediumSegment} = await import('../scene-volume-source.mjs');
-const sourceContract = await import('../scene-volume-source.mjs');
+const {createSceneVolumeSource, SCENE_VOLUME_SOURCE_WGSL, integrateSceneMediumSegment} = await import('../src/scene-volume-source.mjs');
+const sourceContract = await import('../src/scene-volume-source.mjs');
 assert.deepEqual(sourceContract.validateSceneSourceTransform(),{translate:[0,0,0],scale:1});
 assert.deepEqual(sourceContract.sceneSourceLocalPoint([2,-1,4],{translate:[2,-1,4],scale:2}),[0,0,0]);
 for(const pose of [{translate:[1,2],scale:1},{translate:[0,NaN,0],scale:1},{translate:[0,0,0],scale:0}])assert.throws(()=>sourceContract.validateSceneSourceTransform(pose));

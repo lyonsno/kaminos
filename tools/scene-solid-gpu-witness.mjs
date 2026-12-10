@@ -14,7 +14,7 @@ try{
  const page=await browser.newPage();page.setDefaultTimeout(0);page.on('pageerror',e=>report.errors.push(String(e)));
  page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text());});
  report.phase='load';await save();await page.goto(origin+'/tools/scene-solid-gpu-fixture.html');await page.waitForFunction(()=>window.fixtureLoaded);
- report.sources=[];for(const name of ['scene-solid-gpu.mjs','volume-scene-solid.mjs','tools/scene-solid-gpu-fixture.html']){
+ report.sources=[];for(const name of ['src/scene-solid-gpu.mjs','src/volume-scene-solid.mjs','tools/scene-solid-gpu-fixture.html']){
   const actual=await(await page.request.get(origin+'/'+name)).body(),expected=await fs.readFile(path.join(report.repoRoot,name));
   const sha=b=>createHash('sha256').update(b).digest('hex');assert.equal(sha(actual),sha(expected),name);report.sources.push({name,sha256:sha(actual)});
  }

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import {test} from 'node:test';import {readFileSync} from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
 import {planSceneRestore} from '../scene-persistence-core.js';
-import {createSceneAOState} from '../scene-ao-state.mjs';
-import {PREFERENCES_SCHEMA,SCENE_DEFAULT_RANGES,checkedPreferences,sceneDefaultsFromDocument,newSceneDocument,sceneDefaultsApplyToLocation,createUserPreferences} from '../user-preferences.mjs';
-import * as preferences from '../user-preferences.mjs';
+import {createSceneAOState} from '../src/scene-ao-state.mjs';
+import {PREFERENCES_SCHEMA,SCENE_DEFAULT_RANGES,checkedPreferences,sceneDefaultsFromDocument,newSceneDocument,sceneDefaultsApplyToLocation,createUserPreferences} from '../src/user-preferences.mjs';
+import * as preferences from '../src/user-preferences.mjs';
 const blank=()=>({schema:'kaminos.scene.v1',version:10,objects:[{id:'a'}],sceneId:'old',camera:{position:[0,1,4],target:[0,0,0],up:[0,1,0],fov:50,near:.01,far:100},sceneCamera:{schema:'kaminos.scene-camera.v1',activeId:'camera-a',aspect:[16,9]},environment:{name:'studio',exposure:1},editorDisplay:{hiddenIds:['a']},postprocessing:{},composition:{flame:{presetId:'old'}},localLiquid:{particleCount:4096}});
 test('preference capture preserves values the accepted AO owner can restore exactly',()=>{
  const state=createSceneAOState();state.patch({intensity:.654321,radius:27.123456});
@@ -21,7 +21,7 @@ test('unavailable or malformed servers do not pretend preferences were saved',as
 test('the defaults loader can restore an explicitly empty template without broadening normal scene admission',()=>{const value=newSceneDocument(blank(),sceneDefaultsFromDocument(blank()));assert.throws(()=>planSceneRestore(value),/Invalid scene format/);const plan=planSceneRestore(value,{allowEmpty:true});assert.deepEqual(plan.objects,[]);assert.equal(plan.composition,null);assert.throws(()=>planSceneRestore({...value,version:0},{allowEmpty:true}),/Invalid scene format/);assert.throws(()=>planSceneRestore({...value,version:999},{allowEmpty:true}),/newer authoring client/);});
 
 test('Preferences number admission uses setting validity rather than copied slider affordances',()=>{
- const text=readFileSync(new URL('../user-preferences-ui.mjs',import.meta.url),'utf8');
+ const text=readFileSync(new URL('../src/user-preferences-ui.mjs',import.meta.url),'utf8');
  const a=text.indexOf(' function field('),b=text.indexOf(' const env=group(',a);
  const create=tag=>({tagName:tag.toUpperCase(),dataset:{},append(){},addEventListener(){}});
  const fields=[],source={tagName:'INPUT',min:'0.2',max:'4',step:'.1'};
@@ -45,7 +45,7 @@ test('saved defaults use accepted AO semantics and retain fixed ranges for the u
  assert.deepEqual(checkedPreferences(defaults(valid)).sceneDefaults.postprocessing,valid);
  assert.equal(checkedPreferences({schema:PREFERENCES_SCHEMA,studioLook:'obsidian-stage'}).studioLook,'obsidian-stage');
  assert.throws(()=>checkedPreferences({schema:PREFERENCES_SCHEMA,studioLook:'nonexistent-look'}),/Studio look/i);
- const uiText=readFileSync(new URL('../user-preferences-ui.mjs',import.meta.url),'utf8');
+ const uiText=readFileSync(new URL('../src/user-preferences-ui.mjs',import.meta.url),'utf8');
  assert.match(uiText,/preference-studio-look/,'Preferences UI must expose the Studio Look library selector');
  assert.match(uiText,/data-action="apply-look"/,'Preferences UI must offer switching the current scene over to the chosen Studio Look');
 });

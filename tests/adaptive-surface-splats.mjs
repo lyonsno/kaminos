@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
-import {adaptSurfaceSplats} from '../adaptive-surface-splats.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
+import {adaptSurfaceSplats} from '../src/adaptive-surface-splats.mjs';
 const row=(x,y,z=0,alpha=1)=>[x,y,z,0,0,1,.3,.5,.2,0,.6,alpha];
 const meta=count=>({count,stride:12,gridSize:1,radius:.1});
 const quad=(x,y,z=0)=>[row(x,y,z),row(x+.3,y,z),row(x+.3,y+.3,z),row(x,y+.3,z)];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createControlSlots } from '../authoring-workspace.mjs';
+import { createControlSlots } from '../src/authoring-workspace.mjs';
 
 class Node extends EventTarget {
   children = []; parent = null;

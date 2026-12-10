@@ -1,15 +1,15 @@
 // kaminos-test: node
-import {resolveSceneMembershipTopology} from '../scene-membership-history.mjs';
+import {resolveSceneMembershipTopology} from '../src/scene-membership-history.mjs';
 import {sceneContext,runInSceneContext,composePageMembershipBatch} from './helpers/scene-context.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {checkedRepetition} from '../scene-repetition.mjs';
-import {normalizeFlameEmitterPose,flamePoseToDomain} from '../scene-flame-emitter.mjs';
-import {flameSourceInputs,fireControlOwner} from '../scene-fire-domain.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {checkedRepetition} from '../src/scene-repetition.mjs';
+import {normalizeFlameEmitterPose,flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
+import {flameSourceInputs,fireControlOwner} from '../src/scene-fire-domain.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const fn=name=>{const a=html.indexOf(`function ${name}(`);if(name==='primaryAuthoredFlameSource'||name==='writeSelectionMembership')return html.slice(a).split('\n')[0];if(name==='applyVolumeEmitterFamilyRuntimeToCockpit')return html.slice(a,html.indexOf('  applyFlameEmitterPose =',a));return html.slice(a,html.indexOf('\n}',a)+2);};
 test('selected radius bounds follow scale without changing the shared cockpit range',()=>{
- const text=fs.readFileSync(new URL('../flame-authoring.mjs',import.meta.url),'utf8'),a=text.indexOf('      function syncField('),code=text.slice(a,text.indexOf('\n      }',a)+8);
+ const text=fs.readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8'),a=text.indexOf('      function syncField('),code=text.slice(a,text.indexOf('\n      }',a)+8);
  let minimum=.01;const field={type:'number'},source={type:'range',min:'.02',max:'.5',value:'.01',disabled:false};
  const h={id:'volume-immersed-radius',field,source,document:{activeElement:null},readControlBounds:()=>({min:minimum,max:null}),readSourceControl:()=>({value:.01}),syncFlameRangeBounds:()=>assert.fail('selected bounds do not belong to the shared cockpit'),flameControlDisplayValue:(_id,x)=>x};
  sceneContext(h);vm.runInContext(code,h);h.syncField(true);assert.equal(field.min,'0.01');assert.equal(field.max,'');assert.equal(source.min,'.02');minimum=.04;h.syncField(true);assert.equal(field.min,'0.04');

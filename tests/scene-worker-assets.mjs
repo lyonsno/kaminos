@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createSceneWorkerAssets}from'../scene-worker-assets.mjs';
-import {createSceneWorkerAssetsController}from'../scene-worker-assets-page.mjs';
+import {createSceneWorkerAssets}from'../src/scene-worker-assets.mjs';
+import {createSceneWorkerAssetsController}from'../src/scene-worker-assets-page.mjs';
 const entry={kind:'image',name:'basin.png',source:'/api/read?root=image-inbox&path=basin.png'};
 const context={assertCurrent(){}};
 function fixture(){

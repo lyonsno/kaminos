@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export async function checkPhasedOpticalGpu(page, observed = async () => {}) {
   const rows=await page.evaluate(async()=>{
-    const {OPTICAL_STEPPING_WGSL}=await import('/volume-optical-native.mjs');
+    const {OPTICAL_STEPPING_WGSL}=await import('/src/volume-optical-native.mjs');
     const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice();
     const module=device.createShaderModule({code:OPTICAL_STEPPING_WGSL+`
       @group(0) @binding(0) var<storage,read_write> output:array<vec4<f32>>;

@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createBurnMaterial} from '../burn-table-material.mjs';
-import {cloneSceneRadianceMaterial} from '../scene-radiance.mjs';
-import {originalBurnMaterial} from '../scene-burn-body.mjs';
-import {canRepeatSceneObject} from '../scene-repetition-controller.mjs';
-import {checkedBurnable} from '../scene-burning-settings.mjs';
+import {createBurnMaterial} from '../src/burn-table-material.mjs';
+import {cloneSceneRadianceMaterial} from '../src/scene-radiance.mjs';
+import {originalBurnMaterial} from '../src/scene-burn-body.mjs';
+import {canRepeatSceneObject} from '../src/scene-repetition-controller.mjs';
+import {checkedBurnable} from '../src/scene-burning-settings.mjs';
 const library=new THREE.StandardNodeLibrary();
 function fixture(){
  const original=new THREE.MeshStandardMaterial({color:'#92979c',roughness:.55,metalness:.05});

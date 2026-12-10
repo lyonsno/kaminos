@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createFireUnitControlDocument} from '../fire-unit-authoring.mjs';
-import {installFireUnitFieldEditing} from '../fire-unit-authoring.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createFireUnitControlDocument} from '../src/fire-unit-authoring.mjs';
+import {installFireUnitFieldEditing} from '../src/fire-unit-authoring.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const document=()=>({querySelectorAll:()=>[],implementation:{createHTMLDocument(){const nodes=new Map();return{body:{append(node){nodes.set(node.id,node);}},getElementById:id=>nodes.get(id),createElement:()=>({type:'',value:'',id:''})};}}});
 test('a canonical basin retains its virtual smoke presentation control in a private document',()=>{
  const settings={presentationControls:{'raymarch-smoke-presentation':{id:'raymarch-smoke-presentation',type:'button-state',value:'off'}}};

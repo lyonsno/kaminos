@@ -8,11 +8,11 @@ The active architecture is **Fine plus optional Coarse (World)**. Middle is supe
 
 ## Implemented state and integration
 
-`volume-optical-particles.mjs` owns a persistent world-space pool with a96-byte record: position/age; captured scattered light and initial soot; intrinsic emission and initial fuel; residual velocity and representation-life clock; birth support/direction; and carried fuel, heat, soot and oxidizer. Births sample current Fine material and oxidizer, independently from the local optical observation. Clear fuel can be acquired before it emits. Composition is a trilinear sample of the stored grid channels; a separately reconstructed display material can differ. Current development rejects Coarse input explicitly. The native host requires the active Reactant law and its actual oxidizer field; an inactive law reports the carrier route unavailable and retains the ordinary volume display.
+`src/volume-optical-particles.mjs` owns a persistent world-space pool with a96-byte record: position/age; captured scattered light and initial soot; intrinsic emission and initial fuel; residual velocity and representation-life clock; birth support/direction; and carried fuel, heat, soot and oxidizer. Births sample current Fine material and oxidizer, independently from the local optical observation. Clear fuel can be acquired before it emits. Composition is a trilinear sample of the stored grid channels; a separately reconstructed display material can differ. Current development rejects Coarse input explicitly. The native host requires the active Reactant law and its actual oxidizer field; an inactive law reports the carrier route unavailable and retains the ordinary volume display.
 
 Carriers consume colocated fuel/oxidizer stoichiometrically, release heat, cool, create soot and retire soot using the shared simulation model and reference-time controls. The native oxygen/temperature-gated soot-burnout term is applied with the authored appearance calibration as well. Intrinsic emission then follows the native soot/temperature thermal LUT and fresh-burn spectrum. Captured scattered light retains birth illumination with independent gain and age fade. There is no current-field relighting or chemical reservoir gather on existing carriers.
 
-`volume-particle-exchange.mjs` bins the live population with GPU count, exclusive prefix and scatter. Disjoint pairs within each bin partially mix carried composition, weighted by fixed birth pitch² × represented ray length. Pairing is linear in the live population and requires no nearest-neighbor search or all-pairs enumeration. The quadrature-weighted sum is conserved by each exchange; this is not a proof of physical domain-mass conservation under biased acquisition. Atomic scatter order within a cell is unspecified. Exchange strength, e-folding time and cell size are independently authored; zero strength preserves state. Large bins can mix distinct sheets and must be judged visually.
+`src/volume-particle-exchange.mjs` bins the live population with GPU count, exclusive prefix and scatter. Disjoint pairs within each bin partially mix carried composition, weighted by fixed birth pitch² × represented ray length. Pairing is linear in the live population and requires no nearest-neighbor search or all-pairs enumeration. The quadrature-weighted sum is conserved by each exchange; this is not a proof of physical domain-mass conservation under biased acquisition. Atomic scatter order within a cell is unspecified. Exchange strength, e-folding time and cell size are independently authored; zero strength preserves state. Large bins can mix distinct sheets and must be judged visually.
 
 Representation lifetime is separate from chemical burn/cooling time. Fuel fraction, ignition-gated heat, soot activity and remaining quiet weight blend four positive authored lifetimes. A clock advances by strength × dt / blended lifetime, fades over an authored final fraction and retires at1. `stateLife=0` disables this extra clock. Maximum age remains an independent advanced cap; rotating-pool overwrite can replace carriers earlier. Presentation-only redraws freeze composition, clock and allocator cursor.
 
@@ -78,16 +78,16 @@ For stronger reaction-driven motion, begin by distinguishing the existing heat-d
 
 ### Held material support handoff reference
 
-`volume-particle-support-quadrature.mjs` integrates a finite ellipsoidal Gaussian along a world-space ray segment using its endpoints in the support's local sigma frame. The held binary split clips the same coefficient field at a plane in that frame. It composes emission and transmission in receiver-to-far order with the existing optical step functions. The two restricted fields partition the original support. They are a reference for replacement, not two independently resized billboards.
+`src/volume-particle-support-quadrature.mjs` integrates a finite ellipsoidal Gaussian along a world-space ray segment using its endpoints in the support's local sigma frame. The held binary split clips the same coefficient field at a plane in that frame. It composes emission and transmission in receiver-to-far order with the existing optical step functions. The two restricted fields partition the original support. They are a reference for replacement, not two independently resized billboards.
 
 The reference keeps support and path length separate from the camera footprint. It does not add fresh observations, deform the live particle pool, or treat the current billboard raster as a full three-dimensional Gaussian integral. To promote a split into the live sampler, the eventual child representation must pass the held parent/child transfer comparison and then preserve coverage as the material moves.
 
-- [Carrier state, reaction, motion and rendering](../volume-optical-particles.mjs)
-- [Acquisition and source-region proposal](../volume-particle-acquisition.mjs)
-- [Cell grouping and composition exchange](../volume-particle-exchange.mjs)
-- [State evolution, lifetime and finite profiles](../volume-particle-state.mjs)
-- [Flow-following proposals](../volume-particle-follow.mjs)
-- [Depth representation](../volume-particle-depth.mjs)
+- [Carrier state, reaction, motion and rendering](../src/volume-optical-particles.mjs)
+- [Acquisition and source-region proposal](../src/volume-particle-acquisition.mjs)
+- [Cell grouping and composition exchange](../src/volume-particle-exchange.mjs)
+- [State evolution, lifetime and finite profiles](../src/volume-particle-state.mjs)
+- [Flow-following proposals](../src/volume-particle-follow.mjs)
+- [Depth representation](../src/volume-particle-depth.mjs)
 - [Workbench controls and operations](../experiments/optical-particles.experiment.mjs)
 - `volume-core.js`: shared reaction configuration, effective time scale and native scene integration.
 
@@ -105,7 +105,7 @@ Saved carrier settings declare `materialStateVersion:1`. Older settings may stil
 
 ### Connected carried-material exchange and work controls
 
-The single-Fine-grid carrier experiment now uses an overlapping composition field in `volume-particle-field.mjs`. Count/prefix/scatter retains every in-domain live carrier ID. Each field node reduces the weighted F/H/S/O state from its eight touching bins; each carrier gathers its eight surrounding nodes. Matching trilinear weights connect exchange across bin faces and preserve the declared weighted sums for constant per-component exchange fractions. The weight is the existing birth-pitch squared times represented ray length. It is quadrature weight, not physical gas mass. Records remain 96 bytes. This changes composition exchange; it adds no particle pressure solve.
+The single-Fine-grid carrier experiment now uses an overlapping composition field in `src/volume-particle-field.mjs`. Count/prefix/scatter retains every in-domain live carrier ID. Each field node reduces the weighted F/H/S/O state from its eight touching bins; each carrier gathers its eight surrounding nodes. Matching trilinear weights connect exchange across bin faces and preserve the declared weighted sums for constant per-component exchange fractions. The weight is the existing birth-pitch squared times represented ray length. It is quadrature weight, not physical gas mass. Records remain 96 bytes. This changes composition exchange; it adds no particle pressure solve.
 
 `exchangeHeat`, `exchangeSpecies`, and `exchangeSoot` scale the independent exchange responses; `exchangeRate` scales all three. Rates above one are supported. `exchangeEvery` schedules field passes by simulation steps and accumulates elapsed reaction time. `exchangeSpacing` authors node spacing in Fine-normalized domain units (Fine width 2); zero uses `exchangeCellSize` in Fine cells. The field and grouping have separate hard gates. Tracking requires grouping even when exchange is disabled. With tracking at zero and exchange disabled, count/prefix/scatter is skipped.
 

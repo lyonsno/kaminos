@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 import {
   exerciseHillMovingSupportConsumer,
-} from '../hill-moving-support-consumer.mjs';
+} from '../src/hill-moving-support-consumer.mjs';
 
 const packageReportPath = process.env.HILL_SUPPORT_PACKAGE_REPORT;
 assert.ok(

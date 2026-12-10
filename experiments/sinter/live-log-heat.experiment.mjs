@@ -1,4 +1,4 @@
-import {createLiveLogExperiment} from '../../live-log-experiment.mjs';
+import {createLiveLogExperiment} from '../../src/live-log-experiment.mjs';
 
 export default {id:'live-log-heat',title:'Log heat and retained char',async create({host,inputs,record}) {
   const session=await host.scene.open();

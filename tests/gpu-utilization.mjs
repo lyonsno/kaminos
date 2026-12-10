@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseAcceleratorUtilization, summarizeUtilization, createGpuUtilizationSampler, ambientGpuLabel} from '../gpu-utilization.mjs';
+import {parseAcceleratorUtilization, summarizeUtilization, createGpuUtilizationSampler, ambientGpuLabel} from '../tools/gpu-utilization.mjs';
 
 // Observed on Apple M4 Max (AGXAcceleratorG16X), macOS 15.6, 2026-10-16:
 // /usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator, trimmed to the statistics line.
@@ -74,7 +74,7 @@ test('the ambient label names its threshold and refuses to call missing data qui
 });
 
 test('a measurement window without a running sampler or wall-clock bounds says so', async () => {
- const {windowUtilization} = await import('../gpu-utilization.mjs');
+ const {windowUtilization} = await import('../tools/gpu-utilization.mjs');
  assert.deepEqual(windowUtilization(null, [1, 2]), {available: false, reason: 'GPU sampler not running for this scenario'});
  const sampler = {summarize: ({from, to}) => ({available: true, from, to})};
  assert.deepEqual(windowUtilization(sampler, undefined), {available: false, reason: 'window carried no wall-clock bounds'});

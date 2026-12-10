@@ -1,6 +1,6 @@
 import * as THREE from '../lib/three.webgpu.js';
 import {atmosphereSettings} from './atmosphere-plan.mjs';
-import {displayAgXRGB} from '../volume-agx.mjs';
+import {displayAgXRGB} from '../src/volume-agx.mjs';
 const {uniform,vec3,vec4,float,instanceIndex,positionGeometry,positionView,cameraWorldMatrix,wgslFn,varying,fog,uv,mix}=THREE.TSL;
 // One immutable seed per instance, evaluated only in the vertex stage. Camera
 // movement changes the wrapping boundary, not the world positions inside it.

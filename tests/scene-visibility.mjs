@@ -2,10 +2,10 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedViewportDisplay} from '../viewport-display-settings.mjs';
-import {createFireProxySync} from '../fire-proxy-sync.mjs';
-import {createProxySnapshotRegistry} from '../proxy-snapshot.mjs';
-import {localLiquidPresentationPlan} from '../local-liquid-presentation.mjs';
+import {checkedViewportDisplay} from '../src/viewport-display-settings.mjs';
+import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
+import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
+import {localLiquidPresentationPlan} from '../src/local-liquid-presentation.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 
 test('saved viewport visibility rejects malformed target identity rather than accepting untracked hidden state',()=>{
@@ -26,8 +26,8 @@ test('hidden water keeps stepping while omitting the water depth/environment/com
  assert.deepEqual(localLiquidPresentationPlan('hidden'),{step:true,sceneColor:true,sceneDepth:false,environment:false,liquidComposite:false});
 });
 
-import {sceneItemVisible,visibilityShortcut,withViewportVisibility,installSceneVisibility} from '../scene-visibility.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {sceneItemVisible,visibilityShortcut,withViewportVisibility,installSceneVisibility} from '../src/scene-visibility.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const context={fields:[{id:'flame-field'},{id:'water-field'}],objects:[{id:'mesh',type:'glb'},{id:'fire',type:'flame-emitter'},{id:'water',type:'local-liquid-emitter'}],groups:[{id:'group',objectIds:['mesh','fire']}]};
 test('object, group and field visibility share stable identity while preserving independent emitter settings',()=>{
  assert.equal(sceneItemVisible('fire',['flame-field'],context),false);
@@ -74,7 +74,7 @@ test('visibility-owned selection cannot cancel its own shared edit and releases 
  sceneContext(c);vm.runInContext(html.slice(a,b),c);assert.deepEqual(c.restoreVisibilitySelection(['mesh'],'mesh'),['mesh']);assert.equal(c.burnerGraphWriting,false);assert.throws(()=>c.restoreVisibilitySelection([],null),/selection failure/);assert.equal(c.burnerGraphWriting,false);
 });
 import * as THREE from '../lib/three.core.js';
-import {checkedSceneLightRecord} from '../scene-spot-light.mjs';
+import {checkedSceneLightRecord} from '../src/scene-spot-light.mjs';
 test('actual viewport submission masks mounted light and group illumination while preserving authored settings',()=>{
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const grab=name=>{const a=html.indexOf(`function ${name}(`);return a<0?'':html.slice(a,html.indexOf('\n}',a)+2);};

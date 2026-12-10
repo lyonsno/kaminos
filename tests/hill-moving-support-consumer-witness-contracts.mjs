@@ -92,8 +92,8 @@ try {
     `consumer fixture clone failed: ${clone.stderr || clone.stdout}`,
   );
   for (const sourcePath of [
-    'hill-moving-support-consumer.mjs',
-    'hill-moving-support-consumer-witness.mjs',
+    'src/hill-moving-support-consumer.mjs',
+    'tools/hill-moving-support-consumer-witness.mjs',
   ]) {
     copyFileSync(
       join(repoRoot, sourcePath),
@@ -127,7 +127,7 @@ try {
   );
   assert.equal(fixtureHead.status, 0);
   consumerRevision = fixtureHead.stdout.trim();
-  witnessPath = join(witnessCwd, 'hill-moving-support-consumer-witness.mjs');
+  witnessPath = join(witnessCwd, 'tools/hill-moving-support-consumer-witness.mjs');
 
   const success = runWitness(outputDir);
   assert.equal(
@@ -183,8 +183,8 @@ try {
     [
       'finger-fluid-analytic-impact-handoff.js',
       'finger-fluid-webgpu-core.js',
-      'hill-moving-support-consumer-witness.mjs',
-      'hill-moving-support-consumer.mjs',
+      'tools/hill-moving-support-consumer-witness.mjs',
+      'src/hill-moving-support-consumer.mjs',
     ],
   );
   assert.match(report.primaryArtifact.sha256, /^[0-9a-f]{64}$/);
@@ -259,7 +259,7 @@ try {
   );
   const fixtureConsumerPath = join(
     witnessCwd,
-    'hill-moving-support-consumer.mjs',
+    'src/hill-moving-support-consumer.mjs',
   );
   const cleanFixtureConsumer = readFileSync(fixtureConsumerPath, 'utf8');
   writeFileSync(

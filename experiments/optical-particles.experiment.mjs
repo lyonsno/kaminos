@@ -3,16 +3,16 @@ import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mj
 import {createParticleIntegralDirection} from './particle-integral-direction.mjs';
 
 import {createWorkerParticleExperiment} from './worker-particle-controls.mjs';
-import {opticalParticleSettings} from '../volume-optical-particles.mjs';
-import {particleProposalShares} from '../volume-particle-acquisition.mjs';
-import {PARTICLE_WORK_FLAGS} from '../volume-particle-work.mjs';
-import {bindParticleNumber} from '../particle-number-control.mjs';
+import {opticalParticleSettings} from '../src/volume-optical-particles.mjs';
+import {particleProposalShares} from '../src/volume-particle-acquisition.mjs';
+import {PARTICLE_WORK_FLAGS} from '../src/volume-particle-work.mjs';
+import {bindParticleNumber} from '../src/particle-number-control.mjs';
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {Group} from '../lib/three.core.js';
-import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
-import {createPacketSupportView,summarizePacketInspection} from '../particle-packet-support-view.mjs';
-import {RESIDENT_VOLUME_ROUTE} from '../particle-resident-volume.mjs';
-import {packetNetworkSettings} from '../volume-packet-network.mjs';
+import {createParticlePacketLighting} from '../src/particle-packet-lighting.mjs';
+import {createPacketSupportView,summarizePacketInspection} from '../src/particle-packet-support-view.mjs';
+import {RESIDENT_VOLUME_ROUTE} from '../src/particle-resident-volume.mjs';
+import {packetNetworkSettings} from '../src/volume-packet-network.mjs';
 const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
 const BOUNDARY_FIELDS={ambientWidthWorld:'widthWorld',ambientExchangeTime:'exchangeTime',ambientVelocityDamping:'velocityDamping'};
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];

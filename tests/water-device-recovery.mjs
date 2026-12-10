@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 let device=1;const hosts=[];
 const feature=createAuthoredWaterFeature({services:()=>({device}),emitters:()=>[{}],loadHost:async()=>({createAuthoredWaterHost:async({device})=>{
  const host={device,paused:null,disposed:false,setPaused(value){this.paused=value;},setEmitters(){},state:()=>({mode:'finite_drop'}),dispose(){this.disposed=true;}};hosts.push(host);return host;

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {installOwnerExperimentEntry,readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
+import {installOwnerExperimentEntry,readOwnerExperimentAddress,writeOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 class Element {
   constructor(){this.children=[];this.nodes=new Map();this.value='';this.style={};this.ownerDocument=document;}
   append(...nodes){this.children.push(...nodes);}

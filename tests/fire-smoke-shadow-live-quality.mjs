@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createFireSmokeShadow} from '../fire-smoke-shadow.mjs';
+import {createFireSmokeShadow} from '../src/fire-smoke-shadow.mjs';
 globalThis.GPUBufferUsage={UNIFORM:1,COPY_DST:2};globalThis.GPUTextureUsage={TEXTURE_BINDING:1,STORAGE_BINDING:2,COPY_SRC:4};
 let allocations=0,submits=0;
 const texture=()=>({createView(){return {};},destroy(){}}),pipeline={getBindGroupLayout(){return {};}};

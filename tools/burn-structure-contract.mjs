@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {BURN_STRUCTURE_IDENTITY,sectionReference} from '../burn-structure-core.mjs';
+import {BURN_STRUCTURE_IDENTITY,sectionReference} from '../src/burn-structure-core.mjs';
 export function validateBurnStructureSnapshot(snapshot){
  const structure=snapshot?.structure;
  assert.equal(structure?.identity,BURN_STRUCTURE_IDENTITY,'Actual resident structural output required');

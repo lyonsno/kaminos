@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createParticleMaterialHandoff} from '../volume-optical-particles.mjs';
+import {createParticleMaterialHandoff} from '../src/volume-optical-particles.mjs';
 import {
   createParticleCohortGather, PARTICLE_COHORT_GATHER_WGSL,
   PARTICLE_COHORT_RECORD_WGSL, PARTICLE_COHORT_MEMBER_BYTES, PARTICLE_COHORT_SAMPLE_BYTES,
-} from '../volume-particle-cohort.mjs';
+} from '../src/volume-particle-cohort.mjs';
 
 const CONSUMER_WGSL = /* wgsl */`${PARTICLE_COHORT_RECORD_WGSL}
 @group(0) @binding(0) var<storage,read> members: array<ParticleCohortMember>;

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
-import { defaultLocalLiquidSetup, localLiquidInletPacket, legacyLocalLiquidEmitterRecord, normalizeLocalLiquidSetup } from '../local-liquid-setup.mjs';
+import { defaultLocalLiquidSetup, localLiquidInletPacket, legacyLocalLiquidEmitterRecord, normalizeLocalLiquidSetup } from '../src/local-liquid-setup.mjs';
 
-const source = readFileSync(new URL('../local-liquid-host.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/local-liquid-host.mjs', import.meta.url), 'utf8');
 // Exercise the production host setters without creating GPU resources. The
 // browser witness separately checks the real selection and solver route.
 const setters = source.slice(source.indexOf('setEmitters(records)'), source.indexOf('setPaused(value)'));

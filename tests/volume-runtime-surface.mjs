@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import {createKaminosVolumePrototype} from '../volume-core.js';
-import {createBrowserVolumeSurface,createOffscreenVolumeSurface} from '../volume-runtime-surface.mjs';
+import {createBrowserVolumeSurface,createOffscreenVolumeSurface} from '../src/volume-runtime-surface.mjs';
 
 // Import the complete production constructor. Scheduling and resize also have
 // isolated CPU checks below; no test here establishes native GPU compatibility.

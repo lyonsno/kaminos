@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {sceneSmokeEnvironmentRecipe,createSceneSmokeEnvironment} from '../scene-smoke-environment.mjs';
-import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../fire-shadow-scene-settings.mjs';
+import {sceneSmokeEnvironmentRecipe,createSceneSmokeEnvironment} from '../src/scene-smoke-environment.mjs';
+import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
 const scene=new THREE.Scene(),map=new THREE.Texture();map.image={width:256,height:128};scene.environment=map;
 assert.equal(sceneSmokeEnvironmentRecipe(scene,.4).blur,.4,'smoke environment bandwidth must be an effective projection input');
 assert.equal(sceneSmokeEnvironmentRecipe(scene).blur,0,'older scenes retain the unblurred environment');

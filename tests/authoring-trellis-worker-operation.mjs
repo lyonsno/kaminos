@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-const url=new URL('../authoring-trellis-operation.mjs',import.meta.url);
+const url=new URL('../src/authoring-trellis-operation.mjs',import.meta.url);
 const module=await import(url).catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND'&&e.url===url.href)return {};throw e;});
 const create=options=>{assert.equal(typeof module.createTrellisAuthoringOperation,'function','actual TRELLIS page composition must be reusable inside the scene worker');return module.createTrellisAuthoringOperation(options);};
 const pixels=new Float32Array(512*512*3),glb=new Uint8Array([103,108,84,70,2,0,0,0,12,0,0,0]).buffer;

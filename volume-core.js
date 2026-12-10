@@ -1,76 +1,76 @@
-import {createBrowserVolumeSurface} from './volume-runtime-surface.mjs';
-import {checkedParticleInspectionView,particleInspectionProjection} from './volume-particle-inspection.mjs';
-import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './volume-ambient-boundary.mjs';
-import {immersedSourceIntegerBounds} from './volume-immersed-source-geometry-gpu.mjs';
-import {createGPUImmersedCollection} from './volume-immersed-source-gpu.mjs';
-import {createGPUImmersedWorldSources} from './volume-immersed-world-source-gpu.mjs';
-import {createDeferredPipelines} from './deferred-pipelines.mjs';
-import {createOpticalParticles,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation} from './volume-optical-particles.mjs';
-import {createResidentVolume,residentVolumeSettings,residentVolumeProfilePasses} from './particle-resident-volume.mjs';
-import {createSplitIntegral,splitIntegralSettings,SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from './volume-split-integral.mjs';
-import {EMPTY_SPACE_WGSL} from './volume-empty-space.mjs';
-import {resolveWorldCalibration,calibrationSignature,calibrationWaveletLattice,WORLD_CALIBRATION_WGSL,resolveSimulationLevers} from './volume-world-calibration.mjs';
-import {WORLD_RENDER_WGSL,createWorldRenderField} from './volume-world-render.mjs';
-import {sourceCoverageBounds} from './volume-fine-coverage.mjs';
-import {checkedWorldFrame} from './volume-world-frame.mjs';
-import {validateAllocation} from './volume-material-hierarchy.mjs';
-import {gridTuningPlan} from './volume-grid-tuning.mjs';
-import {TRANSFER_GEOMETRY_WGSL} from './volume-grid-transfer.mjs';
-import {IMMERSED_COLLECTION_WGSL,IMMERSED_SINGLE_SOURCE_WGSL} from './volume-immersed-source-collection-wgsl.mjs';
-import {checkedImmersedSources,createRuntimeImmersedSourceCache,IMMERSED_COLLECTION_IDENTITY} from './volume-immersed-source-collection.mjs';
-export {compileImmersedSourceCollection} from './volume-immersed-source-collection.mjs';
-import { FIRE_EMISSION_EXTENT_WGSL } from './fire-emission-extent.mjs';
-import { PHYSICAL_COLOR_WGSL, PHYSICAL_COLOR_UNIFORM_FLOATS, THERMAL_LUT, THERMAL_LUT_COUNT, EMISSIVE_UNIFORM_OFFSET } from './volume-physical-color.mjs';
-import { createWorldSmoke, worldSmokeMapping } from './volume-world-smoke.mjs';
-import { resolveWorldRegions } from './volume-region-controls.mjs';
-import { fineGridPlan, createFineVelocityGrid } from './volume-fine-grid.mjs';
-import { WORLD_SMOKE_OPTICS_WGSL } from './volume-world-smoke-optics.mjs';
-import { createGpuSceneSolidProducer } from './scene-solid-gpu.mjs';
-import { AGX_WGSL } from './volume-agx.mjs';
-import { pressureResolutionPlan, createPressureTransfer, pressureProfileWindows, worldProfileWindows } from './volume-pressure-resolution.mjs';
-import { createOpenBoundary } from './volume-open-boundary.mjs';
-import { RAY_START_WGSL, createRayStartTexture } from './volume-ray-start.mjs';
-import { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL, FLAME_GUIDANCE_WGSL } from './volume-raymarch-sampling.mjs';
-import { OPTICAL_TRACE_IDENTITY, traceChunkPlan, validateTraceRows, createOpticalCaptureOwner, createOpticalTraceBuffers } from './volume-optical-trace.mjs';
-import { raymarchAdaptivity, emptySpaceThreshold, opticalSteppingConfig, resolveOpticalStepping, OPTICAL_STEPPING_WGSL } from './volume-optical-native.mjs';
-import { createRayStepTelemetry } from './volume-ray-step-telemetry.mjs';
-import {integralGuideDisplaySettings} from './volume-integral-guide-display.mjs';
-import {createIntegralReconstruction,integralReconstructionSettings} from './volume-integral-reconstruction.mjs';
-import {particleFieldPlan} from './volume-particle-field.mjs';
-import {liveCohortProfilePasses} from './volume-particle-live-cohort.mjs';
-import {createParticleTiming} from './volume-particle-timing.mjs';
-import {createParticleCaptureClock} from './volume-particle-work.mjs';
-import {reconstructionSourceChanges} from './volume-reconstruction-pause.mjs';
-import {particleResourceBudget,particleSourceEnvelope,particleAcquisitionData} from './volume-particle-acquisition.mjs';
-import { createRayAllocationHistory, rayHistorySettings, HISTORY_ALLOCATION_WGSL } from './volume-history-allocation.mjs';
-import { frameCadenceSummary } from './volume-frame-timing.mjs';
-import { applyPreviewQualityCaps } from './preview-quality.mjs';
-import { REACTANT_COMBUSTION_WGSL, REACTANT_COMBUSTION_UNIFORM_FLOATS, REACTANT_COMBUSTION_IDENTITY, REACTANT_MODEL, resolveReactantCombustionConfig, reactantCombustionUniformValues } from './volume-reactant-combustion.mjs';
-import { buildInflowCoverageMap, normalizeInflowApertureSpec, INFLOW_APERTURE_PATTERNS, INFLOW_APERTURE_RETIRED_PATTERNS } from './volume-inflow-aperture.mjs';
-import { InletPerturbationField, StochasticSignalSet, resolveInletDynamicsConfig, inletDynamicsTauSteps, INLET_TURBULENCE_CORRELATION_SECONDS } from './volume-inlet-perturbation.mjs';
+import {createBrowserVolumeSurface} from './src/volume-runtime-surface.mjs';
+import {checkedParticleInspectionView,particleInspectionProjection} from './src/volume-particle-inspection.mjs';
+import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './src/volume-ambient-boundary.mjs';
+import {immersedSourceIntegerBounds} from './src/volume-immersed-source-geometry-gpu.mjs';
+import {createGPUImmersedCollection} from './src/volume-immersed-source-gpu.mjs';
+import {createGPUImmersedWorldSources} from './src/volume-immersed-world-source-gpu.mjs';
+import {createDeferredPipelines} from './src/deferred-pipelines.mjs';
+import {createOpticalParticles,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation} from './src/volume-optical-particles.mjs';
+import {createResidentVolume,residentVolumeSettings,residentVolumeProfilePasses} from './src/particle-resident-volume.mjs';
+import {createSplitIntegral,splitIntegralSettings,SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from './src/volume-split-integral.mjs';
+import {EMPTY_SPACE_WGSL} from './src/volume-empty-space.mjs';
+import {resolveWorldCalibration,calibrationSignature,calibrationWaveletLattice,WORLD_CALIBRATION_WGSL,resolveSimulationLevers} from './src/volume-world-calibration.mjs';
+import {WORLD_RENDER_WGSL,createWorldRenderField} from './src/volume-world-render.mjs';
+import {sourceCoverageBounds} from './src/volume-fine-coverage.mjs';
+import {checkedWorldFrame} from './src/volume-world-frame.mjs';
+import {validateAllocation} from './src/volume-material-hierarchy.mjs';
+import {gridTuningPlan} from './src/volume-grid-tuning.mjs';
+import {TRANSFER_GEOMETRY_WGSL} from './src/volume-grid-transfer.mjs';
+import {IMMERSED_COLLECTION_WGSL,IMMERSED_SINGLE_SOURCE_WGSL} from './src/volume-immersed-source-collection-wgsl.mjs';
+import {checkedImmersedSources,createRuntimeImmersedSourceCache,IMMERSED_COLLECTION_IDENTITY} from './src/volume-immersed-source-collection.mjs';
+export {compileImmersedSourceCollection} from './src/volume-immersed-source-collection.mjs';
+import { FIRE_EMISSION_EXTENT_WGSL } from './src/fire-emission-extent.mjs';
+import { PHYSICAL_COLOR_WGSL, PHYSICAL_COLOR_UNIFORM_FLOATS, THERMAL_LUT, THERMAL_LUT_COUNT, EMISSIVE_UNIFORM_OFFSET } from './src/volume-physical-color.mjs';
+import { createWorldSmoke, worldSmokeMapping } from './src/volume-world-smoke.mjs';
+import { resolveWorldRegions } from './src/volume-region-controls.mjs';
+import { fineGridPlan, createFineVelocityGrid } from './src/volume-fine-grid.mjs';
+import { WORLD_SMOKE_OPTICS_WGSL } from './src/volume-world-smoke-optics.mjs';
+import { createGpuSceneSolidProducer } from './src/scene-solid-gpu.mjs';
+import { AGX_WGSL } from './src/volume-agx.mjs';
+import { pressureResolutionPlan, createPressureTransfer, pressureProfileWindows, worldProfileWindows } from './src/volume-pressure-resolution.mjs';
+import { createOpenBoundary } from './src/volume-open-boundary.mjs';
+import { RAY_START_WGSL, createRayStartTexture } from './src/volume-ray-start.mjs';
+import { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL, FLAME_GUIDANCE_WGSL } from './src/volume-raymarch-sampling.mjs';
+import { OPTICAL_TRACE_IDENTITY, traceChunkPlan, validateTraceRows, createOpticalCaptureOwner, createOpticalTraceBuffers } from './src/volume-optical-trace.mjs';
+import { raymarchAdaptivity, emptySpaceThreshold, opticalSteppingConfig, resolveOpticalStepping, OPTICAL_STEPPING_WGSL } from './src/volume-optical-native.mjs';
+import { createRayStepTelemetry } from './src/volume-ray-step-telemetry.mjs';
+import {integralGuideDisplaySettings} from './src/volume-integral-guide-display.mjs';
+import {createIntegralReconstruction,integralReconstructionSettings} from './src/volume-integral-reconstruction.mjs';
+import {particleFieldPlan} from './src/volume-particle-field.mjs';
+import {liveCohortProfilePasses} from './src/volume-particle-live-cohort.mjs';
+import {createParticleTiming} from './src/volume-particle-timing.mjs';
+import {createParticleCaptureClock} from './src/volume-particle-work.mjs';
+import {reconstructionSourceChanges} from './src/volume-reconstruction-pause.mjs';
+import {particleResourceBudget,particleSourceEnvelope,particleAcquisitionData} from './src/volume-particle-acquisition.mjs';
+import { createRayAllocationHistory, rayHistorySettings, HISTORY_ALLOCATION_WGSL } from './src/volume-history-allocation.mjs';
+import { frameCadenceSummary } from './src/volume-frame-timing.mjs';
+import { applyPreviewQualityCaps } from './src/preview-quality.mjs';
+import { REACTANT_COMBUSTION_WGSL, REACTANT_COMBUSTION_UNIFORM_FLOATS, REACTANT_COMBUSTION_IDENTITY, REACTANT_MODEL, resolveReactantCombustionConfig, reactantCombustionUniformValues } from './src/volume-reactant-combustion.mjs';
+import { buildInflowCoverageMap, normalizeInflowApertureSpec, INFLOW_APERTURE_PATTERNS, INFLOW_APERTURE_RETIRED_PATTERNS } from './src/volume-inflow-aperture.mjs';
+import { InletPerturbationField, StochasticSignalSet, resolveInletDynamicsConfig, inletDynamicsTauSteps, INLET_TURBULENCE_CORRELATION_SECONDS } from './src/volume-inlet-perturbation.mjs';
 import {
   detailForceContributionMask,
   detailForceContributionReceipt,
-} from './volume-detail-force-isolation.mjs';
-import { validateOrdinarySceneDepth } from './volume-ordinary-scene-depth.mjs';
-import { countEmitterChemicalSupport, packSolidTextureRows, voxelizeTriangleSolid, createSceneSolidGeometryCache } from './volume-scene-solid.mjs';
-import {followingDomainShift} from './moving-volume.mjs';
-import {createMovingVolumeGpu} from './moving-volume-gpu.mjs';
+} from './src/volume-detail-force-isolation.mjs';
+import { validateOrdinarySceneDepth } from './src/volume-ordinary-scene-depth.mjs';
+import { countEmitterChemicalSupport, packSolidTextureRows, voxelizeTriangleSolid, createSceneSolidGeometryCache } from './src/volume-scene-solid.mjs';
+import {followingDomainShift} from './src/moving-volume.mjs';
+import {createMovingVolumeGpu} from './src/moving-volume-gpu.mjs';
 import {atmosphereSettings} from './ash/atmosphere-plan.mjs';
-import {createDomainRemap} from './volume-domain-remap.mjs';
-import { EMISSIVE_TRANSPORT_WGSL, SCENE_SOURCE_GRID, cameraWhiteBalance } from './volume-emissive-transport.mjs';
-import { DISPLAY_RECONSTRUCTION_WGSL, createDisplayReconstruction, resolveDisplayReconstruction, displayPreparationTiming } from './volume-display-reconstruction.mjs';
-export { resolveDisplayReconstruction } from './volume-display-reconstruction.mjs';
-import { SOOT_BURNOUT_WGSL, resolvePhysicsAppearance, physicsAppearanceUniformValues } from './volume-physics-appearance.mjs';
-import { WAVELET_TURBULENCE_WGSL, WAVELET_TURBULENCE_IDENTITY, resolveWaveletTurbulence, waveletTurbulenceUniformValues, waveletOctaveUniformValues, velocityBandEnergies } from './volume-wavelet-turbulence.mjs';
-import { SCENE_VOLUME_SOURCE_WGSL, createSceneVolumeSource, prepareSceneSourceFrame, sceneLightGridDimensions, sceneLightGridWidthStep } from './scene-volume-source.mjs';
-import { createThermalSubmission } from './volume-thermal-submission.mjs';
-import { createSceneVolumeTransport } from './scene-volume-transport.mjs';
-import { GRID_HEIGHT_MAX_RATIO, resolveGridHeight, gridHeightForShape, raymarchDomainBox } from './volume-grid-shape.mjs';
-export { GRID_HEIGHT_AUTO_RATIO, GRID_HEIGHT_MIN_RATIO, GRID_HEIGHT_MAX_RATIO, GRID_HEIGHT_DERIVED_LATTICE_WIDTHS, resolveGridHeight, gridHeightStep, gridHeightForShape, raymarchDomainBox, raymarchBoxHitModel } from './volume-grid-shape.mjs';
-import { SCENE_POINT_SMOKE_WGSL, createScenePointBindings } from './scene-point-light.mjs';
-import { createDistributedSmokeBindings, COMPOSED_SMOKE_WGSL as DISTRIBUTED_SMOKE_WGSL } from './scene-smoke-reconstruction.mjs';
-export { blackbodyXYZ, thermalLinearRGB, linearLuminance, srgbToLinear, sampleThermalLUT, displayPhysicalRGB } from './volume-physical-color.mjs';
+import {createDomainRemap} from './src/volume-domain-remap.mjs';
+import { EMISSIVE_TRANSPORT_WGSL, SCENE_SOURCE_GRID, cameraWhiteBalance } from './src/volume-emissive-transport.mjs';
+import { DISPLAY_RECONSTRUCTION_WGSL, createDisplayReconstruction, resolveDisplayReconstruction, displayPreparationTiming } from './src/volume-display-reconstruction.mjs';
+export { resolveDisplayReconstruction } from './src/volume-display-reconstruction.mjs';
+import { SOOT_BURNOUT_WGSL, resolvePhysicsAppearance, physicsAppearanceUniformValues } from './src/volume-physics-appearance.mjs';
+import { WAVELET_TURBULENCE_WGSL, WAVELET_TURBULENCE_IDENTITY, resolveWaveletTurbulence, waveletTurbulenceUniformValues, waveletOctaveUniformValues, velocityBandEnergies } from './src/volume-wavelet-turbulence.mjs';
+import { SCENE_VOLUME_SOURCE_WGSL, createSceneVolumeSource, prepareSceneSourceFrame, sceneLightGridDimensions, sceneLightGridWidthStep } from './src/scene-volume-source.mjs';
+import { createThermalSubmission } from './src/volume-thermal-submission.mjs';
+import { createSceneVolumeTransport } from './src/scene-volume-transport.mjs';
+import { GRID_HEIGHT_MAX_RATIO, resolveGridHeight, gridHeightForShape, raymarchDomainBox } from './src/volume-grid-shape.mjs';
+export { GRID_HEIGHT_AUTO_RATIO, GRID_HEIGHT_MIN_RATIO, GRID_HEIGHT_MAX_RATIO, GRID_HEIGHT_DERIVED_LATTICE_WIDTHS, resolveGridHeight, gridHeightStep, gridHeightForShape, raymarchDomainBox, raymarchBoxHitModel } from './src/volume-grid-shape.mjs';
+import { SCENE_POINT_SMOKE_WGSL, createScenePointBindings } from './src/scene-point-light.mjs';
+import { createDistributedSmokeBindings, COMPOSED_SMOKE_WGSL as DISTRIBUTED_SMOKE_WGSL } from './src/scene-smoke-reconstruction.mjs';
+export { blackbodyXYZ, thermalLinearRGB, linearLuminance, srgbToLinear, sampleThermalLUT, displayPhysicalRGB } from './src/volume-physical-color.mjs';
 import {
   LIQUID_FIRE_CONTACT_ACCUMULATION_LAYOUT,
   LIQUID_FIRE_CONTACT_CONSUMER_SCHEMA,
@@ -83,14 +83,14 @@ import {
   createLiquidFireContactConsumerShaderWGSL,
   liquidFireContactConsumerParams,
   validateLiquidFireContactSourceDescriptor,
-} from './liquid-fire-contact-consumer.mjs';
+} from './src/liquid-fire-contact-consumer.mjs';
 
 import {
   normalizeVolumeScene,
   volumeSceneReceipt,
-} from './volume-scene-ontology.mjs';
-import { VOLUME_EMITTER_FIELD_COMMIT_WGSL } from './volume-emitter-basis.mjs';
-import { resolveVolumeCoreEmitterSource } from './volume-emitter-runtime.mjs';
+} from './src/volume-scene-ontology.mjs';
+import { VOLUME_EMITTER_FIELD_COMMIT_WGSL } from './src/volume-emitter-basis.mjs';
+import { resolveVolumeCoreEmitterSource } from './src/volume-emitter-runtime.mjs';
 
 const ROUTE_IDENTITY = 'native-3d-compute-fluid-raymarch-v0';
 const PROTOTYPE_IDENTITY = 'kaminos-volume-prototype-v0';
@@ -1364,7 +1364,7 @@ export const IMMERSED_SOURCE_UNIFORM_FLOATS = 24;
 // change recompiles no pipeline.
 export const GRID_SHAPE_UNIFORM_OFFSET = IMMERSED_SOURCE_UNIFORM_OFFSET + IMMERSED_SOURCE_UNIFORM_FLOATS;
 export const GRID_SHAPE_UNIFORM_FLOATS = 8;
-// Reactant combustion (volume-reactant-combustion.mjs): four vec4s after the
+// Reactant combustion (src/volume-reactant-combustion.mjs): four vec4s after the
 // grid shape, all zero (the authored law) unless the Reaction Law select
 // admits the candidate.
 export const REACTANT_COMBUSTION_UNIFORM_OFFSET = GRID_SHAPE_UNIFORM_OFFSET + GRID_SHAPE_UNIFORM_FLOATS;
@@ -1376,7 +1376,7 @@ export const JOINED_BOUNDARY_UNIFORM_OFFSET = REACTANT_COMBUSTION_UNIFORM_OFFSET
 // b = (exterior origin in fine cells xyz, exterior cell width in fine cells);
 // c = (exterior cell dims xyz, fine pitch in exterior local units).
 export const JOINED_BOUNDARY_UNIFORM_FLOATS = 12;
-// Wavelet turbulence (volume-wavelet-turbulence.mjs; Noah 2026-10-16): one
+// Wavelet turbulence (src/volume-wavelet-turbulence.mjs; Noah 2026-10-16): one
 // vec4 after the joined boundary: gain (0 off), octaves, coherence period in
 // steps, step count. Off, the kernel path is the one main runs.
 export const WAVELET_TURBULENCE_UNIFORM_OFFSET = JOINED_BOUNDARY_UNIFORM_OFFSET + JOINED_BOUNDARY_UNIFORM_FLOATS;
@@ -3015,7 +3015,7 @@ struct Uniforms {
   emissive_white_r: vec4<f32>,
   emissive_white_g: vec4<f32>,
   emissive_white_b: vec4<f32>,
-  // Physics appearance (volume-physics-appearance.mjs): x draw soot x blackbody
+  // Physics appearance (src/volume-physics-appearance.mjs): x draw soot x blackbody
   // (no carriers), y Kelvin per heat unit, z soot burnout rate (sim; 0 off),
   // w soot burnout Kelvin.
   emissive_physics: vec4<f32>,
@@ -3043,7 +3043,7 @@ struct Uniforms {
   immersed_source_f: vec4<f32>,
   grid_shape: vec4<f32>,
   grid_shape_b: vec4<f32>,
-  // Reactant combustion (volume-reactant-combustion.mjs): a = enabled, mixing
+  // Reactant combustion (src/volume-reactant-combustion.mjs): a = enabled, mixing
   // time, cooling time, exchange weight per reference step (D / h^2); b = s,
   // Q, soot yield, soot retirement steps; c = ignition low, ignition high,
   // ambient oxidizer, inlet oxidizer; d = appearance burn reference, stable
@@ -3120,7 +3120,7 @@ struct OpticalTraceHeader {
 // (z + component x GRID): compute is at its storage-buffer limit.
 // Binding 22: 20/21 are reserved for the joined outer grid's optical and solid textures (Sexy Fireman).
 @group(0) @binding(22) var forceDelta: texture_storage_3d<r32float, read_write>;
-// Reactant sidecar (volume-reactant-combustion.mjs): per cell (oxidizer, fresh
+// Reactant sidecar (src/volume-reactant-combustion.mjs): per cell (oxidizer, fresh
 // burn per unit time), ping-ponged as two rg32float 3-D textures, read as a
 // sampled texture and written as a storage texture (the compute stage is at
 // its storage-buffer limit). Compute only; 1x1x1 placeholders and untouched
@@ -3161,7 +3161,7 @@ fn joinedLowerFace(c: vec3<i32>, axis: u32) -> f32 {
 // tick) + raw soot; B = optical smoke, heat, fuel, oxidizer (cell-centred).
 @group(0) @binding(29) var ghostA: texture_3d<f32>;
 @group(0) @binding(30) var ghostB: texture_3d<f32>;
-// Wavelet turbulence (volume-wavelet-turbulence.mjs): the advected noise
+// Wavelet turbulence (src/volume-wavelet-turbulence.mjs): the advected noise
 // coordinates, two sets stacked along depth (A in [0, GRID), B in [GRID, 2 GRID)),
 // read as a sampled texture, written as a storage texture, ping-ponged on the
 // quench parity (one flip per step; the projection flips the fluid parity again
@@ -3292,7 +3292,7 @@ fn waveletCoordSample(p: vec3<f32>, setIndex: i32) -> vec3<f32> {
   let c11 = mix(waveletCoordLoad(i0 + vec3<i32>(0, 1, 1), setIndex), waveletCoordLoad(i0 + vec3<i32>(1, 1, 1), setIndex), f.x);
   return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
 }
-// Low-passed velocity planes written before the step (volume-wavelet-turbulence.mjs):
+// Low-passed velocity planes written before the step (src/volume-wavelet-turbulence.mjs):
 // L1 = 3x3x3 box mean of the stored velocity (solids excluded) in forceDelta
 // planes 3–5, L2 = box mean of L1 in planes 6–8. Two pre-passes, so every cell
 // reads its neighbours' means without racing the step's own force writes
@@ -5905,7 +5905,7 @@ fn cs(@builtin(global_invocation_id) gid: vec3<u32>) {
   var combustionFrontTopology = 0.0;
 
 
-  // Reactant law (volume-reactant-combustion.mjs): the oxidizer rides the
+  // Reactant law (src/volume-reactant-combustion.mjs): the oxidizer rides the
   // fuel's characteristic and scheme, then one named exchange (an eddy
   // diffusivity, unity Lewis number) acts alike on fuel, oxidizer and heat.
   let reactantOn = reactantLawOn();
@@ -6164,7 +6164,7 @@ fn cs(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Retired activity quenching.
 
   // Physics appearance: soot burns out where it is hot and meets oxygen
-  // (volume-physics-appearance.mjs); exactly 1 at rate 0.
+  // (src/volume-physics-appearance.mjs); exactly 1 at rate 0.
   if (reactantOn) {
     smoke = smoke * sootBurnoutSurvival(heat, clamp(oxidizer / max(u.reactant_combustion_c.z, 1e-6), 0.0, 1.0), timeStep);
   }
@@ -8798,7 +8798,7 @@ export function createKaminosVolumePrototype({
   let forceDeltaTexture = null;
   // The step's force increment (three components along depth); while the
   // wavelet closure is on, six more planes carry the pre-pass low-passed
-  // velocity levels L1 and L2 (volume-wavelet-turbulence.mjs).
+  // velocity levels L1 and L2 (src/volume-wavelet-turbulence.mjs).
   function allocateForceDeltaTexture() {
     forceDeltaTexture?.destroy();
     const planes = waveletSidecarFull ? 9 : 3;
@@ -8836,7 +8836,7 @@ export function createKaminosVolumePrototype({
   // never persisted, always named in the receipt.
   let confinementEpsilonOverride = null;
   let frontBuffers = [];
-  // Reactant sidecar (volume-reactant-combustion.mjs): two rg32float 3-D
+  // Reactant sidecar (src/volume-reactant-combustion.mjs): two rg32float 3-D
   // textures (oxidizer, fresh burn per unit time) ping-ponged with the fluid,
   // full size only while the reactant law is admitted; 1x1x1 placeholders
   // otherwise, so the authored law allocates and touches nothing.
@@ -8878,7 +8878,7 @@ export function createKaminosVolumePrototype({
     if (!device || !reactantSidecarFull) return;
     for (const texture of reactantTextures) writeReactantAmbient(texture);
   }
-  // Wavelet turbulence coordinates (volume-wavelet-turbulence.mjs): two sets of
+  // Wavelet turbulence coordinates (src/volume-wavelet-turbulence.mjs): two sets of
   // advected noise coordinates stacked along depth, ping-ponged with the fluid.
   // Allocated at grid size only while the closure is on; fresh coordinates are
   // the lattice itself, so a later switch-on starts from undistorted noise.

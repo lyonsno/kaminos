@@ -8,7 +8,7 @@ import {
   buildVolumeSettingsPresetVisualTarget,
   validateVolumeSettingsPresetDocument,
   validateVolumeSettingsPresetVisualTarget,
-} from '../volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 const root = join(import.meta.dirname, '..');
 const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));

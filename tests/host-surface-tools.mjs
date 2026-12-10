@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const toolsPath = join(root, 'host-surface-tools.mjs');
+const toolsPath = join(root, 'tools/host-surface-tools.mjs');
 const lermsFixturePath = join(root, 'tests/fixtures/lerms-moving-timeline-host-smoke.json');
 
 assert.ok(existsSync(toolsPath), 'producer-side host-surface validator tool exists');

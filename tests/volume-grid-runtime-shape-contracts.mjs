@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import * as core from '../volume-core.js';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const sceneSource = readFileSync(new URL('../scene-volume-source.mjs', import.meta.url), 'utf8');
+const sceneSource = readFileSync(new URL('../src/scene-volume-source.mjs', import.meta.url), 'utf8');
 
 // Grid dimensions as runtime values (Noah 2026-10-12: "That's a good change.
 // Let's do it."). The grid width and height were WGSL override constants, so
@@ -82,33 +82,33 @@ test('interpolated modules: every entry point seats first except the lattice-onl
   const exempt = new Set(['sweepEmissiveLight', 'resolveEmissiveLight']);
   const interpolated = [...moduleText('WGSL').matchAll(/\$\{([A-Z_]+_WGSL)\}/g)].map(m => m[1]);
   const texts = {
-    SPLIT_OPTICAL_OFF_WGSL:(await import('../volume-split-integral.mjs')).SPLIT_OPTICAL_OFF_WGSL,
-    EMPTY_SPACE_WGSL:(await import('../volume-empty-space.mjs')).EMPTY_SPACE_WGSL,
-    TRANSFER_GEOMETRY_WGSL: (await import('../volume-grid-transfer.mjs')).TRANSFER_GEOMETRY_WGSL,
-    WORLD_CALIBRATION_WGSL: (await import('../volume-world-calibration.mjs')).WORLD_CALIBRATION_WGSL,
-    WORLD_RENDER_WGSL: (await import('../volume-world-render.mjs')).WORLD_RENDER_WGSL,
-    WORLD_SMOKE_OPTICS_WGSL: (await import('../volume-world-smoke-optics.mjs')).WORLD_SMOKE_OPTICS_WGSL,
+    SPLIT_OPTICAL_OFF_WGSL:(await import('../src/volume-split-integral.mjs')).SPLIT_OPTICAL_OFF_WGSL,
+    EMPTY_SPACE_WGSL:(await import('../src/volume-empty-space.mjs')).EMPTY_SPACE_WGSL,
+    TRANSFER_GEOMETRY_WGSL: (await import('../src/volume-grid-transfer.mjs')).TRANSFER_GEOMETRY_WGSL,
+    WORLD_CALIBRATION_WGSL: (await import('../src/volume-world-calibration.mjs')).WORLD_CALIBRATION_WGSL,
+    WORLD_RENDER_WGSL: (await import('../src/volume-world-render.mjs')).WORLD_RENDER_WGSL,
+    WORLD_SMOKE_OPTICS_WGSL: (await import('../src/volume-world-smoke-optics.mjs')).WORLD_SMOKE_OPTICS_WGSL,
     PASSIVE_MATERIAL_WGSL: core.PASSIVE_MATERIAL_WGSL,
-    FIRE_EMISSION_EXTENT_WGSL: (await import('../fire-emission-extent.mjs')).FIRE_EMISSION_EXTENT_WGSL,
+    FIRE_EMISSION_EXTENT_WGSL: (await import('../src/fire-emission-extent.mjs')).FIRE_EMISSION_EXTENT_WGSL,
     // Include helper-only modules so new entry points cannot evade this check.
-    RAYMARCH_NEIGHBORHOOD_WGSL: (await import('../volume-raymarch-sampling.mjs')).RAYMARCH_NEIGHBORHOOD_WGSL,
-    FLAME_GUIDANCE_WGSL: (await import('../volume-raymarch-sampling.mjs')).FLAME_GUIDANCE_WGSL,
-    IMMERSED_SINGLE_SOURCE_WGSL: (await import('../volume-immersed-source-collection-wgsl.mjs')).IMMERSED_SINGLE_SOURCE_WGSL,
-    IMMERSED_COLLECTION_WGSL: (await import('../volume-immersed-source-collection-wgsl.mjs')).IMMERSED_COLLECTION_WGSL,
-    AGX_WGSL: (await import('../volume-agx.mjs')).AGX_WGSL,
-    RAY_START_WGSL: (await import('../volume-ray-start.mjs')).RAY_START_WGSL,
-    OPTICAL_STEPPING_WGSL: (await import('../volume-optical-native.mjs')).OPTICAL_STEPPING_WGSL,
-    REACTANT_COMBUSTION_WGSL: (await import('../volume-reactant-combustion.mjs')).REACTANT_COMBUSTION_WGSL,
-    PHYSICAL_COLOR_WGSL: (await import('../volume-physical-color.mjs')).PHYSICAL_COLOR_WGSL,
-    EMISSIVE_TRANSPORT_WGSL: (await import('../volume-emissive-transport.mjs')).EMISSIVE_TRANSPORT_WGSL,
-    SCENE_VOLUME_SOURCE_WGSL: (await import('../scene-volume-source.mjs')).SCENE_VOLUME_SOURCE_WGSL,
-    SOOT_BURNOUT_WGSL: (await import('../volume-physics-appearance.mjs')).SOOT_BURNOUT_WGSL,
-    WAVELET_TURBULENCE_WGSL: (await import('../volume-wavelet-turbulence.mjs')).WAVELET_TURBULENCE_WGSL,
-    TRANSFER_GEOMETRY_WGSL: (await import('../volume-grid-transfer.mjs')).TRANSFER_GEOMETRY_WGSL,
-    WORLD_RENDER_WGSL: (await import('../volume-world-render.mjs')).WORLD_RENDER_WGSL,
-    WORLD_SMOKE_OPTICS_WGSL: (await import('../volume-world-smoke-optics.mjs')).WORLD_SMOKE_OPTICS_WGSL,
-    HISTORY_ALLOCATION_WGSL: (await import('../volume-history-allocation.mjs')).HISTORY_ALLOCATION_WGSL,
-    DISPLAY_RECONSTRUCTION_WGSL: (await import('../volume-display-reconstruction.mjs')).DISPLAY_RECONSTRUCTION_WGSL,
+    RAYMARCH_NEIGHBORHOOD_WGSL: (await import('../src/volume-raymarch-sampling.mjs')).RAYMARCH_NEIGHBORHOOD_WGSL,
+    FLAME_GUIDANCE_WGSL: (await import('../src/volume-raymarch-sampling.mjs')).FLAME_GUIDANCE_WGSL,
+    IMMERSED_SINGLE_SOURCE_WGSL: (await import('../src/volume-immersed-source-collection-wgsl.mjs')).IMMERSED_SINGLE_SOURCE_WGSL,
+    IMMERSED_COLLECTION_WGSL: (await import('../src/volume-immersed-source-collection-wgsl.mjs')).IMMERSED_COLLECTION_WGSL,
+    AGX_WGSL: (await import('../src/volume-agx.mjs')).AGX_WGSL,
+    RAY_START_WGSL: (await import('../src/volume-ray-start.mjs')).RAY_START_WGSL,
+    OPTICAL_STEPPING_WGSL: (await import('../src/volume-optical-native.mjs')).OPTICAL_STEPPING_WGSL,
+    REACTANT_COMBUSTION_WGSL: (await import('../src/volume-reactant-combustion.mjs')).REACTANT_COMBUSTION_WGSL,
+    PHYSICAL_COLOR_WGSL: (await import('../src/volume-physical-color.mjs')).PHYSICAL_COLOR_WGSL,
+    EMISSIVE_TRANSPORT_WGSL: (await import('../src/volume-emissive-transport.mjs')).EMISSIVE_TRANSPORT_WGSL,
+    SCENE_VOLUME_SOURCE_WGSL: (await import('../src/scene-volume-source.mjs')).SCENE_VOLUME_SOURCE_WGSL,
+    SOOT_BURNOUT_WGSL: (await import('../src/volume-physics-appearance.mjs')).SOOT_BURNOUT_WGSL,
+    WAVELET_TURBULENCE_WGSL: (await import('../src/volume-wavelet-turbulence.mjs')).WAVELET_TURBULENCE_WGSL,
+    TRANSFER_GEOMETRY_WGSL: (await import('../src/volume-grid-transfer.mjs')).TRANSFER_GEOMETRY_WGSL,
+    WORLD_RENDER_WGSL: (await import('../src/volume-world-render.mjs')).WORLD_RENDER_WGSL,
+    WORLD_SMOKE_OPTICS_WGSL: (await import('../src/volume-world-smoke-optics.mjs')).WORLD_SMOKE_OPTICS_WGSL,
+    HISTORY_ALLOCATION_WGSL: (await import('../src/volume-history-allocation.mjs')).HISTORY_ALLOCATION_WGSL,
+    DISPLAY_RECONSTRUCTION_WGSL: (await import('../src/volume-display-reconstruction.mjs')).DISPLAY_RECONSTRUCTION_WGSL,
   };
   assert.deepEqual([...interpolated].sort(), Object.keys(texts).sort());
   const seen = [];
@@ -129,7 +129,7 @@ test('interpolated modules: every entry point seats first except the lattice-onl
 // them; the capture fails an arm whose coefficients are missing, non-finite or
 // spatially flat.
 test('legacy coefficient captures retain validation while retirement fails explicitly', async () => {
-  const { emissiveCoefficientsMismatch } = await import('../volume-arm-capture-checks.mjs');
+  const { emissiveCoefficientsMismatch } = await import('../tools/volume-arm-capture-checks.mjs');
   const stats = {cells:4,finiteCells:4,nonzeroCells:2,extinctionMax:1.5,extinctionMean:.5,emissionMax:3,extinctionStdDev:.5};
   const producer = {grid:[48,96,48],frameLag:0};
   assert.equal(emissiveCoefficientsMismatch({status:'sampled',grid:[48,96,48],producer,...stats}),null);
@@ -145,7 +145,7 @@ test('legacy coefficient captures retain validation while retirement fails expli
 // its producer (frame, step, grid); a rebuild clears it; the witness carries
 // it and the capture check fails a missing, stale or other-shape producer.
 test('legacy coefficient captures reject absent, stale and other-grid producers', async () => {
-  const { emissiveCoefficientsMismatch } = await import('../volume-arm-capture-checks.mjs');
+  const { emissiveCoefficientsMismatch } = await import('../tools/volume-arm-capture-checks.mjs');
   const base = { status: 'sampled', grid: [48, 96, 48], cells: 4, finiteCells: 4, nonzeroCells: 2, extinctionStdDev: 0.5 };
   assert.equal(emissiveCoefficientsMismatch({ ...base, producer: { grid: [48, 96, 48], frameLag: 1 } }), null);
   assert.match(emissiveCoefficientsMismatch({ ...base }), /no producer/);
@@ -159,11 +159,11 @@ test('legacy coefficient captures reject absent, stale and other-grid producers'
 // and the capture requires the producer to be newer than the step at which the
 // arm's last configuration took effect.
 test('legacy coefficient captures require a producer newer than the last configuration', async () => {
-  const { emissiveCoefficientsMismatch } = await import('../volume-arm-capture-checks.mjs');
+  const { emissiveCoefficientsMismatch } = await import('../tools/volume-arm-capture-checks.mjs');
   const base = { status: 'sampled', grid: [48, 96, 48], cells: 4, finiteCells: 4, nonzeroCells: 2, extinctionStdDev: 0.5, producer: { grid: [48, 96, 48], frameLag: 1, simStepCount: 120 } };
   assert.equal(emissiveCoefficientsMismatch(base, { minProducerStep: 100 }), null);
   assert.match(emissiveCoefficientsMismatch(base, { minProducerStep: 121 }), /produced at step 120, before the configuration took effect at step 121/);
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /const mismatch = emissiveCoefficientsMismatch\(sample, \{ minProducerStep: lastConfigStep \}\);/);
   assert.match(capture, /if \(armSetsConfiguration\(arm\.set\)\) lastConfigStep = after\.simStepCount;/);
 });
@@ -173,7 +173,7 @@ test('legacy coefficient captures require a producer newer than the last configu
 // step. The capture refuses that arm shape outright: the coefficient sample
 // must be its own arm, after a configuration arm has settled.
 test('capture: @emissiveCoefficients is refused in an arm that also sets controls', () => {
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /if \(armSetsConfiguration\(arm\.set\)\) fail\(report\.failurePhase, '@emissiveCoefficients must be its own arm, after the configuration arm has settled'\);/);
   const handler = capture.slice(capture.indexOf("if (cid === '@emissiveCoefficients') {"), capture.indexOf("if (cid === '@emissiveCoefficients') {") + 600);
   assert.ok(handler.indexOf('must be its own arm') < handler.indexOf('sampleEmissiveSeedCoefficients'), 'refused before any sampling');
@@ -183,7 +183,7 @@ test('capture: @emissiveCoefficients is refused in an arm that also sets control
 // but @confinementEpsilon changes the simulation. Only controls that read or
 // frame without changing the simulation are non-configuring.
 test('capture: every control except the read-only debug controls counts as configuration', async () => {
-  const { armSetsConfiguration, NON_CONFIGURING_CAPTURE_CONTROLS } = await import('../volume-arm-capture-checks.mjs');
+  const { armSetsConfiguration, NON_CONFIGURING_CAPTURE_CONTROLS } = await import('../tools/volume-arm-capture-checks.mjs');
   assert.deepEqual([...NON_CONFIGURING_CAPTURE_CONTROLS].sort(), ['@cameraFrame', '@emissiveCoefficients', '@fluidBandStats', '@savePreset', '@simGpuProfile', '@waveletBandEnergy']);
   assert.equal(armSetsConfiguration([['@confinementEpsilon', '0.1']]), true, 'an epsilon override is configuration');
   assert.equal(armSetsConfiguration([['volume-grid-height-ratio', '3']]), true);

@@ -6,22 +6,22 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import {createSceneRenderResources} from '../scene-render-resources.mjs';
+import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const controlMapper = readFileSync(join(root, 'volume-runtime-control-values.mjs'), 'utf8');
-const receiver = readFileSync(join(root, 'scene-fire-light-receiver.mjs'), 'utf8');
+const controlMapper = readFileSync(join(root, 'src/volume-runtime-control-values.mjs'), 'utf8');
+const receiver = readFileSync(join(root, 'src/scene-fire-light-receiver.mjs'), 'utf8');
 const volumeWitness = readFileSync(join(root, 'volume-witness.mjs'), 'utf8');
 const serve = readFileSync(join(root, 'serve.py'), 'utf8');
-const reactionFrontAtlasWitnessPath = join(root, 'volume-reaction-front-atlas-witness.mjs');
+const reactionFrontAtlasWitnessPath = join(root, 'tools/volume-reaction-front-atlas-witness.mjs');
 assert.ok(existsSync(reactionFrontAtlasWitnessPath), 'reaction-front atlas witness exists');
 const reactionFrontAtlasWitness = readFileSync(reactionFrontAtlasWitnessPath, 'utf8');
-const sceneOntologyPath = join(root, 'volume-scene-ontology.mjs');
+const sceneOntologyPath = join(root, 'src/volume-scene-ontology.mjs');
 const basinSmokePagePath = join(root, 'volume-basin-smoke.html');
 const settingsPresetPagePath = join(root, 'volume-settings-preset.html');
 const settingsPresetWitnessPath = join(root, 'volume-settings-preset-witness.mjs');
-const settingsPresetContractPath = join(root, 'volume-settings-preset-contract.mjs');
+const settingsPresetContractPath = join(root, 'src/volume-settings-preset-contract.mjs');
 const settingsPresetSchemaPath = join(root, 'volume-settings-preset-schema-v2.json');
 assert.ok(existsSync(sceneOntologyPath), 'Volume scene authority lives in one shared ontology module');
 assert.ok(existsSync(basinSmokePagePath), 'Legacy basin smoke links have a compatibility redirect');
@@ -1586,8 +1586,8 @@ assert.match(witness, /divergenceMean/, 'witness requires divergence diagnostic 
 assert.match(witness, /gridOverlay/, 'witness records grid overlay/debug state');
 assert.match(witness, /blank frame/i, 'witness fails loudly on blank visual output');
 
-const sweepPath = join(root, 'volume-sweep.mjs');
-assert.ok(existsSync(sweepPath), 'volume-sweep.mjs exists');
+const sweepPath = join(root, 'tools/volume-sweep.mjs');
+assert.ok(existsSync(sweepPath), 'tools/volume-sweep.mjs exists');
 const sweep = existsSync(sweepPath) ? readFileSync(sweepPath, 'utf8') : '';
 assert.doesNotMatch(sweep, /i\s*\+=\s*2\)\s*\{\s*args\.set\(process\.argv\[i\], process\.argv\[i \+ 1\]\)/, 'sweep CLI parser must not treat boolean flags as value-taking pairs');
 assert.match(sweep, /volume_resolution/, 'sweep harness varies simulation grid resolution by route');
@@ -1668,7 +1668,7 @@ assert.match(sweep, /frameP95Ms/, 'sweep aggregate preserves route-local frame p
 assert.match(sweep, /queueDoneP95Ms/, 'sweep aggregate preserves GPU queue-completion p95 timing');
 assert.match(sweep, /screenshot/, 'sweep aggregate preserves per-run screenshot paths for visual inspection');
 
-const greenroomBenchmarkPath = join(root, 'volume-greenroom-benchmark.mjs');
+const greenroomBenchmarkPath = join(root, 'tools/volume-greenroom-benchmark.mjs');
 assert.ok(existsSync(greenroomBenchmarkPath), 'volume greenroom benchmark launcher exists');
 const greenroomBenchmark = existsSync(greenroomBenchmarkPath) ? readFileSync(greenroomBenchmarkPath, 'utf8') : '';
 assert.match(greenroomBenchmark, /kaminos\.volume\.greenroom-benchmark\.v0/, 'greenroom benchmark writes a stable job schema identity');
@@ -1685,10 +1685,10 @@ assert.match(greenroomBenchmark, /baseUrl/, 'greenroom benchmark records the tar
 assert.match(greenroomBenchmark, /uncontendedEvidenceClaim/, 'greenroom benchmark must distinguish requested greenroom conditions from proven uncontended timing evidence');
 assert.match(greenroomBenchmark, /dryRun/, 'greenroom benchmark supports writing the packet without spending a browser/GPU sweep');
 
-const renderPairDatasetPath = join(root, 'volume-render-pair-dataset.mjs');
+const renderPairDatasetPath = join(root, 'tools/volume-render-pair-dataset.mjs');
 assert.ok(existsSync(renderPairDatasetPath), 'volume render-scale pair dataset extractor exists');
 const renderPairDataset = existsSync(renderPairDatasetPath) ? readFileSync(renderPairDatasetPath, 'utf8') : '';
-const renderPairCorpusPath = join(root, 'volume-render-pair-corpus.mjs');
+const renderPairCorpusPath = join(root, 'tools/volume-render-pair-corpus.mjs');
 assert.ok(existsSync(renderPairCorpusPath), 'volume render-scale pair corpus generator exists');
 const renderPairCorpus = existsSync(renderPairCorpusPath) ? readFileSync(renderPairCorpusPath, 'utf8') : '';
 assert.match(renderPairDataset, /kaminos\.volume\.render-pair-dataset\.v0/, 'render-pair dataset writes a stable dataset schema identity');
@@ -1756,7 +1756,7 @@ assert.match(core, /advanceSim:\s*false/, 'same-state render-scale capture rende
 assert.match(core, /render-only-frozen-sim-state/, 'same-state render-scale capture labels render-only frozen simulator authority');
 assert.match(core, /gpu-presentation-texture-rgba8-readback-frozen-sim-state/, 'volume core labels GPU presentation-texture authority for frozen-state scale images');
 
-const sourceScaleProbePath = join(root, 'volume-source-scale-probe.mjs');
+const sourceScaleProbePath = join(root, 'tools/volume-source-scale-probe.mjs');
 assert.ok(existsSync(sourceScaleProbePath), 'source-scale blobbiness probe exists');
 const sourceScaleProbe = existsSync(sourceScaleProbePath) ? readFileSync(sourceScaleProbePath, 'utf8') : '';
 assert.match(sourceScaleProbe, /kaminos\.volume\.source-scale-blobbiness-probe\.v0/, 'source-scale probe writes a stable manifest schema identity');

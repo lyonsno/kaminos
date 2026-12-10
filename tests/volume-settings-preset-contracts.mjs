@@ -7,7 +7,7 @@ import {
   validateVolumeSettingsPresetDocument,
   validateVolumeSettingsPresetTarget,
   validateVolumeSettingsPresetVisualTarget,
-} from '../volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const loader = readFileSync(join(root, 'volume-basin-smoke.html'), 'utf8');

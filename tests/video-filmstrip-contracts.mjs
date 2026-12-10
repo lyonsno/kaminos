@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const witnessPath = join(root, 'video-filmstrip.mjs');
+const witnessPath = join(root, 'tools/video-filmstrip.mjs');
 
-assert.ok(existsSync(witnessPath), 'video-filmstrip.mjs must provide reusable generated-video filmstrip evidence');
+assert.ok(existsSync(witnessPath), 'tools/video-filmstrip.mjs must provide reusable generated-video filmstrip evidence');
 
 const witness = readFileSync(witnessPath, 'utf8');
 

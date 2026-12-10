@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeInterfaceSurfels,surfelExtrapolationSeconds,createInterfaceSurfelProducer,SURFEL_FLOATS} from '../proxy-snapshot.mjs';
-import {localLiquidPresentationPlan} from '../local-liquid-presentation.mjs';
-import {checkedViewportDisplay} from '../viewport-display-settings.mjs';
+import {decodeInterfaceSurfels,surfelExtrapolationSeconds,createInterfaceSurfelProducer,SURFEL_FLOATS} from '../src/proxy-snapshot.mjs';
+import {localLiquidPresentationPlan} from '../src/local-liquid-presentation.mjs';
+import {checkedViewportDisplay} from '../src/viewport-display-settings.mjs';
 
 const RECORD_FLOATS=20;
 const layout={recordFloats:RECORD_FLOATS,activeCountCounterIndex:0,fields:{positionId:0,velocityConfidence:4,normalCurvature:8,thicknessContactWetnessMaterial:12}};
@@ -82,7 +82,7 @@ test('water display is a validated viewport preference',()=>{
  assert.throws(()=>checkedViewportDisplay({water:'wire'}),/water/);
 });
 
-import {createProxySnapshotRegistry,surfelSummary} from '../proxy-snapshot.mjs';
+import {createProxySnapshotRegistry,surfelSummary} from '../src/proxy-snapshot.mjs';
 test('snapshots carry a bounds/centroid summary consumers can use without iterating',()=>{
  const data=new Float32Array([0,0,0, 0,1,0, 0,0,0, 0.2,0, 2,4,-2, 0,1,0, 0,0,0, 0.4,0]);
  const summary=surfelSummary(data,2);

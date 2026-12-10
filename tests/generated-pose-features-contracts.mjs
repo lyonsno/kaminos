@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const witnessPath = join(root, 'generated-pose-features.mjs');
+const witnessPath = join(root, 'tools/generated-pose-features.mjs');
 
-assert.ok(existsSync(witnessPath), 'generated-pose-features.mjs must provide generated skeleton feature extraction');
+assert.ok(existsSync(witnessPath), 'tools/generated-pose-features.mjs must provide generated skeleton feature extraction');
 
 const witness = readFileSync(witnessPath, 'utf8');
 

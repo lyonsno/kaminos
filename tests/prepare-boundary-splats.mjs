@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'boundary-splats-')),source=path.join(root,'source'),level=path.join(root,'level');
 fs.mkdirSync(source);fs.mkdirSync(level);
 const data=new Float32Array([-.04,0,.04].flatMap(y=>[-.04,0,.04].flatMap(x=>[x,y,0,0,0,1,.2,.3,.4,.5,.6,1]))),parent=Uint32Array.from({length:9},(_,i)=>i),indices=[];

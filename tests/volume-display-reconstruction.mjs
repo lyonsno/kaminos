@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as core from '../volume-core.js';
-import {positiveCubicWeights, displayReconstructionShapes, createDisplayReconstruction} from '../volume-display-reconstruction.mjs';
-import * as display from '../volume-display-reconstruction.mjs';
+import {positiveCubicWeights, displayReconstructionShapes, createDisplayReconstruction} from '../src/volume-display-reconstruction.mjs';
+import * as display from '../src/volume-display-reconstruction.mjs';
 
 assert.equal(typeof display.displayPreparationTiming,'function','timing handles overlapping native GPU pass timestamps');
 const nativeTiming=display.displayPreparationTiming([173048775542444n,173048778190195n,173048775583485n,173048775609443n]);

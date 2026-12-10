@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as prompt from '../authoring-prompt-expansion.mjs';
+import * as prompt from '../src/authoring-prompt-expansion.mjs';
 const tick=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 test('selected original reference and full text reach the replaceable provider, with disposal before idle',async()=>{

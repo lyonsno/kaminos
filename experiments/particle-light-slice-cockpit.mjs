@@ -1,8 +1,8 @@
 import {BufferGeometry,Color,Float32BufferAttribute,Group,LineBasicMaterial,LineSegments,Mesh,MeshBasicMaterial,SphereGeometry,Vector3} from '../lib/three.core.js';
-import {createLightSliceProbe,compareSliceSections,packLightSliceView} from '../particle-light-slice.mjs';
-import {createLightSliceReceiverFollow} from '../particle-light-follow.mjs';
-import {sourceHistoryTarget,seedSourceHistory,predictSourceHistory,scoreSourceHistory} from '../particle-source-history.mjs';
-import {bindParticleNumber} from '../particle-number-control.mjs';
+import {createLightSliceProbe,compareSliceSections,packLightSliceView} from '../src/particle-light-slice.mjs';
+import {createLightSliceReceiverFollow} from '../src/particle-light-follow.mjs';
+import {sourceHistoryTarget,seedSourceHistory,predictSourceHistory,scoreSourceHistory} from '../src/particle-source-history.mjs';
+import {bindParticleNumber} from '../src/particle-number-control.mjs';
 
 const initial=Object.freeze({enabled:false,mode:'ray',source:'probe',view:'fine',halfWidth:.15,offsets:7,sweepOffsets:17,sections:32,
  gain:1,refreshSteps:4,depthStride:4,acrossStride:3,correctionStart:.25,correctionExtent:.25,sharingRadius:.18,depth:1,showGeometry:true,smokeView:false,previewGain:12,followReceiver:false,followRadius:1});

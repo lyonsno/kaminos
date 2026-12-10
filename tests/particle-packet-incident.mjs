@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as particle from '../volume-optical-particles.mjs';
-import {opticalPacketIncidentFreshness} from '../volume-particle-packet-incident.mjs';
+import * as particle from '../src/volume-optical-particles.mjs';
+import {opticalPacketIncidentFreshness} from '../src/volume-particle-packet-incident.mjs';
 
 test('same-device packet fields describe complete Fine-local overlap lookup and refuse a wrong epoch',()=>{
  const buffer=size=>({size,usage:128});

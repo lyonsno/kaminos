@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAuthoringAssets} from '../authoring-assets.mjs';
-import {validateImagePreparation} from '../authoring-image-preparation.mjs';
+import {createAuthoringAssets} from '../src/authoring-assets.mjs';
+import {validateImagePreparation} from '../src/authoring-image-preparation.mjs';
 
 const image={kind:'image',name:'subject.jpg',source:'/api/read?root=image-inbox&path=subject.jpg'};
 const prepared={schema:'kaminos.image-preparation.v1',original:{source:image.source,sha256:'original'},prepared:{source:'/api/read?root=image-preparations&path=cutout.png',sha256:'cutout'},route:'rembg-u2net-cpu'};
@@ -48,14 +48,14 @@ test('a service that prepares its own input runs on the selected original, witho
  await c.prepare();assert.equal(calls,1,'the explicit preparation operation still exists');
 });
 test('the drawer shows a used-input preview only for the image it was made from',async()=>{
- const {usedInputPreviewFor}=await import('../authoring-assets.mjs');
+ const {usedInputPreviewFor}=await import('../src/authoring-assets.mjs');
  const preview={source:'/api/read?root=image-inbox&path=a-cutout.png',input:image.source};
  assert.equal(usedInputPreviewFor(preview,image.source),preview.source);
  assert.equal(usedInputPreviewFor(preview,'/api/read?root=image-inbox&path=b.jpg'),null,'another selected image never shows A\'s cutout');
  assert.equal(usedInputPreviewFor(null,image.source),null);assert.equal(usedInputPreviewFor('bare-string',image.source),null,'a preview without its input identity is not shown');
 });
 test('the used-input status names what the page used, and never calls the original photo a cutout',async()=>{
- const {usedInputPreviewFor,usedInputStatusFor}=await import('../authoring-assets.mjs');
+ const {usedInputPreviewFor,usedInputStatusFor}=await import('../src/authoring-assets.mjs');
  assert.equal(usedInputPreviewFor({kind:'cutout-unsaved',source:null,input:image.source,error:'disk full'},image.source),null);
  assert.match(usedInputStatusFor({kind:'cutout-unsaved',source:null,input:image.source,error:'disk full'},image.source),/could not be saved.*disk full/);
  assert.match(usedInputStatusFor({kind:'cutout',source:'/c.png',input:image.source},image.source),/cutout generation is using/);

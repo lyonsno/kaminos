@@ -22,12 +22,12 @@ test('water guide follows authored bounds instead of the retired playground',()=
  bounds.min=[2,3,4];c.syncWaterDomainGuide();assert.deepEqual(c.localLiquidDomainGuide.box.min.toArray(),bounds.min,'already mounted guide must refresh');
 });
 
-import {waterDomainPose,checkedWaterDomainPose,waterDomainSampling} from '../authored-water-domain.mjs';
-import {resolveAuthoredWaterSampling} from '../authored-water-drop.mjs';
-import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../local-liquid-setup.mjs';
-import {authoredMlsCellSize,authoredMlsSetup} from '../authored-mls-water.mjs';
-import {mlsConfig} from '../mls-juice-contract.mjs';
-import {createSceneEdits,transformPose} from '../scene-edit-session.mjs';
+import {waterDomainPose,checkedWaterDomainPose,waterDomainSampling} from '../src/authored-water-domain.mjs';
+import {resolveAuthoredWaterSampling} from '../src/authored-water-drop.mjs';
+import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
+import {authoredMlsCellSize,authoredMlsSetup} from '../src/authored-mls-water.mjs';
+import {mlsConfig} from '../src/mls-juice-contract.mjs';
+import {createSceneEdits,transformPose} from '../src/scene-edit-session.mjs';
 const source={id:'inlet',type:'local-liquid-emitter',transform:{position:[.25,.5,0],rotation:[Math.PI/2,0,0],scale:[1,1,1]},localLiquidEmitter:{schema:'kaminos.local-liquid-emitter.v1',mode:'continuous',baseRadius:.04,strength:1,rate:240}};
 test('native pose history edits only bounds, preserving sources, sampling and evolved run',()=>{
  const sampling={spacing:1/48,particleTarget:1234,container:{min:[-.5,0,-.5],max:[.5,1,.5]}};

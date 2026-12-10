@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyVolumeEmitterFamilyRuntime,
   resolveVolumeCoreEmitterSource,
-} from '../volume-emitter-runtime.mjs';
+} from '../src/volume-emitter-runtime.mjs';
 
 const HELD_CONTROLS = Object.freeze({
   inputRadius: 0.12,

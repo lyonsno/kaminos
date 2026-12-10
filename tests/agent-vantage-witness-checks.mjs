@@ -2,7 +2,7 @@
 // The fire witness's verdicts must not pass for the wrong reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fireStripVerdict, proxyFreePickMapVerdict} from '../agent-vantage-witness-checks.mjs';
+import {fireStripVerdict, proxyFreePickMapVerdict} from '../src/agent-vantage-witness-checks.mjs';
 
 const frame = (writeTick, image) => ({proxies: {fire: 'drawn'}, proxySnapshots: {fire: {writeTick, fieldGeneration: 1}}, image});
 

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {visualWork} from '../visual-work.mjs';
+import {visualWork} from '../tools/visual-work.mjs';
 const [out,store,origin,sceneFile='volumetric-cube-playground.kaminos.json']=process.argv.slice(2);
 if(!out||!store||!origin)throw Error('explicit out, copied store and origin required');
 await fs.mkdir(out,{recursive:true});
@@ -75,7 +75,7 @@ try{
   await fs.writeFile(out+'/held-source-after.f32',Buffer.from(new Float32Array(after.values).buffer));
   report.phase='persist-paired';await page.evaluate(()=>window.kaminosWorkbenchExperiments.invoke('setQuadrature',{points:4,pointSampling:'paired'}));await settle(4,'paired');
   report.shaders=await page.evaluate(()=>window.__quadratureShaders);await fs.writeFile(out+'/shaders.json',JSON.stringify(report.shaders,null,2));report.shaders={path:out+'/shaders.json',count:report.shaders.length};
-  const savedOwner=await page.evaluate(async()=>{const {readOwnerExperimentAddress}=await import('/owner-experiment-entry.mjs');return readOwnerExperimentAddress(location);});
+  const savedOwner=await page.evaluate(async()=>{const {readOwnerExperimentAddress}=await import('/src/owner-experiment-entry.mjs');return readOwnerExperimentAddress(location);});
   assert.equal(JSON.parse(savedOwner.inputsText).pointSampling,'paired');
   const saved=await retain({name:'quadrature-paired',owner:savedOwner,observe});report.saved={filename:saved.filename,url:saved.url};await write();
   report.phase='cold-reopen';await page.goto('about:blank');await page.goto(saved.url);

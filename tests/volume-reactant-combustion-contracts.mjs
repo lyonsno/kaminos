@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as rc from '../volume-reactant-combustion.mjs';
+import * as rc from '../src/volume-reactant-combustion.mjs';
 
 const M = rc.REACTANT_MODEL;
 const controls = { mixingTimeSteps: 4, coolingTimeSteps: 55 };

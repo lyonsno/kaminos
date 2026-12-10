@@ -5,13 +5,13 @@ import {readFileSync,existsSync} from 'node:fs';
 import {Worker as NodeWorker} from 'node:worker_threads';
 import {RGBELoader} from 'three/examples/jsm/loaders/RGBELoader.js';
 import {HalfFloatType} from '../lib/three.core.js';
-const moduleUrl=new URL('../scene-environment-texture.mjs',import.meta.url);
+const moduleUrl=new URL('../src/scene-environment-texture.mjs',import.meta.url);
 test('full HDR decoding runs in a real worker and retains the existing RGBE radiance',async()=>{
  assert.ok(existsSync(moduleUrl),'full-detail HDR needs an off-thread texture loader');
  const {loadEnvironmentTexture}=await import(moduleUrl);
  const bytes=readFileSync(new URL('../assets/hdr/studio_small_09_1k.hdr',import.meta.url));
  const expected=new RGBELoader().parse(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
- let terminated=false;const workerUrl=new URL('../scene-environment-decode.worker.bundle.mjs',import.meta.url);
+ let terminated=false;const workerUrl=new URL('../src/scene-environment-decode.worker.bundle.mjs',import.meta.url);
  const texture=await loadEnvironmentTexture('studio.hdr',{fetch:async()=>({ok:true,arrayBuffer:async()=>Uint8Array.from(bytes).buffer}),
   createWorker:()=>{
    const raw=new NodeWorker(new URL('data:text/javascript,'+encodeURIComponent(`import {parentPort} from 'node:worker_threads'; globalThis.self={postMessage:(v,t)=>parentPort.postMessage(v,t)}; await import(${JSON.stringify(workerUrl.href)}); parentPort.on('message',data=>self.onmessage({data}));`)),{type:'module'});

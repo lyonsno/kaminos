@@ -6,9 +6,9 @@ const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'lerms-finger-juice-core.js');
 const webgpuCorePath = join(root, 'lerms-finger-juice-webgpu-core.js');
 const pagePath = join(root, 'lerms-finger-juice.html');
-const witnessPath = join(root, 'lerms-finger-juice-witness.mjs');
-const tabWitnessPath = join(root, 'kaminos-finger-juice-tab-witness.mjs');
-const hostPacketCliPath = join(root, 'lerms-finger-juice-host-packet.mjs');
+const witnessPath = join(root, 'tools/lerms-finger-juice-witness.mjs');
+const tabWitnessPath = join(root, 'tools/kaminos-finger-juice-tab-witness.mjs');
+const hostPacketCliPath = join(root, 'tools/lerms-finger-juice-host-packet.mjs');
 const indexPath = join(root, 'index.html');
 const previewBenchDocsPath = join(root, 'docs', 'preview-bench-adapters.md');
 

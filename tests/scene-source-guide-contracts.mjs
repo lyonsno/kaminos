@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as sampler from '../scene-volume-gather.mjs';
+import * as sampler from '../src/scene-volume-gather.mjs';
 assert.equal(typeof sampler.sourceGuideRaySample,'function','emitter guide must expose its actual ray and mixture density');
 assert.equal(typeof sampler.sourceGuidePdf,'function','guide weight must use angular density, not selected-cell density');
 assert.equal(typeof sampler.deriveSourceGuide,'function','guide must derive from authored emitter coordinates');

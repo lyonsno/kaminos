@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {authoredMlsSetup} from '../authored-mls-water.mjs';
-import * as contract from '../mls-juice-contract.mjs';
-import {createMlsJuiceSolver} from '../mls-juice-solver.mjs';
-import {createMlsJuiceRenderer} from '../mls-juice-renderer.mjs';
+import {authoredMlsSetup} from '../src/authored-mls-water.mjs';
+import * as contract from '../src/mls-juice-contract.mjs';
+import {createMlsJuiceSolver} from '../src/mls-juice-solver.mjs';
+import {createMlsJuiceRenderer} from '../src/mls-juice-renderer.mjs';
 import {Group} from '../lib/three.core.js';
 import {createAshSceneObject} from '../ash/scene-object.mjs';
 import {defaultAshSettings,ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE} from '../ash/scene-record.mjs';

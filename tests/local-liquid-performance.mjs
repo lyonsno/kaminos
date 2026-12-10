@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import {readFileSync} from 'node:fs';
-import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../local-liquid-setup.mjs';
+import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
 import {buildSceneDocument, planSceneRestore} from '../scene-persistence-core.js';
-import {loadFingerFluidRuntime} from '../finger-fluid-feature.mjs';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
+import {loadFingerFluidRuntime} from '../src/finger-fluid-feature.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 async function harness() {

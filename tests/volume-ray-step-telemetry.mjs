@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRayStepTelemetry} from '../volume-ray-step-telemetry.mjs';
-import {createOffscreenRayStepDisplay} from '../volume-runtime-surface.mjs';
+import {createRayStepTelemetry} from '../src/volume-ray-step-telemetry.mjs';
+import {createOffscreenRayStepDisplay} from '../src/volume-runtime-surface.mjs';
 
 function fixture(){
   globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,MAP_READ:8};

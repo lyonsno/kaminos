@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
-import {renderComparedViewport} from '../viewport-comparison.mjs';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
+import {renderComparedViewport} from '../src/viewport-comparison.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 const source=process.argv[2]
   ? execFileSync('git',['show',`${process.argv[2]}:index.html`],{encoding:'utf8',maxBuffer:Infinity})

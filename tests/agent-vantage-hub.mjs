@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 // The hub runs in a shared worker; here it gets a fake environment: one
 // EventSource it may open, fetch, timers and a clock the test drives.
 async function hubHarness({pages = {ok: true, hub: true}, pagesStatus = 200, pagesBody = null, joinStatus = () => 200, pagesAnswers = null, joinAnswer = null, leaveStatus = () => 200} = {}) {
-  const {createVantageHub} = await import('../agent-vantage-hub.mjs');
+  const {createVantageHub} = await import('../src/agent-vantage-hub.mjs');
   const sources = [], posts = [], intervals = [], timeouts = [];
   let t = 0;
   class FakeEventSource {
@@ -110,7 +110,7 @@ test('a server without the hub sends tabs back to their own streams, and a serve
 });
 
 test('the witness credits only tabs linked by their own ids on one shared hub', async () => {
-  const {sharedTabsVerdict} = await import('../agent-vantage-witness-checks.mjs');
+  const {sharedTabsVerdict} = await import('../src/agent-vantage-witness-checks.mjs');
   const on = (id, hub = 'hub-1') => ({id, connected: true, hub});
   assert.equal(sharedTabsVerdict({tabIds: ['p1', 'p2'], freshId: 'p3', pages: [on('p1'), on('p2'), on('p3'), on('main', null)]}).ok, true);
   assert.equal(sharedTabsVerdict({tabIds: ['p1', 'p2'], freshId: 'p3', pages: [on('p1'), on('p3'), on('other')]}).ok, false, 'another page cannot stand in for a tab');

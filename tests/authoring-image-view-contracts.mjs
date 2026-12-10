@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as view from '../authoring-generate-layout.mjs';
+import * as view from '../src/authoring-generate-layout.mjs';
 const selected={kind:'image',source:'/original.png',name:'kettle'};
 test('image display preference changes the shown source without changing the prepared mesh input',()=>{
  assert.equal(typeof view.generationImageView,'function','Generate needs a shared original/cutout display resolver');

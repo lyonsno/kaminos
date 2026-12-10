@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import * as module from '../authoring-image-generation.mjs';
+import * as module from '../src/authoring-image-generation.mjs';
 const {kleinDeviceRequirements,composeDeviceRequirements,createForegroundHandoff,createKleinAuthoringImageGeneration,kleinImageName}=module;
 const tick=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
@@ -512,7 +512,7 @@ test('the saved PNG retains the original request, expansion and final edited pro
 });
 
 test('FLUX.3 availability reports the selected package diagnosis',async()=>{
- const module=await import('../authoring-image-generation.mjs');
+ const module=await import('../src/authoring-image-generation.mjs');
  assert.throws(()=>module.authoringImageWeightRoot({flux3:{mounted:false,weightsUrl:'/flux3-weights'},modelAvailability:{flux3:{status:'unavailable',reason:'dit/manifest.json: expected FLUX.3; found FLUX.2'}}},'flux3'),/expected FLUX\.3; found FLUX\.2/);
 });
 

@@ -25,7 +25,7 @@ const {
 
 const source = readFileSync(new URL('../finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const benchSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const witnessSource = readFileSync(new URL('../finger-fluid-truth-witness.mjs', import.meta.url), 'utf8');
+const witnessSource = readFileSync(new URL('../tools/finger-fluid-truth-witness.mjs', import.meta.url), 'utf8');
 
 assert.equal(
   KAMINOS_FINGER_FLUID_LIVE_INLET_CONTRACT,

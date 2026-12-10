@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as particle from '../volume-optical-particles.mjs';
+import * as particle from '../src/volume-optical-particles.mjs';
 
 test('material queries borrow the live buffers, refuse a stale step, and replace the generation on reset',()=>{
  const submitted=[],finish={},device={createCommandEncoder:()=>({finish:()=>finish}),queue:{submit:commands=>submitted.push(commands)}};

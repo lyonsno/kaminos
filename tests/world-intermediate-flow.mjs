@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as world from '../volume-world-smoke.mjs';
+import * as world from '../src/volume-world-smoke.mjs';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 

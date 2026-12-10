@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { createAuthoringAssets } from '../authoring-assets.mjs';
+import { createAuthoringAssets } from '../src/authoring-assets.mjs';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = html.indexOf('async function ensureSamImageTools()');
@@ -66,7 +66,7 @@ assert.equal(legacy.options().inferenceSession, legacy.legacy, 'an absent app ac
 assert.equal(legacy.options().foregroundService, undefined);
 console.log('SAM actual host bootstrap and saved-export handoff contracts passed (controlled host/DOM dependencies)');
 
-const drawerSource = fs.readFileSync(new URL('../authoring-assets.mjs', import.meta.url), 'utf8');
+const drawerSource = fs.readFileSync(new URL('../src/authoring-assets.mjs', import.meta.url), 'utf8');
 const openStart = drawerSource.indexOf("open(next='browse'){");
 const openEnd = drawerSource.indexOf(',state:', openStart);
 assert.ok(openStart >= 0 && openEnd > openStart, 'actual asset drawer open method must exist');

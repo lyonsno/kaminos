@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {opticalSteppingConfig, resolveOpticalStepping,validateOpticalPreviewArm} from '../volume-optical-native.mjs';
-import {allocateRayStrata,historyAllocationGeometry,createRayAllocationHistory} from '../volume-history-allocation.mjs';
+import {opticalSteppingConfig, resolveOpticalStepping,validateOpticalPreviewArm} from '../src/volume-optical-native.mjs';
+import {allocateRayStrata,historyAllocationGeometry,createRayAllocationHistory} from '../src/volume-history-allocation.mjs';
 
 test('fixed-count allocations are available on the joined emissive route',()=>{
   for(const mode of ['budgeted','joins','history']){

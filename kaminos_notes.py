@@ -6,7 +6,7 @@ receipts, resolution. Every server appends under an exclusive file lock and
 follows what the others append, so a note posted through one port reaches an
 agent waiting through another. The server stamps what a client may not claim:
 sequence, id, time, provenance (`via`), a page's author, thread and recipients.
-notes-core.mjs folds the events for the page and tools/notes.mjs; see
+src/notes-core.mjs folds the events for the page and tools/notes.mjs; see
 docs/notes.md.
 """
 

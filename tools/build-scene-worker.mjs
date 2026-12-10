@@ -7,8 +7,8 @@ const execute=promisify(execFile),hash=value=>createHash('sha256').update(value)
 
 export async function buildSceneWorkerBundle({repoRoot,out,reportPath}={}){
  if(!repoRoot)throw Error('Worker build requires an explicit repoRoot');
- repoRoot=resolve(repoRoot);out=resolve(out??join(repoRoot,'scene-worker.entry.bundle.mjs'));reportPath=resolve(reportPath??out+'.build.json');
- const report={status:'building',repoRoot,out,sourceEntry:join(repoRoot,'scene-worker.entry.mjs'),failurePhase:'inputs',outputSha256:null,inputs:[]};
+ repoRoot=resolve(repoRoot);out=resolve(out??join(repoRoot,'src/scene-worker.entry.bundle.mjs'));reportPath=resolve(reportPath??out+'.build.json');
+ const report={status:'building',repoRoot,out,sourceEntry:join(repoRoot,'src/scene-worker.entry.mjs'),failurePhase:'inputs',outputSha256:null,inputs:[]};
  const save=async()=>{await mkdir(dirname(reportPath),{recursive:true});await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');};
  try{
   await stat(report.sourceEntry);await stat(join(repoRoot,'index.html'));await save();
@@ -35,7 +35,7 @@ export async function buildSceneWorkerBundle({repoRoot,out,reportPath}={}){
   report.warnings=built.warnings;
 
   if(report.inputs.some(path=>/node_modules\/three\/(src|build)\//.test(path)))throw Error('Worker bundle resolved an installed second Three core');
-  for(const name of ['scene-worker-runtime.mjs','scene-worker-scene-resources.mjs','scene-worker-fire-resources.mjs','volume-core.js','authoring-image-serving.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
+  for(const name of ['src/scene-worker-runtime.mjs','src/scene-worker-scene-resources.mjs','src/scene-worker-fire-resources.mjs','volume-core.js','src/authoring-image-serving.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
   const bytes=await readFile(out);if(!bytes.length)throw Error('Worker bundle output is empty');
   report.outputSha256=hash(bytes);report.outputBytes=bytes.length;report.status='built';report.failurePhase=null;await save();return report;
  }catch(error){report.status='failed';report.error=String(error?.message??error);await save();throw error;}

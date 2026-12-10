@@ -20,7 +20,7 @@ function fixture(){
  context.fluidPipelineShader=null;
  for(const name of ['ordinaryDepthPipelines','opticalSteppingPipelines','scenePointPipelines','distributedPipelines','simulationVariants'])context[name]=new Map();
  return {created,context,async initialize(){
-  if(!context.gpuPipelines){try{const {createDeferredPipelines}=await import('../deferred-pipelines.mjs');context.gpuPipelines=createDeferredPipelines(device);}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}}
+  if(!context.gpuPipelines){try{const {createDeferredPipelines}=await import('../src/deferred-pipelines.mjs');context.gpuPipelines=createDeferredPipelines(device);}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}}
   vm.runInNewContext(`{${block}}`,context);
  },submit(p){return context.gpuPipelines?.resolve(p)??p;}};
 }
@@ -37,7 +37,7 @@ test('grid rebuild reuses selected pipelines and retains independent specializat
 });
 
 test('derived optical renderer survives grid edits and distinguishes canvas transparency',async()=>{
- const {createDeferredPipelines}=await import('../deferred-pipelines.mjs');
+ const {createDeferredPipelines}=await import('../src/deferred-pipelines.mjs');
  const a=source.indexOf('    const opticalKey ='),b=source.indexOf('    if (multisampled)',a);assert.ok(a>=0&&b>a);
  const device={createPipelineLayout:d=>d,createRenderPipeline:d=>({descriptor:d})};
  const context={optical:{mode:'experimental'},rayStepTelemetry:{active:false},reconstruct:false,splitActive:false,hybridMarch:false,particleSourceOnly:false,multisampled:false,scenePointBindGroup:null,distributedGroup:null,targetPipeline:{},readbackPipeline:{},gridSize:8,gridHeight:12,opticalSteppingPipelines:new Map(),gpuPipelines:createDeferredPipelines(device),device,bindGroupLayout:{},productRaymarchDepthBindGroupLayout:{},nativeShader:{},entryPoint:'fs',opticalConstants:{},colorTargets:[{format:'rgba8unorm'}],transparentCanvas:true,drawPipeline:null};
@@ -70,6 +70,6 @@ test('a fresh shader/device invalidates derived closure caches while grid rebuil
  for(const key of maps)f.context[key].set('old',{});
  await f.initialize();for(const key of maps)assert.equal(f.context[key].size,1,'compatible grid rebuild lost '+key);
  f.context.shader={};f.context.device={...f.context.device};
- const {createDeferredPipelines}=await import('../deferred-pipelines.mjs');f.context.gpuPipelines=createDeferredPipelines(f.context.device);
+ const {createDeferredPipelines}=await import('../src/deferred-pipelines.mjs');f.context.gpuPipelines=createDeferredPipelines(f.context.device);
  await f.initialize();for(const key of maps)assert.equal(f.context[key].size,0,'fresh GPU initialization retained stale '+key);
 });

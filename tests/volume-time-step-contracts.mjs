@@ -22,7 +22,7 @@ import { test } from 'node:test';
 const core = await import('../volume-core.js');
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const layout = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {
@@ -114,7 +114,7 @@ test('the momentum-linked inlet is sized at the dynamics Speed, so under uniform
   // Confirmation 2 (GPT-6 Sol, 2026-09-26): with Link momentum to flow on (the
   // cockpit default) a Speed edit recompiled the emitter with the requested
   // Speed, so the packed increment carried Speed twice.
-  const basis = await import('../volume-emitter-basis.mjs');
+  const basis = await import('../src/volume-emitter-basis.mjs');
   const linked = speed => basis.resolveVolumeEmitterInletVelocity({ momentumLinked: true, sourceStrength: 1, velocitySpeed: 0.22, transportSpeed: speed }).effectiveInletVelocity;
   assert.notEqual(linked(0.5), linked(2), 'the linked inlet coefficient depends on the Speed the compiler sees');
   assert.equal(typeof core.emitterCompilerControls, 'function');
@@ -131,7 +131,7 @@ test('the momentum-linked inlet is sized at the dynamics Speed, so under uniform
     const perUnitTime = linked(controls.emitterTransportSpeed) * core.resolveTimeStepConfig(controls).effective.incrementScale / speed;
     near(perUnitTime, linked(1), 1e-12, `momentum added per unit simulated time is Speed-invariant under uniform (Speed ${speed})`);
   }
-  const runtime = readFileSync(new URL('../volume-emitter-runtime.mjs', import.meta.url), 'utf8');
+  const runtime = readFileSync(new URL('../src/volume-emitter-runtime.mjs', import.meta.url), 'utf8');
   assert.match(runtime, /finiteNumber\(controls\.emitterTransportSpeed \?\? controls\.speed \?\? 1, 'controls\.emitterTransportSpeed'\)/, 'the emitter runtime reads the dynamics Speed first');
   assert.match(index, /applyVolumeEmitterFamilyRuntime\(\{\s*prototype: volumePrototype,\s*family,\s*controls: emitterCompilerControls\(controlsSnapshot\),/, 'the cockpit compile path passes the controls through the helper');
   // The ladder at ce5ca4b2 caught a stale descriptor: switching the time-step
@@ -164,10 +164,10 @@ test('cockpit, schema and layout carry the time-step mode', () => {
 });
 
 test('the arm capture records and checks the time-step mode', () => {
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /timeStep: s\.timeStep\?\.effective \?\? null/, 'effective time step in the arm receipt');
   assert.match(capture, /timeStepEmitter: s\.timeStep\?\.emitterPacked \?\? null/, 'the packed emitter increments are in the arm receipt');
-  assert.match(readFileSync(new URL('../volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /cid === 'volume-time-step'/, 'requested-vs-effective check covers the time-step mode');
+  assert.match(readFileSync(new URL('../tools/volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /cid === 'volume-time-step'/, 'requested-vs-effective check covers the time-step mode');
 });
 
 await assertCalibratedFireNumerics();

@@ -1,7 +1,7 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createSceneSmokeEnvironment} from '../scene-smoke-environment.mjs';
-import {createVolumeGather,lightingDirections} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
+import {createSceneSmokeEnvironment} from '../src/scene-smoke-environment.mjs';
+import {createVolumeGather,lightingDirections} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
 
 // Tiny actual-Three + actual-WGSL witness. No fake renderer or CPU output oracle.
 export async function checkSmokeEnvironmentGpu(device){

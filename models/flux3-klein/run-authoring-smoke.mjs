@@ -6,8 +6,8 @@ import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {launchChrome,sourceIdentity} from '../flux2-klein/cdp-harness.mjs';
-import {verifyAuthoringServer} from '../../scene-authoring-witness-identity.mjs';
-import {readPngProvenance} from '../../authoring-image-generation.mjs';
+import {verifyAuthoringServer} from '../../tools/scene-authoring-witness-identity.mjs';
+import {readPngProvenance} from '../../src/authoring-image-generation.mjs';
 
 export function validateFlux3AuthoringResult(r){
   const model=r.model??'flux3';assert.ok(['flux2','flux3'].includes(model),'known requested model');

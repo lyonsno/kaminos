@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {sceneObjectPoseHistory} from '../scene-object-pose-history.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {sceneObjectPoseHistory} from '../src/scene-object-pose-history.mjs';
 class Element{constructor(){this.children=[];this.style={};}append(...x){this.children.push(...x);}prepend(...x){this.children.unshift(...x);}setAttribute(){}remove(){}}
 const document={createElement:()=>new Element(),getElementById:()=>null},scene=new THREE.Scene(),callbacks=new Set();
 let body;

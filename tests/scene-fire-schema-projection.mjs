@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
-import * as fire from '../scene-fire-domain.mjs';
-import {createSceneLoadRequests} from '../scene-load-generation.mjs';
-import {resolveReactantCombustionConfig} from '../volume-reactant-combustion.mjs';
+import * as fire from '../src/scene-fire-domain.mjs';
+import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
+import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
 import {resolveTransportConfig,resolveImmersedSourceConfig,resolveInflowBoundaryConfig} from '../volume-core.js';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 const start=html.indexOf('  if(restorePlan.fireSettings) {'),end=html.indexOf('  if (legacyBurner',start);assert.ok(start>=0&&end>start);

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-const module=await import('../scene-object-state.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-object-state.mjs',import.meta.url).href)throw error;return {};});
+const module=await import('../src/scene-object-state.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../src/scene-object-state.mjs',import.meta.url).href)throw error;return {};});
 function api(){for(const name of ['sceneObjectTransformState','applySceneObjectTransformState','getMaterialStateForObject','applyMaterialStateToObject'])assert.equal(typeof module[name],'function',`actual shared ${name} is required`);return module;}
 test('actual Three poses round-trip and partial poses keep the established identity defaults',()=>{
  const a=api(),root=new THREE.Group();root.position.set(1,2,3);root.rotation.set(.1,.2,.3);root.scale.set(2,3,4);

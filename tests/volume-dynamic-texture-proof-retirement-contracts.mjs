@@ -9,9 +9,13 @@ const packageSource = readFileSync(new URL('../package.json', import.meta.url), 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const TOP_LEVEL_PERIODIC_INVENTORY_SOURCE = /^volume.*\.(?:html|cjs|js|mjs|py|ts|tsx)$/;
 
+function inventoryName(path) {
+  return ['.', 'src', 'tools'].includes(posix.dirname(path)) ? posix.basename(path) : '';
+}
+
 function separatelyInventoriedExecutablePath(path) {
-  return !path.includes('/')
-    && (TOP_LEVEL_PERIODIC_INVENTORY_SOURCE.test(path) || path === 'selective-head-live-runtime.mjs' || path === 'scene-flame-emitter.mjs');
+  const name = inventoryName(path);
+  return TOP_LEVEL_PERIODIC_INVENTORY_SOURCE.test(name) || name === 'selective-head-live-runtime.mjs' || name === 'scene-flame-emitter.mjs';
 }
 
 function executableSourceMap() {
@@ -76,8 +80,8 @@ function resolveLocalImport(fromPath, specifier, sources) {
 function liveExecutablePaths({ packageSource: packageText, executableSources }) {
   const pending = [];
   for (const path of executableSources.keys()) {
-    const isTopLevelVolumeEntry = !path.includes('/')
-      && (/^volume.*\.(?:js|mjs|py|ts|tsx)$/.test(path) || path === 'selective-head-live-runtime.mjs' || path === 'scene-flame-emitter.mjs');
+    const name = inventoryName(path);
+    const isTopLevelVolumeEntry = /^volume.*\.(?:js|mjs|py|ts|tsx)$/.test(name) || name === 'selective-head-live-runtime.mjs' || name === 'scene-flame-emitter.mjs';
     if (isTopLevelVolumeEntry || packageText.includes(path)) pending.push(path);
   }
   const live = new Set();
@@ -105,7 +109,7 @@ function assertDynamicTextureProofRetired({ exactHarnessExists, contractSource, 
     'broad contracts must not require or advertise the retired synthetic proof identity',
   );
   for (const path of liveExecutablePaths({ packageSource: packageText, executableSources })) {
-    if (path === 'navigation-bvh.worker.bundle.mjs') {
+    if (inventoryName(path) === 'navigation-bvh.worker.bundle.mjs') {
       // Ordinary authored sources now reach scene geometry/navigation. This
       // bundled CPU BVH worker includes Three's rotation math; it does not
       // produce simulation textures or run a periodic field clock.
@@ -113,7 +117,7 @@ function assertDynamicTextureProofRetired({ exactHarnessExists, contractSource, 
         'the navigation geometry worker must not become a timed GPU field producer');
       continue;
     }
-    if (path === 'scene-flame-emitter.mjs') {
+    if (inventoryName(path) === 'scene-flame-emitter.mjs') {
       assert.doesNotMatch(executableSources.get(path), /\b(?:Date\.now|performance\.now|requestAnimationFrame|setInterval|createTexture|writeTexture)\b|device\s*\.\s*(?:queue|create)/,
         'the separately tested authored pose mapper must not author a GPU field or run a periodic clock');
     }

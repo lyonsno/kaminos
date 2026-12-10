@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { validateVolumeSettingsPresetSourceIdentity } from './volume-settings-preset-contract.mjs';
+import { validateVolumeSettingsPresetSourceIdentity } from './src/volume-settings-preset-contract.mjs';
 import { homedir, tmpdir } from 'node:os';
 const args = parseArgs(process.argv.slice(2));
 const url = String(args.get('--url') || '');
@@ -312,7 +312,7 @@ try {
       const element = operatorDocument.getElementById(id);
       if (!element) return {id,missing:true};
       // Canonical ranges remain in the settings schema while their existing
-      // scrub field owns editing and visibility (legacy-range-field.mjs).
+      // scrub field owns editing and visibility (src/legacy-range-field.mjs).
       const presentationId = element.dataset.scrubField || id;
       const presentation = operatorDocument.getElementById(presentationId);
       if (!presentation) return {id,missing:false,presentationId,presentationMissing:true};

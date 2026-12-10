@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as core from '../burn-fracture-core.mjs';
-import {BURN_REGION_BODIES_WGSL} from '../burn-region-bodies-gpu.mjs';
-import {BURN_FRACTURE_WGSL,createBurnFractureGpu} from '../burn-fracture-gpu.mjs';
+import * as core from '../src/burn-fracture-core.mjs';
+import {BURN_REGION_BODIES_WGSL} from '../src/burn-region-bodies-gpu.mjs';
+import {BURN_FRACTURE_WGSL,createBurnFractureGpu} from '../src/burn-fracture-gpu.mjs';
 assert.equal(typeof core.remainingBurnBody,'function','Live remaining material must update mass, center and contact, not just fracture bonds');
 const input={points:[[0,0,0],[0,1,0]],fuel:[1,1],pitch:[1,1,1],mass:4};
 assert.deepEqual(core.remainingBurnBody(input),{mass:4,center:[0,.5,0],halfExtents:[.5,1,.5],inverseInertia:[.6,1.5,.6]});

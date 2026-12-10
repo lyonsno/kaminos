@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogBurnIndicator} from '../live-log-indicator.mjs';
+import {createLogBurnIndicator} from '../src/live-log-indicator.mjs';
 const object=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),new THREE.MeshStandardMaterial());
 const document={createElement:()=>({getContext:()=>({fillRect(){},fillText(){}})})};
 const indicator=createLogBurnIndicator({object,document,fields:[{summaryNode:THREE.TSL.vec3(0)}],fitObject:true});

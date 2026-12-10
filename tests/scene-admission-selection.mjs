@@ -1,21 +1,21 @@
 // kaminos-test: node
-import {createLoadingTelemetryTracker} from '../asset-arrival.mjs';
-import {PROMPT_RELIEF_SOURCE} from '../inference-kiln-record.mjs';
+import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
+import {PROMPT_RELIEF_SOURCE} from '../src/inference-kiln-record.mjs';
 import test from 'node:test';
-import {createSceneGlbLoader} from '../scene-glb-loader.mjs';
+import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {sceneContext} from './helpers/scene-context.mjs';
-import {checkedSelection,changeSelection} from '../scene-selection.mjs';
-import {createLocalLiquidEmitterObject,createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
-import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../local-liquid-setup.mjs';
+import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
+import {createLocalLiquidEmitterObject,createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
+import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../src/local-liquid-setup.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function install(context,first,last){const a=html.indexOf(first),b=html.indexOf(last,a);assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),context);}
 function fixture(){

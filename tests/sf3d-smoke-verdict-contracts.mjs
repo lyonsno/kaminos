@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as api from '../sf3d-host-device.mjs';
+import * as api from '../src/sf3d-host-device.mjs';
 assert.equal(typeof api.judgeSf3dSmoke, 'function');
 // Observed SF3D 0ff8dc4 bridge/kit receipt rows; CPU queue stub, not GPU evidence.
 const observed = JSON.parse(readFileSync(new URL('./fixtures/sf3d-foreground-bridge-receipts.json', import.meta.url)));

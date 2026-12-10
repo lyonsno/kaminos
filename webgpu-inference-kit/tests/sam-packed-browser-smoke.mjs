@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { hashFile } from '../tools/sam-model.mjs';
-import { resolveSamWitnessBrowser } from '../../sam-image-witness.mjs';
+import { resolveSamWitnessBrowser } from '../../tools/sam-image-witness.mjs';
 
 const { values: args } = parseArgs({ options: { out: { type: 'string' }, model: { type: 'string' },
   image: { type: 'string' }, baseline: { type: 'string' }, checkpoint: { type: 'string' },

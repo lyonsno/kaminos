@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { countChangedVisibleWaterPixels, countVisibleWaterPixels } from '../screenshot-png-rgb.mjs';
+import { countChangedVisibleWaterPixels, countVisibleWaterPixels } from '../tools/screenshot-png-rgb.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const witness = readFileSync(join(root, 'scene-object-witness.mjs'), 'utf8');

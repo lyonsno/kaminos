@@ -1,9 +1,9 @@
 import {Box3,Vector3,Group,Mesh,BoxGeometry,MeshStandardMaterial} from '../lib/three.core.js';
-import {createGeneratedGlass} from '../generated-glass.mjs';
-import {createDeferredSurfaceSplats} from '../deferred-surface-splats.mjs';
-import {createSurfelGlass} from '../trellis-surfel-glass.mjs';
-import {createRawFieldMesh} from '../trellis-raw-mesh.mjs';
-import {createReferenceBottle} from '../glass-reference-bottle.mjs';
+import {createGeneratedGlass} from '../src/generated-glass.mjs';
+import {createDeferredSurfaceSplats} from '../src/deferred-surface-splats.mjs';
+import {createSurfelGlass} from '../src/trellis-surfel-glass.mjs';
+import {createRawFieldMesh} from '../src/trellis-raw-mesh.mjs';
+import {createReferenceBottle} from '../src/glass-reference-bottle.mjs';
 
 export default {
  id:'generated-glass',title:'Generated glass',

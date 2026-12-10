@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {BURN_FRACTURE_IDENTITY} from '../burn-fracture-core.mjs';
+import {BURN_FRACTURE_IDENTITY} from '../src/burn-fracture-core.mjs';
 export async function waitForBurnReset(read,nextFrame){
  for(;;){const state=await read();assert.equal(typeof state?.resetting,'boolean','Reset state must be observed');if(state.error)throw Error(state.error);if(!state.resetting)return state;await nextFrame();}
 }

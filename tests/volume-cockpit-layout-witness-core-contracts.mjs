@@ -13,7 +13,7 @@ import {
   publishScreenshotEvidence,
   rejectScreenshotEvidence,
   stageScreenshotEvidence,
-} from '../volume-cockpit-layout-witness-contract.mjs';
+} from '../tools/volume-cockpit-layout-witness-contract.mjs';
 
 const calls = [];
 const firstTurnException = {

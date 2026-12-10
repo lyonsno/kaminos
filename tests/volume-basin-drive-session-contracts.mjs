@@ -8,7 +8,7 @@ import {
   replayVolumeBasinDriveSession,
   serializeVolumeBasinDriveSession,
   validateVolumeBasinDriveSession,
-} from '../volume-basin-drive-session.mjs';
+} from '../src/volume-basin-drive-session.mjs';
 
 const source = {
   repository: 'kaminos',

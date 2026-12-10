@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createFixedStepPlayback} from '../finger-fluid-box-clock.mjs';
-import {createFingerFluidBoxReference} from '../finger-fluid-box-fixtures.mjs';
+import {createFixedStepPlayback} from '../src/finger-fluid-box-clock.mjs';
+import {createFingerFluidBoxReference} from '../src/finger-fluid-box-fixtures.mjs';
 const clock=createFixedStepPlayback({dt:1/240,mode:'render_cadence'});
 assert.equal(clock.advance(0).steps,0);
 assert.equal(clock.advance(10000).steps,1,'drawn-frame mode must not accrue wall-time catch-up');
@@ -17,7 +17,7 @@ assert.ok(Math.abs(createFingerFluidBoxReference({scene:'block_flop',resolution:
 assert.throws(()=>createFingerFluidBoxReference({resolution:24,blockWidth:.51}),/whole number/);
 console.log('Drawn-frame clock and independent amount preserve fixed physics/local sampling');
 const {describeLazarusFiniteSetup,lazarusFiniteSetup,updateLazarusFiniteControls,lazarusFiniteReplayURL}=await import('../experiments/lazarus-fluid/contributions.mjs');
-const {initialSupportSlice}=await import('../fluid-sampling-preview.mjs');
+const {initialSupportSlice}=await import('../src/fluid-sampling-preview.mjs');
 const preview=describeLazarusFiniteSetup({resolution:128,scaling:'legacy'});
 assert.equal(preview.sampling.particleCount,128**3);assert.equal(preview.fixture.population,undefined,'draft must not allocate particle population');
 assert.equal(JSON.parse(new URL(lazarusFiniteReplayURL('http://localhost',preview.inputs)).searchParams.get('experiment_inputs')).resolution,128);

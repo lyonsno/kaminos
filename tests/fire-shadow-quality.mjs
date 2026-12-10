@@ -1,10 +1,10 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
-import * as filter from '../fire-shadow-filter.mjs';
-import {complementaryDiskSample} from '../fire-shadow-sampling.mjs';
-import {shadowStrata} from '../fire-shadow-quality.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
+import * as filter from '../src/fire-shadow-filter.mjs';
+import {complementaryDiskSample} from '../src/fire-shadow-sampling.mjs';
+import {shadowStrata} from '../src/fire-shadow-quality.mjs';
 const options={renderer:{},scene:{},sourceNode:THREE.TSL.vec3(0),receiverNode:THREE.TSL.vec3(0,0,4),normalNode:THREE.TSL.vec3(0,0,-1),sourceSizeNode:THREE.TSL.float(.4),shadowSoftness:1};
 const shadow=createFireLightFieldShadow({...options,resolution:128,blockerSamples:3,filterSamples:8});
 assert.equal(shadow.debugState().blockerSamples,3,'requested blocker count must reach the shadow consumer');

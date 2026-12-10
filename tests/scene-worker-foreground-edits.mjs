@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MessageChannel} from 'node:worker_threads';
-import {createSceneWorkerClient,installSceneWorkerHost} from '../scene-worker-handoff.mjs';
+import {createSceneWorkerClient,installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/core.js';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
-import {createSceneWorkerMutationBinding} from '../scene-worker-mutation-binding.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
+import {createSceneWorkerMutationBinding} from '../src/scene-worker-mutation-binding.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -163,7 +163,7 @@ test('the binding refuses a different foreground device before invoking an edit'
 });
 
 test('actual worker geometry selection applies inside the existing Kit boundary while a model runs',async t=>{
- const {createWorkingScene}=await import('../working-scene.mjs');const {createSceneWorkerAuthoring}=await import('../scene-worker-authoring.mjs');const {captureSceneWorkerCamera}=await import('../scene-worker-page.mjs');
+ const {createWorkingScene}=await import('../src/working-scene.mjs');const {createSceneWorkerAuthoring}=await import('../src/scene-worker-authoring.mjs');const {captureSceneWorkerCamera}=await import('../src/scene-worker-page.mjs');
  const scene=createWorkingScene(),camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.z=5;camera.lookAt(0,0,0);camera.updateMatrixWorld(true);const displayed=[];let authoring;
  const f=await fixture(t,{edits:{'scene.pick':(input,ctx)=>authoring.commands['scene.pick'](input,ctx)},draw:()=>displayed.push(scene.selection.activeId)});
  const mesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());f.object.add(mesh);f.object.updateMatrixWorld(true);scene.put({id:'mesh',type:'glb',object:f.object});

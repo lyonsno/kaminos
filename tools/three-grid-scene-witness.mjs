@@ -5,7 +5,7 @@ import net from 'node:net';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {validateFineGridWitness} from './fine-grid-witness-contract.mjs';
 const [out,presetFile]=process.argv.slice(2);
 assert.ok(out&&presetFile,'Caller-owned output and observed preset required');
@@ -43,10 +43,10 @@ try{
  page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text());});
  report.phase='load';await save();await page.goto(origin+'/index.html?workspace=authoring');
  report.phase='fine-transfer';await save();
- report.fineTransfer=await page.evaluate(async()=>await(await import('/fine-grid-witness.mjs')).probeFineGrid());
+ report.fineTransfer=await page.evaluate(async()=>await(await import('/src/fine-grid-witness.mjs')).probeFineGrid());
  validateFineGridWitness(report.fineTransfer);await save();
  report.phase='activity-cue';await save();
- report.activityGrid=await page.evaluate(async()=>await(await import('/activity-grid-witness.mjs')).probeActivityGrid());await save();
+ report.activityGrid=await page.evaluate(async()=>await(await import('/src/activity-grid-witness.mjs')).probeActivityGrid());await save();
  assert.deepEqual(report.activityGrid.errors,[]);
  for(const c of report.activityGrid.cases)for(let i=0;i<c.expected.length;i++)assert.ok(Math.abs(c.actual[i]-c.expected[i])<1e-5,'Activity cue physical location at ratio '+c.ratio);
  if(process.argv.includes('--probes-only')){assert.deepEqual(await hashes(),report.source);report.status='passed';report.phase='complete';}else{

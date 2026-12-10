@@ -3,7 +3,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');

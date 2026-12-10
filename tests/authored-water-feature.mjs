@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
-import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
+import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
+import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 const drop=createLocalLiquidEmitterSceneRecord({id:'water',transform:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.3,samplesPerUnit:8}}});
 {
  let imports=0,previews=[];
@@ -21,7 +21,7 @@ const drop=createLocalLiquidEmitterSceneRecord({id:'water',transform:{position:[
 }
 console.log('Authored preview stays lazy; experiment and authored integration share runtime retirement');
 {
- const {createFiniteFluidHost}=await import('../finite-fluid-host.mjs');
+ const {createFiniteFluidHost}=await import('../src/finite-fluid-host.mjs');
  let redraws=0,destroyed=0;const projections=[];
  const setup={dt:1/240,support:{kind:'invisible_box'},solver:{particleCount:8,diagnosticPopulation:{},diagnosticBox:{},rendererMode:'screen_space_refraction'}};
  const feature=createAuthoredWaterFeature({services:()=>({redraw(){redraws++;}}),refresh:()=>projections.push(feature.host),emitters:()=>[],loadExperiment:options=>createFiniteFluidHost({...options,device:{},createSolver:async()=>({available:true,getDebugState:()=>({}),destroy(){destroyed++;}}),createPresentation:()=>({state:()=>({}),dispose(){}})})});

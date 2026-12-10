@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAuthoringAssetIngress} from '../authoring-asset-ingress.mjs';
+import {createAuthoringAssetIngress} from '../src/authoring-asset-ingress.mjs';
 
 const file=new File([new Uint8Array([1,2,3,4])],'local burner.glb',{type:'model/gltf-binary'});
 const sha256=Buffer.from(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())).toString('hex');

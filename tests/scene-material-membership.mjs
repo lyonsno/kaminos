@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {sceneContext} from './helpers/scene-context.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {createSceneMembershipBatch} from '../scene-membership-batch.mjs';
-import {normalizeFlameDomainTranslation,normalizeFlameDomainScale} from '../scene-flame-emitter.mjs';
-import {checkedRepetition} from '../scene-repetition.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
+import {normalizeFlameDomainTranslation,normalizeFlameDomainScale} from '../src/scene-flame-emitter.mjs';
+import {checkedRepetition} from '../src/scene-repetition.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 test('production batch removal and source reconstruction restore the recipe and rendered material',async()=>{
  const state=createWorkingScene(),scene=new THREE.Scene(),edits=createSceneEdits({read:()=>null,write(){}});

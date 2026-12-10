@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as lighting from '../scene-lighting-compile.mjs';
+import * as lighting from '../src/scene-lighting-compile.mjs';
 assert.equal(typeof lighting.createLightingPreparation,'function','ordinary light edits need exclusive, coalesced asynchronous preparation');
 const releases=[],events=[];let calls=0;
 const prepare=lighting.createLightingPreparation({
@@ -36,7 +36,7 @@ assert.equal(drainCompiled,false,'an existing flame hold must retain its foregro
 drainRelease();await drain;await duringDrain;draining.setExternalHold(false);
 
 // Preparation must mask the same actual lights as viewport drawing, across awaits.
-const visibility=await import('../scene-visibility.mjs');
+const visibility=await import('../src/scene-visibility.mjs');
 for(const hidden of [['hidden'],['@group:lights']]){
  const objects=[{id:'hidden',object:{visible:true}},{id:'new',object:{visible:true}}];
  const scene={objects,groups:[{id:'lights',objectIds:['hidden']}]};

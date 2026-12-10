@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveWorldRegions, REGION_CONTROL_FIELDS } from '../volume-region-controls.mjs';
+import { resolveWorldRegions, REGION_CONTROL_FIELDS } from '../src/volume-region-controls.mjs';
 test('independent region controls select the actual plans and pressure sweeps',()=>{
  const s=resolveWorldRegions({worldSmokeFlow:32,worldSmokeMaterial:16,worldSmokePressure:8,worldSmokeIterations:7,worldSmokeExtent:3,worldSmokeIntermediate:'fields',intermediateFlow:24,intermediateMaterial:48,intermediatePressure:12,intermediateIterations:0,intermediateExtent:1.5},[64,128,64]);
  assert.deepEqual(s.world.pressureDims,[8,16,8]);assert.equal(s.worldIterations,7);

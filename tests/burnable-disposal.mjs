@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-const {createBurnableSelection}=await import(process.env.BURNABLE_SELECTION_TEST_MODULE??'../burnable-selection.mjs');
+const {createBurnableSelection}=await import(process.env.BURNABLE_SELECTION_TEST_MODULE??'../src/burnable-selection.mjs');
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
 const objects=['a','b'].map(id=>({id,object:new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial())}));
 {

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSceneDocument,planSceneRestore,SCENE_VERSION} from '../scene-persistence-core.js';
-import {createFireDomainRecord} from '../scene-fire-domain.mjs';
+import {createFireDomainRecord} from '../src/scene-fire-domain.mjs';
 const settings={domControls:{'volume-resolution':{value:32}},rendererControls:{},presentationControls:{}};
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:'vsp-'+ 'a'.repeat(64),stationary:true},lightGainStops:0,route:{volume_light_field:'1',volume_collision:'kiln'}};
 const domain=()=>createFireDomainRecord({settings});

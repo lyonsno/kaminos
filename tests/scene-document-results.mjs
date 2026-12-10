@@ -1,13 +1,13 @@
 import {assertSceneSourcesReloadable} from '../scene-persistence-core.js';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
-import {readOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
+import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import * as authoring from '../scene-authoring.mjs';
+import * as authoring from '../src/scene-authoring.mjs';
 const {compositionRestoreUrl}=authoring;
-import {checkedCameraView,cameraViewsMatch} from '../scene-camera-views.mjs';
+import {checkedCameraView,cameraViewsMatch} from '../src/scene-camera-views.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const section = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 // Local capability policy fixture; producer conformance is exercised by the native owner route.
 const paperBoxSetup=({dt=1/240}={})=>({dt,support:{kind:'invisible_box'},solver:{particleCount:4096,diagnosticPopulation:{fixture:'local-policy'},diagnosticBox:{fixture:'local-policy'},rendererMode:'screen_space_surface',pressureSolver:'ipbf',livePressureControls:true,densityIterations:2}});
 const paperRiverSetup=({particleCount=12288}={})=>({dt:1/60,support:{kind:'analytical'},solver:{particleCount,fixedVolumeReferenceParticleCount:36864,truthScene:'river_playground',rendererMode:'screen_space_refraction'}});
-const path=new URL('../fluid-owner-host.mjs',import.meta.url);
+const path=new URL('../src/fluid-owner-host.mjs',import.meta.url);
 test('owner setup keeps finite population, clock and support together',async()=>{
  assert.ok(fs.existsSync(path),'Shared host owner setup adapter is not implemented');
  const {applyFluidOwnerSetup}=await import(path);
@@ -52,7 +52,7 @@ test('restart awaiting completion cannot renew into replacement ownership',async
  const reset=water.restart();owner=2;resolve();await assert.rejects(reset,/owner|generation/i);assert.throws(()=>water.read(),/owner|generation/i);
 });
 test('actual pressure replay URL reconstructs only matching owner inputs',async()=>{
- const {ipbfPressureReplayURL}=await import('../finger-fluid-pressure-controls.mjs');
+ const {ipbfPressureReplayURL}=await import('../src/finger-fluid-pressure-controls.mjs');
  const module=await import(path);assert.equal(typeof module.restoreOwnerFluidReplay,'function','Owner pressure replay has no reconstruction join');
  const setup=paperBoxSetup({resolution:16});setup.solver.rendererMode='screen_space_refraction';
  const url=ipbfPressureReplayURL('http://local/index.html?experiment=paper%2Fbox&experiment_inputs=%7B%7D',{pressureRadiusScale:1,beta:60,densityIterations:7,capillaryStrength:.19,alternativeCompliance:125},false);

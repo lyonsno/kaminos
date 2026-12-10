@@ -1,6 +1,6 @@
-import {createWorldSmoke,worldSmokePlan} from '../../volume-world-smoke.mjs';
-import {depositWorldSources} from '../../volume-world-sources.mjs';
-import {compileImmersedSourceCollection,compileWorldSourceParcels} from '../../volume-immersed-source-collection.mjs';
+import {createWorldSmoke,worldSmokePlan} from '../../src/volume-world-smoke.mjs';
+import {depositWorldSources} from '../../src/volume-world-sources.mjs';
+import {compileImmersedSourceCollection,compileWorldSourceParcels} from '../../src/volume-immersed-source-collection.mjs';
 
 export function handoffFixture(){
  const dims=[32,64,32],transform={translate:[.25,0,.25],scale:.2},anchor={translate:[0,0,0],scale:1};

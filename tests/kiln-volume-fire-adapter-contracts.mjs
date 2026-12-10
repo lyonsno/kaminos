@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   BEAMING_KILN_VOLUME_VISUAL_SCHEMA,
   deriveKilnVolumeFireVisual,
-} from '../kiln-volume-fire-adapter.mjs';
+} from '../src/kiln-volume-fire-adapter.mjs';
 
 function routeActivity(overrides = {}) {
   return {

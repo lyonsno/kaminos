@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-import {installRelativeNumberDrag,installSceneControlHistory} from '../scene-control-history.mjs';import {createSceneEdits} from '../scene-edit-session.mjs';import {createSceneCameras,checkedCameraRecord,cameraLensValue,cameraLensPatch} from '../scene-camera.mjs';
-const source=fs.readFileSync(new URL('../authoring-cameras.mjs',import.meta.url),'utf8');
+import {installRelativeNumberDrag,installSceneControlHistory} from '../src/scene-control-history.mjs';import {createSceneEdits} from '../src/scene-edit-session.mjs';import {createSceneCameras,checkedCameraRecord,cameraLensValue,cameraLensPatch} from '../src/scene-camera.mjs';
+const source=fs.readFileSync(new URL('../src/authoring-cameras.mjs',import.meta.url),'utf8');
 class Control extends EventTarget{constructor(){super();this.style={};this.type='number';}setAttribute(){}setPointerCapture(){}hasPointerCapture(){return false;}get valueAsNumber(){return this.value===''?NaN:Number(this.value);}fire(type,props={}){const e=new Event(type,{cancelable:true});for(const [k,v]of Object.entries(props))Object.defineProperty(e,k,{value:v});this.dispatchEvent(e);}}
 function fixture(unit,lens=50){const document=new Control(),window=new Control(),input=new Control();globalThis.document=document;globalThis.window=window;
  let records=[{id:'c',type:'camera',source:'kaminos:camera',transform:{position:[0,0,3],rotation:[0,0,0],scale:[1,1,1]},camera:{projection:'perspective',lens,lensUnit:unit,sensorWidth:36,near:.1,far:1000}}];const edits=createSceneEdits({read:()=>null,write:()=>{}}),service=createSceneCameras({edits,readObjects:()=>records,writeCameras:x=>records=structuredClone(x),readViewport:()=>({position:[0,0,3],target:[0,0,0],up:[0,1,0],fov:40,near:.1,far:1000}),writeViewport:()=>{},size:()=>({width:800,height:600})});

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {applySceneEmissiveCamera} from '../scene-emissive-camera.mjs';
+import {applySceneEmissiveCamera} from '../src/scene-emissive-camera.mjs';
 
 const raw={name:'linear scene'},matched={name:'display scene'};
 const scene={outputNode:matched,outputColorTransform:false,needsUpdate:false};

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as smoke from '../fire-smoke-shadow.mjs';
+import * as smoke from '../src/fire-smoke-shadow.mjs';
 assert.equal(typeof smoke.filterSmokeDirectionReference,'function','direction filter needs a transmission-preserving reference');
 const filter=smoke.filterSmokeDirectionReference;
 for(let face=0;face<6;face++)for(const [x,y] of [[0,0],[7,7],[0,4],[4,0],[4,4]]){

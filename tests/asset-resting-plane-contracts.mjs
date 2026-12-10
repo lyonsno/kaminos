@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Matrix4, Vector3 } from '../lib/three.core.js';
-import { chooseLevelingPlane, findRestingPlanes, levelingWorldDelta, normalizeArrivalLeveling, snapGroundWorldDelta } from '../asset-resting-plane.mjs';
+import { chooseLevelingPlane, findRestingPlanes, levelingWorldDelta, normalizeArrivalLeveling, snapGroundWorldDelta } from '../src/asset-resting-plane.mjs';
 
 // A chair-like cloud: four thin legs under a seat, back rising at the rear.
 function chairPoints() {

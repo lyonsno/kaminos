@@ -1,4 +1,4 @@
-import {DISPLAY_AXIS_WGSL, interpolatingSplineCoefficients, sampleDisplayLine} from '../volume-display-reconstruction.mjs';
+import {DISPLAY_AXIS_WGSL, interpolatingSplineCoefficients, sampleDisplayLine} from '../src/volume-display-reconstruction.mjs';
 
 export function verifyDisplayAxisValues(actual,expected) {
   if(!expected.length||actual.length!==expected.length)throw Error('Missing display-axis output');

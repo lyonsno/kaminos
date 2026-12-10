@@ -1,4 +1,4 @@
-import {createGPUWorldSourceAtlas,depositWorldSources} from '../../volume-world-sources.mjs';
+import {createGPUWorldSourceAtlas,depositWorldSources} from '../../src/volume-world-sources.mjs';
 export async function run(){
  const adapter=await navigator.gpu.requestAdapter();if(adapter?.info.vendor!=='apple'||adapter.isFallbackAdapter)throw Error('Native Apple GPU required');
  const device=await adapter.requestDevice(),errors=[],owned=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');let scopeOpen=true;

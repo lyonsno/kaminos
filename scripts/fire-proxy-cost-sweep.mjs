@@ -16,7 +16,7 @@ import { mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'no
 import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fireSweepArmAdmission } from '../proxy-evidence-admission.mjs';
+import { fireSweepArmAdmission } from '../src/proxy-evidence-admission.mjs';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i], process.argv[i + 1]);

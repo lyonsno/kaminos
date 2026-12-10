@@ -8,7 +8,7 @@ import { test } from 'node:test';
 // model. The shader stops knowing the aperture's shape; it reads one weight per
 // floor cell from a storage buffer.
 
-const aperture = await import('../volume-inflow-aperture.mjs');
+const aperture = await import('../src/volume-inflow-aperture.mjs');
 const core = await import('../volume-core.js');
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -95,7 +95,7 @@ test('line weight scales every pattern\'s band; jet size jitter varies the jets\
 });
 
 test('the core carries the pattern and swirl through the resolver, packs them, and reads the coverage from a buffer', async () => {
-  const basis = await import('../volume-emitter-basis.mjs');
+  const basis = await import('../src/volume-emitter-basis.mjs');
   const compiled = basis.compileVolumeEmitterFamily({ family: 'ring', origin: [0, -0.76, 0], direction: [0, 1, 0], supportAxis: [1, 0, 0], radius: 0.14, ringRadius: 0.7, strength: 2.5, sourceLaw: 'inflow-boundary', inletVelocity: 0.1 });
   const controls = { pressureSolver: 'converged-open-top', projection: 1, emitterAperturePattern: 'jets', emitterApertureCount: 8, emitterApertureRatio: 0.4, emitterApertureSeed: 3, emitterSwirl: 0.5 };
   const config = core.resolveInflowBoundaryConfig(controls, compiled.descriptor, { grid: 64 });
@@ -192,10 +192,10 @@ test('cockpit and schema carry the new controls', () => {
   for (const id of ['volume-emitter-fuel-fraction', 'volume-emitter-inlet-temperature', 'volume-emitter-aperture-pattern', 'volume-emitter-aperture-count', 'volume-emitter-aperture-ratio', 'volume-emitter-aperture-seed', 'volume-emitter-swirl', 'volume-wind-model', 'volume-wind-gust', 'volume-wind-gust-period', 'volume-wind-gust-veer']) {
     assert.ok(listenerList.includes(`'${id}',`), `${id} has a change listener`);
   }
-  const checks = readFileSync(new URL('../volume-arm-capture-checks.mjs', import.meta.url), 'utf8');
+  const checks = readFileSync(new URL('../tools/volume-arm-capture-checks.mjs', import.meta.url), 'utf8');
   assert.match(checks, /aperture pattern requested \$\{value\}, effective/, 'the arm capture refuses an arm whose pattern did not take effect');
   assert.match(checks, /wind model requested \$\{value\}, effective/, 'and one whose wind model did not');
-  assert.match(readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8'), /const mismatches = effectiveMismatches\(arm, end, expectedMode, fault\);/, 'and the capture applies those checks to every arm');
+  assert.match(readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8'), /const mismatches = effectiveMismatches\(arm, end, expectedMode, fault\);/, 'and the capture applies those checks to every arm');
   assert.equal(schema.controlCount, schema.controls.length);
   const additive = schema.controls.filter(control => !control.additiveLineage && control.additiveSinceControlCount >= 219).map(control => control.additiveSinceControlCount).sort((a,b)=>a-b);
   assert.equal(new Set(additive).size, additive.length, 'legacy additions have unique history positions');

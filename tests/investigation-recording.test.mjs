@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 
-const moduleUrl = new URL('../investigation-recording.mjs', import.meta.url);
+const moduleUrl = new URL('../src/investigation-recording.mjs', import.meta.url);
 test('shared recording retains intermediate effective operations, independent of undo history', async () => {
   assert.ok(existsSync(moduleUrl), 'the workbench needs an operation recording ingress');
   const {createInvestigationRecording, investigationOperations} = await import(moduleUrl);

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createDistributedSmokeBindings,COMPOSED_SMOKE_WGSL} from '../scene-smoke-reconstruction.mjs';
+import {createDistributedSmokeBindings,COMPOSED_SMOKE_WGSL} from '../src/scene-smoke-reconstruction.mjs';
 globalThis.GPUShaderStage={FRAGMENT:2};
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4};
 const copies=[];

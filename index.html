@@ -2867,101 +2867,101 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
 
 <template id="kaminos-legacy-page-module">
 <script type="module">
-import {waterDomainPose,checkedWaterDomainPose,waterDomainSampling} from './authored-water-domain.mjs';
-import {authoredMlsCellSize,authoredMlsParticleVolume} from './authored-mls-water.mjs';
-import {createSimFrameCoordinator} from './mls-juice-contract.mjs';
-import { loadStartupRuntimeConfig } from './runtime-config-once.mjs';
-import {createUserPreferences,sceneDefaultsFromDocument,resolveStartupSceneDefaults,newSceneDocument} from './user-preferences.mjs';
-import {installUserPreferences} from './user-preferences-ui.mjs';
-import {captureStill,createOutputProfiles} from './render-output.mjs';
-import {createViewportRecording} from './viewport-recording.mjs';
-import {createRecordingSink} from './recording-mp4.mjs';
-import {installRenderOutput} from './render-output-ui.mjs';
-import { settleStartupVeil } from './startup-veil.mjs';
-import {createSceneLoadingGeometry} from './scene-loading-geometry.mjs';
-import {loadEnvironmentTexture} from './scene-environment-texture.mjs';
-import {createDeviceRecovery} from './scene-device-recovery.mjs';
-import {createSceneRecoveryResourceCallbacks} from './scene-recovery-resources.mjs';
+import {waterDomainPose,checkedWaterDomainPose,waterDomainSampling} from './src/authored-water-domain.mjs';
+import {authoredMlsCellSize,authoredMlsParticleVolume} from './src/authored-mls-water.mjs';
+import {createSimFrameCoordinator} from './src/mls-juice-contract.mjs';
+import { loadStartupRuntimeConfig } from './src/runtime-config-once.mjs';
+import {createUserPreferences,sceneDefaultsFromDocument,resolveStartupSceneDefaults,newSceneDocument} from './src/user-preferences.mjs';
+import {installUserPreferences} from './src/user-preferences-ui.mjs';
+import {captureStill,createOutputProfiles} from './src/render-output.mjs';
+import {createViewportRecording} from './src/viewport-recording.mjs';
+import {createRecordingSink} from './src/recording-mp4.mjs';
+import {installRenderOutput} from './src/render-output-ui.mjs';
+import { settleStartupVeil } from './src/startup-veil.mjs';
+import {createSceneLoadingGeometry} from './src/scene-loading-geometry.mjs';
+import {loadEnvironmentTexture} from './src/scene-environment-texture.mjs';
+import {createDeviceRecovery} from './src/scene-device-recovery.mjs';
+import {createSceneRecoveryResourceCallbacks} from './src/scene-recovery-resources.mjs';
 window.kaminosStartup?.phase('Preparing application');
 // Adopt the <head> guard's early runtime-config request (startup-veil-guard.js).
 loadStartupRuntimeConfig().catch(() => {});
-import {inspectAuthoredWaterCompatibility,planAuthoredWaterBounds,planAuthoredWaterMatch,resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from './authored-water-drop.mjs';
+import {inspectAuthoredWaterCompatibility,planAuthoredWaterBounds,planAuthoredWaterMatch,resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from './src/authored-water-drop.mjs';
 import * as THREE from 'three';
-import { parsePlyPointCloud, createSplatPointSubsetGeometry, replaceSplatPointGeometry, splatPointInsideCrop, chooseSplatCropFrame } from './splat-point-cloud.mjs';
-import { createFireLightFieldShadow, renderFireShadowBatch } from './fire-light-field-shadow.mjs';
-import { createFireShadowCasters } from './fire-shadow-casters.mjs';
-import {createSceneFireLightReceiver} from './scene-fire-light-receiver.mjs';
-import {mountSceneRadianceResources} from './scene-radiance-resource-mount.mjs';
-import {createSceneGlbLoader} from './scene-glb-loader.mjs';
-import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from './volume-physics-appearance.mjs';
-import { applyVolumeControlDescriptions, volumeControlTooltip } from './volume-control-descriptions.mjs';
+import { parsePlyPointCloud, createSplatPointSubsetGeometry, replaceSplatPointGeometry, splatPointInsideCrop, chooseSplatCropFrame } from './src/splat-point-cloud.mjs';
+import { createFireLightFieldShadow, renderFireShadowBatch } from './src/fire-light-field-shadow.mjs';
+import { createFireShadowCasters } from './src/fire-shadow-casters.mjs';
+import {createSceneFireLightReceiver} from './src/scene-fire-light-receiver.mjs';
+import {mountSceneRadianceResources} from './src/scene-radiance-resource-mount.mjs';
+import {createSceneGlbLoader} from './src/scene-glb-loader.mjs';
+import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from './src/volume-physics-appearance.mjs';
+import { applyVolumeControlDescriptions, volumeControlTooltip } from './src/volume-control-descriptions.mjs';
 applyVolumeControlDescriptions(document);
-import { renderingChannelsForMode, sceneSourceIntensityForMode, parseSceneSourcePosition } from './rendering-channel-controls.mjs';
-import { bindSceneLightEditInteraction, lightingEditStatus } from './scene-light-edit-interaction.mjs';
-import { createSceneEmissiveCamera, applySceneEmissiveCamera, bindSceneExposureControls } from './scene-emissive-camera.mjs';
-import {createSceneBloom,checkedSceneBloom} from './scene-bloom.mjs';
-import {createSceneFlameHDR} from './scene-flame-hdr.mjs';
-import {bloom} from './scene-bloom-node.mjs';
-import {installSceneBloomControls} from './scene-bloom-controls.mjs';
-import {installSceneReflectionControls} from './scene-reflection-controls.mjs';
+import { renderingChannelsForMode, sceneSourceIntensityForMode, parseSceneSourcePosition } from './src/rendering-channel-controls.mjs';
+import { bindSceneLightEditInteraction, lightingEditStatus } from './src/scene-light-edit-interaction.mjs';
+import { createSceneEmissiveCamera, applySceneEmissiveCamera, bindSceneExposureControls } from './src/scene-emissive-camera.mjs';
+import {createSceneBloom,checkedSceneBloom} from './src/scene-bloom.mjs';
+import {createSceneFlameHDR} from './src/scene-flame-hdr.mjs';
+import {bloom} from './src/scene-bloom-node.mjs';
+import {installSceneBloomControls} from './src/scene-bloom-controls.mjs';
+import {installSceneReflectionControls} from './src/scene-reflection-controls.mjs';
 import { pass, mrt, normalView, positionViewDirection, vec2, vec3, vec4, mix, float, uniform, texture, pmremTexture, packNormalToRGB, unpackRGBToNormal, sample, positionView, convertToTexture, viewportUV, screenUV, builtinAOContext, step, floor, mod, getViewPosition, cameraProjectionMatrixInverse, cameraWorldMatrix, Fn, agxToneMapping } from 'three/tsl';
-import { compileSceneLighting, createLightingPreparation } from './scene-lighting-compile.mjs';
-import { createFireShadowSettings } from './fire-shadow-settings.mjs';
-import {createFireLightingHistory} from './fire-lighting-history.mjs';
-import {createSceneAOState,bindSceneAOControls,AO_CONTROL_FIELDS} from './scene-ao-state.mjs';
-import { installRenderingNumberControls } from './rendering-number-controls.mjs';
-import { organizeFireRenderingPanel } from './fire-rendering-panel.mjs';
-import { readFireShadowSceneSettings, fireShadowSceneRoute } from './fire-shadow-scene-settings.mjs';
-import { resolveSceneGIControlState, calibrateSceneGISettingsForBounds } from './scene-gi-settings.mjs';
-import {collisionVoxelInstances,createGpuCollisionVoxelMesh} from './scene-collision-debug.mjs';
-import {authorFireObjects,fireControlOwner,FIRE_DOMAIN_ID,projectFireSettingsToSchema,runtimeFireSettings,checkedFireSourceRecord,flameSourceInputs} from './scene-fire-domain.mjs';
-import { createFlameAuthoring, createFlameInspector, flameControlDisplayValue, portableFlamePreset, flamePresetRadius, flamePresetForLocalControls } from './flame-authoring.mjs';
-import { GRID_TUNING_FIELDS } from './volume-grid-tuning.mjs';
-import { REGION_CONTROL_FIELDS } from './volume-region-controls.mjs';
-import {FineCoverageController} from './volume-fine-coverage.mjs';
-import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls,resolveWorldCalibration,resolveSimulationLevers,captureWorldCalibration} from './volume-world-calibration.mjs';
-import {FINE_COVERAGE_FIELDS,readFineCoverageControls,patchFineCoverageControls} from './volume-fine-coverage-controls.mjs';
-import { ADAPTIVE_MATERIAL_FIELDS, readAdaptiveMaterialControls, patchAdaptiveMaterialControls, hasAuthoredAdaptiveMaterial } from './volume-adaptive-material-controls.mjs';
+import { compileSceneLighting, createLightingPreparation } from './src/scene-lighting-compile.mjs';
+import { createFireShadowSettings } from './src/fire-shadow-settings.mjs';
+import {createFireLightingHistory} from './src/fire-lighting-history.mjs';
+import {createSceneAOState,bindSceneAOControls,AO_CONTROL_FIELDS} from './src/scene-ao-state.mjs';
+import { installRenderingNumberControls } from './src/rendering-number-controls.mjs';
+import { organizeFireRenderingPanel } from './src/fire-rendering-panel.mjs';
+import { readFireShadowSceneSettings, fireShadowSceneRoute } from './src/fire-shadow-scene-settings.mjs';
+import { resolveSceneGIControlState, calibrateSceneGISettingsForBounds } from './src/scene-gi-settings.mjs';
+import {collisionVoxelInstances,createGpuCollisionVoxelMesh} from './src/scene-collision-debug.mjs';
+import {authorFireObjects,fireControlOwner,FIRE_DOMAIN_ID,projectFireSettingsToSchema,runtimeFireSettings,checkedFireSourceRecord,flameSourceInputs} from './src/scene-fire-domain.mjs';
+import { createFlameAuthoring, createFlameInspector, flameControlDisplayValue, portableFlamePreset, flamePresetRadius, flamePresetForLocalControls } from './src/flame-authoring.mjs';
+import { GRID_TUNING_FIELDS } from './src/volume-grid-tuning.mjs';
+import { REGION_CONTROL_FIELDS } from './src/volume-region-controls.mjs';
+import {FineCoverageController} from './src/volume-fine-coverage.mjs';
+import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls,resolveWorldCalibration,resolveSimulationLevers,captureWorldCalibration} from './src/volume-world-calibration.mjs';
+import {FINE_COVERAGE_FIELDS,readFineCoverageControls,patchFineCoverageControls} from './src/volume-fine-coverage-controls.mjs';
+import { ADAPTIVE_MATERIAL_FIELDS, readAdaptiveMaterialControls, patchAdaptiveMaterialControls, hasAuthoredAdaptiveMaterial } from './src/volume-adaptive-material-controls.mjs';
 let adaptiveMaterialSettingsAuthored=false;
-import { worldSmokeOverlayGeometry } from './volume-world-smoke-optics.mjs';
-import { createFlameWorkbench } from './flame-workbench.mjs';
-import { opticalSteppingConfig } from './volume-optical-native.mjs';
-import { rayHistorySettings } from './volume-history-allocation.mjs';
-import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, LOCAL_LIQUID_EMITTER_SOURCE, LOCAL_LIQUID_EMITTER_TYPE, LOCAL_LIQUID_EMITTER_CAPACITY, LOCAL_LIQUID_EMITTER_SCHEMA, normalizeLocalLiquidEmitter, normalizeLocalLiquidEmitterPose } from './local-liquid-setup.mjs';
-import { DEFAULT_WATER_EMITTER, createLocalLiquidEmitterObject, createLocalLiquidEmitterSceneRecord, localLiquidRuntimeSourceState, mergeAndValidateLocalLiquidEmitterPose } from './local-liquid-scene-object.mjs';
-import {createAuthoredWaterExperimentHost} from './authored-water-experiment-host.mjs';
-import {createAuthoredWaterFeature} from './authored-water-feature.mjs';
-import { createWorkingScene } from './working-scene.mjs';
-import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from './scene-authored-runtime.mjs';
-import {createSceneRecordOperations} from './scene-record-operations.mjs';
-import {FIRE_UNIT_TYPE,FIRE_UNIT_SOURCE,checkedFireUnitRecord,checkedFireUnitPose,moveLinkedFireEmitter} from './fire-unit-record.mjs';
-import {createFireUnitObject} from './fire-unit-runtime.mjs';
-import {mountFireUnitControls} from './fire-unit-controls.mjs';
-import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './fire-unit-authoring.mjs';
-import {createSceneDocumentSession} from './scene-document-session.mjs';
-import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './scene-membership-operations.mjs';
-import {createSceneMembershipBatch} from './scene-membership-batch.mjs';
+import { worldSmokeOverlayGeometry } from './src/volume-world-smoke-optics.mjs';
+import { createFlameWorkbench } from './src/flame-workbench.mjs';
+import { opticalSteppingConfig } from './src/volume-optical-native.mjs';
+import { rayHistorySettings } from './src/volume-history-allocation.mjs';
+import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, LOCAL_LIQUID_EMITTER_SOURCE, LOCAL_LIQUID_EMITTER_TYPE, LOCAL_LIQUID_EMITTER_CAPACITY, LOCAL_LIQUID_EMITTER_SCHEMA, normalizeLocalLiquidEmitter, normalizeLocalLiquidEmitterPose } from './src/local-liquid-setup.mjs';
+import { DEFAULT_WATER_EMITTER, createLocalLiquidEmitterObject, createLocalLiquidEmitterSceneRecord, localLiquidRuntimeSourceState, mergeAndValidateLocalLiquidEmitterPose } from './src/local-liquid-scene-object.mjs';
+import {createAuthoredWaterExperimentHost} from './src/authored-water-experiment-host.mjs';
+import {createAuthoredWaterFeature} from './src/authored-water-feature.mjs';
+import { createWorkingScene } from './src/working-scene.mjs';
+import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from './src/scene-authored-runtime.mjs';
+import {createSceneRecordOperations} from './src/scene-record-operations.mjs';
+import {FIRE_UNIT_TYPE,FIRE_UNIT_SOURCE,checkedFireUnitRecord,checkedFireUnitPose,moveLinkedFireEmitter} from './src/fire-unit-record.mjs';
+import {createFireUnitObject} from './src/fire-unit-runtime.mjs';
+import {mountFireUnitControls} from './src/fire-unit-controls.mjs';
+import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './src/fire-unit-authoring.mjs';
+import {createSceneDocumentSession} from './src/scene-document-session.mjs';
+import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './src/scene-membership-operations.mjs';
+import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
 import {createAshSceneObject} from './ash/scene-object.mjs';
 import {ASH_SOURCE_TYPE,checkedAshSource,createAshSourceObject,sourceInField} from './ash/source-object.mjs';
 import {installAshSourceInspector} from './ash/source-controls.mjs';
 import {installAshInspector,askAshSetup} from './ash/scene-controls.mjs';
-import {createSceneLifecycle} from './scene-lifecycle.mjs';
-import {createPreparedAssetPool,disposePreparedAsset,releasePreparedRoot,prepareSceneAssetBatch} from './scene-asset-preparation.mjs';
-import {lodPreparationContext,captureLodPreparation,cachedLodPreparation,createCoarseRepetition} from './scene-lod-startup.mjs';
-import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from './scene-object-publication.mjs';
-import {createReconstructionControlLock,syncReconstructionFilterAvailability} from './volume-reconstruction-pause.mjs';
+import {createSceneLifecycle} from './src/scene-lifecycle.mjs';
+import {createPreparedAssetPool,disposePreparedAsset,releasePreparedRoot,prepareSceneAssetBatch} from './src/scene-asset-preparation.mjs';
+import {lodPreparationContext,captureLodPreparation,cachedLodPreparation,createCoarseRepetition} from './src/scene-lod-startup.mjs';
+import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from './src/scene-object-publication.mjs';
+import {createReconstructionControlLock,syncReconstructionFilterAvailability} from './src/volume-reconstruction-pause.mjs';
 import { createKaminosVolumePrototype, requestKaminosSharedWebGpuDevice, resolvePressureSolverConfig, resolveTransportConfig, resolveConfinementConfig, resolveTimeStepConfig, emitterCompilerControls } from './volume-core.js';
-import { pressureResolutionPlan } from './volume-pressure-resolution.mjs';
-import { fineGridPlan } from './volume-fine-grid.mjs';
-import { resolveGridHeight } from './volume-grid-shape.mjs';
-import { applyVolumeEmitterFamilyRuntime, VOLUME_RUNTIME_EMITTER_FAMILIES } from './volume-emitter-runtime.mjs';
+import { pressureResolutionPlan } from './src/volume-pressure-resolution.mjs';
+import { fineGridPlan } from './src/volume-fine-grid.mjs';
+import { resolveGridHeight } from './src/volume-grid-shape.mjs';
+import { applyVolumeEmitterFamilyRuntime, VOLUME_RUNTIME_EMITTER_FAMILIES } from './src/volume-emitter-runtime.mjs';
 import { FLAME_EMITTER_ID, FLAME_EMITTER_TYPE, FLAME_EMITTER_SOURCE,
   defaultFlameEmitterPose, normalizeFlameEmitterPose, createFlameEmitterHandle,
   updateFlameEmitterSupportOutline, flameDomainTranslationForAcceptedPose,
   flamePoseInDomain, flamePoseToDomain, normalizeFlameDomainTranslation, normalizeFlameDomainScale,
-  flamePoseFromImmersedControls, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp,effectiveFlameDomainControls } from './scene-flame-emitter.mjs';
+  flamePoseFromImmersedControls, immersedControlsForFlamePose, immersedRadiusBounds, immersedRadiusClamp,effectiveFlameDomainControls } from './src/scene-flame-emitter.mjs';
 let flameEmitterPose = defaultFlameEmitterPose(), applyFlameEmitterPose = null;
 let flameEmitterInjectionSuspended = false;
 let authoredFlamePresent = true;
@@ -2999,9 +2999,9 @@ import {
   VOLUME_EMITTER_INLET_PROFILES,
   VOLUME_EMITTER_SOURCE_LAWS,
   resolveVolumeEmitterInletVelocity,
-} from './volume-emitter-basis.mjs';
+} from './src/volume-emitter-basis.mjs';
 
-import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from './volume-scene-ontology.mjs';
+import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from './src/volume-scene-ontology.mjs';
 import {
   describeVolumeSettingsPresetAppliedDifferences,
   describeVolumeSettingsPartialSave,
@@ -3013,19 +3013,19 @@ import {
   volumeSettingsPresetAppliedDifferences,
   volumeSettingsPresetControlValuesEqual,
   volumeSettingsPresetLabelReuseBlock,
-} from './volume-settings-preset-contract.mjs';
-import { migrateRetiredVolumeSettingsPresetDocument } from './volume-retired-control-migration.mjs';
+} from './src/volume-settings-preset-contract.mjs';
+import { migrateRetiredVolumeSettingsPresetDocument } from './src/volume-retired-control-migration.mjs';
 import {
   collectVolumeCockpitControlElements,
   initializeVolumeCockpitLayout,
   syncVolumeCockpitControlVisibility,
   syncVolumeCockpitModeAvailability,
-} from './volume-cockpit-layout.mjs';
+} from './src/volume-cockpit-layout.mjs';
 import {
   createVolumeBasinDriveSessionRecorder,
   parseVolumeBasinDriveSession,
   replayVolumeBasinDriveSession,
-} from './volume-basin-drive-session.mjs';
+} from './src/volume-basin-drive-session.mjs';
 
 // One explicit GPUDevice shared by the Three scene renderer and the Pyro
 // volume simulator; seated in initScene before either consumer constructs.
@@ -3256,16 +3256,16 @@ import {
   isReloadableSceneObjectRecord,
   planSceneRestore,
 } from './scene-persistence-core.js';
-import {createPromptLettering} from './prompt-lettering.mjs';
-import {PROMPT_RELIEF_SOURCE,promptReliefRecord,restorePromptRelief,checkedPromptRelief} from './inference-kiln-record.mjs';
-import { COMPOSITION_SCHEMA, resolveFlameLightingRoute, compositionRestoreUrl, savedSceneLocation, captureComposedCanvases } from './scene-authoring.mjs';
-import {createSceneMaterials,assertMaterialBurningSupport} from './scene-material-recipes.mjs';
-import {sceneMaterialPrograms} from './scene-material-programs.mjs';
-import {installMaterialInspector} from './scene-material-inspector.mjs';
-import {PROCEDURAL_MESH_TYPE,PROCEDURAL_MESH_SOURCE,checkedProceduralMesh,checkedGeometry,createProceduralMesh,GEOMETRY_DEFAULTS} from './scene-geometry.mjs';
-import {canCollideWithFire,checkedObjectCollision,createSceneColliderCollection} from './scene-collider.mjs';
-import {GROUP_TYPE,checkedGroupPose,checkedGroupEdit,moveGroupMembers,identityGroupPose} from './scene-group.mjs';
-import { BURNER_DEFAULTS, normalizeBurner, burnerSource, createAnnularBurner } from './annular-burner.mjs';
+import {createPromptLettering} from './src/prompt-lettering.mjs';
+import {PROMPT_RELIEF_SOURCE,promptReliefRecord,restorePromptRelief,checkedPromptRelief} from './src/inference-kiln-record.mjs';
+import { COMPOSITION_SCHEMA, resolveFlameLightingRoute, compositionRestoreUrl, savedSceneLocation, captureComposedCanvases } from './src/scene-authoring.mjs';
+import {createSceneMaterials,assertMaterialBurningSupport} from './src/scene-material-recipes.mjs';
+import {sceneMaterialPrograms} from './src/scene-material-programs.mjs';
+import {installMaterialInspector} from './src/scene-material-inspector.mjs';
+import {PROCEDURAL_MESH_TYPE,PROCEDURAL_MESH_SOURCE,checkedProceduralMesh,checkedGeometry,createProceduralMesh,GEOMETRY_DEFAULTS} from './src/scene-geometry.mjs';
+import {canCollideWithFire,checkedObjectCollision,createSceneColliderCollection} from './src/scene-collider.mjs';
+import {GROUP_TYPE,checkedGroupPose,checkedGroupEdit,moveGroupMembers,identityGroupPose} from './src/scene-group.mjs';
+import { BURNER_DEFAULTS, normalizeBurner, burnerSource, createAnnularBurner } from './src/annular-burner.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   FORGE_HOST_REGISTRY_SNAPSHOT_SCHEMA,
@@ -3315,8 +3315,8 @@ import {
   isFingerFluidOracleCockpitRoute,
   updateFingerFluidOracleCockpitUrl,
 } from './finger-fluid-oracle-cockpit.js';
-import {loadFingerFluidBenchFeature,loadFingerFluidRuntime} from './finger-fluid-feature.mjs';
-import {fingerFluidAnalyticalSupportGeometry} from './finger-fluid-support-geometry.mjs';
+import {loadFingerFluidBenchFeature,loadFingerFluidRuntime} from './src/finger-fluid-feature.mjs';
+import {fingerFluidAnalyticalSupportGeometry} from './src/finger-fluid-support-geometry.mjs';
 const {
   createFingerFluidAnalyticJetDescriptor,
   measureFingerFluidAnalyticJetFirstImpact,
@@ -3362,113 +3362,113 @@ const {
 } = await loadFingerFluidBenchFeature(new URLSearchParams(window.location.search));
 
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import {createSceneGltfLoaderClass} from './scene-gltf-loader.mjs';
-import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './volume-runtime-control-values.mjs';
-import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from './scene-object-state.mjs';
-import {loadBrazierRoom} from './brazier-room.mjs';
-import { configureSurfelRendering } from './trellis-surfels.mjs';
-import {isSurfaceSplatResolve} from './surface-splat-object.mjs';
-import { createGiProxyRegistry } from './scene-gi-proxies.mjs';
-import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyLodController, allocateSceneBeautyLods, allocateShadowCasterLods, allocateColliderLods, screenPixelError, selectFootprintTier, voxelSolidError, selectColliderTier, bakeRungMeshesToRootSpace, formatLodBudgetReadout } from './scene-lod-budget.mjs';
-import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './scene-gi-proxy-settings.mjs';
-// Every GLB this page loads understands TRELLIS surfel assets (trellis-surfels.mjs); other GLBs are unaffected.
+import {createSceneGltfLoaderClass} from './src/scene-gltf-loader.mjs';
+import {createInitialVolumeRuntimeRoute,volumeAperturePatternValue as sharedVolumeAperturePatternValue,readVolumeRuntimeControlValues,REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS,normalizeReactionFrontLiveView,normalizeBoundarySidecarSource,normalizeBoundarySidecarView,normalizeBoundarySplatMode,normalizeVolumeRuntimeQuality,normalizeVolumeQualityReason,volumeRuntimeQualityFromPressure,applyVolumeRuntimeQualityLadder} from './src/volume-runtime-control-values.mjs';
+import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from './src/scene-object-state.mjs';
+import {loadBrazierRoom} from './src/brazier-room.mjs';
+import { configureSurfelRendering } from './src/trellis-surfels.mjs';
+import {isSurfaceSplatResolve} from './src/surface-splat-object.mjs';
+import { createGiProxyRegistry } from './src/scene-gi-proxies.mjs';
+import { seedInitialBeautyLevels, releaseInitialBeautyLevels, createSceneBeautyLodController, allocateSceneBeautyLods, allocateShadowCasterLods, allocateColliderLods, screenPixelError, selectFootprintTier, voxelSolidError, selectColliderTier, bakeRungMeshesToRootSpace, formatLodBudgetReadout } from './src/scene-lod-budget.mjs';
+import { giProxySettingFor, checkedGiProxySetting, canHaveGiProxy } from './src/scene-gi-proxy-settings.mjs';
+// Every GLB this page loads understands TRELLIS surfel assets (src/trellis-surfels.mjs); other GLBs are unaffected.
 const GLTFLoader=createSceneGltfLoaderClass({THREE,readRenderer:()=>renderer});
 // Surfel detail follows the drawing buffer's real height (backing pixels), read at every LOD update.
 configureSurfelRendering({ viewportHeight: () => { try { return renderer?.domElement?.height || 0; } catch { return 0; } } });
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 
-import { SceneTransformControls as TransformControls } from './scene-transform-gizmo.mjs';
+import { SceneTransformControls as TransformControls } from './src/scene-transform-gizmo.mjs';
 import {clone as cloneSceneObjectHierarchy} from 'three/addons/utils/SkeletonUtils.js';
-import {checkedBurnable,checkedBurnAppearance} from './scene-burning-settings.mjs';
-import {resolveBurnableTarget} from './burnable-target.mjs';
-import {createSceneBurning} from './scene-burning.mjs';
-import {createSceneBurnBody,originalBurnMaterial} from './scene-burn-body.mjs';
-import {createLogGasSourceGpu} from './live-log-gas-source.mjs';
-import { installSceneNavigation } from './scene-navigation.mjs';
-import { frameBox, frameObjects, frameSceneObjectRecord, sceneObjectsForFraming } from './scene-frame-selected.mjs';
-import { DEFAULT_STUDIO_LOOK_ID, STUDIO_LOOK_LIBRARY, appendArrivalPivot, arrivalObstacleBoxes, assetArrivalFramingWindow, chooseAppendAnchor, computeAssetArrivalFraming, computeAssetArrivalPlacement, createLoadingTelemetryTracker, extractGeneratedMeshSha, inspectArrivalMaterialProfile, planArrivalStudioLights, prepareArrivedMeshMaterials, resolveAssetArrivalMode, resolveEarlyLowLodMeshSha, resolveStudioLook, resolveStudioLookFromSearch } from './asset-arrival.mjs';
-import { promptForFileName, sanitizeFileStem } from './scene-file-names.mjs';
-import { exportCloneInWorld } from './scene-export.mjs';
-import { pickSavedScene } from './scene-load-picker.mjs';
-import {chooseSavedSceneFromLibrary,pickSceneFile} from './scene-library-client.mjs';
-import { chooseLevelingPlane, findRestingPlanes, levelingWorldDelta, normalizeArrivalLeveling, snapGroundWorldDelta } from './asset-resting-plane.mjs';
-import { installScenePlacementTools } from './scene-placement-tools.mjs';
-import { installPolyEditMode } from './poly-edit-host.mjs';
-import { createViewProjection } from './view-projection.mjs';
-import { moveOrigin, separateSelection, sliceSelection } from './poly-separate-selection.mjs';
-import { captureSceneMembership, resolveSceneMembershipTopology } from './scene-membership-history.mjs';
-import {checkedAssembly,assemblyForMembers,assemblySelection,createAssemblyEditing} from './scene-assembly.mjs';
-import {createSceneComponentEdit} from './scene-component-edit.mjs';
-import { installSceneControlHistory, installRelativeNumberDrag } from './scene-control-history.mjs';
-import { installLegacyRangeFields } from './legacy-range-field.mjs';
-import { bindSceneHierarchyRows } from './scene-hierarchy-interaction.mjs';
-import { installAuthoringWorkspace } from './authoring-workspace.mjs';
-import {installSceneVisibility,sceneItemVisible as itemVisible,withViewportVisibility,withViewportVisibilityAsync,borrowViewportVisibility} from './scene-visibility.mjs';
-import {checkedRepetition,repetitionDefaults,repetitionMatrices,repetitionCount,withoutRepetitionCopies,disposeRepetitionCopy} from './scene-repetition.mjs';
-import {createSceneRepetitionController,canRepeatSceneObject} from './scene-repetition-controller.mjs';
-import {installRepetitionInspector} from './scene-repetition-inspector.mjs';
-import {createAuthoredFlameFeature} from './authored-flame-feature.mjs';
-import { installCommandSearch } from './scene-command-search.mjs';
-import { buildSceneOutline, visibleOutlineRows } from './scene-outline-tree.mjs';
-import {createCameraViews,cameraViewsMatch,checkedCameraView} from './scene-camera-views.mjs';
-import {installCameraViewsPanel} from './authoring-camera-views.mjs';
-import {CAMERA_TYPE,checkedCameraRecord,cameraViewFromRecord,createSceneCameras} from './scene-camera.mjs';
-import {installAgentVantage} from './agent-vantage.mjs';
-import {createIdPass} from './agent-vantage-ids.mjs';
-import {createGlance} from './agent-vantage-glance.mjs';
+import {checkedBurnable,checkedBurnAppearance} from './src/scene-burning-settings.mjs';
+import {resolveBurnableTarget} from './src/burnable-target.mjs';
+import {createSceneBurning} from './src/scene-burning.mjs';
+import {createSceneBurnBody,originalBurnMaterial} from './src/scene-burn-body.mjs';
+import {createLogGasSourceGpu} from './src/live-log-gas-source.mjs';
+import { installSceneNavigation } from './src/scene-navigation.mjs';
+import { frameBox, frameObjects, frameSceneObjectRecord, sceneObjectsForFraming } from './src/scene-frame-selected.mjs';
+import { DEFAULT_STUDIO_LOOK_ID, STUDIO_LOOK_LIBRARY, appendArrivalPivot, arrivalObstacleBoxes, assetArrivalFramingWindow, chooseAppendAnchor, computeAssetArrivalFraming, computeAssetArrivalPlacement, createLoadingTelemetryTracker, extractGeneratedMeshSha, inspectArrivalMaterialProfile, planArrivalStudioLights, prepareArrivedMeshMaterials, resolveAssetArrivalMode, resolveEarlyLowLodMeshSha, resolveStudioLook, resolveStudioLookFromSearch } from './src/asset-arrival.mjs';
+import { promptForFileName, sanitizeFileStem } from './src/scene-file-names.mjs';
+import { exportCloneInWorld } from './src/scene-export.mjs';
+import { pickSavedScene } from './src/scene-load-picker.mjs';
+import {chooseSavedSceneFromLibrary,pickSceneFile} from './src/scene-library-client.mjs';
+import { chooseLevelingPlane, findRestingPlanes, levelingWorldDelta, normalizeArrivalLeveling, snapGroundWorldDelta } from './src/asset-resting-plane.mjs';
+import { installScenePlacementTools } from './src/scene-placement-tools.mjs';
+import { installPolyEditMode } from './src/poly-edit-host.mjs';
+import { createViewProjection } from './src/view-projection.mjs';
+import { moveOrigin, separateSelection, sliceSelection } from './src/poly-separate-selection.mjs';
+import { captureSceneMembership, resolveSceneMembershipTopology } from './src/scene-membership-history.mjs';
+import {checkedAssembly,assemblyForMembers,assemblySelection,createAssemblyEditing} from './src/scene-assembly.mjs';
+import {createSceneComponentEdit} from './src/scene-component-edit.mjs';
+import { installSceneControlHistory, installRelativeNumberDrag } from './src/scene-control-history.mjs';
+import { installLegacyRangeFields } from './src/legacy-range-field.mjs';
+import { bindSceneHierarchyRows } from './src/scene-hierarchy-interaction.mjs';
+import { installAuthoringWorkspace } from './src/authoring-workspace.mjs';
+import {installSceneVisibility,sceneItemVisible as itemVisible,withViewportVisibility,withViewportVisibilityAsync,borrowViewportVisibility} from './src/scene-visibility.mjs';
+import {checkedRepetition,repetitionDefaults,repetitionMatrices,repetitionCount,withoutRepetitionCopies,disposeRepetitionCopy} from './src/scene-repetition.mjs';
+import {createSceneRepetitionController,canRepeatSceneObject} from './src/scene-repetition-controller.mjs';
+import {installRepetitionInspector} from './src/scene-repetition-inspector.mjs';
+import {createAuthoredFlameFeature} from './src/authored-flame-feature.mjs';
+import { installCommandSearch } from './src/scene-command-search.mjs';
+import { buildSceneOutline, visibleOutlineRows } from './src/scene-outline-tree.mjs';
+import {createCameraViews,cameraViewsMatch,checkedCameraView} from './src/scene-camera-views.mjs';
+import {installCameraViewsPanel} from './src/authoring-camera-views.mjs';
+import {CAMERA_TYPE,checkedCameraRecord,cameraViewFromRecord,createSceneCameras} from './src/scene-camera.mjs';
+import {installAgentVantage} from './src/agent-vantage.mjs';
+import {createIdPass} from './src/agent-vantage-ids.mjs';
+import {createGlance} from './src/agent-vantage-glance.mjs';
 import * as TSL from 'three/tsl';
-import {installCameraAuthoring} from './authoring-cameras.mjs';
-import {installNotes} from './notes-panel.mjs';
-import {installViewPie} from './view-navigation-pie.mjs';
-import {installExperimentWorkspace} from './experiment-workspace.mjs';
-import {createSceneEnvironmentState} from './scene-environment-state.mjs';
-import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
-import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
-import {createInvestigationEntry} from './investigation-entry.mjs';
-import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './workbench-scene-host.mjs';
-import { checkedSceneLightRecord } from './scene-spot-light.mjs';
+import {installCameraAuthoring} from './src/authoring-cameras.mjs';
+import {installNotes} from './src/notes-panel.mjs';
+import {installViewPie} from './src/view-navigation-pie.mjs';
+import {installExperimentWorkspace} from './src/experiment-workspace.mjs';
+import {createSceneEnvironmentState} from './src/scene-environment-state.mjs';
+import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './src/scene-environment-controls.mjs';
+import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './src/owner-experiment-entry.mjs';
+import {createInvestigationEntry} from './src/investigation-entry.mjs';
+import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './src/workbench-scene-host.mjs';
+import { checkedSceneLightRecord } from './src/scene-spot-light.mjs';
 
-import {createAuthoringAssets,installAuthoringAssets} from './authoring-assets.mjs';
-import {readAssetBytes} from './asset-input-preparation.mjs';
-import {createSf3dAuthoringGeneration} from './authoring-generation.mjs';
-import {createTrellisAuthoringGeneration,installMeshModelChoice,withExpressSnapshot} from './authoring-trellis-generation.mjs';
-import {createTrellisPageAuthoringGeneration} from './authoring-trellis-page.mjs';
-import {createTrellisAuthoringOperation} from './authoring-trellis-operation.mjs';
-import {createTrellisAuthoringPersistence} from './authoring-trellis-persistence.mjs';
-import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from './authoring-pipeline-result.mjs';
-import {readFireRendering,restoreFireRendering,checkedFireRendering} from './scene-fire-render-settings.mjs';
-import {createKilnRecipeStore} from './inference-kiln-selection.mjs';
-import {installGenerateLayout} from './authoring-generate-layout.mjs';
-import {createImageIterationHistory,installImageIterationHistory} from './authoring-image-history.mjs';
-import {installBrowseLayout} from './authoring-browse-layout.mjs';
-import {createAppFrameSource} from './app-frame-source.mjs';
-import {renderComparedViewport} from './viewport-comparison.mjs';
-import {createSceneFrameRuntime} from './scene-frame-runtime.mjs';
-import {createSceneRenderResources} from './scene-render-resources.mjs';
-import {createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS} from './scene-appearance-resources.mjs';
-import {createSceneDisplayOwner} from './scene-display-owner.mjs';
-import {createSceneDrawRuntime} from './scene-draw-runtime.mjs';
-import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
-import {createAppGpuHost} from './app-gpu-host.mjs';
-import {fireAtBoot,createFluidBoot} from './fire-boot.mjs';
-import {prepareAssetGeometryOffThread,snapshotAssetGeometry,prepareAssetBoundsOffThread,createAssetBoundsCache,captureAssetBoundsState,assetBoundsStateMatches} from './asset-geometry-preparation.mjs';
-import {createAuthoringPromptExpansion,installAuthoringPromptExpansion,authoringPromptWeightRoot} from './authoring-prompt-expansion.mjs';
-import {createKleinAuthoringImageGeneration,installKleinImageGeneration,createForegroundHandoff,runWithKilnHandoff,sharedDeviceHostRequirements,readPngProvenance} from './authoring-image-generation.mjs';
-import {createAuthoringImageServingOptions} from './authoring-image-serving.mjs';
-import {createImagePreparation} from './authoring-image-preparation.mjs';
-import {sharedGpuBufferRequirements as assetGenerationBufferRequirements} from './sf3d-host-device.mjs';
-import {checkedViewportDisplay,syncSceneHelperVisibility} from './viewport-display-settings.mjs';
-import {createViewportShading} from './viewport-shading.mjs';
-import {createSurfelProxyLayer} from './proxy-surfels.mjs';
-import {createInterfaceSurfelProducer,createProxySnapshotRegistry} from './proxy-snapshot.mjs';
-import {createFireSplatLayer} from './proxy-fire-splats.mjs';
-import {createFireProxySync} from './fire-proxy-sync.mjs';
-import {applyPreviewQualityCaps,previewScenePixelRatio} from './preview-quality.mjs';
-import {styleHelperLines} from './scene-helper-lines.mjs';
-import {createSelectionFeedback} from './scene-selection-feedback.mjs';
-import {createSceneOwnerControls} from './scene-owner-controls.mjs';
-import {visibleSceneIntersections} from './scene-visible-picking.mjs';
-import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './scene-selection.mjs';
+import {createAuthoringAssets,installAuthoringAssets} from './src/authoring-assets.mjs';
+import {readAssetBytes} from './src/asset-input-preparation.mjs';
+import {createSf3dAuthoringGeneration} from './src/authoring-generation.mjs';
+import {createTrellisAuthoringGeneration,installMeshModelChoice,withExpressSnapshot} from './src/authoring-trellis-generation.mjs';
+import {createTrellisPageAuthoringGeneration} from './src/authoring-trellis-page.mjs';
+import {createTrellisAuthoringOperation} from './src/authoring-trellis-operation.mjs';
+import {createTrellisAuthoringPersistence} from './src/authoring-trellis-persistence.mjs';
+import {readPipelineRunStream,pipelineRunOutputArtifacts,pipelineArtifactIsLoadableMesh,pipelineRunReadUrlForPath} from './src/authoring-pipeline-result.mjs';
+import {readFireRendering,restoreFireRendering,checkedFireRendering} from './src/scene-fire-render-settings.mjs';
+import {createKilnRecipeStore} from './src/inference-kiln-selection.mjs';
+import {installGenerateLayout} from './src/authoring-generate-layout.mjs';
+import {createImageIterationHistory,installImageIterationHistory} from './src/authoring-image-history.mjs';
+import {installBrowseLayout} from './src/authoring-browse-layout.mjs';
+import {createAppFrameSource} from './src/app-frame-source.mjs';
+import {renderComparedViewport} from './src/viewport-comparison.mjs';
+import {createSceneFrameRuntime} from './src/scene-frame-runtime.mjs';
+import {createSceneRenderResources} from './src/scene-render-resources.mjs';
+import {createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS} from './src/scene-appearance-resources.mjs';
+import {createSceneDisplayOwner} from './src/scene-display-owner.mjs';
+import {createSceneDrawRuntime} from './src/scene-draw-runtime.mjs';
+import {createSceneRenderObjects} from './src/scene-render-bootstrap.mjs';
+import {createAppGpuHost} from './src/app-gpu-host.mjs';
+import {fireAtBoot,createFluidBoot} from './src/fire-boot.mjs';
+import {prepareAssetGeometryOffThread,snapshotAssetGeometry,prepareAssetBoundsOffThread,createAssetBoundsCache,captureAssetBoundsState,assetBoundsStateMatches} from './src/asset-geometry-preparation.mjs';
+import {createAuthoringPromptExpansion,installAuthoringPromptExpansion,authoringPromptWeightRoot} from './src/authoring-prompt-expansion.mjs';
+import {createKleinAuthoringImageGeneration,installKleinImageGeneration,createForegroundHandoff,runWithKilnHandoff,sharedDeviceHostRequirements,readPngProvenance} from './src/authoring-image-generation.mjs';
+import {createAuthoringImageServingOptions} from './src/authoring-image-serving.mjs';
+import {createImagePreparation} from './src/authoring-image-preparation.mjs';
+import {sharedGpuBufferRequirements as assetGenerationBufferRequirements} from './src/sf3d-host-device.mjs';
+import {checkedViewportDisplay,syncSceneHelperVisibility} from './src/viewport-display-settings.mjs';
+import {createViewportShading} from './src/viewport-shading.mjs';
+import {createSurfelProxyLayer} from './src/proxy-surfels.mjs';
+import {createInterfaceSurfelProducer,createProxySnapshotRegistry} from './src/proxy-snapshot.mjs';
+import {createFireSplatLayer} from './src/proxy-fire-splats.mjs';
+import {createFireProxySync} from './src/fire-proxy-sync.mjs';
+import {applyPreviewQualityCaps,previewScenePixelRatio} from './src/preview-quality.mjs';
+import {styleHelperLines} from './src/scene-helper-lines.mjs';
+import {createSelectionFeedback} from './src/scene-selection-feedback.mjs';
+import {createSceneOwnerControls} from './src/scene-owner-controls.mjs';
+import {visibleSceneIntersections} from './src/scene-visible-picking.mjs';
+import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './src/scene-selection.mjs';
 
 let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
@@ -3563,7 +3563,7 @@ function syncViewportDisplayControls() {
  for(const button of document.querySelectorAll('.viewport-quality [data-quality]'))button.setAttribute('aria-pressed',String(button.dataset.quality===viewportDisplay.quality));
 }
 // Viewport Preview: the scene at device pixel ratio 1 and the fire's raymarch
-// on the runtime ladder's preview tier (see preview-quality.mjs). Applied
+// on the runtime ladder's preview tier (see src/preview-quality.mjs). Applied
 // when the preference changes; the simulation is not touched.
 let outputCaptureExtent=null,outputCaptureFrame=null,recordingExtent=null,recordingFrameSink=null;
 let appliedViewportQuality=null;
@@ -3665,7 +3665,7 @@ function syncWaterProxy() {
  if(waterProxy?.layer){waterProxy.layer.mesh.visible=true;waterProxy.layer.update({simTimeS:(host.interfaceRecordDescriptor()?.writeTick??0)/60});}
 }
 // Fire proxy: heat-block splats on their own layer stand in for the flame in
-// Proxy display (fire-proxy-sync.mjs reconciles it each frame).
+// Proxy display (src/fire-proxy-sync.mjs reconciles it each frame).
 let fireProxySync=null,fireProxyStepEvery=1;
 // Opt-in: while the fire proxy stands in, step the fire sim every nth frame.
 window.kaminosFireProxyStepEvery=n=>{const every=Math.max(1,Math.floor(Number(n))||1);fireProxyStepEvery=every;window._kaminosDirty?.();return every;};
@@ -4150,7 +4150,7 @@ const sceneRecords = createSceneRecordOperations({
 });
 
 let sceneNavigation = null;
-// GI proxy handles (scene-gi-proxies.mjs): a stored low tier of each TRELLIS object's hero, loaded off the frame
+// GI proxy handles (src/scene-gi-proxies.mjs): a stored low tier of each TRELLIS object's hero, loaded off the frame
 // loop and never in the scene. The GI renderer reads them via window.kaminosGiProxies; pass policy is its own.
 const preparedAssetBounds=createAssetBoundsCache();
 function readPreparedAssetBounds(object){return preparedAssetBounds.read(object);}
@@ -4274,7 +4274,7 @@ window.kaminosGiProxies = {
     if (!options.replace && inFlightLodPrepares.has(source)) return inFlightLodPrepares.get(source);
     window.__kaminosLastGenerationLevels = { source, phase: 'running' };
     const task = (async () => {
-      const { runGenerationLevels } = await import('./generation-levels-runner.mjs');
+      const { runGenerationLevels } = await import('./src/generation-levels-runner.mjs');
       const report = await runGenerationLevels({ source, ...options });
       window.__kaminosLastGenerationLevels = { source, ...report };
       if (report.phase === 'done') await refreshSceneObjectsForLodSource(source);
@@ -10791,7 +10791,7 @@ async function ensureSamImageTools() {
   samImageToolsPromise = (async () => {
     await sceneInitialization;
     const { createSamImageTools } = await import('./sam-image-tools.js');
-    // SAM borrows the app GPU host (app-gpu-host.mjs): its session, and the host itself as
+    // SAM borrows the app GPU host (src/app-gpu-host.mjs): its session, and the host itself as
     // the foreground service, so SAM's detector runs on the page's one service. A host that
     // fails is reported as itself; the legacy session serves only a page with no app host.
     const appGpu = window.kaminosAppGpu ? await window.kaminosAppGpu() : null;
@@ -12098,7 +12098,7 @@ async function initScene() {
     window.kaminosAgentVantage={pageId:agentVantage.pageId,run:agentVantage.run,capturing:agentVantage.capturing,watching:agentVantage.watching,idle:agentVantage.idle};
   }catch(error){console.error('Agent vantage unavailable',error);}
   // Notes: say something on the thing you mean and get answers where you look
-  // (notes-panel.mjs, tools/notes.mjs, docs/notes.md). ?notes=0 leaves them off.
+  // (src/notes-panel.mjs, tools/notes.mjs, docs/notes.md). ?notes=0 leaves them off.
   const pageQuery=new URLSearchParams(location.search);
   if(pageQuery.get('notes')!=='0'){
     try{
@@ -13219,7 +13219,7 @@ function installSharedWorkbench() {
     openTool:tab=>setActiveTab(tab),frame:()=>window.kaminosFrameSelected(),
   });
   syncViewportDisplayControls();
-  import('./authored-water-controls.mjs').then(({mountAuthoredWaterControls})=>{authoredWaterControls=mountAuthoredWaterControls({document,root:byId('tab-finger-fluid-bench'),sourceRoot:byId('water-source-property-slot'),simulationRoot:byId('water-simulation-property-slot'),controls:{installNumberDrag:installRelativeNumberDrag},api:window.kaminosWaterSources});}).catch(error=>setInfo(error.message));
+  import('./src/authored-water-controls.mjs').then(({mountAuthoredWaterControls})=>{authoredWaterControls=mountAuthoredWaterControls({document,root:byId('tab-finger-fluid-bench'),sourceRoot:byId('water-source-property-slot'),simulationRoot:byId('water-simulation-property-slot'),controls:{installNumberDrag:installRelativeNumberDrag},api:window.kaminosWaterSources});}).catch(error=>setInfo(error.message));
   window.kaminosWorkbenchState=sharedWorkbench.state;
   window.kaminosWorkbenchSetInvestigation=sharedWorkbench.setInvestigation;
   sharedWorkbench.setTool(window.__kaminosActiveTab());sharedWorkbench.setActive(authoringWorkspace.state().mode==='workbench');
@@ -17248,7 +17248,7 @@ function applyVolumeScenePreset(scene, options = {}) {
 // Applies the committed default basin with its exact saved values (unlike the
 // in-code operator presets, which round numbers). Controls added to the page
 // after the export receive their schema defaults, as named presets do.
-// The semantic flame basin (fire-boot.mjs) is applied the same way as the default
+// The semantic flame basin (src/fire-boot.mjs) is applied the same way as the default
 // smoke basin, on routes that ask for fire without a named recipe.
 function applySemanticFlameBasin(routeParams, basin) { return applyDefaultVolumeSmokeBasin(routeParams, basin); }
 async function applyDefaultVolumeSmokeBasin(routeParams, url = DEFAULT_VOLUME_SMOKE_BASIN_URL) {
@@ -18968,7 +18968,7 @@ function renderVolumeEmitterReceipt(receipt) {
 }
 
 // Physics appearance: dim the controls that no longer reach the frame, and say
-// what is in force (volume-physics-appearance.mjs owns the list).
+// what is in force (src/volume-physics-appearance.mjs owns the list).
 function syncPhysicsAppearanceCockpit(physics) {
   const active = physics?.effective?.render === true;
   for (const { id, reason } of PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS) {
@@ -19365,7 +19365,7 @@ function reportKaminosVolumeRouteInitFailure(error) {
   setInfo(`Volume route initialization failed: ${message}`);
 }
 
-// The fluid boots once per page (fire-boot.mjs createFluidBoot): at load when the URL asks for
+// The fluid boots once per page (src/fire-boot.mjs createFluidBoot): at load when the URL asks for
 // fire, or when fire is added to a scene that started without it.
 window.kaminosFluidBootState = () => initKaminosVolumeRoute.boot?.state() ?? { started: false, reason: null };
 // Lighting follows the ordinary field transaction as well as initial URL boot.
@@ -19495,7 +19495,7 @@ async function mountSceneRadianceRoute(params) {
       }
       if(distributed)sceneRadianceEditStop=bindSceneLightEditInteraction({document,window,getLighting:()=>window.__kaminosSceneRadiance});
       if(distributed&&!hybrid){
-        const debug=await import('./scene-light-debug-view.mjs');
+        const debug=await import('./src/scene-light-debug-view.mjs');
         sceneRadianceDebugView=debug.mountLightingDebugView({document,renderer,camera,held:()=>vantageCaptureHeld,getLighting:()=>window.__kaminosSceneRadiance,getPrototype:()=>volumePrototype,beginSceneInspection:()=>window.__kaminosBeginSceneInspection(),drawFrame:()=>window.__kaminosRenderSceneForInspection()});
       }
       if(hybrid){for(const id of ['rendering-receiver-spacing','rendering-surface-reconstruction']){const control=document.getElementById(id);if(control){control.disabled=true;control.title='Not applicable to hybrid point surfaces';}}document.getElementById('rendering-light-debug-status').textContent='Hybrid prototype: per-receiver inspection does not apply.';}
@@ -19541,7 +19541,7 @@ async function initKaminosVolumeRoute() {
     !params.get('volume_tall_preset') &&
     !params.get('volume_canonical_preset');
   if (shouldApplyDefaultVolumeSmokeTallPreset) await applyDefaultVolumeSmokeBasin(params);
-  // Fire asked for without a named recipe: the semantic flame basin (fire-boot.mjs).
+  // Fire asked for without a named recipe: the semantic flame basin (src/fire-boot.mjs).
   else { const semantic = fireAtBoot(params).basin; if (semantic) await applySemanticFlameBasin(params, semantic); }
   await admitVolumeSettingsPresetRoute(params);
   if(!params.has('settings_preset')&&params.has('volume_adaptive_material'))adaptiveMaterialSettingsAuthored=true;
@@ -19990,7 +19990,7 @@ async function initKaminosVolumeRoute() {
   flameInspector?.sync(true);
   createPageVolumePrototype();
   if (fireLightFieldRouteParams().get('volume_light_field_optical_preview') === '1') {
-    import('./volume-optical-native.mjs').then(({installOpticalSteppingPreview}) => {
+    import('./src/volume-optical-native.mjs').then(({installOpticalSteppingPreview}) => {
       installOpticalSteppingPreview(volumePrototype, document);
     });
   }
@@ -20889,7 +20889,7 @@ async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
   assertSceneConstructionAvailable();
   if(activeSceneComposition)return addBurnerObject('flame-source');
   if(!presetId)throw Error('Choose a saved immersed-source basin for the first flame');
-  // A scene that started without fire boots the fluid route now (fire-boot.mjs).
+  // A scene that started without fire boots the fluid route now (src/fire-boot.mjs).
   if(!volumePrototype){authoringBusy=true;try{await initKaminosVolumeRoute();}finally{authoringBusy=false;}signal?.throwIfAborted();}
   if(!volumePrototype)throw Error('The fluid simulation did not start; the flame cannot be added');
   const before=JSON.stringify(firstFlameFieldState()),ledger=JSON.stringify(scenePlacementTools.edits.state());
@@ -25338,7 +25338,7 @@ function installSceneConstruction() {
   for(const ev of ['input','change'])textureBudgetInput?.addEventListener(ev,()=>{const value=textureBudgetInput.value.trim();const mib=Number(value);if(!value||(Number.isFinite(mib)&&mib>=0))window.kaminosSceneLodBudget?.setSettings({textureBudgetBytes:value?mib*1048576:Infinity});});
   const giProxyInput=document.getElementById('object-gi-proxy');
   const giProxyControlValue=()=>({...giProxySettingFor(selectedSceneObjectEntry()),enabled:giProxyInput.checked});
-  // input as well as change: Enter commits a typed value before change fires (scene-control-history.mjs).
+  // input as well as change: Enter commits a typed value before change fires (src/scene-control-history.mjs).
   for(const type of ['input','change'])giProxyInput.addEventListener(type,()=>{try{const target=ensureObjectGiProxyTarget(workingScene.activeObjectId);const value=giProxyControlValue();
     if(edits.state().active?.id===target)edits.preview(value);}catch(error){setInfo(error.message);syncSceneDataInspector();}});
   authoringControlSessions.push(installSceneControlHistory({controls:[giProxyInput],edits,id:()=>ensureObjectGiProxyTarget(workingScene.activeObjectId),label:'Set shadow proxies',onError:error=>setInfo(error.message)}));
@@ -26572,7 +26572,7 @@ async function initSceneWorkerPage(admission) {
   document.body.classList.add('scene-worker-page');
   window.kaminosStartup?.phase('Starting scene worker');
   await startupPreferencesLoaded;
-  const {mountSceneWorkerPage} = await import('./scene-worker-page-bootstrap.mjs');
+  const {mountSceneWorkerPage} = await import('./src/scene-worker-page-bootstrap.mjs');
   sceneWorkerPresentation = mountSceneWorkerPage({document,window,THREE,
     createControls:(camera,canvas)=>new OrbitControls(camera,canvas),
     installNavigation:installSceneNavigation,frameBox,admission:{...admission,sceneFile:startupSceneFile??null},preferences:startupPreferences,
@@ -26838,7 +26838,7 @@ function setupAuthoringAssets(){
     if(authoringForegroundHandoff?.prototype!==owner)authoringForegroundHandoff={prototype:owner,handoff:createForegroundHandoff({prototype:owner,host:compositionHost})};
     return authoringForegroundHandoff.handoff;
   };
-  // One GPU host for the page (app-gpu-host.mjs): models borrow its session and run
+  // One GPU host for the page (src/app-gpu-host.mjs): models borrow its session and run
   // through its foreground service. SAM, UniMate and SuperMat consumers take it too.
   // Reserved before the first await, so concurrent first callers share the one host; a
   // failed construction clears the reservation and the next call retries.
@@ -26891,7 +26891,7 @@ function setupAuthoringAssets(){
         return window.__kaminosLastGenerationLevels;});
   }});
   const persistTrellisPageRun=out=>trellisPersistence.persist(out);
-  // TRELLIS in this page (authoring-trellis-page.mjs) on the app GPU host, with the
+  // TRELLIS in this page (src/authoring-trellis-page.mjs) on the app GPU host, with the
   // server's mounted checkpoint package. pixels:'package' uses the package's own prepared
   // image as the caller input until browser image preparation exists.
   let trellisHistoryController=null,trellisHistoryPending=null,trellisHistoryMount=null,trellisHistoryError=null;
@@ -26908,7 +26908,7 @@ function setupAuthoringAssets(){
   const ensureTrellisHistory=()=>{
     if(trellisHistoryController)return Promise.resolve(mountTrellisHistory(trellisHistoryController));
     return trellisHistoryPending??=(async()=>{
-      const [{createAuthoringTrellisHistory},app]=await Promise.all([import('./authoring-trellis-history.mjs'),appGpuHost()]);
+      const [{createAuthoringTrellisHistory},app]=await Promise.all([import('./src/authoring-trellis-history.mjs'),appGpuHost()]);
       if(!app)throw Error('TRELLIS history needs the app GPU host');
       const controller=await createAuthoringTrellisHistory({renderer,scene:workbenchSceneHost,foreground:app.foreground,document,
         changed:()=>authoringAssetsUI?.render(authoringAssets.read())});
@@ -26932,10 +26932,10 @@ function setupAuthoringAssets(){
     if(meshBusy('sf3d')||meshBusy('trellis')||meshBusy('trellisPage')||authoringImageGenerator?.busy())throw Error('Another model is generating');
     meshRunning.trellisPage=true;redraw();
     try{
-      // The run holds a Greenroom lease (greenroom-lease.mjs) for its whole length, so queued GPU jobs wait
+      // The run holds a Greenroom lease (src/greenroom-lease.mjs) for its whole length, so queued GPU jobs wait
       // for it and it waits for them. A failed release stays owed (retried on page close); a run whose GPU
       // work did not settle leaves Greenroom blocked on purpose and says what recovery is needed.
-      const {withGreenroomLease}=await loadModule('./greenroom-lease.mjs');
+      const {withGreenroomLease}=await loadModule('./src/greenroom-lease.mjs');
       const post=async body=>{const r=await fetch('/api/gpu-lease',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         const json=await r.json();if(!r.ok)throw Error(json.error||`HTTP ${r.status}`);return json;};
       let outcome;
@@ -27006,7 +27006,7 @@ function setupAuthoringAssets(){
           if(typeof autoPreparedLodSources!=='undefined')autoPreparedLodSources.add(source);
           window.__kaminosLastGenerationLevels={source,phase:'running'};
           window.__kaminosLastGenerationLevelsPromise=(async()=>{
-            const {runGenerationLevels}=await loadModule('./generation-levels-runner.mjs');
+            const {runGenerationLevels}=await loadModule('./src/generation-levels-runner.mjs');
             return runGenerationLevels({heroGLB,source,completeMissing:true,input:`TRELLIS queued run ${generation?.runId}`,route:generation?.route});
           })().catch(error=>({phase:'worker',error:String(error?.message||error)})).then(async report=>{
             window.__kaminosLastGenerationLevels={source,...report};
@@ -27132,7 +27132,7 @@ function setupAuthoringAssets(){
     if(!recipe){const response=await fetch('./artifacts/generation-flame/basin.json');if(!response.ok)throw Error('Starter kiln unavailable');const reference=await response.json(),basinResponse=await fetch(`/api/volume-settings-preset?id=${encodeURIComponent(reference.presetId)}`,{cache:'no-store'});if(!basinResponse.ok)throw Error('Starter kiln basin unavailable');const artifact=await basinResponse.json();const receipt=validateVolumeSettingsPresetDocument(artifact,reference.presetId,schema);const starter=structuredClone(receipt.preset),studyResponse=await fetch('./artifacts/inference-kiln/study.json');if(!studyResponse.ok)throw Error('Kiln study settings unavailable');const study=await studyResponse.json();
       for(const axis of ['domControls','rendererControls','presentationControls'])for(const descriptor of Object.values(starter[axis]))if(Object.hasOwn(study.query,descriptor.param)){const raw=study.query[descriptor.param];delete descriptor.rawValue;descriptor.value=descriptor.type==='checkbox'?['1','true'].includes(raw):['range','number'].includes(descriptor.type)?Number(raw):raw;}
       for(const [id,value]of [['volume-resolution',32],['volume-steps',6],['volume-render-scale',1]]){starter.domControls[id].value=value;delete starter.domControls[id].rawValue;}
-      const {defaultKilnRecipe}=await import('./inference-kiln-default.mjs');
+      const {defaultKilnRecipe}=await import('./src/inference-kiln-default.mjs');
       signal.throwIfAborted();
       recipe=defaultKilnRecipe(document,artifact,starter);}
     let sourceSettings=recipe.plan.fireSettings;
@@ -27149,7 +27149,7 @@ function setupAuthoringAssets(){
       raymarchSmokePresentation:authored.presentationControls['raymarch-smoke-presentation'].value,sceneMatchFlameCamera:checkedFireRendering(recipe.document.postprocessing?.fireLighting)['rendering-match-flame-camera']};
     const rendering=checkedFireRendering(recipe.document.postprocessing?.fireLighting);
     let app;while(!(app=await appGpuHost())){signal.throwIfAborted();await new Promise(resolve=>requestAnimationFrame(resolve));}signal.throwIfAborted();
-    const {createInferenceKilnPreview}=await import('./inference-kiln-preview.mjs');
+    const {createInferenceKilnPreview}=await import('./src/inference-kiln-preview.mjs');
     signal.throwIfAborted();
     return createInferenceKilnPreview({viewport,document,recipe,prompt,request,settings,rendering,sharedGpu,app,signal,loadGlb:source=>new GLTFLoader().loadAsync(source).then(gltf=>gltf.scene),environment:HDR_ENVS[recipe.document.environment?.name]});
   },imageState:()=>authoringImageGenerator.read(),selected:()=>authoringAssets.read({selectionOnly:true}).selected,trellisSettings:()=>trellisAvailability?.settings||null,queueLine:()=>authoringMeshModel?.value()==='trellis'?authoringTrellisGenerator?.read().queueLine||'':''});redraw();
@@ -27166,7 +27166,7 @@ function setupAuthoringAssets(){
 </script>
 </template>
 <script type="module">
-import {startScenePage} from './scene-page-entry.mjs';
+import {startScenePage} from './src/scene-page-entry.mjs';
 void startScenePage().catch(error=>{
  const info=document.getElementById('info-bar');if(info)info.textContent='Kaminos startup failed: '+error.message;
  document.body.classList.add('kaminos-startup-failed');document.body.classList.remove('kaminos-starting');

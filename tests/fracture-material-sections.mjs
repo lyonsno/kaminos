@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {matchMaterialSections} from '../fracture-material-sections.mjs';
+import {matchMaterialSections} from '../src/fracture-material-sections.mjs';
 const triangle=(id,points)=>{const min=[0,1,2].map(k=>Math.min(...points.map(p=>p[k]))),max=[0,1,2].map(k=>Math.max(...points.map(p=>p[k]))),center=[0,1,2].map(k=>points.reduce((s,p)=>s+p[k],0)/3);return{leaf:{index:id,bounds:{min,max}},points,center,area:.5};};
 const a=triangle(0,[[0,0,0],[1,0,0],[0,1,0]]),gap=triangle(1,[[2,0,0],[3,0,0],[2,1,0]]);
 assert.equal(matchMaterialSections([a],[gap],[0,0,1]).size,0,'Nearest chunks across a gap do not share material');
@@ -26,7 +26,7 @@ for(const offset of [0,1e6]){
 }
 
 // The actual cutter rounds descendant vertices into Float32 buffers.
-const {bisectFaces}=await import('../poly-mesh-edit.mjs');
+const {bisectFaces}=await import('../src/poly-mesh-edit.mjs');
 const original=[[0,0,0],[1,1,0],[1,0,1]],sectionPlane={points:original};
 const split=bisectFaces({positions:Float32Array.from(original.flat()),indices:Uint32Array.of(0,1,2)},Uint8Array.of(1),{point:[0,.2,0],normal:[0,1,0]}).arrays;
 const descendants=Array.from({length:split.indices.length/3},(_,f)=>({leaf:{index:1},sourcePlane:sectionPlane,points:Array.from(split.indices.subarray(f*3,f*3+3),i=>Array.from(split.positions.subarray(i*3,i*3+3)))}));

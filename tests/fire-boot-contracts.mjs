@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {fireAtBoot} from '../fire-boot.mjs';
+import {fireAtBoot} from '../src/fire-boot.mjs';
 const q=s=>new URLSearchParams(s);
 
 test('an ordinary page starts without the fluid simulation',()=>{
@@ -18,7 +18,7 @@ test('fire=off wins over any fire intent',()=>{
 });
 
 test('fire without a named recipe uses the cheap runtime Reactant preview',async()=>{
- const {SEMANTIC_FLAME_BASIN}=await import('../fire-boot.mjs');
+ const {SEMANTIC_FLAME_BASIN}=await import('../src/fire-boot.mjs');
  assert.deepEqual(fireAtBoot(q('?fire=on')),{boot:true,reason:'fire=on',basin:SEMANTIC_FLAME_BASIN.url});
  assert.equal(fireAtBoot(q('?settings_preset=vsp-abc')).basin,undefined,'a named recipe keeps its own basin');
  const {readFileSync}=await import('node:fs');
@@ -36,7 +36,7 @@ test('a saved-scene address boots the fluid, since the scene may hold fire',()=>
 });
 
 test('the fluid route boots once, at load or on demand when fire is added, and a failed boot can retry',async()=>{
- const {createFluidBoot}=await import('../fire-boot.mjs');
+ const {createFluidBoot}=await import('../src/fire-boot.mjs');
  let calls=0;const boot=createFluidBoot(async()=>{calls++;return 'route';});
  assert.deepEqual(boot.state(),{started:false,reason:null},'an ordinary page has not booted the fluid');
  const [a,b]=await Promise.all([boot.ensure('add flame'),boot.ensure('add flame')]);

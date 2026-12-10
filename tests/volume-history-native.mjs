@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HISTORY_ALLOCATION_WGSL,createRayAllocationHistory} from '../volume-history-allocation.mjs';
+import {HISTORY_ALLOCATION_WGSL,createRayAllocationHistory} from '../src/volume-history-allocation.mjs';
 import {withKaminosGpu,evalWgslBatch,extractWgslFunction} from '../tools/shader-herder.mjs';
 
 // Execute the production weighting function with controlled geometric/support

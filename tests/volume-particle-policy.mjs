@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opticalParticleSettings,particleReactionFromSimulation,createOpticalParticles} from '../volume-optical-particles.mjs';
-import {resolveReactantCombustionConfig} from '../volume-reactant-combustion.mjs';
+import {opticalParticleSettings,particleReactionFromSimulation,createOpticalParticles} from '../src/volume-optical-particles.mjs';
+import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
 import definition from '../experiments/optical-particles.experiment.mjs';
 test('particle reaction inherits the resolved simulation model and time values',()=>{
  const config=resolveReactantCombustionConfig({reactionLaw:'reactant-v0',emitterSourceLaw:'immersed-source',reactantMixingTime:7.5,reactantCoolingTime:29,reactantModelOverrides:{heatOfCombustion:4}});
@@ -29,7 +29,7 @@ test('explicit reaction tuning roundtrips and fallback edits change particle set
  shared=null;ex=await make({});ex.operations.setReaction({cooling:17,heatRelease:2});assert.equal(settings.cooling,17,'inactive Reactant law edits particle fallback');assert.equal(ex.read().settings.heatRelease,2);await ex.dispose();
 });
 
-import {resolveOpticalStepping,opticalSteppingConfig} from '../volume-optical-native.mjs';
+import {resolveOpticalStepping,opticalSteppingConfig} from '../src/volume-optical-native.mjs';
 test('Fine-only particle capture is explicit while ordinary fixed-budget admission stays joined',()=>{
  const c=opticalSteppingConfig({mode:'budgeted'});
  assert.equal(resolveOpticalStepping(c,{emissive:true,localSource:true}).value,4);
@@ -76,8 +76,8 @@ test('measurement options and actual runtime receipt pass through the Workbench 
  const receipt=await ex.operations.measure({settleInputs:true});assert.deepEqual(seen,{settleInputs:true});assert.equal(receipt.settledInputs,true);assert.deepEqual(ex.read().measurement,receipt);await ex.dispose();
 });
 
-import {particleResourceBudget} from '../volume-particle-acquisition.mjs';
-import {particleDepthLayout} from '../volume-particle-depth.mjs';
+import {particleResourceBudget} from '../src/volume-particle-acquisition.mjs';
+import {particleDepthLayout} from '../src/volume-particle-depth.mjs';
 test('depth field budgets use real atlas capacity and reject invalid drafts before rendering',()=>{
  const limit={maxTextureDimension2D:128};
  const s=opticalParticleSettings({depthMode:1,depthSlices:16,depthScale:.5});

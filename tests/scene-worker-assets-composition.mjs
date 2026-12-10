@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 test('actual worker entry mounts the shared drawer before its header can use the legacy tab fallback',async()=>{
- const source=await readFile(new URL('../scene-worker-page-entry.mjs',import.meta.url),'utf8');
+ const source=await readFile(new URL('../src/scene-worker-page-entry.mjs',import.meta.url),'utf8');
  const entry=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
  let opened=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let mounted=0,started=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
  const owner={image:{refresh:async()=>{}},editor:{edits:{},select(){}},start:async()=>{started++;},frameSelected(){}};
@@ -20,7 +20,7 @@ test('actual worker entry mounts the shared drawer before its header can use the
  assert.equal(win.kaminosAssets,assets);assert.equal(started,1);tab.click();assert.equal(opened,'generate','legacy Workbench Generate must reach the shared bottom drawer too');
 });
 
-function mountImageConsumer({requestFailure=false}={}){return readFile(new URL('../scene-worker-assets-page.mjs',import.meta.url),'utf8').then(source=>{
+function mountImageConsumer({requestFailure=false}={}){return readFile(new URL('../src/scene-worker-assets-page.mjs',import.meta.url),'utf8').then(source=>{
  let imageControls;const notices=[],entry={kind:'image',name:'new-basin.png',source:'/api/read?root=image-inbox&path=new-basin.png'};
  const state={roots:[],root:'image-inbox',path:'',entries:[],results:[],selected:null,loading:false,adding:false,error:null};
  const owner={editor:{edits:{}},read:()=>({ui:{objects:[]}}),image:{run:async()=>entry,retryOutput:async()=>entry,retryPersistence:async()=>entry,read:()=>({outputs:[]}),subscribe(){},busy:()=>false},

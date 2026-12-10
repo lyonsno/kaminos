@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolveAppearanceModel} from '../volume-core.js';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 assert.equal(resolveAppearanceModel().effective,'shred-only');
 const fields=FLAME_PROPERTY_GROUPS.flatMap(g=>g.fields.map(f=>f[0]));

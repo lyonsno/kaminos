@@ -1,8 +1,8 @@
 import * as THREE from '../lib/three.webgpu.js';
-import {createSurfaceViewPair} from '../surface-view-pair.mjs';
-import {mountSurfaceViewPair} from '../surface-view-pair-controls.mjs';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
-import {prepareNavigationGeometry} from '../scene-navigation.mjs';
+import {createSurfaceViewPair} from '../src/surface-view-pair.mjs';
+import {mountSurfaceViewPair} from '../src/surface-view-pair-controls.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
+import {prepareNavigationGeometry} from '../src/scene-navigation.mjs';
 
 function checkedConfiguration(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!Number.isFinite(value.scale)||value.scale<=0||!Number.isSafeInteger(value.bounces)||value.bounces<1||!Number.isFinite(value.environment)||value.environment<0||typeof value.reconstruction!=='boolean'||typeof value.paused!=='boolean'||typeof value.tracing!=='boolean')throw Error('Invalid teacher quality or transport setting');

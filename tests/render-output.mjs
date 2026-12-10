@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {checkedRenderOutput, outputPixels, createOutputProfiles, captureStill} from '../render-output.mjs';
+import {checkedRenderOutput, outputPixels, createOutputProfiles, captureStill} from '../src/render-output.mjs';
 const settings={cameraId:null,width:1200,height:800,percentage:50,quality:'scene',filename:'kiln.png'};
 test('output pixels use requested dimensions and percentage without a viewport or DPR cap',()=>{
  assert.deepEqual(outputPixels(settings),{width:600,height:400});

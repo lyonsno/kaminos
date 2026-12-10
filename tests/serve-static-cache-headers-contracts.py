@@ -30,7 +30,7 @@ def main():
         while True:
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-                conn.request("HEAD", "/scene-placement-tools.mjs")
+                conn.request("HEAD", "/src/scene-placement-tools.mjs")
                 response = conn.getresponse()
                 break
             except OSError:
@@ -40,6 +40,11 @@ def main():
         assert response.status == 200, response.status
         cache = response.getheader("Cache-Control")
         assert cache == "no-store", f"static module Cache-Control is {cache!r}, expected 'no-store'"
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("HEAD", "/scene-placement-tools.mjs?revision=1")
+        legacy = conn.getresponse()
+        assert legacy.status == 307, legacy.status
+        assert legacy.getheader("Location") == "/src/scene-placement-tools.mjs?revision=1"
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         conn.request("GET", "/index.html")
         page = conn.getresponse()

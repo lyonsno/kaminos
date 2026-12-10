@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
-import {collectSceneSmokeLights,packSceneSmokeLights} from '../scene-smoke-lights.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
+import {collectSceneSmokeLights,packSceneSmokeLights} from '../src/scene-smoke-lights.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 const scene=new THREE.Scene(),parent=new THREE.Group(),spot=new THREE.SpotLight(0x80aaff,12);
 parent.position.set(2,0,0);scene.add(parent,spot.target);parent.add(spot);spot.position.set(0,1,0);spot.target.position.set(2,0,0);spot.castShadow=true;

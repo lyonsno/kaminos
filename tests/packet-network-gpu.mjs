@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createPacketNetwork,packetNetworkSettings,PACKET_NETWORK_WGSL} from '../volume-packet-network.mjs';
-import {createPacketBundleTransport,finitePacketBundle} from '../volume-packet-bundle.mjs';
+import {createPacketNetwork,packetNetworkSettings,PACKET_NETWORK_WGSL} from '../src/volume-packet-network.mjs';
+import {createPacketBundleTransport,finitePacketBundle} from '../src/volume-packet-bundle.mjs';
 
 test('network settings keep material density, ray coverage and reconstruction support independent',()=>{
  const s=packetNetworkSettings({sources:4,receivers:50,width:12,sections:24,nearDirections:8,receiverRadius:.2});

@@ -12,8 +12,8 @@ import { test } from 'node:test';
 // velocity increment, no clamp, no max() floors. Opt-in; saved basins unchanged.
 
 const core = await import('../volume-core.js');
-const basis = await import('../volume-emitter-basis.mjs');
-const runtime = await import('../volume-emitter-runtime.mjs');
+const basis = await import('../src/volume-emitter-basis.mjs');
+const runtime = await import('../src/volume-emitter-runtime.mjs');
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
@@ -176,7 +176,7 @@ test('the inflow resolver admits only a converged open-top solve and packs the a
   assert.equal(admitted.effective.projection, 'partial', 'the default projection gain 0.65 is a partial projection and the receipt says so');
   assert.equal(core.resolveInflowBoundaryConfig({ pressureSolver: 'converged-open-top', projection: 1 }, compiled.descriptor, { grid: 64 }).effective.projection, 'full');
   assert.equal(closedTop.effective.projection, null);
-  const physicalColor = await import('../volume-physical-color.mjs');
+  const physicalColor = await import('../src/volume-physical-color.mjs');
   assert.equal(core.INFLOW_UNIFORM_OFFSET, physicalColor.PHYSICAL_COLOR_UNIFORM_FLOATS, 'the inflow slots follow the physical colour block (thermal LUT and emissive floats), the last occupied slots');
   assert.equal(core.OPEN_WORLD_UNIFORM_OFFSET, core.WAVELET_TURBULENCE_UNIFORM_OFFSET + core.WAVELET_TURBULENCE_UNIFORM_FLOATS, 'open-boundary parameters follow the complete wavelet block');
   assert.equal(core.DISPLAY_RECONSTRUCTION_UNIFORM_OFFSET, core.OPEN_WORLD_UNIFORM_OFFSET + 4);
@@ -213,7 +213,7 @@ test('cockpit: the law is selectable, the two inflow controls exist and recompil
   // screen — the basins load the legacy solver, the law was refused, and the
   // rebuilt empty state had no source. The refusal must sit next to the select.
   assert.match(index, /sourceLawValue\.textContent = inflow\.effective\.admitted\s*\n\s*\? 'inflow-boundary · admitted'\s*\n\s*: `inflow-boundary — NOT ADMITTED \(\$\{inflow\.effective\.reason\}\); set Pressure solver to converged open top and Projection above 0`/, 'a refused inflow is named next to the Source Law select, with the fix');
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /inflowBoundary: s\.inflowBoundary \?\? null/, 'the arm capture records the inflow receipt');
-  assert.match(readFileSync(new URL('../volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /inflow-boundary requested but not admitted/, 'and checks that an arm asking for the law was admitted');
+  assert.match(readFileSync(new URL('../tools/volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /inflow-boundary requested but not admitted/, 'and checks that an arm asking for the law was admitted');
 });

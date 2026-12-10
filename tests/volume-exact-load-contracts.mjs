@@ -1,8 +1,8 @@
-import {volumeAperturePatternValue as sharedVolumeAperturePatternValue} from '../volume-runtime-control-values.mjs';
+import {volumeAperturePatternValue as sharedVolumeAperturePatternValue} from '../src/volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValuesEqual } from '../volume-settings-preset-contract.mjs';
+import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValuesEqual } from '../src/volume-settings-preset-contract.mjs';
 
 // A saved basin loads with the values it was saved with, as far as the
 // renderer can draw them. The renderer clamps each control to its slider's

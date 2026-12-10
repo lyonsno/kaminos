@@ -1,5 +1,5 @@
 // kaminos-test: node
-import test from 'node:test';import assert from 'node:assert/strict';import {checkedFireRendering,readFireRendering,FIRE_RENDER_DEFAULTS} from '../scene-fire-render-settings.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {checkedFireRendering,readFireRendering,FIRE_RENDER_DEFAULTS} from '../src/scene-fire-render-settings.mjs';
 test('scene flame lighting defaults to matching the flame camera and preserves source softness and surface trim',()=>{
  assert.equal(FIRE_RENDER_DEFAULTS['rendering-match-flame-camera'],true,'match flame camera must default to true');
  const values={...FIRE_RENDER_DEFAULTS,'rendering-match-flame-camera':true,'rendering-source-softness':4,'rendering-surface-gain':-2.5,'rendering-angular-pattern':'guided','rendering-angular-samples':48};
@@ -15,9 +15,9 @@ test('scene documents retain every supported smoke angular pattern',()=>{
 });
 test('legacy document restoration applies direction and pattern without history collisions',async()=>{
  const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
- const {restoreFireRendering}=await import('../scene-fire-render-settings.mjs');
- const {createSceneEdits}=await import('../scene-edit-session.mjs');
- const {createFireLightingHistory}=await import('../fire-lighting-history.mjs');
+ const {restoreFireRendering}=await import('../src/scene-fire-render-settings.mjs');
+ const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+ const {createFireLightingHistory}=await import('../src/fire-lighting-history.mjs');
  const elements=new Map(),errors=[],state={directions:24,angularPattern:'fixed'};let phase='applying';
  class Element extends EventTarget{constructor(id){super();this.value=String(FIRE_RENDER_DEFAULTS[id]??'');this.checked=FIRE_RENDER_DEFAULTS[id];this.type=typeof this.checked==='boolean'?'checkbox':id.includes('pattern')||id.includes('samples')||id.includes('solver')?'select-one':'number';}}
  const document={getElementById(id){if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);}};

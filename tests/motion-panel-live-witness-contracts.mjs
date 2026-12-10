@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const witness = readFileSync(new URL('../motion-panel-live-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/motion-panel-live-witness.mjs', import.meta.url), 'utf8');
 
 assert.match(witness, /kaminos\.motion-panel-live-witness\.v0/, 'live witness writes a stable report schema');
 assert.match(witness, /kaminos\.motion-panel-live-filmstrip\.v0/, 'live witness writes a stable filmstrip schema');
