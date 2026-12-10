@@ -12,6 +12,7 @@ struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec
 @group(0) @binding(6) var<storage,read_write> support:array<vec2<u32>>;
 override measureBurn:bool=false;
 fn burnActivity(p:Particle)->f32{
+ if(u.coreLo.w==0.0){return select(0.0,1.0,p.motion.x>0.0);}
  return smoothstep(0.0,u.coreLo.w,max(0.0,p.motion.x));
 }
 var<workgroup> totals:array<vec4<f32>,64>;
@@ -118,7 +119,7 @@ export function createParticleField(device,{particleWgsl}){
   return pipelines.get(key);
  }
  const unusedSupport=device.createBuffer({label:"unused peer support",size:8,usage:GPUBufferUsage.STORAGE});
- let peerBuffer=null;
+ let peerBuffer=null,measuredPeerBurnScale=null;
  let field=null,fieldPlan=null,lastGroupedStep=null,groupState=null,groupKey=null,dirty=true,lastSeen=null,lastField=null,pending=0,latest=null,disposed=false;
  // A read-on-demand reduction. The fine branch already knows every deposit w.
  // Its mass-averaged self share is sum_nodes(sum(w²)/sum(w)) / sum_nodes(sum(w)).
@@ -148,7 +149,7 @@ export function createParticleField(device,{particleWgsl}){
  }
  const retire=buffer=>{if(buffer)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  function pass(encoder,label,pipeline,bind,work,profileWrites){if(!work.x)return;const p=encoder.beginComputePass({label,...profileWrites(label)});p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(work.x,work.y);p.end();}
- return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,burnReference=.01,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
+ return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,burnReference=.01,peerBurnScale=1,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
   if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize,refineEmitter,exchangeEmitterPadding,exchangeEmitterSubdivisions});
   if(!particles||particles.size<slots*96||!(particles.usage&GPUBufferUsage.STORAGE))throw Error('Particle exchange requires its complete storage population');
   for(const [k,v] of Object.entries({stepDelta,step,frame,heatRate,speciesRate,sootRate,rate}))nonnegative(v,k);positive(time,'time');
@@ -171,13 +172,14 @@ export function createParticleField(device,{particleWgsl}){
    const patch=plan.patch;
    if(patch){u.set([...patch.start,patch.subdivisions],20);u.set([...patch.nodeDims,patch.nodeCount],24);f.set(patch.coreLo,28);f.set(patch.coreHi,32);}
    if(peerGenerations&&!peerBuffer)peerBuffer=device.createBuffer({label:'reacting neighbor density and slot generation',size:slots*8,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
-   f[31]=Math.max(1e-6,burnReference);
+   f[31]=burnReference*peerBurnScale;
+   if(peerGenerations)measuredPeerBurnScale=peerBurnScale;
    const {reduce,gather}=fieldPipelines(Boolean(patch),!!peerGenerations);
    const params=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});new Uint8Array(params.getMappedRange()).set(new Uint8Array(data));params.unmap();
    const bind=device.createBindGroup({layout,entries:[particles,groupState.offsets,groupState.ids,field,params,peerGenerations??groupState.ids,peerBuffer??unusedSupport].map((buffer,binding)=>({binding,resource:{buffer}}))});
    pass(encoder,'exchangeField',reduce,bind,plan.fieldDispatch,profileWrites);pass(encoder,'exchangeGather',gather,bind,plan.gatherDispatch,profileWrites);retire(params);lastField=step;pending=0;
   }
-  latest={...(groupState??{}),peerSupport:peerBuffer,bytes:(groupState?.bytes??0)+(field?.size??0)+(peerBuffer?.size??0),field:field?{buffer:field,patch:fieldPlan.patch,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{patch:plan.patch,cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?'overlapping-trilinear-field':active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
+  latest={...(groupState??{}),peerSupport:peerBuffer,measuredPeerBurnScale:peerBuffer?measuredPeerBurnScale:null,bytes:(groupState?.bytes??0)+(field?.size??0)+(peerBuffer?.size??0),field:field?{buffer:field,patch:fieldPlan.patch,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{patch:plan.patch,cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?'overlapping-trilinear-field':active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
  },async statistics({fineSupport=false}={}){
   if(!groupState)return {available:false,reason:'Grouping has not run'};const inspect=fineSupport&&lastField!==null&&Boolean(fieldPlan?.patch),fieldStep=lastField;const atStep=lastGroupedStep,buffer=groupState.metadata,read=device.createBuffer({size:inspect?32:24,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   try{const e=device.createCommandEncoder();e.copyBufferToBuffer(buffer,0,read,0,24);if(inspect)samplePeers(e,read);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);const a=new Uint32Array(read.getMappedRange().slice(0));const peer=new Float32Array(a.buffer,24);return {available:true,...(fineSupport?{fineFieldStep:inspect?fieldStep:null,finePeerShare:inspect&&peer[0]>0?Math.min(1,Math.max(0,1-peer[1]/peer[0])):null}:{}),step:atStep,active:a[0],nonemptyCells:a[2],outside:a[3],inactive:a[4],phase:'grouping before carrier advance and births',authority:'GPU compact counters'};}finally{read.unmap();read.destroy();}
