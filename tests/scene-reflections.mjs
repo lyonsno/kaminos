@@ -17,7 +17,7 @@ test('reflection requests retain caller budgets and reject unrepresentable value
 test('disabled reflection bookkeeping releases disposed real material conversions',()=>{
  const output=execFileSync(process.execPath,['--expose-gc','--input-type=module','-e',`
   import {StandardNodeLibrary,MeshStandardMaterial} from './lib/three.webgpu.js';
-  import {installSceneReflectionLighting} from './scene-reflection-lighting.mjs';
+  import {installSceneReflectionLighting} from './src/scene-reflection-lighting.mjs';
   const library=new StandardNodeLibrary(),release=installSceneReflectionLighting({library},{settings:{enabled:false},lightingContext:{}});
   function conversions(){return Array.from({length:32},()=>{const source=new MeshStandardMaterial(),node=library.fromMaterial(source);source.dispose();return new WeakRef(node);});}
   const refs=conversions();

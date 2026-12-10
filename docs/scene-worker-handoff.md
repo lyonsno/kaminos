@@ -15,7 +15,7 @@ its owner must forward Worker crashes to `client.disconnect(error)`.
 The client does not create or terminate the worker.
 
 ```js
-import {createSceneWorkerClient} from './scene-worker-handoff.mjs';
+import {createSceneWorkerClient} from './src/scene-worker-handoff.mjs';
 const client = createSceneWorkerClient({port: worker});
 await client.initialize({sceneCanvas, volumeCanvas, telemetryCanvas, viewport}, {
   transfer: [sceneCanvas, volumeCanvas, ...(telemetryCanvas ? [telemetryCanvas] : [])],
@@ -324,7 +324,7 @@ synchronous in `foregroundCommands`, and spreads the return of
 `createSceneWorkerMutationBinding({appHost})` into its runtime:
 
 ```js
-import {createSceneWorkerMutationBinding} from './scene-worker-mutation-binding.mjs';
+import {createSceneWorkerMutationBinding} from './src/scene-worker-mutation-binding.mjs';
 return {
   ...createSceneWorkerMutationBinding({appHost}),
   commands: {loadScene, executeModel},

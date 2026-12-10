@@ -44,7 +44,7 @@ assert.ok(lermsReport.downgrades.includes('timeline_playback_not_behavior_engine
 assert.ok(lermsReport.rejectedDebugSurfaces.some(surface => surface.surface === 'old_8790_actor_timeline_debug_route' && surface.acceptanceSurface === false));
 assert.equal(lermsReport.errorCount, 0);
 assert.equal(lermsReport.smokeUrl, 'http://127.0.0.1:18142/index.html?kaminos_lerms_moving_timeline_host=1&world_chamber=lerms-underhill&posture=inspect&bench=terrain-preview&lerms_actor_motion_timeline_url=%2Ftests%2Ffixtures%2Flerms-moving-timeline-host-smoke.json');
-assert.match(lermsReport.witnessCommand, /node host-surface-witness\.mjs/);
+assert.match(lermsReport.witnessCommand, /node tools\/host-surface-witness\.mjs/);
 assert.match(lermsReport.witnessCommand, /--url 'http:\/\/127\.0\.0\.1:18142\/index\.html\?kaminos_lerms_moving_timeline_host=1&/, 'witness command quotes URLs that contain shell separators');
 assert.match(lermsReport.witnessCommand, /--expected-host-id lerms-moving-timeline/);
 assert.match(lermsReport.witnessCommand, /--expected-packet-schema lerms\.preview-bench-actor-motion-timeline\.v0/);

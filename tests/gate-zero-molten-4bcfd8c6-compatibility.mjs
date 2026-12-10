@@ -11,7 +11,7 @@ import {
 import { createPng } from './png-fixture.mjs';
 
 const MOLTEN_COMPILER_COMMIT = '4bcfd8c6';
-const MOLTEN_COMPILER_PATH = 'tools/asset-arrival-projection-compiler-core.mjs';
+const MOLTEN_COMPILER_PATH = 'asset-arrival-projection-compiler-core.mjs';
 
 function importExactMoltenCompiler() {
   const source = execFileSync(

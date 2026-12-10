@@ -15,7 +15,7 @@ on:
       - assets/hdr/**
       - lib/three*.js
       - lib/addons/tsl/display/**
-      - src/*.mjs
+      - src/scene-gi*.mjs
       - finger-fluid-webgpu-core.js
       - models/flux2-klein/index.html
       - models/flux2-klein/klein-*.js

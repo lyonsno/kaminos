@@ -172,7 +172,7 @@ test('the real host retains geometry, collision and confirmed-source notificatio
 test('explicit domain framing uses its actual bounds without admitting editor helpers as content',()=>{
   const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const functionSource=source.slice(source.indexOf('function frameAuthoredSelection() {'),source.indexOf('function groupEditState('));
-  const imported=source.match(/import \{ ([^}]+) \} from '\.\/scene-frame-selected\.mjs';/)[1].split(', ').map(name=>name.trim());
+  const imported=source.match(/import \{ ([^}]+) \} from '\.\/src\/scene-frame-selected\.mjs';/)[1].split(', ').map(name=>name.trim());
   const bindings=Object.fromEntries(imported.map(name=>[name,framing[name]]));
   const box=new THREE.Box3(new THREE.Vector3(1,-1,-2),new THREE.Vector3(3,3,0));
   const guide=new THREE.Box3Helper(box);guide.userData.kaminosEditorHelper=true;

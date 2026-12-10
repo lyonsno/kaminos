@@ -65,7 +65,7 @@ class PreferencesServing(unittest.TestCase):
                         self.assertEqual(store.read_bytes(),before)
                         self.assertEqual(request()[1]['revision'],saved['revision'])
                     accepted=request()[1]['preferences']
-                    checked=subprocess.run(['node','--input-type=module','-e',"import {checkedPreferences} from './user-preferences.mjs';let body='';for await(const part of process.stdin)body+=part;checkedPreferences(JSON.parse(body));"],input=json.dumps(accepted),text=True,capture_output=True,cwd=Path(__file__).resolve().parents[1])
+                    checked=subprocess.run(['node','--input-type=module','-e',"import {checkedPreferences} from './src/user-preferences.mjs';let body='';for await(const part of process.stdin)body+=part;checkedPreferences(JSON.parse(body));"],input=json.dumps(accepted),text=True,capture_output=True,cwd=Path(__file__).resolve().parents[1])
                     self.assertEqual(checked.returncode,0,checked.stderr)
                     self.assertEqual(request({'revision':None,'preferences':pref})[0],409)
                     self.assertEqual(request({'revision':saved['revision'],'preferences':{'schema':'wrong'}})[0],400)

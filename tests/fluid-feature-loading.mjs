@@ -43,7 +43,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
  import assert from 'node:assert/strict';
  import {SourceTextModule} from 'node:vm';
  import {readFileSync} from 'node:fs';
- const url=new URL('./finger-fluid-feature.mjs',${JSON.stringify(new URL('../',import.meta.url).href)});
+ const url=new URL('./src/finger-fluid-feature.mjs',${JSON.stringify(new URL('../',import.meta.url).href)});
  const requested=[];let fail=false;
  const module=new SourceTextModule(readFileSync(url,'utf8'),{identifier:url.href,importModuleDynamically:async specifier=>{
   requested.push(specifier);if(fail)throw Error('runtime unavailable');return import(new URL(specifier,url));
@@ -54,7 +54,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
  }
  assert.deepEqual(requested,[]);
  const feature=await module.namespace.loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1'));
- assert.deepEqual(requested.sort(),['./finger-fluid-analytic-impact-handoff.js','./finger-fluid-webgpu-core.js']);
+ assert.deepEqual(requested.sort(),['../finger-fluid-analytic-impact-handoff.js','../finger-fluid-webgpu-core.js']);
  const runtime=await module.namespace.loadFingerFluidRuntime();
  assert.equal(feature.createWebGPUFingerFluidSolver,runtime.createWebGPUFingerFluidSolver);
  assert.equal(typeof feature.createFingerFluidAnalyticJetDescriptor,'function');

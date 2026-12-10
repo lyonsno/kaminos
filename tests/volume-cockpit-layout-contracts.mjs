@@ -9,7 +9,7 @@ const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema
 
 assert.match(
   index,
-  /from ['"]\.\/volume-cockpit-layout\.mjs['"]/,
+  /from ['"]\.\/src\/volume-cockpit-layout\.mjs['"]/,
   'the primary viewer must load the explicit two-root cockpit contract',
 );
 assert.match(index, /id="volume-primary-control-root"[^>]+data-volume-control-root="primary"/, 'left controls have an explicit canonical root');

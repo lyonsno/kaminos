@@ -13,7 +13,7 @@ const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=source.indexOf('    async choose(){',source.indexOf('authoringGenerateLayout=installGenerateLayout'));
 const end=source.indexOf('\n  },createFlame:',start);assert.ok(start>0&&end>start);
 let chooseSavedSceneFromLibrary;
-if(source.includes("from './scene-library-client.mjs'"))({chooseSavedSceneFromLibrary}=await import('../src/scene-library-client.mjs'));
+if(source.includes("from './src/scene-library-client.mjs'"))({chooseSavedSceneFromLibrary}=await import('../src/scene-library-client.mjs'));
 test('Design in Workbench addresses its saved scene through the native startup hash',()=>{
  const line=source.split('\n').find(line=>line.trim().startsWith('const kilnDesignURL='));assert.ok(line);
  const name='kiln (2) # 🔥.kaminos.json',href=Function('kilnRecipes',line+';return kilnDesignURL();')({read:()=>({selection:{sceneFile:name}})}),url=new URL(href,'http://127.0.0.1:8601/');
