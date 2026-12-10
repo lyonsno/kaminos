@@ -2,6 +2,7 @@
 """Kaminos dev server with directory browsing API."""
 
 import http.server
+import io
 import copy
 import fcntl
 import importlib.util
@@ -4541,6 +4542,14 @@ def record_job_output_event(event):
         JOB_OUTPUT_EVENTS.append(event)
 
 
+# Default exports in the flat Workbench module API at the time of the move.
+# ES module "export *" forwards named exports only.
+_FLAT_MODULE_DEFAULT_EXPORTS = {
+    "scene-gi-convergence.mjs", "scene-gi-history.mjs", "scene-lighting-filter.mjs",
+    "scene-reflections.mjs", "scene-surface-lighting.mjs",
+}
+
+
 class KaminosHandler(http.server.SimpleHTTPRequestHandler):
     def handle_one_request(self):
         # APIs retain their close-delimited HTTP/1.0 behavior, including streams.
@@ -4565,21 +4574,41 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
         return True
 
+    def send_flat_module(self, name, target):
+        # Fetching the source follows a redirect. A module import must forward
+        # bindings: a redirect alone evaluates the same module twice when a
+        # third-party experiment uses its old URL and the page uses the new one.
+        if self.headers.get("Sec-Fetch-Dest") in {"script", "worker", "sharedworker"}:
+            specifier = json.dumps(target)
+            exports = f"export * from {specifier};\n"
+            if name in _FLAT_MODULE_DEFAULT_EXPORTS:
+                exports += f"export {{ default }} from {specifier};\n"
+            body = exports.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Vary", "Sec-Fetch-Dest")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return io.BytesIO(body)
+        self.send_response(307)
+        self.send_header("Location", target)
+        self.send_header("Vary", "Sec-Fetch-Dest")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return None
+
     def send_head(self):
         # This is shared by actual static GET and HEAD, including decoded
         # aliases and symlinks; refuse before SimpleHTTP opens the source.
         if self.refuse_sf3d_source(self.translate_path(self.path)):
             return None
-        # Older experiment modules and saved links can still request the flat URLs.
         request = urlparse(self.path)
-        if re.fullmatch(r"/[\w.-]+\.mjs", request.path):
-            name = request.path[1:]
+        flat_module = re.fullmatch(r"/([\w.-]+\.mjs)", request.path)
+        if flat_module:
+            name = flat_module[1]
             if not (ROOT / name).exists() and (ROOT / "src" / name).is_file():
-                self.send_response(307)
-                self.send_header("Location", "/src/" + self.path.lstrip("/"))
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return None
+                target = "/src/" + name + ("?" + request.query if request.query else "")
+                return self.send_flat_module(name, target)
         # SimpleHTTP supplies file lengths and the bodyless HEAD/304 rules.
         # Reuse those connections across the application module graph while
         # preserving no-store freshness and explicit client close requests.

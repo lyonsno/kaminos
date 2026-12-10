@@ -261,7 +261,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert serve.should_auto_prepare_mesh_lods(tier_mesh_sha, tier_mesh_bytes) is False
         assert serve.should_auto_prepare_mesh_lods(surfel_only_sha, surfel_only_bytes) is False
         actual_surfel = subprocess.check_output(['node', '--input-type=module', '-e', '''
-import {buildSurfelField,encodeSurfelGLB} from './trellis-surfels.mjs';
+import {buildSurfelField,encodeSurfelGLB} from './src/trellis-surfels.mjs';
 const coordinates=new Int32Array([1,1,1]);
 const field=buildSurfelField({resolution:4,vertices:new Float32Array([-.125,-.125,-.125]),
   triangles:new Uint32Array(),geometryCoordinates:coordinates,

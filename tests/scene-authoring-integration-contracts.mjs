@@ -11,7 +11,7 @@ const editTools = readFileSync(new URL('../src/scene-placement-tools.mjs', impor
 const persistence = readFileSync(new URL('../scene-persistence-core.js', import.meta.url), 'utf8');
 
 test('viewport modal edits read and write the same scene-object pose that save serializes', () => {
-  assert.match(html, /import \{ installScenePlacementTools \} from '\.\/scene-placement-tools\.mjs'/);
+  assert.match(html, /import \{ installScenePlacementTools \} from '\.\/src\/scene-placement-tools\.mjs'/);
   assert.match(html, /read: id => \{[\s\S]*splatSceneTransformState\(entry\) : sceneObjectTransformState\(entry\.object\)/);
   assert.match(html, /write: applyAuthoredScenePose/);
   const pose={position:[1,2,3],rotation:[.1,.2,.3],scale:[2,2,2]},splatPose={...pose,position:[4,5,6]};
@@ -24,7 +24,7 @@ test('viewport modal edits read and write the same scene-object pose that save s
 });
 
 test('F frames the selected authored object through generic geometry bounds', () => {
-  assert.match(html, /import \{[^}]*frameSceneObjectRecord[^}]*\} from '\.\/scene-frame-selected\.mjs'/);
+  assert.match(html, /import \{[^}]*frameSceneObjectRecord[^}]*\} from '\.\/src\/scene-frame-selected\.mjs'/);
   assert.match(html, /frameSelected: window\.kaminosFrameSelected/);
   assert.match(html, /const entry = sceneObjects\.find\(item => item\.id === activeSceneObjectId\);\s*const changed = frameSceneObjectRecord\(entry, camera, controls\)/);
   const framing = readFileSync(new URL('../src/scene-frame-selected.mjs', import.meta.url), 'utf8');
@@ -65,7 +65,7 @@ test('scene load and save wait for an asynchronous history replay to finish', ()
 });
 
 test('Burner control commits share scene undo and restore through the live flame setters', () => {
-  assert.match(html, /import \{ installSceneControlHistory, installRelativeNumberDrag \} from '\.\/scene-control-history\.mjs'/);
+  assert.match(html, /import \{ installSceneControlHistory, installRelativeNumberDrag \} from '\.\/src\/scene-control-history\.mjs'/);
   assert.match(editTools, /historyScopes = \[\]/);
   assert.match(editTools, /inHistoryScope\(event\.target\)/);
   assert.match(html, /edits\.register\('@burner-controls'/);

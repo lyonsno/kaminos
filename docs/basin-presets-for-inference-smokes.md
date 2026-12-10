@@ -27,7 +27,7 @@ node --input-type=module - "$BASIN_PRESET" "$BASIN_STORE" <<'JS'
 import { readFileSync, mkdirSync, existsSync, copyFileSync, constants } from 'node:fs';
 import { resolve, join } from 'node:path';
 import assert from 'node:assert/strict';
-import { validateVolumeSettingsPresetDocument } from './volume-settings-preset-contract.mjs';
+import { validateVolumeSettingsPresetDocument } from './src/volume-settings-preset-contract.mjs';
 const [source, store] = process.argv.slice(2);
 const artifact = JSON.parse(readFileSync(source, 'utf8'));
 const schema = JSON.parse(readFileSync('volume-settings-preset-schema-v2.json', 'utf8'));

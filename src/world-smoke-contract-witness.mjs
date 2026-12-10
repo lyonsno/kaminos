@@ -1,6 +1,6 @@
 // Explicit tiny native GPU contract probe; no production readback or frame loop.
 export async function probeWorldSmokeContracts() {
-  const {createWorldSmoke,worldSmokePlan}=await import('../src/volume-world-smoke.mjs');
+  const {createWorldSmoke,worldSmokePlan}=await import('./volume-world-smoke.mjs');
   const adapter=await navigator.gpu.requestAdapter();
   const device=await adapter.requestDevice();const errors=[];
   device.addEventListener('uncapturederror',e=>errors.push(e.error.message));
@@ -29,7 +29,7 @@ export async function probeWorldSmokeContracts() {
       results.push({fineVelocityMode,observed,expected,velocityPass:Math.abs(observed-expected)<1e-6,receipt,emptyCollisionPass:receipt.collision==='empty-fallback'});
       if(fineVelocityMode==='collocated'){
         const THREE=await import('../lib/three.webgpu.js');
-        const {createGpuSceneSolidProducer}=await import('../src/scene-solid-gpu.mjs');
+        const {createGpuSceneSolidProducer}=await import('./scene-solid-gpu.mjs');
         const producer=createGpuSceneSolidProducer(device,{grid:8,gridHeight:16});
         const mesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());mesh.position.set(0,.75,0);mesh.updateMatrixWorld(true);
         const source=producer.update([{id:'contract-cube',object:mesh}],{translate:[0,0,0],scale:2},{grid:8,gridHeight:16});
@@ -81,7 +81,7 @@ if(typeof window==='undefined'){
     const page=await browser.newPage();report.runtime=await(await page.request.get(origin+'/api/runtime-config')).json();
     if(report.runtime.source.commit!==report.source||report.runtime.source.repoRoot!==report.root)throw Error('Source mismatch');
     await page.goto(origin+'/src/volume-world-smoke.mjs');report.phase='native-contracts';
-    report.probe=await page.evaluate(async()=>{const m=await import('/tools/world-smoke-contract-witness.mjs');return m.probeWorldSmokeContracts();});
+    report.probe=await page.evaluate(async()=>{const m=await import('/src/world-smoke-contract-witness.mjs');return m.probeWorldSmokeContracts();});
     report.intermediate=await page.evaluate(async()=>{const m=await import('/src/world-intermediate-witness.mjs');return m.probeIntermediateFlow();});
     report.status=report.probe.passed&&report.intermediate.passed?'passed':'failed';report.phase='complete';if(report.status==='failed')process.exitCode=1;
   }catch(error){report.status='failed';report.error=String(error.stack||error);process.exitCode=1;}

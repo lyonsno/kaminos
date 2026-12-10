@@ -24,7 +24,7 @@ class PageMetalInputs(unittest.TestCase):
         self.input = self.root/'page.glb'
         # The production encoder supplies the wire format; Python does not invent its layout.
         subprocess.run(['node','--input-type=module','-e',"""
-import fs from 'node:fs';import {encodeTrellisReconstruction} from './trellis-reconstruction.mjs';
+import fs from 'node:fs';import {encodeTrellisReconstruction} from './src/trellis-reconstruction.mjs';
 const raw={decode:{vertices:new Float32Array([0,0,0,.25,0,0,0,.25,0]),triangles:new Uint32Array([0,1,2])},
  materialFields:{features:new Float32Array([-1,0,1,2,-2,.5]),coordinates:new Int32Array([4,4,4]),resolution:8}};
 fs.writeFileSync(process.argv[1],new Uint8Array(encodeTrellisReconstruction(raw,{provenance:{runId:'page-fixture',route:'cooperative-page-fixture'}})));

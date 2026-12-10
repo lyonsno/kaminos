@@ -1,8 +1,8 @@
 // Tiny native contracts: original material law versus work-elided law, plus
 // measured outward handoff before/after the optional momentum collar.
 export async function probeWorldTransition(referenceShader) {
- const {createWorldSmoke,worldSmokePlan}=await import('../src/volume-world-smoke.mjs');
- const {resolveReactantCombustionConfig}=await import('../src/volume-reactant-combustion.mjs');
+ const {createWorldSmoke,worldSmokePlan}=await import('./volume-world-smoke.mjs');
+ const {resolveReactantCombustionConfig}=await import('./volume-reactant-combustion.mjs');
  const adapter=await navigator.gpu.requestAdapter(),device=await adapter.requestDevice(),errors=[];
  device.addEventListener('uncapturederror',e=>errors.push(e.error.message));
  const plan=worldSmokePlan({flow:8,material:16,extent:2}),transform={translate:[0,0,0],scale:1};
@@ -57,14 +57,14 @@ if(typeof window==='undefined'){
  await fs.mkdir(out,{recursive:true});let browser;
  try{
    const raw=execFileSync('git',['show',baseline+':volume-world-smoke.mjs'],{encoding:'utf8'});
-   const source=raw.replace(/from '(\.\/[^']+)'/g,(_,p)=>'from '+JSON.stringify(new URL('../src/'+p,import.meta.url).href));
+   const source=raw.replace(/from '(\.\/[^']+)'/g,(_,p)=>'from '+JSON.stringify(new URL('./'+p,import.meta.url).href));
    const reference=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
    const {chromium}=await import(playwright);
    browser=await chromium.launch({executablePath:executable,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--use-mock-keychain','--password-store=basic']});
    const page=await browser.newPage();report.runtime=await(await page.request.get(origin+'/api/runtime-config')).json();
    if(report.runtime.source.repoRoot!==report.root||report.runtime.source.commit!==report.source)throw Error('Source mismatch');
    await page.goto(origin+'/src/volume-world-smoke.mjs');report.phase='native';
-   report.probe=await page.evaluate(async shader=>(await import('/tools/world-transition-witness.mjs')).probeWorldTransition(shader),reference.WORLD_SMOKE_WGSL);
+   report.probe=await page.evaluate(async shader=>(await import('/src/world-transition-witness.mjs')).probeWorldTransition(shader),reference.WORLD_SMOKE_WGSL);
    report.status=report.probe.passed?'passed':'failed';report.phase='complete';if(!report.probe.passed)process.exitCode=1;
  }catch(e){report.error=String(e.stack||e);process.exitCode=1;}
  finally{await fs.writeFile(out+'/report.json',JSON.stringify(report,null,2));await browser?.close();}

@@ -178,7 +178,7 @@ assert.match(index, /window\.kaminosHybridSplatOverlayDebugState/, 'browser witn
 assert.match(index, /function buildRenderHandoffV0\(/, 'Kaminos can build a minimal v0 render handoff for a registered scene object');
 assert.match(index, /window\.kaminosRenderHandoffDebugState/, 'browser witnesses can inspect the effective splat render handoff route');
 assert.match(index, /function createSplatSceneObjectPlaceholder\(/, 'Greenroom splats register through an explicit placeholder scene-object factory');
-assert.match(index, /import \{[^}]*\bparsePlyPointCloud\b[^}]*\} from '\.\/splat-point-cloud\.mjs'/, 'Kaminos parses PLY point clouds for cheap splat previews through src/splat-point-cloud.mjs; its parsing and crop frames are tested in tests/splat-point-cloud-contracts.mjs');
+assert.match(index, /import \{[^}]*\bparsePlyPointCloud\b[^}]*\} from '\.\/src\/splat-point-cloud\.mjs'/, 'Kaminos parses PLY point clouds for cheap splat previews through src/splat-point-cloud.mjs; its parsing and crop frames are tested in tests/splat-point-cloud-contracts.mjs');
 assert.match(index, /function createSplatPointCloudObject\(/, 'parseable splats can render as a point-cloud preview instead of only a cube placeholder');
 assert.match(index, /function applySplatPointCloudCropPreview\(/, 'PLY point-cloud splat previews can hide cropped-away points');
 assert.match(index, /new THREE\.Points\(/, 'PLY splat previews render through Three Points, not the placeholder mesh only');

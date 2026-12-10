@@ -8,7 +8,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
  let u2netRunner=null;
  function backgroundRunner(appGpu){
   if(!u2netRunner){
-   const pending=(async()=>{const {loadU2NetPackage,createU2NetRunner}=await loadModule('./models/u2net/u2net-webgpu.js');
+   const pending=(async()=>{const {loadU2NetPackage,createU2NetRunner}=await loadModule('../models/u2net/u2net-webgpu.js');
     return createU2NetRunner({device:appGpu.device,...await loadU2NetPackage(U2NET_PACKAGE_URL)});})();
    u2netRunner=pending;
    // Failed initialization owns no returned runner; another attempt may load it.
@@ -20,7 +20,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
     const check=()=>{signal?.throwIfAborted();assertCurrent();};check();
     const response=await request('/api/runtime-config',{cache:'no-store'});const config=response.ok?await response.json():{};
     const [{runTrellisInPage,createTrellisPageCheckpoints},{createBrowserMeshPostprocess},{createWasmXatlasUnwrapper}]=await Promise.all([
-      loadModule('./authoring-trellis-page.mjs'),loadModule('./models/trellis2/mesh-cleanup.js'),loadModule('./models/trellis2/wasm-xatlas.js')]);
+      loadModule('./authoring-trellis-page.mjs'),loadModule('../models/trellis2/mesh-cleanup.js'),loadModule('../models/trellis2/wasm-xatlas.js')]);
     check();const pack=await createTrellisPageCheckpoints({config:config.trellisPage,fetch:request});check();
     // pixels:'package' (the stand-in), or an alpha image (a saved SAM cutout, or the
     // Generate step's prepared image) prepared here by the model's own browser kernel.
@@ -35,7 +35,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
       // In the page, no server step: real alpha goes to the alpha preparation, an opaque photo
       // through browser U2Net first (weights from the shop's hosted package).
       const [{prepareTrellisAlphaRgba},{normalizePreparedTrellisRgb},{removeForegroundU2Net}]=await Promise.all([
-        loadModule('./models/trellis2/alpha-preparation.js'),loadModule('./models/trellis2/generation-inputs.js'),loadModule('./models/u2net/rembg-u2net.js')]);
+        loadModule('../models/trellis2/alpha-preparation.js'),loadModule('../models/trellis2/generation-inputs.js'),loadModule('../models/u2net/rembg-u2net.js')]);
       const response=await request(image.source,{signal});if(!response.ok)throw Error(`TRELLIS input image HTTP ${response.status}`);
       const blob=await response.blob(),bytes=new Uint8Array(await blob.arrayBuffer());
       imageSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -75,7 +75,7 @@ export function createTrellisAuthoringOperation({appGpuHost,request=globalThis.f
     const finishHistory=status=>{historyStarted.then(history=>history?.finish(runId,status)).catch(error=>console.warn('TRELLIS history retention failed',error));};
     const postprocessMesh=createBrowserMeshPostprocess({targetFaces:200000,WorkerClass,signal,mode:finishingMode,
       device:appGpu.device,resolution:needsHighConditioning?1024:512});
-    const {createBrowserMaterialBaker}=await loadModule('./models/trellis2/material-bake.js');
+    const {createBrowserMaterialBaker}=await loadModule('../models/trellis2/material-bake.js');
     const bakeMaterial=createBrowserMaterialBaker({WorkerClass,signal,projectPositions:postprocessMesh.projectMaterialPositions,
       withCpu:postprocessMesh.withCpu});
     try{

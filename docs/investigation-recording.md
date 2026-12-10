@@ -10,7 +10,7 @@ An agent reads the same retained data through `readObservationSession()`.
 Import the shared channel where the ordinary operation already finishes:
 
 ```js
-import {investigationOperations} from './investigation-recording.mjs';
+import {investigationOperations} from './src/investigation-recording.mjs';
 
 if (investigationOperations.active) {
   investigationOperations.emit({

@@ -46,6 +46,6 @@ test('pressure diagnostics name every source supply rather than projecting the o
 });
 
 test('collection can be the first module imported by a fresh runtime',()=>{
- const result=spawnSync(process.execPath,['--input-type=module','-e',"await import('./volume-immersed-source-collection.mjs')"],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+ const result=spawnSync(process.execPath,['--input-type=module','-e',"await import('./src/volume-immersed-source-collection.mjs')"],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
  assert.equal(result.status,0,result.stderr);
 });
