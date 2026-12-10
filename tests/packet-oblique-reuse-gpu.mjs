@@ -25,7 +25,7 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    assert.equal((await sample(4))[7],0,'unmeasured is not black');
    records[3*24]=.07;
    const borrow=await sample(5);assert.equal(borrow[7],1);assert.ok(borrow[4]>0);
-   const info=await network.inspectReuse();assert.equal(info.rows[1].donor,0);assert.equal(info.rows[1].age,1);assert.equal(info.rows[1].source,0);assert.ok(info.rows[1].direction.every(n=>Math.abs(n)>.1));
+   const info=await network.inspectReuse();assert.ok(info.draw.submitted>0 && info.draw.submitted<=24);assert.ok(info.draw.candidates<=info.draw.submitted);assert.equal(info.rows[1].donor,0);assert.equal(info.rows[1].age,1);assert.equal(info.rows[1].source,0);assert.ok(info.rows[1].direction.every(n=>Math.abs(n)>.1));
    row(2,[.285,.15,.5],0,10);
    const blocked=await sample(6,'fresh');assert.equal(blocked[7],1);assert.ok(blocked[4]<borrow[4]*.4);
    const same=await sample(6);assert.equal(same[4],borrow[4],'display toggle cannot refresh or erase retained observation');

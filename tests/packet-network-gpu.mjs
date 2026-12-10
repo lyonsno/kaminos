@@ -10,6 +10,11 @@ test('network settings keep material density, ray coverage and reconstruction su
  assert.equal(s.receivers,50);assert.equal(s.sources,4);assert.equal(s.width,12);assert.equal(s.sections,24);assert.equal(s.nearDirections,8);assert.equal(s.receiverRadius,.2);
  assert.throws(()=>packetNetworkSettings({sources:0}),/sources/);assert.throws(()=>packetNetworkSettings({receiverRadius:0}),/receiverRadius/);
  assert.throws(()=>packetNetworkSettings({hiddenCap:4}),/Unknown/);
+ for(const key of ['emitterStride','rayStride']){
+  assert.equal(packetNetworkSettings()[key],1);
+  assert.equal(packetNetworkSettings({[key]:7})[key],7);
+  assert.throws(()=>packetNetworkSettings({[key]:1.5}),new RegExp(key));
+ }
 });
 
 test('network endpoints preserve long acquired intervals independently from small transverse support',async()=>{
@@ -50,6 +55,12 @@ test('native network reduces current source membership, keeps every contributor 
    const incoming=new Float32Array(read[3].getMappedRange());assert.ok(incoming[0]>0&&incoming[4]>0,'both actual material receivers see the current sources');assert.equal(incoming[3],1);assert.equal(incoming[7],1);
    assert.equal(result.identity.epoch,4);assert.equal(result.receipt.temporalReuse,false);assert.equal(result.receipt.work.submittedInstances,4*2*2*6);
    for(const b of read)b.unmap();
+   const se=d.createCommandEncoder();
+   network.encode(se,{material,settings:{mode:'oblique-reuse',sources:2,receivers:2,width:1,sections:2,emitterStride:2}});
+   se.copyBufferToBuffer(network.buffers.membership,0,read[0],0,16);d.queue.submit([se.finish()]);
+   await read[0].mapAsync(GPUMapMode.READ);
+   assert.equal([...new Uint32Array(read[0].getMappedRange())].filter(x=>x!==0xffffffff).length,2);
+   read[0].unmap();
    async function selection(nearDirections=6){
     d.queue.writeBuffer(particles,0,records);d.queue.writeBuffer(birthGenerations,0,generations);material.identity.step++;
     d.pushErrorScope('validation');const e=d.createCommandEncoder();const result=network.encode(e,{material,settings:{sources:2,receivers:2,width:3,sections:16,nearDirections,receiverRadius:.3}});

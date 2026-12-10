@@ -1,6 +1,6 @@
 import {PARTICLE_LIGHT_MATERIAL_WGSL} from './volume-optical-particles.mjs';
 import {PARTICLE_KERNEL_WGSL,PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
-import {createPacketCandidates, PACKET_BUNDLE_STRUCT_WGSL} from './volume-packet-candidates.mjs';
+import {createPacketCandidates, PACKET_BUNDLE_STRUCT_WGSL, PACKET_SLOT_SAMPLING_WGSL} from './volume-packet-candidates.mjs';
 import {createFixedExtinctionGrid} from './volume-packet-extinction-grid.mjs';
 
 const vector=(v,n,name)=>{if(!Array.isArray(v)||v.length!==n||v.some(x=>!Number.isFinite(x)||!Number.isFinite(Math.fround(x))))throw Error('Invalid bundle '+name);return [...v];};
@@ -35,7 +35,7 @@ export function packetBundlePlan(limits,{width,height,sections,bundles,slots,rec
  if(!Number.isSafeInteger(instances)||instances>0xffffffff||sizes.some(n=>!Number.isSafeInteger(n)||n>Math.min(limits.maxBufferSize,limits.maxStorageBufferBindingSize)))throw Error('Bundle solve exceeds effective buffer capacity');
  for(const n of [Math.ceil(rays/64),Math.ceil(receivers/64),Math.ceil(bundles/64)])if(n>limits.maxComputeWorkgroupsPerDimension)throw Error('Bundle solve exceeds effective dispatch capacity');
  return {width,height,sections,bundles,slots,receivers,tiles,columns,rows,atlasWidth:columns*width,atlasHeight:rows*height,solidColumns,solidRows,solidWidth:solidColumns*width,solidHeight:solidRows*height,rays,instances,bundleBytes,receiverBytes,
-  bytes:columns*width*rows*height*8+solidColumns*width*solidRows*height*4+rays*16+bundleBytes+receiverBytes+bundles*16+slots*4+48};
+  bytes:columns*width*rows*height*8+solidColumns*width*solidRows*height*4+rays*16+bundleBytes+receiverBytes+bundles*16+slots*4+64};
 }
 
 // Provisional directional measure: project the inspected support onto a fresh
@@ -43,8 +43,8 @@ export function packetBundlePlan(limits,{width,height,sections,bundles,slots,rec
 // This is neither a normalized 3D Gaussian nor camera transfer reused as light.
 export {PACKET_BUNDLE_STRUCT_WGSL} from './volume-packet-candidates.mjs';
 const DECL=/* wgsl */`${PARTICLE_LIGHT_MATERIAL_WGSL}
-${PARTICLE_KERNEL_WGSL}${PARTICLE_STATE_WGSL}${PACKET_BUNDLE_STRUCT_WGSL}
-struct BundlePlan {image:vec4<u32>,count:vec4<u32>,solid:vec4<u32>}
+${PARTICLE_KERNEL_WGSL}${PARTICLE_STATE_WGSL}${PACKET_BUNDLE_STRUCT_WGSL}${PACKET_SLOT_SAMPLING_WGSL}
+struct BundlePlan {image:vec4<u32>,count:vec4<u32>,solid:vec4<u32>,sampling:vec4<u32>}
 @group(0) @binding(0) var<storage,read> medium:array<Particle>;
 @group(0) @binding(1) var<uniform> material:Options;
 @group(0) @binding(2) var<storage,read> bundles:array<Bundle>;
@@ -70,7 +70,10 @@ struct Splat {@builtin(position) position:vec4<f32>,@location(0) local:vec2<f32>
 }
 @vertex fn splatCandidates(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->Splat{
  var pair=instance;
- if(candidateDraw[4]==0u){pair=candidatePairs[instance];}
+ if(candidateDraw[4]==0u){pair=candidatePairs[instance];}else if(plan.sampling.y>1u){
+  let count=sampleCount(plan.count.x,plan.sampling.y);let bi=instance/count;
+  pair=bi*plan.count.x+sampledSlot((instance%count)*plan.sampling.y,plan.count.x,plan.sampling.y,bundles[bi].ids.y);
+ }
  return splatPair(vertex,pair);
 }
 fn splatPair(vertex:u32,instance:u32)->Splat{
@@ -100,7 +103,10 @@ fn splatPair(vertex:u32,instance:u32)->Splat{
  let atlas=vec2<f32>(plan.solid.yz);
  let pixel=(vec2<f32>(tile)+(xy*.5+.5))*vec2<f32>(plan.image.xy);
  out.position=vec4<f32>(pixel/atlas*vec2<f32>(2,-2)+vec2<f32>(-1,1),0,1);
- out.local=local;out.optical=vec4<f32>(source,tau);out.depth=depth;out.interval=interval;out.bundle=bi;out.layer=layer;return out;
+ if(plan.sampling.x>1u){source*=f32(blockSize(pi-pi%plan.sampling.x,plan.count.x,plan.sampling.x));}
+ var optical=vec4<f32>(source,tau);
+ if(plan.sampling.y>1u){optical*=f32(blockSize(pi-pi%plan.sampling.y,plan.count.x,plan.sampling.y));}
+ out.local=local;out.optical=optical;out.depth=depth;out.interval=interval;out.bundle=bi;out.layer=layer;return out;
 }
 @fragment fn deposit(in:Splat)->@location(0) vec4<f32>{
  let tile=bundleTile(in.bundle*plan.image.w+in.layer);let at=vec2<i32>(floor(in.position.xy))-vec2<i32>(tile*plan.image.xy);
@@ -152,7 +158,9 @@ export function createPacketBundleTransport(device){
    device.createRenderPipelineAsync(solidDescriptor).then(p=>{pipelines.solid=p;}),
    device.createRenderPipelineAsync(splatDescriptor).then(p=>{pipelines.splat=p;}),
   ]);},
-  encode(encoder,{material,bundles,width,height,sections,receivers,membership=null,triangles=null,triangleCount=0,momentsOnly=false,cull=false,extinctionGridWidth=0,extinctionOnly=false,profileWrites=()=>({})}){
+  encode(encoder,{material,bundles,width,height,sections,receivers,membership=null,triangles=null,triangleCount=0,momentsOnly=false,cull=false,emitterStride=1,rayStride=1,extinctionGridWidth=0,extinctionOnly=false,profileWrites=()=>({})}){
+   count(rayStride,'ray stride');count(emitterStride,'emitter stride');
+   if(rayStride!==1&&!cull)throw Error('Sparse beam draws require particle culling');
    if(!Number.isSafeInteger(extinctionGridWidth)||extinctionGridWidth<0)throw Error('Invalid fixed extinction width');
    if(!material?.particles||!material.options||!material.identity)throw Error('Packet bundles require current native material');
    const list=Array.isArray(bundles),bundleCount=list?bundles.length:bundles?.count;
@@ -165,7 +173,7 @@ export function createPacketBundleTransport(device){
     const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST;
     resources={atlas:device.createTexture({label:'packet source and extinction slices',size:[plan.atlasWidth,plan.atlasHeight],format:'rgba16float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC}),
      solids:device.createTexture({label:'finite packet world visibility',size:[plan.solidWidth,plan.solidHeight],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING}),
-     plan:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),bundles:device.createBuffer({size:plan.bundleBytes,usage:storage}),
+     plan:device.createBuffer({size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),bundles:device.createBuffer({size:plan.bundleBytes,usage:storage}),
      membership:device.createBuffer({size:material.slots*4,usage:storage}),emptyTriangles:device.createBuffer({size:16,usage:storage}),
      rays:device.createBuffer({size:plan.rays*16,usage:storage}),means:device.createBuffer({size:bundleCount*16,usage:storage}),incident:device.createBuffer({size:plan.receiverBytes,usage:storage})};key=next;
    }
@@ -174,8 +182,8 @@ export function createPacketBundleTransport(device){
    if(membership&&membership.size<material.slots*4)throw Error('Bundle source membership is incomplete');
    if(list)device.queue.writeBuffer(r.bundles,0,packPacketBundles(bundles));
    const gridOnly=extinctionGridWidth>0&&extinctionOnly;
-   device.queue.writeBuffer(r.plan,0,new Uint32Array([width,height,plan.columns,sections,material.slots,bundleCount,receivers,Number(extinctionOnly),plan.solidColumns,plan.atlasWidth,plan.atlasHeight,extinctionGridWidth]));
-   const selection=cull&&!gridOnly?(candidates??=createPacketCandidates(device,PACKET_BUNDLE_STRUCT_WGSL)).encode(encoder,{material,bundleBuffer,plan,profileWrites}):null;
+   device.queue.writeBuffer(r.plan,0,new Uint32Array([width,height,plan.columns,sections,material.slots,bundleCount,receivers,Number(extinctionOnly),plan.solidColumns,plan.atlasWidth,plan.atlasHeight,extinctionGridWidth,emitterStride,rayStride,0,0]));
+   const selection=cull&&!gridOnly?(candidates??=createPacketCandidates(device,PACKET_BUNDLE_STRUCT_WGSL)).encode(encoder,{material,bundleBuffer,plan,rayStride,profileWrites}):null;
    pipelines.solid??=device.createRenderPipeline(solidDescriptor);
    let pass=encoder.beginRenderPass({label:'packet current finite solid visibility',...profileWrites('packet-solid'),colorAttachments:[],depthStencilAttachment:{view:r.solids.createView(),depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:1}});
    if(triangleCount){pass.setPipeline(pipelines.solid);pass.setBindGroup(0,bind(pipelines.solid,[[2,bundleBuffer],[10,triangles]]));
@@ -204,7 +212,7 @@ export function createPacketBundleTransport(device){
    receipt={...plan,bytes:plan.bytes+(selection?.bytes??0),identity:{...material.identity},coverage:{...material.coverage},measure:'projected-base-support-with-acquired-axial-interval',visibility:triangleCount?'current-finite-triangle-depth':'empty-solid-scene',history:'fresh-only',source:'intrinsic-emission-only',quantity:momentsOnly?'ordered-emission-and-extinction-slabs':'spherical-mean-incoming-radiance',depth:'explicit-axial-distance; center-slice mixture',work:{
     rasterSubmission:gridOnly?'none-grid-only':selection?'gpu-current-support-index':'dense',
     submittedInstances:gridOnly?0:selection?null:plan.instances,denseInstances:plan.instances,
-    indexedSlots:selection?plan.slots:0,indexedCells:selection?.cellCount??0,
+    emitterStride,rayStride,indexedSlots:selection?plan.slots:0,indexedCells:selection?.cellCount??0,
     subrays:plan.rays,sectionReads:plan.rays*sections,solidTriangles:triangleCount*bundleCount}};
    receipt.extinction=fixed?'fixed-particle-grid':'directional-particle-splats';
    if(extinctionOnly)receipt.source='none-extinction-only';

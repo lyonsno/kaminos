@@ -2,11 +2,23 @@ import {PARTICLE_LIGHT_MATERIAL_WGSL} from './volume-optical-particles.mjs';
 
 export const PACKET_BUNDLE_STRUCT_WGSL=/* wgsl */`struct Bundle {origin:vec4<f32>,forward:vec4<f32>,right:vec4<f32>,up:vec4<f32>,weight:vec4<f32>,ids:vec4<u32>}`;
 
+// One representative per slot block. Independent salts separate source membership
+// and beam sampling; the short final block carries only its actual multiplicity.
+export const PACKET_SLOT_SAMPLING_WGSL = /* wgsl */`
+fn sampleCount(slots:u32, stride:u32)->u32 { return 1u + (slots-1u)/stride; }
+fn blockSize(base:u32, slots:u32, stride:u32)->u32 { return min(stride,slots-base); }
+fn sampledSlot(base:u32, slots:u32, stride:u32, salt:u32)->u32 {
+ if(stride==1u){return base;}
+ var h=base^salt;h=(h^(h>>16u))*0x7feb352du;h=(h^(h>>15u))*0x846ca68bu;
+ return base+(h^(h>>16u))%blockSize(base,slots,stride);
+}
+`;
 export const PACKET_CANDIDATE_WGSL = /* wgsl */`
 struct CandidateGrid {
   origin: vec4<f32>,
   size: vec4<u32>,
   dispatch: vec4<u32>,
+  sampling: vec4<u32>,
 }
 struct Cell {
   occupied: atomic<u32>,
@@ -123,6 +135,8 @@ fn gatherCandidates(@builtin(global_invocation_id) gid: vec3<u32>) {
       let bit = firstTrailingBit(mask);
       mask &= mask - 1u;
       let bundle = word * 32u + bit;
+      let stride=grid.sampling.x;
+      if(stride>1u && sampledSlot(slot-slot%stride,arrayLength(&slotCells),stride,bundles[bundle].ids.y)!=slot){continue;}
       if (cell != grid.size.w && !touchesBundle(p.anchor.xyz, transverse, p.shape.w * 0.5, 0.0, bundles[bundle])) {
         continue;
       }
@@ -137,7 +151,7 @@ fn finishCandidateDraw() {
   let count = atomicLoad(&draw.candidates);
   let overflow = count > arrayLength(&candidates);
   draw.vertices = 6u;
-  draw.instances = select(count, arrayLength(&slotCells) * grid.dispatch.z, overflow);
+  draw.instances = select(count, sampleCount(arrayLength(&slotCells),grid.sampling.x) * grid.dispatch.z, overflow);
   draw.firstVertex = 0u;
   draw.firstInstance = 0u;
   draw.dense = u32(overflow);
@@ -187,7 +201,7 @@ export function createPacketCandidateIndex(device) {
 export function createPacketCandidates(device, bundleStruct) {
   const module = device.createShaderModule({
     label: 'current particle support index',
-    code: PARTICLE_LIGHT_MATERIAL_WGSL + '\n' + bundleStruct + '\n' + PACKET_CANDIDATE_WGSL,
+    code: PARTICLE_LIGHT_MATERIAL_WGSL + '\n' + bundleStruct + '\n' + PACKET_SLOT_SAMPLING_WGSL + PACKET_CANDIDATE_WGSL,
   });
   const pipelines = ['indexCurrent', 'classifyCells', 'gatherCandidates', 'finishCandidateDraw'].map(entryPoint =>
     device.createComputePipeline({layout:'auto', compute:{module,entryPoint}}));
@@ -202,7 +216,7 @@ export function createPacketCandidates(device, bundleStruct) {
   }
 
   return {
-    encode(encoder, {material, bundleBuffer, plan, profileWrites}) {
+    encode(encoder, {material, bundleBuffer, plan, rayStride=1, profileWrites}) {
       const domain = material.domain;
       if (!domain?.origin?.every(v => Number.isFinite(Math.fround(v))) || domain.origin.length !== 3 ||
           domain?.dims?.length !== 3 || !domain.dims.every(v => Number.isSafeInteger(v) && v > 0) ||
@@ -230,18 +244,19 @@ export function createPacketCandidates(device, bundleStruct) {
         const buffer = (label,size,extra=0) => device.createBuffer({label,size,usage:usage|extra});
         retireBuffers(device,workspace);
         workspace = {
-          grid: device.createBuffer({label:'current candidate grid',size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),
+          grid: device.createBuffer({label:'current candidate grid',size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),
           masks: buffer('bundle admission bits per cell',maskBytes),
           ids: buffer('current bundle and slot pairs',pairBytes),
           draw: buffer('bundle indirect draw and candidate count',24,GPUBufferUsage.INDIRECT|GPUBufferUsage.COPY_SRC),
         };
       }
       const {grid,masks,ids,draw} = workspace;
-      const data = new ArrayBuffer(48);
+      const data = new ArrayBuffer(64);
       new Float32Array(data).set([...domain.origin,domain.pitch*4]);
       const u = new Uint32Array(data);
       u.set([...dims,cellCount-1],4);
       u.set([indexWork.x*64,gatherWork.x*64,plan.bundles,words],8);
+      u[12]=rayStride;
       device.queue.writeBuffer(grid,0,data);
       encoder.clearBuffer(masks);
       encoder.clearBuffer(draw);
@@ -265,7 +280,7 @@ export function createPacketCandidates(device, bundleStruct) {
       compute(1,[[0,grid],[1,cells],[7,bundleBuffer],[8,masks]],gatherWork.x,gatherWork.y);
       compute(2,[[0,grid],[2,slotCells],[3,ids],[4,draw],[5,material.particles],[6,material.options],[7,bundleBuffer],[8,masks]],indexWork.x,indexWork.y);
       compute(3,[[0,grid],[2,slotCells],[3,ids],[4,draw]],1);
-      return {ids,draw,cellCount,reusedIndex:reused,bytes:cellBytes+maskBytes+slotBytes+pairBytes+72};
+      return {ids,draw,cellCount,reusedIndex:reused,bytes:cellBytes+maskBytes+slotBytes+pairBytes+88};
     },
     dispose() { localIndex.dispose(); retireBuffers(device,workspace); workspace = null; },
   };

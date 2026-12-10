@@ -2,15 +2,16 @@ import {PARTICLE_LIGHT_MATERIAL_WGSL} from './volume-optical-particles.mjs';
 import {PARTICLE_STATE_WGSL} from './volume-particle-state.mjs';
 import {PACKET_BUNDLE_STRUCT_WGSL,packetBundlePlan,createPacketBundleTransport} from './volume-packet-bundle.mjs';
 
+import {PACKET_SLOT_SAMPLING_WGSL} from './volume-packet-candidates.mjs';
 import {createObliqueComparison} from './volume-oblique-receiver-reuse.mjs';
 
 export function packetNetworkSettings(input={}){
- const s={mode:"fine-reference",reuseEvery:6,reuseDisplay:"borrowed",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
- for(const key of Object.keys(s))if(!['mode','reuseEvery','reuseDisplay','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
+ const s={mode:"fine-reference",emitterStride:1,rayStride:1,reuseEvery:6,reuseDisplay:"borrowed",view:"off",packetWidth:4,materialSubdivisions:1,receiverBlend:1.25,receiverPatch:.25,packetSmoothing:1,supportSigmas:3,receivers:8,sources:2,width:8,sections:16,nearDirections:6,receiverRadius:.6,nearRatio:.75,gain:1,...input};
+ for(const key of Object.keys(s))if(!['mode','emitterStride','rayStride','reuseEvery','reuseDisplay','view','packetWidth','materialSubdivisions','receiverBlend','receiverPatch','packetSmoothing','supportSigmas','receivers','sources','width','sections','nearDirections','receiverRadius','nearRatio','gain'].includes(key))throw Error('Unknown packet network setting '+key);
  if(!['off','packets','emission','extinction'].includes(s.view))throw Error('Unknown packet support view');
  if(!['fine-reference','material-packets','oblique-reuse'].includes(s.mode))throw Error('Unknown packet network mode');
  if(!['borrowed','fresh','difference'].includes(s.reuseDisplay))throw Error('Unknown oblique comparison display');
- for(const key of ['reuseEvery','packetWidth','materialSubdivisions','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
+ for(const key of ['emitterStride','rayStride','reuseEvery','packetWidth','materialSubdivisions','receivers','sources','width','sections','nearDirections'])if(!Number.isSafeInteger(s[key])||s[key]<1||s[key]>0xffffffff)throw Error('Invalid packet network '+key);
  for(const key of ['receiverRadius','nearRatio','receiverBlend','receiverPatch','packetSmoothing','supportSigmas'])if(!(s[key]>0&&Number.isFinite(Math.fround(s[key]))))throw Error('Invalid packet network '+key);
  if(!(s.gain>=0&&Number.isFinite(Math.fround(s.gain))))throw Error('Invalid packet network gain');return s;
 }
@@ -18,9 +19,9 @@ export function packetNetworkSettings(input={}){
 // Source partitions reduce the current medium. Their query anchors survive
 // only while the primary carrier's epoch/slot/birth identity is still live.
 // This anchors motion; it does not certify a retained light observation.
-export const PACKET_NETWORK_WGSL=/* wgsl */`${PARTICLE_LIGHT_MATERIAL_WGSL}${PARTICLE_STATE_WGSL}${PACKET_BUNDLE_STRUCT_WGSL}
+export const PACKET_NETWORK_WGSL=/* wgsl */`${PARTICLE_LIGHT_MATERIAL_WGSL}${PARTICLE_STATE_WGSL}${PACKET_BUNDLE_STRUCT_WGSL}${PACKET_SLOT_SAMPLING_WGSL}
 struct PacketGroup {center:vec4<f32>,lo:vec4<f32>,hi:vec4<f32>}
-struct Network {counts:vec4<u32>,quality:vec4<f32>}
+struct Network {counts:vec4<u32>,quality:vec4<f32>,sampling:vec4<u32>}
 @group(0) @binding(0) var<storage,read> particles:array<Particle>;
 @group(0) @binding(1) var<uniform> optical:Options;
 @group(0) @binding(2) var<uniform> net:Network;
@@ -40,6 +41,10 @@ var<workgroup> selected:array<u32,64>;
 fn packetKeyLive(key:vec2<u32>)->bool{
  return key.x<net.counts.x&&key.y>0u&&key.y<0xffffffffu&&birthGenerations[key.x]==key.y&&particles[key.x].anchor.w>0;
 }
+fn sourceMember(slot:u32)->bool{
+ let stride=net.sampling.x;
+ return stride==1u || sampledSlot(slot-slot%stride,net.counts.x,stride,0xa511e9b3u)==slot;
+}
 fn packetPower(p:Particle)->f32{
  if(p.anchor.w<=0){return 0.0;}let radius=particleLightBaseRadius(p,optical);
  let fade=select(1.0,particleLifeFade(p.motion.w,optical.lifeControl.y),optical.lifeControl.x>0);
@@ -48,19 +53,19 @@ fn packetPower(p:Particle)->f32{
 }
 @compute @workgroup_size(64) fn sourceSeeds(@builtin(workgroup_id) id:vec3<u32>,@builtin(local_invocation_index) tid:u32){
  let group=id.x;let first=group*net.counts.x/net.counts.z;let end=(group+1u)*net.counts.x/net.counts.z;var chosen=vec4<f32>(0);var slot=0u;
- let old=sourceKeys[group];let keep=packetKeyLive(old);
- if(!keep){for(var i=first+tid;i<end;i+=64u){let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];if(w>chosen.w&&generation>0u&&generation<0xffffffffu){chosen=vec4<f32>(p.anchor.xyz,w);slot=i;}}}
+ let old=sourceKeys[group];let keep=packetKeyLive(old)&&sourceMember(old.x);
+ if(!keep){for(var i=first+tid;i<end;i+=64u){if(!sourceMember(i)){continue;}let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];if(w>chosen.w&&generation>0u&&generation<0xffffffffu){chosen=vec4<f32>(p.anchor.xyz,w);slot=i;}}}
  sums[tid]=chosen;selected[tid]=slot;workgroupBarrier();for(var stride=32u;stride>0u;stride/=2u){if(tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
  if(tid==0u){if(keep){seeds[group]=vec4<f32>(particles[old.x].anchor.xyz,1);}else{var key=vec2<u32>(0);if(sums[0].w>0){key=vec2<u32>(selected[0],birthGenerations[selected[0]]);}sourceKeys[group]=key;seeds[group]=vec4<f32>(sums[0].xyz,select(0.0,1.0,key.y>0u));}}
 }
 @compute @workgroup_size(64) fn assignSources(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=net.counts.x){return;}let p=particles[i];var selected=0xffffffffu;var nearest=3.402823e38;
- if(packetPower(p)>0){for(var g=0u;g<net.counts.z;g++){if(seeds[g].w<=0){continue;}let delta=p.anchor.xyz-seeds[g].xyz;let d=dot(delta,delta);if(d<nearest){nearest=d;selected=g;}}}
+ if(sourceMember(i)&&packetPower(p)>0){for(var g=0u;g<net.counts.z;g++){if(seeds[g].w<=0){continue;}let delta=p.anchor.xyz-seeds[g].xyz;let d=dot(delta,delta);if(d<nearest){nearest=d;selected=g;}}}
  membership[i]=selected;
 }
 @compute @workgroup_size(64) fn refitSources(@builtin(workgroup_id) id:vec3<u32>,@builtin(local_invocation_index) tid:u32){
  let group=id.x;var sum=vec4<f32>(0);var lo=vec3<f32>(3.402823e38);var hi=-lo;var halfInterval=0.0;
- for(var i=tid;i<net.counts.x;i+=64u){if(membership[i]!=group){continue;}let p=particles[i];let w=packetPower(p);sum+=vec4<f32>(p.anchor.xyz*w,w);
+ for(var i=tid;i<net.counts.x;i+=64u){if(membership[i]!=group){continue;}let p=particles[i];let w=packetPower(p)*f32(blockSize(i-i%net.sampling.x,net.counts.x,net.sampling.x));sum+=vec4<f32>(p.anchor.xyz*w,w);
   // Conservative envelope for all rotated projected base supports.
   let r=2.5*length(particleLightBaseRadius(p,optical));lo=min(lo,p.anchor.xyz-vec3<f32>(r));hi=max(hi,p.anchor.xyz+vec3<f32>(r));halfInterval=max(halfInterval,p.shape.w*.5);}
  sums[tid]=sum;lower[tid]=lo;upper[tid]=hi;intervals[tid]=halfInterval;workgroupBarrier();
@@ -102,7 +107,7 @@ fn packetPower(p:Particle)->f32{
 export function createPacketNetwork(device){
  const module=device.createShaderModule({label:'current material packet network',code:PACKET_NETWORK_WGSL}),transport=createPacketBundleTransport(device),pipelines={};
  let resources=null,key=null,latest=null,epoch=null;const retire=items=>queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>items.forEach(b=>b.destroy())));
- let preparing=null,comparison=null;
+ let preparing=null,comparison=null,submission=null;
  return {
   prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(s.mode==='oblique-reuse'?[(comparison??=createObliqueComparison(device,retire)).prepare()]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
   encode(encoder,{material,settings,triangles=null,triangleCount=0}){
@@ -112,10 +117,10 @@ export function createPacketNetwork(device){
    if(Math.max(s.sources,s.receivers)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Packet network exceeds effective reduction dispatch');
    const next=JSON.stringify([material.slots,s.receivers,s.sources]);
    if(next!==key){if(resources)retire(Object.values(resources));const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC;
-    resources={params:device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),seeds:device.createBuffer({size:s.sources*16,usage:storage}),membership:device.createBuffer({size:material.slots*4,usage:storage}),groups:device.createBuffer({size:s.sources*48,usage:storage}),centers:device.createBuffer({size:s.receivers*16,usage:storage}),bundles:device.createBuffer({size:count*96,usage:storage}),sourceKeys:device.createBuffer({size:s.sources*8,usage:storage}),receiverKeys:device.createBuffer({size:s.receivers*8,usage:storage})};key=next;epoch=null;}
+    resources={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),seeds:device.createBuffer({size:s.sources*16,usage:storage}),membership:device.createBuffer({size:material.slots*4,usage:storage}),groups:device.createBuffer({size:s.sources*48,usage:storage}),centers:device.createBuffer({size:s.receivers*16,usage:storage}),bundles:device.createBuffer({size:count*96,usage:storage}),sourceKeys:device.createBuffer({size:s.sources*8,usage:storage}),receiverKeys:device.createBuffer({size:s.receivers*8,usage:storage})};key=next;epoch=null;}
    if(epoch!==material.identity.epoch){encoder.clearBuffer(resources.sourceKeys);encoder.clearBuffer(resources.receiverKeys);epoch=material.identity.epoch;}
    if(resources.bundles.size!==count*96){retire([resources.bundles]);resources.bundles=device.createBuffer({size:count*96,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});}
-   const r=resources,data=new ArrayBuffer(32);new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);new Float32Array(data).set([s.receiverRadius,s.nearRatio,material.domain.pitch,s.gain],4);device.queue.writeBuffer(r.params,0,data);
+   const r=resources,data=new ArrayBuffer(48);new Uint32Array(data)[8]=paired?s.emitterStride:1;new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);new Float32Array(data).set([s.receiverRadius,s.nearRatio,material.domain.pitch,s.gain],4);device.queue.writeBuffer(r.params,0,data);
    for(const [entry,entries,groups] of [
     ['sourceSeeds',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[8,material.birthGenerations],[9,r.sourceKeys]],s.sources],
     ['assignSources',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[4,r.membership]],Math.ceil(material.slots/64)],
@@ -127,14 +132,15 @@ export function createPacketNetwork(device){
     const bind=device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
     const pass=encoder.beginComputePass({label:'packet network '+entry});pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
    }
-   const result=transport.encode(encoder,{material,cull:paired,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
+   const result=transport.encode(encoder,{material,cull:paired,emitterStride:paired?s.emitterStride:1,rayStride:paired?s.rayStride:1,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
    const domain=material.domain,extent=domain.dims.map(n=>n*domain.pitch),pitch=s.receiverRadius;
-   latest={...result.receipt,settings:s,sourcePartition:'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
+   latest={...result.receipt,settings:s,sourcePartition:paired&&s.emitterStride>1?'block-sampled emissive carriers around surviving source anchors':'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
+   submission=result.submission;
    const field=paired?comparison.finish(encoder,r,transport.buffers.means,s.receivers):result.buffer;
    if(paired)Object.assign(latest,{history:'previous neighbor observation with independent current-path audit',quantity:'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
    return {identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
   },
-  inspectReuse:()=>comparison?.inspect()??Promise.resolve({available:false,reason:'No oblique comparison'}),
+  inspectReuse:()=>submission&&comparison?comparison.inspect(submission):Promise.resolve({available:false,reason:'No oblique comparison'}),
   read:()=>latest,
   get buffers(){return {...resources,...(transport.buffers?{transport:transport.buffers}:{})};},
   dispose(){comparison?.dispose();transport.dispose();if(resources)retire(Object.values(resources));resources=null;key=null;latest=null;epoch=null;},
