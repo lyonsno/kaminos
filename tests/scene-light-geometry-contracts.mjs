@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import { collectStaticSceneGeometry, staticSceneGeometryRevision } from '../scene-light-geometry.mjs';
+import { collectStaticSceneGeometry, staticSceneGeometryRevision } from '../src/scene-light-geometry.mjs';
 
 const scene = new THREE.Scene();
 const geometry = new THREE.BufferGeometry();

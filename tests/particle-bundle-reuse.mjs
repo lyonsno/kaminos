@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBundleReuseSampler} from '../particle-bundle-reuse-native.mjs';
-import {seedBundleReuse,reprojectBundleReuse,validateBundleReplay} from '../particle-bundle-reuse.mjs';
+import {createBundleReuseSampler} from '../src/particle-bundle-reuse-native.mjs';
+import {seedBundleReuse,reprojectBundleReuse,validateBundleReplay} from '../src/particle-bundle-reuse.mjs';
 
 function scene(step,fn,tau=0){
  const width=9,sections=3;

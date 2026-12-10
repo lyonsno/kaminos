@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createPreparedAssetPool,disposePreparedAsset,prepareSceneAssetBatch} from '../scene-asset-preparation.mjs';
+import {createPreparedAssetPool,disposePreparedAsset,prepareSceneAssetBatch} from '../src/scene-asset-preparation.mjs';
 let loads=0;
 const pool=createPreparedAssetPool({load:async()=>{loads++;return {scene:new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()))};}});
 const [a,b]=await Promise.all([pool.acquire('same'),pool.acquire('same')]);

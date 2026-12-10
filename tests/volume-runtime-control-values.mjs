@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-const path=new URL('../volume-runtime-control-values.mjs',import.meta.url);
+const path=new URL('../src/volume-runtime-control-values.mjs',import.meta.url);
 const api=await import(path).catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||e.url!==path.href)throw e;return {};});
 const fixtures=JSON.parse(fs.readFileSync(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url),'utf8'));
 const definitions=JSON.parse((await import('node:child_process')).execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;
@@ -46,7 +46,7 @@ test('actual adaptive coefficients pass through; live pressure and route quality
 
 test('saved scene and basin descriptors use the same actual mapper without control elements',async()=>{
  assert.equal(typeof api.readAuthoredVolumeRuntimeControls,'function','saved settings need the actual shared value consumer');
- const {ADAPTIVE_MATERIAL_FIELDS}=await import('../volume-adaptive-material-controls.mjs');
+ const {ADAPTIVE_MATERIAL_FIELDS}=await import('../src/volume-adaptive-material-controls.mjs');
  const schema=JSON.parse(fs.readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url),'utf8'));
  const types=new Map([...schema.controls,...schema.rendererControls].map(entry=>[entry.key,entry.type]));
  const f=fixtures[0],domControls={},rendererControls={};

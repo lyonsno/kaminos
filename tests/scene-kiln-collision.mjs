@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {normalizeComposition, compositionRestoreUrl, forwardCompositionHash} from '../scene-authoring.mjs';
+import {normalizeComposition, compositionRestoreUrl, forwardCompositionHash} from '../src/scene-authoring.mjs';
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:`vsp-${'a'.repeat(64)}`,stationary:true},lightGainStops:0,route:{volume_light_field:'1'}};
 test('explicit kiln collision on and off survive saved-scene and preset-launch routing',()=>{
  for(const setting of ['kiln','off']) {

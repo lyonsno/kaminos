@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import * as kit from '../webgpu-inference-kit/src/core.js';
 import { WebGpuCommandDutyScheduler } from '../webgpu-inference-kit/src/command-duty-scheduler.js';
-import { createAppGpuHost } from '../app-gpu-host.mjs';
+import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const tick = () => new Promise(r => setImmediate(r));

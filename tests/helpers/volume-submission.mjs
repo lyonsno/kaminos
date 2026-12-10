@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {createThermalSubmission} from '../../volume-thermal-submission.mjs';
+import {createThermalSubmission} from '../../src/volume-thermal-submission.mjs';
 
 // Extract the real command bridge so frame fixtures retain submission ordering.
 export function volumeSubmissionContext(device) {

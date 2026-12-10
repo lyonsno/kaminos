@@ -5,8 +5,8 @@
 // conditions and controls that only affect quality or diagnostics.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { VOLUME_CONTROL_DESCRIPTIONS, VOLUME_CONTROL_KINDS, volumeControlTooltip, applyVolumeControlDescriptions } from '../volume-control-descriptions.mjs';
-import { syncVolumeCockpitModeAvailability } from '../volume-cockpit-layout.mjs';
+import { VOLUME_CONTROL_DESCRIPTIONS, VOLUME_CONTROL_KINDS, volumeControlTooltip, applyVolumeControlDescriptions } from '../src/volume-control-descriptions.mjs';
+import { syncVolumeCockpitModeAvailability } from '../src/volume-cockpit-layout.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const ids = [...schema.controls, ...(schema.rendererControls || [])].map(control => control.key);
@@ -29,7 +29,7 @@ assert.equal(volumeControlTooltip('volume-not-a-control'), null, 'unknown ids ha
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.match(index, /from '\.\/volume-control-descriptions\.mjs'/, 'the cockpit imports the descriptions');
 assert.match(index, /applyVolumeControlDescriptions\(document\)/, 'the cockpit applies them to its rows at startup');
-const inspector = readFileSync(new URL('../flame-authoring.mjs', import.meta.url), 'utf8');
+const inspector = readFileSync(new URL('../src/flame-authoring.mjs', import.meta.url), 'utf8');
 assert.match(inspector, /volumeControlTooltip\(id\)/, 'the flame inspector shows the same description');
 
 // Review IC-01: the availability refresh must keep the description; an

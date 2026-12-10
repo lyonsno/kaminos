@@ -12,17 +12,17 @@ import {
 } from '../motion-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
-const extractorPath = join(root, 'generated-pose-features.mjs');
+const extractorPath = join(root, 'tools/generated-pose-features.mjs');
 const indexPath = join(root, 'index.html');
-const witnessPath = join(root, 'motion-witness.mjs');
+const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 function distance(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-assert.ok(existsSync(extractorPath), 'generated-pose-features.mjs must emit temporal samples');
+assert.ok(existsSync(extractorPath), 'tools/generated-pose-features.mjs must emit temporal samples');
 assert.ok(existsSync(indexPath), 'index.html must host generated pose temporal route');
-assert.ok(existsSync(witnessPath), 'motion-witness.mjs must validate generated pose temporal route');
+assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must validate generated pose temporal route');
 
 const extractor = readFileSync(extractorPath, 'utf8');
 const index = readFileSync(indexPath, 'utf8');

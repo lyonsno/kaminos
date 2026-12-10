@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {checkedSelection,changeSelection} from '../scene-selection.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0,`missing ${name}`);return html.slice(a,html.indexOf('\n}',a)+2);};
 function context(){

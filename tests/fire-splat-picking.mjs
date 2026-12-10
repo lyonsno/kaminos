@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as picking from '../fire-splat-picking.mjs';
+import * as picking from '../src/fire-splat-picking.mjs';
 
 const snapshot=(rows,generation=1)=>({kind:'heat-blocks',floatsPerBlock:7,count:rows.length,
   data:new Float32Array(rows.flat()),fieldGeneration:generation,heatReference:1,writeTick:16});

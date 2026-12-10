@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as settings from '../scene-gi-settings.mjs';
+import * as settings from '../src/scene-gi-settings.mjs';
 
 assert.equal(typeof settings.resolveSceneGIEstimatorSettings, 'function', 'underlying estimator controls need a validated public setter');
 const resolve = settings.resolveSceneGIEstimatorSettings;

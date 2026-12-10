@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {createSceneAOState,bindSceneAOControls,AO_CONTROL_FIELDS} from '../scene-ao-state.mjs';
+import {createSceneAOState,bindSceneAOControls,AO_CONTROL_FIELDS} from '../src/scene-ao-state.mjs';
 const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('undispatched AO drafts do not alter the effective accepted material-side strength',()=>{
  const a=page.indexOf('function effectiveAOIntensity('),b=page.indexOf('\n}',a)+2;

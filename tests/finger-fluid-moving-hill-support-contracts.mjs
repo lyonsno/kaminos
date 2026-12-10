@@ -23,7 +23,7 @@ const browserWitnessSource = readFileSync(
   'utf8',
 );
 const browserWitnessRunnerSource = readFileSync(
-  new URL('../finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
+  new URL('../tools/finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
   'utf8',
 );
 
@@ -682,7 +682,7 @@ const sourcePort = sourceServer.address().port;
 const witnessRunner = spawn(
   process.execPath,
   [
-    fileURLToPath(new URL('../finger-fluid-moving-hill-support-witness.mjs', import.meta.url)),
+    fileURLToPath(new URL('../tools/finger-fluid-moving-hill-support-witness.mjs', import.meta.url)),
     '--url',
     `http://127.0.0.1:${sourcePort}/finger-fluid-moving-hill-support-witness.html?composed_revision=${'f'.repeat(40)}`,
     '--out',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as hostApi from '../sf3d-host-device.mjs';
+import * as hostApi from '../src/sf3d-host-device.mjs';
 assert.equal(typeof hostApi.connectSf3dForeground, 'function');
 const device = {queue:{}};
 let requester, active = false;

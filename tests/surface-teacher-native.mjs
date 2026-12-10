@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SurfaceTeacher} from '../surface-teacher.mjs';
+import {SurfaceTeacher} from '../src/surface-teacher.mjs';
 import {withKaminosGpu,evalWgslBatch,extractWgslFunction} from '../tools/shader-herder.mjs';
-import {SURFACE_TEACHER_COMMON_WGSL,SURFACE_TEACHER_HISTORY_WGSL} from '../surface-teacher-wgsl.mjs';
+import {SURFACE_TEACHER_COMMON_WGSL,SURFACE_TEACHER_HISTORY_WGSL} from '../src/surface-teacher-wgsl.mjs';
 import {PerspectiveCamera,WebGPUCoordinateSystem,Matrix4} from '../lib/three.core.js';
 
 test('production teacher query sees a lit surface, geometric shadow, and a miss',async()=>{

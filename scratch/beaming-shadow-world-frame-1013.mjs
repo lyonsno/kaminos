@@ -8,17 +8,17 @@ await fs.mkdir(out,{recursive:true});
 const report={status:'running',phase:'source',origin,errors:[]};
 const write=()=>fs.writeFile(out+'/shadow.json',JSON.stringify(report,null,2));await write();let browser;
 try{
- const response=await fetch(origin+'/fire-light-field-shadow.mjs');assert.equal(response.status,200);
+ const response=await fetch(origin+'/src/fire-light-field-shadow.mjs');assert.equal(response.status,200);
  const bytes=Buffer.from(await response.arrayBuffer());report.moduleSha256=createHash('sha256').update(bytes).digest('hex');
  report.browser='/Users/noahlyons/.local/state/kaminos/browsers/chrome-for-testing-154.0.8037.92/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
  report.phase='browser';await write();browser=await chromium.launch({executablePath:report.browser,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal']});
  const page=await browser.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  page.on('pageerror',e=>report.errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error'&&!m.location().url.endsWith('/favicon.ico'))report.errors.push(m.text());});
- await page.goto(origin+'/fire-light-field-shadow.mjs');report.phase='gpu';await write();
+ await page.goto(origin+'/src/fire-light-field-shadow.mjs');report.phase='gpu';await write();
  report.result=await page.evaluate(async()=>{
   const T=await import('/lib/three.webgpu.js');
-  const {createFireLightFieldShadow}=await import('/fire-light-field-shadow.mjs');
+  const {createFireLightFieldShadow}=await import('/src/fire-light-field-shadow.mjs');
   const renderer=new T.WebGPURenderer();await renderer.init();renderer.setSize(64,64);
   if(!renderer.backend.isWebGPUBackend)throw Error('native WebGPU required');
   const scene=new T.Scene(),caster=new T.Mesh(new T.BoxGeometry(.8,1,1.2),new T.MeshBasicMaterial());

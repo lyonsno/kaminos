@@ -1,5 +1,5 @@
-import {createVolumeGather,sourceRaySample,sourceGuideRaySample,deriveSourceGuide,integrateCellRay} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
+import {createVolumeGather,sourceRaySample,sourceGuideRaySample,deriveSourceGuide,integrateCellRay} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
 export async function checkSourceAwareGPU({guided=false}={}){
   const adapter=await navigator.gpu.requestAdapter();
   if(!adapter||adapter.info.isFallbackAdapter!==false||/swiftshader/i.test(JSON.stringify(adapter.info)))throw new Error('verified native WebGPU required');

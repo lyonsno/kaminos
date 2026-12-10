@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-let history={};try{history=await import('../authoring-image-history.mjs');}catch(error){if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;}
+let history={};try{history=await import('../src/authoring-image-history.mjs');}catch(error){if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;}
 const storage=()=>{const data=new Map();return{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};};
 const image=(source,provenance)=>({kind:'image',source,name:source,...(provenance?{provenance}:{})});
 test('history retains every result, lineage and prompt provenance across reload without changing the pinned reference',()=>{

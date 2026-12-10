@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createThermalSubmission} from '../volume-thermal-submission.mjs';
+import {createThermalSubmission} from '../src/volume-thermal-submission.mjs';
 const tracker=createThermalSubmission(),events=[];
 const encoder=()=>({finish:()=>({})}),a=encoder(),b=encoder();
 tracker.record(a,()=>events.push('material-a'));

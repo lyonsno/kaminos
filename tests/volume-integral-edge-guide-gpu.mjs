@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {createIntegralEdgeGuide,INTEGRAL_IMAGE_EDGE_WEIGHT_WGSL} from '../volume-integral-edge-guide.mjs';
+import {createIntegralEdgeGuide,INTEGRAL_IMAGE_EDGE_WEIGHT_WGSL} from '../src/volume-integral-edge-guide.mjs';
 
 test('image edge guide rejects pixel checkerboard gradients and retains coherent light and smoke contours',async()=>{
  await withKaminosGpu(async({device:d})=>{

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {sceneLiquidCollider,sceneLiquidDistance,packSceneLiquidColliders} from '../scene-liquid-support.mjs';
+import {sceneLiquidCollider,sceneLiquidDistance,packSceneLiquidColliders} from '../src/scene-liquid-support.mjs';
 import {seamRailSupportBoxes} from '../examples/burner-designs/seam-rail-water-support.mjs';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 const box=(parameters={width:2,height:2,depth:2},transform=pose)=>sceneLiquidCollider({id:'box',type:'procedural-mesh',geometry:{kind:'box',parameters},transform});

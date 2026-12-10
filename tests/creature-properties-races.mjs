@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {openExperiment} from '../workbench-experiments.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
 import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
 class Element{constructor(){this.children=[];this.style={};this.value='';}append(...x){this.children.push(...x);}setAttribute(k,v){this[k]=String(v);}remove(){this.removed=true;}}
 const nodes=n=>[n,...n.children.flatMap(nodes)];

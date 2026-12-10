@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as history from '../volume-history-allocation.mjs';
-import {FLAME_PROPERTY_GROUPS} from '../flame-authoring.mjs';
+import * as history from '../src/volume-history-allocation.mjs';
+import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 import {readFileSync} from 'node:fs';
 import {createKaminosVolumePrototype} from '../volume-core.js';
 

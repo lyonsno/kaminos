@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {getSceneGroupRecords} from '../scene-persistence-core.js';
-import {checkedAssembly,assemblySelection,createAssemblyEditing} from '../scene-assembly.mjs';
-import {createSceneComponentEdit} from '../scene-component-edit.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
+import {checkedAssembly,assemblySelection,createAssemblyEditing} from '../src/scene-assembly.mjs';
+import {createSceneComponentEdit} from '../src/scene-component-edit.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
 const assembly={kind:'burner',roles:{body:'body',outlet:'outlet',support:'collision'}};
 const group={id:'burner',objectIds:['body','outlet','support'],assembly};
 test('saved assembly roles survive the production scene parser, while ordinary groups stay ordinary',()=>{

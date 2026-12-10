@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import * as api from '../experiments/creature-motion/living-scene.experiment.mjs';
-import {installOwnerExperimentEntry} from '../owner-experiment-entry.mjs';
+import {installOwnerExperimentEntry} from '../src/owner-experiment-entry.mjs';
 import {createHash} from 'node:crypto';
 import {prepareTorso} from '../experiments/creature-flesh/torso.mjs';
 class Element{constructor(){this.children=[];this.style={};this.nodes=new Map();}append(...x){this.children.push(...x);}prepend(...x){this.children.unshift(...x);}setAttribute(){}remove(){}addEventListener(){}replaceChildren(...x){this.children=x;}querySelector(key){if(!this.nodes.has(key))this.nodes.set(key,new Element());return this.nodes.get(key);}}

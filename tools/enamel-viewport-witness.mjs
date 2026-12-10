@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {fluidBrowserLaunch} from '../finger-fluid-browser-launch.mjs';
+import {fluidBrowserLaunch} from './finger-fluid-browser-launch.mjs';
 import {decodePng} from './poly-witness.mjs';
-import {comparisonCrops} from '../viewport-comparison.mjs';
+import {comparisonCrops} from '../src/viewport-comparison.mjs';
 
 const [url, output] = process.argv.slice(2);
 if (!url || !output) throw Error('Supply a coating-field-live Workbench URL and output directory');

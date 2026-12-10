@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {visualWork,assertMountedScene} from '../visual-work.mjs';
+import {visualWork,assertMountedScene} from '../tools/visual-work.mjs';
 const [out,store,origin='http://127.0.0.1:18588',softnessInput='0',sceneInput='dj-with-a-kiln-pretty.kaminos.json',sampling='fixed',pointsInput='1',openingPointsInput=pointsInput]=process.argv.slice(2);
 const pointCount=Number(pointsInput);
 const openingPointCount=Number(openingPointsInput);
@@ -130,7 +130,7 @@ try{
    report.phase='capture';await write();
    await page.screenshot({path:out+'/authoring.png'});
    const savedOwner=owner?await page.evaluate(async()=>{
-     const {readOwnerExperimentAddress}=await import('/owner-experiment-entry.mjs');
+     const {readOwnerExperimentAddress}=await import('/src/owner-experiment-entry.mjs');
      return readOwnerExperimentAddress(location);
    }):null;
    if(savedOwner)assert.equal(JSON.parse(savedOwner.inputsText).points,pointCount,'edited source count must reach saved owner address');

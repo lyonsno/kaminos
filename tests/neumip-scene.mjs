@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
-import {createSceneMaterials} from '../scene-material-recipes.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
+import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
 import {Mesh,MeshStandardMaterial,PlaneGeometry} from '../lib/three.webgpu.js';
-import {createSceneObjectRecord} from '../scene-object-record.mjs';
+import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
 const source={url:'/api/read?root=image-inbox&path=neumip-author-models%2Fwool2_web.model',sha256:'a'.repeat(64)};
 const carrier={id:'cloth',type:'pbr',source:'kaminos:neumip-carrier',neuralCarrier:{surface:'folded'},transform:{position:[1,2,3],rotation:[0,.4,0],scale:[1,1,1]}};
 const library={recipes:[{id:'wool',name:'Wool',implementation:'neumip',version:1,parameters:{source,uvScale:2.5,gain:1.2}}],bindings:[{objectId:'cloth',slot:'.:0',recipeId:'wool'}]};

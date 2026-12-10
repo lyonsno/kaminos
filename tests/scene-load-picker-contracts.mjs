@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sceneMatchesFilter, sortScenesNewestFirst } from '../scene-load-picker.mjs';
+import { sceneMatchesFilter, sortScenesNewestFirst } from '../src/scene-load-picker.mjs';
 
 test('saved scenes list newest first and filter by label or file name words', () => {
   const scenes = [

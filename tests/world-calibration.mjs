@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {worldWindAcceleration} from '../volume-world-smoke.mjs';
+import {worldWindAcceleration} from '../src/volume-world-smoke.mjs';
 import {resolveImmersedSourceConfig,immersedSourceWeights,immersedBackWallCells,immersedSourceUniformValues} from '../volume-core.js';
-import {IMMERSED_COLLECTION_WGSL} from '../volume-immersed-source-collection-wgsl.mjs';
-import {resolveReactantCombustionConfig} from '../volume-reactant-combustion.mjs';
+import {IMMERSED_COLLECTION_WGSL} from '../src/volume-immersed-source-collection-wgsl.mjs';
+import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
 const reference={calibrationMode:'world',simulationWorldScale:2,calibrationMaterialCells:48,calibrationVelocityCells:24};
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 test('world wind is independent of Fine cell count and coverage at a fixed authored scale',()=>{
@@ -68,7 +68,7 @@ test('underresolved immersed inlet slabs maintain at least one-cell Partition-of
 });
 test('separated pressure projection preserves zero-Neumann delta on coarse-blocked faces and scales speed bounds by world calibration',()=>{
  const code=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
- const cal=readFileSync(new URL('../volume-world-calibration.mjs',import.meta.url),'utf8');
+ const cal=readFileSync(new URL('../src/volume-world-calibration.mjs',import.meta.url),'utf8');
  const proj=code.slice(code.indexOf('fn csProjectPressureConverged('),code.indexOf('fn pressureResidualReduce('));
  assert.match(proj,/if \(!sceneFaceOpen\(c, 0u\)\) \{ correctedVelocity\.x = select\(0\.0, velocityDensity\.x, SEPARATED_PRESSURE\); \}/);
  assert.match(proj,/if \(!sceneFaceOpen\(c, 1u\)\) \{ correctedVelocity\.y = select\(0\.0, velocityDensity\.y, SEPARATED_PRESSURE\); \}/);
@@ -80,8 +80,8 @@ test('separated pressure projection preserves zero-Neumann delta on coarse-block
 });
 test('material predictor caches oxidizer and turbulent characteristic while optical medium seeds gate Hamburger quadrature',()=>{
  const code=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
- const sceneSource=readFileSync(new URL('../scene-volume-source.mjs',import.meta.url),'utf8');
- const worldOptics=readFileSync(new URL('../volume-world-smoke-optics.mjs',import.meta.url),'utf8');
+ const sceneSource=readFileSync(new URL('../src/scene-volume-source.mjs',import.meta.url),'utf8');
+ const worldOptics=readFileSync(new URL('../src/volume-world-smoke-optics.mjs',import.meta.url),'utf8');
  const predOx=code.slice(code.indexOf('fn reactantPredictedOxidizer('),code.indexOf('fn sampleReactantPredicted('));
  assert.match(predOx,/fluidPredict\[slotIndex\(c, 0u\)\]\.w/);
  assert.doesNotMatch(predOx,/sampleReactantOxidizer/);
@@ -97,7 +97,7 @@ test('physical diffusivity stays fixed as coverage changes and time conversion r
 });
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {captureWorldCalibration,resolveWorldCalibration} from '../volume-world-calibration.mjs';
+import {captureWorldCalibration,resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
 test('capture preserves the baseline and its reference survives subsequent detail edits',()=>{
  const saved=captureWorldCalibration({resolution:48,fineVelocity:24},1.7);
  const roundtrip=JSON.parse(JSON.stringify(saved));
@@ -127,7 +127,7 @@ test('same-step following pose owns world calibration uniforms',()=>{
  assert.deepEqual([...context.uniforms.slice(4,7)],context.productTransform.translate,'reset coordinates must use the domain pose the same step renders');
 });
 
-import {createFineVelocityGrid,fineGridPlan} from '../volume-fine-grid.mjs';
+import {createFineVelocityGrid,fineGridPlan} from '../src/volume-fine-grid.mjs';
 
 test('initial wavelet coordinates use the authored wavelength on independent velocity grids',()=>{
  globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,COPY_SRC:4,UNIFORM:8};globalThis.GPUTextureUsage={STORAGE_BINDING:1,TEXTURE_BINDING:2,COPY_SRC:4,COPY_DST:8};
@@ -146,9 +146,9 @@ test('initial wavelet coordinates use the authored wavelength on independent vel
 });
 
 import {checkCalibrationState} from '../tools/world-calibration-check.mjs';
-import * as calibrationModule from '../volume-world-calibration.mjs';
-import * as worldSmokeModule from '../volume-world-smoke.mjs';
-import {MaterialHierarchy,predictDemand,materialImportance} from '../volume-material-hierarchy.mjs';
+import * as calibrationModule from '../src/volume-world-calibration.mjs';
+import * as worldSmokeModule from '../src/volume-world-smoke.mjs';
+import {MaterialHierarchy,predictDemand,materialImportance} from '../src/volume-material-hierarchy.mjs';
 test('adaptive material demand prediction stays finite for non-multiple-of-4 world material dimensions',()=>{
  for(const n of [10,14,20,28]){
   const dims=[n,n,n];
@@ -167,8 +167,8 @@ test('adaptive material demand prediction stays finite for non-multiple-of-4 wor
  }
 });
 test('world boxFraction snaps f32 rounding residuals and straddling exterior history is bounded',()=>{
- const smokeSrc=readFileSync(new URL('../volume-world-smoke.mjs',import.meta.url),'utf8');
- const hierGpuSrc=readFileSync(new URL('../volume-material-hierarchy-gpu.mjs',import.meta.url),'utf8');
+ const smokeSrc=readFileSync(new URL('../src/volume-world-smoke.mjs',import.meta.url),'utf8');
+ const hierGpuSrc=readFileSync(new URL('../src/volume-material-hierarchy-gpu.mjs',import.meta.url),'utf8');
  assert.match(smokeSrc,/fn boxFraction\(p:vec3<f32>,pitch:f32,lo:vec3<f32>,hi:vec3<f32>\)->f32\{[\s\S]*1\.0-1e-4/);
  assert.match(smokeSrc,/fn clampStraddleExterior\(/);
  assert.match(hierGpuSrc,/clampStraddleExterior\(gasScale\(history,1\.0\/\(1\.0-fraction\)\),totalBack,fg\)/);

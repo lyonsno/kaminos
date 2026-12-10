@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {configureMaterialSideAODepth} from '../scene-ao-depth.mjs';
-const module=await import('../scene-lighting-graph.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+import {configureMaterialSideAODepth} from '../src/scene-ao-depth.mjs';
+const module=await import('../src/scene-lighting-graph.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const factory=()=>{assert.equal(typeof module.createSceneLightingGraph,'function','ordinary lighting resources must construct outside the page initializer');return module.createSceneLightingGraph;};
 function fixture({traceSetup=false,failAO=false,retained=[]}={}){
  const setupCalls=[];

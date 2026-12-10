@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {SceneTransformControls} from '../scene-transform-gizmo.mjs';
+import {SceneTransformControls} from '../src/scene-transform-gizmo.mjs';
 function fixture(position=[4,3,6]) {
  const camera=new THREE.PerspectiveCamera(50,1.25,.01,100);camera.position.fromArray(position);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
  const canvas=Object.assign(new EventTarget(),{style:{},getBoundingClientRect:()=>({left:0,top:0,width:1000,height:800}),ownerDocument:{pointerLockElement:null}});

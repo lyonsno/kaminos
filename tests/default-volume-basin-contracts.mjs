@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import {migrateRetiredVolumeSettingsPresetDocument} from '../volume-retired-control-migration.mjs';
+import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
 
 // Bare kaminos_volume_smoke routes boot into the committed default basin
 // (Noah's cheap-blast-furnace export), applied with its exact saved values.
@@ -23,7 +23,7 @@ assert.ok(dom['volume-steps'].value <= 60, 'default basin keeps ray steps cheap'
 assert.equal(dom['volume-adaptive-rays'].value, 1, 'adaptive rays at max');
 const retired = new Set((schema.retiredControls || []).map(control => control.key));
 for (const id of Object.keys(dom)) {
-  if (id === 'volume-render-scale' || retired.has(id)) continue; // retired controls are stripped at load (volume-retired-control-migration.mjs)
+  if (id === 'volume-render-scale' || retired.has(id)) continue; // retired controls are stripped at load (src/volume-retired-control-migration.mjs)
   assert.ok(html.includes(`id="${id}"`), `default basin control ${id} exists in the page`);
 }
 assert.ok(Object.keys(dom).filter(id => !retired.has(id)).length <= schema.controlCount, 'default basin fits the current schema once its retired controls are stripped');

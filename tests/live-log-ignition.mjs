@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {stepLiveLogThermal} from '../live-log-heat-core.mjs';
+import {stepLiveLogThermal} from '../src/live-log-heat-core.mjs';
 
 test('briefly hot wood can scorch but cannot immediately ignite or emit fuel',()=>{
   let state=[1.2,0,0,0,0,1,0,0];

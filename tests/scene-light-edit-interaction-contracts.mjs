@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {bindSceneLightEditInteraction,lightingEditStatus} from '../scene-light-edit-interaction.mjs';
+import {bindSceneLightEditInteraction,lightingEditStatus} from '../src/scene-light-edit-interaction.mjs';
 class Events {
   handlers=new Map();
   addEventListener(name,fn){const rows=this.handlers.get(name)||[];rows.push(fn);this.handlers.set(name,rows);}

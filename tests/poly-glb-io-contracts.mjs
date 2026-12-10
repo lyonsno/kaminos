@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {encodeGlb,parseGlb,readTrianglePrimitives,writeDerivedGlb} from '../poly-glb-io.mjs';
+import {encodeGlb,parseGlb,readTrianglePrimitives,writeDerivedGlb} from '../src/poly-glb-io.mjs';
 
 // One interleaved, strided primitive with 16-bit indices and a node matrix,
 // the layout details a reader most easily gets wrong.

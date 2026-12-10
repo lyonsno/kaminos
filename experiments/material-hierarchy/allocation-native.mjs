@@ -1,6 +1,6 @@
-import {allocationWGSL,allocationLayout} from '../../volume-material-allocation-gpu.mjs';
-import {MaterialHierarchy,predictDemand} from '../../volume-material-hierarchy.mjs';
-import {sourceDemandAt} from '../../volume-world-sources.mjs';
+import {allocationWGSL,allocationLayout} from '../../src/volume-material-allocation-gpu.mjs';
+import {MaterialHierarchy,predictDemand} from '../../src/volume-material-hierarchy.mjs';
+import {sourceDemandAt} from '../../src/volume-world-sources.mjs';
 export async function run(){
  const adapter=await navigator.gpu.requestAdapter();if(adapter?.info.vendor!=='apple'||adapter.info.isFallbackAdapter)throw Error('Native Apple GPU required');
  const device=await adapter.requestDevice({requiredLimits:{maxStorageBuffersPerShaderStage:8}}),errors=[],owned=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');let scopeOpen=true;

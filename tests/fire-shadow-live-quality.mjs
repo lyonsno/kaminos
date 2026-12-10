@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
 const shadow=createFireLightFieldShadow({renderer:{backend:{device:{limits:{maxTextureDimension2D:8192}}}},scene:{},sourceNode:THREE.TSL.vec3(0),receiverNode:THREE.TSL.vec3(0,0,4),normalNode:THREE.TSL.vec3(0,0,-1),sourceSizeNode:THREE.TSL.float(.5),runtimeQuality:true,shadowSoftness:1,blockerSamples:2,filterSamples:2,resolution:128});
 assert.equal(typeof shadow.setQuality,'function','quality edits need a live uniform/resource path');
 const graph=shadow.visibility;

@@ -7,7 +7,7 @@ import {
   TRACK_M_SOURCE_PROJECTION_COMPILER_ID,
   TRACK_M_SOURCE_PROJECTION_FAILURE_SCHEMA,
   compileTrackMSourceProjection,
-} from '../track-m-source-projection-core.mjs';
+} from './track-m-source-projection-core.mjs';
 
 function parseArgs(argv) {
   const args = new Map();

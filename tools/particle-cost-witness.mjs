@@ -25,7 +25,7 @@ export async function runParticleCosts({configPath,out}){
     const depth=d.createTexture({size:[1,1],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});const output=d.createTexture({size:[width,height],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT});
     try{
      for(const [source,spacing,radius] of [[config.baseline,1,.1],[config.candidate,1,.1],[config.candidate,2,.1],[config.candidate,4,.1],[config.candidate,1,.03]]){
-      const {createOpticalParticles}=await import(pathToFileURL(path.join(source.root,'volume-optical-particles.mjs')));const owner=createOpticalParticles(d);
+      const {createOpticalParticles}=await import(pathToFileURL(path.join(source.root,'src/volume-optical-particles.mjs')));const owner=createOpticalParticles(d);
       const frame={buffer:births,uniform,width,height,pixels,step:0,backtrace:.1,reactionStepScale:1,viewProj:vp.elements};
       const camera=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,0,1,0]);const settings={enabled:true,spacing,radius,stretch:.2,gain:1.68,opacity:.3,burnTime:2,cooling:23,heatRelease:.6,sootYield:.15,smokeLife:242,flow:.2,rise:0,drag:8,expansion:.3,refresh:.51};
       const encode=e=>{const pass=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});pass.end();return owner.encode(e,{view:output.createView(),format:'rgba8unorm',source:frame,fine,dims:[10,15,10],invViewProj:vp.clone().invert().elements,settings,cameraValues:camera,depth,identity:'recorded-source-cost',depthZeroToOne:true});};

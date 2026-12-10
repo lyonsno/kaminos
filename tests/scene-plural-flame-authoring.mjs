@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import * as THREE from '../lib/three.core.js';
-import * as emitters from '../scene-flame-emitter.mjs';
+import * as emitters from '../src/scene-flame-emitter.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const block=(name,next)=>html.slice(html.indexOf(`function ${name}(`),html.indexOf(`function ${next}(`));
 const pose=x=>({position:[x,-.5,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -36,8 +36,8 @@ test('ordinary Duplicate accepts flame source objects',()=>{
 });
 
 test('source property edits publish only the target data and Undo keeps the other supply unchanged',async()=>{
- const {createSceneEdits}=await import('../scene-edit-session.mjs');
- const {checkedFireSourceRecord,fireControlOwner,flameSourceInputs}=await import('../scene-fire-domain.mjs');
+ const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+ const {checkedFireSourceRecord,fireControlOwner,flameSourceInputs}=await import('../src/scene-fire-domain.mjs');
  const sourceHtml=process.env.KAMINOS_AUTHORING_SOURCE?fs.readFileSync(process.env.KAMINOS_AUTHORING_SOURCE,'utf8'):html;
  const start=sourceHtml.indexOf('const flameSourceDataTargets=new Set();');
  assert.ok(start>=0,'source property edits need a per-object history target');

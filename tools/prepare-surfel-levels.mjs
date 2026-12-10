@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {reduceSurfelRows} from '../surfel-field-reduction.mjs';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {reduceSurfelRows} from '../src/surfel-field-reduction.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 const [source,output,...requested]=process.argv.slice(2);
 if(!source||!output||!requested.length)throw Error('Usage: node tools/prepare-surfel-levels.mjs SOURCE_DIR OUTPUT_DIR FACTOR...');
 fs.mkdirSync(output,{recursive:true});

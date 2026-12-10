@@ -19,9 +19,9 @@ import {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from '
 import net from 'node:net';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {decodeScreenshotPngRgb} from './screenshot-png-rgb.mjs';
-import {noteLink} from './notes-core.mjs';
-import {followUpsDelivered} from './notes-witness-checks.mjs';
+import {decodeScreenshotPngRgb} from './tools/screenshot-png-rgb.mjs';
+import {noteLink} from './src/notes-core.mjs';
+import {followUpsDelivered} from './src/notes-witness-checks.mjs';
 
 const repo = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(repo, 'tools/notes.mjs');

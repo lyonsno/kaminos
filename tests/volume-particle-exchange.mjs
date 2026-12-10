@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createParticleExchange,particleExchangePlan} from '../volume-particle-exchange.mjs';
+import {createParticleExchange,particleExchangePlan} from '../src/volume-particle-exchange.mjs';
 import {withKaminosGpu,withGpuErrorScopes} from '../tools/shader-herder.mjs';
 
 const particleWgsl=`struct Particle {anchor:vec4<f32>,source:vec4<f32>,emission:vec4<f32>,motion:vec4<f32>,shape:vec4<f32>,state:vec4<f32>}`;

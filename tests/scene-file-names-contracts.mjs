@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitizeFileStem } from '../scene-file-names.mjs';
+import { sanitizeFileStem } from '../src/scene-file-names.mjs';
 
 test('author file names become safe stems without their extension', () => {
   assert.equal(sanitizeFileStem('My Kiln Scene!', '.kaminos.json'), 'My-Kiln-Scene');

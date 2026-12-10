@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const module=await import('../scene-worker-mesh-controller.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-worker-mesh-controller.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 function fixture(){
  assert.equal(typeof module.createSceneWorkerMeshController,'function','worker mesh status, progress and Stop need a page presentation adapter');
  let resolve,reject,progress,canceled=0,failRead=false;

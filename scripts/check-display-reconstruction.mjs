@@ -56,7 +56,7 @@ try {
   server.stderr.on('data',s=>{void fs.appendFile(out+'/server.log',s);});
   for(;;){if(server.exitCode!==null)throw Error('Owned server exited: '+server.exitCode);
     try{await fetch(report.origin+'/api/runtime-config');break;}catch{await new Promise(r=>setTimeout(r,100));}}
-  const {verifyAuthoringServer}=await import(pathToFileURL(root+'/scene-authoring-witness-identity.mjs'));
+  const {verifyAuthoringServer}=await import(pathToFileURL(root+'/tools/scene-authoring-witness-identity.mjs'));
   report.serving=await verifyAuthoringServer({origin:report.origin,repoRoot:root});
   const url=new URL(prior.offer);url.host=new URL(report.origin).host;report.url=url.href;
   report.executable=process.env.CHROMIUM_EXECUTABLE;

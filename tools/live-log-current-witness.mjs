@@ -33,7 +33,7 @@ try {
   assert.equal(startup.error,undefined,JSON.stringify(startup));assert.equal(startup.state.id,'live-log-heat');
   report.effectiveUrl=page.url();report.browserVersion=browser.version();
   report.sources=[];
-  for(const name of ['index.html','volume-core.js','volume-physics-appearance.mjs','live-log-experiment.mjs','live-log-heat-gpu.mjs','live-log-heat-core.mjs','live-log-surface-mask.mjs','burn-table-material.mjs','live-log-indicator.mjs']) {
+  for(const name of ['index.html','volume-core.js','src/volume-physics-appearance.mjs','src/live-log-experiment.mjs','src/live-log-heat-gpu.mjs','src/live-log-heat-core.mjs','src/live-log-surface-mask.mjs','src/burn-table-material.mjs','src/live-log-indicator.mjs']) {
     const actual=await(await page.request.get(origin+'/'+name)).body(),expected=await fs.readFile(path.join(report.repoRoot,name));
     const sha=bytes=>createHash('sha256').update(bytes).digest('hex');assert.equal(sha(actual),sha(expected),name);report.sources.push({name,sha256:sha(actual)});
   }

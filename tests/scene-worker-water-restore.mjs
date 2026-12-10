@@ -1,14 +1,14 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {registerHooks} from 'node:module';
 import * as THREE from '../lib/three.webgpu.js';
-import {createSceneLightingGraph} from '../scene-lighting-graph.mjs';
+import {createSceneLightingGraph} from '../src/scene-lighting-graph.mjs';
 import {buildSceneDocument} from '../scene-persistence-core.js';
-import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
-import {resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from '../authored-water-drop.mjs';
+import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
+import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
+import {resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from '../src/authored-water-drop.mjs';
 registerHooks({resolve(specifier,context,next){const alias={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];return alias?{url:new URL(alias,import.meta.url).href,shortCircuit:true}:next(specifier,context);}});
-const {createSceneWorkerSceneResources}=await import('../scene-worker-scene-resources.mjs');
-const {createSceneWorkerFireResources}=await import('../scene-worker-fire-resources.mjs');
+const {createSceneWorkerSceneResources}=await import('../src/scene-worker-scene-resources.mjs');
+const {createSceneWorkerFireResources}=await import('../src/scene-worker-fire-resources.mjs');
 const source=(id,width,samplesPerUnit)=>createLocalLiquidEmitterSceneRecord({id,transform:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width,samplesPerUnit}}});
 function fixture(data,domainOptions={}){
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(),retained=[];let domains;

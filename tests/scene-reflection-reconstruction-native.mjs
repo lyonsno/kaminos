@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {PerspectiveCamera,WebGPUCoordinateSystem,Matrix4,Vector3} from '../lib/three.core.js';
-import {SCENE_REFLECTION_RECONSTRUCTION_WGSL} from '../scene-reflection-reconstruction.mjs';
+import {SCENE_REFLECTION_RECONSTRUCTION_WGSL} from '../src/scene-reflection-reconstruction.mjs';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
 const matrix=m=>'mat4x4<f32>('+Array.from({length:4},(_,i)=>'vec4<f32>('+m.elements.slice(i*4,i*4+4).map(n=>Number(n).toExponential(12)).join(',')+')').join(',')+')';
 test('production history projection distinguishes receiver and virtual reflection parallax, and rejects behind-camera points',async()=>{

@@ -2,10 +2,10 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';import {readFileSync} from 'node:fs';import * as THREE from '../lib/three.core.js';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createLocalLiquidEmitterSceneRecord,createLocalLiquidEmitterObject} from '../local-liquid-scene-object.mjs';
-import {normalizeLocalLiquidEmitter,normalizeLocalLiquidSetup,defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_TYPE} from '../local-liquid-setup.mjs';
-import {resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from '../authored-water-drop.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createLocalLiquidEmitterSceneRecord,createLocalLiquidEmitterObject} from '../src/local-liquid-scene-object.mjs';
+import {normalizeLocalLiquidEmitter,normalizeLocalLiquidSetup,defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_TYPE} from '../src/local-liquid-setup.mjs';
+import {resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from '../src/authored-water-drop.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 for(const widths of [[.0005],[.001,.001]]){
  const records=widths.map((width,i)=>createLocalLiquidEmitterSceneRecord({id:'drop'+i,transform:{position:[i*.8,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:'kaminos.local-liquid-emitter.v1',mode:'finite_drop',drop:{width,samplesPerUnit:48}}}));

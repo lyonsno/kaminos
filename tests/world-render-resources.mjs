@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {worldRenderShape,createWorldRenderField,WORLD_RENDER_STRIDE} from '../volume-world-render.mjs';
+import {worldRenderShape,createWorldRenderField,WORLD_RENDER_STRIDE} from '../src/volume-world-render.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4};
 globalThis.GPUTextureUsage={TEXTURE_BINDING:1,STORAGE_BINDING:2,COPY_SRC:4};
 function fixture(){
@@ -45,7 +45,7 @@ test('resize retires the old atlas after submission and inactive state cannot cl
 });
 
 test('camera indexing consumes exact material dimensions instead of deriving strides from transformed bounds',async()=>{
- const {WORLD_RENDER_WGSL}=await import('../volume-world-render.mjs');
+ const {WORLD_RENDER_WGSL}=await import('../src/volume-world-render.mjs');
  assert.match(WORLD_RENDER_WGSL,/let dims=worldRender\.atlas\.yzw/);
  assert.doesNotMatch(WORLD_RENDER_WGSL,/let dims=\(worldRender\.hiEnabled/);
  assert.match(WORLD_RENDER_WGSL,/for\(var depth=0u;depth<16u;depth\+\+\)/,'resident octree traversal must be depth-bounded');

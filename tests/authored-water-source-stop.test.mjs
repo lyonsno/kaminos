@@ -1,12 +1,12 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createMlsEmissionPlan,mlsConfig} from '../mls-juice-contract.mjs';
-import {createLocalLiquidEmitterSceneRecord} from '../local-liquid-scene-object.mjs';
+import {createMlsEmissionPlan,mlsConfig} from '../src/mls-juice-contract.mjs';
+import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {waterControlsFixture} from './helpers/water-controls.mjs';
-import {authoredMlsInlets} from '../authored-mls-water.mjs';
-import {normalizeLocalLiquidSceneDocument} from '../local-liquid-scene-object.mjs';
-import {defaultLocalLiquidSetup,localLiquidInletPacket} from '../local-liquid-setup.mjs';
+import {authoredMlsInlets} from '../src/authored-mls-water.mjs';
+import {normalizeLocalLiquidSceneDocument} from '../src/local-liquid-scene-object.mjs';
+import {defaultLocalLiquidSetup,localLiquidInletPacket} from '../src/local-liquid-setup.mjs';
 test('emission switch retains authored flow through save/reopen and both inlet adapters',()=>{
  const source=createLocalLiquidEmitterSceneRecord({id:'pour',transform:{position:[0,1,0],rotation:[Math.PI/2,0,0],scale:[1,1,1]}});
  source.localLiquidEmitter.volumeRate=.0023;

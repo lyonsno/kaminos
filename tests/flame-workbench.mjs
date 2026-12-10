@@ -1,16 +1,16 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createFlameWorkbench,observeFlameInvestigation,createFlameInvestigation} from '../flame-workbench.mjs';
-import {createInvestigationRecording,investigationOperations} from '../investigation-recording.mjs';
+import {createFlameWorkbench,observeFlameInvestigation,createFlameInvestigation} from '../src/flame-workbench.mjs';
+import {createInvestigationRecording,investigationOperations} from '../src/investigation-recording.mjs';
 import definition from '../experiments/flame.experiment.mjs';
-import {openExperiment} from '../workbench-experiments.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
 import {readFileSync} from 'node:fs';
 import {runInSceneContext as runInNewContext} from './helpers/scene-context.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {volumeSettingsPresetControlValuesEqual} from '../volume-settings-preset-contract.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {volumeSettingsPresetControlValuesEqual} from '../src/volume-settings-preset-contract.mjs';
 import * as THREE from '../lib/three.core.js';
-import * as framing from '../scene-frame-selected.mjs';
+import * as framing from '../src/scene-frame-selected.mjs';
 
 function fixture() {
   let settings={domControls:{'volume-flow-rate':{value:1,rawValue:'1'},'volume-look-freeze':{value:0}},

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {calibrateSceneGISettingsForBounds,resolveSceneGIControlState} from '../scene-gi-settings.mjs';
+import {calibrateSceneGISettingsForBounds,resolveSceneGIControlState} from '../src/scene-gi-settings.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function functionSource(name){const a=html.indexOf('function '+name+'('),b=html.indexOf('\n}',a);assert.ok(a>=0&&b>a,'production '+name+' must exist');return html.slice(a,b+2);}
 for(const manual of [false,true])test('owned Workbench attachment '+(manual?'preserves explicit scale':'calibrates automatic scene scale'),()=>{

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {fineGridPlan} from '../volume-fine-grid.mjs';
+import {fineGridPlan} from '../src/volume-fine-grid.mjs';
 const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
 const smoothstep=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
 const thermalBody=source.match(/fn thermalExpansionForce\([^]*?\) -> vec3<f32> \{([^]*?)\n\}/)[1];

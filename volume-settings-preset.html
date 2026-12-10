@@ -20,12 +20,12 @@
     <div id="status">Validating exact controls...</div>
   </main>
   <script type="module">
-    import { forwardCompositionHash } from './scene-authoring.mjs';
+    import { forwardCompositionHash } from './src/scene-authoring.mjs';
     import {
       buildVolumeSettingsPresetTarget,
       buildVolumeSettingsPresetVisualTarget,
       validateVolumeSettingsPresetDocument,
-    } from './volume-settings-preset-contract.mjs';
+    } from './src/volume-settings-preset-contract.mjs';
 
     const status = document.getElementById('status');
     const presetTitle = document.getElementById('preset-title');

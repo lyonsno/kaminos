@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createPacketBundleTransport,finitePacketBundle} from '../volume-packet-bundle.mjs';
-import {createResidentVolume} from '../particle-resident-volume.mjs';
+import {createPacketBundleTransport,finitePacketBundle} from '../src/volume-packet-bundle.mjs';
+import {createResidentVolume} from '../src/particle-resident-volume.mjs';
 
 test('current spatial candidates reach the production bundle raster without losing support', async()=>{
  await withKaminosGpu(async({device})=>{

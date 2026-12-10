@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as filter from '../fire-shadow-filter.mjs';
-import {complementaryDiskSample} from '../fire-shadow-sampling.mjs';
+import * as filter from '../src/fire-shadow-filter.mjs';
+import {complementaryDiskSample} from '../src/fire-shadow-sampling.mjs';
 assert.equal(typeof filter.createShadowFilterPattern,'function','invariant complementary offsets must have a shared uniform representation');
 for(const count of [1,2,3,6,16,17]){
   const pattern=filter.createShadowFilterPattern(count,{maxUniformBufferBindingSize:65536});

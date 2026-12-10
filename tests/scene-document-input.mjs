@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {createSceneDocumentSession} from '../scene-document-session.mjs';
-import {createSceneLoadRequests} from '../scene-load-generation.mjs';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
+import {createSceneDocumentSession} from '../src/scene-document-session.mjs';
+import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {planSceneRestore} from '../scene-persistence-core.js';
 const document=()=>({version:8,objects:[{id:'mesh',type:'pbr',source:'demos/cube.glb',transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}}]});
 function fixture(){

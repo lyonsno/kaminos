@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createBurnRigidIslandsGpu,BURN_RIGID_ISLANDS_WGSL} from '../burn-rigid-islands-gpu.mjs';
+import {createBurnRigidIslandsGpu,BURN_RIGID_ISLANDS_WGSL} from '../src/burn-rigid-islands-gpu.mjs';
 
 const near=(a,b,tolerance=2e-4)=>assert.ok(Math.abs(a-b)<tolerance,`${a} != ${b}`);
 await withKaminosGpu(async({device})=>{

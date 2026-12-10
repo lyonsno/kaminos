@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createAppGpuHost} from '../app-gpu-host.mjs';
-import {createSceneFrameComposition} from '../scene-frame-composition.mjs';
+import {createAppGpuHost} from '../src/app-gpu-host.mjs';
+import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foreground-opportunity.js';
-const module=await import('../volume-worker-frame-binding.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/volume-worker-frame-binding.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const factory=()=>{assert.equal(typeof module.createVolumeWorkerFrameBinding,'function','ordinary worker needs a flame frame binding inside the real app foreground service');return module.createVolumeWorkerFrameBinding;};
 function fixture({held=false,apply=()=>{}}={}){
  const submissions=[],calls=[];let sceneCount=0,binding;
@@ -53,7 +53,7 @@ test('binding rejects a second requester and a volume on another device',async()
 });
 test('production worker facade consumes the binding and retires after actual receipt',async()=>{
  const {MessageChannel}=await import('node:worker_threads');
- const {installSceneWorkerHost,createSceneWorkerClient}=await import('../scene-worker-handoff.mjs');
+ const {installSceneWorkerHost,createSceneWorkerClient}=await import('../src/scene-worker-handoff.mjs');
  const f=fixture(),{port1,port2}=new MessageChannel();
  const host=installSceneWorkerHost({port:port1,createRuntime:async()=>({host:f.appHost,frame:f.binding.frame,requestFrame:f.binding.requestFrame,retire:f.close})});
  const client=createSceneWorkerClient({port:port2,sessionId:'ordinary-flame-consumer'});
@@ -87,7 +87,7 @@ test('explicit dormant volume can draw an empty ordinary scene and validates its
 test('binding accepts the actual current dormant volume constructor without a retired renderer marker',async()=>{
  const THREE=await import('three');
  const {createKaminosVolumePrototype}=await import('../volume-core.js');
- const {createOffscreenVolumeSurface}=await import('../volume-runtime-surface.mjs');
+ const {createOffscreenVolumeSurface}=await import('../src/volume-runtime-surface.mjs');
  const f=fixture();let runtime;
  try{
   const canvas={width:16,height:16,getContext(){throw Error('GPU admission is outside this constructor test');}};

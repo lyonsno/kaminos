@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolveImmersedSourceConfig,immersedSourceWeights} from '../volume-core.js';
-import {flameSourceInputs} from '../scene-fire-domain.mjs';
-import {checkedImmersedSources} from '../volume-immersed-source-collection.mjs';
+import {flameSourceInputs} from '../src/scene-fire-domain.mjs';
+import {checkedImmersedSources} from '../src/volume-immersed-source-collection.mjs';
 const controls={emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedRadius:.2,immersedSpeed:.1,immersedCentreX:2,immersedCentreY:0,immersedCentreZ:0};
 test('world source retains its true location and full support outside Fine',()=>{
  const c=resolveImmersedSourceConfig(controls,{grid:32,gridHeight:64,worldSource:true});
@@ -27,7 +27,7 @@ test('authored world source remains enabled beyond Fine and carries authority to
 });
 
 test('direct world supply completes the Fine partition and preserves source motion in anchor units',async()=>{
- const {compileWorldSourceParcels,compileImmersedSourceCollection}=await import('../volume-immersed-source-collection.mjs');
+ const {compileWorldSourceParcels,compileImmersedSourceCollection}=await import('../src/volume-immersed-source-collection.mjs');
  assert.equal(typeof compileWorldSourceParcels,'function','authored source supply must reach world cells');
  const controls={emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedCentreX:1,immersedCentreY:0,immersedCentreZ:0,immersedRadius:.2,immersedPitch:90,immersedSpeed:.1};
  const packed=compileImmersedSourceCollection([{id:'crossing',worldSource:true,controls}],{controls,grid:16,gridHeight:16});

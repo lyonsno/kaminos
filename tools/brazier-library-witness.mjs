@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';import {visualWork} from '../visual-work.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';import {visualWork} from './visual-work.mjs';
 const [origin,out,registration]=process.argv.slice(2);assert(out,'output directory required');await fs.mkdir(out,{recursive:true});
 let input;const report={status:'running',phase:'registration',origin,repoRoot:process.cwd(),executable:process.env.KAMINOS_TEST_BROWSER,source:null,errors:[],requests:[]};const write=()=>fs.writeFile(out+'/launch.json',JSON.stringify(report,null,2));await write();let browser,page;
 try{

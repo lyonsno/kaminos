@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import * as THREE from '../lib/three.core.js';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneMembershipBatch} from '../scene-membership-batch.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {checkedRepetition} from '../scene-repetition.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {checkedRepetition} from '../src/scene-repetition.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){

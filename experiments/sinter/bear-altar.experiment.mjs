@@ -1,7 +1,7 @@
 import liveLog from './live-log-heat.experiment.mjs';
-import {createBearAltar,placeAltarBear,ALTAR_BEAR} from '../../bear-altar.mjs';
-import {createBurnableSelection} from '../../burnable-selection.mjs';
-import {resolveBurnableTarget} from '../../burnable-target.mjs';
+import {createBearAltar,placeAltarBear,ALTAR_BEAR} from '../../src/bear-altar.mjs';
+import {createBurnableSelection} from '../../src/burnable-selection.mjs';
+import {resolveBurnableTarget} from '../../src/burnable-target.mjs';
 
 export default {id:'bear-altar',title:'Midsummer burn altar',async create({host,inputs={},record}){
  const session=await host.scene.open(),document=host.controls.document;

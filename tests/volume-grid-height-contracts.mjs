@@ -3,15 +3,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from '../volume-core.js';
-import * as shape from '../volume-grid-shape.mjs';
-import { effectiveMismatches } from '../volume-arm-capture-checks.mjs';
-import { createSceneVolumeSource } from '../scene-volume-source.mjs';
-import { SCENE_SOURCE_GRID } from '../volume-emissive-transport.mjs';
+import * as shape from '../src/volume-grid-shape.mjs';
+import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
+import { createSceneVolumeSource } from '../src/scene-volume-source.mjs';
+import { SCENE_SOURCE_GRID } from '../src/volume-emissive-transport.mjs';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
-const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
 const closure = source.slice(source.indexOf('export function createKaminosVolumePrototype('));
 const SUPPORTED_WIDTHS = [32, 48, 64, 96, 128, 136, 140, 160];
 

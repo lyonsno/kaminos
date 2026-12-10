@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createSceneBurning} from '../scene-burning.mjs';
+import {createSceneBurning} from '../src/scene-burning.mjs';
 
 let objects=[],retained=[],active=false,consumer=null,binds=0,gasDisposals=0;
 const events=[],created=new Map();

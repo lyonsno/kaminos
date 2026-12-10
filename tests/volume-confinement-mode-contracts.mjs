@@ -12,7 +12,7 @@ import { test } from 'node:test';
 const core = await import('../volume-core.js');
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const layout = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function mainKernel() {
@@ -113,12 +113,12 @@ test('receipt, cockpit, schema and layout carry the confinement mode', () => {
 });
 
 test('the arm capture records confinement and enstrophy in its receipt', () => {
-  const capture = readFileSync(new URL('../volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
+  const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
   assert.match(capture, /confinement: s\.confinement\?\.effective \?\? null/, 'effective confinement in the arm receipt');
   assert.match(capture, /vorticity: s\.pressureSolver\?\.residual\?\.vorticity \?\? null/, 'enstrophy readout in the arm receipt');
-  assert.match(readFileSync(new URL('../volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /cid === 'volume-confinement'/, 'requested-vs-effective check covers the confinement mode');
+  assert.match(readFileSync(new URL('../tools/volume-arm-capture-checks.mjs', import.meta.url), 'utf8'), /cid === 'volume-confinement'/, 'requested-vs-effective check covers the confinement mode');
   assert.match(capture, /confinementUniform: s\.confinement\?\.uniform \?\? null/, 'the packed uniform is recorded');
-  const checks = readFileSync(new URL('../volume-arm-capture-checks.mjs', import.meta.url), 'utf8');
+  const checks = readFileSync(new URL('../tools/volume-arm-capture-checks.mjs', import.meta.url), 'utf8');
   assert.match(checks, /observed !== Math\.fround\(Number\(value\)\)/, 'the packed epsilon is compared as float32 against the request');
   assert.match(checks, /null override: packed epsilon/, 'a null override must return to the table value in calibrated mode');
   assert.match(capture, /stale residual: probe step/, 'an arm needs a residual probe newer than its switch');

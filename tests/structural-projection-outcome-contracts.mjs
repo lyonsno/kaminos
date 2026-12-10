@@ -3,8 +3,8 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import * as structuralAssay from '../structural-source-assay-core.mjs';
-import { compileAssetArrivalProjections } from '../asset-arrival-projection-compiler-core.mjs';
+import * as structuralAssay from '../tools/structural-source-assay-core.mjs';
+import { compileAssetArrivalProjections } from '../tools/asset-arrival-projection-compiler-core.mjs';
 import { createPng } from './png-fixture.mjs';
 
 const assay = JSON.parse(await readFile(

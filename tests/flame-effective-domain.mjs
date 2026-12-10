@@ -1,15 +1,15 @@
 // kaminos-test: node
-import {integralReconstructionSettings} from '../volume-integral-reconstruction.mjs';
-import {reconstructionSourceChanges} from '../volume-reconstruction-pause.mjs';
-import {rayHistorySettings} from '../volume-history-allocation.mjs';
+import {integralReconstructionSettings} from '../src/volume-integral-reconstruction.mjs';
+import {reconstructionSourceChanges} from '../src/volume-reconstruction-pause.mjs';
+import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
-import {resolveAmbientBoundary} from '../volume-ambient-boundary.mjs';
+import {resolveAmbientBoundary} from '../src/volume-ambient-boundary.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
-import{flamePoseInDomain,flamePoseToDomain,normalizeFlameEmitterPose,immersedControlsForFlamePose,flameDomainTranslationForAcceptedPose,effectiveFlameDomainControls}from'../scene-flame-emitter.mjs';
+import{flamePoseInDomain,flamePoseToDomain,normalizeFlameEmitterPose,immersedControlsForFlamePose,flameDomainTranslationForAcceptedPose,effectiveFlameDomainControls}from'../src/scene-flame-emitter.mjs';
 import{buildSceneDocument,planSceneRestore}from'../scene-persistence-core.js';
-import{applyVolumeEmitterFamilyRuntime}from'../volume-emitter-runtime.mjs';
-import{gridTuningPlan}from'../volume-grid-tuning.mjs';
-import{resolveWorldCalibration}from'../volume-world-calibration.mjs';
+import{applyVolumeEmitterFamilyRuntime}from'../src/volume-emitter-runtime.mjs';
+import{gridTuningPlan}from'../src/volume-grid-tuning.mjs';
+import{resolveWorldCalibration}from'../src/volume-world-calibration.mjs';
 import{resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveGridHeight,gridShapeAdmission,resolveImmersedSourceConfig,resolveDisplayReconstruction}from'../volume-core.js';
 const html=readFileSync(process.env.KAMINOS_HEIGHT_PAGE_SOURCE||new URL('../index.html',import.meta.url),'utf8'),grab=name=>{const at=html.indexOf(`function ${name}(`);return html.slice(at,html.indexOf('\n}',at)+2);};
 const primary=html.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0];

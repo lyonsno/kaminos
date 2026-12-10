@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { flamePresetForLocalControls } from '../flame-authoring.mjs';
-import { flamePoseToDomain } from '../scene-flame-emitter.mjs';
+import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
+import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
 import {
   describeVolumeSettingsLibraryPublication,
   describeVolumeSettingsPresetProjection,
@@ -13,7 +13,7 @@ import {
   volumeSettingsPresetAppliedDifferences,
   validateVolumeSettingsPresetDocument,
   volumeSettingsPresetLabelReuseBlock,
-} from '../volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 // A basin loaded from another branch or an older schema is never changed
 // silently: the page keeps the server's projection on its receipt and says

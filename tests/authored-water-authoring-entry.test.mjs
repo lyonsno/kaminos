@@ -1,12 +1,12 @@
 // kaminos-test: node
-import {createAuthoredWaterFeature} from '../authored-water-feature.mjs';
+import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../local-liquid-setup.mjs';
-import {resolveAuthoredWaterSampling} from '../authored-water-drop.mjs';
+import {normalizeLocalLiquidSetup,defaultLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
+import {resolveAuthoredWaterSampling} from '../src/authored-water-drop.mjs';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function actual(name){const a=source.indexOf('async function '+name+'(');assert.ok(a>=0);const b=source.indexOf('\n}',a);return source.slice(a,b+2);}
 test('ordinary Add Water emitter creates a continuous source',async()=>{

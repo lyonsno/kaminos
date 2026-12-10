@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assessControlledStepSequence } from '../volume-controlled-step-sequence-contract.mjs';
+import { assessControlledStepSequence } from '../src/volume-controlled-step-sequence-contract.mjs';
 
 const frame = (index, before, after, session = 'browser-a') => ({
   sameBrowserSessionId: session,

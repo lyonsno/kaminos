@@ -20,7 +20,7 @@ try {
   writeFileSync(screenshotPath, 'stale-prior-run');
 
   const result = spawnSync(process.execPath, [
-    join(root, 'volume-cockpit-layout-witness.mjs'),
+    join(root, 'tools/volume-cockpit-layout-witness.mjs'),
     '--expected-repo-root', root,
     '--expected-commit', 'a'.repeat(40),
     '--expected-layout-store', layoutStore,

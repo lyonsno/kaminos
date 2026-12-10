@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogDebrisGpu} from '../log-debris-gpu.mjs';
+import {createLogDebrisGpu} from '../src/log-debris-gpu.mjs';
 globalThis.GPUBufferUsage={STORAGE:128,COPY_DST:8,COPY_SRC:4,UNIFORM:64};globalThis.GPUTextureUsage={STORAGE_BINDING:8,TEXTURE_BINDING:4,COPY_DST:2};
 const make=spec=>({...spec,createView:()=>({}),destroy(){}});
 const device={createShaderModule:()=>({getCompilationInfo:async()=>({messages:[]})}),createComputePipelineAsync:async()=>({getBindGroupLayout:()=>({})}),createBuffer:make,createTexture:make,queue:{writeBuffer(){},writeTexture(){}}};

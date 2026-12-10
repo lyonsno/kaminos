@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../fire-shadow-scene-settings.mjs';
+import {readFireShadowSceneSettings,fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
 const state={pointCount:4,pointSampling:'paired',shadowResolution:36,blockerSamples:4,filterSamples:2,
   shadowSampling:'complementary',shadowSoftness:1.7,shadowImplementation:'shared',shadowGrain:'world',shadowWorldCellSize:.031};
 const route=fireShadowSceneRoute(state),restored=readFireShadowSceneSettings(new URLSearchParams(route));

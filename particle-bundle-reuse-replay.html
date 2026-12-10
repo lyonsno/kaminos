@@ -32,7 +32,7 @@ canvas,img{display:block;width:100%;background:#000}canvas{image-rendering:pixel
 <p id="status" aria-live="polite">Loading recorded native material…</p>
 <p id="coverageNote">The blue checkerboard marks an unknown light prefix: at least one upstream section lacked transported coverage. A black cell has a valid prediction of little or no light. All panels use the same exposure.</p>
 <script type="module">
-import {validateBundleReplay} from './particle-bundle-reuse.mjs';
+import {validateBundleReplay} from './src/particle-bundle-reuse.mjs';
 const get=id=>document.getElementById(id),status=get('status'),step=get('step'),plane=get('plane'),projection=get('projection'),play=get('play'),density=get('density');
 let tape,timer;
 async function load(){

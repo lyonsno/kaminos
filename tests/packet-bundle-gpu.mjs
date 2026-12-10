@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
-import {createPacketBundleTransport,finitePacketBundle,PACKET_BUNDLE_WGSL} from '../volume-packet-bundle.mjs';
+import {createPacketBundleTransport,finitePacketBundle,PACKET_BUNDLE_WGSL} from '../src/volume-packet-bundle.mjs';
 
 test('native finite bundle integrates current intrinsic source and foreground extinction together',async()=>{
  await withKaminosGpu(async({device:d})=>{

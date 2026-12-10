@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {PARTICLE_STATE_WGSL,PARTICLE_KERNEL_WGSL,particleKernelNormalization} from '../volume-particle-state.mjs';
+import {PARTICLE_STATE_WGSL,PARTICLE_KERNEL_WGSL,particleKernelNormalization} from '../src/volume-particle-state.mjs';
 test('actual carried reaction consumes both reactants and produces heat and soot',async()=>{
  await withKaminosGpu(async ctx=>{
   const [r]=await evalWgslBatch(ctx,{preamble:PARTICLE_STATE_WGSL,argTypes:[],returnType:'vec4<f32>',body:'return particleCompositionBurn(vec4<f32>(1,1,0,3),1.0,vec4<f32>(3,6,.15,.75),vec4<f32>(8,1000,.25,1000)).state;',inputs:[[]]});

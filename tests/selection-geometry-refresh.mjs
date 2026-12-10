@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {registerPresentedSurface} from '../scene-presented-surface.mjs';
-import {createSelectionFeedback} from '../scene-selection-feedback.mjs';
+import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
+import {createSelectionFeedback} from '../src/scene-selection-feedback.mjs';
 const feedback=createSelectionFeedback.maskProxies(new THREE.Scene(),{selected:new THREE.MeshBasicMaterial(),active:new THREE.MeshBasicMaterial(),camera:new THREE.PerspectiveCamera()}),root=new THREE.Group(),oldGeometry=new THREE.BoxGeometry(),mesh=new THREE.Mesh(oldGeometry);root.add(mesh);
 const rows=[{id:'creature',object:root}];feedback.update(rows,['creature']);const proxy=feedback.pairs()[0].proxy;assert.equal(proxy.geometry,oldGeometry);
 const replacement=new THREE.SphereGeometry();mesh.geometry=replacement;feedback.update(rows,['creature']);

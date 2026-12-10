@@ -2,9 +2,9 @@
 // Slice: a plane cuts the selected faces, the mesh splits where the cut separates it,
 // both openings are capped, and the smaller piece becomes the new part.
 import assert from 'node:assert/strict';
-import {encodeGlb,parseGlb,readTrianglePrimitives} from '../poly-glb-io.mjs';
-import {buildPolyMesh,polyMeshCensus} from '../poly-mesh-core.mjs';
-import {moveOrigin,separateSelection,sliceSelection} from '../poly-separate-selection.mjs';
+import {encodeGlb,parseGlb,readTrianglePrimitives} from '../src/poly-glb-io.mjs';
+import {buildPolyMesh,polyMeshCensus} from '../src/poly-mesh-core.mjs';
+import {moveOrigin,separateSelection,sliceSelection} from '../src/poly-separate-selection.mjs';
 
 // A closed column, 1 x 2 x 1, with a ring of vertices at y = 0, 1 and 2.
 const ring=y=>[[0,y,0],[1,y,0],[1,y,1],[0,y,1]],positions=Float32Array.from([0,1,2].flatMap(y=>ring(y).flat())),indices=[];

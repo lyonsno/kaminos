@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {defaultLocalLiquidSetup,localLiquidInletPacket,LOCAL_LIQUID_EMITTER_SCHEMA,LOCAL_LIQUID_EMITTER_CAPACITY} from '../local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord,normalizeLocalLiquidSceneDocument,localLiquidRuntimeSourceState} from '../local-liquid-scene-object.mjs';
-import {authoredDropSetup} from '../authored-water-host.mjs';
+import {defaultLocalLiquidSetup,localLiquidInletPacket,LOCAL_LIQUID_EMITTER_SCHEMA,LOCAL_LIQUID_EMITTER_CAPACITY} from '../src/local-liquid-setup.mjs';
+import {createLocalLiquidEmitterSceneRecord,normalizeLocalLiquidSceneDocument,localLiquidRuntimeSourceState} from '../src/local-liquid-scene-object.mjs';
+import {authoredDropSetup} from '../src/authored-water-host.mjs';
 const finite=Array.from({length:6},(_,i)=>createLocalLiquidEmitterSceneRecord({id:'drop-'+i,transform:{position:[-1.5+i*.6,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.5,samplesPerUnit:32}}}));
 const setup=defaultLocalLiquidSetup();
 assert.equal(authoredDropSetup(finite).solver.particleCount,24576);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {cloneSceneRadianceMaterial} from '../scene-radiance.mjs';
+import {cloneSceneRadianceMaterial} from '../src/scene-radiance.mjs';
 
 const library=new THREE.StandardNodeLibrary();
 for(const Material of [THREE.MeshStandardMaterial,THREE.MeshPhysicalMaterial]) {

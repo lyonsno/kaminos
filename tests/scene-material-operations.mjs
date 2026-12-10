@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createSceneMaterials} from '../scene-material-recipes.mjs';
-import {sceneMaterialPrograms} from '../scene-material-programs.mjs';
-const module=await import('../scene-material-operations.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../scene-material-operations.mjs',import.meta.url).href)throw error;return {};});
+import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
+import {sceneMaterialPrograms} from '../src/scene-material-programs.mjs';
+const module=await import('../src/scene-material-operations.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND'||error.url!==new URL('../src/scene-material-operations.mjs',import.meta.url).href)throw error;return {};});
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 function fixture(extra={}){
  assert.equal(typeof module.createSceneMaterialOperations,'function','ordinary material operations must be reusable without constructing the DOM inspector');

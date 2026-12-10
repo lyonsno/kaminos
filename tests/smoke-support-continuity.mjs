@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {smokeSupportWeight} from '../scene-smoke-reconstruction.mjs';
+import {smokeSupportWeight} from '../src/scene-smoke-reconstruction.mjs';
 // Positive compact tents: a donor cannot influence a point outside its certified
 // clear box. At its boundary the contribution approaches zero continuously.
 for(const radius of [.1,.5,1]){

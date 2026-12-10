@@ -8,7 +8,7 @@ import {computeBoundsTree, acceleratedRaycast} from 'three-mesh-bvh';
 // Many rays against a 125k-triangle burner: raycast through a BVH.
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
-import {BURNER_DEFAULTS, burnerRings, createAnnularBurner, createAnnularBurnerCaster, annularBurnerCasterKey} from '../annular-burner.mjs';
+import {BURNER_DEFAULTS, burnerRings, createAnnularBurner, createAnnularBurnerCaster, annularBurnerCasterKey} from '../src/annular-burner.mjs';
 
 const triangles = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 // The detailed burner as shown, without its bolts (the caster leaves those decorative bumps out).

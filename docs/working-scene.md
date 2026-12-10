@@ -1,6 +1,6 @@
 # Working scene ownership
 
-`working-scene.mjs` owns the running page's authored membership, group topology,
+`src/working-scene.mjs` owns the running page's authored membership, group topology,
 selection, arrival lifetime and retained membership roots. The page constructs
 one instance and supplies the existing authoring and Workbench adapters with
 its operations. Independent instances do not share state.
@@ -25,7 +25,7 @@ existing chronological edit ledger drops its last reference,
 live. Workbench removal uses its existing scoped disposer so borrowed geometry,
 materials and textures remain with their owner.
 
-`scene-membership-operations.mjs` owns admission, individual removal/insertion history,
+`src/scene-membership-operations.mjs` owns admission, individual removal/insertion history,
 retained-root restoration, group/selection recovery and owner-session removal.
 The page supplies source loading, root behavior and typed domain adapters,
 then attaches the existing chronological edit ledger. UI removal, generated
@@ -37,7 +37,7 @@ changing a type whitelist inside the membership algorithm.
 Constructed records enter through `admit(record, {index, activate, group})`.
 Admission checks identity through the working-scene owner before navigation,
 grouping or selection effects. Domain constructors still own their roots and
-mounting. `scene-object-record.mjs` builds generic registration metadata using
+mounting. `src/scene-object-record.mjs` builds generic registration metadata using
 the existing domain validators; it does not mount or register the root.
 `reconstruct(record, context)` restores a retained root or uses the source
 adapter, then reapplies its saved properties and completes domain publication without creating a history entry
@@ -49,12 +49,12 @@ selection recovery. Ordinary imports, Workbench registration and authored
 camera/light/procedural mounts consume the same admission operation.
 
 The composition page still connects domain adapters, render invalidation and UI
-projection. `scene-lifecycle.mjs` owns whole-scene clear/replacement and temporary
+projection. `src/scene-lifecycle.mjs` owns whole-scene clear/replacement and temporary
 preview suspension/return. Domain teardown, loading and presentation remain page
 adapters. Replacement preserves latest-request admission, releases partial loads
 on failure and restores topology/selection after construction. Empty documents
 use the same replacement path. Compound authored edits
-use `scene-membership-batch.mjs`: capture/validation, multi-removal, group and
+use `src/scene-membership-batch.mjs`: capture/validation, multi-removal, group and
 selection duplication, rollback and post-await topology reconciliation. It
 reuses individual reconstruction, including typed light/camera attachments.
 The page supplies domain property application and simulation-context recovery;
@@ -71,7 +71,7 @@ Workbench-removal integration tests import the actual operation service and
 owner with their explicit adapters. Browser exercise remains necessary to assess the composed editor.
 
 Compound membership history separates reconstructible records from live-only
-references through `scene-membership-history.mjs`. It uses the same reloadability
+references through `src/scene-membership-history.mjs`. It uses the same reloadability
 criterion as individual object membership history. Undo/Redo restores the
 reconstructible records; current live-only roots and their group relationships
 remain under their owner. Their evolving transforms/materials are not copied into
@@ -86,7 +86,7 @@ facility for evolved experiment state.
 
 ## Saved scene access across checkouts
 
-Load and Generate's kiln chooser use `scene-library-client.mjs` to browse the
+Load and Generate's kiln chooser use `src/scene-library-client.mjs` to browse the
 same local scene store and other configured stores. Choosing another store's
 scene imports an ordinary local copy and its available mesh/basin dependencies;
 the original stays untouched. Generate's Browse files option retains a fresh

@@ -5,9 +5,9 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {Worker as NodeWorker} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
-import * as arrival from '../asset-arrival.mjs';
-import {findRestingPlanes,chooseLevelingPlane,levelingWorldDelta} from '../asset-resting-plane.mjs';
-import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival,prepareAssetGeometryOffThread,prepareAssetBoundsOffThread,createAssetBoundsCache} from '../asset-geometry-preparation.mjs';
+import * as arrival from '../src/asset-arrival.mjs';
+import {findRestingPlanes,chooseLevelingPlane,levelingWorldDelta} from '../src/asset-resting-plane.mjs';
+import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival,prepareAssetGeometryOffThread,prepareAssetBoundsOffThread,createAssetBoundsCache} from '../src/asset-geometry-preparation.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const section=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
 function model(){

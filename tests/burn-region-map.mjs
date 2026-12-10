@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as core from '../burn-structure-core.mjs';
+import * as core from '../src/burn-structure-core.mjs';
 
 assert.equal(typeof core.mapBurnRegions,'function','Live fracture needs stable ownership of the original material cells');
 const material={bounds:{min:[0,0,0],max:[2,2,2]},dimensions:[2,2,2],initial:new Uint32Array(8).fill(1)};

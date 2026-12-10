@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
-import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../volume-runtime-control-values.mjs';
+import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../src/volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

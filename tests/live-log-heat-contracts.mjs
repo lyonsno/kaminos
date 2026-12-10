@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
-import {checkLiveLogFrame,stepLiveLogThermal,LIVE_LOG_HEAT_IDENTITY} from '../live-log-heat-core.mjs';
-import {BURN_TABLE_ASSET} from '../burn-table-core.mjs';
+import {checkLiveLogFrame,stepLiveLogThermal,LIVE_LOG_HEAT_IDENTITY} from '../src/live-log-heat-core.mjs';
+import {BURN_TABLE_ASSET} from '../src/burn-table-core.mjs';
 
 test('local heat accumulates damage, then cools without erasing its history',()=>{
   let state=[0,0,0,0];for(let i=0;i<600;i++)state=stepLiveLogThermal(state,1,1/60);
@@ -37,7 +37,7 @@ async function fixture({fire,inspection}={}){
     createLogGasSourceGpu:async()=>{let enabled=true;return {descriptor:{},read:()=>({enabled}),reset(){},dispose(){},setEnabled(value){if(typeof value!=='boolean')throw Error('Wood fuel feed requires a boolean');enabled=value;}};},
     createLogBurnIndicator:()=>({dispose(){}}),createLiveLogHeatGpu:async()=>field(),createBurnMaterial:()=>({material:new THREE.MeshStandardNodeMaterial(),setView(){},update(){},read:()=>({}),dispose(){}})};
   vm.createContext(context);
-  const source=fs.readFileSync(new URL('../live-log-experiment.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');
+  const source=fs.readFileSync(new URL('../src/live-log-experiment.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');
   vm.runInContext(source+'\nglobalThis.create=createLiveLogExperiment;',context);
   const experiment=await context.create({record:e=>events.push(e),host:{fire,inspection,scene:{ready:Promise.resolve(),renderer:()=>({backend:{device}}),load:async()=>model,objects:()=>registry,dirty(){},onFrame(fn){frames.add(fn);return ()=>frames.delete(fn);},enterWorkbench(){},frame(){},select(){}},volume:{ready:Promise.resolve(),get:()=>runtime,burner(value){burner=value;}}}});
   return {experiment,events,canvas,fail(message){error=message;active=false;for(const frame of frames)frame();},read:()=>({active,paused,burner,reset,disposed,consumer,subscriptions:frames.size}),remove:()=>{registry=[];},step(){steps++;consumer?.encode({}, {dt:1/60});}};

@@ -4,9 +4,9 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
-const witnessPath = join(root, 'motion-witness.mjs');
+const witnessPath = join(root, 'tools/motion-witness.mjs');
 
-assert.ok(existsSync(witnessPath), 'motion-witness.mjs must provide a reusable motion-agency witness');
+assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must provide a reusable motion-agency witness');
 
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /kaminos_motion_agency=1/, 'motion witness defaults to the Kaminos motion-agency route');

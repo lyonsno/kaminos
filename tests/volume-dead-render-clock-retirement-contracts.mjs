@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const emitterBasis = readFileSync(new URL('../volume-emitter-basis.mjs', import.meta.url), 'utf8');
+const emitterBasis = readFileSync(new URL('../src/volume-emitter-basis.mjs', import.meta.url), 'utf8');
 
 function assertDeadRenderClockRetired(source) {
   const updateUniforms = balancedWgslBlock(source, 'function updateUniforms(now)', {

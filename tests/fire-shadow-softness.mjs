@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
-import {penumbraAngularRadius,receiverPlaneDistance} from '../fire-shadow-filter.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
+import {penumbraAngularRadius,receiverPlaneDistance} from '../src/fire-shadow-filter.mjs';
 const {vec3}=THREE.TSL;
 const options={renderer:{},scene:{},sourceNode:vec3(0),receiverNode:vec3(0,0,4),normalNode:vec3(0,0,-1)};
 for(const shadowSoftness of [-1,NaN,Infinity])assert.throws(()=>createFireLightFieldShadow({...options,shadowSoftness}),/softness/);

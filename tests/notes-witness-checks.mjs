@@ -4,8 +4,8 @@
 // a printed thread (review F5).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {followUpsDelivered} from '../notes-witness-checks.mjs';
-import {NOTES_SCHEMA, describeNote, foldNotes} from '../notes-core.mjs';
+import {followUpsDelivered} from '../src/notes-witness-checks.mjs';
+import {NOTES_SCHEMA, describeNote, foldNotes} from '../src/notes-core.mjs';
 
 const AGENT = 'notes-witness-agent';
 const ROOT = 'kn-000000000000', ANSWER = 'kn-0000000000aa', FIRST = 'kn-111111111111', SECOND = 'kn-222222222222';

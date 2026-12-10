@@ -25,7 +25,7 @@ const activeCore = core.replace(
   '/* explicit retired-control compatibility boundary */\n',
 );
 const cockpit = read('index.html');
-const kilnAdapter = read('kiln-volume-fire-adapter.mjs');
+const kilnAdapter = read('src/kiln-volume-fire-adapter.mjs');
 const schemaV1 = JSON.parse(read('volume-settings-preset-schema-v1.json'));
 const schemaV2 = JSON.parse(read('volume-settings-preset-schema-v2.json'));
 

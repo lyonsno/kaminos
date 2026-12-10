@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { admitFrameOnlySource, verifyFrameOnlyReadback } from '../volume-frame-only-contract.mjs';
+import { admitFrameOnlySource, verifyFrameOnlyReadback } from '../tools/volume-frame-only-contract.mjs';
 
 const presetId = `vsp-${'a'.repeat(64)}`;
 const url = `http://127.0.0.1:18447/?kaminos_volume_smoke=1&settings_preset=${presetId}&settings_preset_authority=shared-volume-settings-preset-v2`;

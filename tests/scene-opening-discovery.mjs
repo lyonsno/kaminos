@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chooseSavedSceneFromLibrary} from '../scene-library-client.mjs';
+import {chooseSavedSceneFromLibrary} from '../src/scene-library-client.mjs';
 test('Load mounts a cancellable chooser before discovery or document reads finish',async()=>{
  let mounted=false; const reads=[];
  const c={

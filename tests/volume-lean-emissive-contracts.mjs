@@ -6,7 +6,7 @@ import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /override LEAN_EMISSIVE_RAYMARCH: bool = false;/,
   'emissive rendering must have an independently selectable optimized pipeline');
-const { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL } = await import('../volume-raymarch-sampling.mjs');
+const { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL } = await import('../src/volume-raymarch-sampling.mjs');
 const valid = { physicalColorMode: 2, presentationMode: 'beauty' };
 assert.equal(leanEmissiveRaymarchAdmission(valid).eligible, true);
 for (const mutation of [

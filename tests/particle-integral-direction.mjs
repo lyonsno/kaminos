@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {Matrix4,Scene,Vector3} from '../lib/three.core.js';
-import {checkedParticleInspectionView,particleInspectionProjection} from '../volume-particle-inspection.mjs';
+import {checkedParticleInspectionView,particleInspectionProjection} from '../src/volume-particle-inspection.mjs';
 import {createParticleIntegralDirection} from '../experiments/particle-integral-direction.mjs';
 const view={position:[0,0,5],target:[0,0,0],up:[0,1,0],fov:50,near:.1,far:100,zoom:1};
 test('a rejected integral direction stays disabled on subsequent frames',async()=>{
@@ -30,7 +30,7 @@ test('one native scene transform drives all optical receivers independently from
 });
 
 import {buildSceneDocument} from '../scene-persistence-core.js';
-import {defaultSceneRecordOperations} from '../scene-record-operations.mjs';
+import {defaultSceneRecordOperations} from '../src/scene-record-operations.mjs';
 test('native optical handles stay selectable but their pose is saved only in the experiment setup',()=>{
  const helper={id:'arrow',type:'experiment',source:'optical-particles:integral-direction',fileName:'Integral direction'};
  assert.equal(defaultSceneRecordOperations.reloadable(helper),false,'the editor helper is not an independent scene asset');

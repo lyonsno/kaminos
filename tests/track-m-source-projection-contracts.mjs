@@ -10,7 +10,7 @@ import {
   TRACK_M_BLENDER_EXTRACTION_SCHEMA,
   TRACK_M_SOURCE_PROJECTION_FAILURE_SCHEMA,
   compileTrackMSourceProjection,
-} from '../track-m-source-projection-core.mjs';
+} from '../tools/track-m-source-projection-core.mjs';
 
 const SOURCE_SHA256 = 'a'.repeat(64);
 const MATRIX = [

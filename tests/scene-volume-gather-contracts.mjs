@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildTriangleVisibility } from '../scene-light-visibility.mjs';
-import { integrateVolumeRay, lightingDirections, receiverDispatch, volumeGatherPlan } from '../scene-volume-gather.mjs';
+import { buildTriangleVisibility } from '../src/scene-light-visibility.mjs';
+import { integrateVolumeRay, lightingDirections, receiverDispatch, volumeGatherPlan } from '../src/scene-volume-gather.mjs';
 
 assert.deepEqual(receiverDispatch(65535*64+1,65535),[65535,2]);
 assert.deepEqual(receiverDispatch(65,65535),[2,1]);

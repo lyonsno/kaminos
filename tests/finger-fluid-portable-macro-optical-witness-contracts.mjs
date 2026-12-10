@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const witness = readFileSync(
-  new URL('../finger-fluid-portable-macro-optical-witness.mjs', import.meta.url),
+  new URL('../tools/finger-fluid-portable-macro-optical-witness.mjs', import.meta.url),
   'utf8',
 );
 

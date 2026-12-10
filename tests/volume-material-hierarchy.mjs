@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {MaterialHierarchy, validateAllocation, detailUtility, materialImportance, restrictBrick, prolongBrick, predictDemand} from '../volume-material-hierarchy.mjs';
+import {MaterialHierarchy, validateAllocation, detailUtility, materialImportance, restrictBrick, prolongBrick, predictDemand} from '../src/volume-material-hierarchy.mjs';
 assert.equal(detailUtility(3,0),3);
 assert.ok(detailUtility(3,2)<detailUtility(3,.2));
 assert.throws(()=>validateAllocation({budget:-1}),/budget/);

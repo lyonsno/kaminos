@@ -12,7 +12,7 @@ const witnessSource = readFileSync(
   'utf8',
 );
 const witnessRunnerSource = readFileSync(
-  new URL('../finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
+  new URL('../tools/finger-fluid-moving-hill-support-witness.mjs', import.meta.url),
   'utf8',
 );
 

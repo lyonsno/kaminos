@@ -1,6 +1,6 @@
 import {StorageBufferAttribute} from '../../lib/three.webgpu.js';
 import {storage,Fn,wgslFn,instanceIndex,uint} from '../../lib/three.tsl.js';
-import {transportDualQuaternions} from '../../hindquarter-live-core.mjs';
+import {transportDualQuaternions} from '../../src/hindquarter-live-core.mjs';
 import {prepareGpuSkin,prepareGpuPhysicalEmbedding} from './gpu-skin-data.mjs';
 
 const deform=wgslFn(`fn dense_dq(v:u32, channels:u32, treeSigns:u32,

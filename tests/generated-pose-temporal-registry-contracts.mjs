@@ -11,7 +11,7 @@ import {
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
 const indexPath = join(root, 'index.html');
-const witnessPath = join(root, 'motion-witness.mjs');
+const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 assert.ok(existsSync(registryPath), 'Kaminos must ship a generated-pose temporal clip registry fixture');
 const registry = normalizeGeneratedPoseTemporalRegistry(JSON.parse(readFileSync(registryPath, 'utf8')));

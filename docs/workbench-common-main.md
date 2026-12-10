@@ -187,10 +187,10 @@ Experiment controls occupy the shared left surface. Existing Selection/Scene, li
 
 ## Environment parameter ownership
 
-The accepted HDR environment recipe lives in `scene-environment-state.mjs`.
+The accepted HDR environment recipe lives in `src/scene-environment-state.mjs`.
 Per-map exposure, intensity, rotation and background grading are retained there;
 map-background visibility is shared across map choices. Controls project and edit
-that state through `scene-environment-controls.mjs`. Unsubmitted numeric drafts
+that state through `src/scene-environment-controls.mjs`. Unsubmitted numeric drafts
 are not inputs to scene saving, preference capture, history or newly loaded materials.
 The existing `environment` scene-document fields and browser-local settings format
 remain supported. Older document defaults keep their existing interpretation.
@@ -210,7 +210,7 @@ it edits flame-camera EV; otherwise it edits the independent environment multipl
 The independent multiplier survives matching and environment recall. UI bounds
 expand to display valid stored recipes without rounding their accepted values.
 
-Ambient occlusion uses `scene-ao-state.mjs` for accepted enable, strength, radius,
+Ambient occlusion uses `src/scene-ao-state.mjs` for accepted enable, strength, radius,
 scale, thickness and falloff. The native controls and `@parameter:ao-toggle`,
 `@parameter:ao-intensity`, `@parameter:ao-radius`, `@parameter:ao-scale`,
 `@parameter:ao-thickness` and `@parameter:ao-falloff` history targets edit that same
@@ -243,7 +243,7 @@ const stop = registerViewportComparison(renderer, variants.length, (index, draw)
 
 The ordinary WebGPU scene pipeline renders each variant and copies its center pixels after the editor overlays and display transform. It costs one native scene render per pane. The rest of the application ticks once. The crop mapping also supplies canvas picks and drag deltas. Keep HTML controls outside the repeated image. Check a visually distinctive feature in each pane against that variant rendered alone, with edit wires both off and on. Shared outlines alone cannot tell whether two variants accidentally sampled the same cached color.
 
-The enamel implementation shows how to include an accumulated path-traced reference. The reusable point and camera controls accept a mesh, a perspective camera, the session's view accessors, and an owner-supplied setup link. Save the pair with the experiment inputs, and clear it when the source geometry changes. [Viewport comparison](../viewport-comparison.mjs) · [Enamel example](../experiments/coating-field/live-comparison.mjs) · [Point and view pair](../surface-view-pair.mjs) · [Shared controls](../surface-view-pair-controls.mjs)
+The enamel implementation shows how to include an accumulated path-traced reference. The reusable point and camera controls accept a mesh, a perspective camera, the session's view accessors, and an owner-supplied setup link. Save the pair with the experiment inputs, and clear it when the source geometry changes. [Viewport comparison](../src/viewport-comparison.mjs) · [Enamel example](../experiments/coating-field/live-comparison.mjs) · [Point and view pair](../src/surface-view-pair.mjs) · [Shared controls](../src/surface-view-pair-controls.mjs)
 
 ### Experiments in the worker viewport
 

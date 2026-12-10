@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultSceneRecordOperations as records} from '../scene-record-operations.mjs';
+import {defaultSceneRecordOperations as records} from '../src/scene-record-operations.mjs';
 
 const record=()=>({id:'ash-1',type:'retained-ash',source:'kaminos:retained-ash',label:'Ash',transform:{position:[2,0,-3],rotation:[0,0,0],scale:[1,1,1]},ash:{schema:'kaminos.ash-object.v1',width:3.84,depth:3.84,height:1.6,cellSize:.04,initialDepth:.08,paused:false,emitting:false,rate:.008,spread:.24,sourcePosition:[0,1.15,0],checkpoint:null}});
 test('native scene record retains ash setup and evolved state and is reloadable',()=>{
@@ -58,7 +58,7 @@ test('corrected scene collision permits checkpoint without losing retained or fa
 });
 
 test('ash payload synchronization preserves the current authored name',async()=>{
- const {createSceneRecordOperations}=await import('../scene-record-operations.mjs');
+ const {createSceneRecordOperations}=await import('../src/scene-record-operations.mjs');
  const object=await createAshSceneObject({record:record(),readObjects:()=>[],createPatch:async()=>({root:new Group(),syncScene(){},deposit:async()=>{},read:()=>({}),snapshot:async()=>({schema:'kaminos.tiled-ash.v1',values:[.4]}),dispose(){}})});
  await object.initialize();const entry={...record(),object:object.root,label:'Kiln aftermath'};
  object.root.userData.kaminosSceneObject.label=entry.label;
@@ -185,8 +185,8 @@ test('createAshCollisionRecords restores beauty LODs and excludes kaminosBeautyL
 
 test('review WO1: createAshCollisionRecords substitutes cellSize-matched stunt-double rung via resolveObstacle instead of hashing full hero mesh',async()=>{
  const THREE=await import('../lib/three.core.js');
- const {createSceneColliderCollection}=await import('../scene-collider.mjs');
- const {createGiProxyRegistry}=await import('../scene-gi-proxies.mjs');
+ const {createSceneColliderCollection}=await import('../src/scene-collider.mjs');
+ const {createGiProxyRegistry}=await import('../src/scene-gi-proxies.mjs');
 
  const HERO_SHA='a'.repeat(64);
  const TIER_500='b'.repeat(64);
@@ -309,8 +309,8 @@ test('selectAshCollisionLod chooses stunt-double tiers by cell width while rejec
 });
 
 import * as THREE from '../lib/three.core.js';
-import {createGiProxyRegistry} from '../scene-gi-proxies.mjs';
-import {createSceneBeautyLodController} from '../scene-lod-budget.mjs';
+import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {createSceneBeautyLodController} from '../src/scene-lod-budget.mjs';
 test('ash scene object prepares and consumes stunt-double collision rungs across initialize, repetition, vertex warp, and regrid',async()=>{
  const heroSha='f'.repeat(64);
  const scene=new Group();
@@ -427,7 +427,7 @@ test('ash scene object prepares and consumes stunt-double collision rungs across
 });
 
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {BURNER_DEFAULTS,createAnnularBurner} from '../annular-burner.mjs';
+import {BURNER_DEFAULTS,createAnnularBurner} from '../src/annular-burner.mjs';
 test('annular burner procedural meshes collapse 29 beauty sub-meshes into a single analytic ring collider (or caster proxy when vertex-warped)',()=>{
  const ashRoot=new Group();
  const burner=createAnnularBurner(THREE,mergeGeometries,BURNER_DEFAULTS);

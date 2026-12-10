@@ -17,7 +17,7 @@ import {
   buildTrackMEvidencePlan,
   hashBytes,
   validateTrackMEvidenceOutcome,
-} from '../track-m-evidence-bundle-core.mjs';
+} from '../tools/track-m-evidence-bundle-core.mjs';
 
 const H = {
   asset: '0'.repeat(64),

@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {buildOpticalHierarchy,refineOpticalHierarchy} from '../volume-optical-refinement.mjs';
-import {regionalTransferError} from '../volume-optical-region.mjs';
-import {constantTransfer,integrateProbes} from '../volume-optical-trace.mjs';
+import {buildOpticalHierarchy,refineOpticalHierarchy} from '../src/volume-optical-refinement.mjs';
+import {regionalTransferError} from '../src/volume-optical-region.mjs';
+import {constantTransfer,integrateProbes} from '../src/volume-optical-trace.mjs';
 
 const probe=(sigma,e)=>({sigma,emission:[e,-e/4,0],scattered:[0,0,0],flags:[0,0]});
 const hierarchy=probes=>buildOpticalHierarchy(probes,{length:1,rootSpan:32,probeCount:5});

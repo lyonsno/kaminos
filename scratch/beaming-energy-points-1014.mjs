@@ -9,7 +9,7 @@ const report={status:'running',phase:'start',origin,repoRoot:process.cwd(),error
 const write=()=>fs.writeFile(out+'/report.json',JSON.stringify(report,null,2));await write();let browser;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
- const local=await fs.readFile('scene-point-regions.mjs'),served=Buffer.from(await (await fetch(origin+'/scene-point-regions.mjs')).arrayBuffer());
+ const local=await fs.readFile('scene-point-regions.mjs'),served=Buffer.from(await (await fetch(origin+'/src/scene-point-regions.mjs')).arrayBuffer());
  assert.deepEqual(served,local,'served source must equal reviewed checkout');report.moduleSHA256=createHash('sha256').update(served).digest('hex');
  const {chromium}=await import(process.env.KAMINOS_PLAYWRIGHT_MODULE||'playwright');
  report.executable='/Users/noahlyons/.local/state/kaminos/browsers/chrome-for-testing-154.0.8037.92/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
@@ -19,7 +19,7 @@ try{
  report.result=await page.evaluate(async()=>{
   const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.info.isFallbackAdapter||/software|swiftshader/i.test(adapter.info.description))throw Error('native GPU unavailable');
   const device=await adapter.requestDevice();device.pushErrorScope('validation');
-  const {createPointRegions,reducePointRegionsReference}=await import('/scene-point-regions.mjs');
+  const {createPointRegions,reducePointRegionsReference}=await import('/src/scene-point-regions.mjs');
   const cases=[],points=createPointRegions(device,{count:2,partition:'energy'});
   for(const [name,dims]of [['compact',[2,8,2]],['dark',[2,8,2]],['tall',[4,13,4]],['single-layer',[2,8,2]]]){
    const values=new Float32Array(dims.reduce((a,b)=>a*b,4));

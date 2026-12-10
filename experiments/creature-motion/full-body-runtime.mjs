@@ -1,5 +1,5 @@
-import {skinTransport} from '../../hindquarter-live-core.mjs';
-import {registerExportGeometrySnapshot} from '../../scene-export-geometry.mjs';
+import {skinTransport} from '../../src/hindquarter-live-core.mjs';
+import {registerExportGeometrySnapshot} from '../../src/scene-export-geometry.mjs';
 
 // The verified Mushfinger body/weights and same rigid DQ transport, with scene
 // attachment left to Hotwet's owner session. No renderer or frame loop here.

@@ -1,8 +1,8 @@
-import {createSimulationTransport,mountSimulationTransport} from '../../simulation-transport.mjs';
-import {exportLiveFluidSequence} from '../../live-fluid-sequence.mjs';
-import {mountInitialSamplingPreview} from '../../fluid-sampling-preview.mjs';
+import {createSimulationTransport,mountSimulationTransport} from '../../src/simulation-transport.mjs';
+import {exportLiveFluidSequence} from '../../src/live-fluid-sequence.mjs';
+import {mountInitialSamplingPreview} from '../../src/fluid-sampling-preview.mjs';
 import {describeLazarusFiniteSetup,lazarusFiniteSetup,updateLazarusFiniteControls,lazarusFiniteReplayURL} from './contributions.mjs';
-import {targetStep} from '../../finger-fluid-box-clock.mjs';
+import {targetStep} from '../../src/finger-fluid-box-clock.mjs';
 export default {
  id:'lazarus/finite-pbf',title:'PBF · drop, dam break and puddle',
  async create({host,inputs,record}){

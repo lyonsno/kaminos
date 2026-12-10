@@ -1,7 +1,7 @@
 // File-in / receipt-out entry for the same history endpoint used by live runs.
 import fs from 'node:fs/promises';import path from 'node:path';import {createHash} from 'node:crypto';
 import {validateVoxelHistory,validateVoxelFrame,coordinatesBase64} from './voxel-history.js';
-import {verifyAuthoringServer} from '../../scene-authoring-witness-identity.mjs';
+import {verifyAuthoringServer} from '../../tools/scene-authoring-witness-identity.mjs';
 const args=new Map();for(let i=2;i<process.argv.length;i+=2)args.set(process.argv[i],process.argv[i+1]);
 const input=args.get('--input'),out=args.get('--out'),server=args.get('--server'),root=args.get('--repo-root');
 if(!input||!out||!server||!root)throw Error('Use --input history.json --out receipt.json --server URL --repo-root checkout [--asset support.glb]');

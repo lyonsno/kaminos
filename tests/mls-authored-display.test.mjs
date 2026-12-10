@@ -17,7 +17,7 @@ const context={THREE,texture:()=>linear,positionView:{z:{negate:()=>0}},vec4:()=
  createFluidSceneEnvironment:()=>({render(){},view:()=>({}),state:()=>({}),dispose(){}}),localLiquidPresentationPlan:()=>({}),MLS_ROUTE:'mls',MLS_SOURCE:'test',structuredClone,WeakMap,uniform(){},vec3(){},float(){},Fn(){},agxToneMapping(){}};
 vm.createContext(context);
 const load=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replaceAll('export ','');
-vm.runInContext(load('local-liquid-scene-passes.mjs')+load('authored-mls-host.mjs'),context);
+vm.runInContext(load('src/local-liquid-scene-passes.mjs')+load('src/authored-mls-host.mjs'),context);
 const host=await context.createAuthoredMlsHost({renderer,scene:{},camera:{far:100},pipeline:new Pipeline(renderer,outlined),device,initial:{solver:{},sourceIds:[],sourceRecords:[]},makePacket:()=>({}),getDisplayPolicy:()=>({rawOutput:raw,cameraState:{effective:true}}),decorateOutput});
 for(const mode of ['full','proxy','hidden']){host.setPresentation(mode);host.setSceneCamera?.(true,{});draws.length=0;host.render({advance:false});
  assert.equal(draws[0].node,raw,mode+' must capture undecorated scene radiance');assert.equal(draws[0].transform,false);

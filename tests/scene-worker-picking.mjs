@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneWorkerAuthoring} from '../scene-worker-authoring.mjs';
-import {captureSceneWorkerCamera} from '../scene-worker-page.mjs';
-import {registerPresentedSurface} from '../scene-presented-surface.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
+import {captureSceneWorkerCamera} from '../src/scene-worker-page.mjs';
+import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
 const ctx={assertCurrent(){}};
 function fixture(domainGuide=()=>null){
  const scene=createWorkingScene(),hidden=new Set(),camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.z=5;camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);

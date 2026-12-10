@@ -18,7 +18,7 @@ try {
   assert.equal(report.runtime.source.repoRoot,process.cwd());assert.equal(report.runtime.source.commit,report.source);
   report.phase='native-format';await save();
   report.signal=await page.evaluate(async()=>{
-    const {RAY_STEP_TELEMETRY_WGSL,RAY_STEP_SUMMARY_BYTES}=await import('/volume-ray-step-telemetry.mjs');
+    const {RAY_STEP_TELEMETRY_WGSL,RAY_STEP_SUMMARY_BYTES}=await import('/src/volume-ray-step-telemetry.mjs');
     const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('native GPU required');
     const info={vendor:adapter.info.vendor,architecture:adapter.info.architecture};if(/swiftshader|software/i.test(JSON.stringify(info)))throw Error('software GPU');
     const device=await adapter.requestDevice(),errors=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));device.pushErrorScope('validation');

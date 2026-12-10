@@ -1,6 +1,6 @@
 <!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style><script type="importmap">{"imports":{"three":"../lib/three.core.js","three/webgpu":"../lib/three.webgpu.js"}}</script></head><body><script type="module">
 import * as THREE from '../lib/three.webgpu.js';
-import {styleHelperLines} from '../scene-helper-lines.mjs';
+import {styleHelperLines} from '../src/scene-helper-lines.mjs';
 const renderer=new THREE.WebGPURenderer({antialias:false});renderer.setPixelRatio(1);renderer.setSize(128,128);renderer.outputColorSpace=THREE.LinearSRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;document.body.append(renderer.domElement);await renderer.init();
 const scene=new THREE.Scene();scene.background=new THREE.Color().setRGB(.2,.2,.2);
 const camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,10);camera.position.z=3;

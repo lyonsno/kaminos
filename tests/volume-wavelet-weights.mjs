@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as wavelet from '../volume-wavelet-turbulence.mjs';
+import * as wavelet from '../src/volume-wavelet-turbulence.mjs';
 test('strength admits the operator-requested range above four',()=>{
   for(const strength of [4,8,12,16])assert.equal(wavelet.resolveWaveletTurbulence({waveletStrength:strength}).strength,strength);
 });

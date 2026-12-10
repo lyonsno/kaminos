@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {OPTICAL_STEPPING_WGSL} from '../volume-optical-native.mjs';
-import {PARTICLE_SUPPORT_QUADRATURE_WGSL} from '../volume-particle-support-quadrature.mjs';
+import {OPTICAL_STEPPING_WGSL} from '../src/volume-optical-native.mjs';
+import {PARTICLE_SUPPORT_QUADRATURE_WGSL} from '../src/volume-particle-support-quadrature.mjs';
 import {evalWgslBatch,withKaminosGpu} from '../tools/shader-herder.mjs';
 
 test('a held finite smoke support keeps per-ray transfer when split along a material axis',async()=>{

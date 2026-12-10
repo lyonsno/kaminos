@@ -2,7 +2,7 @@ import {BackSide, Box3, DoubleSide, Group, Matrix3, Matrix4, Ray, Vector3} from 
 import {MeshBVH} from '../lib/three-mesh-bvh.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
-import {disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 
 const kiln = '57b5a7501f9fb8bb69ffa8dc1539d190fc6c5924a0d55ac9f9ca743f82a99d1d';
 const timber = '7be0be2857ce5100ffa86f329e4068ba83ebb701c8582e2f982d28e68b8f8bdd';

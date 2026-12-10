@@ -1,23 +1,23 @@
-import {fingerFluidAnalyticalSupportGeometry} from './finger-fluid-support-geometry.mjs';
-export {fingerFluidAnalyticalSupportGeometry} from './finger-fluid-support-geometry.mjs';
-import {applyWorldSpaceNeighbors,WORLD_NEIGHBOR_CONTRACT} from './finger-fluid-world-neighbors.mjs';
-import {boxBoundaryDensitySource} from './finger-fluid-box-fixtures.mjs';
-import {viscosityScale} from './finger-fluid-viscosity-scale.mjs';
-import {composeFingerFluidVelocityReads} from './finger-fluid-velocity-composition.mjs';
-import {RIVER_WGSL, riverSample, sampleRiverTerrain} from './finger-fluid-river-playground.mjs';
-import {readIPBFDampingRecordWords} from './finger-fluid-ipbf-damping-evidence.mjs';
-import {createMaterialControlState, validateMaterialControls, decodeMaterialInputs, PBF_REPULSION_COEFFICIENT} from './finger-fluid-material-controls.mjs';
-import { LOCAL_LIQUID_TRANSPORT_WGSL } from './local-liquid-transport.mjs';
-import { localLiquidOpticalQueryControls, localLiquidHostOpticalInputs, LOCAL_LIQUID_HOST_OPTICAL_QUERY_ROUTE } from './local-liquid-optical-query.mjs';
-import { canPreserveLiquidReleaseEpoch, LIVE_LIQUID_INLET_FLOATS } from './local-liquid-inlet-continuity.mjs';
-import {resolveFingerFluidCohesionModel,resolveFingerFluidCohesionStrength,applyFingerFluidCohesionProfile} from './finger-fluid-cohesion.mjs';
-export {resolveFingerFluidCohesionModel,resolveFingerFluidCohesionStrength,evaluateFingerFluidCohesionPairWeight,evaluateFingerFluidCohesionAcceleration,applyFingerFluidCohesionProfile} from './finger-fluid-cohesion.mjs';
-import {applyFingerFluidDiagnosticDynamics,resolveFingerFluidDiagnosticDynamics,validateFingerFluidDiagnosticPopulation,subdivideDiagnosticPopulation,validateFingerFluidReferenceBox,fingerFluidReferenceBoxSupport} from './finger-fluid-discriminator.mjs';
-export {applyFingerFluidDiagnosticDynamics,validateFingerFluidDiagnosticPopulation} from './finger-fluid-discriminator.mjs';
-import {createAkinciSurfaceShader,AKINCI_REFERENCE_DENSITY} from './finger-fluid-akinci.mjs';
-import {createIPBFGridShader} from './finger-fluid-ipbf-wgsl.mjs';
-import {createIPBFPressureControlState} from './finger-fluid-pressure-controls.mjs';
-export {createIPBFPressureControlState, ipbfBetaForRadius, ipbfPressureReplayURL} from './finger-fluid-pressure-controls.mjs';
+import {fingerFluidAnalyticalSupportGeometry} from './src/finger-fluid-support-geometry.mjs';
+export {fingerFluidAnalyticalSupportGeometry} from './src/finger-fluid-support-geometry.mjs';
+import {applyWorldSpaceNeighbors,WORLD_NEIGHBOR_CONTRACT} from './src/finger-fluid-world-neighbors.mjs';
+import {boxBoundaryDensitySource} from './src/finger-fluid-box-fixtures.mjs';
+import {viscosityScale} from './src/finger-fluid-viscosity-scale.mjs';
+import {composeFingerFluidVelocityReads} from './src/finger-fluid-velocity-composition.mjs';
+import {RIVER_WGSL, riverSample, sampleRiverTerrain} from './src/finger-fluid-river-playground.mjs';
+import {readIPBFDampingRecordWords} from './src/finger-fluid-ipbf-damping-evidence.mjs';
+import {createMaterialControlState, validateMaterialControls, decodeMaterialInputs, PBF_REPULSION_COEFFICIENT} from './src/finger-fluid-material-controls.mjs';
+import { LOCAL_LIQUID_TRANSPORT_WGSL } from './src/local-liquid-transport.mjs';
+import { localLiquidOpticalQueryControls, localLiquidHostOpticalInputs, LOCAL_LIQUID_HOST_OPTICAL_QUERY_ROUTE } from './src/local-liquid-optical-query.mjs';
+import { canPreserveLiquidReleaseEpoch, LIVE_LIQUID_INLET_FLOATS } from './src/local-liquid-inlet-continuity.mjs';
+import {resolveFingerFluidCohesionModel,resolveFingerFluidCohesionStrength,applyFingerFluidCohesionProfile} from './src/finger-fluid-cohesion.mjs';
+export {resolveFingerFluidCohesionModel,resolveFingerFluidCohesionStrength,evaluateFingerFluidCohesionPairWeight,evaluateFingerFluidCohesionAcceleration,applyFingerFluidCohesionProfile} from './src/finger-fluid-cohesion.mjs';
+import {applyFingerFluidDiagnosticDynamics,resolveFingerFluidDiagnosticDynamics,validateFingerFluidDiagnosticPopulation,subdivideDiagnosticPopulation,validateFingerFluidReferenceBox,fingerFluidReferenceBoxSupport} from './src/finger-fluid-discriminator.mjs';
+export {applyFingerFluidDiagnosticDynamics,validateFingerFluidDiagnosticPopulation} from './src/finger-fluid-discriminator.mjs';
+import {createAkinciSurfaceShader,AKINCI_REFERENCE_DENSITY} from './src/finger-fluid-akinci.mjs';
+import {createIPBFGridShader} from './src/finger-fluid-ipbf-wgsl.mjs';
+import {createIPBFPressureControlState} from './src/finger-fluid-pressure-controls.mjs';
+export {createIPBFPressureControlState, ipbfBetaForRadius, ipbfPressureReplayURL} from './src/finger-fluid-pressure-controls.mjs';
 
 export function resolveFingerFluidPressureSolver(value='pbf') {
   if(value!=='pbf'&&value!=='ipbf') throw new RangeError(`Unsupported pressure solver: ${value}`);
@@ -73,7 +73,7 @@ export function resolveFingerFluidPressureOptimizations({pressureSolver='pbf',ad
   };
 }
 
-import {SCENE_LIQUID_SUPPORT_ROUTE,SCENE_LIQUID_SUPPORT_BINDINGS_WGSL,SCENE_LIQUID_SUPPORT_WGSL,createSceneLiquidSupport} from './scene-liquid-support.mjs';
+import {SCENE_LIQUID_SUPPORT_ROUTE,SCENE_LIQUID_SUPPORT_BINDINGS_WGSL,SCENE_LIQUID_SUPPORT_WGSL,createSceneLiquidSupport} from './src/scene-liquid-support.mjs';
 export const KAMINOS_FINGER_FLUID_GPU_SOLVER_ROUTE = 'webgpu-pbf-linked-cell-fluid-v0';
 export const KAMINOS_FINGER_FLUID_NEIGHBOR_GRID_CONTRACT = 'wgsl-linked-cell-neighbor-grid-v0';
 export const KAMINOS_FINGER_FLUID_DENSITY_CONTRACT = 'wgsl-pbf-density-constraint-v0';

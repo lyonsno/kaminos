@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {summarizePacketInspection} from '../particle-packet-support-view.mjs';
+import {summarizePacketInspection} from '../src/particle-packet-support-view.mjs';
 test('partial packet observations cannot masquerade as measured supports',()=>{
  assert.deepEqual(summarizePacketInspection({available:false,reason:'no observation'}),{available:false,reason:'no observation'});
  assert.throws(()=>summarizePacketInspection({available:true,receipt:{packetCapacity:2,kernelCapacity:4},packets:new Float32Array(16),kernels:new Float32Array(128),stats:new Uint32Array(16)}),/incomplete/i);
@@ -10,7 +10,7 @@ test('partial packet observations cannot masquerade as measured supports',()=>{
 });
 
 test('support preview draws measured geometry in world coordinates and removes its own overlay',async()=>{
- const {Group}=await import('../lib/three.core.js');const {createPacketSupportView}=await import('../particle-packet-support-view.mjs');
+ const {Group}=await import('../lib/three.core.js');const {createPacketSupportView}=await import('../src/particle-packet-support-view.mjs');
  const parent=new Group(),view=createPacketSupportView(parent),packets=new Float32Array(16),kernels=new Float32Array(32);packets[3]=1;packets.set([2,3,6],8);
  const snapshot={available:true,packets,kernels,transform:{scale:2,translate:[10,20,30]}};
  view.set(snapshot,'packets');assert.equal(view.read().vertices,24);assert.deepEqual(view.read().bounds.center,[12,23,36]);assert.equal(view.read().bounds.radius,7);assert.equal(parent.children[0].material.depthWrite,false);

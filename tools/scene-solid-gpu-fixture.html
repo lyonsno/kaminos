@@ -1,8 +1,8 @@
 <!doctype html><meta charset="utf-8"><title>GPU Scene Solid Conformance</title>
 <script type="module">
 import * as THREE from '../lib/three.core.js';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
-import {createSceneSolidGeometryCache} from '../volume-scene-solid.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
+import {createSceneSolidGeometryCache} from '../src/volume-scene-solid.mjs';
 window.runSolidConformance=async()=>{
  const adapter=await navigator.gpu.requestAdapter();if(!adapter)throw Error('No WebGPU adapter');
  const device=await adapter.requestDevice(),errors=[];device.addEventListener('uncapturederror',e=>errors.push(e.error.message));

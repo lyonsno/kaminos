@@ -1,12 +1,12 @@
 // kaminos-test: node
-import {resolveSceneMembershipTopology} from '../scene-membership-history.mjs';
+import {resolveSceneMembershipTopology} from '../src/scene-membership-history.mjs';
 import {sceneContext,runInSceneContext,composePageMembershipBatch} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls} from '../scene-flame-emitter.mjs';
+import {normalizeFlameEmitterPose,normalizeFlameDomainTranslation,normalizeFlameDomainScale,effectiveFlameDomainControls} from '../src/scene-flame-emitter.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0,name);const line=html.slice(start).split('\n')[0];return (html.slice(start-6,start)==='async '?'async ':'')+(line.endsWith('}')?line:html.slice(start,html.indexOf('\n}',start)+2));};
 function fixture(family='ring'){

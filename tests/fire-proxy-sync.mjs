@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFireProxySync} from '../fire-proxy-sync.mjs';
-import {createProxySnapshotRegistry} from '../proxy-snapshot.mjs';
-import {createFireSplatLayer} from '../proxy-fire-splats.mjs';
+import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
+import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
+import {createFireSplatLayer} from '../src/proxy-fire-splats.mjs';
 
 // One 4x4x4 block whose mean heat is `heat`, as the residual probe reads it back.
 const partials = (heat, fieldGeneration) => {

@@ -7,7 +7,7 @@ import * as THREE from '../lib/three.core.js';
 test('scene-color probe separates requested RGBA pixels from native row padding',async()=>{
   // Local unpack policy fixture. The effective browser's matching native
   // 256-byte row layout is witnessed separately in the native report.
-  const source=readFileSync(new URL('../fluid-viewport-host.mjs',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../src/fluid-viewport-host.mjs',import.meta.url),'utf8');
   const a=source.indexOf('    async readSceneColor('),b=source.indexOf('    state:',a);
   const method=source.slice(a,b).trim().replace(/^async readSceneColor/,'async function').replace(/,$/,'');
   const disposed=false,frameCount=1,failure=null,lastFrame={frameId:'frame-1'},colorTarget={width:32,height:32};

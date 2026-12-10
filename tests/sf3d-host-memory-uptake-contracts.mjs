@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as composition from '../sf3d-live-flame-inject.mjs';
+import * as composition from '../src/sf3d-live-flame-inject.mjs';
 const {acquireSharedGpuDevice, snapshotSf3dHostMemory} = composition;
 
 assert.equal(typeof acquireSharedGpuDevice, 'function', 'ordinary SF3D declares acquisition instrumentation');

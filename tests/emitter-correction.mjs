@@ -3,10 +3,10 @@ import {nativeWaterFrameArm,sceneContext,runInSceneContext} from './helpers/scen
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {immersedRadiusBounds,immersedControlsForFlamePose} from '../scene-flame-emitter.mjs';
-import {flameSourceInputs} from '../scene-fire-domain.mjs';
-import {visibleSceneIntersections} from '../scene-visible-picking.mjs';
-import {styleHelperLines} from '../scene-helper-lines.mjs';
+import {immersedRadiusBounds,immersedControlsForFlamePose} from '../src/scene-flame-emitter.mjs';
+import {flameSourceInputs} from '../src/scene-fire-domain.mjs';
+import {visibleSceneIntersections} from '../src/scene-visible-picking.mjs';
+import {styleHelperLines} from '../src/scene-helper-lines.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
 const pose={position:[0,-.5,0],rotation:[0,0,0],scale:[.2,.2,.2]};
 test('zero authored radius remains zero and stops supply; positive scaling has no upper cap',()=>{
@@ -34,7 +34,7 @@ test('the drawn wide emitter ring has a screen-sized picking aperture',()=>{
  ring.visible=false;assert.equal(visibleSceneIntersections({raycaster,roots:[group],camera,viewport:{width:1000,height:1000}}).length,0);
 });
 test('hidden simulation cancels pending activation and showing reuses its runtime',async()=>{
- const module=await import('../scene-simulation-activity.mjs').catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND')return {};throw error;});
+ const module=await import('../src/scene-simulation-activity.mjs').catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND')return {};throw error;});
  assert.equal(typeof module.createSceneSimulationActivity,'function','visibility needs one idempotent runtime activation adapter');
  let active=false,resolveBoot;const calls=[],prototype={isActive:()=>active,setActive:async value=>{calls.push(value);if(value)await new Promise(r=>resolveBoot=r);active=value;}};
  let visible=true;const sync=module.createSceneSimulationActivity({prototype:()=>prototype,wanted:()=>visible});
@@ -69,7 +69,7 @@ test('screen-space ring picking survives an emitter scaled through its parent',(
 });
 
 test('removing the field while its show is pending cannot revive the retired runtime',async()=>{
- const {createSceneSimulationActivity}=await import('../scene-simulation-activity.mjs');
+ const {createSceneSimulationActivity}=await import('../src/scene-simulation-activity.mjs');
  let current,resolveBoot,active=false;const runtime={isActive:()=>active,setActive:async value=>{if(value)await new Promise(r=>resolveBoot=r);active=value;}};current=runtime;
  const sync=createSceneSimulationActivity({prototype:()=>current,wanted:()=>Boolean(current)});
  const pending=sync();current=null;await runtime.setActive(false);await sync();resolveBoot();await pending;
@@ -77,7 +77,7 @@ test('removing the field while its show is pending cannot revive the retired run
 });
 
 test('saved field visibility governs restore even when the hidden set did not change',async()=>{
- const {createSceneSimulationActivity}=await import('../scene-simulation-activity.mjs');
+ const {createSceneSimulationActivity}=await import('../src/scene-simulation-activity.mjs');
  const start=html.indexOf("  const firePresent=",html.indexOf('async function applySceneDocument(')),end=html.indexOf('  // Apply camera',start);assert.ok(start>0&&end>start);
  for(const initiallyActive of [true,false])for(const visible of [true,false]){
   let active=initiallyActive;const runtime={isActive:()=>active,setActive:async value=>{active=value;}};

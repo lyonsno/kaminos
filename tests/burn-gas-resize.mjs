@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createLogGasSourceGpu} from '../live-log-gas-source.mjs';
+import {createLogGasSourceGpu} from '../src/live-log-gas-source.mjs';
 globalThis.GPUBufferUsage={STORAGE:128,COPY_DST:8,UNIFORM:64};
 globalThis.GPUTextureUsage={STORAGE_BINDING:8,TEXTURE_BINDING:4,COPY_DST:2};
 

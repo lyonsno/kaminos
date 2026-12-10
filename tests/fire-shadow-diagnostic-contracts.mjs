@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {createFireLightFieldShadow} from '../fire-light-field-shadow.mjs';
+import {createFireLightFieldShadow} from '../src/fire-light-field-shadow.mjs';
 import * as THREE from '../lib/three.webgpu.js';
-import {rayEvidence} from '../fire-shadow-diagnostic.mjs';
+import {rayEvidence} from '../src/fire-shadow-diagnostic.mjs';
 const {vec3}=THREE.TSL;
 const pass=createFireLightFieldShadow({renderer:{},scene:{},sourceNode:vec3(0),receiverNode:vec3(0),normalNode:vec3(0,1,0)});
 assert.equal(typeof pass.diagnose,'function','shadow diagnostic must expose the actual production comparison, not a separate approximation');

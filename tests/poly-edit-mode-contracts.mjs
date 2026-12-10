@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createPolyEditMode} from '../poly-edit-mode.mjs';
+import {createPolyEditMode} from '../src/poly-edit-mode.mjs';
 const {BufferGeometry,Group,Mesh,MeshStandardMaterial}=THREE;
 
 function seamCube(){

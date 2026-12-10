@@ -2,7 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
 import {buildSurfelField,surfelPositions,surfelNormals,mergeSurfelLevel,pickSurfelField,encodeSurfelGLB,
-  readSurfelGLBExtension,createSurfelObject,SURFEL_EXTENSION} from '../trellis-surfels.mjs';
+  readSurfelGLBExtension,createSurfelObject,SURFEL_EXTENSION} from '../src/trellis-surfels.mjs';
 
 // A 2x2 sheet of surface cells at z=3 on an 8-grid, facing +z, plus one isolated cell; dual-grid style:
 // vertex i belongs to geometry row i at (coordinate + offset) / resolution - 0.5.
@@ -104,7 +104,7 @@ function offsetField(){
 }
 
 test('TS-01: navigation preparation keeps surfel picking: a ray that misses the field hits nothing',async()=>{
-  const {prepareNavigationGeometry}=await import('../scene-navigation.mjs');
+  const {prepareNavigationGeometry}=await import('../src/scene-navigation.mjs');
   const object=createSurfelObject(THREE,offsetField());object.updateMatrixWorld(true);
   await prepareNavigationGeometry(object);
   const miss=new THREE.Raycaster(new THREE.Vector3(0,0,1),new THREE.Vector3(0,0,-1));
@@ -115,7 +115,7 @@ test('TS-01: navigation preparation keeps surfel picking: a ray that misses the 
 });
 
 test('TS-01: navigation depth uses the surfel field, not template triangles',async()=>{
-  const {prepareNavigationGeometry,navigationPivot}=await import('../scene-navigation.mjs');
+  const {prepareNavigationGeometry,navigationPivot}=await import('../src/scene-navigation.mjs');
   const object=createSurfelObject(THREE,offsetField());object.updateMatrixWorld(true);await prepareNavigationGeometry(object);
   const p=surfelPositions(offsetField()),camera=new THREE.PerspectiveCamera(30,1,.01,10);
   camera.position.set(p[0],p[1],1);camera.lookAt(p[0],p[1],0);camera.updateMatrixWorld(true);
@@ -147,7 +147,7 @@ test('TS-03: the scene-geometry proxy matches the drawn surfels for framing and 
 });
 
 test('TS-04: the viewport height comes from the page and is read at every update; orthographic too',async()=>{
-  const {configureSurfelRendering}=await import('../trellis-surfels.mjs');
+  const {configureSurfelRendering}=await import('../src/trellis-surfels.mjs');
   let height=1080;configureSurfelRendering({viewportHeight:()=>height});
   try{
     const object=createSurfelObject(THREE,{...offsetField()});object.scale.setScalar(1.377);object.updateMatrixWorld(true);
@@ -173,7 +173,7 @@ test('TS-05: the fallback mesh carries linear vertex colour, like the plugin',as
 });
 
 test('TS-03: framing and Snap Ground read the surfel proxy, so a grounded surfel asset rests on the ground',async()=>{
-  const fs=await import('node:fs');const {snapGroundWorldDelta}=await import('../asset-resting-plane.mjs');
+  const fs=await import('node:fs');const {snapGroundWorldDelta}=await import('../src/asset-resting-plane.mjs');
   const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const start=source.indexOf('function sceneObjectWorldGeometry(');const end=source.indexOf('function sceneObjectWorldPoints(',start);
   const readGeometry=new Function('THREE',source.slice(start,end)+'return sceneObjectWorldGeometry;')(THREE);
@@ -190,7 +190,7 @@ test('TS-03: framing and Snap Ground read the surfel proxy, so a grounded surfel
 });
 
 test('TS-01-C1: a fully transparent or hidden surfel object gives no navigation depth; a visible surface behind it does',async()=>{
-  const {prepareNavigationGeometry,navigationPivot}=await import('../scene-navigation.mjs');
+  const {prepareNavigationGeometry,navigationPivot}=await import('../src/scene-navigation.mjs');
   const object=createSurfelObject(THREE,offsetField());object.updateMatrixWorld(true);await prepareNavigationGeometry(object);
   const behind=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial());behind.position.z=-.3;behind.updateMatrixWorld(true);
   const p=surfelPositions(offsetField()),camera=new THREE.PerspectiveCamera(30,1,.01,10);
@@ -212,7 +212,7 @@ test('a surfel GLB names its frame: TRELLIS source space, placed by the same nod
 });
 
 test('sampleSurfelNormals replaces surfel normals from a world-space sampler through the TRELLIS node matrix and keeps unsampled surfels on their own normal',async()=>{
-  const {sampleSurfelNormals}=await import('../trellis-surfels.mjs');
+  const {sampleSurfelNormals}=await import('../src/trellis-surfels.mjs');
   const field=buildSurfelField(fixture()),seen=[];
   // The sheet faces +z in source space, which is -y in world space under (x,y,z) -> (x,z,-y).
   // Supply a world normal tilted toward +x and -y (or reversed to +y to verify sign alignment), and null on the 5th surfel.
@@ -235,9 +235,9 @@ test('sampleSurfelNormals replaces surfel normals from a world-space sampler thr
 });
 
 test('review M1: surfelTriangles builds the exact instance triangles that createSurfelObject draws at level 1',async()=>{
-  const {surfelTriangles}=await import('../trellis-surfels.mjs');
+  const {surfelTriangles}=await import('../src/trellis-surfels.mjs');
   const {MeshBVH}=await import('three-mesh-bvh');
-  const {measureGeometricError}=await import('../mesh-lod-ladder.mjs');
+  const {measureGeometricError}=await import('../src/mesh-lod-ladder.mjs');
   const field=buildSurfelField(fixture());
   const object=createSurfelObject(THREE,field,{levels:[1],chunkVoxels:64,proxyFactor:1});
   const instanced=[];

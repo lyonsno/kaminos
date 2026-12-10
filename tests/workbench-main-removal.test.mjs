@@ -3,10 +3,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneMembershipOperations, membershipEditTargetId} from '../scene-membership-operations.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {disposeOwnedSceneTree} from '../workbench-scene-host.mjs';
+import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {disposeOwnedSceneTree} from '../src/workbench-scene-host.mjs';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){
  const scene=new THREE.Scene(),texture=new THREE.Texture(),geometry=new THREE.BoxGeometry(),material=new THREE.MeshBasicMaterial({map:texture});

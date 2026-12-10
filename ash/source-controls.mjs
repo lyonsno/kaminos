@@ -1,4 +1,4 @@
-import {installRelativeNumberDrag,installSceneControlHistory} from '../scene-control-history.mjs';
+import {installRelativeNumberDrag,installSceneControlHistory} from '../src/scene-control-history.mjs';
 export function installAshSourceInspector({document,anchor,selected,read,set,selectField,edits,target,ownHistory,error}){
  const panel=document.createElement('section');panel.id='selected-ash-source-properties';panel.hidden=true;anchor.after(panel);
  panel.innerHTML='<h3>Ash source</h3><p class="hint" data-status></p><label class="slider-row"><span>Receiving field</span><select class="transform-input" data-field></select></label><label class="slider-row"><span>Emitting</span><input type="checkbox" data-key="enabled"></label><label class="slider-row"><span>Volume / second</span><input class="transform-input" type="number" min="0" step="any" data-key="rate"></label><label class="slider-row"><span>Radius</span><input class="transform-input" type="number" min="0" step="any" data-key="spread"></label><button class="btn" type="button">Select ash field</button><p class="hint">Move this source with the scene tools. Removing it leaves deposited ash in its field.</p>';

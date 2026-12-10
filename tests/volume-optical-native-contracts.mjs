@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import * as opticalNative from '../volume-optical-native.mjs';
-import {opticalSteppingConfig,resolveOpticalStepping,validateOpticalPreviewArm,installOpticalSteppingPreview} from '../volume-optical-native.mjs';
+import * as opticalNative from '../src/volume-optical-native.mjs';
+import {opticalSteppingConfig,resolveOpticalStepping,validateOpticalPreviewArm,installOpticalSteppingPreview} from '../src/volume-optical-native.mjs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 test('main composition retains fresh burn and separates ray-noise binding from reactants', () => {
-  const sampling = readFileSync(new URL('../volume-raymarch-sampling.mjs', import.meta.url), 'utf8');
-  const noise = readFileSync(new URL('../volume-ray-start.mjs', import.meta.url), 'utf8');
+  const sampling = readFileSync(new URL('../src/volume-raymarch-sampling.mjs', import.meta.url), 'utf8');
+  const noise = readFileSync(new URL('../src/volume-ray-start.mjs', import.meta.url), 'utf8');
   assert.match(sampling, /result\.sample\.freshBurn = sampleWorldReactantBurn\(p\);/);
   assert.match(noise, /@binding\(25\) var rayStartNoise/);
   assert.match(core, /binding: 25, resource: rayStartNoiseTexture\.createView\(\)/);

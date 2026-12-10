@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {surfaceGraph,reconstructSurfaceCPU,validateSurfaceReconstruction} from '../scene-surface-reconstruction.mjs';
+import {surfaceGraph,reconstructSurfaceCPU,validateSurfaceReconstruction} from '../src/scene-surface-reconstruction.mjs';
 const receivers=Array.from({length:7},(_,i)=>({position:[i%3,0,0],normal:i===6?[0,0,-1]:[0,0,1]}));
 const graph=surfaceGraph(receivers,[0,1,2,0,1,2,3,4,5,0,1,6]);
 assert.deepEqual(Array.from(graph.neighbors),[1,2,0,2,0,1,4,5,3,5,3,4]);

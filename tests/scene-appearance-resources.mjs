@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
 const {THREE,createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS}=await loadSceneAppearance();
 const ctx={assertCurrent(){}};

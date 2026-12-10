@@ -1,13 +1,13 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';
-import {projectFireSettingsToSchema,runtimeFireSettings} from '../scene-fire-domain.mjs';
+import {projectFireSettingsToSchema,runtimeFireSettings} from '../src/scene-fire-domain.mjs';
 const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 const historicalObserved=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url)));
 const observed={...historicalObserved,settings:runtimeFireSettings(historicalObserved.settings,schema).settings};
 const before=JSON.parse(readFileSync(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url)))[0];
 const definitions=JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname],{encoding:'utf8'})).controls;
-const path=new URL('../scene-worker-fire-settings.mjs',import.meta.url);
+const path=new URL('../src/scene-worker-fire-settings.mjs',import.meta.url);
 const api=await import(path).catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url===path.href)return {};throw error;});
 const options={schema,definitions,mappingOptions:{route:before.route}};
 test('actual observed saved fire settings map after canonical projection without fabricating persisted coefficients',()=>{

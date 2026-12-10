@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneLoadingGeometry} from '../scene-loading-geometry.mjs';
+import {createSceneLoadingGeometry} from '../src/scene-loading-geometry.mjs';
 const gate=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 function fixture({waitForLighting=async()=>{},compile=async()=>{}}={}){
  const rows=[],draws=[],events=[],camera=new THREE.PerspectiveCamera(),world=new THREE.Group();let current=1;
@@ -36,7 +36,7 @@ test('finishing an older request cannot dismiss the newer preview and later geom
  const f=fixture();f.add('one');f.preview.begin(1);await f.preview.present(1);f.add('two');await f.preview.present(1);assert.equal(f.draws.length,2);assert.deepEqual(f.preview.read().lastPresentation.ids,['one','two']);f.setCurrent(2);f.preview.begin(2);f.preview.finish(1,true);assert.equal(f.preview.read().active,true);assert.equal(f.preview.read().requestId,2);assert.equal(await f.preview.present(1),false);
 });
 test('later lighting preparation waits for preview ownership, then uses its own target and restores the original state',async()=>{
- const {createLightingPreparation,compileSceneLighting}=await import('../scene-lighting-compile.mjs');
+ const {createLightingPreparation,compileSceneLighting}=await import('../src/scene-lighting-compile.mjs');
  const p=gate(),l=gate(),litScene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(),draws=[];
  const prior={label:'original'},lightTarget={label:'lighting-pass'},mrt={label:'original-mrt'},context={};
  const renderer={target:prior,mrt,autoClear:false,contextNode:context,transparent:true,opaque:true,getRenderTarget(){return this.target;},setRenderTarget(v){this.target=v;},getMRT(){return this.mrt;},setMRT(v){this.mrt=v;},compileAsync:scene=>scene===litScene?l.promise:p.promise,render(){draws.push(this.target);}};

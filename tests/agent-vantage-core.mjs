@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {
   VANTAGE_SCHEMA, vantageCameraId, poseLookingAt, poseAxes, movedPose, turnedPose, orbitPose,
   framingDistance, framePose, objectsInView, objectsInProjection, viewChange, resolveTarget, checkedCommand,
-} from '../agent-vantage-core.mjs';
-import * as core from '../agent-vantage-core.mjs';
+} from '../src/agent-vantage-core.mjs';
+import * as core from '../src/agent-vantage-core.mjs';
 import {PerspectiveCamera, OrthographicCamera, Matrix4, Vector3, Vector4, WebGPUCoordinateSystem, WebGLCoordinateSystem} from '../lib/three.core.js';
 
 const near = (actual, expected, epsilon = 1e-6, message = '') => {
@@ -174,7 +174,7 @@ test('naming uses the renderer clipping convention, so a near-clipped object is 
 });
 
 test('the scene map lays out a three-quarter view with both cameras and their cones', async () => {
-  const {sketchMapLayout, SKETCH_SCHEMA} = await import('../agent-vantage-core.mjs');
+  const {sketchMapLayout, SKETCH_SCHEMA} = await import('../src/agent-vantage-core.mjs');
   const sketch = {
     schema: SKETCH_SCHEMA,
     objects: [
@@ -227,7 +227,7 @@ function cornerRays(camera) {
 }
 
 test('the map draws the operator cone from the matrices the viewport renders with', async () => {
-  const {sketchMapLayout} = await import('../agent-vantage-core.mjs');
+  const {sketchMapLayout} = await import('../src/agent-vantage-core.mjs');
   const camera = new PerspectiveCamera(45.747, 16 / 9, 0.1, 100);
   camera.position.set(2, 1.5, 6); camera.lookAt(0, 0.5, 0); camera.updateMatrixWorld(true);
   // In scene-camera mode index.html applies the camera frame's zoom and offset to the projection.
@@ -246,7 +246,7 @@ test('the map draws the operator cone from the matrices the viewport renders wit
 });
 
 test('a very large scene lays out its map without running out of call stack', async () => {
-  const {sketchMapLayout} = await import('../agent-vantage-core.mjs');
+  const {sketchMapLayout} = await import('../src/agent-vantage-core.mjs');
   const objects = Array.from({length: 20000}, (_, i) => ({id: String(i), label: String(i), type: 'mesh',
     bounds: {min: [i % 100, 0, Math.floor(i / 100)], max: [i % 100 + 1, 1, Math.floor(i / 100) + 1]}}));
   const layout = sketchMapLayout({objects, fields: [], subs: [],

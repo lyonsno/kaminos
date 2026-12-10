@@ -3,7 +3,7 @@
 // stand-in, so operations behave as Noah's controls and agent calls reach them.
 import assert from 'node:assert/strict';
 import {BufferGeometry,Float32BufferAttribute,Group,Mesh,MeshStandardMaterial} from '../lib/three.core.js';
-import {openExperiment} from '../workbench-experiments.mjs';
+import {openExperiment} from '../src/workbench-experiments.mjs';
 import definition from '../experiments/poly-edge-census.experiment.mjs';
 
 function finAsset(){

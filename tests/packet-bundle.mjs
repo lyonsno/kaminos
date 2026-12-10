@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {finitePacketBundle,packetBundlePlan,packPacketBundles} from '../volume-packet-bundle.mjs';
+import {finitePacketBundle,packetBundlePlan,packPacketBundles} from '../src/volume-packet-bundle.mjs';
 const limits={maxTextureDimension2D:256,maxBufferSize:1e8,maxStorageBufferBindingSize:1e8,maxComputeWorkgroupsPerDimension:65535};
 test('finite bundles carry axial distances independent of perspective clip W',()=>{
  const b=finitePacketBundle({origin:[2,3,4],target:[2,3,9],halfSize:[1,2],near:.25,far:7,weight:.125,receiver:2,source:3});

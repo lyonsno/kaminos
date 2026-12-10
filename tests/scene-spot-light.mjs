@@ -1,11 +1,11 @@
 // kaminos-test: node
 import test from 'node:test';
-import {FineCoverageController} from '../volume-fine-coverage.mjs';
+import {FineCoverageController} from '../src/volume-fine-coverage.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {checkedSceneLightRecord} from '../scene-spot-light.mjs';
+import {checkedSceneLightRecord} from '../src/scene-spot-light.mjs';
 import {sceneContext,composePageDocumentSession} from './helpers/scene-context.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function context(){

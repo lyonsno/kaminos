@@ -1,5 +1,5 @@
-import {ensureKilnSceneDomain} from '../inference-kiln-scene.mjs';
-import {createInferenceKiln} from '../inference-kiln.mjs';
+import {ensureKilnSceneDomain} from '../src/inference-kiln-scene.mjs';
+import {createInferenceKiln} from '../src/inference-kiln.mjs';
 
 export default {id:'inference-kiln',title:'Inference Kiln',async create({host,inputs={},record}){
   const session=await host.scene.open(),doc=host.controls.document;

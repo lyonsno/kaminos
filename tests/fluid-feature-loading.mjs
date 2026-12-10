@@ -64,7 +64,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
 });
 
 test('editor and solver share one geometry function without sharing mutable snapshots',async()=>{
- const editor=await import('../finger-fluid-support-geometry.mjs');
+ const editor=await import('../src/finger-fluid-support-geometry.mjs');
  const solver=await import('../finger-fluid-webgpu-core.js');
  assert.strictEqual(editor.fingerFluidAnalyticalSupportGeometry,solver.fingerFluidAnalyticalSupportGeometry);
  const original={boundsMin:[-3.4,-1.2,-3.4],boundsMax:[3.4,3,3.4],obstacle:{center:[.85,-.43,.02],radius:.52}};

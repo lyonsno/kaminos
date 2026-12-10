@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const receiver = readFileSync(new URL('../scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
+const receiver = readFileSync(new URL('../src/scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
 const producer = core.slice(core.indexOf('// Fire irradiance light field:'), core.indexOf('fn csTransportPredict'));
 const resources = core.slice(core.indexOf('function ensureFireIrradianceResources'), core.indexOf('function encodeFireIrradianceLightField'));
 const field = core.slice(core.indexOf('function fireIrradianceLightField()'));
@@ -19,7 +19,7 @@ for (const expression of ['brickStart', 'brickEnd']) {
 }
 // The bounds come from the raymarch domain box the camera samples (grid
 // height control, report §34), so they follow a taller box as well.
-const { raymarchDomainBox } = await import('../volume-grid-shape.mjs');
+const { raymarchDomainBox } = await import('../src/volume-grid-shape.mjs');
 const fineBounds=core.slice(core.indexOf('  function fineDomainBounds()'),core.indexOf('\n  }',core.indexOf('  function fineDomainBounds()'))+4);
 const boundsPrefix=field.slice(field.indexOf('const bounds ='),field.indexOf('const base ='));
 const worldMaxExpression=field.match(/worldMax:\s*([^\n]+),\n/)?.[1];

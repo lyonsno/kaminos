@@ -1,13 +1,13 @@
 // kaminos-test: node
-import {createSceneLifecycle} from '../scene-lifecycle.mjs';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {createAuthoredFlameFeature} from '../authored-flame-feature.mjs';
-import {createSceneSimulationActivity} from '../scene-simulation-activity.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
+import {createAuthoredFlameFeature} from '../src/authored-flame-feature.mjs';
+import {createSceneSimulationActivity} from '../src/scene-simulation-activity.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foreground-opportunity.js';
 
 // Execute the production renderer lifecycle against the exact kit service used

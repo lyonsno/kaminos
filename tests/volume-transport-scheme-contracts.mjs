@@ -14,9 +14,9 @@ import * as core from '../volume-core.js';
 // own is the operator's live comparison.
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const pressureTransfer = readFileSync(new URL('../volume-pressure-resolution.mjs', import.meta.url), 'utf8');
+const pressureTransfer = readFileSync(new URL('../src/volume-pressure-resolution.mjs', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const layout = readFileSync(new URL('../volume-cockpit-layout.mjs', import.meta.url), 'utf8');
+const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {

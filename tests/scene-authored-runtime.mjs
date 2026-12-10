@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from '../scene-authored-runtime.mjs';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
+import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from '../src/scene-authored-runtime.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 
 test('shared page/worker registrar retains explicit splat pose, metadata, grouping and activation',()=>{
  const scene=createWorkingScene(),calls=[],object=new THREE.Group();

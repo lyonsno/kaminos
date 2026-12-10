@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {createFireProxySync} from '../fire-proxy-sync.mjs';
-import {createProxySnapshotRegistry} from '../proxy-snapshot.mjs';
-import {resolveWorldCalibration} from '../volume-world-calibration.mjs';
+import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
+import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
+import {resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
 
 const source = fs.readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const method = source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/, '');

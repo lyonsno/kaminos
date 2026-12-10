@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createAuthoredWaterDrop, inspectAuthoredWaterCompatibility} from '../authored-water-drop.mjs';
+import {createAuthoredWaterDrop, inspectAuthoredWaterCompatibility} from '../src/authored-water-drop.mjs';
 const bounds={min:[-2,-1,-2],max:[2,3,2]};
 const records=[[-20,5,8],[24,-6,-9]].map((position,i)=>({id:`water-${i}`,label:`Water ${i}`,transform:{position,rotation:[.2,.3,.1],scale:[1,1,1]},localLiquidEmitter:{mode:'finite_drop',drop:{width:.5,samplesPerUnit:16,container:null,worldBounds:bounds}}}));
 assert.equal(inspectAuthoredWaterCompatibility(records).compatible,true,'Without physical walls, old search bounds cannot block placed water');

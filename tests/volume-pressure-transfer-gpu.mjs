@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
-import {restrictPressureReference} from '../volume-pressure-resolution.mjs';
+import {restrictPressureReference} from '../src/volume-pressure-resolution.mjs';
 const [origin,out,executable,playwright]=process.argv.slice(2);
 assert.ok(origin&&out&&executable&&playwright,'origin, output, independent browser and Playwright required');
 await fs.mkdir(out,{recursive:true});
@@ -19,7 +19,7 @@ try {
   assert.equal(report.runtime.source.repoRoot,process.cwd());assert.equal(report.runtime.source.commit,report.source);
   report.phase='native-transfer';await save();
   report.signal=await page.evaluate(async()=>{
-    const {createPressureTransfer,pressureResolutionPlan}=await import('/volume-pressure-resolution.mjs');
+    const {createPressureTransfer,pressureResolutionPlan}=await import('/src/volume-pressure-resolution.mjs');
     const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('native adapter required');
     const info={...adapter.info.toJSON?.(),vendor:adapter.info.vendor,architecture:adapter.info.architecture};
     if(/swiftshader|software/i.test(JSON.stringify(info)))throw Error('software adapter');

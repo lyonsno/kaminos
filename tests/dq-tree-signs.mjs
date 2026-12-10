@@ -1,5 +1,5 @@
 // kaminos-test: node
-import assert from 'node:assert/strict';import fs from 'node:fs';import {skinTransport,transportDualQuaternions} from '../hindquarter-live-core.mjs';
+import assert from 'node:assert/strict';import fs from 'node:fs';import {skinTransport,transportDualQuaternions} from '../src/hindquarter-live-core.mjs';
 const f=JSON.parse(fs.readFileSync(new URL('./fixtures/dq-pounce-continuity/source.json',import.meta.url))),[a,b]=f.weightEndpoints,epsilon=1e-7,weights=[f.crossover-epsilon,f.crossover+epsilon].flatMap(t=>a.map((v,j)=>v+t*(b[j]-v))),rest=Float64Array.from([...f.restPoint,...f.restPoint]);
 const separation=p=>Math.hypot(...[0,1,2].map(k=>p[k]-p[k+3]));
 const original=skinTransport(rest,weights,f.matrices);assert(separation(original)>.1,'retained source must still expose original dominant-anchor jump');

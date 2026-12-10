@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
-import {installScenePlacementTools} from '../scene-placement-tools.mjs';
-import * as placementTools from '../scene-placement-tools.mjs';
+import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
+import * as placementTools from '../src/scene-placement-tools.mjs';
 
 class Element extends EventTarget {
  constructor(){super();this.style={};this.dataset={};this.captures=new Set();this.clientWidth=800;this.clientHeight=600;}

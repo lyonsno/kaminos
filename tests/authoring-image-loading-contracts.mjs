@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {KleinPipeline} from '../models/flux2-klein/klein-pipeline.js';
-import {createKleinAuthoringImageGeneration} from '../authoring-image-operation.mjs';
-import {createAppGpuHost} from '../app-gpu-host.mjs';
+import {createKleinAuthoringImageGeneration} from '../src/authoring-image-operation.mjs';
+import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 const tick=()=>new Promise(r=>setImmediate(r));

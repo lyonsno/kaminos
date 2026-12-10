@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {resolveFlameLightingRoute} from '../scene-authoring.mjs';
-const m=await import('../scene-radiance-resource-mount.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+import {resolveFlameLightingRoute} from '../src/scene-authoring.mjs';
+const m=await import('../src/scene-radiance-resource-mount.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 const api=()=>{assert.equal(typeof m.mountSceneRadianceResources,'function','default hybrid radiance must mount from worker-local resources and source state');return m.mountSceneRadianceResources;};
 function fixture(params){
  const calls=[],lighting={kind:'actual module mount result'},device={},renderer={},scene={},prototype={},surfaceLighting={},rebuild={hold(){},prepare(){}};

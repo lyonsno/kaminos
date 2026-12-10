@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLogSurfaceMask} from '../live-log-surface-mask.mjs';
+import {createLogSurfaceMask} from '../src/live-log-surface-mask.mjs';
 const geometry=new THREE.BoxGeometry(1,1,1);geometry.computeBoundingBox();
 const surface=createLogSurfaceMask(geometry,geometry.boundingBox,8);
 const volume=createLogSurfaceMask(geometry,geometry.boundingBox,8,{filled:true});

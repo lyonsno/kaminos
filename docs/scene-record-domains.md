@@ -1,18 +1,18 @@
 # Feature-owned scene records
 
 A domain defines its authored payload beside its validators and constructors.
-Install its contribution once in `scene-record-domains.mjs`. The ordinary record
+Install its contribution once in `src/scene-record-domains.mjs`. The ordinary record
 constructor, serialization, document normalization, reloadability and source
 reconstruction consume those same contributions. The application supplies actual
 mount/load capabilities through `createSceneRecordOperations` in `index.html`.
 Membership, history and whole-scene replacement keep their existing owners.
 
-`inference-kiln-record.mjs` is a complete source-specific example. It owns the
+`src/inference-kiln-record.mjs` is a complete source-specific example. It owns the
 prompt geometry decoder and the `promptRelief` payload; installing it requires
 no prompt branch in the core serializer, persistence normalizer or source loader.
 Camera, light, procedural geometry, fire and water supply their contributions
 from their existing domain modules. File-backed assets keep their current URL
-policies in `scene-asset-records.mjs`.
+policies in `src/scene-asset-records.mjs`.
 
 ## Contribution shape
 
@@ -67,7 +67,7 @@ passing its existing source policy does not prove remote bytes are available.
 
 ## Document ownership
 
-`scene-document-session.mjs` owns the active server filename, save admission,
+`src/scene-document-session.mjs` owns the active server filename, save admission,
 transport results, and read/preflight/apply/bind sequencing. The page installs
 its explicit transport, address and scene-application operations. Rejected
 preflight keeps the previous viable document; failed partial application drops

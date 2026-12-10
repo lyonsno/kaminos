@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {assertAuthoredWaterPopulation} from '../authored-water-evidence.mjs';
+import {assertAuthoredWaterPopulation} from '../src/authored-water-evidence.mjs';
 const route='kaminos/mls-mpm-finger-juice-v1',words=Array(40).fill(0);words[3]=100;
 const state={requestedRoute:route,effectiveRoute:route,fallbackRoute:null,failure:null,solver:{capacity:2,clock:{step:12,completedStep:12},population:{active:1,capacity:2,step:12,authority:'completed_gpu_occupancy'}}};
 const particles={route,recordFloats:20,particleCount:2,stepCount:12,words};

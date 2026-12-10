@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installGenerationFlame} from '../authoring-generation-flame.mjs';
+import {installGenerationFlame} from '../src/authoring-generation-flame.mjs';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(createRenderer){
  const element=()=>({hidden:false,dataset:{},append(){},setAttribute(){},remove(){},getAnimations:()=>[],animate(){}});

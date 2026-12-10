@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,withGpuErrorScopes,evalWgslBatch} from '../tools/shader-herder.mjs';
-import {SPARK_PROFILE_WGSL} from '../volume-emission-shutter.mjs';
-import {createOpticalParticles,opticalParticleSettings} from '../volume-optical-particles.mjs';
-import {bakeParticleDetailMips} from '../volume-particle-detail.mjs';
+import {SPARK_PROFILE_WGSL} from '../src/volume-emission-shutter.mjs';
+import {createOpticalParticles,opticalParticleSettings} from '../src/volume-optical-particles.mjs';
+import {bakeParticleDetailMips} from '../src/volume-particle-detail.mjs';
 
 function perspectiveLookAt(eye,target=[0,0,0],up=[0,1,0],fovY=Math.PI/3,aspect=1,near=.2,far=20){
  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];

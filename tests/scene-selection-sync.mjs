@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {checkedSelection,changeSelection} from '../scene-selection.mjs';
-import {installPolyEditMode} from '../poly-edit-host.mjs';
+import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
+import {installPolyEditMode} from '../src/poly-edit-host.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
 function pointerContext(){const c={polyEdit:null,FLAME_EMITTER_TYPE:'flame-emitter',LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',vantageCaptureHeld:false,performance:{now:()=>100},viewportSuppressedClick:null,viewportPointerDown:null,transformGizmoDragging:false,transformControls:{dragging:false,axis:null},viewportEventHitsInteractiveOverlay:()=>false,viewportEventIsInsideCanvas:()=>true,greenroomPreviewIsActive:()=>false,pickFlameDomainFromViewportPointer:()=>false,pickWaterDomainFromViewportPointer:()=>false,sceneHitsFromViewportPointer:()=>[],pickVisibleFlameFromViewportPointer:()=>null,pickSceneObjectFromViewportPointer:()=>({id:'source'}),selection:false,cleared:false,setActiveSceneObject(id,{extend}){c.selection=extend?!c.selection:true;},clearActiveSceneObjectSelection(){c.cleared=true;},setInfo(){},window:{_kaminosDirty(){}}};c.window.selectSceneObject=(id,options)=>c.setActiveSceneObject(id,options);c.window.kaminosSelection={clear:()=>c.clearActiveSceneObjectSelection()};sceneContext(c);vm.runInContext(grab('handleViewportPointerDown')+grab('handleViewportSelectionClick'),c);return c;}
@@ -27,7 +27,7 @@ test('field selection reports the same identity as its properties and accepts th
  c.setSceneSelection(['water-field']);assert.equal(c.readSceneSelection().activeId,'water-field');assert.throws(()=>c.setSceneSelection(['absent']),/absent/);
 });
 test('opening the Workbench properties retains the selected simulation context',()=>{
- const source=fs.readFileSync(new URL('../authoring-workspace.mjs',import.meta.url),'utf8'),a=source.indexOf('  function setWorkbenchInspector('),b=source.indexOf('  function setContext(',a);
+ const source=fs.readFileSync(new URL('../src/authoring-workspace.mjs',import.meta.url),'utf8'),a=source.indexOf('  function setWorkbenchInspector('),b=source.indexOf('  function setContext(',a);
  const c={mode:'workbench',document:{activeElement:null,body:{classList:{toggle(){}}}},byId:id=>id==='transform-inspector'?{hidden:true,dataset:{selectedFieldId:'flame-field'}}:{hidden:true},setInspectorActive(){},sceneTreeSlots:{setActive(){}},setContext(value){c.context=value;}};
  sceneContext(c);vm.runInContext(source.slice(a,b),c);c.setWorkbenchInspector(true);assert.equal(c.context,'object');
 });
@@ -37,7 +37,7 @@ test('an emitter symbol wins over a simulation edge crossing the same pixel',()=
  c.handleViewportSelectionClick({button:0,type:'click',clientX:50,clientY:20});assert.equal(c.selection,true);assert.equal(c.fieldPicked,undefined);
 });
 
-import * as framing from '../scene-frame-selected.mjs';
+import * as framing from '../src/scene-frame-selected.mjs';
 test('Frame selected fits the simulation bounds rather than an ignored helper origin',()=>{
  for(const field of ['flame-field','water-field']){
   const guide=new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(-2,-1,3),new THREE.Vector3(4,3,9)));guide.userData.kaminosEditorHelper=true;

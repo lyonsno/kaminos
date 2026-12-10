@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {embedSurfaceSplats} from '../surface-splat-glb.mjs';
+import {embedSurfaceSplats} from '../src/surface-splat-glb.mjs';
 
 const [proxy,fieldDir,output]=process.argv.slice(2);if(!proxy||!fieldDir||!output)throw Error('Usage: node tools/package-surface-splats.mjs PROXY.glb FIELD_DIR OUTPUT.glb');
 const report={ok:false,phase:'read',proxy:path.resolve(proxy),fieldDir:path.resolve(fieldDir),output:path.resolve(output),repoRoot:path.resolve(import.meta.dirname,'..'),sources:[]};
@@ -11,7 +11,7 @@ await fs.mkdir(path.dirname(output),{recursive:true});
 try{
  report.commit=execFileSync('git',['rev-parse','HEAD'],{cwd:report.repoRoot,encoding:'utf8'}).trim();
  report.dirty=!!execFileSync('git',['status','--porcelain'],{cwd:report.repoRoot,encoding:'utf8'}).trim();
- for(const file of ['tools/package-surface-splats.mjs','surface-splat-glb.mjs','surface-splat-object.mjs','deferred-surface-splats.mjs'])report.sources.push({path:path.join(report.repoRoot,file),sha256:sha(await fs.readFile(path.join(report.repoRoot,file)))});
+ for(const file of ['tools/package-surface-splats.mjs','src/surface-splat-glb.mjs','src/surface-splat-object.mjs','src/deferred-surface-splats.mjs'])report.sources.push({path:path.join(report.repoRoot,file),sha256:sha(await fs.readFile(path.join(report.repoRoot,file)))});
  const metaBytes=await fs.readFile(path.join(fieldDir,'report.json')),meta=JSON.parse(metaBytes);if(!meta.ok)throw Error('Source field report is not successful');
  report.sources.push({path:path.join(fieldDir,'report.json'),sha256:sha(metaBytes)});
  async function read(name,hash){

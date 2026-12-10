@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FLAME_PROPERTY_GROUPS, flameEmissionControlApplies} from '../flame-authoring.mjs';
-import {volumeControlTooltip} from '../volume-control-descriptions.mjs';
+import {FLAME_PROPERTY_GROUPS, flameEmissionControlApplies} from '../src/flame-authoring.mjs';
+import {volumeControlTooltip} from '../src/volume-control-descriptions.mjs';
 
 const groupFor=id=>FLAME_PROPERTY_GROUPS.filter(g=>g.fields.some(([key])=>key===id));
 test('soot production, removal and optics have one home',()=>{

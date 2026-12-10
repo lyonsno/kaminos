@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const coreSource = fs.readFileSync(path.join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const witnessSource = fs.readFileSync(path.join(root, 'finger-fluid-bench-witness.mjs'), 'utf8');
+const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
 
 assert.equal(
   KAMINOS_FINGER_FLUID_ADAPTIVE_DENSITY_CONTRACT,

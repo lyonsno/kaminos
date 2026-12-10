@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {createLocalSceneVisibility} from '../scene-local-visibility.mjs';
+import {createLocalSceneVisibility} from '../src/scene-local-visibility.mjs';
 const scene=new THREE.Scene(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial({alphaTest:.5}));
 mesh.castShadow=true;mesh.material.opacityNode=THREE.TSL.float(1);scene.add(mesh);
 let revision=0;

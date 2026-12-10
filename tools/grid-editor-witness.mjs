@@ -5,7 +5,7 @@ import net from 'node:net';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {compositionRestoreUrl} from '../scene-authoring.mjs';
+import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {validateFineGridWitness} from './fine-grid-witness-contract.mjs';
 const [out,presetFile]=process.argv.slice(2);
 assert.ok(out&&presetFile,'Caller-owned output and observed preset required');

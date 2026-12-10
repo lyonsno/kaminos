@@ -36,6 +36,6 @@ const lightField = source.slice(source.indexOf('function fireIrradianceLightFiel
 // domain box the camera samples, which spans y [-1, -1 + 2 gridHeight/gridSize].
 assert.match(lightField,/const bounds = fineDomainBounds\(\)/);
 assert.match(lightField,/worldMax: bounds\.max,\s*worldBoundsAuthority: 'full-volume-domain-equal-cell-pitch-v1'/);
-const { raymarchDomainBox } = await import('../volume-grid-shape.mjs');
+const { raymarchDomainBox } = await import('../src/volume-grid-shape.mjs');
 assert.deepEqual(raymarchDomainBox(64, 128).max, [1, 3, 1], 'the auto box reaches y = 3');
 console.log('volume tall-domain pipeline constants contracts passed');

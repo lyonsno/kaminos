@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {SF3D_PRODUCER_COMMIT} from '../sf3d-host-device.mjs';
+import {SF3D_PRODUCER_COMMIT} from '../src/sf3d-host-device.mjs';
 
 // Observed library build from sf3d-webgpu feature8527c03, generated with
 // vite.lib.config.js. This pins consumed code, not a live GPU parity claim.

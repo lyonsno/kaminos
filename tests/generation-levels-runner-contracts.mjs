@@ -1,6 +1,6 @@
 // kaminos-test: node — GI proxy tiers for a stored TRELLIS hero run off the page's main thread
 import test from 'node:test';import assert from 'node:assert/strict';
-import {runGenerationLevels} from '../generation-levels-runner.mjs';
+import {runGenerationLevels} from '../src/generation-levels-runner.mjs';
 
 class FakeWorker{
   static last=null;constructor(url,options){this.url=String(url);this.options=options;this.listeners={};FakeWorker.last=this;this.terminated=false;}

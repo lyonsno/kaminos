@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createEnvironmentLoader} from '../scene-environment-loader.mjs';
+import {createEnvironmentLoader} from '../src/scene-environment-loader.mjs';
 const flush=()=>new Promise(r=>setImmediate(r));
 function fixture(){
  const requests=[],applied=[],states=[];

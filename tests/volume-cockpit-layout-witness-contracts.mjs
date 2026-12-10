@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
-const witness = readFileSync(join(root, 'volume-cockpit-layout-witness.mjs'), 'utf8');
-const witnessContract = readFileSync(join(root, 'volume-cockpit-layout-witness-contract.mjs'), 'utf8');
-const layout = readFileSync(join(root, 'volume-cockpit-layout.mjs'), 'utf8');
+const witness = readFileSync(join(root, 'tools/volume-cockpit-layout-witness.mjs'), 'utf8');
+const witnessContract = readFileSync(join(root, 'tools/volume-cockpit-layout-witness-contract.mjs'), 'utf8');
+const layout = readFileSync(join(root, 'src/volume-cockpit-layout.mjs'), 'utf8');
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 
 assert.match(

@@ -2,11 +2,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
-import {createSceneRenderObjects} from '../scene-render-bootstrap.mjs';
-import {createSceneWorkerClient,installSceneWorkerHost} from '../scene-worker-handoff.mjs';
+import {createSceneRenderObjects} from '../src/scene-render-bootstrap.mjs';
+import {createSceneWorkerClient,installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 import * as realKit from '../webgpu-inference-kit/src/core.js';
 const {createWebGpuForegroundService}=realKit;
-const module=await import('../scene-worker-runtime.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+const module=await import('../src/scene-worker-runtime.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 function factory(options){assert.equal(typeof module.createSceneWorkerRuntimeFactory,'function','actual worker composition must return a retained shell before allocation');return module.createSceneWorkerRuntimeFactory(options);}
 function fixture({failInitialize=false,failCleanup=false}={}){
  const calls=[],device={queue:{submit(){},onSubmittedWorkDone:async()=>calls.push('settled')},destroy:()=>calls.push('device.dispose')},shared={device,adapter:{},queue:device.queue};

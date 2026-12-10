@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { fluidBrowserLaunch } from '../finger-fluid-browser-launch.mjs';
+import { fluidBrowserLaunch } from './finger-fluid-browser-launch.mjs';
 
 export const MIN_SAMPLED_COLOURS = 24;
 

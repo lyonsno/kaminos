@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {visualWork} from '../visual-work.mjs';
+import {visualWork} from './visual-work.mjs';
 const [out,origin,sceneFile,mode='baseline']=process.argv.slice(2);assert(out&&origin&&sceneFile);
 await fs.mkdir(out,{recursive:true});
 const report={receiver:'beaming-frustum-fluffer',status:'running',phase:'launch',origin,sceneFile,mode,repo:process.cwd(),commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['status','--short'],{encoding:'utf8'}),executable:process.env.KAMINOS_TEST_BROWSER,errors:[],arms:[]};

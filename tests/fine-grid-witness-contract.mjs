@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {validateFineGridWitness} from '../tools/fine-grid-witness-contract.mjs';
-import {probeFineGrid} from '../fine-grid-witness.mjs';
-import {FINE_GRID_TRANSFER_WGSL} from '../volume-fine-grid.mjs';
+import {probeFineGrid} from '../src/fine-grid-witness.mjs';
+import {FINE_GRID_TRANSFER_WGSL} from '../src/volume-fine-grid.mjs';
 import {withKaminosGpu} from '../tools/shader-herder.mjs';
 const n=4*8*4,nf=8*16*8;
 const coarse=()=>Array.from({length:n*16},(_,i)=>i%16<3?[2,4,6][i%16]:i%16===4?1:0);

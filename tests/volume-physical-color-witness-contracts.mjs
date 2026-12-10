@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { assertArmEquivalent } from '../volume-physical-color-witness-contract.mjs';
-const contract = await import('../volume-physical-color-witness-contract.mjs');
+import { assertArmEquivalent } from '../tools/volume-physical-color-witness-contract.mjs';
+const contract = await import('../tools/volume-physical-color-witness-contract.mjs');
 assert.equal(typeof contract.assertWitnessCamera, 'function');
 const camera={position:[3,2,7],target:[0,1,0]};
 contract.assertWitnessCamera(camera,camera);
@@ -13,7 +13,7 @@ assert.throws(()=>contract.assertSharedSceneConsumers({...shared,materialCount:0
 assert.throws(()=>contract.assertSharedSceneConsumers({...shared,frame:{...shared.frame,frame:159}},160), /stale/);
 assert.throws(()=>contract.assertSharedSceneConsumers({...shared,frame:{...shared.frame,hostDepthEffective:false}},160), /depth/);
 assert.throws(()=>contract.assertSharedSceneConsumers({...shared,frame:{...shared.frame,presented:false}},160), /presented/);
-const {assertSceneSourceCapture} = await import('../volume-physical-color-witness-contract.mjs');
+const {assertSceneSourceCapture} = await import('../tools/volume-physical-color-witness-contract.mjs');
 assert.equal(typeof assertSceneSourceCapture, 'function', 'raw source evidence must reject false completion');
 const source = {kind:'coefficients', channels:4, dimensions:[1,2,1], frame:160, generation:1, values:[1,0,0,2,0,1,0,3]};
 assertSceneSourceCapture(source,160);

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { visualWork } from './visual-work.mjs';
+import { visualWork } from './tools/visual-work.mjs';
 
 // Locate the caller's output before validating the full invocation, so a typo
 // in another option still leaves a useful terminal artifact.

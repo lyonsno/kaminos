@@ -1,5 +1,5 @@
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {createHash} from 'node:crypto';import {resolve} from 'node:path';import assert from 'node:assert/strict';
-import {exposedFaces,exposedRuns} from '../ash/tile-plan.mjs';import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';
+import {exposedFaces,exposedRuns} from '../ash/tile-plan.mjs';import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 const a=new Map();for(let i=2;i<process.argv.length;i+=2)a.set(process.argv[i],process.argv[i+1]);const out=resolve(a.get('--out')),repo=resolve(a.get('--repo')),origin=a.get('--url');mkdirSync(out,{recursive:true});
 const report={status:'running',phase:'source',errors:[],consoleErrors:[],cases:[]};let browser,page;const save=()=>writeFileSync(out+'/report.json',JSON.stringify(report,null,2));save();
 const files=['ash/fall-gpu.mjs','ash/fall-plan.mjs','ash/scan-wgsl.mjs','ash/tile-gpu.mjs','ash/gpu-plan.mjs','ash/tile-plan.mjs','ash/scene-gpu.mjs','experiments/ash-gpu-deposition.experiment.mjs'];const hashes=()=>Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(repo+'/'+f)).digest('hex')]));

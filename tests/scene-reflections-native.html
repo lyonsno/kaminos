@@ -4,8 +4,8 @@
 <script type="importmap">{"imports":{"three/webgpu":"/lib/three.webgpu.js","three/tsl":"/lib/three.tsl.js"}}</script>
 <script type="module">
 import * as THREE from 'three/webgpu';
-import {createSceneGI} from '../scene-gi.mjs';
-import {createViewProjection} from '../view-projection.mjs';
+import {createSceneGI} from '../src/scene-gi.mjs';
+import {createViewProjection} from '../src/view-projection.mjs';
 THREE.Node.captureStackTrace=true;
 const W=256,H=192;let renderer=new THREE.WebGPURenderer({antialias:false});
 try {

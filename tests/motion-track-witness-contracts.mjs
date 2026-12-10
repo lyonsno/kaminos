@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const witness = readFileSync(join(root, 'motion-witness.mjs'), 'utf8');
+const witness = readFileSync(join(root, 'tools/motion-witness.mjs'), 'utf8');
 
 assert.match(index, /kaminos_motion_tracks/, 'URL route can enable the motion-track harness');
 assert.match(index, /kaminos_generated_motion_track/, 'URL route can enable the generated motion-track harness');

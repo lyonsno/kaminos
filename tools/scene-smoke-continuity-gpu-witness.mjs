@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
 const [url,out]=process.argv.slice(2);
 assert.ok(url&&out,'name runtime URL and persistent output directory');
 await fs.mkdir(out,{recursive:true});
@@ -27,8 +27,8 @@ try {
   }));
   report.phase='native-production-kernel';await save();
   report.signal=await page.evaluate(async fixtures=>{
-    const {createPreparedSmoke}=await import('/scene-prepared-smoke.mjs');
-    const {DISTRIBUTED_SMOKE_WGSL}=await import('/scene-smoke-reconstruction.mjs');
+    const {createPreparedSmoke}=await import('/src/scene-prepared-smoke.mjs');
+    const {DISTRIBUTED_SMOKE_WGSL}=await import('/src/scene-smoke-reconstruction.mjs');
     const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw new Error('native adapter required');
     const info={vendor:adapter.info.vendor,architecture:adapter.info.architecture,description:adapter.info.description,isFallbackAdapter:adapter.isFallbackAdapter};
     if(/swiftshader/i.test(JSON.stringify(info)))throw new Error('fallback not admitted');

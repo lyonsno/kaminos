@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {createSceneBurning} from '../scene-burning.mjs';
+import {createSceneBurning} from '../src/scene-burning.mjs';
 
 test('LOD completion refreshes assets without replacing resident burn history', async () => {
   const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');

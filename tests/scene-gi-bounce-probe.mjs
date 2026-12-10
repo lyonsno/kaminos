@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {validateProbeSource,withProbeValidation} from '../scene-gi-bounce-probe.mjs';
+import {validateProbeSource,withProbeValidation} from '../src/scene-gi-bounce-probe.mjs';
 const source={backend:'WebGPUBackend',mode:'combined',feedback:false,valid:true,sourceComparison:false,
   width:360,height:480,historyWidth:360,historyHeight:480,firstBounceSamples:128,samples:128};
 assert.equal(validateProbeSource(source),source);

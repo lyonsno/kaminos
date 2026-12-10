@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {authoredMlsInlets,authoredMlsSetup} from '../authored-mls-water.mjs';
-import {createLocalLiquidEmitterSceneRecord,normalizeLocalLiquidSceneDocument} from '../local-liquid-scene-object.mjs';
-import {defaultLocalLiquidSetup,normalizeLocalLiquidEmitter} from '../local-liquid-setup.mjs';
+import {authoredMlsInlets,authoredMlsSetup} from '../src/authored-mls-water.mjs';
+import {createLocalLiquidEmitterSceneRecord,normalizeLocalLiquidSceneDocument} from '../src/local-liquid-scene-object.mjs';
+import {defaultLocalLiquidSetup,normalizeLocalLiquidEmitter} from '../src/local-liquid-setup.mjs';
 const initial=createLocalLiquidEmitterSceneRecord({id:'volume',transform:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:'kaminos.local-liquid-emitter.v1',mode:'finite_drop',drop:{width:.5,samplesPerUnit:20}}});
 const flow=createLocalLiquidEmitterSceneRecord({id:'stream',transform:{position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]},settings:{schema:'kaminos.local-liquid-emitter.v1',rate:240,volumeRate:.03,baseRadius:.08,strength:1}});
 const options=target=>({...defaultLocalLiquidSetup(),particleCount:10000,waterSampling:{spacing:.05,particleTarget:target,container:{min:[-2,-1,-2],max:[2,3,2]}}});

@@ -3,7 +3,7 @@
 // emission by phenomenon. October23: emission first, combined combustion/thermal.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FLAME_INSPECTOR_VIEWS, FLAME_PROPERTY_GROUPS } from '../flame-authoring.mjs';
+import { FLAME_INSPECTOR_VIEWS, FLAME_PROPERTY_GROUPS } from '../src/flame-authoring.mjs';
 
 const first = FLAME_INSPECTOR_VIEWS[0].id;
 const firstGroups = FLAME_PROPERTY_GROUPS.filter(group => group.view === first);

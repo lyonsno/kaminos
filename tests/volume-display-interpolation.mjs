@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as display from '../volume-display-reconstruction.mjs';
+import * as display from '../src/volume-display-reconstruction.mjs';
 
 assert.deepEqual(display.displayReconstructionShapes([3,5,3],2,'aligned'),
   [[3,5,3],[5,5,3],[5,9,3],[5,9,5]],'aligned lattice retains original knots');

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {createLoaderMemoryBudget} from '../lib/sf3d/sf3d-producer.js';
 
-const source = fs.readFileSync(new URL('../sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../src/sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
 const mount = source.slice(source.indexOf('export async function mountComposition')).replace('export ', '');
 const acquisition = source.slice(source.indexOf('const hostMemoryBudgets'), source.indexOf('const CANONICAL_DEMO_CHAIR')).replaceAll('export ', '');
 let constructorCalls = 0, fetchCalls = 0;

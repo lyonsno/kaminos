@@ -2,8 +2,8 @@
 // non-manifold, creased, flipped and UV-seam edges drawn over the asset the app
 // actually loaded. Read-only; it decides which polygon tools can find parts.
 import {Box3,BufferGeometry,Float32BufferAttribute,Group,LineBasicMaterial,LineSegments,Vector3} from '../lib/three.core.js';
-import {buildPolyMesh,classifyEdges,polyMeshCensus} from '../poly-mesh-core.mjs';
-import {EDGE_CLASSES,edgeClassSegments} from '../poly-edge-overlay.mjs';
+import {buildPolyMesh,classifyEdges,polyMeshCensus} from '../src/poly-mesh-core.mjs';
+import {EDGE_CLASSES,edgeClassSegments} from '../src/poly-edge-overlay.mjs';
 
 const VIEWS={'three-quarter':[1,.55,1.25],front:[0,0,1],back:[0,0,-1],left:[-1,0,0],right:[1,0,0],top:[0,1,.35],bottom:[0,-1,.35]};
 function angle(value){if(!Number.isFinite(value)||value<0||value>180)throw Error('Crease angle must be between 0 and 180 degrees');return value;}

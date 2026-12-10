@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {SceneTransformControls} from '../scene-transform-gizmo.mjs';
-import {captureComposedCanvases} from '../scene-authoring.mjs';
-import {composeViewport} from '../agent-vantage.mjs';
+import {SceneTransformControls} from '../src/scene-transform-gizmo.mjs';
+import {captureComposedCanvases} from '../src/scene-authoring.mjs';
+import {composeViewport} from '../src/agent-vantage.mjs';
 function fixture(){
  const draws=[],strokes=[],children=[],bounds={left:0,top:0,width:1000,height:800,right:1000,bottom:800};
  const context={drawImage:(...args)=>draws.push(args),setTransform(){},clearRect(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){},stroke(){strokes.push(true);}};

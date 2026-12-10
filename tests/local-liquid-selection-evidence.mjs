@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assertLocalLiquidSelectionContinuity } from '../local-liquid-selection-evidence.mjs';
+import { assertLocalLiquidSelectionContinuity } from '../tools/local-liquid-selection-evidence.mjs';
 const route='kaminos/finger-fluid/local-analytic-host-frame-v0';
 function samples() {
   return [10,30].map(frameCount=>({water:{backend:'WebGPUBackend',mounted:true,failure:null,requestedRoute:route,effectiveRoute:route,frameCount,

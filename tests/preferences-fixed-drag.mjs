@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installRelativeNumberDrag} from '../scene-control-history.mjs';
-import * as preferences from '../user-preferences.mjs';
+import {installRelativeNumberDrag} from '../src/scene-control-history.mjs';
+import * as preferences from '../src/user-preferences.mjs';
 class Target extends EventTarget{
  fire(type,fields={}){const event=new Event(type,{cancelable:true});for(const [key,value]of Object.entries(fields))Object.defineProperty(event,key,{value});this.dispatchEvent(event);}
 }

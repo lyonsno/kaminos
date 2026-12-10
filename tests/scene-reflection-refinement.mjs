@@ -8,7 +8,7 @@ registerHooks({resolve(specifier,context,next){
  const local={'three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
  return local?{url:new URL(local,import.meta.url).href,shortCircuit:true}:next(specifier,context);
 }});
-const {createSceneGI}=await import('../scene-gi.mjs');
+const {createSceneGI}=await import('../src/scene-gi.mjs');
 
 test('the actual host lighting contract keeps temporal SSR drawing with GI off',()=>{
  const renderer={library:new StandardNodeLibrary()},gi=createSceneGI(new Scene(),new PerspectiveCamera(),TSL.uniform(0),{renderer,reflections:{enabled:true}});
@@ -32,7 +32,7 @@ test('reflection refinement uses the history weight and disabled routes do not e
 });
 
 test('projection suspension bypasses refinement and perspective restoration requests a fresh history',async()=>{
- const {createViewProjection}=await import('../view-projection.mjs');const {Vector3}=await import('../lib/three.webgpu.js');
+ const {createViewProjection}=await import('../src/view-projection.mjs');const {Vector3}=await import('../lib/three.webgpu.js');
  const camera=new PerspectiveCamera(),renderer={library:new StandardNodeLibrary()},gi=createSceneGI(new Scene(),camera,TSL.uniform(0),{renderer,reflections:{enabled:true}}),view=createViewProjection({camera,target:()=>new Vector3()});
  try{
   gi.setSettings({mode:'gtao'});assert.equal(gi.needsHistoryFrame(),true);

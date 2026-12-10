@@ -11,7 +11,7 @@ import {
   beginFireActorEpisode,
   completeFireActorEpisode,
   mountPromotedFireActor,
-} from '../volume-fire-actor-mount.mjs';
+} from '../tools/volume-fire-actor-mount.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const handle = 'big-raymarch-hero-flamebowl-cotangent-covariance';

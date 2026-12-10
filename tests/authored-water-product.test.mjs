@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {waterControlsFixture} from './helpers/water-controls.mjs';
-import {authoredMlsInlets} from '../authored-mls-water.mjs';
-import {normalizeLocalLiquidEmitter,LOCAL_LIQUID_EMITTER_SCHEMA} from '../local-liquid-setup.mjs';
-import {createMlsEmissionPlan,mlsConfig} from '../mls-juice-contract.mjs';
+import {authoredMlsInlets} from '../src/authored-mls-water.mjs';
+import {normalizeLocalLiquidEmitter,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
+import {createMlsEmissionPlan,mlsConfig} from '../src/mls-juice-contract.mjs';
 const f=waterControlsFixture(),read=f.api.read;
 let simulation={present:true,selected:false,sourceCount:1,settings:{particleCount:12000},sampling:{spacing:.05,particleTarget:1000,container:{min:[-2,-1,-2],max:[2,3,2]}}};
 f.api.read=()=>({...read(),simulation});f.controls.refresh();

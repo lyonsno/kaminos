@@ -1,7 +1,7 @@
-import {createMovingVolumeGpu} from '../moving-volume-gpu.mjs';
-import {shiftedCellIndex} from '../moving-volume.mjs';
+import {createMovingVolumeGpu} from '../src/moving-volume-gpu.mjs';
+import {shiftedCellIndex} from '../src/moving-volume.mjs';
 import * as THREE from '../lib/three.webgpu.js';
-import {createMaterialMotionGpu} from '../material-motion-gpu.mjs';
+import {createMaterialMotionGpu} from '../src/material-motion-gpu.mjs';
 
 export async function runMovingVolumeConformance(){
  const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('Native GPU adapter required');

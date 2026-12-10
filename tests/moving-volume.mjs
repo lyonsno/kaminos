@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {followingDomainShift,shiftedCellIndex,emittedMotionVelocity} from '../moving-volume.mjs';
+import {followingDomainShift,shiftedCellIndex,emittedMotionVelocity} from '../src/moving-volume.mjs';
 
 const start={anchor:[.4,.2,0],origin:[0,0,0],scale:1,grid:32};
 assert.deepEqual(followingDomainShift({...start,target:[.41,.2,0],current:[0,0,0]}),{cells:[0,0,0],translation:[0,0,0],cellSize:.0625});

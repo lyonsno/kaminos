@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AGENT_LIVE_BUDGET, createAgentLiveBudget} from '../agent-live-budget.mjs';
+import {AGENT_LIVE_BUDGET, createAgentLiveBudget} from '../src/agent-live-budget.mjs';
 
 test('the live budget is the operator\'s: 40 ray steps at most', () => {
  assert.equal(AGENT_LIVE_BUDGET.fireRaySteps, 40);

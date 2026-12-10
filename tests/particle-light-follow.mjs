@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLightSliceReceiverFollow,followReceiverRead} from '../particle-light-follow.mjs';
+import {createLightSliceReceiverFollow,followReceiverRead} from '../src/particle-light-follow.mjs';
 const world=[4,8,12];
 test('a tracked receiver preserves its offset and never silently follows a recycled carrier',()=>{
  const first=followReceiverRead({receiver:world},{epoch:3,slot:0,birth:14,point:[3,7,10],step:11});

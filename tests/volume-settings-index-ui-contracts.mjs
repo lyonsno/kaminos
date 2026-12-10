@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { volumeSceneReceipt } from '../volume-scene-ontology.mjs';
-import { flamePresetForLocalControls } from '../flame-authoring.mjs';
-import { flamePoseToDomain } from '../scene-flame-emitter.mjs';
-import * as contract from '../volume-settings-preset-contract.mjs';
-import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../volume-settings-preset-contract.mjs';
+import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
+import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
+import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
+import * as contract from '../src/volume-settings-preset-contract.mjs';
+import { describeVolumeSettingsPresetProjection, validateVolumeSettingsPresetIndex } from '../src/volume-settings-preset-contract.mjs';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const refresh = source.match(/async function refreshVolumeSettingsPresetList\([^]*?\n\}/)?.[0];

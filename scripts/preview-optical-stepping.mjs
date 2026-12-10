@@ -16,7 +16,7 @@ try {
   if (raySteps !== undefined) assert.ok(Number.isInteger(raySteps) && raySteps >= 1 && raySteps <= 160, 'invalid requested ray steps');
   report.requestedRaySteps = raySteps;
   report.source={head:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()};
-  const files=['volume-core.js','volume-optical-native.mjs','index.html','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
+  const files=['volume-core.js','src/volume-optical-native.mjs','index.html','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
   report.source.files=[];
   for (const file of files) {
     const bytes=await fs.readFile(root+'/'+file);
@@ -26,7 +26,7 @@ try {
   report.runtime=await (await fetch(base+'/api/runtime-config')).json();
   assert.equal(report.runtime.source.repoRoot,root);
   const scene=JSON.parse(await fs.readFile(input+'/scene.kaminos.json'));
-  const {compositionRestoreUrl}=await import(pathToFileURL(root+'/scene-authoring.mjs'));
+  const {compositionRestoreUrl}=await import(pathToFileURL(root+'/src/scene-authoring.mjs'));
   report.url=compositionRestoreUrl(scene.composition,'refractory-kiln_2026-10-07_13-22-21_4a32a50deb7244db8da432faa5340747.kaminos.json',base)+'&volume_light_field_optical_preview=1';
   for(const file of ['basin.json','scene.kaminos.json'])await fs.copyFile(input+'/'+file,out+'/source-'+file);
   report.executable=process.env.CHROMIUM_EXECUTABLE;
@@ -44,7 +44,7 @@ try {
   assert.equal(await page.evaluate(()=>window.__kaminosVolumePrototype.debugState().error),null);
   await page.waitForFunction(()=>window.kaminosSceneAuthoring?.read().objects.length>=3||/load failed/i.test(document.getElementById('info-bar')?.textContent||''));
   report.loadedObjects=await page.evaluate(()=>window.kaminosSceneAuthoring.read().objects.map(({id,type,source})=>({id,type,source})));
-  const {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE}=await import(pathToFileURL(root+'/scene-fire-domain.mjs'));
+  const {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE}=await import(pathToFileURL(root+'/src/scene-fire-domain.mjs'));
   const {getSceneObjectRecords}=await import(pathToFileURL(root+'/scene-persistence-core.js'));
   const savedObjects=getSceneObjectRecords(scene);
   const savedIds=new Set(savedObjects.map(o=>o.id));
@@ -88,7 +88,7 @@ try {
       if(!el.checkValidity()||el.value!==value)throw Error('comparison selector refused requested arm');
       const sample=await r.sampleFrame({advanceSim:false,includeRgba:true,now:4000});
       const state=r.debugState(),frame=sample.image;
-      const {validateOpticalPreviewArm}=await import('/volume-optical-native.mjs');
+      const {validateOpticalPreviewArm}=await import('/src/volume-optical-native.mjs');
       validateOpticalPreviewArm(sample,state,{mode:value.split(':')[0],tolerance:Number(value.split(':')[1]||0.001),step,raySteps});
       const canvas=document.createElement('canvas');canvas.width=frame.width;canvas.height=frame.height;
       canvas.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(frame.rgba),frame.width,frame.height),0,0);

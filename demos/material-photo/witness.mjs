@@ -20,7 +20,7 @@ try{
   const root=await fs.realpath(values['repo-root']);
   const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
   report.source={root,commit:git(['rev-parse','HEAD'])};
-  if(report.source.commit!==values['expected-commit']||git(['status','--porcelain','--','demos/material-photo','assets/hdr','finger-fluid-webgpu-core.js','scene-gi.mjs','scene-gi-settings.mjs','lib','models/supermat','webgpu-inference-kit/src']))throw Error('Exact clean source required');
+  if(report.source.commit!==values['expected-commit']||git(['status','--porcelain','--','demos/material-photo','assets/hdr','finger-fluid-webgpu-core.js','src/scene-gi.mjs','src/scene-gi-settings.mjs','lib','models/supermat','webgpu-inference-kit/src']))throw Error('Exact clean source required');
   const port=Number(values.port??18741),base=`http://127.0.0.1:${port}`;
   report.phase='server';await persist();
   server=spawn('/usr/bin/python3',['-u','serve.py',String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});

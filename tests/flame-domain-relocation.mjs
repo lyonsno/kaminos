@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { flameDomainTranslationForPose, flameDomainTranslationForAcceptedPose,
-  flamePoseInDomain, flamePoseToDomain, defaultFlameEmitterPose } from '../scene-flame-emitter.mjs';
-import { createSceneEdits } from '../scene-edit-session.mjs';
+  flamePoseInDomain, flamePoseToDomain, defaultFlameEmitterPose } from '../src/scene-flame-emitter.mjs';
+import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
 
 const pose = position => ({ ...defaultFlameEmitterPose(), position });

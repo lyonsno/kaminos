@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {createSceneMaterials,materialSlots} from '../scene-material-recipes.mjs';
-import {createSceneBeautyLodController} from '../scene-lod-budget.mjs';
+import {createSceneMaterials,materialSlots} from '../src/scene-material-recipes.mjs';
+import {createSceneBeautyLodController} from '../src/scene-lod-budget.mjs';
 const recipe={id:'finish',name:'Copper',implementation:'standard-surface',version:1,parameters:{color:'#aa5533',roughness:.23,metalness:.8}};
 const definitions=[{id:'standard-surface',version:1,check:p=>p,create:({base,parameters})=>{const material=base.clone();const update=p=>{material.color.set(p.color);material.roughness=p.roughness;material.metalness=p.metalness;};update(parameters);return {material,update,dispose:()=>material.dispose()};}}];
 test('only canonical source slots are authorable while an LOD or editor helper is present',()=>{

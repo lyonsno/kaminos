@@ -2,18 +2,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createKilnRecipeStore,KILN_SELECTION_SCHEMA} from '../inference-kiln-selection.mjs';
-import {PREFERENCES_SCHEMA} from '../user-preferences.mjs';
+import {createKilnRecipeStore,KILN_SELECTION_SCHEMA} from '../src/inference-kiln-selection.mjs';
+import {PREFERENCES_SCHEMA} from '../src/user-preferences.mjs';
 import {BoxGeometry,BufferGeometry,Mesh,MeshStandardMaterial} from '../lib/three.core.js';
-import {promptReliefRecord,promptReliefMetadata} from '../inference-kiln-record.mjs';
-import {COMPOSITION_SCHEMA} from '../scene-authoring.mjs';
+import {promptReliefRecord,promptReliefMetadata} from '../src/inference-kiln-record.mjs';
+import {COMPOSITION_SCHEMA} from '../src/scene-authoring.mjs';
 // Execute the actual Generate chooser, before and after the shared library
 // adapter. The baseline fails on the missing catalog, not a missing import.
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const start=source.indexOf('    async choose(){',source.indexOf('authoringGenerateLayout=installGenerateLayout'));
 const end=source.indexOf('\n  },createFlame:',start);assert.ok(start>0&&end>start);
 let chooseSavedSceneFromLibrary;
-if(source.includes("from './scene-library-client.mjs'"))({chooseSavedSceneFromLibrary}=await import('../scene-library-client.mjs'));
+if(source.includes("from './scene-library-client.mjs'"))({chooseSavedSceneFromLibrary}=await import('../src/scene-library-client.mjs'));
 test('Design in Workbench addresses its saved scene through the native startup hash',()=>{
  const line=source.split('\n').find(line=>line.trim().startsWith('const kilnDesignURL='));assert.ok(line);
  const name='kiln (2) # 🔥.kaminos.json',href=Function('kilnRecipes',line+';return kilnDesignURL();')({read:()=>({selection:{sceneFile:name}})}),url=new URL(href,'http://127.0.0.1:8601/');
@@ -31,12 +31,12 @@ test('Choose kiln finds and imports the same other-store saves as ordinary Load'
  assert.equal(await choose(),true);assert.deepEqual(imports,[{store:'editor-store',name}]);assert.deepEqual(chosen,['retained-copy.kaminos.json']);
 });
 test('a failed other-store import cannot acknowledge a scene selection',async()=>{
- const {chooseSavedSceneFromLibrary}=await import('../scene-library-client.mjs');
+ const {chooseSavedSceneFromLibrary}=await import('../src/scene-library-client.mjs');
  const request=async url=>({ok:true,json:async()=>url==='/api/scene-library'?{stores:[]}:{document:{label:'unretained'}}});
  await assert.rejects(chooseSavedSceneFromLibrary({grFetchApi:async()=>({entries:[]}),request,pickSavedScene:async()=>({name:'saved.kaminos.json',store:{id:'worktree',label:'Worktree'}})}),/did not retain/);
 });
 test('Browse files retains a fresh ordinary scene without accepting overwrite hints',async()=>{
- const {chooseSavedSceneFromLibrary}=await import('../scene-library-client.mjs');let body;
+ const {chooseSavedSceneFromLibrary}=await import('../src/scene-library-client.mjs');let body;
  const document={schema:'kaminos.scene.v1',version:8,objects:[{id:'cube',type:'procedural-mesh',source:'kaminos:geometry',transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},geometry:{kind:'box',parameters:{width:1,height:1,depth:1}}}],_filename:'existing.kaminos.json',_saveAsName:'existing',_overwrite:true};
  const result=await chooseSavedSceneFromLibrary({grFetchApi:async()=>({entries:[]}),pickSavedScene:async()=> 'browse',browseFile:async()=>({name:'uploaded.kaminos.json',text:async()=>JSON.stringify(document)}),request:async(url,options)=>{
   if(url==='/api/scene-library')return {ok:true,json:async()=>({stores:[]})};assert.equal(url,'/api/save-scene');body=JSON.parse(options.body);return {ok:true,json:async()=>({saved:'new-copy.kaminos.json'})};

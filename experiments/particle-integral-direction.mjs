@@ -1,5 +1,5 @@
 import {Group,ArrowHelper,Vector3,Matrix4} from '../lib/three.core.js';
-import {checkedParticleInspectionView} from '../volume-particle-inspection.mjs';
+import {checkedParticleInspectionView} from '../src/volume-particle-inspection.mjs';
 export async function createParticleIntegralDirection({session,select,runtime,view,onChange=()=>{}}){
  const initial=checkedParticleInspectionView(view),root=new Group();root.name='Integral direction';root.userData.kaminosDocumentTransient=true;
  const distance=new Vector3(...initial.position).distanceTo(new Vector3(...initial.target));

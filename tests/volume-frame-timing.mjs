@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-const module=await import('../volume-frame-timing.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
+const module=await import('../src/volume-frame-timing.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
 assert.equal(typeof module.frameCadenceSummary,'function','FPS must distinguish elapsed average from inverse slow-tail interval');
 const intervals=[...Array(90).fill(10),...Array(10).fill(100)];
 const summary=module.frameCadenceSummary(intervals);

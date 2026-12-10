@@ -15,8 +15,8 @@ test('legacy scenes restore an empty view collection; invalid new views fail bef
   assert.throws(()=>planSceneRestore({...saved,cameraViews:{...views,items:[{...views.items[0],view:{...view,fov:180}}]}}),/camera|field of view/i);
 });
 
-import {createCameraViews,normalizeCameraViews,cameraViewsMatch} from '../scene-camera-views.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createCameraViews,normalizeCameraViews,cameraViewsMatch} from '../src/scene-camera-views.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 function fixture(){
  let camera=structuredClone(view),counter=0,blocked=false,failWrite=false,captures=[];
  const edits=createSceneEdits({read:()=>null,write:()=>{}});

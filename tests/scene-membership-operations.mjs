@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createWorkingScene} from '../working-scene.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
-import {createSceneMembershipOperations, membershipEditTargetId} from '../scene-membership-operations.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
 function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}} = {}) {
   const scene = createWorkingScene(), calls = [], messages = [];

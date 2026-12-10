@@ -2,10 +2,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../lib/three.core.js';
-import {checkedRepetition,repetitionMatrices,createRepetitionView,withoutRepetitionCopies} from '../scene-repetition.mjs';
+import {checkedRepetition,repetitionMatrices,createRepetitionView,withoutRepetitionCopies} from '../src/scene-repetition.mjs';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import {createSceneColliderCollection} from '../scene-collider.mjs';
-import {collectStaticSceneGeometry} from '../scene-light-geometry.mjs';
+import {createSceneColliderCollection} from '../src/scene-collider.mjs';
+import {collectStaticSceneGeometry} from '../src/scene-light-geometry.mjs';
 const pose=(position=[0,0,0],rotation=[0,0,0],scale=[1,1,1])=>({position,rotation,scale});
 const config=(patch={})=>({schema:'kaminos.repetition.v1',mode:'circle',count:6,axis:'y',angle:360,step:[1,0,0],space:'world',center:[0,0,0],mirror:[false,false,false],...patch});
 const point=(m,p)=>new T.Vector3(...p).applyMatrix4(m).toArray();
@@ -55,8 +55,8 @@ test('object and group repetition survives scene-document save and normalize',()
  assert.ok(document.version>=11,'repetition requires its introduced schema version or later');assert.deepEqual(document.objects[0].repetition,config());assert.deepEqual(document.groups[0].repetition,config({mode:'line'}));const restored=planSceneRestore(document);assert.deepEqual(restored.objects[0].repetition,config());assert.deepEqual(restored.groups[0].repetition,config({mode:'line'}));
 });
 
-import {sceneLiquidCollider,sceneLiquidDistance,createSceneLiquidSupport} from '../scene-liquid-support.mjs';
-import {createPolyEditMode} from '../poly-edit-mode.mjs';
+import {sceneLiquidCollider,sceneLiquidDistance,createSceneLiquidSupport} from '../src/scene-liquid-support.mjs';
+import {createPolyEditMode} from '../src/poly-edit-mode.mjs';
 test('Edit Mode sees the source topology while its repeated copies remain visible',()=>{
  const root=mesh();root.position.x=2;createRepetitionView().sync(root,config(),pose([2,0,0]));root.updateMatrixWorld(true);
  const camera=new T.PerspectiveCamera(40,1,.01,100);camera.position.z=10;camera.updateMatrixWorld();const edit=createPolyEditMode({camera,canvas:{getBoundingClientRect:()=>({left:0,top:0,width:1000,height:1000})}});
@@ -71,7 +71,7 @@ test('mirrored analytic water support preserves the reflected surface and repeat
  const reflected=mesh();reflected.scale.set(-1,1,1);const collider=sceneLiquidCollider({...record,object:reflected});assert.ok(sceneLiquidDistance(collider,[0,0,0]).distance>=0);assert.ok(sceneLiquidDistance(collider,[0,-.7,0]).distance<0);
 });
 
-import fs from 'node:fs';import vm from 'node:vm';import {createSceneEdits} from '../scene-edit-session.mjs';
+import fs from 'node:fs';import vm from 'node:vm';import {createSceneEdits} from '../src/scene-edit-session.mjs';
 test('an absent repetition begins, previews, cancels and undoes through the real edit ledger',()=>{
  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),start=html.indexOf('function ensureRepetitionTarget('),end=html.indexOf('\nfunction ',start+1),source=html.slice(start,end);
  let settings=null;const record={id:'source'},edits=createSceneEdits({read(){throw Error('unexpected pose read');},write(){throw Error('unexpected pose write');}}),context={repetitionOwner:()=>({id:'source',record}),polyEdit:null,repetitionEditTargets:new Set(),scenePlacementTools:{edits},checkedRepetition,writeSceneRepetition:(id,value)=>{settings=value;record.repetition=value;}};vm.createContext(context);vm.runInContext(source,context);

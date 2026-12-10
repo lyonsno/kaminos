@@ -20,7 +20,7 @@ try{
  report.phase='scene';report.url=origin+'/volume-settings-preset.html?preset=vsp-5d3c953814884ed597721350fde28d275a00af04a087d8bb5ec8127984c92bcc#experiment=moving-log&volume_light_field=1&volume_light_field_scene_depth=1&volume_light_field_test_scene=0&volume_collision=kiln';await save();
  await page.goto(report.url);await page.waitForFunction(()=>window.kaminosWorkbenchExperiments?.state().id==='moving-log'||window.kaminosWorkbenchExperimentError||document.querySelector('#status.failed'));
  const startup=await page.evaluate(()=>({state:window.kaminosWorkbenchExperiments?.state(),error:window.kaminosWorkbenchExperimentError||document.querySelector('#status.failed')?.textContent}));assert.equal(startup.error,undefined,JSON.stringify(startup));assert.equal(startup.state.id,'moving-log');
- report.sources=[];for(const name of ['volume-core.js','index.html','moving-volume.mjs','moving-volume-gpu.mjs','material-motion-gpu.mjs','live-log-experiment.mjs','experiments/sinter/moving-log.experiment.mjs','tools/moving-volume-fixture.mjs']){
+ report.sources=[];for(const name of ['volume-core.js','index.html','src/moving-volume.mjs','src/moving-volume-gpu.mjs','src/material-motion-gpu.mjs','src/live-log-experiment.mjs','experiments/sinter/moving-log.experiment.mjs','tools/moving-volume-fixture.mjs']){
   const served=await(await page.request.get(origin+'/'+name)).body(),local=await fs.readFile(path.join(report.repoRoot,name)),sha=b=>createHash('sha256').update(b).digest('hex');assert.equal(sha(served),sha(local),name);report.sources.push({name,sha256:sha(served)});
  }
  report.effective=await page.evaluate(()=>({backend:window.__kaminosVolumePrototype.debugState().backend,

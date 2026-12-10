@@ -6,10 +6,10 @@ import { dirname, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
 import { retiredRaymarchControlReceiptPayload } from './volume-core.js';
-import { assessControlledStepSequence } from './volume-controlled-step-sequence-contract.mjs';
-import { admitFrameOnlySource, verifyFrameOnlyReadback } from './volume-frame-only-contract.mjs';
-import { pressureTierDispatchEvidence } from './volume-pressure-tier-witness-contract.mjs';
-import { assertEffectiveSceneCollision } from './volume-scene-solid.mjs';
+import { assessControlledStepSequence } from './src/volume-controlled-step-sequence-contract.mjs';
+import { admitFrameOnlySource, verifyFrameOnlyReadback } from './tools/volume-frame-only-contract.mjs';
+import { pressureTierDispatchEvidence } from './src/volume-pressure-tier-witness-contract.mjs';
+import { assertEffectiveSceneCollision } from './src/volume-scene-solid.mjs';
 
 function parseCliArgs(argv) {
   const parsed = new Map();

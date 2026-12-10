@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
-import {BURNER_DEFAULTS} from '../annular-burner.mjs';
+import {BURNER_DEFAULTS} from '../src/annular-burner.mjs';
 const pose={position:[1,-.8,2],rotation:[0,.3,0],scale:[1,1,1]};
 const bed={id:'bed-one',type:'burner-bed',source:'kaminos:annular-bed',label:'Copper bed',transform:pose,burner:{...BURNER_DEFAULTS,outerRadius:.6}};
 const group={id:'assembly-one',label:'Left burner',type:'burner-assembly',transform:pose,objectIds:[bed.id]};
@@ -19,7 +19,7 @@ test('invalid authored bed recipe cannot silently save or reopen',()=>{
 test('a saved group frame is generic; runtime checks shear against its actual members',()=>{
  const doc=buildSceneDocument({objects:[bed],groups:[{...group,transform:{...pose,scale:[1,2,1]}}]});assert.deepEqual(doc.groups[0].transform.scale,[1,2,1]);
 });
-import {createAnnularBurner} from '../annular-burner.mjs';
+import {createAnnularBurner} from '../src/annular-burner.mjs';
 import * as THREE from '../lib/three.core.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 test('an authored bed remains visible at its authored pose without a live ring',()=>{
@@ -30,8 +30,8 @@ test('an authored bed remains visible at its authored pose without a live ring',
  assert.deepEqual(bed.group.position.toArray(),[1,2,3]);
  bed.dispose();
 });
-import {moveAssemblyMembers,checkedAssemblyEdit} from '../burner-assembly.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {moveAssemblyMembers,checkedAssemblyEdit} from '../src/burner-assembly.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 test('assembly preview carries children, cancellation restores exact poses and undo replays one gesture',()=>{
  let frame={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
  let members={bed:{...structuredClone(frame),position:[1,0,0]},flame:{...structuredClone(frame),position:[1,.1,0]}};

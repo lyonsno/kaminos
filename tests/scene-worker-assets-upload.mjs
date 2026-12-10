@@ -1,8 +1,8 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneWorkerAssets} from '../scene-worker-assets.mjs';
-import {createSceneWorkerAssetsController} from '../scene-worker-assets-page.mjs';
+import {createSceneWorkerAssets} from '../src/scene-worker-assets.mjs';
+import {createSceneWorkerAssetsController} from '../src/scene-worker-assets-page.mjs';
 
 const saved={kind:'image',name:'source.png',root_id:'image-inbox',source:'/api/read?root=image-inbox&path=source.png'};
 const ctx={signal:new AbortController().signal,assertCurrent(){}};

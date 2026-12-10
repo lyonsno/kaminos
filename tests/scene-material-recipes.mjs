@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Group,Mesh,BoxGeometry,MeshStandardMaterial,Texture} from '../lib/three.core.js';
-import {checkedMaterialDocument,materialSlots,createSceneMaterials} from '../scene-material-recipes.mjs';
-import {createSceneEdits} from '../scene-edit-session.mjs';
+import {checkedMaterialDocument,materialSlots,createSceneMaterials} from '../src/scene-material-recipes.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const recipe={id:'copper',name:'Workshop copper',implementation:'standard-surface',version:1,parameters:{color:'#aa5533',roughness:.3,metalness:.8}};
 test('recipes and individual array slots round trip; invalid references fail before mutation',()=>{
  const value={recipes:[recipe],bindings:[{objectId:'part',slot:'.:1',recipeId:'copper'}]};

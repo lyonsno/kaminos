@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.webgpu.js';
-import {mountDistributedSceneRadiance} from '../scene-distributed-radiance.mjs';
-import {prepareSceneSourceFrame} from '../scene-volume-source.mjs';
+import {mountDistributedSceneRadiance} from '../src/scene-distributed-radiance.mjs';
+import {prepareSceneSourceFrame} from '../src/scene-volume-source.mjs';
 
 // Actual local Three geometry/material lifecycle; no GPU arithmetic claim.
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};

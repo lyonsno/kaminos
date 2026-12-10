@@ -7,7 +7,7 @@ import {webcrypto} from 'node:crypto';
 import * as format from '../models/trellis2/voxel-history.js';
 import {buildOccupancyCoordinatesPlan,createTrellisOccupancyPreview} from '../models/trellis2/occupancy-coordinates.js';
 
-const implementation=readFileSync(new URL('../authoring-trellis-history.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');
+const implementation=readFileSync(new URL('../src/authoring-trellis-history.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export async function','async function');
 function setup({postFailure=false}={}){
  let fail=postFailure,gets=0,copies=0,remote;
  const posts=[],attached=[];

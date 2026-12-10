@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const layoutSource = readFileSync(join(root, 'volume-cockpit-layout.mjs'), 'utf8');
-const layoutModule = await import('../volume-cockpit-layout.mjs');
+const layoutSource = readFileSync(join(root, 'src/volume-cockpit-layout.mjs'), 'utf8');
+const layoutModule = await import('../src/volume-cockpit-layout.mjs');
 
 // Detail Scale was retired 2026-10-21 (the single Flame simulator fixes the detail frequency).
 assert.doesNotMatch(index, /id="volume-detail-scale"/, 'Detail Scale is retired');

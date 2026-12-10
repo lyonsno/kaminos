@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import * as native from '../volume-optical-native.mjs';
+import * as native from '../src/volume-optical-native.mjs';
 const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
 test('obsolete algorithms migrate explicitly and never select their old GPU variants',()=>{
  for(const [retired,successor] of [['current','numerical'],['fixed-dense','fixed']]){const c=native.opticalSteppingConfig({mode:retired});assert.equal(c.mode,successor);assert.equal(c.retiredMode,retired);assert.notEqual(c.value,0);assert.notEqual(c.value,3);}
@@ -10,7 +10,7 @@ test('retained modes are independently named and skip controls are available on 
  assert.equal(new Set(Object.values(native.RAYMARCH_MODES).map(m=>m.label)).size,5);
 });
 test('vacuum certification requires one complete supported interval, including zero-valued quadrature endpoints',async()=>{
- const {certifyEmptyInterval}=await import('../volume-empty-space.mjs');
+ const {certifyEmptyInterval}=await import('../src/volume-empty-space.mjs');
  const base={start:[.1,.2,.3],end:[.8,.7,.6],sample:[.5,.5,.5],lo:[0,0,0],hi:[1,1,1],support:0,threshold:0,strength:1};
  assert.equal(certifyEmptyInterval(base),true);
  for(const patch of [{strength:0},{support:1e-10},{end:[1.001,.7,.6]},{sample:[-1,0,0]},{support:NaN},{threshold:Infinity},{lo:[1,0,0]}])assert.equal(certifyEmptyInterval({...base,...patch}),false);

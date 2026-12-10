@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opticalParticleSettings} from '../volume-optical-particles.mjs';
+import {opticalParticleSettings} from '../src/volume-optical-particles.mjs';
 
 test('optical view locking is an independent validated observation control',()=>{
  assert.equal(opticalParticleSettings().lockIntegrationView,false);
@@ -11,7 +11,7 @@ test('optical view locking is an independent validated observation control',()=>
  assert.throws(()=>opticalParticleSettings({lockIntegrationView:1}),/boolean/);
 });
 
-import {createParticleViewFrame} from '../volume-particle-view.mjs';
+import {createParticleViewFrame} from '../src/volume-particle-view.mjs';
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const frame=(x=0)=>({viewProj:identity.map((v,i)=>i===12?x:v),inverse:identity.map((v,i)=>i===12?-x:v),size:[320,240]});
 test('view locking pins the last evaluated frame while the viewing camera keeps changing',()=>{

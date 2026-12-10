@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as sources from '../volume-world-sources.mjs';
+import * as sources from '../src/volume-world-sources.mjs';
 globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4};
 globalThis.GPUTextureUsage={TEXTURE_BINDING:1,STORAGE_BINDING:2};
 test('World source changes upload parcel descriptors and dispatch GPU deposition without a CPU field',()=>{

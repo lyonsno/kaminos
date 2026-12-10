@@ -1,6 +1,6 @@
 # Common scene worker handoff
 
-`scene-worker-handoff.mjs` provides the persistent message boundary shared by
+`src/scene-worker-handoff.mjs` provides the persistent message boundary shared by
 the scene/flame runtime and inference adapter. It executes ordered operations,
 fences old scene/load/device work, and supplies cancellation and targeted
 controls. It does not construct a renderer or migrate an existing page by
@@ -63,7 +63,7 @@ The runtime supports:
 - `retire(context)`: asynchronous retirement/cleanup of owned runtime resources.
   Preserve borrowed-resource and actual GPU settlement semantics.
 
-`createVolumeWorkerFrameBinding` from `volume-worker-frame-binding.mjs` joins
+`createVolumeWorkerFrameBinding` from `src/volume-worker-frame-binding.mjs` joins
 an initialized ordinary volume (`frameScheduleOwner: 'host'`) to this facade
 through the existing `createAppGpuHost` foreground service. Construct the app
 host with `frameOwner: () => flameFrames`, then assign `flameFrames` with
@@ -200,8 +200,8 @@ lease release must consume the appropriate actual runtime receipts.
 
 ## Ordinary renderer and frame construction
 
-The page and worker share `scene-render-bootstrap.mjs` and
-`scene-frame-runtime.mjs`; the page adopts these same functions in `initScene`.
+The page and worker share `src/scene-render-bootstrap.mjs` and
+`src/scene-frame-runtime.mjs`; the page adopts these same functions in `initScene`.
 The modules have no DOM reads. Mounting, status text and input measurement stay
 with the caller. They extract existing construction/depth/cadence semantics;
 they do not yet move all of the page's domain draw callbacks into a Worker.
@@ -242,7 +242,7 @@ reuse is preserved. No numerical duty or simulation-clock policy changes here.
 
 `tests/scene-worker-handoff.mjs` exercises native MessagePort cloning/transfers,
 ordering, epochs, cancellation, controls, frame admission and retirement. Its
-real Node Worker fixture executes the production `scene-frame-composition.mjs`
+real Node Worker fixture executes the production `src/scene-frame-composition.mjs`
 with a recording draw provider. This establishes the executable boundary and
 thread placement, not WebGPU rendering, model execution, browser compatibility
 or completion of the coupled-scene migration.
@@ -250,7 +250,7 @@ or completion of the coupled-scene migration.
 
 ## Ordinary draw body
 
-`createSceneDrawRuntime` in `scene-draw-runtime.mjs` returns the ordinary
+`createSceneDrawRuntime` in `src/scene-draw-runtime.mjs` returns the ordinary
 synchronous draw function. The page adopts this same function through a small
 adapter; the module has no DOM or window reads. Its constructor takes `THREE`,
 `readSettings()`, `readResources()`, worker-local `operations`, optional
@@ -280,7 +280,7 @@ or register the common factory's actual scene-edit handlers.
 
 ## Ordinary lighting resources
 
-`createSceneLightingGraph` in `scene-lighting-graph.mjs` constructs the existing
+`createSceneLightingGraph` in `src/scene-lighting-graph.mjs` constructs the existing
 ordinary prepass, normal/depth AO inputs, denoised AO context and GI resource
 graph using the supplied scene, camera, renderer and `THREE.TSL` namespace. The
 page uses this same constructor. Inputs include accepted AO settings and
@@ -298,7 +298,7 @@ selection, authored loading and actual frame admission remain their respective
 scene-owner operations.
 
 `prepareSceneEmissionSource` and `createSceneDisplayGraph` in
-`scene-display-graph.mjs` construct the physical-emission attachment and the
+`src/scene-display-graph.mjs` construct the physical-emission attachment and the
 ordinary fire-receiving, bloom, camera and selection output nodes. The page
 uses these same functions and retains its existing `giOutputGraphs` cache and
 device-lifetime cleanup. The display constructor returns the five graph fields
@@ -392,7 +392,7 @@ consumer exercise of actual domain edits.
 
 ## Fire irradiance receiving resources
 
-`createSceneFireLightReceiver` in `scene-fire-light-receiver.mjs` is the page's
+`createSceneFireLightReceiver` in `src/scene-fire-light-receiver.mjs` is the page's
 actual receiver graph, parameterized by its local Three namespace, shared GPU,
 renderer, scene, camera, GI proxies, parsed route values and existing shadow
 factories. `readLightField()` reads the current local volume producer on every
@@ -403,7 +403,7 @@ Its owner calls `update()`, `renderShadows()` and `dispose()` at the same points
 in scene composition. Disposal releases the receiver's two black placeholders
 and shadow owners while borrowed producer textures remain producer-owned.
 
-`mountSceneRadianceResources` in `scene-radiance-resource-mount.mjs` selects the
+`mountSceneRadianceResources` in `src/scene-radiance-resource-mount.mjs` selects the
 existing point, distributed, or hybrid module from the applied route and mounts
 it with worker-local scene/device resources. The normalized default flame route
 uses hybrid distributed smoke and surface lighting; the lattice receiver alone
@@ -415,7 +415,7 @@ Worker assembly must supply those domain preparations and lifecycle too.
 
 ## Retained common runtime composition
 
-`scene-worker-runtime.mjs` exports `createSceneWorkerRuntimeFactory` for the
+`src/scene-worker-runtime.mjs` exports `createSceneWorkerRuntimeFactory` for the
 worker entry's `createRuntime` option. Pass the worker's vendored `THREE`, its
 local `createSceneResources` constructor, and optional `imageOptions` (the
 existing Klein adapter's weights, persistence, and model configuration). An
@@ -462,7 +462,7 @@ so the worker converts the frame timestamp to its own performance clock before
 calling the ordinary volume. Worker-local callers may omit `timeOrigin` when
 `now` already uses that clock. A frame may include the current positive
 `viewport` and plain `camera` snapshot. The factory updates its owned viewport
-store. Its `scene-worker-view.mjs` consumer applies the exact camera projection,
+store. Its `src/scene-worker-view.mjs` consumer applies the exact camera projection,
 inverse and world pose, and resizes the retained renderer only when extent or
 pixel ratio changes, before invoking the domain input callback. The initial
 camera snapshot follows the same path before domain initialization.
@@ -495,14 +495,14 @@ replaces its interim direct renderer/PMREM allocation and disposal.
 
 The existing index page selects this adapter only with `scene_worker=1`.
 Its default route is unchanged. The selected entry is
-`/scene-worker.entry.bundle.mjs`; the entry and actual resource graph remain
+`/src/scene-worker.entry.bundle.mjs`; the entry and actual resource graph remain
 owned by the common-runtime assembly. Selecting this URL before the bundle
 exists fails startup visibly, without invoking legacy page renderer, volume,
 SAM or authoring GPU initialization. Worker success also skips the old page's
 GPU/domain/Generate continuation. This is an integration cut; the complete
 editor and Workbench have not migrated.
 
-`mountSceneWorkerPage` in `scene-worker-page-bootstrap.mjs` mounts the existing
+`mountSceneWorkerPage` in `src/scene-worker-page-bootstrap.mjs` mounts the existing
 scene/volume canvas IDs before transferring them, keeps a CPU perspective
 camera and existing navigation gestures, and delegates operations to
 `createSceneWorkerPage`. Boot payload contains `viewport`, full initial
@@ -557,6 +557,6 @@ assembled native route.
 
 ### Saved flame coefficient mapping
 
-`readVolumeRuntimeControlValues({readControl,quality,params,lightFieldParams,route,adaptiveMaterial})` in `volume-runtime-control-values.mjs` is the actual ordinary-page mapper over plain `{value,checked,requestedValue}` records. The page adapter supplies current applied control values, including held grid height. The mapper preserves the existing grouped boundary/physical/wavelet/region controls, retired requested identity, pressure/quality rules and legacy pyro retirement.
+`readVolumeRuntimeControlValues({readControl,quality,params,lightFieldParams,route,adaptiveMaterial})` in `src/volume-runtime-control-values.mjs` is the actual ordinary-page mapper over plain `{value,checked,requestedValue}` records. The page adapter supplies current applied control values, including held grid height. The mapper preserves the existing grouped boundary/physical/wavelet/region controls, retired requested identity, pressure/quality rules and legacy pyro retirement.
 
 `readAuthoredVolumeRuntimeControls(settings,options)` consumes the canonical projected scene/basin descriptor axes directly, including actual adaptive allocation settings. Callers retain saved-document validation/projection and effective route state; mapping does not certify application. Pass the result through the domain initializer's `applyFlameControls(patch,ctx)` before volume allocation, then restore actual domain/world/source state before reporting saved-scene success. Missing required controls fail explicitly.

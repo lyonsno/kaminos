@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.ok(html.includes('id="scene-gi-mode"'), 'operator must be able to select combined AO/GI in the actual scene');
-const { resolveSceneGISettings, sceneGIReceives, calibrateSceneGISettingsForBounds } = await import('../scene-gi-settings.mjs');
+const { resolveSceneGISettings, sceneGIReceives, calibrateSceneGISettingsForBounds } = await import('../src/scene-gi-settings.mjs');
 const defaults = resolveSceneGISettings();
 assert.equal(defaults.mode, 'combined');
 assert.equal(defaults.gain, 5);
@@ -17,7 +17,7 @@ for (const resolutionScale of [0,-1,NaN,Infinity]) assert.throws(()=>resolveScen
 assert.equal(resolveSceneGISettings({gain:1}).gain,1,'authored gain remains authoritative');
 assert.equal(defaults.view, 'scene');
 assert.deepEqual(resolveSceneGISettings({futureQuality:'x'}),defaults,'additive scene fields must not become DOM control IDs');
-const shader = readFileSync(new URL('../scene-gi.mjs', import.meta.url), 'utf8');
+const shader = readFileSync(new URL('../src/scene-gi.mjs', import.meta.url), 'utf8');
 assert.match(shader,/diffuseColor\.rgb\.mul\(metalness\.oneMinus\(\)\)/,'diffuse bounce must suppress metallic response');
 assert.deepEqual(resolveSceneGISettings(JSON.parse(JSON.stringify(defaults))), defaults);
 assert.equal(resolveSceneGISettings({gain:0}).gain, 0);

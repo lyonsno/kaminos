@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {residentVolumeSweeps,directionalGridIndex,residentVolumeSettings,volumeRefreshDue} from '../particle-resident-volume.mjs';
+import {residentVolumeSweeps,directionalGridIndex,residentVolumeSettings,volumeRefreshDue} from '../src/particle-resident-volume.mjs';
 
 test('each of six sweeps describes the same rectangular Fine domain with a distinct direction',()=>{
  const sweeps=residentVolumeSweeps([18,27,18]);

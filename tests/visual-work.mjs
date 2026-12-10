@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { assertMountedScene, assertSavedResult, assertCapturePixels } from '../visual-work.mjs';
-import { compositionRestoreUrl } from '../scene-authoring.mjs';
+import { assertMountedScene, assertSavedResult, assertCapturePixels } from '../tools/visual-work.mjs';
+import { compositionRestoreUrl } from '../src/scene-authoring.mjs';
 
 test('save checks edited owner identity rather than accepting the opening count', () => {
   const document={objects:[]},filename='edited.kaminos.json';

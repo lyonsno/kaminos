@@ -2,7 +2,7 @@ import {sceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import {fireAtBoot} from '../fire-boot.mjs';
+import {fireAtBoot} from '../src/fire-boot.mjs';
 
 // Failure paths the kiln host added to index.html must report the actual
 // failure: the light-field debug fallback names the shared-device reason, and

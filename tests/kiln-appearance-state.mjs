@@ -1,6 +1,6 @@
 // kaminos-test: node
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {createSceneBurning} from '../scene-burning.mjs';
+import {createSceneBurning} from '../src/scene-burning.mjs';
 test('changing live appearance retains the resident body, evolved state and playback',async()=>{
  let created=0,disposed=0,steps=0,appearance={profile:'incineration',glow:1},paused=false;
  const entry={id:'wood',object:{},burnable:{enabled:true,material:'wood'}};

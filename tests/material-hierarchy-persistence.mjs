@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-import {createWorkbenchSceneHost} from '../workbench-scene-host.mjs';
+import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
 import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
-import {projectFireSettingsToSchema} from '../scene-fire-domain.mjs';
+import {projectFireSettingsToSchema} from '../src/scene-fire-domain.mjs';
 import experiment from '../experiments/material-hierarchy.experiment.mjs';
-import {readAdaptiveMaterialControls,patchAdaptiveMaterialControls,hasAuthoredAdaptiveMaterial} from '../volume-adaptive-material-controls.mjs';
+import {readAdaptiveMaterialControls,patchAdaptiveMaterialControls,hasAuthoredAdaptiveMaterial} from '../src/volume-adaptive-material-controls.mjs';
 const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 const values={'volume-adaptive-material':true,'volume-adaptive-budget':.75,'volume-adaptive-spread':.5,'volume-adaptive-max-detail':4,'volume-adaptive-persistence':2,'volume-adaptive-lookahead':1.25,'volume-adaptive-reaction-weight':0,'volume-adaptive-mixing-weight':1,'volume-adaptive-thermal-weight':.3,'volume-adaptive-smoke-weight':.1};
 const descriptor=(id,value)=>({id,param:id.replaceAll('-','_'),tagName:'INPUT',type:typeof value==='boolean'?'checkbox':'number',value});
@@ -73,7 +73,7 @@ test('legacy adoption waits for basin admission and preserves authored disabled 
  for(const authored of [false,true]){
   const controls=Object.fromEntries(schema.controls.filter(f=>f.key.startsWith('volume-adaptive-')).map(f=>[f.key,descriptor(f.key,f.additiveDefault)]));
   const context=vm.createContext({window:{},volumePrototype:null,adaptiveMaterialSettingsAuthored:false,
-   ADAPTIVE_MATERIAL_FIELDS:(await import('../volume-adaptive-material-controls.mjs')).ADAPTIVE_MATERIAL_FIELDS,
+   ADAPTIVE_MATERIAL_FIELDS:(await import('../src/volume-adaptive-material-controls.mjs')).ADAPTIVE_MATERIAL_FIELDS,
    readAdaptiveMaterialControls,patchAdaptiveMaterialControls,
    document:{getElementById:id=>controls[id]},readVolumeDomControlValue:el=>el.value,
    readVolumeDomControls:()=>controls,setVolumeControlValue:(id,value)=>{controls[id].value=value;}});

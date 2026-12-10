@@ -4,11 +4,11 @@
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FLAME_PROPERTY_GROUPS } from '../flame-authoring.mjs';
+import { FLAME_PROPERTY_GROUPS } from '../src/flame-authoring.mjs';
 import {
   REACTANT_MODEL, REACTANT_CONTROL_DEFAULTS, REACTANT_CONTROL_RANGES,
   resolveReactantCombustionConfig, reactantCombustionUniformValues, reactantBurnStep,
-} from '../volume-reactant-combustion.mjs';
+} from '../src/volume-reactant-combustion.mjs';
 
 const admit = { volumeScene: 'tall_plume', emitterSourceLaw: 'immersed-source', reactionLaw: 'reactant-v0' };
 assert.equal(REACTANT_CONTROL_DEFAULTS.sootYield, REACTANT_MODEL.sootYield, 'the default is the model value, so saved basins are unchanged');

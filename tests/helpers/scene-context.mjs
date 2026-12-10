@@ -1,30 +1,30 @@
-import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from '../../scene-object-state.mjs';
-import {createSceneMaterials} from '../../scene-material-recipes.mjs';
-import {sceneMaterialPrograms} from '../../scene-material-programs.mjs';
+import {sceneObjectTransformState as sharedSceneObjectTransformState, applySceneObjectTransformState as sharedApplySceneObjectTransformState, getMaterialStateForObject as sharedGetMaterialStateForObject, applyMaterialStateToObject as sharedApplyMaterialStateToObject} from '../../src/scene-object-state.mjs';
+import {createSceneMaterials} from '../../src/scene-material-recipes.mjs';
+import {sceneMaterialPrograms} from '../../src/scene-material-programs.mjs';
 import {ASH_OBJECT_TYPE} from '../../ash/scene-record.mjs';
 import {ASH_SOURCE_TYPE} from '../../ash/source-object.mjs';
 import {ashMembershipEntry} from '../../ash/history-record.mjs';
-import {createAuthoredFlameFeature} from '../../authored-flame-feature.mjs';
-import {createKilnRecipeStore} from '../../inference-kiln-selection.mjs';
-import {FIRE_RENDER_DEFAULTS} from '../../scene-fire-render-settings.mjs';
-import {createSceneBloom,checkedSceneBloom} from '../../scene-bloom.mjs';
-import {checkedBurnAppearance} from '../../scene-burning-settings.mjs';
-import {promptReliefRecord,PROMPT_RELIEF_SOURCE} from '../../inference-kiln-record.mjs';
+import {createAuthoredFlameFeature} from '../../src/authored-flame-feature.mjs';
+import {createKilnRecipeStore} from '../../src/inference-kiln-selection.mjs';
+import {FIRE_RENDER_DEFAULTS} from '../../src/scene-fire-render-settings.mjs';
+import {createSceneBloom,checkedSceneBloom} from '../../src/scene-bloom.mjs';
+import {checkedBurnAppearance} from '../../src/scene-burning-settings.mjs';
+import {promptReliefRecord,PROMPT_RELIEF_SOURCE} from '../../src/inference-kiln-record.mjs';
 import {assertSceneSourcesReloadable} from '../../scene-persistence-core.js';
 import vm from 'node:vm';
-import {FIRE_UNIT_TYPE,checkedFireUnitPose} from '../../fire-unit-record.mjs';
-import {checkedAssembly,assemblySelection} from '../../scene-assembly.mjs';
-import {createSceneAOState} from '../../scene-ao-state.mjs';
-import {createSceneRecordOperations} from '../../scene-record-operations.mjs';
-import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from '../../scene-authored-runtime.mjs';
-import {createSceneDocumentSession} from '../../scene-document-session.mjs';
-import {createSceneLoadRequests} from '../../scene-load-generation.mjs';
+import {FIRE_UNIT_TYPE,checkedFireUnitPose} from '../../src/fire-unit-record.mjs';
+import {checkedAssembly,assemblySelection} from '../../src/scene-assembly.mjs';
+import {createSceneAOState} from '../../src/scene-ao-state.mjs';
+import {createSceneRecordOperations} from '../../src/scene-record-operations.mjs';
+import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from '../../src/scene-authored-runtime.mjs';
+import {createSceneDocumentSession} from '../../src/scene-document-session.mjs';
+import {createSceneLoadRequests} from '../../src/scene-load-generation.mjs';
 import {planSceneRestore} from '../../scene-persistence-core.js';
-import {compositionRestoreUrl,savedSceneLocation} from '../../scene-authoring.mjs';
-import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../owner-experiment-entry.mjs';
+import {compositionRestoreUrl,savedSceneLocation} from '../../src/scene-authoring.mjs';
+import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../src/owner-experiment-entry.mjs';
 import {readFileSync} from 'node:fs';
-import {releasePreparedRoot} from '../../scene-asset-preparation.mjs';
-import {releaseInitialBeautyLevels} from '../../scene-lod-budget.mjs';
+import {releasePreparedRoot} from '../../src/scene-asset-preparation.mjs';
+import {releaseInitialBeautyLevels} from '../../src/scene-lod-budget.mjs';
 
 const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const recordStart=page.indexOf('const sceneRecords = createSceneRecordOperations(');
@@ -200,7 +200,7 @@ export function runInSceneContext(code, context, options) {
 // production page's domain adapters. Root lifecycle stays an explicit fixture;
 // working-scene/Workbench integration tests exercise real retention separately.
 export async function composePageMembershipBatch(context, html) {
-  const {createSceneMembershipBatch}=await import('../../scene-membership-batch.mjs');
+  const {createSceneMembershipBatch}=await import('../../src/scene-membership-batch.mjs');
   sceneContext(context);
   context.createSceneMembershipBatch=createSceneMembershipBatch;
   context.serializeSceneObject??=row=>structuredClone({...row,object:undefined});
@@ -230,7 +230,7 @@ export async function composePageMembershipBatch(context, html) {
 // Page lifecycle/domain composition. This adapter does not claim ownership
 // invariants; the lifecycle and preview tests use the real working-scene owner.
 export async function composePageSceneLifecycle(context,html){
- const {createSceneLifecycle}=await import('../../scene-lifecycle.mjs');sceneContext(context);
+ const {createSceneLifecycle}=await import('../../src/scene-lifecycle.mjs');sceneContext(context);
  context.workingScene.loads??=context.sceneLoadRequests;
  context.VOLUME_PRIMITIVE_SCHEMA??='kaminos.volume-primitives.v0';
  context.setVolumePrimitivesState??=value=>{context.volumePrimitives=value;};

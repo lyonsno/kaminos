@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { normalizeComposition } from '../scene-authoring.mjs';
+import { normalizeComposition } from '../src/scene-authoring.mjs';
 import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
-import { BURNER_DEFAULTS, normalizeBurner, burnerRings, burnerSource, burnerActivation, coolBurner } from '../annular-burner.mjs';
-import { compileVolumeEmitterFamily } from '../volume-emitter-basis.mjs';
+import { BURNER_DEFAULTS, normalizeBurner, burnerRings, burnerSource, burnerActivation, coolBurner } from '../src/annular-burner.mjs';
+import { compileVolumeEmitterFamily } from '../src/volume-emitter-basis.mjs';
 
 const composition = {
   schema: 'kaminos.stationary-flame-composition.v1',

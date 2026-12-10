@@ -9,7 +9,7 @@ try{
  await page.route('**/surface-splat-fixture',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><style>body{margin:0}</style>'}));
  await page.goto(new URL('/surface-splat-fixture',base).href);report.phase='native-render';report.runtime=await (await page.request.get(new URL('/api/runtime-config',base).href)).json();
  report.result=await page.evaluate(async()=>{
-  const T=await import('/lib/three.webgpu.js'),{createDeferredSurfaceSplats}=await import('/deferred-surface-splats.mjs');
+  const T=await import('/lib/three.webgpu.js'),{createDeferredSurfaceSplats}=await import('/src/deferred-surface-splats.mjs');
   const renderer=new T.WebGPURenderer({antialias:false});renderer.setSize(256,256);await renderer.init();document.body.append(renderer.domElement);
   const backend=renderer.backend.isWebGPUBackend===true?'webgpu':'fallback',adapter=renderer.backend.device?.adapterInfo;
   const scene=new T.Scene();scene.background=new T.Color(.01,.01,.01);const camera=new T.PerspectiveCamera(40,1,.1,10);camera.position.set(0,0,2);camera.lookAt(0,0,0);

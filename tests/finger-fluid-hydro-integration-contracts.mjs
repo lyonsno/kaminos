@@ -8,7 +8,7 @@ const root = new URL('..', import.meta.url).pathname;
 const ledgerPath = join(root, 'docs', 'hydro-integration-compatibility-ledger.json');
 const corePath = join(root, 'finger-fluid-webgpu-core.js');
 const portableMacroRendererPath = join(root, 'finger-fluid-portable-macro-optical-renderer.js');
-const portableMacroWitnessPath = join(root, 'finger-fluid-portable-macro-optical-witness.mjs');
+const portableMacroWitnessPath = join(root, 'tools/finger-fluid-portable-macro-optical-witness.mjs');
 
 assert.ok(
   existsSync(ledgerPath),

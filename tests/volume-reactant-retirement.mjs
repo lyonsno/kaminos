@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {APPEARANCE_MODELS,resolveAppearanceModel} from '../volume-core.js';
-import {REACTION_LAWS,resolveReactantCombustionConfig} from '../volume-reactant-combustion.mjs';
+import {REACTION_LAWS,resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
 
 assert.deepEqual(APPEARANCE_MODELS,['shred-only']);
 assert.deepEqual(REACTION_LAWS,['reactant-v0']);

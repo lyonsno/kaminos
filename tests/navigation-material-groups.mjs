@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
-import {prepareNavigationGeometry} from '../scene-navigation.mjs';
-import {pickSceneWorkerObject} from '../scene-worker-picking.mjs';
-import {captureSceneWorkerCamera} from '../scene-worker-page.mjs';
+import {prepareNavigationGeometry} from '../src/scene-navigation.mjs';
+import {pickSceneWorkerObject} from '../src/scene-worker-picking.mjs';
+import {captureSceneWorkerCamera} from '../src/scene-worker-page.mjs';
 import {Worker as NodeWorker} from 'node:worker_threads';
 
 function fixture(indexed){

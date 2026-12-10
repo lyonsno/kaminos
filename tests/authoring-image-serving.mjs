@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const name=new URL('../authoring-image-serving.mjs',import.meta.url);
+const name=new URL('../src/authoring-image-serving.mjs',import.meta.url);
 const module=await import(name).catch(error=>{if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url===name.href)return {};throw error;});
 const create=options=>{assert.equal(typeof module.createAuthoringImageServingOptions,'function','ordinary page and worker need the actual serving services');return module.createAuthoringImageServingOptions(options);};
 const response=(value,ok=true)=>({ok,json:async()=>value});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import * as volumeCore from '../volume-core.js';
-import { compileVolumeEmitterFamily } from '../volume-emitter-basis.mjs';
+import { compileVolumeEmitterFamily } from '../src/volume-emitter-basis.mjs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const mainShader = core.slice(

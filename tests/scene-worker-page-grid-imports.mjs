@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 test('loading the worker editor on the page leaves GPU flame implementation in the worker', async () => {
   const result = await build({
     absWorkingDir: fileURLToPath(new URL('../', import.meta.url)),
-    entryPoints: ['scene-worker-page-entry.mjs'],
+    entryPoints: ['src/scene-worker-page-entry.mjs'],
     bundle: true,
     write: false,
     metafile: true,
@@ -23,6 +23,6 @@ test('loading the worker editor on the page leaves GPU flame implementation in t
     }],
   });
   const inputs = Object.keys(result.metafile.inputs);
-  assert.ok(inputs.includes('scene-worker-page-entry.mjs'), 'exercise the worker editor entry');
-  assert.deepEqual(inputs.filter(path => ['volume-core.js','volume-world-smoke.mjs'].includes(path)), []);
+  assert.ok(inputs.includes('src/scene-worker-page-entry.mjs'), 'exercise the worker editor entry');
+  assert.deepEqual(inputs.filter(path => ['volume-core.js','src/volume-world-smoke.mjs'].includes(path)), []);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pressureTierDispatchEvidence } from '../volume-pressure-tier-witness-contract.mjs';
+import { pressureTierDispatchEvidence } from '../src/volume-pressure-tier-witness-contract.mjs';
 
 const dimensions = [64, 128, 64];
 const dispatch = (tier, workgroupsY, pressureBuffer) => ({

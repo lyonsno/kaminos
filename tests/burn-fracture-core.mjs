@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as core from '../burn-fracture-core.mjs';
+import * as core from '../src/burn-fracture-core.mjs';
 const {burnJointState}=core;
 assert.equal(typeof core.burnInitialJointPenalties,'function','Joint initialization must scale with substep inertia rather than full material stiffness or a unit penalty');
 const initial={masses:[2,2],halfExtents:[[1,2,3],[1,2,3]],timeStep:.1,linearStiffness:1e9,rotationalStiffness:1e9,torqueArm:1};

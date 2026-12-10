@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mountSceneWorkerEditor} from '../scene-worker-editor-page.mjs';
+import {mountSceneWorkerEditor} from '../src/scene-worker-editor-page.mjs';
 
 function fixture(request,options={}){
  const listeners=new Map(),document={getElementById:()=>null,querySelectorAll:()=>[]};
@@ -95,7 +95,7 @@ test('worker status and pending edits keep outliner focus while actual scene and
  }finally{editor.dispose();}
 });
 test('water tick updates leave the object list alone until a new projection arrives',async()=>{
- const {mountSceneWorkerWaterControls}=await import('../scene-worker-water-controls.mjs');
+ const {mountSceneWorkerWaterControls}=await import('../src/scene-worker-water-controls.mjs');
  const root=domNode(),section=domNode(),document={getElementById:id=>id==='water-simulation-property-slot'?root:section,createElement:domNode};
  let reads=0;
  const objects=[{id:'tap',get type(){reads++;return 'local-liquid-emitter';}}];

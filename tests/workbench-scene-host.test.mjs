@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
 const unavailable=()=>{throw Error('Shared scene host adapter is unavailable on baseline');};
-const {createWorkbenchFrameService=unavailable,createWorkbenchSceneHost=unavailable,disposeOwnedSceneTree=unavailable}=await import('../workbench-scene-host.mjs').catch(error=>{
- if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url?.endsWith('/workbench-scene-host.mjs'))return {};
+const {createWorkbenchFrameService=unavailable,createWorkbenchSceneHost=unavailable,disposeOwnedSceneTree=unavailable}=await import('../src/workbench-scene-host.mjs').catch(error=>{
+ if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url?.endsWith('/src/workbench-scene-host.mjs'))return {};
  throw error;
 });
 function harness(extra={}){

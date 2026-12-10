@@ -1,5 +1,5 @@
 import {Box3,Vector3,Mesh,SphereGeometry,MeshStandardMaterial,TorusGeometry} from '../lib/three.core.js';
-import {createGpuSceneSolidProducer} from '../scene-solid-gpu.mjs';
+import {createGpuSceneSolidProducer} from '../src/scene-solid-gpu.mjs';
 import {createGpuAshPatch} from '../ash/gpu-patch.mjs';
 import {createGpuTiledAsh} from '../ash/tile-gpu.mjs';
 import {disposeAsh} from '../ash/lifecycle.mjs';

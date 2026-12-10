@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withKaminosGpu,evalWgslBatch,withGpuErrorScopes} from '../tools/shader-herder.mjs';
-import {PARTICLE_STATE_WGSL} from '../volume-particle-state.mjs';
+import {PARTICLE_STATE_WGSL} from '../src/volume-particle-state.mjs';
 test('actual reactants burn stoichiometrically, release heat, make soot and freeze at zero simulation time',async()=>{
  await withKaminosGpu(async ctx=>{
   const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_STATE_WGSL,argTypes:['f32','f32','f32'],returnType:'vec4<f32>',body:'return particleCompositionBurn(vec4<f32>(arg0,1,0,arg2),arg1,vec4<f32>(2,2,.15,.75),vec4<f32>(2,100,.5,1000)).state;',inputs:[[1,0,2],[1,1,2],[0,1,2],[1,1,0]]});
@@ -15,7 +15,7 @@ test('actual reactants burn stoichiometrically, release heat, make soot and free
  });
 });
 
-import {createOpticalParticles,opticalParticleSettings,PARTICLE_LIGHT_MATERIAL_WGSL} from '../volume-optical-particles.mjs';
+import {createOpticalParticles,opticalParticleSettings,PARTICLE_LIGHT_MATERIAL_WGSL} from '../src/volume-optical-particles.mjs';
 test('reaction visibility defaults to all particles and rejects unknown modes',()=>{
  assert.equal(opticalParticleSettings().phaseFilter,0);
  assert.throws(()=>opticalParticleSettings({phaseFilter:8}),/reaction phase/i);
@@ -126,8 +126,8 @@ test('production particle update transports actual fine flow, preserves paused s
  });
 });
 
-import {createSplitIntegral,SPLIT_OPTICAL_WGSL} from '../volume-split-integral.mjs';
-import {particleAcquisitionData} from '../volume-particle-acquisition.mjs';
+import {createSplitIntegral,SPLIT_OPTICAL_WGSL} from '../src/volume-split-integral.mjs';
+import {particleAcquisitionData} from '../src/volume-particle-acquisition.mjs';
 test('native birth-generation distinguishes legacy and ring replacement from held updates and reset',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw,upload})=>{
   const rows=new Float32Array(16*16);
@@ -470,7 +470,7 @@ test('soot yield changes actual production and total extinction gain changes its
  },{state:[1,1,0,3]}));
 });
 
-import {PARTICLE_PROJECTION_WGSL} from '../volume-optical-particles.mjs';
+import {PARTICLE_PROJECTION_WGSL} from '../src/volume-optical-particles.mjs';
 test('production support projection uses the local perspective footprint at near and far distances',async()=>{
  const c=new PerspectiveCamera(45,1,.1,100);const matrix=c.projectionMatrix.elements;const k=matrix[0]*32;
  await withKaminosGpu(async ctx=>{
@@ -486,7 +486,7 @@ test('optional flow orientation reuses advection without changing particle traje
   assert.ok(Math.abs(b[17]-1/6)<1e-6&&Math.abs(b[18]-1/3)<1e-6,'stored direction comes from actual nonzero grid velocity');
  },{velocity:[.1,.2,.3]}));
 });
-import {SPLIT_FINE_PROPOSAL_WGSL} from '../volume-split-integral.mjs';
+import {SPLIT_FINE_PROPOSAL_WGSL} from '../src/volume-split-integral.mjs';
 test('Fine acquisition proposes within the actual intersected interval while keeping the original zero-bias depth',async()=>{
  await withKaminosGpu(async ctx=>{
   const rows=await evalWgslBatch(ctx,{preamble:SPLIT_FINE_PROPOSAL_WGSL,argTypes:['f32','f32'],returnType:'f32',body:'return splitFineProposal(8,vec2<f32>(2,4),vec2<f32>(0,10),arg0,arg1,.25);',inputs:[[0,0],[1,.5],[.25,.5],[.75,.5]]});

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedFireUnitPose,checkedFireUnitRecord,fireUnitFrame,moveLinkedFireEmitter,FIRE_UNIT_SOURCE,fireUnitRecordDomain} from '../fire-unit-record.mjs';
-import {worldSmokeMapping} from '../volume-world-smoke.mjs';
-import {createSceneRecordOperations} from '../scene-record-operations.mjs';
+import {checkedFireUnitPose,checkedFireUnitRecord,fireUnitFrame,moveLinkedFireEmitter,FIRE_UNIT_SOURCE,fireUnitRecordDomain} from '../src/fire-unit-record.mjs';
+import {worldSmokeMapping} from '../src/volume-world-smoke.mjs';
+import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 const pose=(position=[0,0,0],scale=1)=>({position,rotation:[0,0,0],scale:[scale,scale,scale]});
 const record=()=>({id:'fire-a',type:'fire-unit',source:FIRE_UNIT_SOURCE,label:'Fire A',transform:pose(),fireUnit:{controls:{resolution:16,worldSmoke:'on',worldSmokeResolution:8,raySteps:1,renderScale:.1},moveEmitterWithGrid:true,emitter:pose([.2,-.76,0])}});
 test('nested fire unit records survive ordinary scene serialization with independent identities',()=>{

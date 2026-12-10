@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { BURNER_DEFAULTS, BURNER_SCHEMA, normalizeBurner } from '../annular-burner.mjs';
+import { BURNER_DEFAULTS, BURNER_SCHEMA, normalizeBurner } from '../src/annular-burner.mjs';
 assert.ok(process.argv[2], 'provide an installed Playwright module path');
 const { chromium } = await import(pathToFileURL(process.argv[2]).href);
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');

@@ -3,8 +3,8 @@
 // reaches, what it carries, and what the person is told when an answer comes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNotesSession, mentionsIn} from '../notes-panel.mjs';
-import {NOTES_SCHEMA} from '../notes-core.mjs';
+import {createNotesSession, mentionsIn} from '../src/notes-panel.mjs';
+import {NOTES_SCHEMA} from '../src/notes-core.mjs';
 
 const VIEW = {position: [0, 1, 4], target: [0, 1, 0], up: [0, 1, 0], fov: 50, near: 0.1, far: 1000};
 

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VOLUME_SETTINGS_PRESET_VISUAL_VIEWS,buildVolumeSettingsPresetVisualTarget,validateVolumeSettingsPresetVisualTarget,validateVolumeSettingsPresetTarget} from '../volume-settings-preset-contract.mjs';
+import {VOLUME_SETTINGS_PRESET_VISUAL_VIEWS,buildVolumeSettingsPresetVisualTarget,validateVolumeSettingsPresetVisualTarget,validateVolumeSettingsPresetTarget} from '../src/volume-settings-preset-contract.mjs';
 const receipt={presetId:'vsp-test',sourcePresetAuthority:'shared-volume-settings-preset-v2',routeEntries:[['kaminos_volume_smoke','1'],['volume_resolution','8'],['volume_raymarch_smoke','off']],routeVolumeEntries:[['volume_resolution','8'],['volume_raymarch_smoke','off']]};
 test('saved preset inspection reaches the retained cockpit with every saved value',()=>{
  assert.deepEqual(Object.keys(VOLUME_SETTINGS_PRESET_VISUAL_VIEWS),['raymarch-only']);

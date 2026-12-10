@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {withGreenroomLease} from '../greenroom-lease.mjs';
+import {withGreenroomLease} from '../src/greenroom-lease.mjs';
 
 test('queued page reports its canonical place and removes its entry on cancellation',async()=>{
  const abort=new AbortController(),calls=[];

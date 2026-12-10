@@ -27,7 +27,7 @@ canvas{display:block;width:100%;width:min(100%,55vh);margin:auto;background:#000
 </section>
 <p id="method">Beam extinction is held. Missing beam coverage contributes no light in these camera views. At the loop boundary the scene jumps back to the seed.</p>
 <script type="module">
-import {RESIDENT_VOLUME_ROUTE,volumeRefreshDue} from './particle-resident-volume.mjs';
+import {RESIDENT_VOLUME_ROUTE,volumeRefreshDue} from './src/particle-resident-volume.mjs';
 const q=id=>document.getElementById(id),status=q('status'),step=q('step'),play=q('play'),gain=q('gain'),pace=q('pace'),full=q('full');
 const arms=['held','advected'];
 const same=(a,b)=>a&&b&&a.epoch===b.epoch&&a.step===b.step&&a.frame===b.frame&&a.materialStamp===b.materialStamp;

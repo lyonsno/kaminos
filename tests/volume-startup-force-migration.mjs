@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {migrateRetiredVolumeSettingsPresetDocument} from '../volume-retired-control-migration.mjs';
+import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
 const start=html.indexOf('async function applyDefaultVolumeSmokeBasin(');

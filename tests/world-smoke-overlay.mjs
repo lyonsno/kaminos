@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as optics from '../volume-world-smoke-optics.mjs';
+import * as optics from '../src/volume-world-smoke-optics.mjs';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -18,7 +18,7 @@ test('overlay reports effective world-space geometry and independent cell pitche
 });
 test('witness preserves source-discovery failure before browser launch',()=>{
  const out=mkdtempSync(join(tmpdir(),'world-overlay-source-failure-'));
- const r=spawnSync(process.execPath,[fileURLToPath(new URL('../world-smoke-overlay-witness.mjs',import.meta.url)),'http://unused',out,'unused','unused','unused'],{env:{...process.env,PATH:'/nonexistent-overlay-test-path'},encoding:'utf8'});
+ const r=spawnSync(process.execPath,[fileURLToPath(new URL('../tools/world-smoke-overlay-witness.mjs',import.meta.url)),'http://unused',out,'unused','unused','unused'],{env:{...process.env,PATH:'/nonexistent-overlay-test-path'},encoding:'utf8'});
  assert.notEqual(r.status,0);assert.ok(existsSync(join(out,'report.json')),'pre-browser failure needs a durable report');
  const report=JSON.parse(readFileSync(join(out,'report.json'),'utf8'));assert.equal(report.status,'failed');assert.equal(report.phase,'source-identity');assert.match(report.error,/git.*ENOENT/);assert.equal(report.source,null);
 });

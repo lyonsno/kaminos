@@ -2,7 +2,7 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 import {referenceTileStep,exposedFaces} from '../ash/tile-plan.mjs';
 import {tiledCheckpointLocal} from '../ash/witness-state.mjs';
 import {coveredSurfaceDelta} from '../ash/witness-pixels.mjs';

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {loadExperimentContributions,openExperiment} from '../workbench-experiments.mjs';
+import {loadExperimentContributions,openExperiment} from '../src/workbench-experiments.mjs';
 const row=(id,moduleUrl='/'+id+'.mjs')=>({id,title:id,moduleUrl});
 const moduleFor=id=>({default:{id,title:id,create:()=>({read:()=>({id}),operations:{}})}});
 test('catalogue imports nothing; opening a choice never imports its broken neighbor',async()=>{

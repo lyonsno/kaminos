@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostSurfaceCorePath = join(root, 'host-surface-core.js');
-const hostSurfaceWitnessPath = join(root, 'host-surface-witness.mjs');
+const hostSurfaceWitnessPath = join(root, 'tools/host-surface-witness.mjs');
 const fingerJuiceCorePath = join(root, 'finger-juice-host-core.js');
 const lermsHostCorePath = join(root, 'lerms-timeline-host-core.js');
 const indexPath = join(root, 'index.html');

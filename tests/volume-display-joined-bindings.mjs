@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {WORLD_RENDER_WGSL} from '../volume-world-render.mjs';
-import {WORLD_SMOKE_OPTICS_WGSL} from '../volume-world-smoke-optics.mjs';
-import {DISPLAY_RECONSTRUCTION_WGSL} from '../volume-display-reconstruction.mjs';
-import {HISTORY_ALLOCATION_WGSL} from '../volume-history-allocation.mjs';
+import {WORLD_RENDER_WGSL} from '../src/volume-world-render.mjs';
+import {WORLD_SMOKE_OPTICS_WGSL} from '../src/volume-world-smoke-optics.mjs';
+import {DISPLAY_RECONSTRUCTION_WGSL} from '../src/volume-display-reconstruction.mjs';
+import {HISTORY_ALLOCATION_WGSL} from '../src/volume-history-allocation.mjs';
 import {readFileSync} from 'node:fs';
 const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
 test('fine display, middle/world fields and sample history coexist at distinct shader bindings',()=>{

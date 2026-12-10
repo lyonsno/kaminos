@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneDrawRuntime} from '../scene-draw-runtime.mjs';
+import {createSceneDrawRuntime} from '../src/scene-draw-runtime.mjs';
 function fixture(){
   const calls=[],transport={},settings={giMode:'combined',giView:'scene',waterVisible:true,beautyFrameOptions:{viewportHeight:100}},resources={
     renderer:{},renderPipeline:{render:()=>calls.push('render')},waterFeature:{host:null},transportFrame:transport,

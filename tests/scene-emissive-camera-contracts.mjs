@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import * as camera from '../scene-emissive-camera.mjs';
+import * as camera from '../src/scene-emissive-camera.mjs';
 const {resolveSceneEmissiveCamera}=camera;
 const actual={effective:'emissive-transport-v2',toneMapping:'custom',exposureEV:-.2,highlightKnee:.68,whiteBalanceKelvin:7063};
 assert.equal(resolveSceneEmissiveCamera(false,actual).effective,false);

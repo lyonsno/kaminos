@@ -1,13 +1,13 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { thermalRadianceRGB } from '../volume-emissive-transport.mjs';
+import { thermalRadianceRGB } from '../src/volume-emissive-transport.mjs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /async function sampleOpticalTraceChunk\(/,
   'mode-2 camera coefficients need an explicit held-state trace API');
 const { constantTransfer, composeTransfers, integrateProbes, estimateProbeError,
-  opticalProbeFeatures, traceChunkPlan, validateTraceRows, validateTraceSpecialization, createOpticalCaptureOwner } = await import('../volume-optical-trace.mjs');
+  opticalProbeFeatures, traceChunkPlan, validateTraceRows, validateTraceSpecialization, createOpticalCaptureOwner } = await import('../src/volume-optical-trace.mjs');
 assert.equal(typeof createOpticalCaptureOwner,'function','all optical producers need shared asynchronous ownership');
 const owner=createOpticalCaptureOwner();
 for(const name of ['sampleOpticalTraceChunk']) {

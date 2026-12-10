@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as domains from '../scene-volume-source.mjs';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {sourceRaySample,integrateCellRay} from '../scene-source-aware.mjs';
-import {deriveSourceGuide,sourceGuideRaySample} from '../scene-source-guide.mjs';
+import * as domains from '../src/scene-volume-source.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {sourceRaySample,integrateCellRay} from '../src/scene-source-aware.mjs';
+import {deriveSourceGuide,sourceGuideRaySample} from '../src/scene-source-guide.mjs';
 
 assert.equal(typeof domains.sceneSourceDomain,'function','lighting needs the actual source domain, not a fixed tall box');
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);

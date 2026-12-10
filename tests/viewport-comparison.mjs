@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const mod=await import('../viewport-comparison.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
+const mod=await import('../src/viewport-comparison.mjs').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
 
 test('each pane copies the corresponding native center pixels, including odd framebuffer sizes',()=>{
   assert.equal(typeof mod.comparisonCrops,'function','need one crop mapping for the final frame and picking');

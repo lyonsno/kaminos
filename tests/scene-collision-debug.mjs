@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collisionVoxelInstances} from '../scene-collision-debug.mjs';
+import {collisionVoxelInstances} from '../src/scene-collision-debug.mjs';
 import fs from 'node:fs';
 import vm from 'node:vm';
 test('mask surface uses solver indexing and domain world transform, without inventing empty cells',()=>{

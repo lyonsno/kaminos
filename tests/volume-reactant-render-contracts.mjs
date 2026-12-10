@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { EMISSIVE_TRANSPORT_WGSL } from '../volume-emissive-transport.mjs';
+import { EMISSIVE_TRANSPORT_WGSL } from '../src/volume-emissive-transport.mjs';
 
 const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
-const sceneSource = readFileSync(new URL('../scene-volume-source.mjs', import.meta.url), 'utf8');
+const sceneSource = readFileSync(new URL('../src/scene-volume-source.mjs', import.meta.url), 'utf8');
 const fnBody = (text, name) => text.split(`fn ${name}(`)[1].split('\n}')[0];
 
 // The renderer under the reactant law: reaction light follows the fresh burn

@@ -2,7 +2,7 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {verifyAuthoringServer} from '../scene-authoring-witness-identity.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 const args=new Map();for(let i=2;i<process.argv.length;i+=2)args.set(process.argv[i],process.argv[i+1]);
 const origin=args.get('--url'),repo=resolve(args.get('--repo')),out=resolve(args.get('--out'));
 

@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createVolumeGather} from '../scene-volume-gather.mjs';
-import {buildTriangleVisibility} from '../scene-light-visibility.mjs';
-import {sceneSmokeEnvironmentRecipe,createSceneSmokeEnvironment} from '../scene-smoke-environment.mjs';
+import {createVolumeGather} from '../src/scene-volume-gather.mjs';
+import {buildTriangleVisibility} from '../src/scene-light-visibility.mjs';
+import {sceneSmokeEnvironmentRecipe,createSceneSmokeEnvironment} from '../src/scene-smoke-environment.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 const scene=new THREE.Scene(),map=new THREE.Texture();map.image={width:256,height:256};scene.environment=map;
 const recipe=sceneSmokeEnvironmentRecipe(scene);

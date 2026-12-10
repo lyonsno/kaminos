@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { routeActivityFromMogeRouteResult } from '../kiln-moge-route-activity.mjs';
-import { bridgeKilnRouteRunToVolumeFire } from '../kiln-volume-fire-bridge.mjs';
+import { routeActivityFromMogeRouteResult } from '../src/kiln-moge-route-activity.mjs';
+import { bridgeKilnRouteRunToVolumeFire } from '../src/kiln-volume-fire-bridge.mjs';
 
 // Fixtures mirror the shape moge-webgpu emits: a
 // kaminos.webgpu-route-result.v0 worker result whose receipt is a

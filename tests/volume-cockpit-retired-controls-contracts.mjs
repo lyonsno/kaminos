@@ -66,7 +66,7 @@ for (const id of [
   assert.doesNotMatch(index, new RegExp(`id="${id}"`), `deleted raymarch control ${id} is absent from the cockpit`);
 }
 
-// The Topology Lab Shell left the cockpit entirely on 2026-10-18 (retiredControls; see volume-retired-control-migration.mjs).
+// The Topology Lab Shell left the cockpit entirely on 2026-10-18 (retiredControls; see src/volume-retired-control-migration.mjs).
 assert.doesNotMatch(index, /data-volume-retired-control-state="topology-shell"/, 'the shell lab is retired through the schema, not kept as hidden state');
 
 assert.match(index, /id="volume-oracle-activity-cue"/, 'Oracle cueing remains in the operator cockpit');

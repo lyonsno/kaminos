@@ -6,7 +6,7 @@ import * as core from '../finger-fluid-webgpu-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const coreSource = readFileSync(join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
-const witnessSource = readFileSync(join(root, 'finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
+const witnessSource = readFileSync(join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
 
 assert.equal(
   core.KAMINOS_FINGER_FLUID_SHEET_DIAGNOSTIC_CONTRACT,

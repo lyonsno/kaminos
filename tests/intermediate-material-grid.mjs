@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as world from '../volume-world-smoke.mjs';
+import * as world from '../src/volume-world-smoke.mjs';
 test('intermediate coverage does not grow or shrink when its field resolutions change',()=>{
  assert.equal(typeof world.intermediateSmokePlan,'function');
  const far=world.worldSmokePlan({extent:4});

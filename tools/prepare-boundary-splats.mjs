@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {SURFACE_SPLAT_SUPPORT_CUTOFF,SURFACE_SPLAT_FRONT_SUPPORT_SIGMA} from '../surface-splat-support.mjs';
-import {fitSurfaceFootprints} from '../surface-splat-footprints.mjs';
+import {SURFACE_SPLAT_SUPPORT_CUTOFF,SURFACE_SPLAT_FRONT_SUPPORT_SIGMA} from '../src/surface-splat-support.mjs';
+import {fitSurfaceFootprints} from '../src/surface-splat-footprints.mjs';
 
 const [source,reduced,output,mesh,...extra]=process.argv.slice(2);
 if(!source||!reduced||!output||extra.length)throw Error('Usage: prepare-boundary-splats.mjs SOURCE_DIR REDUCED_DIR NEW_OUTPUT_DIR [PAIRED_MESH_GLB]');

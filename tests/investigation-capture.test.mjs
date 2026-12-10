@@ -5,10 +5,10 @@ import fs from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {readObservationSession} from '../observation-session.mjs';
+import {readObservationSession} from '../tools/observation-session.mjs';
 import {createRgbPng} from './png-fixture.mjs';
 
-const moduleUrl = new URL('../investigation-capture.mjs', import.meta.url);
+const moduleUrl = new URL('../tools/investigation-capture.mjs', import.meta.url);
 const source = {route: 'synthetic-retention-fixture', revision: 'fixture-1'};
 const png = createRgbPng(2, 1, [200, 0, 0, 0, 200, 0]);
 const state = () => ({recording: {id: 'r1', source, complete: true, sequence: 2,

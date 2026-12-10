@@ -27,9 +27,9 @@ try{
  await page.goto(`http://127.0.0.1:${server.address().port}/`);
  report.phase='native-gather';await save();
  report.signal=await page.evaluate(async()=>{
-  const {createVolumeGather}=await import('/scene-volume-gather.mjs');
-  const {buildTriangleVisibility}=await import('/scene-light-visibility.mjs');
-  const {COMPOSED_SMOKE_WGSL}=await import('/scene-smoke-reconstruction.mjs');
+  const {createVolumeGather}=await import('/src/scene-volume-gather.mjs');
+  const {buildTriangleVisibility}=await import('/src/scene-light-visibility.mjs');
+  const {COMPOSED_SMOKE_WGSL}=await import('/src/scene-smoke-reconstruction.mjs');
   const adapter=await navigator.gpu.requestAdapter();if(!adapter||adapter.isFallbackAdapter)throw Error('native adapter required');
   const identity={vendor:adapter.info.vendor,architecture:adapter.info.architecture,description:adapter.info.description,fallback:adapter.isFallbackAdapter};
   if(/swiftshader/i.test(JSON.stringify(identity)))throw Error('software fallback refused');

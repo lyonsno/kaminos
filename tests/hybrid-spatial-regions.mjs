@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {reducePointRegionsReference} from '../scene-point-regions.mjs';
+import {reducePointRegionsReference} from '../src/scene-point-regions.mjs';
 const dims=[8,8,8];
 function field(cells){const a=new Float32Array(8**3*4);for(const [x,y,z,r,g,b] of cells)a.set([r,g,b,0],4*(x+8*(y+8*z)));return a;}
 for(const axis of [0,1,2]){

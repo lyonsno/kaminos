@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import {runWaterSourceWitness,runWaterCadenceWitness} from './authored-water-source-witness.mjs';
-import {assertAuthoredWaterPopulation} from './authored-water-evidence.mjs';
+import {runWaterSourceWitness,runWaterCadenceWitness} from './src/authored-water-source-witness.mjs';
+import {assertAuthoredWaterPopulation} from './src/authored-water-evidence.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { assertLocalLiquidSelectionContinuity } from './local-liquid-selection-evidence.mjs';
-import { fluidBrowserLaunch } from './finger-fluid-browser-launch.mjs';
-import { countChangedVisibleWaterPixels, countVisibleWaterPixels, decodeScreenshotPngRgb } from './screenshot-png-rgb.mjs';
-import { compositionRestoreUrl } from './scene-authoring.mjs';
-import { waterCadenceWindowAdmission } from './proxy-evidence-admission.mjs';
-import { createAgentLiveBudget } from './agent-live-budget.mjs';
-import { ambientGpuLabel, createGpuUtilizationSampler, windowUtilization } from './gpu-utilization.mjs';
-import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
-import {persistSamEvidenceArtifact} from './sam-image-witness-report.mjs';
+import { assertLocalLiquidSelectionContinuity } from './tools/local-liquid-selection-evidence.mjs';
+import { fluidBrowserLaunch } from './tools/finger-fluid-browser-launch.mjs';
+import { countChangedVisibleWaterPixels, countVisibleWaterPixels, decodeScreenshotPngRgb } from './tools/screenshot-png-rgb.mjs';
+import { compositionRestoreUrl } from './src/scene-authoring.mjs';
+import { waterCadenceWindowAdmission } from './src/proxy-evidence-admission.mjs';
+import { createAgentLiveBudget } from './src/agent-live-budget.mjs';
+import { ambientGpuLabel, createGpuUtilizationSampler, windowUtilization } from './tools/gpu-utilization.mjs';
+import {verifyAuthoringServer} from './tools/scene-authoring-witness-identity.mjs';
+import {persistSamEvidenceArtifact} from './tools/sam-image-witness-report.mjs';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {
@@ -31,7 +31,7 @@ let browserLaunch = null;
 const userDataDir = args.get('--user-data-dir') || `/tmp/kaminos-scene-object-witness-profile-${port}-${process.pid}`;
 const settleMs = Number(args.get('--settle-ms') || 3500);
 const scenario = args.get('--scenario') || 'append-select-remove-keyboard';
-// The live budget agent runs stay within (agent-live-budget.mjs); opt in only when the question needs an offline look.
+// The live budget agent runs stay within (src/agent-live-budget.mjs); opt in only when the question needs an offline look.
 const liveBudget = createAgentLiveBudget({ allowed: Boolean(args.get('--allow-over-live-budget')) });
 let liveBudgetTimer = null;
 const expectedServerRoot = args.get('--expected-server-root') ? resolve(args.get('--expected-server-root')) : null;
@@ -2901,7 +2901,7 @@ async function runAuthoredWaterProductScenario(ws){
  if(!lastEvidence.waterSaved.ok||!lastEvidence.waterSaved.url)throw Error('No reopenable authored water scene');
  await wsRequest(ws,'Page.navigate',{url:'about:blank'});await delay(200);await wsRequest(ws,'Page.navigate',{url:lastEvidence.waterSaved.url});
  lastEvidence.waterReopened=await evaluate(ws,`(async()=>{while(!window.kaminosWaterSources?.read().sources.length)await new Promise(r=>setTimeout(r,100));const api=window.kaminosWaterSources;window.kaminosPauseLocalLiquid(true);window.selectSceneObject(${JSON.stringify(lastEvidence.waterProduct.flow)});const r=api.read();if(r.selected.settings.lifetimeSeconds!==null||Math.abs(r.selected.settings.volumeRate-.05)>1e-12||r.simulation.settings.particleCount!==32000)throw Error('Saved source or simulation settings lost');return {read:r,resources:window.__kaminosWitnessResourceNames};})()`,{timeoutMs:180000});
- if(lastEvidence.waterReopened.resources.some(u=>['/local-liquid-host.mjs','/finger-fluid-gpu.mjs','/paper-fluid-gpu.mjs'].includes(new URL(u).pathname)))throw Error('Old fluid runtime loaded');
+ if(lastEvidence.waterReopened.resources.some(u=>['/src/local-liquid-host.mjs','/finger-fluid-gpu.mjs','/paper-fluid-gpu.mjs'].includes(new URL(u).pathname)))throw Error('Old fluid runtime loaded');
 }
 
 async function runAuthoredMlsScenario(ws){
@@ -2941,7 +2941,7 @@ async function runAuthoredMlsScenario(ws){
   await wait(300);state=window.kaminosLocalLiquidState();
   if(state.failure||state.effectiveRoute!==state.requestedRoute||!state.lastFrame?.sharedDevice)throw Error('Actual MLS frame not presented: '+JSON.stringify(state));
   const resources=performance.getEntriesByType('resource').map(e=>e.name);
-  if(resources.some(u=>['/local-liquid-host.mjs','/finger-fluid-gpu.mjs','/paper-fluid-gpu.mjs'].includes(new URL(u).pathname)))throw Error('Retired fluid host loaded in authored path');
+  if(resources.some(u=>['/src/local-liquid-host.mjs','/finger-fluid-gpu.mjs','/paper-fluid-gpu.mjs'].includes(new URL(u).pathname)))throw Error('Retired fluid host loaded in authored path');
   return {bowl,id,state,before,after,saved,resources,meanY:{before:meanY(initial),after:meanY(live)}};
  })()`,{timeoutMs:180000});
  await evaluate(ws,`(()=>{const i=document.getElementById('env-intensity-slider');i.value='.8';i.dispatchEvent(new Event('input',{bubbles:true}));window.kaminosSetCameraDebugPose({position:[1.8,3.4,1.8],target:[0,0,0]});})()`);

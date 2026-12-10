@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRawFieldMesh} from '../trellis-raw-mesh.mjs';
+import {createRawFieldMesh} from '../src/trellis-raw-mesh.mjs';
 test('raw triangles preserve positions, normals and opacity without finishing',()=>{
  const data=new Float32Array([0,0,0,0,0,1,1,.5,0,.1,.2,.3, 1,0,0,0,0,1,0,1,0,0,.8,1, 0,1,0,0,0,1,0,0,1,0,.8,.5]);
  const c=createRawFieldMesh(data,new Uint32Array([0,1,2]),{count:3,stride:12,triangles:{count:1}});

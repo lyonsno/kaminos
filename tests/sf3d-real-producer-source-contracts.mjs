@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createSf3dProducer, createLoaderMemoryBudget} from '../lib/sf3d/sf3d-producer.js';
-import {createSharedDeviceSf3dProducer} from '../sf3d-host-device.mjs';
+import {createSharedDeviceSf3dProducer} from '../src/sf3d-host-device.mjs';
 
 // Exercise the actual mount -> host helper -> bundled producer -> loader join.
 // Tiny synthetic source metadata and an intentional fetch sentinel establish
 // the handoff, not model numerics, native GPU behavior or positive memory fit.
-const source = readFileSync(new URL('../sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/sf3d-live-flame-inject.mjs', import.meta.url), 'utf8');
 const mount = source.slice(source.indexOf('export async function mountComposition')).replace('export ', '');
 const acquisition = source.slice(source.indexOf('const hostMemoryBudgets'), source.indexOf('const CANONICAL_DEMO_CHAIR')).replaceAll('export ', '');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;

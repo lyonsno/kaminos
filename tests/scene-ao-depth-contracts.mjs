@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 
-const helper = new URL('../scene-ao-depth.mjs', import.meta.url);
+const helper = new URL('../src/scene-ao-depth.mjs', import.meta.url);
 const configureMaterialSideAODepth = existsSync(helper)
   ? (await import(helper)).configureMaterialSideAODepth : undefined;
 const materials = [{ side: 2 }, { side: 0 }, { side: 1 }, { side: 2 }];

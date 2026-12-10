@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {PREFERENCES_SCHEMA,resolveStartupSceneDefaults} from '../user-preferences.mjs';
-const module=await import('../scene-worker-startup-input.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
+import {PREFERENCES_SCHEMA,resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
+const module=await import('../src/scene-worker-startup-input.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 function resolve(input){assert.equal(typeof module.resolveSceneWorkerStartupInput,'function','worker transport selection must preserve actual startup defaults');return module.resolveSceneWorkerStartupInput(input);}
 const view={position:[1,2,4],target:[0,1,0],up:[0,1,0],fov:52,near:.1,far:200};
 const preferences={schema:PREFERENCES_SCHEMA,sceneDefaults:{camera:view},agentSceneDefaults:{camera:{...view,position:[2,3,5]}}};

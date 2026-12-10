@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mountAuthoredWaterControls} from '../authored-water-controls.mjs';
+import {mountAuthoredWaterControls} from '../src/authored-water-controls.mjs';
 function fixture({sourceRoot=null,simulationRoot=null}={}){
  const nodes=new Map(),numbers=[],boundInputs=[],drags=new Map();
  const input=selector=>{if(!nodes.has(selector)){const node={value:'',checked:false,dataset:{},classList:{add(){}},listeners:{},addEventListener(k,fn){this.listeners[k]=fn;}};nodes.set(selector,node);}return nodes.get(selector);};
@@ -40,8 +40,8 @@ function fixture({sourceRoot=null,simulationRoot=null}={}){
 }
 console.log('Automatic water properties coalesce, cancel, survive selection and disposal, recover errors and flush before release');
 
-const {createSceneEdits}=await import('../scene-edit-session.mjs');
-const {normalizeAuthoredWaterDrop,normalizeAuthoredWaterSampling}=await import('../authored-water-drop.mjs');
+const {createSceneEdits}=await import('../src/scene-edit-session.mjs');
+const {normalizeAuthoredWaterDrop,normalizeAuthoredWaterSampling}=await import('../src/authored-water-drop.mjs');
 function historyFixture(){
  const f=fixture(),edits=createSceneEdits({read:()=>null,write(){throw Error('Unexpected transform');}});
  edits.register('@water',{read:()=>structuredClone(f.api.read().selected.settings),check:value=>({...value,drop:normalizeAuthoredWaterDrop(value.drop)}),write:value=>{f.api.read().selected.settings=structuredClone(value);f.controls.refresh();}});

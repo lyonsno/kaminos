@@ -1,6 +1,6 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
-import {FIRE_DOMAIN_ID,fireControlOwner} from '../scene-fire-domain.mjs';
+import {FIRE_DOMAIN_ID,fireControlOwner} from '../src/scene-fire-domain.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { integrateEmission, thermalRadianceRGB, cameraWhiteBalance, displayEmissiveRGB as displayCameraRGB, EMISSIVE_TRANSPORT_WGSL } from '../volume-emissive-transport.mjs';
+import { integrateEmission, thermalRadianceRGB, cameraWhiteBalance, displayEmissiveRGB as displayCameraRGB, EMISSIVE_TRANSPORT_WGSL } from '../src/volume-emissive-transport.mjs';
 const displayEmissiveRGB = (rgb, ev = 0, knee = .6, white) => displayCameraRGB(rgb, ev, knee, white, 'custom');
-import { linearLuminance } from '../volume-physical-color.mjs';
+import { linearLuminance } from '../src/volume-physical-color.mjs';
 
 // Transport, not a verdict on whether the flame looks right.
 assert.deepEqual(integrateEmission([2, 1, 0.5], 0, 0.25), { radiance: [0.5, 0.25, 0.125], transmittance: 1 });

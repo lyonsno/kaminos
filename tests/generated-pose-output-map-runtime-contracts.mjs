@@ -9,10 +9,10 @@ import {
 
 const root = new URL('..', import.meta.url).pathname;
 const indexPath = join(root, 'index.html');
-const witnessPath = join(root, 'motion-witness.mjs');
+const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 assert.ok(existsSync(indexPath), 'index.html must host the motion output-map route');
-assert.ok(existsSync(witnessPath), 'motion-witness.mjs must validate the motion output-map route');
+assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must validate the motion output-map route');
 
 const index = readFileSync(indexPath, 'utf8');
 const witness = readFileSync(witnessPath, 'utf8');

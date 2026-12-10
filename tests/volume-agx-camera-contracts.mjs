@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { displayEmissiveRGB, EMISSIVE_TRANSPORT_WGSL } from '../volume-emissive-transport.mjs';
-import { displayAgXRGB, agxLinearRGB } from '../volume-agx.mjs';
-import { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument } from '../volume-cockpit-layout.mjs';
+import { displayEmissiveRGB, EMISSIVE_TRANSPORT_WGSL } from '../src/volume-emissive-transport.mjs';
+import { displayAgXRGB, agxLinearRGB } from '../src/volume-agx.mjs';
+import { VOLUME_COCKPIT_LAYOUT_IDENTITY, reconcileVolumeCockpitLayoutDocument } from '../src/volume-cockpit-layout.mjs';
 
 const layout={identity:VOLUME_COCKPIT_LAYOUT_IDENTITY,layoutId:'camera-test',label:'Camera',groups:[
   {id:'source',label:'Source',surface:'primary',collapsed:false,controlIds:['volume-flow-rate']},
