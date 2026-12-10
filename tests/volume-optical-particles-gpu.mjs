@@ -851,12 +851,13 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
    updateEnabled:false,birthsEnabled:false,depthMode:1,depthScale:1,depthSlices:4,radius:.8,stretch:1};
   await draw(0,cfg);
   const row=x=>[x,0,0,1, 0,0,0,0, 2,.5,.2,1, 1,0,0,0, .12,0,1,.5, 1,1,.7,1];
-  const records=new Float32Array([row(-.5),row(.5),row(.5)].flat());
+  const lone=row(-.5);lone[12]=1e-8;
+  const records=new Float32Array([lone,row(.5),row(.5)].flat());
   assert.ok(owner.submitMaterialQuery(0,(_encoder,frame)=>{
    device.queue.writeBuffer(frame.particles,0,records);
    device.queue.writeBuffer(frame.birthGenerations,0,new Uint32Array([1,1,1]));
   }).available);
-  const pixels=async strength=>draw(1,{...cfg,reactingFadeStrength:strength});
+  const pixels=async (strength,extra={})=>draw(1,{...cfg,reactingFadeWeakBurn:0,reactingFadeStrength:strength,...extra});
   const hidden=await pixels(1),visible=await pixels(0),partial=await pixels(.5);
   const channels=(image,left)=>{const sums=[0,0];for(let y=0;y<32;y++)for(let x=left?0:16;x<(left?16:32);x++){
    const i=y*256+x*4;sums[0]+=image[i];sums[1]+=image[i+3];
@@ -864,8 +865,12 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
   const full=channels(visible,true),half=channels(partial,true);
   for(let channel=0;channel<2;channel++)assert.ok(full[channel]>half[channel]&&half[channel]>0,'red light and opacity both respond to strength');
   assert.deepEqual(channels(hidden,true),[0,0]);
+  assert.deepEqual(channels(await pixels(1,{reactingFadeWeakBurn:.1}),true),full,'legacy protection preserves a very weak burn');
   assert.ok(channels(hidden,false).every(v=>v>0));
   assert.deepEqual(channels(hidden,false),channels(visible,false),'the supported tongue holds its light and opacity');
   assert.deepEqual((await owner.sample()).records,records,'held presentation edits preserve carried state');
+  assert.ok(owner.submitMaterialQuery(1,(_encoder,frame)=>device.queue.writeBuffer(frame.particles,48,new Float32Array([-1]))).available);
+  assert.deepEqual(channels(await pixels(1),true),full,'measured afterglow is normally visible');
+  assert.deepEqual(channels(await pixels(1,{reactingFadeAfterglow:true}),true),[0,0],'afterglow can opt in to the same fade');
  },{outputSize:32,materialQuery:true}));
 });

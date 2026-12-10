@@ -98,6 +98,10 @@ test('reacting peer density excludes self and cold neighbors, follows material w
     near(raw[0],2/volume,'only the other hot carrier supplies support');
     near(raw[2],1/volume,'own reacting mass is excluded');
     near(raw[4],3/volume,'cold particle contributes zero burning mass');
+    for(const [peerBurnScale,expected] of [[2,.5],[0,1]]){
+     const next=await update({peerGenerations:generations,burnReference:1,peerBurnScale,exchangeEmitterSubdivisions:divisions,refineEmitter:{lo:[0,0,0],span:[4,4,4]}});
+     near((await read(d,next.state.peerSupport))[0],expected*2/volume,'adjustable burn weighting counts only reacting neighbors');
+    }
     for(let i=0;i<rows.length;i++)assert.deepEqual([...records.slice(24*i,24*i+20)],[...new Float32Array(rows[i].slice(0,20))]);
    }finally{generations.destroy();}
   });

@@ -1,3 +1,4 @@
+import {reactingFadeControls,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
 import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mjs';
 import {createParticleIntegralDirection} from './particle-integral-direction.mjs';
@@ -134,10 +135,11 @@ export default {
   }
   const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend;
+  let fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode!=='fine-reference';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
+   if(fadeStatus)text(fadeStatus,reactingFadeStatus(e.reactingFade));
    projectReaction(e.simulationReaction);
    if(pauseButton){const held=playback().paused;pauseButton.textContent=held?'Resume simulation and particles':'Pause simulation and particles';pauseButton.setAttribute('aria-pressed',String(held));}
    if(directionButton)directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';
@@ -347,7 +349,7 @@ export default {
    notice=document.createElement('p');notice.setAttribute('role','status');notice.style.cssText='font-size:.85em';root.append(notice);
    function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
     const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawThinStrength','overdrawMinKeep'];
-    if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.';grip.title=tooltip;row.title=tooltip;
+    if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=input.type==='number'?tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.':tooltip;grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
     const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:v});
     const accepted=()=>{error=null;sync();},failed=e=>{error=e.message;sync();};
@@ -451,9 +453,8 @@ export default {
    control('Refine exchange near emitter','exchangeRefineEmitter','Use finer material exchange around the source. The outer transition spans one coarse cell. Edits take effect on the next exchange update.');
    control('Emitter extent (padding in coarse cells)','exchangeEmitterPadding','Extra distance from every face of the source to the edge of full refinement. Zero ends the core at the source bounds.',{step:.25});
    control('Emitter granularity (subdivisions per cell)','exchangeEmitterSubdivisions','Local spacing equals field spacing divided by this whole number. 1 uses the global field. Higher values increase local node count.',{step:1,digits:0,min:1});
-   control('Reacting fade starts (peer density)','reactingFadeStart','At or below this density of other burning material, suppression is strongest. Ignores the particle itself.',{step:.001,digits:5});
-   control('Reacting fully visible (peer density)','reactingFadeFull','At or above this density the full particle is drawn. Density uses the local exchange spacing.',{step:.001,digits:5});
-   control('Reacting suppression strength','reactingFadeStrength','0 keeps the saved look. 1 fully hides unsupported reacting material. Collects support on the next active exchange. Intermediate values preserve a fraction of its light and extinction.',{step:.05,max:1});
+   for(const [key,label,tip,step] of reactingFadeControls)control(label,key,tip,{step:step??1,digits:5,...(key==='reactingFadeStrength'?{max:1}:{})});
+   fadeStatus=document.createElement('output');fadeStatus.dataset.reactingFadeStatus='';fadeStatus.title=reactingFadeStatusHelp;controlRoot.append(fadeStatus);
    const inspectSupport=document.createElement('button'),supportResult=document.createElement('output');
    inspectSupport.textContent='Read emitter peer share';
    inspectSupport.title='Fraction of exchange weight on the fine lattice supplied by other carriers, weighted by represented material.';

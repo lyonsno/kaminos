@@ -1,12 +1,12 @@
+import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
+import {PARTICLE_WORK_DEFAULTS} from '../volume-particle-work.mjs';
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
 import {installRelativeNumberDrag} from '../scene-control-history.mjs';
 import {particleCoverage} from '../volume-particle-coverage.mjs';
 
 const refinement=settings=>({
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
- reactingFadeStart:settings.reactingFadeStart??0,
- reactingFadeFull:settings.reactingFadeFull??.05,
- reactingFadeStrength:settings.reactingFadeStrength??0,
+ ...Object.fromEntries(reactingFadeKeys.map(key=>[key,settings[key]??PARTICLE_WORK_DEFAULTS[key]])),
  exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
  exchangeEmitterSubdivisions:settings.exchangeEmitterSubdivisions??2,
 });
@@ -15,7 +15,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength'].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -42,7 +42,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions','reactingFadeStart','reactingFadeFull','reactingFadeStrength'].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
@@ -77,7 +77,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
  return {read:()=>flame.readOpticalParticles(),operations:{setEnabled,setRefinement,setEmitterNeighborhood,setLighting,setPaused:flame.setPaused},
   mount({root,document,invoke}){
    const label=document.createElement('label'),toggle=document.createElement('input');
-   status=document.createElement('p');toggle.type='checkbox';toggle.checked=settings.enabled;
+   status=document.createElement('p');status.title=reactingFadeStatusHelp;toggle.type='checkbox';toggle.checked=settings.enabled;
    label.append(toggle,' Use particle integrator');
    const patchLabel=document.createElement('label'),patch=document.createElement('input');
    patch.type='checkbox';patch.checked=!!settings.exchangeRefineEmitter;
@@ -85,21 +85,20 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    patch.onchange=async()=>{patch.disabled=true;try{await invoke('setRefinement',patch.checked);}
     catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
    const neighborhood=[];
-   for(const [key,title,min,step] of [
+   for(const [key,title,min,step,tip] of [
     ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25],
     ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1],
-    ['reactingFadeStart','Reacting fade starts (peer density)',0,.001],
-    ['reactingFadeFull','Reacting fully visible (peer density)',0,.001],
-    ['reactingFadeStrength','Reacting suppression strength',0,.05]
+    ...reactingFadeControls.map(([key,title,tip,step])=>[key,title,0,step,tip])
    ]){
     const label=document.createElement('label'),input=document.createElement('input');
-    input.type='number';input.min=String(min);input.step=String(step);if(key==='reactingFadeStrength')input.max='1';input.value=String(refinement(settings)[key]);
+    input.type=step===null?'checkbox':'number';if(tip){label.title=tip;input.title=tip;}input.min=String(min);input.step=String(step);if(key==='reactingFadeStrength')input.max='1';input.value=String(refinement(settings)[key]);
+    if(step===null)input.checked=!!refinement(settings)[key];
     input.setAttribute('aria-label',title);input.dataset.particle=key;label.append(title,input);root.append(label);
     neighborhood.push([key,input]);
     input.onchange=async()=>{
      input.disabled=true;
-     try{await invoke('setEmitterNeighborhood',{[key]:input.valueAsNumber});}
-     catch(error){fail(error);}finally{input.value=String(refinement(settings)[key]);input.disabled=false;}
+     try{await invoke('setEmitterNeighborhood',{[key]:step===null?input.checked:input.valueAsNumber});}
+     catch(error){fail(error);}finally{if(step===null)input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);input.disabled=false;}
     };
    }
    popups=mountParticleLivePopups({document,root,particleQualityHost:host.particleQualityHost,controls:{installNumberDrag:installRelativeNumberDrag},edits:flame.edits?{undo:()=>replay('undo'),redo:()=>replay('redo')}:null,
@@ -116,8 +115,8 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        if(replaced){before=state;priorLight=light;generation=state.generation;}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
        settings=state.settings;lighting=light;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
-       for(const [key,input] of neighborhood)if(!input.disabled&&document.activeElement!==input)input.value=String(refinement(settings)[key]);
-       popups.sync();status.textContent=state.effective==='world-optical-particles'?'Rendering with optical particles':state.reason??state.effective;
+       for(const [key,input] of neighborhood)if(!input.disabled&&document.activeElement!==input){if(input.type==='checkbox')input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);}
+       popups.sync();status.textContent=state.effective==='world-optical-particles'?reactingFadeStatus(state.reactingFade):state.reason??state.effective;
       }
      }
     }catch(error){fail(error);}
