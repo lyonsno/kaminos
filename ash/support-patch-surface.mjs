@@ -1,7 +1,7 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
 import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mesh} from '../lib/three.core.js';
 
-import {clipFace,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight} from './coating-contact.mjs';
+import {clipFace,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
@@ -84,10 +84,11 @@ function makeFootprintSurface(surface,showHistory) {
     const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = surface.exposedMark(cell);
     const imprint = mark?.strength>0 ? mark.imprint : null;
-    const n = imprint ? Math.sqrt(imprint.relief.length) : 1;
+    const physicalCut=unfilledCut(mark?.imprint,cell.thickness)>0;
+    const n = imprint || physicalCut ? Math.sqrt(mark.imprint.relief.length) : 1;
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
       const k = j*n+i;
-      const ceiling=remainingCeiling(mark,cell.thickness,k);
+      const ceiling=remainingCeiling(mark,cell.thickness,k,quad.highestTop);
       const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
       const vertex = (u,v) => {
         const y=coatingHeight(quad,u,v,ceiling);

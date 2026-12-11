@@ -211,3 +211,37 @@ for (const slope of [0,.25]) test('a shallow sole clips only the intersecting pa
     near(f.volume(),amount);
   } finally {draw.dispose();}
 });
+
+test('fresh fallout fills a deep press without lowering its shoulder or a jump when its optical mark fades',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, area=pitch*pitch;
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:()=>.25},
+  ]});
+  f.depositColumn(.1,.1,.04*area,1);
+  stroke(f,[.1,.31,.1],[.1,.26,.1]);
+  const points=[.082,.10], heights=()=>points.map(x=>f.column(x,.10).y);
+  let last=heights();
+  const draw=createSupportPatchSurface();
+  const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  let added=0;
+  try {
+    for (const dose of [.001,.01099,.00002,.005,.006]) {
+      added+=dose;
+      f.depositColumn(.1,.1,dose*area,1);
+      const next=heights();
+      draw.update(f);
+      draw.root.updateMatrixWorld(true);
+      for(let i=0;i<points.length;i++) {
+        assert.ok(next[i]>=last[i]-1e-7,'fallout lowered a surviving ash surface');
+        if (dose===.00002) assert.ok(next[i]-last[i]<.0002,'physical height jumped at optical burial');
+        ray.ray.origin.set(points[i],1,.10);
+        const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-next[i])<1e-6,'freshly covered material must draw where it receives');
+      }
+      last=next;
+    }
+    near(f.volume(),(.04+added)*area);
+  } finally {draw.dispose();}
+});
