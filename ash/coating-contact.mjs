@@ -19,13 +19,16 @@ function filledHeight(top,base,{cap,remaining}) {
 
 export function coatingHeight(quad,u,v,ceiling) {
   const top=coatingTop(quad,u,v);
+  return cutHeight(top,triangleHeight(quad.bare,u,v),ceiling);
+}
+
+export function cutHeight(top,base,ceiling) {
   if (Array.isArray(ceiling)) {
-    const base=triangleHeight(quad.bare,u,v);
     let height=top;
     for (const cut of ceiling) height=Math.min(height,filledHeight(top,base,cut));
     return height;
   }
-  return top<=ceiling ? top : Math.max(triangleHeight(quad.bare,u,v),ceiling);
+  return top<=ceiling ? top : Math.max(base,ceiling);
 }
 
 // Fresh bulk first replaces the missing part of the old envelope. The

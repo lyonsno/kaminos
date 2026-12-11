@@ -67,7 +67,7 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
     node.receiveShadow = true;
   });
   return {
-    id, pitch, minX:bounds.min.x, minZ:bounds.min.z,
+    id, pitch, measuredContour:true, minX:bounds.min.x, minZ:bounds.min.z,
     width:Math.ceil((bounds.max.x-bounds.min.x)/pitch),
     depth:Math.ceil((bounds.max.z-bounds.min.z)/pitch),
     sample(x,z) {

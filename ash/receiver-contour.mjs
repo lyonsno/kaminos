@@ -1,0 +1,105 @@
+// A static metal outline shared by fallout, tool contact and the drawn coat.
+// UVs stay in the bulk cell's coordinates so a scrape survives changes in stock.
+import {clipFace, coatingTop, triangleHeight, coatingFaces} from './coating-contact.mjs';
+
+const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
+
+export function sampleReceiverContour(cell,pitch,sample) {
+  const point=(u,v)=>{
+    const base=sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch);
+    return {u,v,base,inside:Number.isFinite(base) && Math.abs(base-cell.y)<=.8*pitch};
+  };
+  // Quarter centres also recover a sliver whose nominal cell centre missed.
+  const grid=Array.from({length:9},(_,k)=>point((k%3)/2,Math.floor(k/3)/2));
+  const centres=Array.from({length:4},(_,k)=>point((k%2+.5)/2,(Math.floor(k/2)+.5)/2));
+  if ([...grid,...centres].every(p=>p.inside)) return null;
+  const triangles=[];
+  const crossings=new Map();
+  function crossing(a,b){
+    const lo=a.inside ? a : b, hi=a.inside ? b : a;
+    const key=[lo.u,lo.v,hi.u,hi.v].join('/');
+    if (!crossings.has(key)){
+      let inner=lo,outer=hi;
+      // Locate the supported side to within one thousandth of a bulk cell.
+      while(Math.max(Math.abs(inner.u-outer.u),Math.abs(inner.v-outer.v))>1/1024) {
+        const mid=point((inner.u+outer.u)/2,(inner.v+outer.v)/2);
+        if(mid.inside) inner=mid; else outer=mid;
+      }
+      crossings.set(key,{...inner,rim:true});
+    }
+    return crossings.get(key);
+  }
+  let fraction=0;
+  for(let k=0;k<4;k++){
+    const a=k%2+3*Math.floor(k/2), mid=centres[k];
+    const ring=[grid[a],grid[a+3],grid[a+4],grid[a+1]];
+    for(let i=0;i<4;i++){
+      const face=[mid,ring[i],ring[(i+1)%4]], poly=[];
+      for(let j=0;j<3;j++){
+        const a=face[(j+2)%3], b=face[j];
+        if(a.inside!==b.inside)poly.push(crossing(a,b));
+        if(b.inside)poly.push(b);
+      }
+      for(let j=2;j<poly.length;j++){
+        const tri=[poly[0],poly[j-1],poly[j]];
+        const area=Math.abs(signedArea(...tri))*.5;
+        if(area>0){triangles.push(tri);fraction+=area;}
+      }
+    }
+  }
+  return {triangles,fraction};
+}
+
+export function coatContour(contour,quad){
+  const vertices=new Map();
+  const vertex=p=>{
+    if(!vertices.has(p)){
+      const depth=p.rim ? 0 : coatingTop(quad,p.u,p.v)-triangleHeight(quad.bare,p.u,p.v);
+      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+Math.max(0,depth)});
+    }
+    return vertices.get(p);
+  };
+  return contour.triangles.map(tri=>tri.map(vertex));
+}
+
+export function contourAt(triangles,u,v){
+  const p={u,v};
+  for(const [a,b,c] of triangles){
+    const area=signedArea(a,b,c), wa=signedArea(b,c,p)/area, wb=signedArea(c,a,p)/area, wc=1-wa-wb;
+    if(Math.min(wa,wb,wc)>=-1e-9)
+      return {base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
+  }
+  return null;
+}
+
+export function contourSubcell(triangles,i,j,n){
+  if(n===1)return triangles;
+  const out=[];
+  for(const tri of triangles){
+    let poly=tri;
+    for(const distance of [p=>p.u-i/n,p=>(i+1)/n-p.u,p=>p.v-j/n,p=>(j+1)/n-p.v]){
+      poly=clipFace(poly,distance);
+      if(poly.length<3)break;
+    }
+    if(poly.length>=3)out.push(poly);
+  }
+  return out;
+}
+
+// Integrate just the intersected pieces of a teeth/sole sample. The measure
+// is per whole UV subcell, so a narrow lip debits only its share of material.
+export function contourVolume(polygons,ceiling,n){
+  const cuts=Array.isArray(ceiling)?ceiling:[{cap:ceiling,remaining:1}];
+  let depth=0,peak=-Infinity,low=Infinity;
+  for(const polygon of polygons)for(const face of coatingFaces(polygon,cuts)){
+    for(let j=2;j<face.length;j++){
+      const a=face[0],b=face[j-1],c=face[j];
+      const area=Math.abs(signedArea(a,b,c))*.5;
+      if(!area)continue;
+      depth+=area*((a.h-a.base)+(b.h-b.base)+(c.h-c.base))/3;
+      peak=Math.max(peak,a.h,b.h,c.h);
+      low=Math.min(low,a.base,b.base,c.base);
+    }
+  }
+  return {depth:depth*n*n,peak,low};
+}

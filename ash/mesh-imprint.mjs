@@ -1,5 +1,6 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
+import {contourSubcell,contourVolume} from './receiver-contour.mjs';
 import {skinSide} from './mesh-contact-contour.mjs';
 import {imprintSide,cutAtHeight,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
@@ -8,7 +9,7 @@ const worked = new Uint8Array(depths.length);
 
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
-  const low=quad ? Math.min(...quad.bare) : base;
+  const low=quad?.faces ? Math.min(...quad.faces.flat().map(p=>p.base)) : quad ? Math.min(...quad.bare) : base;
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
@@ -31,14 +32,16 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       let ceiling=prior;
       const points=coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
       const extent=Array.isArray(prior) ? {peak:-Infinity} : null;
-      depth=meanCoating(points,triangles,prior,extent);
+      const facets=quad.faces && contourSubcell(quad.faces,i,j,n);
+      const stock=facets && contourVolume(facets,prior,n);
+      depth=stock ? stock.depth : meanCoating(points,triangles,prior,extent);
       representedDepth+=depth;
-      top=extent ? extent.peak : Math.min(prior,Math.max(...points.map(p=>p.top)));
-      const bottom=sweep.maxY<Math.min(...points.map(p=>p.base)) ? Infinity : sweep.height(sx,sz,slip,top);
+      top=stock ? stock.peak : extent ? extent.peak : Math.min(prior,Math.max(...points.map(p=>p.top)));
+      const bottom=sweep.maxY<(stock ? stock.low : Math.min(...points.map(p=>p.base))) ? Infinity : sweep.height(sx,sz,slip,top);
       touches=depth>0 && bottom<=top+1e-8;
       if (touches && (Array.isArray(prior) || bottom<prior)) {
         const clipped=cutAtHeight(prior,bottom);
-        const left=meanCoating(points,triangles,clipped);
+        const left=facets ? contourVolume(facets,clipped,n).depth : meanCoating(points,triangles,clipped);
         cut=Math.max(0,depth-left);
         if (cut>1e-15) ceiling=clipped;
         else cut=0;
