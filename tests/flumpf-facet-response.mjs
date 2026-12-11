@@ -5,6 +5,9 @@ import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {createFacetInspection} from '../ash/facet-response.mjs';
 import {MeshStandardNodeMaterial,TSL} from '../lib/three.webgpu.js';
+import {createInvestigationRecording} from '../investigation-recording.mjs';
+import {openExperiment} from '../workbench-experiments.mjs';
+import definition from '../experiments/flumpf-facets.experiment.mjs';
 
 test('the live appearance receives the packing source used to draw a new bed', () => {
   const tracked = [];
@@ -50,4 +53,27 @@ test('relighting and view changes preserve the other material controls', () => {
   appearance.configure({azimuth:80});
   appearance.set('normals');
   assert.deepEqual(appearance.read(),{...before,azimuth:80});
+});
+
+test('an investigation retains the light edit, display, tool contact and reset',async()=>{
+  const session={attach:async root=>({id:root.name}),dispose(){},redraw(){},setView(){},onFrame(){}};
+  const scene={open:async()=>session,select(){},ground:()=>({height:0}),refreshPresentation(){},
+    rendering:()=>({renderer:{domElement:new EventTarget()}})};
+  const experiment=await openExperiment(definition,{host:{scene},inputs:{view:'facets'}});
+  const recording=createInvestigationRecording({id:'ash',source:{kind:'fixture'},initial:{},startingConditions:{kind:'bed'}});
+  try{
+    await experiment.invoke('setParameters',{azimuth:50});
+    await experiment.invoke('setView','integral');
+    await experiment.invoke('moveTool',{id:'disk',position:[-.12,.025,-.08]});
+    await experiment.invoke('resetBed');
+    const result=recording.snapshot();
+    assert.equal(result.complete,true,JSON.stringify(result.issues));
+    assert.deepEqual(result.operations.map(row=>row.target),['Ash bed','Ash bed','Round press','Ash bed']);
+    const [light,view,contact,reset]=result.operations;
+    assert.equal(light.effective.azimuth,50);
+    assert.equal(view.effective,'integral');
+    assert.ok(contact.effective.compacted>0);
+    assert.equal(reset.effective.lastContact,null);
+    assert.equal(reset.effective.parameters.azimuth,50);
+  }finally{recording.finish();await experiment.dispose();}
 });

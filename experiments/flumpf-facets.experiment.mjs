@@ -92,7 +92,7 @@ export default {
     plate.position.y=-.011;tray.add(plate);
     const surface=createSupportPatchSurface({inspection,packingRelief:false});tray.add(surface.root);
     const tools=['feet','disk'].map(id=>makeTool(id,base));
-    let field=makeBed(tools[0]), stopComparison, stopDrag, elapsed=0, lastContact=null;
+    let field=makeBed(tools[0]), bedHandle, stopComparison, stopDrag, elapsed=0, lastContact=null;
     let sync=()=>{}, bindings=[];
     const render=()=>{surface.update(field);session.redraw();};
     const comparison=()=>{
@@ -108,12 +108,12 @@ export default {
       const result=moveShoe(field,tool,base);
       if(!result)return false;
       lastContact=result;
-      record({kind:'flumpf.facetStroke',phase:'applied',effective:{...result,pose:tool.pose}});
+      record({kind:'flumpf.facetStroke',phase:'applied',target:tool.handle.id,effective:{...result,pose:tool.pose}});
       return true;
     }
     const operations={
-      setParameters(changes){inspection.configure(changes);sync();session.redraw();record({kind:'flumpf.facetParameters',phase:'applied',effective:inspection.read()});return read();},
-      setView(view){inspection.set(view);comparison();sync();session.redraw();record({kind:'flumpf.facetView',phase:'applied',effective:view});return read();},
+      setParameters(changes){inspection.configure(changes);sync();session.redraw();record({kind:'flumpf.facetParameters',phase:'applied',target:bedHandle.id,effective:inspection.read()});return read();},
+      setView(view){inspection.set(view);comparison();sync();session.redraw();record({kind:'flumpf.facetView',phase:'applied',target:bedHandle.id,effective:view});return read();},
       moveTool({id,position,yaw}){
         const tool=tools.find(t=>t.id===id);
         if(!tool||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||(yaw!==undefined&&!Number.isFinite(yaw)))throw Error('Invalid ash tool pose');
@@ -124,7 +124,7 @@ export default {
       resetBed(){
         for(const t of tools){resetTool(t,base);host.scene.refreshPresentation(t.handle);}
         field=makeBed(tools[0]);lastContact=null;elapsed=0;render();
-        record({kind:'flumpf.facetReset',phase:'applied'});return read();
+        const state=read();record({kind:'flumpf.facetReset',phase:'applied',target:bedHandle.id,effective:state});return state;
       },
     };
     async function dispose(){
@@ -134,7 +134,7 @@ export default {
       surface.dispose();await session.dispose();
     }
     try{
-      await session.attach(tray,{owned:true,presentation:true,metadata:{label:tray.name}});
+      bedHandle=await session.attach(tray,{owned:true,presentation:true,metadata:{label:tray.name}});
       for(const t of tools)t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.root.name,type:'experiment'}});
       host.scene.select(tools[0].handle.id);
       session.setView({position:[.02,base+1.10,.84],target:[0,base+.037,-.02]});
