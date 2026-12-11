@@ -7,7 +7,7 @@ import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
-import {applyDepositFringe,depthCoverage,footprintCoverage} from './deposit-fringe.mjs';
+import {applyDepositFringe,depthCoverage,footprintCoverage,FLOOR_COVERAGE_TAG,floorDepthBias} from './deposit-fringe.mjs';
 
 const cornersUV = [[0,0],[1,0],[0,1],[1,1]];
 function appendQuad(indices,a,b,c,d,center) {
@@ -195,6 +195,7 @@ function makeSurface(field, support, i, j) {
   }
   const positions=Array.from(tile.positions), packing=tile.packing?.slice(), uv=[], coverage=[], indices=[];
   const history=field.floorHistory && support==='floor';
+  const coverageTag=support==='floor' ? FLOOR_COVERAGE_TAG : 0;
   for (let z=0;z<=nv;z++) for (let x=0;x<=nu;x++) {
     const k=sampleIndex(x,z);
     if (tile.depths) {
@@ -202,9 +203,9 @@ function makeSurface(field, support, i, j) {
       const wet=(h[k]>0)+(h[k-1]>0)+(h[k-sampleStride]>0)+(h[k-sampleStride-1]>0);
       // The last grains lie on the plate. Keep a sub-grain separation for depth precision.
       if (wet===3) positions[offset]*=.5;
-      else if (wet<3) positions[offset]=wet ? Math.min(positions[offset],.00005) : .00005;
+      else if (wet<3) positions[offset]=wet ? Math.min(positions[offset],floorDepthBias) : floorDepthBias;
     }
-    coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4),0,0,0);
+    coverage.push(Math.round((smooth[k]+smooth[k-1]+smooth[k-sampleStride]+smooth[k-sampleStride-1])/4),0,0,coverageTag);
     if (history) uv.push(x/nu,z/nv);
   }
   for (let offset=0;offset<tile.indices.length;offset+=6) {
@@ -218,7 +219,7 @@ function makeSurface(field, support, i, j) {
     const cut=raw[k]===0 && ((raw[k-1]>0 && raw[k+1]>0)||(raw[k-sampleStride]>0 && raw[k+sampleStride]>0));
     if (narrowX || narrowZ || cut) {
       mid=coverage.length/4;
-      coverage.push(raw[k],0,0,0);
+      coverage.push(raw[k],0,0,coverageTag);
       for (let axis=0;axis<3;axis++) positions.push((positions[3*b+axis]+positions[3*c+axis])/2);
       if (tile.depths) positions[3*mid+1]=tile.depths[k];
       if (history) uv.push((x+.5)/nu,(z+.5)/nv);
