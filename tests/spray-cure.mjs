@@ -39,3 +39,21 @@ test('a prescribed tool depth reaches the centerline between grid vertices',()=>
     assert.ok(Math.abs(sample(s,p).cut-30)<1e-6,'resolved score depth on the material path');
   }
 });
+
+test('the cured primer carries through identical enamel deposition, leveling and scoring', async()=>{
+  const {primerComparison}=await import('../experiments/coating-peel/spray-cure.mjs');
+  const {smooth,ridge,wet}=primerComparison(34);
+  assert.deepEqual(wet,deposit(34));
+  assert.ok(Math.abs(total(smooth.primer)-total(ridge.primer))<1e-6);
+  assert.equal(Math.max(...smooth.primer),Math.min(...smooth.primer));
+  const peak=ridge.primer.indexOf(Math.max(...ridge.primer));
+  assert.ok(ridge.primer[peak]>smooth.primer[peak]+25);
+  assert.ok(Math.abs(total(smooth.film)-total(ridge.film))<1e-6);
+  assert.ok(!ridge.cut.some(Boolean)&&!smooth.cut.some(Boolean));
+  assert.ok(ridge.film.some((h,i)=>Math.abs(h-smooth.film[i])>.5),'wet enamel flows in response to buried relief');
+  const p=pointAt(peak%recipe.nx,Math.floor(peak/recipe.nx));
+  const depth=Math.max(smooth.film[peak]+smooth.primer[peak]+1,ridge.film[peak]+1);
+  for(const coupon of [smooth,ridge])scoreSegment(coupon,p,p,depth);
+  assert.equal(sample(smooth,p).material,'Steel');
+  assert.equal(sample(ridge,p).material,'Primer');
+});

@@ -5,13 +5,14 @@ import {makeCoupon,makeLamp} from './coating-peel/spray-display.mjs';
 import {writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 import {drawSection} from './coating-peel/spray-profile.mjs';
 
-const id='spray-cure',title='Sprayed enamel · cure and score',defaultLamp=[-80,58];
+const defaultLamp=[-80,58];
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 import {form} from './coating-peel/form-spray.mjs';
-export default {id,title,async create({host,inputs={},record,updateInputs}){
+export function sprayExperiment({id,title,comparison,labels:paneLabels,referenceId}){
+return {id,title,async create({host,inputs={},record,updateInputs}){
   if(inputs.version!=null&&inputs.version!==1)throw Error('Unknown coating specimen version');
-  const seed=inputs.seed??34,deposit=await form(seed);
-  const specimens=[deposit.short,deposit.long].map(film=>({film,cut:new Float64Array(film.length)}));
+  const seed=inputs.seed??34,deposit=await form(seed,comparison);
+  const specimens=deposit.specimens;
   const strokes=[],modeState=inputs.mode??'light';
   let mode=modeState,depth=inputs.depth??30,light=inputs.light??defaultLamp.slice();
   function checked(){
@@ -27,8 +28,8 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   const session=await host.scene.open(),{camera,renderer}=host.scene.rendering(),canvas=renderer.domElement;
   const env=makeLamp(),coupons=specimens.map(s=>makeCoupon(s,env)),group=new Group();
   group.name='Feathered spray on primed steel';
-  coupons.forEach((coupon,i)=>{coupon.root.name=['Short leveling','Long leveling'][i];group.add(coupon.root);});
-  const asset=await session.attach(group,{owned:true,metadata:{label:group.name,source:'experiment:spray-cure',type:'experiment'}});
+  coupons.forEach((coupon,i)=>{coupon.root.name=paneLabels[i];group.add(coupon.root);});
+  const asset=await session.attach(group,{owned:true,metadata:{label:group.name,source:'experiment:'+id,type:'experiment'}});
   const abort=new AbortController(),ray=new Raycaster(),oldCursor=canvas.style.cursor;
   let stop,gesture=null,activeStroke=null,lastHit=null,labels,status,profile,caption,depthInput,lightButton,scoreButton,undoButton,layout;
   let queuedFrame=0,dirty=false;
@@ -39,11 +40,11 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     return session.setView({target:target.toArray(),position:pos.toArray(),fov:34});
   }
   if(inputs.view)session.setView(inputs.view);else frame();
-  const snapshotInputs=()=>({version:1,seed,mode,depth,light:light.slice(),strokes:structuredClone(strokes),view:session.readView()});
+  const snapshotInputs=()=>({version:1,seed,...(comparison==='primer'?{comparison}:{}),mode,depth,light:light.slice(),strokes:structuredClone(strokes),view:session.readView()});
   function read(){
     return {objectId:asset.id,route:'WebGPU · resolved film surface with studio-strip illumination',
       seed,mode,depth,light:[...light],view:session.readView(),strokeCount:strokes.length,
-      lastHit,primerUm:recipe.primer,wetVolumeMm3:wetVolume,active:gesture?.mode??null};
+      lastHit,comparison,primerUm:specimens[1].primer?null:recipe.primer,wetVolumeMm3:wetVolume,active:gesture?.mode??null};
   }
   const wetVolume=deposit.wet.reduce((a,b)=>a+b,0)*.001*recipe.pitch**2;
   function setLight(pair){
@@ -174,9 +175,9 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
         link.onfocus=link.onpointerenter=link.onpointerdown=link.onclick=refreshLink;refreshLink();
       }
       specimenLink('Reopen this specimen',id);
-      specimenLink('Trace this specimen · 4 bounces','spray-cure-reference');
+      specimenLink('Trace this specimen · 4 bounces',referenceId);
       const viewport=canvas.parentElement;
-      labels=make('div','',viewport);labels.className='spray-pane-labels';for(const text of ['Short leveling','Long leveling'])make('span',text,labels);
+      labels=make('div','',viewport);labels.className='spray-pane-labels';for(const text of paneLabels)make('span',text,labels);
       const toolbar=viewport.querySelector('#authoring-viewport-tools');
       const place=()=>{labels.style.top=(toolbar?Math.max(8,toolbar.getBoundingClientRect().bottom-viewport.getBoundingClientRect().top+8):12)+'px';};
       layout=new ResizeObserver(place);layout.observe(viewport);if(toolbar)layout.observe(toolbar);place();
@@ -189,3 +190,6 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       layout?.disconnect();labels?.remove();canvas.style.cursor=oldCursor;stop?.();await session.dispose();
     }};
 }};
+}
+export default sprayExperiment({id:'spray-cure',title:'Sprayed enamel · cure and score',comparison:'cure',
+  labels:['Short leveling','Long leveling'],referenceId:'spray-cure-reference'});

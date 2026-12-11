@@ -52,13 +52,14 @@ export function makeCoupon(surface,lighting){
   const meshRoot=new T.Group(),g=new T.BufferGeometry(),count=nx*nz;
   const pos=new T.Float32BufferAttribute(new Float32Array(count*3),3);
   const left=new T.Float32BufferAttribute(new Float32Array(count),1);
+  const toSteel=new T.Float32BufferAttribute(new Float32Array(count),1);
   const uv=new T.Float32BufferAttribute(new Float32Array(count*2),2);
   for(let j=0,k=0;j<nz;j++)for(let i=0;i<nx;i++,k++)uv.setXY(k,i/(nx-1),j/(nz-1));
-  g.setIndex(index);g.setAttribute('position',pos);g.setAttribute('coatBalance',left);g.setAttribute('uv',uv);
+  g.setIndex(index);g.setAttribute('position',pos);g.setAttribute('coatBalance',left);g.setAttribute('steelBalance',toSteel);g.setAttribute('uv',uv);
   const m=new T.MeshStandardNodeMaterial({side:T.FrontSide});
   m.lightsNode=lighting.lights;
   const {attribute,color,float,mix,select}=T.TSL;
-  const balance=attribute('coatBalance','float'), enamel=balance.greaterThan(1e-8), steel=balance.lessThanEqual(-primer+1e-8);
+  const balance=attribute('coatBalance','float'), enamel=balance.greaterThan(1e-8), steel=attribute('steelBalance','float').lessThanEqual(1e-8);
   const [metal,ground,paint]=layerColors.map(x=>color(new T.Color(x)));
   // Thin pigment transmits more of the primer. The interface itself is sharp.
   const opacity=float(1).sub(balance.max(0).div(-recipe.pigmentLength).exp());
@@ -82,14 +83,15 @@ export function makeCoupon(surface,lighting){
   function refresh(){
     for(let k=0;k<count;k++){
       const b=surface.film[k]-surface.cut[k];
-      put(pos,k,k,primer+b);left.setX(k,b);
+      const height=(surface.primer?.[k]??primer)+b;
+      put(pos,k,k,height);left.setX(k,b);toSteel.setX(k,height);
     }
-    pos.needsUpdate=true;left.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox();
+    toSteel.needsUpdate=true;pos.needsUpdate=true;left.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox();
     for(let layer=0;layer<3;layer++){
       const geom=sides[layer].geometry,attr=geom.attributes.position;
       for(let i=0;i<border.length;i++){
-        const k=border[i],topHeight=primer+surface.film[k]-surface.cut[k];
-        const levels=[-stock,Math.min(0,topHeight),Math.min(primer,topHeight),topHeight];
+        const k=border[i],localPrimer=surface.primer?.[k]??primer,topHeight=localPrimer+surface.film[k]-surface.cut[k];
+        const levels=[-stock,Math.min(0,topHeight),Math.min(localPrimer,topHeight),topHeight];
         put(attr,2*i,k,levels[layer]);put(attr,2*i+1,k,levels[layer+1]);
       }
       attr.needsUpdate=true;geom.computeVertexNormals();geom.computeBoundingSphere();

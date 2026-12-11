@@ -14,12 +14,12 @@ export function drawSection(canvas,surface,path){
     readings.push(sample(surface,a.map((v,k)=>v+(b[k]-v)*t)));
   }
   let lo=-10,hi=recipe.primer;
-  for(const r of readings){lo=Math.min(lo,r.enamel+recipe.primer-r.cut-3);hi=Math.max(hi,r.enamel+recipe.primer);}
+  for(const r of readings){lo=Math.min(lo,r.enamel+r.primer-r.cut-3);hi=Math.max(hi,r.enamel+r.primer);}
   const y=v=>h*(hi+2-v)/(hi+2-lo);
   c.fillStyle='#20252a';c.fillRect(0,0,w,h);
   readings.forEach((r,x)=>{
-    const outer=r.enamel+recipe.primer,top=outer-r.cut;
-    for(const [base,ceiling,col] of [[lo,Math.min(top,0),'#8299a5'],[0,Math.min(top,recipe.primer),'#ca7453'],[recipe.primer,top,'#37a39a']]){
+    const outer=r.enamel+r.primer,top=outer-r.cut;
+    for(const [base,ceiling,col] of [[lo,Math.min(top,0),'#8299a5'],[0,Math.min(top,r.primer),'#ca7453'],[r.primer,top,'#37a39a']]){
       if(ceiling<=base)continue;
       c.fillStyle=col;c.fillRect(x,y(ceiling),1,y(base)-y(ceiling)+.5);
     }
