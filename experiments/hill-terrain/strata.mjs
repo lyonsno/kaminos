@@ -3,7 +3,9 @@ import {resolveCut,seatLedge} from './strata-support.mjs';
 import {depositWorld} from './strata-fall.mjs';
 
 export const defaults={depth:5,reach:6,location:0,jointOffset:-.6,seed:47};
-export function ledgeHistory(input={}, mode='local', sample=false) {
+export {bankWaterGrid,bankSolids} from './strata-storm.mjs';
+
+export function ledgeHistory(input={}, mode='local', sample=false, {contactFeedback=true}={}) {
   const recipe={...defaults,...input};
   const {seed,depth,reach,location,jointOffset}=recipe;
   if(!Number.isInteger(seed)||seed<0||seed>4294967295 || !Number.isFinite(depth)||depth<0||depth>6.5 ||
@@ -58,6 +60,7 @@ export function ledgeHistory(input={}, mode='local', sample=false) {
     }
     resolve(dirty);
     contact?.settle(()=>save('Rockfall',d),loads=>{
+      if(!contactFeedback)return;
       const changed=new Set(),prior=state.contactLoads??new Map();
       for(const [id,load] of loads){
         loaded.add(id);
