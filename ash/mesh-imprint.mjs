@@ -1,51 +1,10 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
 import {skinSide} from './mesh-contact-contour.mjs';
+import {imprintSide,coatingTop,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
-export const imprintSide = 4;
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
-
-export function triangleHeight(corners,u,v) {
-  return u+v<=1
-    ? (1-u-v)*corners[0]+u*corners[1]+v*corners[2]
-    : (u+v-1)*corners[3]+(1-v)*corners[1]+(1-u)*corners[2];
-}
-
-export function remainingCeiling(mark,thickness,k) {
-  const imprint=mark?.imprint;
-  return mark?.strength>0 && imprint?.ceilings
-    ? imprint.ceilings[k]+thickness-imprint.referenceThickness : Infinity;
-}
-
-// Apply one retained thickness fraction to both triangles of a marked
-// subsample. The cut follows the support slope, including between probes.
-export function coatingFraction(quad,k,ceiling) {
-  if (ceiling===Infinity) return 1;
-  const u=(k%imprintSide+.5)/imprintSide, v=(Math.floor(k/imprintSide)+.5)/imprintSide;
-  const base=triangleHeight(quad.bare,u,v), top=coatingTop(quad,u,v);
-  return top>base ? Math.max(0,Math.min(1,(ceiling-base)/(top-base))) : 0;
-}
-
-function coatingTop(quad,u,v) {
-  const top=triangleHeight(quad.top,u,v);
-  return quad.crown ? top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5))) : top;
-}
-
-// A worked crown may peak between the contact probes. Limit the remaining
-// thickness against the support plane through each probe, even at that peak.
-export function pressedCrownDepth(quad,k,ceiling) {
-  if (!quad.crown || ceiling===Infinity) return Infinity;
-  const u=(k%imprintSide+.5)/imprintSide, v=(Math.floor(k/imprintSide)+.5)/imprintSide;
-  return Math.max(0,ceiling-triangleHeight(quad.bare,u,v));
-}
-
-export function coatingHeight(quad,u,v,fraction,maxDepth=Infinity) {
-  const top=coatingTop(quad,u,v);
-  if (fraction===1 && maxDepth===Infinity) return top;
-  const base=triangleHeight(quad.bare,u,v);
-  return base+Math.min(maxDepth,(top-base)*fraction);
-}
 
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
@@ -59,24 +18,33 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   // A raised receiver shares its four vertices with neighboring cells. Keep
   // each touched sample's cut elevation until more ash covers the mark.
   const ceilings=quad ? new Float64Array(count).fill(Infinity) : null;
+  let representedDepth=0;
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
-    const depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
-    const localBase=quad ? triangleHeight(quad.bare,u,v) : base;
-    let top=localBase+depth;
-    if (quad) {
-      ceilings[k]=remainingCeiling(previous,thickness,k);
-      top=coatingHeight(quad,u,v,coatingFraction(quad,k,ceilings[k]),pressedCrownDepth(quad,k,ceilings[k]));
-    }
+    let depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
+    let top=base+depth, cut=0, touches;
     slip.keep=1; slip.weight=0;
-    const bottom=sweep.maxY<localBase ? Infinity : sweep.height(x+(u-.5)*pitch,z+(v-.5)*pitch,slip,top);
-    const touches=bottom<=top+1e-8;
+    const sx=x+(u-.5)*pitch, sz=z+(v-.5)*pitch;
+    if (quad) {
+      const prior=remainingCeiling(previous,thickness,k);
+      ceilings[k]=prior;
+      const points=coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
+      depth=meanCoating(points,triangles,prior);
+      representedDepth+=depth;
+      top=Math.min(prior,Math.max(...points.map(p=>p.top)));
+      const bottom=sweep.maxY<Math.min(...points.map(p=>p.base)) ? Infinity : sweep.height(sx,sz,slip,top);
+      touches=depth>0 && bottom<=top+1e-8;
+      if (touches && bottom<prior) {
+        const left=meanCoating(points,triangles,bottom);
+        cut=Math.max(0,depth-left);
+        if (cut>0) ceilings[k]=bottom;
+      }
+    } else {
+      const bottom=sweep.height(sx,sz,slip,top);
+      touches=bottom<=top+1e-8;
+      cut=top-Math.max(base,bottom)>1e-8 ? Math.min(depth,top-Math.max(base,bottom)) : 0;
+    }
     contact ||= touches;
-    const excess=top-Math.max(localBase,bottom);
-    // The tapered top describes the visible proportion of a raised column.
-    // Clearing it to bare support must debit all material held by that probe.
-    const cut=excess>1e-8
-      ? (quad ? depth*Math.min(1,excess/(top-localBase)) : Math.min(depth,excess)) : 0;
     if (depth-cut>1e-8 && (slip.weight>0 || old?.shear)) {
       // Two doubled-angle moments carry both axial direction and strength.
       // Crossing work blends by rubbing distance; fresh excavation erases
@@ -91,7 +59,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
         shear[2*k]=a;shear[2*k+1]=b;
       }
     }
-    if (ceilings && touches) ceilings[k]=Math.min(ceilings[k],Math.max(localBase,bottom));
     if (cut>0) cutTop=Math.max(cutTop,top);
     removed+=cut;
     depths[k]=depth-cut;
@@ -104,16 +71,21 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     skin=old?.skin??clearFloorSkin;
     if(exposure<1 && old?.skin) skin={...skin,strength:Uint8Array.from(skin.strength,v=>Math.round(v*exposure))};
   }
+  // The tapered display shell represents all the bulk held by the cell.
+  // Debit the fraction actually intersected, including between probe centres.
+  const scale=quad && representedDepth>0 ? count*thickness/representedDepth : 1;
+  removed=Math.min(count*thickness,removed*scale);
   const mean=Math.max(0,thickness-removed/count);
   let depression=0,peak=0;
   for (let k=0;k<count;k++) {
-    depths[k]-=mean;
+    depths[k]=depths[k]*scale-mean;
     depression=Math.max(depression,-depths[k]);
     peak=Math.max(peak,depths[k]);
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
   if (shear) imprint.shear=shear;
-  if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean});
+  if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
+    envelopeOffset:(old?.envelopeOffset??0)*exposure+(thickness-mean)});
   return {mean,removed:removed/count,cutTop,imprint};
 }

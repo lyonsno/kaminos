@@ -170,3 +170,44 @@ test('a partial flat press caps a raised crown between probes in both the drawn 
     }finally{draw.dispose();}
   }
 });
+
+for (const slope of [0,.25]) test('a shallow sole clips only the intersecting part of a raised pile, slope '+slope,async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, crown=.012, amount=crown*pitch**2;
+  const base=x=>.25+slope*(x-.1);
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:base},
+  ]});
+  f.depositColumn(.1,.1,amount,1);
+  const clearance=slope ? .006 : .010;
+  const y=.25+clearance, from=[.1,.31,.1], to=[.1,y,.1];
+  const samples=[];
+  for (let i=0;i<21;i++) for (let j=0;j<21;j++) {
+    const x=.081+i*.0019, z=.081+j*.0019;
+    samples.push({x,z,before:f.column(x,z).y});
+  }
+  const first=stroke(f,from,to);
+  assert.ok(first.compacted>0,'the sole must work the area above its elevation');
+  if (!slope) {
+    // The cut and original square pyramids are similar. Their volume ratio is cubic.
+    near(first.removed+first.compacted,amount*(1-clearance/crown)**3);
+  }
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);
+    draw.root.updateMatrixWorld(true);
+    const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+    for (const {x,z,before} of samples) {
+      const expected=Math.max(base(x),Math.min(before,y));
+      const actual=f.column(x,z).y;
+      assert.ok(Math.abs(actual-expected)<1e-6,'clipped coat at '+[x,z]+': '+actual+' vs '+expected);
+      ray.ray.origin.set(x,1,z);
+      const hit=ray.intersectObject(draw.root,true)[0];
+      if (expected>base(x)+1e-6) assert.ok(hit && Math.abs(hit.point.y-actual)<1e-6,'the drawn coat follows the same cut');
+    }
+    const again=stroke(f,from,to);
+    near(again.compacted+again.removed,0);
+    near(f.volume(),amount);
+  } finally {draw.dispose();}
+});

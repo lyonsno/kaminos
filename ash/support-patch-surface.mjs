@@ -1,7 +1,7 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
 import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mesh} from '../lib/three.core.js';
 
-import {coatingFraction,coatingHeight,pressedCrownDepth,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
+import {clipFace,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight} from './coating-contact.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
@@ -14,23 +14,24 @@ function appendQuad(indices,a,b,c,d,center) {
   else indices.push(a,c,center,c,d,center,d,b,center,b,a,center);
 }
 
-function appendPressedTriangle(indices,vertex,a,b,c) {
-  if (Math.min(a.excess,b.excess,c.excess)>=0 || Math.max(a.excess,b.excess,c.excess)<=0) {
-    indices.push(a.index,b.index,c.index);
-    return;
-  }
-  // Rotate the triangle so a is the lone corner on its side of the plane.
-  if ((a.excess>0)===(b.excess>0)) [a,b,c]=[c,a,b];
-  else if ((a.excess>0)===(c.excess>0)) [a,b,c]=[b,c,a];
-  const crossing=p=>{
-    if (!p.excess) return p.index;
-    const t=a.excess/(a.excess-p.excess);
-    return vertex(a.u+t*(p.u-a.u),a.v+t*(p.v-a.v));
+function appendPressedFace(indices,vertex,triangle,ceiling) {
+  // Where the sole goes through metal there is no exposed ash to draw.
+  const wet=clipFace(triangle,p=>ceiling-p.base);
+  if (wet.length<3 || wet.every(p=>p.base>=ceiling)) return;
+  const append=polygon=>{
+    if (polygon.length<3) return;
+    const first=vertex(polygon[0].u,polygon[0].v);
+    let previous=vertex(polygon[1].u,polygon[1].v);
+    for (let i=2;i<polygon.length;i++) {
+      const next=vertex(polygon[i].u,polygon[i].v);
+      indices.push(first,previous,next);
+      previous=next;
+    }
   };
-  const ab=crossing(b), ac=crossing(c);
-  indices.push(a.index,ab,ac);
-  if (ab!==b.index) indices.push(ab,b.index,c.index);
-  if (ac!==c.index) indices.push(ab,c.index,ac);
+  if (wet.some(p=>p.top>ceiling) && wet.some(p=>p.top<ceiling)) {
+    append(clipFace(wet,p=>ceiling-p.top));
+    append(clipFace(wet,p=>p.top-ceiling));
+  } else append(wet);
 }
 
 // Adjacent cells keep separate optical attributes even at the same position.
@@ -87,12 +88,15 @@ function makeFootprintSurface(surface,showHistory) {
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
       const k = j*n+i;
       const ceiling=remainingCeiling(mark,cell.thickness,k);
-      const fraction=coatingFraction(quad,k,ceiling), maxDepth=pressedCrownDepth(quad,k,ceiling);
-      if (!fraction) continue;
       const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
-      const scale = fraction===1 ? 1 : depthCoverage(cell.thickness*fraction)/Math.max(1,center);
       const vertex = (u,v) => {
-        positions.push(corners[0]+u*(corners[3]-corners[0]),coatingHeight(quad,u,v,fraction,maxDepth),corners[2]+v*(corners[8]-corners[2]));
+        const y=coatingHeight(quad,u,v,ceiling);
+        positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
+        let scale=1;
+        if (ceiling!==Infinity) {
+          const base=triangleHeight(quad.bare,u,v), top=coatingTop(quad,u,v);
+          if (top>base) scale=depthCoverage(cell.thickness*(y-base)/(top-base))/Math.max(1,center);
+        }
         const across = (1-v)*((1-u)*rim[0]+u*rim[1]) + v*((1-u)*rim[2]+u*rim[3]);
         // Preserve a thin isolated coating at its own centre, taper to the shared corners.
         const weight = 1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
@@ -105,9 +109,14 @@ function makeFootprintSurface(surface,showHistory) {
         }
         return positions.length/3-1;
       };
+      if (ceiling!==Infinity) {
+        const points=coatingCorners(quad,i,j);
+        for (const ids of coatingTriangles(i,j)) appendPressedFace(indices,vertex,ids.map(id=>points[id]),ceiling);
+        continue;
+      }
       const a = positions.length/3;
       for (const [du,dv] of cornersUV) {
-        if (n===1 && fraction===1) {
+        if (n===1) {
           const key=cell.i+du+(cell.j+dv)*(surface.width+1);
           const index=positions.length/3;
           const sharing=intactCorners.get(key);
@@ -118,21 +127,7 @@ function makeFootprintSurface(surface,showHistory) {
       }
       const extra = (!solid || quad.crown>0) && n===1;
       if (extra) vertex(.5,.5);
-      if (maxDepth!==Infinity) {
-        // Cut triangles along the same contact plane used for falling ash.
-        const points=cornersUV.map(([du,dv],corner)=>{
-          const u=(i+du)/n, v=(j+dv)/n;
-          return {u,v,index:a+corner,excess:coatingHeight(quad,u,v,fraction)-triangleHeight(quad.bare,u,v)-maxDepth};
-        });
-        const [sw,se,nw,ne]=points;
-        if (i===j) {
-          appendPressedTriangle(indices,vertex,sw,nw,ne);
-          appendPressedTriangle(indices,vertex,sw,ne,se);
-        } else {
-          appendPressedTriangle(indices,vertex,sw,nw,se);
-          appendPressedTriangle(indices,vertex,se,nw,ne);
-        }
-      } else if (quad.crown && n>1 && i===j) indices.push(a,a+2,a+3,a,a+3,a+1);
+      if (quad.crown && n>1 && i===j) indices.push(a,a+2,a+3,a,a+3,a+1);
       else appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
     }
   }
