@@ -63,7 +63,7 @@ class TrellisServerContracts(unittest.TestCase):
             def __str__(self):return '/owned-output'
         fn=function('run_pipeline_witness',{'os':SimpleNamespace(environ={}),
             'resolve_pipeline_source':lambda _:{'path':'/source.png'},'_default_pipeline_out_dir':lambda _:Output(),
-            'Path':Path,'ROOT':Path('/repo'),'PIPELINE_WITNESS_PATH':Path('/repo/pipeline-witness.mjs'),
+            'Path':Path,'ROOT':Path('/repo'),'PIPELINE_WITNESS_PATH':Path('/repo/tools/pipeline-witness.mjs'),
             'PIPELINE_MANIFEST_PATH':Path('/repo/pipelines/asset-pipelines.json'),
             'subprocess':SimpleNamespace(run=run),'json':json})
         fn({'pipelineId':'trellis-image-to-mesh-webgpu-v0'})
@@ -81,7 +81,7 @@ class TrellisServerContracts(unittest.TestCase):
             poll=lambda:next(polls),kill=lambda:killed.append(True))
         namespace={'os':SimpleNamespace(environ=environ),
             'resolve_pipeline_source':lambda _:{'path':'/source.png'},'_default_pipeline_out_dir':lambda _:Output(),
-            'Path':Path,'ROOT':Path('/repo'),'PIPELINE_WITNESS_PATH':Path('/repo/pipeline-witness.mjs'),
+            'Path':Path,'ROOT':Path('/repo'),'PIPELINE_WITNESS_PATH':Path('/repo/tools/pipeline-witness.mjs'),
             'PIPELINE_MANIFEST_PATH':Path('/repo/pipelines/asset-pipelines.json'),
             'subprocess':SimpleNamespace(Popen=lambda *a,**k:proc,PIPE=-1,TimeoutExpired=subprocess.TimeoutExpired),
             'threading':SimpleNamespace(Thread=lambda **k:SimpleNamespace(start=lambda:None,join=lambda **k:None)),

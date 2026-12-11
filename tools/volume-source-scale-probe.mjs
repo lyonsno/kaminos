@@ -28,7 +28,7 @@ const settleMs = Number(args.get('--settle-ms') || 6500);
 const windowSize = String(args.get('--window-size') || '1280,960');
 const evidenceMode = String(args.get('--evidence-mode') || 'pyro-material');
 const dryRun = args.has('--dry-run');
-const witnessPath = resolve(String(args.get('--witness') || 'volume-witness.mjs'));
+const witnessPath = resolve(String(args.get('--witness') || 'tools/volume-witness.mjs'));
 const caseFilter = String(args.get('--cases') || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const DEFAULT_CASES = [

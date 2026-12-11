@@ -6,7 +6,7 @@ import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 
 function resolveIntegerExpression(expression, aliases) {
   let expanded = expression.trim();

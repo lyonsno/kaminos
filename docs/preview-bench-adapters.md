@@ -84,7 +84,7 @@ Kaminos does not rename source schemas, reinterpret domain semantics, or turn a 
 Use the reusable witness scenario:
 
 ```sh
-node scene-object-witness.mjs \
+node tools/scene-object-witness.mjs \
   --url "http://127.0.0.1:8790/?world_chamber=lerms-underhill&posture=inspect&bench=terrain-preview&preview_bench_payload_root=lerms-preview&preview_bench_payload_path=your-payload.json" \
   --scenario preview-bench-payload-contract \
   --out /tmp/kaminos-preview-bench-payload.png \

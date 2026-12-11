@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url).pathname;
 const manifestPath = join(root, 'pipelines', 'asset-pipelines.json');
-const witnessPath = join(root, 'pipeline-witness.mjs');
+const witnessPath = join(root, 'tools/pipeline-witness.mjs');
 
 assert.ok(existsSync(manifestPath), 'pipeline manifest must exist');
 assert.ok(existsSync(witnessPath), 'pipeline-witness.mjs must provide a runnable pipeline witness');
@@ -67,7 +67,6 @@ try {
 
   const result = spawnSync(process.execPath, [
     witnessPath,
-    '--manifest', manifestPath,
     '--pipeline-id', fixturePipeline.id,
     '--input', inputPath,
     '--out-dir', outDir,

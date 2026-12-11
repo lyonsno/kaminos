@@ -23,7 +23,7 @@ for (const [name, candidate] of [
   assert.equal(pressureTierDispatchEvidence(candidate, dimensions).bounded, false, name);
 }
 
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 assert.match(witness, /pressureTierDispatchEvidence\(stateLedger, expectedGridDimensions\)/);
 assert.doesNotMatch(witness, /pressureJacobiFullGridEquivalentPasses\) < 3/);
 console.log('volume pressure-tier witness contracts passed');

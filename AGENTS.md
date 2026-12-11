@@ -2,7 +2,7 @@
 
 ## Repository layout
 
-Workbench ES modules and worker entries live in `src/`. Node command-line tools and witnesses live in `tools/`. The root retains established CLI entry points, including `scene-object-witness.mjs` for the revision hub. Experiments live in `experiments/` and tests in `tests/`.
+Workbench ES modules and worker entries live in `src/`. Node command-line tools and witnesses live in `tools/`. Run a witness from the checkout root with `node tools/<name>.mjs`. Use this form when replaying a command recorded before the move. Experiments live in `experiments/` and tests in `tests/`.
 
 ## Start Visual Work In The Shared Workbench
 
@@ -117,7 +117,7 @@ Landing does not go through `node tools/land.mjs` for now, and main has no requi
 
 Do not build on these; put new work where the successor lives.
 
-- **The Pipeline tab and its graph** (dock, generator library, graph workbench, run shelf, `pipeline-ui-witness.mjs`) are removed. Generation UI belongs in the Generate tab. The server routes `/api/pipeline-manifest` and `/api/run-pipeline`, `pipelines/asset-pipelines.json`, `pipeline-witness.mjs` and the `pipeline-runs` browse root stay so the Generate tab can host routes such as TRELLIS image-to-mesh; until it does, they are callable headlessly only.
+- **The Pipeline tab and its graph** (dock, generator library, graph workbench, run shelf, `pipeline-ui-witness.mjs`) are removed. Generation UI belongs in the Generate tab. The server routes `/api/pipeline-manifest` and `/api/run-pipeline`, `pipelines/asset-pipelines.json`, `tools/pipeline-witness.mjs` and the `pipeline-runs` browse root stay so the Generate tab can host routes such as TRELLIS image-to-mesh; until it does, they are callable headlessly only.
 
 ## Fire Basins In Cooperative Inference Smokes
 

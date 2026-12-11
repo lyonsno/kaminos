@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const core = readFileSync(resolve(root, 'volume-core.js'), 'utf8');
 const index = readFileSync(resolve(root, 'index.html'), 'utf8');
-const witness = readFileSync(resolve(root, 'volume-witness.mjs'), 'utf8');
+const witness = readFileSync(resolve(root, 'tools/volume-witness.mjs'), 'utf8');
 
 const expectedControls = [
   ['flowKernelStrength', 'volume-flow-kernel-strength', 'volume_flow_kernel_strength'],

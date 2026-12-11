@@ -1006,7 +1006,7 @@ for (let i = 0; i < runs.length; i += 1) {
   const url = routeFor(run);
   try {
     execFileSync(process.execPath, [
-      'volume-witness.mjs',
+      'tools/volume-witness.mjs',
       '--url', url,
       '--out', screenshot,
       '--report', report,

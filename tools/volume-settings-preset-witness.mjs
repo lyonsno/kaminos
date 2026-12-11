@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { validateVolumeSettingsPresetSourceIdentity } from './src/volume-settings-preset-contract.mjs';
+import { validateVolumeSettingsPresetSourceIdentity } from '../src/volume-settings-preset-contract.mjs';
 import { homedir, tmpdir } from 'node:os';
 const args = parseArgs(process.argv.slice(2));
 const url = String(args.get('--url') || '');

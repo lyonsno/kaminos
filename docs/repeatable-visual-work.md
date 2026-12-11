@@ -7,7 +7,7 @@ Use an authored `.kaminos.json` scene as the shared editable input. A JavaScript
 Start `serve.py` from your feature worktree with your scene, generated-mesh and basin stores mounted. The scene refers to those mounted assets. Install Playwright in your tooling environment and supply its module path plus an independent Chromium or Chrome for Testing executable.
 
 ```sh
-node visual-work-run.mjs \
+node tools/visual-work-run.mjs \
   --origin http://127.0.0.1:8194 --repo "$PWD" \
   --scene your-scene.kaminos.json \
   --scenes /absolute/path/to/scenes --basins /absolute/path/to/basins \

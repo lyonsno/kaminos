@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url).pathname;
 const manifestPath = join(root, 'pipelines', 'asset-pipelines.json');
-const witnessPath = join(root, 'pipeline-witness.mjs');
+const witnessPath = join(root, 'tools/pipeline-witness.mjs');
 const wrapperPath = join(root, 'scripts', 'run-sharp-webgpu-adapter.mjs');
 
 assert.ok(existsSync(wrapperPath), 'native SHARP-WebGPU wrapper must exist');

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import {
   buildVolumeSettingsPresetTarget,
   validateVolumeSettingsPresetDocument,
-} from './src/volume-settings-preset-contract.mjs';
+} from '../src/volume-settings-preset-contract.mjs';
 
 export const BASIN_PROMOTION_PACKAGE_SCHEMA = 'kaminos.volume.basin-promotion-package.v1';
 export const BASIN_PROMOTION_CHANNEL_SCHEMA = 'kaminos.volume.basin-promotion-channel.v1';
@@ -640,7 +640,7 @@ function main() {
     process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
     return;
   }
-  throw new Error('usage: volume-basin-promotion-package.mjs <promote|export|mount> [options]');
+  throw new Error('usage: node tools/volume-basin-promotion-package.mjs <promote|export|mount> [options]');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {

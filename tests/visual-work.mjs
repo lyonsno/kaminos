@@ -19,7 +19,7 @@ const object = { id: 'chair', type: 'glb', source: '/real.glb', transform: { pos
 test('startup failure survives before the scene report exists', async () => {
   const out = await fs.mkdtemp(path.join(os.tmpdir(), 'visual-work-failure-'));
   try {
-    assert.throws(() => execFileSync(process.execPath, ['visual-work-run.mjs', '--out', out], { cwd: new URL('..', import.meta.url), stdio: 'pipe' }));
+    assert.throws(() => execFileSync(process.execPath, ['tools/visual-work-run.mjs', '--out', out], { cwd: new URL('..', import.meta.url), stdio: 'pipe' }));
     const report = JSON.parse(await fs.readFile(path.join(out, 'failure.json')));
     assert.equal(report.status, 'failed');
     assert.equal(report.phase, 'arguments');
@@ -30,7 +30,7 @@ test('malformed arguments with a supplied output path retain parser failure', as
   for (const extra of [['--origin'], ['--unknown-flag']]) {
     const out = await fs.mkdtemp(path.join(os.tmpdir(), 'visual-work-parse-failure-'));
     try {
-      assert.throws(() => execFileSync(process.execPath, ['visual-work-run.mjs', '--out', out, ...extra], { cwd: new URL('..', import.meta.url), stdio: 'pipe' }));
+      assert.throws(() => execFileSync(process.execPath, ['tools/visual-work-run.mjs', '--out', out, ...extra], { cwd: new URL('..', import.meta.url), stdio: 'pipe' }));
       const report = JSON.parse(await fs.readFile(path.join(out, 'failure.json')));
       assert.equal(report.status, 'failed');
       assert.equal(report.phase, 'arguments');

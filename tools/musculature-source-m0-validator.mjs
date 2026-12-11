@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import {
   FAIL_MUSCULATURE_SOURCE,
   validateMusculatureSourceM0,
-} from './tools/musculature-source-m0-core.mjs';
+} from './musculature-source-m0-core.mjs';
 
 export const MUSCULATURE_SOURCE_M0_REPORT_SCHEMA = 'kaminos.musculature-source-m0-report.v0';
 

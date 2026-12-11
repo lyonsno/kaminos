@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..');
-const cli = join(root, 'volume-basin-promotion-package.mjs');
+const cli = join(root, 'tools/volume-basin-promotion-package.mjs');
 assert.ok(existsSync(cli), 'basin promotion package CLI must exist');
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'kaminos-basin-promotion-'));

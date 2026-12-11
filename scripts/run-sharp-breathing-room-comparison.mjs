@@ -23,7 +23,7 @@ for (let i = 2; i < process.argv.length; i += 1) {
 }
 
 const manifest = resolve(args.get('--manifest') || 'pipelines/asset-pipelines.json');
-const witness = resolve(args.get('--witness') || 'pipeline-witness.mjs');
+const witness = resolve(args.get('--witness') || 'tools/pipeline-witness.mjs');
 const input = args.get('--input') ? resolve(args.get('--input')) : null;
 const outDir = args.get('--out-dir') ? resolve(args.get('--out-dir')) : null;
 const report = args.get('--report') ? resolve(args.get('--report')) : null;

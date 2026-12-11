@@ -5,11 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
-import { retiredRaymarchControlReceiptPayload } from './volume-core.js';
-import { assessControlledStepSequence } from './src/volume-controlled-step-sequence-contract.mjs';
-import { admitFrameOnlySource, verifyFrameOnlyReadback } from './tools/volume-frame-only-contract.mjs';
-import { pressureTierDispatchEvidence } from './src/volume-pressure-tier-witness-contract.mjs';
-import { assertEffectiveSceneCollision } from './src/volume-scene-solid.mjs';
+import { retiredRaymarchControlReceiptPayload } from '../volume-core.js';
+import { assessControlledStepSequence } from '../src/volume-controlled-step-sequence-contract.mjs';
+import { admitFrameOnlySource, verifyFrameOnlyReadback } from './volume-frame-only-contract.mjs';
+import { pressureTierDispatchEvidence } from '../src/volume-pressure-tier-witness-contract.mjs';
+import { assertEffectiveSceneCollision } from '../src/volume-scene-solid.mjs';
 
 function parseCliArgs(argv) {
   const parsed = new Map();
@@ -1299,7 +1299,7 @@ const TALL_PLUME_OPERATOR_PRESETS = {
 
 // Bare smoke routes boot into the page's committed default basin; the witness
 // derives its expectations from the same file.
-const DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL('./artifacts/default-basin/cheap-blast-furnace.json', import.meta.url);
+const DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL('../artifacts/default-basin/cheap-blast-furnace.json', import.meta.url);
 const VOLUME_BASIN_EXPLICIT_KEYS = {
   'volume-scene': 'volumeScene',
   'volume-steps': 'raySteps',

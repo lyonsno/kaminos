@@ -79,7 +79,7 @@ const active = { closest: () => null };
 const collected = collectVolumeCockpitControlElements({ getElementById: id => ({ querySelectorAll: () => id === VOLUME_COCKPIT_CONTROL_ROOT_IDS[0] ? [active, retired] : [] }) });
 assert.deepEqual(collected, [active], 'schema-retired compatibility state is not a live cockpit control');
 
-const witness = await readFile(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = await readFile(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 const pressureDefault = witness.match(/function defaultPressureIterationsForScene\([^]*?\n\}/)?.[0];
 assert.ok(pressureDefault);
 const witnessContext = { normalizeVolumeScene };

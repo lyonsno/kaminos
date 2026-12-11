@@ -11,7 +11,7 @@ const artifactUrl = new URL('../artifacts/default-basin/cheap-blast-furnace.json
 const artifact = JSON.parse(readFileSync(artifactUrl, 'utf8'));
 const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 
 assert.equal(artifact.identity, 'kaminos-volume-settings-preset-artifact-v2');
 assert.equal(artifact.presetId, 'vsp-13e22642e71f4ac8f758fae803a83110577ecc6d7ef9f233411e096af8e9097b');
