@@ -22,18 +22,22 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    const tile=new THREE.Mesh(geometry,material);tile.position.set(x*basaltSeed.period,0,z*basaltSeed.period);
    root.add(tile);tiles.push(tile);
   }
-  let sections,events,asset,disposed=false,pending=Promise.resolve(),status,controls={},exposure;
+  let sections,events,asset,disposed=false,pending=Promise.resolve(),status,controls={},exchangeButtons=[],exposure;
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
    steps,events:events??[],exposure,objectId:asset?.id??null});
-  function paint(){
-   const surface=frontSurface(basaltSeed,sections,{...current,identities:current.mode==='Column identity',
-    highlight:current.mode==='First exchange'?events[0]:null,events});
-   exposure=surface.exposure;
-   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(surface.positions,3));
-   g.setAttribute('color',new THREE.BufferAttribute(surface.colors,3));g.computeVertexNormals();g.computeBoundingSphere();
-   geometry.dispose();geometry=g;
-   tiles.forEach((tile,i)=>{tile.geometry=g;tile.visible=i===0||current.tiled;});session.redraw();
+  function paint(rebuild=true){
+   if(rebuild){
+    const surface=frontSurface(basaltSeed,sections,{...current,identities:current.mode==='Column identity',
+     highlight:current.mode==='First exchange'?events[0]:null,events});
+    exposure=surface.exposure;
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(surface.positions,3));
+    g.setAttribute('color',new THREE.BufferAttribute(surface.colors,3));g.computeVertexNormals();g.computeBoundingSphere();
+    geometry.dispose();geometry=g;
+    for(const tile of tiles)tile.geometry=g;
+   }
+   tiles.forEach((tile,i)=>{tile.visible=i===0||current.tiled;});session.redraw();
+   for(const button of exchangeButtons)button.disabled=!events.length;
    if(status){status.textContent=events.length?events.length+' neighbor exchanges through the full depth. First at section '+events[0].step+
     ' ('+events[0].closed.join('–')+' closes, '+events[0].opened.join('–')+' opens).':'The same pairs stay in contact through the full depth.';
     for(const [key,el] of Object.entries(controls)){if(el.type==='checkbox')el.checked=current[key];else el.value=current[key];}}
@@ -45,15 +49,19 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     if(next.load!==current.load||next.sidePreference!==current.sidePreference){
      const fresh=await bake(next);if(disposed)return;sections=fresh;events=frontExchanges(fresh);
     }
-    current=next;paint();updateInputs(current);record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
+    const rebuild=Object.keys(delta).some(key=>key!=='tiled'&&next[key]!==current[key]);
+    current=next;paint(rebuild);updateInputs(current);record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
    });pending=job.catch(()=>{});return job;
   }
   function frame(){return session.setView({position:[4.7,6.6,6.2],target:[0,.55,0],fov:37});}
-  function joint(){
+  function joint(side='above'){
    if(!events.length)throw Error('This load has no exchange');
-   const e=events[0],s=sections[e.step],p=s.vertices[s.edges[e.wall][0]],y=.10+(steps-e.step)*.006;
-   return change({section:e.step-6,terraced:false,mode:'First exchange'}).then(()=>session.setView({
-    target:[p[0],y,p[1]],position:[p[0]+1.0,y+2.3,p[1]+2.1],fov:37}));
+   if(!['above','below'].includes(side))throw Error('Unknown side of the exchange');
+   const e=events[0],s=sections[e.step],p=s.vertices[s.edges[e.wall][0]];
+   const section=side==='above'?Math.max(0,e.step-35):Math.min(steps,e.step+35);
+   const y=.10+(steps-section)*.006;
+   return change({section,tiled:true,terraced:false,mode:'First exchange'}).then(()=>session.setView({
+    target:[p[0],y,p[1]],position:[p[0]+.6,y+3.7,p[1]+1.5],fov:37}));
   }
   try{
    sections=await bake(current);events=frontExchanges(sections);paint();
@@ -70,7 +78,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      el.onchange=()=>invoke('configure',{[key]:type==='checkbox'?el.checked:type==='number'?el.valueAsNumber:el.value}).catch(e=>{status.textContent=e.message;});
      controls[key]=el;panel.append(row);
     }
-    function button(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=()=>fn().catch(e=>{status.textContent=e.message;});panel.append(b);}
+    function button(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=()=>fn().catch(e=>{status.textContent=e.message;});panel.append(b);return b;}
     control('mode','Surface','select','Inspect the rock, individual columns, or the two sides of the first exchange.');
     control('section','Exposed section','number','Zero shows the original seed. Larger values expose later sections of the advancing front.');
     control('terraced','Stepped exposure','checkbox','Expose neighboring columns at different depths. Clear to see one level slice.');
@@ -79,8 +87,9 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     control('sidePreference','Basalt side preference','number','Gently favor a wall length fitted to the areas of its two stones. Zero uses area and line tension alone.');
     button('Seed section',()=>invoke('configure',{section:0,terraced:false}));
     button('Mature section',()=>invoke('configure',{section:64,terraced:false}));
-    button('Inspect first exchange',()=>invoke('inspectExchange'));
+    exchangeButtons.push(button('Above first exchange',()=>invoke('inspectExchange','above')));
+    exchangeButtons.push(button('Below first exchange',()=>invoke('inspectExchange','below')));
     button('Frame tile',()=>invoke('frame'));
-    status=document.createElement('p');panel.append(status);paint();
+    status=document.createElement('p');panel.append(status);paint(false);
    },async dispose(){disposed=true;await pending;await session.dispose();geometry.dispose();material.dispose();}};
  }};

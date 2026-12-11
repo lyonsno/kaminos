@@ -15,6 +15,8 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
  const {period,cells}=seed,last=history.length-1,positions=[],colors=[];
  if(!Number.isInteger(section)||section<0||section>last)throw Error('Section outside development history');
  const color=id=>{
+  if(highlight?.closed.includes(id))return [.45,.26,.16];
+  if(highlight?.opened.includes(id))return [.13,.34,.32];
   const h=id*.61803399%1;
   if(identities)return [0,1,2].map(k=>.29+.16*Math.cos(2*Math.PI*(h+k/3)));
   const shade=.19+.065*Math.sin(id*39.9);
