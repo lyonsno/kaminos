@@ -629,3 +629,30 @@ test('an end-loaded pipe tapers to bare metal at the axial cut',async()=>{
   assert.ok(Math.abs(end-(rail.y+rail.radius))<.00001,`pipe end has a hovering ash edge at ${end}`);
   assert.ok(field.column(.125,0).y>rail.y+rail.radius+.002);
 });
+
+test('a thin coat follows a curved fitting and clears a bore between supported cell centres',()=>{
+  const pitch=.04;
+  const metal=(x,z)=>Math.hypot(x-.08,z-.08)<.012 ? -Infinity : .3+.008*Math.sin(2*Math.PI*(x-.02)/.08);
+  const receiver={id:'perforated strip',pitch,minX:0,minZ:0,width:6,depth:6,sample:metal,measuredContour:true};
+  const f=createFlumpf({rail:null,receivers:[receiver]});
+  assert.equal(f.column(.08,.08).support,'floor','a small bore through a row of supported cells must stay open');
+  for(const [x,z] of [[.07,.14],[.09,.14]]) {
+    assert.ok(Math.abs(f.column(x,z).y-metal(x,z))<.001,'the receiving surface must follow the metal under a thin coat');
+  }
+});
+
+test('smooth curvature on an uncut metal coating shares lighting at a triangulated interior sample',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const h=(x,z)=>.3+.45*((x-.08)**2+(z-.08)**2);
+  const f=createFlumpf({rail:null,receivers:[{id:'curved steel',pitch:.04,minX:0,minZ:0,width:4,depth:4,sample:h,measuredContour:true}]});
+  for(let i=0;i<4;i++)for(let j=0;j<4;j++)f.depositColumn((i+.5)*.04,(j+.5)*.04,.003*.04**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);
+    const {position,normal}=draw.root.children[0].geometry.attributes;
+    const normals=[];
+    for(let i=0;i<position.count;i++)if(Math.abs(position.getX(i)-.06)<1e-6 && Math.abs(position.getZ(i)-.06)<1e-6)normals.push(normal.getX(i));
+    assert.ok(normals.length);
+    assert.ok(Math.max(...normals)-Math.min(...normals)<1e-5,'a continuous dusting should not catch light along the internal triangle edges');
+  }finally{draw.dispose();}
+});

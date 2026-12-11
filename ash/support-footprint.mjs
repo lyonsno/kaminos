@@ -28,13 +28,22 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   let dirty = false;
   let unstable = new Set();
 
+  // Shared quarter-cell probes are static in receiver space. A falling grain
+  // pays for a cell's contour once, even across subsequent deposits and cuts.
+  const metalSamples=new Map();
+  function sampleGrid(i,j) {
+    const key=i+j*(4*width+1);
+    if(!metalSamples.has(key)) metalSamples.set(key,sample(minX+i*pitch/4,minZ+j*pitch/4));
+    return metalSamples.get(key);
+  }
+
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
-    let y = sample(x, z);
+    let y = measuredContour ? sampleGrid(4*i+2,4*j+2) : sample(x,z);
     if(measuredContour && !Number.isFinite(y)) {
       y=-Infinity;
       for(const du of [-.25,.25])for(const dv of [-.25,.25]) {
-        const hit=sample(x+du*pitch,z+dv*pitch);
+        const hit=sampleGrid(4*i+2+4*du,4*j+2+4*dv);
         if(Number.isFinite(hit)) y=Math.max(y,hit);
       }
     }
@@ -119,7 +128,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   function geometry(cell) {
     if (cell.quad) return cell.quad;
     const positions = [], bare = [];
-    let atMargin=false, nearLip=false;
+    let atMargin=false;
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
       let base = 0, thickness = 0, samples = 0, wet = 0, sloped = false;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
@@ -135,14 +144,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       base/=samples;
       const i=cell.i+(du+1)/2, j=cell.j+(dv+1)/2;
       const x=minX+i*pitch, z=minZ+j*pitch;
-      if (sloped || samples<4) {
+      if (measuredContour || sloped || samples<4) {
         const key=i+j*(width+1);
-        if (!cornerSamples.has(key)) cornerSamples.set(key,sample(x,z));
-        const hit=cornerSamples.get(key);
+        if (!measuredContour && !cornerSamples.has(key)) cornerSamples.set(key,sample(x,z));
+        const hit=measuredContour ? sampleGrid(4*i,4*j) : cornerSamples.get(key);
         // A ray beyond the lip can hit a lower shelf. Stay on this sheet.
         if (Number.isFinite(hit) && Math.abs(hit-base)<=.8*pitch) base=hit;
       }
-      nearLip ||= samples<4;
       const exposed=wet<4;
       atMargin ||= exposed;
       bare.push(Math.fround(base));
@@ -157,7 +165,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     const highestTop=Math.max(...top,(top[1]+top[2])*.5+crown);
     cell.quad = {positions,bare,top,crown,envelope,highestTop};
     if(measuredContour) {
-      if(cell.contour===undefined)cell.contour=nearLip ? sampleReceiverContour(cell,pitch,sample) : null;
+      if(cell.contour===undefined)cell.contour=sampleReceiverContour(cell,pitch,sample,sampleGrid,bare);
       if(cell.contour) {
         cell.quad.faces=coatContour(cell.contour,cell.quad);
         for(const tri of cell.quad.faces) for(const p of tri)
