@@ -10,7 +10,7 @@ const module=await import('../scene-worker-runtime.mjs').catch(error=>{if(error.
 function factory(options){assert.equal(typeof module.createSceneWorkerRuntimeFactory,'function','actual worker composition must return a retained shell before allocation');return module.createSceneWorkerRuntimeFactory(options);}
 function fixture({failInitialize=false,failCleanup=false}={}){
  const calls=[],device={queue:{submit(){},onSubmittedWorkDone:async()=>calls.push('settled')},destroy:()=>calls.push('device.dispose')},shared={device,adapter:{},queue:device.queue};
- const signal=new AbortController().signal,context={signal,assertCurrent(){signal.throwIfAborted();},report(){}};
+ const signal=new AbortController().signal,context={signal,withFrames:run=>run(),assertCurrent(){signal.throwIfAborted();},report(){}};
  let owner=null,volumeOptions,objects,registered=false,cleanupFails=failCleanup;
  const sceneFrames={runForegroundFrame:run=>({...run(),sceneDrawn:true}),setForegroundServiceActive:()=>calls.push('foreground.active')};
  const sceneResources={frames:sceneFrames,commands:{'scene.read':()=>({registered})},foregroundCommands:{'scene.move':()=>{registered=true;return {moved:true};}},

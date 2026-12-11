@@ -10,7 +10,8 @@ test('actual worker entry bundles scene, fire and serving owners against one pag
  const out=join(dir,'scene-worker.entry.bundle.mjs'),reportPath=join(dir,'report.json');
  const report=await api.buildSceneWorkerBundle({repoRoot:root,out,reportPath});
  assert.equal(report.status,'built');assert.equal(report.repoRoot,root);assert.equal(report.out,out);assert.ok((await readFile(out)).byteLength>0);
- for(const module of ['scene-worker-runtime.mjs','scene-worker-scene-resources.mjs','scene-worker-fire-resources.mjs','volume-core.js','authoring-image-serving.mjs'])assert.ok(report.inputs.some(path=>path.endsWith(module)),module+' must be the actual bundle input');
+ for(const module of ['scene-worker-runtime.mjs','scene-worker-scene-resources.mjs','scene-worker-fire-resources.mjs','volume-core.js','shared-device-requirements.mjs'])assert.ok(report.inputs.some(path=>path.endsWith(module)),module+' must be the actual bundle input');
+ for(const module of ['authoring-image-worker-adapter.mjs','authoring-trellis-worker-adapter.mjs','models/flux2-klein/klein-pipeline.js'])assert.ok(!report.inputs.includes(module),module+' must load on demand');
  assert.ok(report.inputs.some(path=>path.endsWith('lib/three.webgpu.js')));assert.ok(!report.inputs.some(path=>/node_modules\/three\/(src|build)\//.test(path)));
  assert.equal(JSON.parse(await readFile(reportPath,'utf8')).outputSha256,report.outputSha256);
 });

@@ -52,7 +52,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
    admission,preferences,readFlameControls:()=>readSceneWorkerPageControls({document,location}),report,
    onProgress:event=>{const phase=event.value?.phase;if(typeof phase==='string')window.kaminosStartup?.phase(phase);}});
   window.kaminosSceneWorker=owner;
-  window.kaminosAssets=installSceneWorkerAssetsDrawer({document,owner,report});
+  window.kaminosAssets=installSceneWorkerAssetsDrawer({document,owner,report,whenActive:()=>initialization});
   const layout=await initializeVolumeCockpitLayout({documentRef:document});window.__kaminosVolumeCockpitLayoutReceipt=layout;
   const setActiveTab=tab=>{document.querySelectorAll('.tab').forEach(el=>el.classList.toggle('active',el.dataset.tab===tab));document.querySelectorAll('.tab-content').forEach(el=>el.classList.toggle('active',el.id==='tab-'+tab));};
   const workspace=installAuthoringWorkspace({document,edits:owner.editor.edits,availableControlsOnly:true,
@@ -67,8 +67,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   window.addEventListener('keydown',event=>{if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]')||!(event.metaKey||event.ctrlKey))return;
    if(event.key.toLowerCase()==='s'){event.preventDefault();void(event.shiftKey?owner.editor.save({saveAs:true,promptName:true}):owner.editor.save());}
    if(event.key.toLowerCase()==='o'){event.preventDefault();void window.openSavedScene();}});
-  await owner.start();void owner.image.refresh().catch(error=>report('Image status unavailable: '+error.message));
-  if(owner.mesh)void owner.mesh.refresh().catch(error=>report('Mesh status unavailable: '+error.message));
+  await owner.start();
   // Discovery and optional experiment activation follow the admitted viewport.
   // A failed catalogue fetch must leave the scene usable.
   const root=document.createElement('div');

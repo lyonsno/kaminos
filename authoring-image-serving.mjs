@@ -1,4 +1,4 @@
-import {authoringImageWeightRoot} from './authoring-image-operation.mjs';
+import {authoringImageWeightRoot} from './authoring-image-models.mjs';
 
 // Ordinary server services shared by page uploads and worker-owned generation.
 // History, selection and preparation stay with the page consuming the saved entry.

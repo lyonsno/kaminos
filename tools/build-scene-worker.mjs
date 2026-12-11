@@ -18,7 +18,9 @@ export async function buildSceneWorkerBundle({repoRoot,out,reportPath}={}){
   report.controlSourceSha256=definitions.source.sha256;report.controlCount=Object.keys(definitions.controls).length;
   report.failurePhase='bundle';
   const built=await build({absWorkingDir:repoRoot,entryPoints:[report.sourceEntry],outfile:out,bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true,metafile:true,external:['node:*'],
-   plugins:[{name:'worker-page-controls',setup(bundler){
+   plugins:[{name:'deferred-worker-generation',setup(bundler){
+    bundler.onResolve({filter:/^\.\/scene-worker-generation\.mjs$/},args=>({path:args.path,external:true}));
+   }},{name:'worker-page-controls',setup(bundler){
     bundler.onResolve({filter:/^kaminos:worker-control-definitions$/},()=>({path:'page-controls',namespace:'worker-page-controls'}));
     bundler.onLoad({filter:/.*/,namespace:'worker-page-controls'},()=>({contents:'export default '+JSON.stringify(definitions.controls),loader:'js'}));
    }},{name:'page-vendored-three',setup(bundler){
@@ -35,7 +37,7 @@ export async function buildSceneWorkerBundle({repoRoot,out,reportPath}={}){
   report.warnings=built.warnings;
 
   if(report.inputs.some(path=>/node_modules\/three\/(src|build)\//.test(path)))throw Error('Worker bundle resolved an installed second Three core');
-  for(const name of ['scene-worker-runtime.mjs','scene-worker-scene-resources.mjs','scene-worker-fire-resources.mjs','volume-core.js','authoring-image-serving.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
+  for(const name of ['scene-worker-runtime.mjs','scene-worker-scene-resources.mjs','scene-worker-fire-resources.mjs','volume-core.js','shared-device-requirements.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
   const bytes=await readFile(out);if(!bytes.length)throw Error('Worker bundle output is empty');
   report.outputSha256=hash(bytes);report.outputBytes=bytes.length;report.status='built';report.failurePhase=null;await save();return report;
  }catch(error){report.status='failed';report.error=String(error?.message??error);await save();throw error;}

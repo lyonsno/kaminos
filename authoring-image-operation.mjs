@@ -4,23 +4,8 @@ import {readReferenceImage} from './models/flux3-klein/reference-image.js';
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
 // The model lives in models/flux2-klein; this module only composes it into the host.
 
-export const KLEIN_AUTHORING_ROUTE_ID='flux2-klein.text-to-image.authoring-shared-device.v0';
-export const KLEIN_PUBLISHED_WEIGHTS='https://huggingface.co/BasinShapers/flux2-klein-4b-webgpu/resolve/main';
-export const AUTHORING_IMAGE_MODELS=Object.freeze({
-  flux2:{name:'FLUX.2 [klein] 4B',routeId:KLEIN_AUTHORING_ROUTE_ID,levels:['4-bit','3-bit','2-bit']},
-  flux3:{name:'FLUX.3 Image Klein',routeId:'flux3-klein.text-to-image.authoring-shared-device.v0',levels:['4-bit']},
-});
-function imageModel(model){
-  if(!Object.hasOwn(AUTHORING_IMAGE_MODELS,model))throw Error(`Unknown image model: ${model}`);
-  return AUTHORING_IMAGE_MODELS[model];
-}
-export function authoringImageWeightRoot(config,model='flux2'){
-  imageModel(model);
-  const mounted=model==='flux3'?config?.flux3:config?.klein;
-  if(mounted?.mounted&&typeof mounted.weightsUrl==='string'&&mounted.weightsUrl.trim())return mounted.weightsUrl;
-  if(model==='flux3')throw Error(`Local FLUX.3 weights are unavailable: ${config?.modelAvailability?.flux3?.reason || 'No local package is installed on this server.'}`);
-  return KLEIN_PUBLISHED_WEIGHTS;
-}
+import {imageModel} from './authoring-image-models.mjs';
+export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,authoringImageWeightRoot} from './authoring-image-models.mjs';
 export async function createAuthoringImagePipeline(device,urls,model='flux2'){
   imageModel(model);
   if(model==='flux3'){
@@ -40,40 +25,7 @@ export function kleinImageDimensions(size,aspect='square'){
   return aspect==='landscape'?{width:size,height:short}:aspect==='portrait'?{width:short,height:size}:{width:size,height:size};
 }
 export const KLEIN_WEIGHT_LEVELS=Object.freeze({'4-bit':'dit','3-bit':'dit-q3','2-bit':'dit-q2'});
-const KLEIN_LIMITS=['maxBufferSize','maxStorageBufferBindingSize','maxStorageBuffersPerShaderStage','maxComputeWorkgroupStorageSize'];
-
-// Klein's kernels need f16 and the adapter's own buffer and workgroup limits (as its demo
-// requests them). The host device is created once, so these compose into that acquisition.
-export function kleinDeviceRequirements(adapter){
-  if(!adapter?.features?.has?.('shader-f16'))return null;
-  return {requiredFeatures:['shader-f16'],requiredLimits:Object.fromEntries(KLEIN_LIMITS.map(name=>[name,Number(adapter.limits[name])]))};
-}
-
-export function composeDeviceRequirements(...requirements){
-  const present=requirements.filter(Boolean);
-  if(!present.length)return null;
-  const features=new Set(),limits={};
-  for(const {requiredFeatures=[],requiredLimits={}} of present){
-    for(const feature of requiredFeatures)features.add(feature);
-    for(const [name,value] of Object.entries(requiredLimits)){
-      limits[name]=!Object.hasOwn(limits,name)?value:name.startsWith('min')?Math.min(limits[name],value):Math.max(limits[name],value);
-    }
-  }
-  return {requiredFeatures:[...features].sort(),requiredLimits:limits};
-}
-
-// The shared device's optional host requirements (SAM when mounted, klein when the
-// adapter has f16). Always an object: requestKaminosSharedWebGpuDevice refuses a
-// callback that yields null, which would cost ordinary authoring its shared device.
-export function sharedDeviceHostRequirements({sam=null}={}){
-  return async adapter=>{
-    // GI transport, retained surface lighting and optional probe attachments
-    // share this device. Request its actual capacity; this allocates no targets.
-    const colorBytes=Number(adapter?.limits?.maxColorAttachmentBytesPerSample);
-    const rendering=Number.isSafeInteger(colorBytes)&&colorBytes>0?{requiredLimits:{maxColorAttachmentBytesPerSample:colorBytes}}:null;
-    return composeDeviceRequirements(sam?await sam(adapter):null,kleinDeviceRequirements(adapter),rendering)??{};
-  };
-}
+export {kleinDeviceRequirements,composeDeviceRequirements,sharedDeviceHostRequirements} from './shared-device-requirements.mjs';
 
 export function kleinImageName(prompt,seed,model='flux2'){
   const slug=String(prompt).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,80).replace(/-+$/,'');

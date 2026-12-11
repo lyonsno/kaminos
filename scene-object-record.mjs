@@ -1,5 +1,5 @@
 import {checkedBurnable} from './scene-burning-settings.mjs';
-import {canCollideWithFire,checkedObjectCollision} from './scene-collider.mjs';
+import {canCollideWithFire,checkedObjectCollision} from './scene-collision-membership.mjs';
 import {giProxySettingFor} from './scene-gi-proxy-settings.mjs';
 import {checkedRepetition} from './scene-repetition.mjs';
 import {defaultSceneRecordOperations as sceneRecords} from './scene-record-operations.mjs';
