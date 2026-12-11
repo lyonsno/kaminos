@@ -656,3 +656,25 @@ test('smooth curvature on an uncut metal coating shares lighting at a triangulat
     assert.ok(Math.max(...normals)-Math.min(...normals)<1e-5,'a continuous dusting should not catch light along the internal triangle edges');
   }finally{draw.dispose();}
 });
+
+test('fallout follows a continuous incline through a chart corner while a separate elevation stays separate',()=>{
+  const receiver={id:'incline',pitch:.04,minX:0,minZ:0,width:6,depth:6,measuredContour:true};
+  const y=(x,z)=>.3+.7*x+z;
+  const sheet=createFlumpf({rail:null,receivers:[{...receiver,sample:y}]});
+  const x=.0805,z=.0805;
+  const hit=sheet.column(x,z);
+  assert.equal(hit.support,'footprint');
+  assert.ok(Math.abs(hit.y-y(x,z))<1e-6);
+  const step=createFlumpf({rail:null,receivers:[{...receiver,sample:(x,z)=>x+z<.164 ? .16 : y(x,z)}]});
+  assert.ok(step.column(x,z).y<=.160001,'a separate low shelf cannot hold the high coating');
+});
+
+test('a direct dose on the last pipe cell sheds the volume that the barrel cannot hold',()=>{
+  const rail={x:0,y:.44,z:0,radius:.063,length:1.6,segments:32},f=createFlumpf({rail});
+  const hit=f.depositColumn(.797,0,.00015);
+  assert.equal(hit.support,'rail');
+  assert.ok(f.settlement().railShedVolume>0);
+  assert.ok(f.parcels.length);
+  close(f.volume(),.00015);
+  assert.ok(f.height('rail',hit.u,hit.v)<.01);
+});

@@ -196,9 +196,12 @@ export function createFlumpf({
   }
 
   function depositColumn(x, z, volume, ceiling = Infinity, floorLevel = depth) {
+    if (!Number.isFinite(volume) || volume<=0 || !Number.isInteger(floorLevel) || floorLevel<0 || floorLevel>depth)
+      throw Error('Invalid ash deposit');
     const hit = column(x, z, ceiling);
     if (hit.support === 'footprint') landOnFootprint(hit, {volume, floorLevel});
-    else add(hit.support, hit.u, hit.v, volume, hit.support === 'rail' ? depth : floorLevel);
+    else if (hit.support === 'rail') landOnRail(hit,{volume,floorLevel});
+    else add('floor',hit.u,hit.v,volume,floorLevel);
     return hit;
   }
 

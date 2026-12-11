@@ -5,12 +5,31 @@ import {clipFace, coatingTop, triangleHeight, coatingFaces} from './coating-cont
 const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
 
 export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
-  const point=(u,v)=>{
-    const base=Number.isInteger(4*u) && Number.isInteger(4*v)
-      ? sampleGrid(4*cell.i+4*u,4*cell.j+4*v)
-      : sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch);
-    return {u,v,base,inside:Number.isFinite(base) && Math.abs(base-cell.y)<=.8*pitch};
-  };
+  const localSamples=new Map();
+  function metal(u,v) {
+    if(Number.isInteger(4*u) && Number.isInteger(4*v))
+      return sampleGrid(4*cell.i+4*u,4*cell.j+4*v);
+    let row=localSamples.get(v);
+    if(!row){row=new Map();localSamples.set(v,row);}
+    if(!row.has(u))row.set(u,sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch));
+    return row.get(u);
+  }
+  const anchor={u:cell.anchorU,v:cell.anchorV,base:cell.y};
+  function onSheet(a,b){
+    if(!Number.isFinite(b.base))return false;
+    if(Math.abs(a.base-b.base)<=.8*pitch)return true;
+    // Large height changes can be a continuous slope. Follow intermediate
+    // metal down to the same lateral precision used for the outline. An
+    // abrupt jump or a gap in the ray hits belongs to a different sheet.
+    if(Math.max(Math.abs(a.u-b.u),Math.abs(a.v-b.v))<=1/1024)return false;
+    const u=(a.u+b.u)/2,v=(a.v+b.v)/2,mid={u,v,base:metal(u,v)};
+    return onSheet(a,mid) && onSheet(mid,b);
+  }
+  function point(u,v){
+    const p={u,v,base:metal(u,v)};
+    p.inside=onSheet(anchor,p);
+    return p;
+  }
   // Quarter centres also recover a sliver whose nominal cell centre missed.
   let side=2;
   const lattice=n=>Array.from({length:(n+1)**2},(_,k)=>point((k%(n+1))/n,Math.floor(k/(n+1))/n));
