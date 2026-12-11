@@ -216,7 +216,7 @@ export function createPacketCandidates(device, bundleStruct) {
   }
 
   return {
-    encode(encoder, {material, bundleBuffer, plan, rayStride=1, profileWrites}) {
+    encode(encoder, {material, bundleBuffer, plan, rayStride=1, candidateReserveBytes=0, profileWrites}) {
       const domain = material.domain;
       if (!domain?.origin?.every(v => Number.isFinite(Math.fround(v))) || domain.origin.length !== 3 ||
           domain?.dims?.length !== 3 || !domain.dims.every(v => Number.isSafeInteger(v) && v > 0) ||
@@ -234,12 +234,13 @@ export function createPacketCandidates(device, bundleStruct) {
       if (![cellBytes,maskBytes].every(n => Number.isSafeInteger(n) && n <= limit)) throw Error('Particle index exceeds device capacity');
       const indexWork = dispatch(plan.slots);
       const gatherWork = dispatch(cellCount * plan.bundles);
-      // The six narrow resident columns shared more than one pool's worth of
-      // pairs in the authored plume profile. Allow two hits per slot on
-      // average, subject to hardware limits and the dense pair count.
-      // Workspace overflow takes the complete dense draw.
+      // Resident columns keep their two-hits-per-slot workspace. Wider query
+      // families can reserve more IDs, but never more than could be submitted.
       const slotBytes = plan.slots * 4;
-      const pairBytes = 4 * Math.min(plan.instances, 2 * plan.slots, Math.floor(limit / 4));
+      const maxPairs = Math.ceil(plan.slots / rayStride) * plan.bundles;
+      const capacity = Math.min(maxPairs, Math.floor(limit / 4),
+        Math.max(2 * plan.slots, Math.floor(candidateReserveBytes / 4)));
+      const pairBytes = 4 * capacity;
       if (!workspace || workspace.masks.size !== maskBytes || workspace.ids.size !== pairBytes) {
         const buffer = (label,size,extra=0) => device.createBuffer({label,size,usage:usage|extra});
         retireBuffers(device,workspace);
@@ -280,7 +281,7 @@ export function createPacketCandidates(device, bundleStruct) {
       compute(1,[[0,grid],[1,cells],[7,bundleBuffer],[8,masks]],gatherWork.x,gatherWork.y);
       compute(2,[[0,grid],[2,slotCells],[3,ids],[4,draw],[5,material.particles],[6,material.options],[7,bundleBuffer],[8,masks]],indexWork.x,indexWork.y);
       compute(3,[[0,grid],[2,slotCells],[3,ids],[4,draw]],1);
-      return {ids,draw,cellCount,reusedIndex:reused,bytes:cellBytes+maskBytes+slotBytes+pairBytes+88};
+      return {ids,draw,cellCount,capacity,reusedIndex:reused,bytes:cellBytes+maskBytes+slotBytes+pairBytes+88};
     },
     dispose() { localIndex.dispose(); retireBuffers(device,workspace); workspace = null; },
   };

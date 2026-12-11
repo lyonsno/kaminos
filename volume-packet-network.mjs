@@ -132,11 +132,13 @@ export function createPacketNetwork(device){
     const bind=device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
     const pass=encoder.beginComputePass({label:'packet network '+entry});pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
    }
-   const result=transport.encode(encoder,{material,cull:paired,emitterStride:paired?s.emitterStride:1,rayStride:paired?s.rayStride:1,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
+   // The 40k-slot, 24-beam cockpit fits even its worst case in 3.84 MB.
+   // Its old 320 kB resident-column list overflowed at 157343 actual hits.
+   const result=transport.encode(encoder,{material,cull:paired,candidateReserveBytes:paired?4*1024*1024:0,bundleMeansOnly:paired,emitterStride:paired?s.emitterStride:1,rayStride:paired?s.rayStride:1,bundles:{buffer:r.bundles,count},membership:r.membership,width:s.width,height:s.width,sections:s.sections,receivers:s.receivers,triangles,triangleCount});
    const domain=material.domain,extent=domain.dims.map(n=>n*domain.pitch),pitch=s.receiverRadius;
    latest={...result.receipt,settings:s,sourcePartition:paired&&s.emitterStride>1?'block-sampled emissive carriers around surviving source anchors':'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
    submission=result.submission;
-   const field=paired?comparison.finish(encoder,r,transport.buffers.means,s.receivers):result.buffer;
+   const field=paired?comparison.finish(encoder,r,result.buffer,s.receivers):result.buffer;
    if(paired)Object.assign(latest,{history:'previous neighbor observation with independent current-path audit',quantity:'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
    return {identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
   },
