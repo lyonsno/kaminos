@@ -5,6 +5,7 @@ import {installRelativeNumberDrag} from '../scene-control-history.mjs';
 import {particleCoverage} from '../volume-particle-coverage.mjs';
 
 const refinement=settings=>({
+ exchangeWideStencil:settings.exchangeWideStencil??false,
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
  ...Object.fromEntries(reactingFadeKeys.map(key=>[key,settings[key]??PARTICLE_WORK_DEFAULTS[key]])),
  exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
@@ -15,7 +16,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions','exchangeWideStencil',...reactingFadeKeys].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -42,7 +43,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions','exchangeWideStencil',...reactingFadeKeys].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
@@ -86,6 +87,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
     catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
    const neighborhood=[];
    for(const [key,title,min,step,tip] of [
+    ['exchangeWideStencil','Wide exchange (27 nodes)',0,null,'Off uses 8 trilinear nodes per lattice. On uses 27 quadratic nodes for both material exchange and reacting-peer density. At fixed spacing the support is 50% wider on each axis. Applies on the next advancing exchange.'],
     ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25],
     ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1],
     ...reactingFadeControls.map(([key,title,tip,step])=>[key,title,0,step,tip])

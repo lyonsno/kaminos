@@ -1,5 +1,22 @@
 import {createParticleExchange,particleExchangePlan} from './volume-particle-exchange.mjs';
 const GROUP=64;
+export const PARTICLE_STENCIL_WGSL=/* wgsl */`// Tensor product quadratic B-spline. Three weights per axis sum to one,
+// including at domain faces where the wide lattice has a one-node halo.
+fn quadraticWeights(delta:vec3<f32>)->vec3<f32>{
+ let d=abs(delta);
+ let edge=max(vec3<f32>(1.5)-d,vec3<f32>(0));
+ return select(0.5*edge*edge,vec3<f32>(0.75)-d*d,d<vec3<f32>(0.5));
+}
+fn stencilBase(q:vec3<f32>,dims:vec3<u32>,useWide:bool)->vec3<u32>{
+ if(useWide){return min(vec3<u32>(floor(q+0.5)),dims-vec3<u32>(3));}
+ return min(vec3<u32>(floor(max(q,vec3<f32>(0)))),dims-vec3<u32>(2));
+}
+fn stencilWeight(q:vec3<f32>,base:vec3<u32>,corner:vec3<u32>,useWide:bool)->vec3<f32>{
+ if(useWide){return quadraticWeights(q-(vec3<f32>(base+corner)-1.0));}
+ let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));
+ return select(vec3<f32>(1)-f,f,vec3<bool>(corner));
+}
+`;
 const WGSL=/* wgsl */`
 struct FieldNode {state:vec4<f32>,mass:vec4<f32>}
 struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec4<f32>,dispatch:vec4<u32>,fineStart:vec4<u32>,fineNodes:vec4<u32>,coreLo:vec4<f32>,coreHi:vec4<f32>}
@@ -18,6 +35,8 @@ fn burnActivity(p:Particle)->f32{
 var<workgroup> totals:array<vec4<f32>,64>;
 var<workgroup> masses:array<vec4<f32>,64>;
 override refined:bool=false;
+override wide:bool=false;
+${PARTICLE_STENCIL_WGSL}
 fn fineShare(q:vec3<f32>)->f32{
  let outside=max(u.coreLo.xyz-q,q-u.coreHi.xyz);
  return 1.0-smoothstep(0.0,1.0,max(outside.x,max(outside.y,outside.z)));
@@ -37,6 +56,12 @@ fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);
   let divisions=i32(u.fineStart.w);last=node/divisions;
   first=last-select(vec3<i32>(0),vec3<i32>(1),node%divisions==vec3<i32>(0));
  }
+ if(wide){
+  node-=vec3<i32>(1);
+  let divisions=select(1.0,f32(u.fineStart.w),fine);
+  first=vec3<i32>(floor((vec3<f32>(node)-1.5)/divisions));
+  last=vec3<i32>(floor((vec3<f32>(node)+1.5)/divisions));
+ }
  first=max(vec3<i32>(0),first);last=min(last,vec3<i32>(u.grid.xyz)-vec3<i32>(1));
  var sum=vec4<f32>(0);var moments=vec4<f32>(0);
  for(var z=first.z;z<=last.z;z++){for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
@@ -44,7 +69,9 @@ fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);
   let c=u32(cell.x)+u.grid.x*(u32(cell.y)+u.grid.y*u32(cell.z));
   for(var at=offsets[c]+tid;at<offsets[c+1u];at+=64u){
    let p=particles[ids[at]];let q=(p.anchor.xyz+vec3<f32>(1))/u.domain.w;
-   let w=max(vec3<f32>(0),vec3<f32>(1)-abs(q*select(1.0,f32(u.fineStart.w),fine)-vec3<f32>(node)));
+   let delta=q*select(1.0,f32(u.fineStart.w),fine)-vec3<f32>(node);
+   var w=max(vec3<f32>(0),vec3<f32>(1)-abs(delta));
+   if(wide){w=quadraticWeights(delta);}
    let kernel=w.x*w.y*w.z;
    var weight=kernel*fieldWeight(p);
    // Optical density on each lattice is sampled before the exchange partitions mass.
@@ -59,9 +86,11 @@ fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);
  if(tid==0u){var mean=vec4<f32>(0);if(masses[0].x>0){mean=totals[0]/masses[0].x;}nodes[n]=FieldNode(mean,masses[0]);}
 }
 fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:f32,peer:ptr<function,f32>)->vec4<f32>{
- let base=min(vec3<u32>(floor(max(q,vec3<f32>(0)))),dims-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var mean=vec4<f32>(0);
- for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){
-  let at=base+vec3<u32>(x,y,z);let node=nodes[offset+at.x+dims.x*(at.y+dims.y*at.z)];let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1u,y==1u,z==1u));
+ let base=stencilBase(q,dims,wide);var mean=vec4<f32>(0);
+ let count=select(2u,3u,wide);
+ for(var z=0u;z<count;z++){for(var y=0u;y<count;y++){for(var x=0u;x<count;x++){
+  let corner=vec3<u32>(x,y,z);let at=base+corner;let node=nodes[offset+at.x+dims.x*(at.y+dims.y*at.z)];
+  let w=stencilWeight(q,base,corner,wide);
   let kernel=w.x*w.y*w.z;
   mean+=select(fallback,node.state,node.mass.x>0)*kernel;
   if(measureBurn){*peer+=kernel*max(0.0,node.mass.z-kernel*ownBurn);}
@@ -81,28 +110,29 @@ fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:
   let density=mix(coarsePeers,finePeers*n*n*n,share)/(h*h*h);
   support[i]=vec2<u32>(bitcast<u32>(density),generations[i]);
  }
- // Matched trilinear scatter/gather gives a convex local exchange. With
+ // Matched scatter/gather gives a convex local exchange. With
  // constant per-component fractions it preserves the declared weighted sums.
  particles[i].state=mix(p.state,neighborhood,u.fraction);
 }
 `;
 function dispatch(groups,limit){const x=Math.min(groups,limit),y=groups?Math.ceil(groups/x):0;if(y>limit)throw Error('Particle exchange field exceeds effective dispatch capacity');return {x,y};}
 // Bounds come from the same Fine-cell emitter support used for births.
-function emitterPatch(emitter,plan,pitch,padding=1,subdivisions=2){
+function emitterPatch(emitter,plan,pitch,padding=1,subdivisions=2,halo=0){
  if(!emitter||subdivisions===1||emitter.span.some(n=>n<=0))return null;
  const coreLo=emitter.lo.map(n=>n*pitch/plan.cellPitch-padding);
  const coreHi=emitter.lo.map((n,i)=>(n+emitter.span[i])*pitch/plan.cellPitch+padding);
  const start=coreLo.map(n=>Math.max(0,Math.floor(subdivisions*(n-1))));
- const nodeDims=coreHi.map((n,i)=>1+Math.min(Math.ceil(subdivisions*(n+1)),Math.ceil(subdivisions*plan.extent[i]/plan.cellPitch))-start[i]);
+ const nodeDims=coreHi.map((n,i)=>1+Math.min(Math.ceil(subdivisions*(n+1)),Math.ceil(subdivisions*plan.extent[i]/plan.cellPitch))-start[i]+2*halo);
  return {coreLo,coreHi,start,nodeDims,nodeCount:nodeDims.reduce((a,b)=>a*b,1),padding,subdivisions,spacing:plan.cellPitch/subdivisions};
 }
 export function particleFieldPlan(limits,input){
- const plan=particleExchangePlan(limits,input),nodeDims=plan.cellDims.map(n=>n+1);
- const coarseCount=nodeDims.reduce((a,b)=>a*b,1),patch=emitterPatch(input.refineEmitter,plan,input.pitch,input.exchangeEmitterPadding,input.exchangeEmitterSubdivisions);
+ const halo=input.exchangeWideStencil?1:0;
+ const plan=particleExchangePlan(limits,input),nodeDims=plan.cellDims.map(n=>n+1+2*halo);
+ const coarseCount=nodeDims.reduce((a,b)=>a*b,1),patch=emitterPatch(input.refineEmitter,plan,input.pitch,input.exchangeEmitterPadding,input.exchangeEmitterSubdivisions,halo);
  const nodeCount=coarseCount+(patch?.nodeCount??0),fieldBytes=nodeCount*32;
  if(!Number.isSafeInteger(nodeCount)||nodeCount>0xffffffff||fieldBytes>Math.min(limits.maxBufferSize,limits.maxStorageBufferBindingSize))throw Error('Particle exchange field exceeds effective storage capacity');
  const fieldDispatch=dispatch(nodeCount,limits.maxComputeWorkgroupsPerDimension),gatherDispatch=dispatch(Math.ceil(input.slots/GROUP),limits.maxComputeWorkgroupsPerDimension);
- return {...plan,nodeDims,coarseCount,patch,nodeCount,fieldBytes,fieldDispatch,gatherDispatch,bytes:plan.bytes+fieldBytes,fieldProfilePasses:['exchangeField','exchangeGather']};
+ return {...plan,stencilNodes:halo?27:8,nodeDims,coarseCount,patch,nodeCount,fieldBytes,fieldDispatch,gatherDispatch,bytes:plan.bytes+fieldBytes,fieldProfilePasses:['exchangeField','exchangeGather']};
 }
 const positive=(v,name)=>{if(!(Number.isFinite(v)&&v>0&&Math.fround(v)>0))throw Error('Invalid particle exchange '+name);};
 const nonnegative=(v,name)=>{if(!(Number.isFinite(v)&&v>=0&&Number.isFinite(Math.fround(v))))throw Error('Invalid particle exchange '+name);};
@@ -110,10 +140,10 @@ export function createParticleField(device,{particleWgsl}){
  const grouping=createParticleExchange(device,{particleWgsl}),module=device.createShaderModule({code:particleWgsl+WGSL});
  const layout=device.createBindGroupLayout({entries:[0,1,2,3,4,5,6].map(binding=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type:binding===4?'uniform':binding===1||binding===2||binding===5?'read-only-storage':'storage'}}))}),pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const pipelines=new Map();
- function fieldPipelines(refined,measureBurn){
-  const key=Number(refined)+2*Number(measureBurn);
+ function fieldPipelines(refined,measureBurn,wide){
+  const key=Number(refined)+2*Number(measureBurn)+4*Number(wide);
   if(!pipelines.has(key)){
-   const pipeline=entryPoint=>device.createComputePipeline({label:entryPoint,layout:pipelineLayout,compute:{module,entryPoint,constants:{refined,measureBurn}}});
+   const pipeline=entryPoint=>device.createComputePipeline({label:entryPoint,layout:pipelineLayout,compute:{module,entryPoint,constants:{refined,measureBurn,wide}}});
    pipelines.set(key,{reduce:pipeline('reduceField'),gather:pipeline('gatherField')});
   }
   return pipelines.get(key);
@@ -149,8 +179,8 @@ export function createParticleField(device,{particleWgsl}){
  }
  const retire=buffer=>{if(buffer)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  function pass(encoder,label,pipeline,bind,work,profileWrites){if(!work.x)return;const p=encoder.beginComputePass({label,...profileWrites(label)});p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(work.x,work.y);p.end();}
- return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,burnReference=.01,peerBurnScale=1,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
-  if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize,refineEmitter,exchangeEmitterPadding,exchangeEmitterSubdivisions});
+ return {encode(encoder,{particles,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,burnReference=.01,peerBurnScale=1,exchangeWideStencil=false,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
+  if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize,refineEmitter,exchangeWideStencil,exchangeEmitterPadding,exchangeEmitterSubdivisions});
   if(!particles||particles.size<slots*96||!(particles.usage&GPUBufferUsage.STORAGE))throw Error('Particle exchange requires its complete storage population');
   for(const [k,v] of Object.entries({stepDelta,step,frame,heatRate,speciesRate,sootRate,rate}))nonnegative(v,k);positive(time,'time');
   if(!(strength>=0&&strength<=1&&Number.isFinite(strength))||!Number.isSafeInteger(interval)||interval<1)throw Error('Invalid particle exchange strength or cadence');
@@ -174,12 +204,12 @@ export function createParticleField(device,{particleWgsl}){
    if(peerGenerations&&!peerBuffer)peerBuffer=device.createBuffer({label:'reacting neighbor density and slot generation',size:slots*8,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
    f[31]=burnReference*peerBurnScale;
    if(peerGenerations)measuredPeerBurnScale=peerBurnScale;
-   const {reduce,gather}=fieldPipelines(Boolean(patch),!!peerGenerations);
+   const {reduce,gather}=fieldPipelines(Boolean(patch),!!peerGenerations,exchangeWideStencil);
    const params=device.createBuffer({size:data.byteLength,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});new Uint8Array(params.getMappedRange()).set(new Uint8Array(data));params.unmap();
    const bind=device.createBindGroup({layout,entries:[particles,groupState.offsets,groupState.ids,field,params,peerGenerations??groupState.ids,peerBuffer??unusedSupport].map((buffer,binding)=>({binding,resource:{buffer}}))});
    pass(encoder,'exchangeField',reduce,bind,plan.fieldDispatch,profileWrites);pass(encoder,'exchangeGather',gather,bind,plan.gatherDispatch,profileWrites);retire(params);lastField=step;pending=0;
   }
-  latest={...(groupState??{}),peerSupport:peerBuffer,measuredPeerBurnScale:peerBuffer?measuredPeerBurnScale:null,bytes:(groupState?.bytes??0)+(field?.size??0)+(peerBuffer?.size??0),field:field?{buffer:field,patch:fieldPlan.patch,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{patch:plan.patch,cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?'overlapping-trilinear-field':active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
+  latest={...(groupState??{}),peerSupport:peerBuffer,measuredPeerBurnScale:peerBuffer?measuredPeerBurnScale:null,bytes:(groupState?.bytes??0)+(field?.size??0)+(peerBuffer?.size??0),field:field?{buffer:field,stencilNodes:fieldPlan.stencilNodes,patch:fieldPlan.patch,nodeDims:fieldPlan.nodeDims,nodeCount:fieldPlan.nodeCount,spacing:fieldPlan.cellPitch,bytes:field.size,valid:lastField!==null}:null,cellDims:groupState?.cellDims??null,cellCount:groupState?.cellCount??0,residentGrouping:groupState?{cellDims:groupState.cellDims,cellCount:groupState.cellCount,spacing:groupState.cellPitch,step:lastGroupedStep,bytes:groupState.bytes}:null,planned:{stencilNodes:plan.stencilNodes,patch:plan.patch,cellDims:plan.cellDims,cellCount:plan.cellCount,nodeDims:plan.nodeDims,nodeCount:plan.nodeCount,spacing:plan.cellPitch,bytes:plan.bytes},effectiveFraction:Math.max(...fractions),fractions,lastFieldStep:lastField,pendingReactionDelta:pending,groupStep:lastGroupedStep,grouping:need?'gpu-count-exclusive-prefix-scatter':'off',mixing:due?(exchangeWideStencil?'overlapping-quadratic-field':'overlapping-trilinear-field'):active?'cadence-held':'off',work:{grouping:grouped,fieldReduce:due,fieldGather:due,interval,reason:!groupingEnabled?'grouping-disabled':!active?'exchange-disabled':due?'advanced':'cadence-or-pause',particles:slots,nodeCount:due?plan.nodeCount:0},profilePasses:[...(grouped?plan.groupingProfilePasses:[]),...(due?plan.fieldProfilePasses:[])]};return latest;
  },async statistics({fineSupport=false}={}){
   if(!groupState)return {available:false,reason:'Grouping has not run'};const inspect=fineSupport&&lastField!==null&&Boolean(fieldPlan?.patch),fieldStep=lastField;const atStep=lastGroupedStep,buffer=groupState.metadata,read=device.createBuffer({size:inspect?32:24,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   try{const e=device.createCommandEncoder();e.copyBufferToBuffer(buffer,0,read,0,24);if(inspect)samplePeers(e,read);device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);const a=new Uint32Array(read.getMappedRange().slice(0));const peer=new Float32Array(a.buffer,24);return {available:true,...(fineSupport?{fineFieldStep:inspect?fieldStep:null,finePeerShare:inspect&&peer[0]>0?Math.min(1,Math.max(0,1-peer[1]/peer[0])):null}:{}),step:atStep,active:a[0],nonemptyCells:a[2],outside:a[3],inactive:a[4],phase:'grouping before carrier advance and births',authority:'GPU compact counters'};}finally{read.unmap();read.destroy();}

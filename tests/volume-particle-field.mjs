@@ -39,8 +39,9 @@ test('all dense contributors participate and a two-dimensional node dispatch cov
 test('paused spacing edits keep resident grouping and field distinct from the next plan',async()=>withKaminosGpu(async({device:d})=>fixture(d,[rec([-.51,-.75,-.75],[1,2,1,1]),rec([-.49,-.75,-.75],[0,0,0,0])],async({update})=>{const a=await update({step:1});const b=await update({step:1,stepDelta:0,cellSize:2});assert.deepEqual(b.state.cellDims,a.state.cellDims,'current grouping dimensions belong to its resident ID buffers');assert.equal(b.state.work.nodeCount,0,'held field does not reduce any nodes');assert.deepEqual(b.state.planned.cellDims,[2,2,2]);assert.deepEqual(b.state.field.nodeDims,a.state.field.nodeDims);assert.equal(b.state.field.spacing,a.state.field.spacing);assert.equal(b.state.lastFieldStep,1);const next=await update({step:2,cellSize:2});assert.deepEqual(next.state.cellDims,[2,2,2]);assert.deepEqual(next.state.field.nodeDims,[3,3,3]);})));
 
 test('emitter patch matches half spacing in its core and ordinary spacing far away, and conserves unequal carriers through the transition',async()=>withKaminosGpu(async({device:d})=>{
+ for(const exchangeWideStencil of [false,true]){
  const rows=Array.from({length:31},(_,i)=>rec([-.99+i*.065,-.63,-.63],[i%3,i%5,i%4,i%7],1+i%5));
- const options={dims:[8,8,8],pitch:.25,cellSize:1};
+ const options={dims:[8,8,8],pitch:.25,cellSize:1,exchangeWideStencil};
  const run=async(extra)=>{let result;await fixture(d,rows,async({update})=>{result=await update({...options,...extra});});return result;};
  const coarse=await run({}),fine=await run({cellSize:.5}),patch=await run({refineEmitter:{lo:[0,0,0],span:[2,3,3]}});
  assert.ok(Math.abs(fine.records[21]-coarse.records[21])>.01,'fixture distinguishes the two exchange lengths');
@@ -52,6 +53,7 @@ test('emitter patch matches half spacing in its core and ordinary spacing far aw
  }
  assert.deepEqual(patch.state.fractions,coarse.state.fractions);
  assert.ok(patch.state.field.patch.nodeCount<fine.state.field.nodeCount);
+ }
 }));
 
 test('fine exchange reports the actual mass-weighted contribution from other carriers',async()=>withKaminosGpu(async({device:d})=>{
@@ -104,6 +106,19 @@ test('reacting peer density excludes self and cold neighbors, follows material w
     }
     for(let i=0;i<rows.length;i++)assert.deepEqual([...records.slice(24*i,24*i+20)],[...new Float32Array(rows[i].slice(0,20))]);
    }finally{generations.destroy();}
+  });
+ }
+}));
+
+test('27-node exchange transfers across a two-pitch gap and conserves boundary carriers',async()=>withKaminosGpu(async({device:d})=>{
+ const rows=[rec([-1,-1,-1],[0,4,0,0],3),rec([0,-1,-1],[0,0,0,0],1)];
+ for(const wide of [true,false]){
+  await fixture(d,rows,async({update})=>{
+   const {records,state}=await update({exchangeWideStencil:wide,time:.001});
+   if(wide)near(records[45],.375,'one eighth of the shared node heat across two pitches');
+   else assert.equal(records[45],0);
+   near(3*records[21]+records[45],12,'weighted heat at the domain wall');
+   assert.equal(state.field.stencilNodes,wide?27:8);
   });
  }
 }));
