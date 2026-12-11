@@ -18,10 +18,23 @@ export function coatingHeight(quad,u,v,ceiling) {
   return top<=ceiling ? top : Math.max(triangleHeight(quad.bare,u,v),ceiling);
 }
 
-export function remainingCeiling(mark,thickness,k) {
-  const imprint=mark?.imprint;
-  return mark?.strength>0 && imprint?.ceilings
-    ? imprint.ceilings[k]+(thickness-imprint.referenceThickness) : Infinity;
+// Fresh bulk first replaces the missing part of the old envelope. The
+// scrape's optical memory can disappear sooner than a deep cut fills.
+export function unfilledCut(imprint,thickness) {
+  if (!imprint?.envelopeOffset) return 0;
+  const added=Math.max(0,thickness-imprint.referenceThickness);
+  return Math.max(0,imprint.envelopeOffset-added);
+}
+
+export function remainingCeiling(mark,thickness,k,highestTop) {
+  const imprint=mark?.imprint, cap=imprint?.ceilings?.[k]??Infinity;
+  if (!Number.isFinite(cap)) return Infinity;
+  const added=thickness-imprint.referenceThickness;
+  if (added<=0) return cap+added;
+  const missing=unfilledCut(imprint,thickness);
+  if (missing===0) return Infinity;
+  const fraction=added/imprint.envelopeOffset;
+  return cap+fraction*Math.max(0,highestTop-cap);
 }
 
 export function coatingCorners(quad,i,j) {

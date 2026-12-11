@@ -1,6 +1,6 @@
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
-import {coatingHeight,imprintSide,remainingCeiling,triangleHeight} from './coating-contact.mjs';
+import {coatingHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -105,8 +105,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   // A local cut changes the remaining stock. Preserve the height envelope
   // outside the cut rather than shrinking the entire cell and its neighbors.
   function envelopeDepth(cell) {
-    const offset=cell.mark?.imprint.envelopeOffset;
-    return offset ? cell.thickness+offset*exposure(cell) : cell.thickness;
+    return cell.thickness+unfilledCut(cell.mark?.imprint,cell.thickness);
   }
   function geometry(cell) {
     if (cell.quad) return cell.quad;
@@ -142,9 +141,11 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     const top=[positions[1],positions[4],positions[7],positions[10]];
     // The rim lands on the receiver. A sparse cell still has a loaded
     // centre; the four triangles through it describe both tool and ash contact.
+    const envelope=envelopeDepth(cell);
     const crown=atMargin && cell.thickness>0
-      ? Math.max(0,envelopeDepth(cell)-(top[1]-bare[1]+top[2]-bare[2])*.5) : 0;
-    cell.quad = {positions,bare,top,crown};
+      ? Math.max(0,envelope-(top[1]-bare[1]+top[2]-bare[2])*.5) : 0;
+    const highestTop=Math.max(...top,(top[1]+top[2])*.5+crown);
+    cell.quad = {positions,bare,top,crown,envelope,highestTop};
     return cell.quad;
   }
 
@@ -173,7 +174,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);
         const mark=candidate.mark ? exposedMark(candidate) : null;
-        const ceilingY=remainingCeiling(mark,candidate.thickness,k);
+        const ceilingY=remainingCeiling(mark,candidate.thickness,k,quad.highestTop);
         ashY=coatingHeight(quad,dx,dz,ceilingY);
       }
       const y = ashY <= ceiling ? ashY : baseY;

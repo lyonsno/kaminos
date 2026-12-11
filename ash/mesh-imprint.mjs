@@ -1,7 +1,7 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
 import {skinSide} from './mesh-contact-contour.mjs';
-import {imprintSide,coatingTop,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
+import {imprintSide,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
@@ -9,7 +9,7 @@ const worked = new Uint8Array(depths.length);
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
   const low=quad ? Math.min(...quad.bare) : base;
-  const high=quad ? Math.max(...quad.top,coatingTop(quad,.5,.5)) : base+thickness+(old?.peak ?? 0);
+  const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
@@ -26,7 +26,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     slip.keep=1; slip.weight=0;
     const sx=x+(u-.5)*pitch, sz=z+(v-.5)*pitch;
     if (quad) {
-      const prior=remainingCeiling(previous,thickness,k);
+      const prior=remainingCeiling(previous,thickness,k,quad.highestTop);
       ceilings[k]=prior;
       const points=coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
       depth=meanCoating(points,triangles,prior);
@@ -86,6 +86,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (skin) imprint.skin=skin;
   if (shear) imprint.shear=shear;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
-    envelopeOffset:(old?.envelopeOffset??0)*exposure+(thickness-mean)});
+    envelopeOffset:Math.max(0,quad.envelope-mean)});
   return {mean,removed:removed/count,cutTop,imprint};
 }
