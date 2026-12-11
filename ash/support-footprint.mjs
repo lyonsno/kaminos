@@ -1,5 +1,6 @@
 import {partitionCut} from './packing.mjs';
-import {coatingFraction,coatingHeight,imprintSide,pressCell,remainingCeiling,triangleHeight} from './mesh-imprint.mjs';
+import {pressCell} from './mesh-imprint.mjs';
+import {coatingHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -98,26 +99,53 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     dirty = true;
   }
 
+  // The receiver is static for the lifetime of its chart. Reuse exact mesh
+  // samples across adjacent cells and later deposits on the same fitting.
+  const cornerSamples=new Map();
+  // A local cut changes the remaining stock. Preserve the height envelope
+  // outside the cut rather than shrinking the entire cell and its neighbors.
+  function envelopeDepth(cell) {
+    return cell.thickness+unfilledCut(cell.mark?.imprint,cell.thickness);
+  }
   function geometry(cell) {
     if (cell.quad) return cell.quad;
     const positions = [], bare = [];
+    let atMargin=false;
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
-      let base = 0, thickness = 0, samples = 0;
+      let base = 0, thickness = 0, samples = 0, wet = 0, sloped = false;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
         const neighbor = neighbors(cell.i+dx,cell.j+dz);
         if (neighbor && Math.abs(neighbor.y-cell.y) <= .8 * pitch) {
           base += neighbor.y;
-          thickness += neighbor.thickness;
+          thickness += envelopeDepth(neighbor);
           samples++;
+          if (neighbor.thickness>0) wet++;
+          if (neighbor.y!==cell.y) sloped=true;
         }
       }
-      bare.push(Math.fround(base/samples));
-      positions.push(
-        Math.fround(minX+(cell.i+(du+1)/2)*pitch), Math.fround((base+thickness)/samples+.001),
-        Math.fround(minZ+(cell.j+(dv+1)/2)*pitch),
-      );
+      base/=samples;
+      const i=cell.i+(du+1)/2, j=cell.j+(dv+1)/2;
+      const x=minX+i*pitch, z=minZ+j*pitch;
+      if (sloped || samples<4) {
+        const key=i+j*(width+1);
+        if (!cornerSamples.has(key)) cornerSamples.set(key,sample(x,z));
+        const hit=cornerSamples.get(key);
+        // A ray beyond the lip can hit a lower shelf. Stay on this sheet.
+        if (Number.isFinite(hit) && Math.abs(hit-base)<=.8*pitch) base=hit;
+      }
+      const exposed=wet<4;
+      atMargin ||= exposed;
+      bare.push(Math.fround(base));
+      positions.push(Math.fround(x),Math.fround(base+(exposed ? 0 : thickness/samples)),Math.fround(z));
     }
-    cell.quad = {positions,bare,top:[positions[1],positions[4],positions[7],positions[10]]};
+    const top=[positions[1],positions[4],positions[7],positions[10]];
+    // The rim lands on the receiver. A sparse cell still has a loaded
+    // centre; the four triangles through it describe both tool and ash contact.
+    const envelope=envelopeDepth(cell);
+    const crown=atMargin && cell.thickness>0
+      ? Math.max(0,envelope-(top[1]-bare[1]+top[2]-bare[2])*.5) : 0;
+    const highestTop=Math.max(...top,(top[1]+top[2])*.5+crown);
+    cell.quad = {positions,bare,top,crown,envelope,highestTop};
     return cell.quad;
   }
 
@@ -141,12 +169,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       // Both surfaces share the triangulation. A center-height sample is
       // unable to represent either half of a sloped cell.
       const baseY = triangleHeight(bare,dx,dz);
-      let ashY=Infinity;
+      let ashY=baseY;
       if (candidate.thickness) {
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);
         const mark=candidate.mark ? exposedMark(candidate) : null;
-        ashY=coatingHeight(quad,dx,dz,coatingFraction(quad,k,remainingCeiling(mark,candidate.thickness,k)));
+        const ceilingY=remainingCeiling(mark,candidate.thickness,k);
+        ashY=coatingHeight(quad,dx,dz,ceilingY);
       }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
@@ -186,14 +215,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
-  function exposedMark(cell) {
+  function exposure(cell) {
     const m=cell.mark;
-    if (!m) return null;
-    return {...m,strength:m.strength*Math.max(0,1-Math.max(0,cell.thickness-m.elevation)/.012)};
+    return m.strength*Math.max(0,1-Math.max(0,cell.thickness-m.elevation)/.012);
+  }
+
+  function exposedMark(cell) {
+    return cell.mark ? {...cell.mark,strength:exposure(cell)} : null;
   }
 
   return {
-    id, pitch, area, poreFraction, neighbors, land, contact, relax,
+    id, pitch, width, area, poreFraction, neighbors, land, contact, relax,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));

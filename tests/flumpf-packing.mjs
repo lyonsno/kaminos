@@ -127,3 +127,160 @@ test('a raised runner compacts the bed even when another foot reaches bare groun
   near(f.height('floor',.01,-.07),0);
   assert.ok(f.packingAt('floor',.01,.07)>0,'the shallow runner kneads the ash beneath its own path');
 });
+
+test('pressing a tapered raised deposit flush accounts for the entire retained column',()=>{
+  const pitch=.04,amount=.012*pitch**2;
+  const f=createFlumpf({rail:null,poreFraction:.25,floorHistory:true,
+    receivers:[{id:'lip',minX:0,minZ:0,pitch,width:6,depth:6,sample:()=>.25}]});
+  assert.equal(f.column(.10,.10).y,.25,'an unbounded downward query returns the height of bare metal');
+  f.depositColumn(.10,.10,amount,1);
+  const from=[.10,.31,.10],to=[.10,.25,.10];
+  const first=stroke(f,from,to);
+  near(first.removed+first.compacted,amount);
+  near(f.footprints[0].locate(.10,.10).thickness,0);
+  near(f.volume(),amount);
+  const second=stroke(f,from,to);
+  near(second.compacted+second.removed,0);
+});
+
+test('a partial flat press caps a raised crown between probes in both the drawn and receiving surface',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  for(const floorHistory of [true,false]){
+    const f=createFlumpf({rail:null,poreFraction:.25,floorHistory,
+      receivers:[{id:'lip',minX:0,minZ:0,pitch:.04,width:6,depth:6,sample:()=>.25}]});
+    const amount=.012*.04**2, height=.256, from=[.10,.31,.10],to=[.10,height,.10];
+    f.depositColumn(.10,.10,amount,1);
+    assert.ok(f.column(.10,.10).y>height+.005);
+    assert.ok(stroke(f,from,to).compacted>0);
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);draw.root.updateMatrixWorld(true);
+      for(const [x,z] of [[.1,.1],[.098,.101],[.102,.097],[.095,.095]]){
+        const y=f.column(x,z).y;
+        assert.ok(y<=height+1e-7 && y>.251,'a partial press should leave a coat below the sole, including at the crown');
+        const ray=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0));
+        const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-y)<1e-6,'the drawn and receiving heights agree inside the pressed patch');
+      }
+      near(stroke(f,from,to).compacted,0);
+      stroke(f,from,[.10,.25,.10]);
+      near(f.footprints[0].locate(.10,.10).thickness,0);
+      near(f.volume(),amount);
+    }finally{draw.dispose();}
+  }
+});
+
+for (const slope of [0,.25]) test('a shallow sole clips only the intersecting part of a raised pile, slope '+slope,async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, crown=.012, amount=crown*pitch**2;
+  const base=x=>.25+slope*(x-.1);
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:base},
+  ]});
+  f.depositColumn(.1,.1,amount,1);
+  const clearance=slope ? .006 : .010;
+  const y=.25+clearance, from=[.1,.31,.1], to=[.1,y,.1];
+  const samples=[];
+  for (let i=0;i<21;i++) for (let j=0;j<21;j++) {
+    const x=.081+i*.0019, z=.081+j*.0019;
+    samples.push({x,z,before:f.column(x,z).y});
+  }
+  const first=stroke(f,from,to);
+  assert.ok(first.compacted>0,'the sole must work the area above its elevation');
+  if (!slope) {
+    // The cut and original square pyramids are similar. Their volume ratio is cubic.
+    near(first.removed+first.compacted,amount*(1-clearance/crown)**3);
+  }
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);
+    draw.root.updateMatrixWorld(true);
+    const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+    for (const {x,z,before} of samples) {
+      const expected=Math.max(base(x),Math.min(before,y));
+      const actual=f.column(x,z).y;
+      assert.ok(Math.abs(actual-expected)<1e-6,'clipped coat at '+[x,z]+': '+actual+' vs '+expected);
+      ray.ray.origin.set(x,1,z);
+      const hit=ray.intersectObject(draw.root,true)[0];
+      if (expected>base(x)+1e-6) assert.ok(hit && Math.abs(hit.point.y-actual)<1e-6,'the drawn coat follows the same cut');
+    }
+    const again=stroke(f,from,to);
+    near(again.compacted+again.removed,0);
+    near(f.volume(),amount);
+  } finally {draw.dispose();}
+});
+
+test('fresh fallout fills a deep press without lowering its shoulder or a jump when its optical mark fades',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, area=pitch*pitch;
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:()=>.25},
+  ]});
+  f.depositColumn(.1,.1,.04*area,1);
+  stroke(f,[.1,.31,.1],[.1,.26,.1]);
+  const points=[.082,.10], heights=()=>points.map(x=>f.column(x,.10).y);
+  let last=heights();
+  const draw=createSupportPatchSurface();
+  const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  let added=0;
+  try {
+    for (const dose of [.001,.01099,.00002,.005,.006]) {
+      added+=dose;
+      f.depositColumn(.1,.1,dose*area,1);
+      const next=heights();
+      draw.update(f);
+      draw.root.updateMatrixWorld(true);
+      for(let i=0;i<points.length;i++) {
+        assert.ok(next[i]>=last[i]-1e-7,'fallout lowered a surviving ash surface');
+        if (dose===.00002) assert.ok(next[i]-last[i]<.0002,'physical height jumped at optical burial');
+        ray.ray.origin.set(points[i],1,.10);
+        const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-next[i])<1e-6,'freshly covered material must draw where it receives');
+      }
+      last=next;
+    }
+    near(f.volume(),(.04+added)*area);
+  } finally {draw.dispose();}
+});
+
+test('a dusting covers metal exposed by a level scraper on a slope and survives a second shallower touch',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, area=pitch**2, base=x=>.25+.25*(x-.1);
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:base},
+  ]});
+  f.depositColumn(.1,.1,.012*area);
+  const press=y=>stroke(f,[.1,.31,.1],[.1,y,.1]);
+  press(.25);
+  const x=.1125,z=.1025,bare=f.column(x,z).y;
+  assert.ok(Math.abs(bare-base(x))<1e-7);
+  f.depositColumn(x,z,.001*area);
+  const fresh=f.column(x,z).y;
+  assert.ok(fresh>bare+.000001,'new powder must appear above exposed metal');
+  const samples=[];
+  for(let i=0;i<23;i++)for(let j=0;j<17;j++) {
+    const x=.081+.038*i/22,z=.081+.038*j/16;
+    samples.push({x,z,prior:f.column(x,z).y});
+  }
+  const y=(fresh+bare)*.5;
+  press(y);
+  const draw=createSupportPatchSurface(), ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  try {
+    draw.update(f);draw.root.updateMatrixWorld(true);
+    for(const {x,z,prior} of samples) {
+      const expected=Math.max(base(x),Math.min(prior,y));
+      assert.ok(Math.abs(f.column(x,z).y-expected)<1e-6,'second touch changed untouched or bare material');
+      if(expected>base(x)+1e-6){
+        ray.ray.origin.set(x,1,z); const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-expected)<1e-6,'drawn recoat disagrees with its receiving height');
+      }
+    }
+    const again=press(y);
+    near(again.removed+again.compacted,0);
+    near(f.volume(),.013*area);
+  } finally {draw.dispose();}
+});

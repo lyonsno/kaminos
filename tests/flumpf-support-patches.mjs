@@ -379,3 +379,192 @@ test('rebuilding the display restores exposed floor marks from an idle field', a
     assert.equal(surface.update(field),0);
   } finally {surface.dispose();}
 });
+
+test('a sparse deposit supplies fragment-scale coverage from the material on each side of a tile seam', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const f=createFlumpf({rail:null,tileSize:.08,depth:2});
+  f.add('floor',-.01,.03,.018*f.pitch**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);
+    const deposits=draw.root.children.map(mesh=>mesh.geometry);
+    // At x=0 two tiles describe the same transition from solid ash into bare floor.
+    const edges=[];
+    for (const g of deposits) {
+      const p=g.getAttribute('position'), coverage=g.getAttribute('ashCoverage');
+      assert.ok(coverage,'the renderer needs the physical coverage at each shared corner');
+      for (let i=0;i<p.count;i++) {
+        if (Math.abs(p.getX(i))<1e-7 && Math.abs(p.getZ(i)-.02)<1e-7) edges.push(coverage.getX(i));
+      }
+    }
+    assert.ok(edges.length>=2 && edges[0]>0 && edges[0]<1,'the rim straddles both tiles');
+    assert.ok(edges.every(value=>value===edges[0]),'neighboring tiles must reconstruct identical coverage');
+    assert.equal(draw.update(f),0,'a camera revisit needs no material or geometry rebuild');
+  } finally {draw.dispose();}
+});
+
+test('an isolated millimetre of floor dust gets a drawable footprint', async () => {
+  const {createSupportPatchSurface} = await import('../ash/support-patch-surface.mjs');
+  const field = createFlumpf({rail:null,tileSize:.08,depth:2});
+  field.add('floor',.03,.03,.001 * field.pitch**2);
+  const surface = createSupportPatchSurface();
+  try {
+    surface.update(field);
+    assert.ok(surface.root.children.some(mesh => mesh.geometry.index.count > 0), 'thin dust never reaches the material if its tile is dropped');
+  } finally {surface.dispose();}
+});
+
+test('a thin dusting can appear on the rail before it forms a mound', async () => {
+  const {createSupportPatchSurface} = await import('../ash/support-patch-surface.mjs');
+  const field = createFlumpf({tileSize:.08,depth:2});
+  field.add('rail',.03,.01,.001*field.pitch**2);
+  const surface = createSupportPatchSurface();
+  try {
+    surface.update(field);
+    assert.ok(surface.root.children.length,'the pipe lost its thin coat before shading');
+  } finally {surface.dispose();}
+});
+
+test('a roof deposit feathers into its exposed side without cutting the shared side', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const receiver={id:'ledge',pitch:.04,minX:0,minZ:0,width:7,depth:7,sample:()=>.3};
+  const field=createFlumpf({rail:null,receivers:[receiver]});
+  for (const x of [.10,.14]) field.depositColumn(x,.10,.005*.04**2,.8);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const g=draw.root.children[0].geometry;
+    const corners=g.getAttribute('ashCoverage');
+    assert.equal(corners.itemSize,4,'footprint fragments need their distance to exposed sides');
+    const p=g.getAttribute('position');
+    const flags=new Set();
+    for(let k=0;k<p.count;k++) if(Math.abs(p.getX(k)-.12)<1e-6) flags.add(Math.round(corners.getW(k)*255));
+    assert.deepEqual(flags,new Set([1|4|8,2|4|8]),'both cells share the inside edge and feather the outer three');
+  } finally {draw.dispose();}
+});
+
+test('a one-cell tile updates both sides of the wider optical stencil', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:null,tileSize:.1,depth:0});
+  const draw=createSupportPatchSurface(), fresh=createSupportPatchSurface();
+  const rim=surface=>surface.root.children.flatMap(({geometry:g})=>{
+    const p=g.attributes.position, cov=g.attributes.ashCoverage, values=[];
+    for (let k=0;k<p.count;k++) if(Math.abs(p.getX(k)-.2)<1e-6 && Math.abs(p.getZ(k))<1e-6) values.push(cov.getX(k));
+    return values;
+  }).sort();
+  try {
+    field.add('floor',.25,.05,.01*.1**2);
+    draw.update(field);
+    field.add('floor',.05,.05,.015*.1**2);
+    draw.update(field);fresh.update(field);
+    assert.deepEqual(rim(draw),rim(fresh),'the live tile edge must match a full reconstruction');
+  } finally {draw.dispose();fresh.dispose();}
+});
+
+test('the inside of an L-shaped deposit receives the same exposed corner on all three cells', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:null,receivers:[{id:'elbow',pitch:.04,minX:0,minZ:0,width:8,depth:8,sample:()=>.3}]});
+  for(const [x,z] of [[.10,.10],[.14,.10],[.10,.14]]) field.depositColumn(x,z,.005*.04**2,.8);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const {position,ashCoverage}=draw.root.children[0].geometry.attributes;
+    const missing=[];
+    for(let k=0;k<position.count;k++) {
+      if(Math.abs(position.getX(k)-.12)>1e-6 || Math.abs(position.getZ(k)-.12)>1e-6) continue;
+      const u=ashCoverage.getY(k),v=ashCoverage.getZ(k),flags=Math.round(255*ashCoverage.getW(k));
+      const sides=(u ? 2 : 1)|(v ? 8 : 4);
+      const corner=16 << (u+2*v);
+      missing.push(Boolean(flags & (sides|corner)));
+    }
+    assert.deepEqual(missing,[true,true,true],'all incident cells must see the missing roof quadrant');
+  } finally {draw.dispose();}
+});
+
+test('a clipped rail tile reconstructs the same optical rim as its full-size neighbor', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:{x:0,y:.4,z:0,radius:.05,length:.169},tileSize:.08,depth:2});
+  for(let j=-3;j<4;j++) field.add('rail',.07,(j+.5)*.02,.005*.02**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const shared=new Map();
+    for (const {geometry} of draw.root.children) {
+      const {position,ashCoverage}=geometry.attributes;
+      for(let k=0;k<position.count;k++) {
+        if(Math.abs(position.getX(k)-.08)>1e-6) continue;
+        const key=position.getZ(k);
+        if(!shared.has(key)) shared.set(key,[]);
+        shared.get(key).push(ashCoverage.getX(k));
+      }
+    }
+    const pairs=[...shared.values()].filter(values=>values.length>=2 && values[0]>0);
+    assert.ok(pairs.length>0);
+    for(const values of pairs) assert.ok(values.every(v=>v===values[0]),'rail tiles disagree on the optical frontier');
+  } finally {draw.dispose();}
+});
+
+test('intact ash on a continuous roof shares its lighting normal along a sloped ridge', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const receiver={id:'roof',pitch:.04,minX:0,minZ:0,width:9,depth:9,sample:()=>.3};
+  const field=createFlumpf({rail:null,receivers:[receiver]});
+  for(let j=2;j<=6;j++) for(let i=2;i<=6;i++) {
+    const h=i<4 ? .004 : i===4 ? .013 : .021;
+    field.depositColumn((i+.5)*.04,(j+.5)*.04,h*.04**2,.8);
+  }
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const {position,normal}=draw.root.children[0].geometry.attributes;
+    const slopes=[];
+    for(let k=0;k<position.count;k++) if(Math.abs(position.getX(k)-.16)<1e-6 && Math.abs(position.getZ(k)-.16)<1e-6) slopes.push(normal.getX(k));
+    assert.ok(slopes.length>=2 && Math.abs(slopes[0])>.005);
+    assert.ok(Math.max(...slopes)-Math.min(...slopes)<1e-6,'adjacent unbroken coating quads shade as a single surface');
+  } finally {draw.dispose();}
+});
+
+test('the powder at a dry floor boundary rests on its receiver and an isolated strand still rises', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const f=createFlumpf({rail:null,tileSize:.16,depth:2});
+  f.add('floor',.06,.06,.016*.04**2);
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(f);
+    const v=draw.root.children.flatMap(m=>{
+      const a=m.geometry.attributes.position;
+      return Array.from({length:a.count},(_,k)=>[a.getX(k),a.getY(k),a.getZ(k)]);
+    });
+    const yAt=(x,z)=>Math.max(...v.filter(p=>Math.abs(p[0]-x)<1e-6&&Math.abs(p[2]-z)<1e-6).map(p=>p[1]));
+    assert.ok(Math.abs(yAt(.04,.04))<.0001,'the exposed perimeter should meet the floor');
+    assert.ok(yAt(.06,.06)>.003,'the deposit must retain a raised core');
+  }finally{draw.dispose();}
+});
+
+test('a sparse raised coat meets the measured slope at its rim and still receives contact at its crown', async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const y=(x,z)=>.33+.38*x+.25*z;
+  const f=createFlumpf({rail:null,receivers:[{id:'lip',pitch:.04,minX:0,minZ:0,width:6,depth:6,sample:y}]});
+  f.depositColumn(.02,.10,.012*.04**2,.7);
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(f);draw.root.updateMatrixWorld(true);
+    for(const [x,z,kind] of [[.00001,.08001,'edge'],[.02,.10,'crown'],[.012,.106,'middle']]){
+      const hit=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(draw.root,true)[0];
+      assert.ok(hit);
+      const depth=hit.point.y-y(x,z);
+      if(kind==='edge') assert.ok(Math.abs(depth)<.00012,'the visible lip should touch the actual inclined support');
+      if(kind==='crown') assert.ok(depth>.002,'the occupied centre remains raised');
+      assert.ok(Math.abs(f.column(x,z,1).y-hit.point.y)<1e-6,'fallout and drawing use the same reconstructed surface');
+    }
+  }finally{draw.dispose();}
+});
+
+test('unbounded fallout finds the upper bare receiver even when the lower one is registered last',()=>{
+  const receiver=(id,y)=>({id,pitch:.04,minX:0,minZ:0,width:4,depth:4,sample:()=>y});
+  const field=createFlumpf({rail:null,receivers:[receiver('upper',.6),receiver('lower',.3)]});
+  const hit=field.column(.06,.06);
+  assert.equal(hit.surface.id,'upper');
+  assert.equal(hit.y,Math.fround(.6));
+  assert.equal(field.column(.06,.06,.4).surface.id,'lower');
+});
