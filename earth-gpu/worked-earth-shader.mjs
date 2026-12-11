@@ -1,3 +1,4 @@
+import {CLOD_CONTACT_WGSL} from './clod-contact.mjs';
 import { MIXING_WGSL } from './slab-shader.mjs';
 
 const uptake = /* wgsl */`
@@ -71,4 +72,4 @@ export const WORKED_EARTH_WGSL = MIXING_WGSL
   addDelta(b,-shift*bodies[b].p.w,vec3f(0));
   return;
  }
- if(c.extra.y==2u){`) + uptake;
+ if(c.extra.y==2u){`) + uptake + CLOD_CONTACT_WGSL;

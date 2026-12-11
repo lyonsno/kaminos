@@ -13,9 +13,10 @@ export default {id:'grist-regions',title:'Grist — two connected material regio
 export async function createGristRegions({host,inputs={},record,updateInputs},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
  const largeWorked=worked&&inputs.largeWorked===true;
  const deepWorked=worked&&inputs.deepWorked===true;
+ const clodPair=worked&&inputs.clodPair===true;
  const clay=worked&&inputs.clay===true;
  const size=slab?(inputs.slabSize??3):null;
- const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,deepWorked,clay,
+ const state=makeRegionState({slabSize:size,notch:inputs.notch??!worked,compaction,mixing,worked,largeWorked,deepWorked,clodPair,clay,
   samplesPerRegion:inputs.samplesPerRegion??(worked?96:mixing?MIXING_RECIPE.bed:compaction?3072:1536),
   gritCount:mixing?undefined:inputs.gritCount??(compaction?6:slab?12*size**2:24)});
  const population={...regionSummary(state),grit:state.mineralCount,
@@ -36,6 +37,14 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  if(slab)tool.position.set(size*state.patchPitch[0]*40,1.05,-size*state.patchPitch[1]*39);
  const grip=new THREE.Group();grip.name='Right grip — move to pull the connection';grip.position.set(.75,.34,0);
  if(slab)grip.position.set(size*state.patchPitch[0]*50,.34,-(size-1)*state.patchPitch[1]*50);
+ if(clodPair){
+  const centers=state.grips.map(({node})=>new THREE.Vector3(...state.floats.subarray(node*24,node*24+3)));
+  grip.position.set(0,0,0);
+  for(const point of centers)grip.position.addScaledVector(point,100/centers.length);
+  grip.name='Upper clay edge — press down or lift';
+  grip.scale.set(.65,.65,.53);
+  tool.position.set(-.86,.65,0);
+ }
  const jawMaterial=new THREE.MeshStandardMaterial({color:0x536961,metalness:.3,roughness:.5});
  for(const z of [-.39,.39]){const jaw=new THREE.Mesh(new THREE.BoxGeometry(.12,.22,.07),jawMaterial);jaw.position.z=z;grip.add(jaw);}const handle=new THREE.Mesh(new THREE.BoxGeometry(.12,.07,.85),jawMaterial);handle.position.y=.12;grip.add(handle);
  const toolStart=tool.position.clone(),gripStart=grip.position.clone(),tray=new THREE.Mesh(new THREE.BoxGeometry(width,.03,depth),new THREE.MeshStandardMaterial({color:0x47413a,roughness:.9}));tray.position.y=-.025;
@@ -54,7 +63,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  const toolPose=()=>{root.updateMatrixWorld(true);tool.updateMatrixWorld(true);const p=root.worldToLocal(tool.getWorldPosition(new THREE.Vector3())),s=tool.getWorldScale(new THREE.Vector3()).x/root.getWorldScale(new THREE.Vector3()).x;return {position:p.toArray(),radius:toolRadius*100*s};};
  const gripDelta=()=>grip.position.clone().sub(gripStart).multiplyScalar(.01).toArray();
  const frame=()=>{
-  session.setView(deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
+  session.setView(clodPair?{position:[1.15,1.13,1.37],target:[0,.25,0],fov:35}:deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
    {position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});
   return read();
  };
@@ -129,7 +138,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
     : 'Drag the corner grip to peel.';
    return;
   }
-  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
+  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':clodPair?'Press the clods together, then lift the upper edge grip.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
   if(!failure&&mixing&&refining){status.textContent='Solving fine material near the tool. The tray stays live.';return;}
   if(!failure&&mixing&&fine?.last&&!packingVisible){status.textContent=fine.last.message;return;}
   status.textContent=failure??(mixing?(packingVisible?'Damp matrix packing · blue is loose, orange is packed.':'Work the gold crumbs, sand and gray gravel into the damp bed.'):compaction?(packingVisible?'Packing cue · blue is loose, orange is packed.':'Lower the forming tool to press. Lift it, then drag across the bed.'):slab?'Move the corner grip to peel. The far edge is held.':'Left edge held · select the right grip to pull, or the translucent tool to press');}
@@ -149,7 +158,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    if(disposed) return;
    solver.restart();
    setGripGain(1);
-   if(!compaction)moveGrip(gripStart);
+   if(!compaction||clodPair)moveGrip(gripStart);
    tool.position.copy(toolStart);
    tool.quaternion.identity();
    tool.scale.setScalar(1);
@@ -230,7 +239,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    if(clay&&values.clayCohesion!==undefined)updateInputs?.({...inputs,clayCohesion:values.clayCohesion});
    record({kind:'grist.material',value:values});return read();
   },
- }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),pause(value){if(typeof value!=='boolean')throw Error('Boolean pause required');paused=value;record({kind:'grist.pause',value});update();return read();},connection(value){solver.control({strength:value});record({kind:'grist.connection',value});return read();},tool({position,radius}={}){if(position){if(position.length!==3||!position.every(Number.isFinite))throw Error('Finite tool position required');tool.position.fromArray(position.map(x=>x*100));}if(radius!==undefined){if(!(radius>0&&Number.isFinite(radius)))throw Error('Positive radius required');tool.scale.setScalar(radius/toolRadius);}host.scene.refreshPresentation(toolAsset);record({kind:'grist.tool',value:toolPose()});return read();},grip(value){if(compaction)throw Error('The compaction bed uses the forming tool');if(value.length!==3||!value.every(Number.isFinite))throw Error('Finite grip displacement required');moveGrip(new THREE.Vector3(...value).multiplyScalar(100).add(gripStart));return read();},advance,async snapshot(){const s=await solver.capture();
+ }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),pause(value){if(typeof value!=='boolean')throw Error('Boolean pause required');paused=value;record({kind:'grist.pause',value});update();return read();},connection(value){solver.control({strength:value});record({kind:'grist.connection',value});return read();},tool({position,radius}={}){if(position){if(position.length!==3||!position.every(Number.isFinite))throw Error('Finite tool position required');tool.position.fromArray(position.map(x=>x*100));}if(radius!==undefined){if(!(radius>0&&Number.isFinite(radius)))throw Error('Positive radius required');tool.scale.setScalar(radius/toolRadius);}host.scene.refreshPresentation(toolAsset);record({kind:'grist.tool',value:toolPose()});return read();},grip(value){if(compaction&&!clodPair)throw Error('The compaction bed uses the forming tool');if(value.length!==3||!value.every(Number.isFinite))throw Error('Finite grip displacement required');moveGrip(new THREE.Vector3(...value).multiplyScalar(100).add(gripStart));return read();},advance,async snapshot(){const s=await solver.capture();
   const connections=s.connections.map((_,index)=>{
    const offset=(s.attachments.length+index)*16;
    return {rest:s.linkWords[offset+13],damage:s.linkWords[offset+14]};
@@ -245,11 +254,11 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    changed:update,automatic:worked,
   });
   if(worked)inspection=createWorkedInspection({
-   host,session,record,root,tray,tool,capture:()=>solver.capture(),
+   host,session,record,root,tray,tool,grip:clodPair?grip:null,capture:()=>solver.capture(),
    history:()=>refinement.history(),changed:update,
   });
   await session.attach(root,{owned:true,metadata:{label:root.name,source:'kaminos:'+source,type:'experiment'}});await session.attach(tray,{owned:true,metadata:{label:'Material tray',source:'kaminos:grist-tray',type:'experiment'}});if(!compaction)await session.attach(hold,{owned:true,metadata:{label:hold.name,source:'kaminos:grist-hold',type:'experiment'}});
-  toolAsset=await session.attach(tool,{owned:true,metadata:{label:tool.name,source:'kaminos:grist-forming-tool',type:'experiment'}});if(!compaction)gripAsset=await session.attach(grip,{owned:true,presentation:trackpad,metadata:{label:grip.name,source:'kaminos:grist-grip',type:'experiment'}});ops.frame();
+  toolAsset=await session.attach(tool,{owned:true,metadata:{label:tool.name,source:'kaminos:grist-forming-tool',type:'experiment'}});if(!compaction||clodPair)gripAsset=await session.attach(grip,{owned:true,presentation:trackpad,metadata:{label:grip.name,source:'kaminos:grist-grip',type:'experiment'}});ops.frame();
   if (trackpad) directGrip=installGristTrackpadGrip({
    canvas:renderer.domElement,camera:host.scene.viewportCamera(),grip,occluders:[tray,hold],
    admit:()=>!restarting&&host.scene.admitsViewportGrip(),move:moveGrip,setGain:setGripGain,changed:update,

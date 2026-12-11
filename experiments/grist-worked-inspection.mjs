@@ -1,6 +1,6 @@
 import {runWorkedIntegralWorker} from '../earth-gpu/fine-patch.mjs';
 
-export function createWorkedInspection({host,session,record,root,tray,tool,capture,history,changed}){
+export function createWorkedInspection({host,session,record,root,tray,tool,grip,capture,history,changed}){
  let task, failure=null, disposed=false;
 
  function read(){
@@ -30,7 +30,7 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
   failure=null;
   const controller=new AbortController(),signal=controller.signal;
   const current={phase:'preparing',controller,view:session.readView(),
-    visibility:[root,tray,tool].map(object=>[object,object.visible])};
+    visibility:[root,tray,tool,grip].filter(Boolean).map(object=>[object,object.visible])};
   task=current;
   function progress(value){
    if(signal.aborted)return;
@@ -48,6 +48,7 @@ export function createWorkedInspection({host,session,record,root,tray,tool,captu
      current.gizmos=true;
     }
     tool.visible=false;
+    if(grip)grip.visible=false;
     progress({stage:'capturing'});
     const frozen=await capture();
     signal.throwIfAborted();

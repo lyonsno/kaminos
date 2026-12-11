@@ -4,9 +4,11 @@ import {CLAY_LINK_KIND,CLAY_LINKS_PER_OWNER} from './clay-state.mjs';
 
 // Two fixed local material lattices. The particles and lattice share one matrix
 // mass budget; particles carry half, and continuum support nodes carry half.
-export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false,deepWorked=false,clay=false}={}){
+export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSize=null,notch=true,compaction=false,mixing=false,worked=false,largeWorked=false,deepWorked=false,clodPair=false,clay=false}={}){
  if(deepWorked&&(!worked||largeWorked))throw Error('Deep worked earth uses the original tray footprint');
- const workedRecipe=worked?(deepWorked?DEEP_WORKED_EARTH_RECIPE:largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
+ if(clodPair&&(!clay||deepWorked||largeWorked))throw Error('The two-clod fixture requires the clay tray');
+ const pairRecipe={...DEEP_WORKED_EARTH_RECIPE,clodsAcross:1,layers:2,gravel:4,sand:8,crumb:12,seamGap:.00035};
+ const workedRecipe=clodPair?pairRecipe:worked?(deepWorked?DEEP_WORKED_EARTH_RECIPE:largeWorked?LARGE_WORKED_EARTH_RECIPE:WORKED_EARTH_RECIPE):null;
  const recipe=workedRecipe??MIXING_RECIPE;
  gritCount??=mixing?recipe.gravel+recipe.sand:24;
  if(!Number.isSafeInteger(samplesPerRegion)||samplesPerRegion<1||!Number.isSafeInteger(gritCount)||gritCount<1)throw Error('Positive material populations required');
@@ -110,7 +112,8 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
    const g=layer*layerSize+z*patchCount+x;
    if(x+1<patchCount&&!(notch&&z===0&&x===patchCount-2))connect(g,g+1,'x');
    if(z+1<patchCount)connect(g,g+patchCount,'z');
-   if(layer+1<layers)connect(g,g+layerSize,'y');
+   if(clodPair&&layer===1)for(let k=0;k<=nz;k++)grips.push({node:nodeId(g,nx,ny,k)+grainCount,region:1});
+   if(!clodPair&&layer+1<layers)connect(g,g+layerSize,'y');
    if(!worked&&x===0)for(let k=0;k<=nz;k++)grips.push({node:nodeId(g,0,0,k)+grainCount,region:0});
    if(!worked&&x===patchCount-1&&z===0)for(let k=0;k<=nz;k++)grips.push({node:nodeId(g,nx,1,k)+grainCount,region:1});
   }
@@ -144,8 +147,9 @@ export function makeRegionState({samplesPerRegion=1536,gritCount,seed=71,slabSiz
    u[base]=body;u[base+5]=CLAY_LINK_KIND;
   }
  }
- return {...packed,preparationHeight:deepWorked?workedRecipe.trayWallHeight+.006:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ],
+ return {...packed,preparationHeight:deepWorked?workedRecipe.trayWallHeight+.006:.008,floats,grips,mineralCount:gritCount,sampleCount,samplesPerRegion,regionCount,referenceMatrixMass,compaction,mixing,worked,largeWorked,clodPair,bindings,bindingStart,ingredients,crumbCount,mobileCount,attachments,connections,linkWords,slabSize,notch,bands,faceBands,packetTets,patchPitch:[pitchX,pitchZ],
   ...(deepWorked?{deepWorked,layers,trayWallHeight:workedRecipe.trayWallHeight}:{}),
+  ...(clodPair?{trayWallHeight:.001}:{}),
   ...(clay?{clay,clayStart,clayCrumbCount,clayOwners}:{})};
 }
 export function regionSummary(state){

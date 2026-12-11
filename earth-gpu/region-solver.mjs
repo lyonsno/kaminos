@@ -1,3 +1,4 @@
+import {clodBoundaryOwners} from './clod-contact.mjs';
 import {mixingContactCell} from './mixing-recipe.mjs';
 import {REGION_WGSL} from './region-shader.mjs';
 import {COMPACTION_WGSL,MIXING_WGSL,SLAB_WGSL,packSlabDispatch} from './slab-shader.mjs';
@@ -11,6 +12,11 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
  const owned=[],count=state.floats.length/24,grainCount=state.grainCount,cell=state.mixing?mixingContactCell(state.floats,grainCount):state.radius*4.2,materialColors=state.materialColors??0,slots=materialColors+1;
  const slab=state.slabSize||state.compaction?packSlabDispatch(state):null;
  const mobileCount=state.mobileCount??state.mineralCount;
+ // A stack needs load propagation during the fall, before the discrete surfaces cross.
+ const substeps=state.deepWorked||state.clodPair?4:1;
+ const iterationsPerSubstep=Math.ceil(iterations/substeps);
+ const nodeCount=state.material.nodes.length;
+ const bucketSets=state.worked?3:slab?2:1;
  const faceWords=slab?.words??state.triangles;
  let maxGritReach=0;
  if(slab)for(let i=0;i<mobileCount;i++){
@@ -34,11 +40,12 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
    device.queue.writeBuffer(regionControl,0,new Float32Array(words));
   };
   updateControls();
-  const before=allocate(state.floats.byteLength,'Earth preceding bodies'),heads=allocate(cells*(slab?8:4),'Earth complete grain spatial buckets'),next=allocate(Math.max(1,grainCount+(slab?mobileCount:0))*4,'Earth bucket linked list'),delta=allocate(count*32,'Earth reciprocal contact corrections'),tets=tetBuffer??allocate(state.tets.byteLength,'Earth retained plastic material'),faces=allocate(faceWords.byteLength,'Earth actual boundary triangles'),ties=allocate(state.ties.byteLength,'Earth coarse fine transitions');
+  const before=allocate(state.floats.byteLength,'Earth preceding bodies'),heads=allocate(cells*bucketSets*4,'Earth complete grain spatial buckets'),next=allocate(Math.max(1,grainCount+(slab?mobileCount:0)+(state.worked?2*nodeCount:0))*4,'Earth bucket linked list'),delta=allocate(count*32,'Earth reciprocal contact corrections'),tets=tetBuffer??allocate(state.tets.byteLength,'Earth retained plastic material'),faces=allocate(faceWords.byteLength,'Earth actual boundary triangles'),ties=allocate(state.ties.byteLength,'Earth coarse fine transitions');
+  if(state.worked)device.queue.writeBuffer(next,(grainCount+mobileCount+nodeCount)*4,clodBoundaryOwners(state));
   device.queue.writeBuffer(tets,0,state.tets);device.queue.writeBuffer(faces,0,faceWords);device.queue.writeBuffer(ties,0,state.ties);
   const layout=device.createBindGroupLayout({entries:[0,1,2,3,4,5,6,7,8,9].map(binding=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type:binding===7||binding===9?'uniform':binding===6?'read-only-storage':'storage',...(binding===7?{hasDynamicOffset:true,minBindingSize:96}:{})}}))}),pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
   const mod=device.createShaderModule({label:'Live earth contacts and yielding material',code:shaderCode});const errors=(await mod.getCompilationInfo()).messages.filter(m=>m.type==='error');if(errors.length)throw Error(errors.map(m=>m.lineNum+': '+m.message).join('\n'));
-  const stages=['predict','clear','index','grainContacts','materialContacts','formingContacts','material','transition','apply','finish','plastic','regionDamage','regionConstraints',...(slab?['indexHard']:[]),...(state.worked?['gritUptake']:[]),...(state.clay?['clayContacts']:[])],pipelines={};for(const entryPoint of stages)pipelines[entryPoint]=await device.createComputePipelineAsync({label:'Earth '+entryPoint,layout:pipelineLayout,compute:{module:mod,entryPoint}});
+  const stages=['predict','clear','index','grainContacts','materialContacts','formingContacts','material','transition','apply','finish','plastic','regionDamage','regionConstraints',...(slab?['indexHard']:[]),...(state.worked?['gritUptake','indexBoundary','clodCompression']:[]),...(state.clay?['clayContacts']:[])],pipelines={};for(const entryPoint of stages)pipelines[entryPoint]=await device.createComputePipelineAsync({label:'Earth '+entryPoint,layout:pipelineLayout,compute:{module:mod,entryPoint}});
   const buffers=[bodies,before,heads,next,delta,tets,faces,null,regionLinks,regionControl];
   function reserve(n){if(uniform&&n<=capacity)return;const old=uniform;capacity=Math.max(n,capacity*2);uniform=allocate(capacity*256,'Earth chronological step parameters',GPUBufferUsage.UNIFORM);buffers[7]=uniform;group=device.createBindGroup({layout,entries:buffers.map((buffer,binding)=>({binding,resource:{buffer,...(binding===7?{size:96}:{})}}))});old?.destroy();}
   reserve(1);const validation=await device.popErrorScope();if(validation)throw Error(validation.message);
@@ -59,23 +66,27 @@ export async function createRegionSolver({device,state,bodyBuffer=null,tetBuffer
     }
     updateControls();},
    async connectionState(){await completion;const links=await copy(regionLinks);const result=[];for(let j=0;j<state.connections.length;j++){const i=state.attachments.length+j;result.push({damage:links[i*16+14],rest:links[i*16+13]});}return result;},
-   configuration:{dt,iterations,gravity,friction,damping,cell,dims},
+   configuration:{dt,iterations,substeps,iterationsPerSubstep,gravity,friction,damping,cell,dims},
    advance({steps=1,tool=null}={}){
     if(disposed||failure)throw Error(failure||'Earth GPU disposed');if(pending||capturing)return false;if(!Number.isSafeInteger(steps)||steps<1)throw Error('Explicit positive step count required');
-    const nextTool=tool?[...tool.position,tool.radius]:[0,0,0,0];if(nextTool.length!==4||!nextTool.every(Number.isFinite)||nextTool[3]<0)throw Error('Invalid material tool pose');reserve(steps*slots);
-    const params=new ArrayBuffer(steps*slots*256);
-    for(let s=0;s<steps;s++)for(let color=0;color<slots;color++){const offset=(s*slots+color)*256,u=new Uint32Array(params,offset,24),f=new Float32Array(params,offset,24);u.set([count,grainCount,state.material.tets.length,state.faceCount,...dims,slab&&color>0?slab.dispatches[color-1].offset:state.tieCount]);f.set([state.width,state.depth,cell,dt],8);const start=lastTool[3]>0?lastTool:nextTool;
-     f.set(nextTool.map((x,k)=>start[k]+(x-start[k])*(s+1)/steps),12);f.set(nextTool.map((x,k)=>start[k]+(x-start[k])*s/steps),16);f.set([gravity,friction,damping,color-1],20);}
+    const nextTool=tool?[...tool.position,tool.radius]:[0,0,0,0];if(nextTool.length!==4||!nextTool.every(Number.isFinite)||nextTool[3]<0)throw Error('Invalid material tool pose');const ticks=steps*substeps;reserve(ticks*slots);
+    const params=new ArrayBuffer(ticks*slots*256);
+    for(let s=0;s<ticks;s++)for(let color=0;color<slots;color++){const offset=(s*slots+color)*256,u=new Uint32Array(params,offset,24),f=new Float32Array(params,offset,24);u.set([count,grainCount,state.material.tets.length,state.faceCount,...dims,slab&&color>0?slab.dispatches[color-1].offset:state.tieCount]);f.set([state.width,state.depth,cell,dt/substeps],8);const start=lastTool[3]>0?lastTool:nextTool;
+     f.set(nextTool.map((x,k)=>start[k]+(x-start[k])*(s+1)/ticks),12);f.set(nextTool.map((x,k)=>start[k]+(x-start[k])*s/ticks),16);f.set([gravity,friction,damping,color-1],20);}
     device.queue.writeBuffer(uniform,0,params);const encoder=device.createCommandEncoder({label:'Live mixed earth physical steps'});
-    for(let s=0;s<steps;s++){
+    for(let s=0;s<ticks;s++){
      const step=s*slots;encodeStage(encoder,'predict',count,step);encodeStage(encoder,'regionDamage',state.linkWords.length/16,step);
-     for(let iteration=0;iteration<iterations;iteration++){
+     for(let iteration=0;iteration<iterationsPerSubstep;iteration++){
       for(let color=0;color<materialColors;color++){
        encodeStage(encoder,'material',slab?.dispatches[color].count??state.material.tets.length,step+color+1);
       }
-      encodeStage(encoder,'clear',Math.max(count,cells*(slab?2:1)),step);
+      encodeStage(encoder,'clear',Math.max(count,cells*bucketSets),step);
       encodeStage(encoder,'index',grainCount,step);
       if(slab)encodeStage(encoder,'indexHard',mobileCount,step);
+      if(state.worked){
+       encodeStage(encoder,'indexBoundary',nodeCount,step);
+       encodeStage(encoder,'clodCompression',state.faceCount,step);
+      }
       encodeStage(encoder,'grainContacts',grainCount,step);
       if(state.worked&&iteration===0)encodeStage(encoder,'gritUptake',state.mineralCount,step);
       if(state.clay&&iteration===0)encodeStage(encoder,'clayContacts',state.clayOwners,step);
