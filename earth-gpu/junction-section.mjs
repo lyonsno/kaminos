@@ -12,7 +12,7 @@ export function frontExchanges(history){
 }
 
 export function frontSurface(seed,history,{section=64,terraced=true,identities=false,highlight=null,events=frontExchanges(history)}={}){
- const {period,cells}=seed,last=history.length-1,positions=[],colors=[];
+ const {period,cells}=seed,last=history.length-1,positions=[],colors=[],columns=[],shoreWalls=[];
  if(!Number.isInteger(section)||section<0||section>last)throw Error('Section outside development history');
  const color=id=>{
   if(highlight?.closed.includes(id))return [.45,.26,.16];
@@ -63,6 +63,13 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
    }
   }
   const start=top[id],y=levelY(start),cap=makeRing(history[start],id);
+  const firstTriangle=positions.length/9,firstWall=shoreWalls.length/4;
+  for(const [wall,[a,b]] of cap.sides){
+   const p=cap.points.get(a),q=cap.points.get(b),dx=q[0]-p[0],dz=q[1]-p[1],length=Math.hypot(dx,dz);
+   if(!length)continue;
+   const edge=cap.edges[wall],neighbor=edge[2]===id?edge[3]:edge[2];
+   shoreWalls.push(dz/length,-dx/length,y-levelY(top[neighbor]),length);
+  }
   const center=[cap.c[0],y,cap.c[1]];
   for(const [v,w] of cap.sides.values())tri(center,vertex(cap,w,y,.105),vertex(cap,v,y,.105),1.13);
   const bevel=.025;
@@ -88,6 +95,7 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   }
   descend(previous,0);
   for(const [v,w] of previous.sides.values())tri([previous.c[0],0,previous.c[1]],vertex(previous,v,0,.032),vertex(previous,w,0,.032));
+  columns.push(firstTriangle,positions.length/9-firstTriangle,firstWall,shoreWalls.length/4-firstWall);
  }
- return {positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
+ return {columns:new Uint32Array(columns),shoreWalls:new Float32Array(shoreWalls),positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
 }
