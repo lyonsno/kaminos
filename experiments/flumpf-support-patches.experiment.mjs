@@ -3,6 +3,7 @@ import {
 } from '../lib/three.core.js';
 import {StorageInstancedBufferAttribute} from '../lib/three.webgpu.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
+import {surfaceViews} from '../ash/surface-inspection.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
 import {prepareCrossings,dustCrossings,readCrossings} from './flumpf-crossed-bed.mjs';
@@ -111,7 +112,7 @@ export default {
     else if (crossings) prepareCrossings(field,toolRadius);
     else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
-    let status, falloutButton, undersideView, lastMap;
+    let status, falloutButton, undersideView, lastMap, viewSelect, viewKey;
     let intensity = 1, falloutPattern = 'field';
     let roofs = [];
     function chooseRoofs() {
@@ -145,6 +146,13 @@ export default {
       ...surface.read(), view: session.readView(),
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
+    function syncView() {
+      if (viewSelect) {
+        viewSelect.value=surface.read().surfaceView;
+        viewKey.textContent=({packing:'Blue is loose. Gold is fully packed through the deposit.',sliding:'Blue is zero exposed directional sliding. Gold is strong.',rake:'Fixed low light reveals the shape of the deposit.'})[viewSelect.value]??'';
+        viewKey.hidden=!viewKey.textContent;
+      }
+    }
     const sync = () => {
       if (undersideView && lastMap!==selected.map) {
         lastMap=selected.map;
@@ -279,6 +287,13 @@ export default {
     }
 
     const operations = {
+      setSurfaceView(view) {
+        if ((view==='packing' && !poreFraction) || (view==='sliding' && !shoes)) throw Error('This fixture does not record that signal');
+        surface.setView(view);
+        syncView();
+        session.redraw();
+        return read();
+      },
       ...(packing && {
         transferSamples(){comparison.transfer();redraw();return read();},
         pressDeposits(){comparison.press();redraw();return read();},
@@ -391,6 +406,19 @@ export default {
         };
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
         root.append(intro);
+        const viewLabel=document.createElement('label');
+        viewLabel.textContent='Ash surface ';
+        viewSelect=document.createElement('select');
+        for (const [value,text] of Object.entries(surfaceViews)) {
+          if ((value==='packing' && !poreFraction) || (value==='sliding' && !shoes)) continue;
+          const option=document.createElement('option');
+          option.value=value;option.textContent=text;viewSelect.append(option);
+        }
+        viewSelect.addEventListener('change',()=>invoke('setSurfaceView',viewSelect.value).catch(e=>{status.textContent=e.message;}));
+        viewLabel.append(viewSelect);
+        viewKey=document.createElement('p');
+        root.append(viewLabel,viewKey);
+        syncView();
         if (shoes) {
           const label=document.createElement('label'), select=document.createElement('select');
           label.textContent=packing ? 'Contact mesh ' : 'Right-hand shoe ';
