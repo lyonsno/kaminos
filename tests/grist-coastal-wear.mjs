@@ -6,21 +6,22 @@ import {BoxGeometry} from '../lib/three.webgpu.js';
 import {weatherCoast} from '../earth-gpu/coastal-wear.mjs';
 import experiment from '../experiments/grist-basalt-front.experiment.mjs';
 
+function enclosedVolume(vertices) {
+ let six=0;
+ for(let i=0;i<vertices.length;i+=9){
+  const [ax,ay,az,bx,by,bz,cx,cy,cz]=vertices.subarray(i,i+9);
+  six+=ax*(by*cz-bz*cy)+ay*(bz*cx-bx*cz)+az*(bx*cy-by*cx);
+ }
+ return Math.abs(six/6);
+}
+
 test('shore exposure removes rock before the first local break and follows the incident direction', async () => {
  await withKaminosGpu(async ({device}) => {
   let tile;
   const session = {redraw(){},setView(){},dispose(){},attach(group){tile=group.children[0];return {id:'stone'};}};
   const host = {scene:{open:async()=>session,renderer:()=>({backend:{device}})}};
   const scene = await experiment.create({host,record(){},updateInputs(){}});
-  function volume() {
-   const a=tile.geometry.getAttribute('position').array;
-   let six=0;
-   for(let i=0;i<a.length;i+=9){
-    const [ax,ay,az,bx,by,bz,cx,cy,cz]=a.subarray(i,i+9);
-    six+=ax*(by*cz-bz*cy)+ay*(bz*cx-bx*cz)+az*(bx*cy-by*cx);
-   }
-   return Math.abs(six/6);
-  }
+  const volume=()=>enclosedVolume(tile.geometry.getAttribute('position').array);
   try {
    const pristine=volume();
    const mild=await scene.operations.configure({storm:.35});
@@ -54,6 +55,8 @@ test('the new fracture face closes the cut with the opposite edge winding',async
   const result=await weatherCoast(device,surface,{storm:2,bearing:30,spacing:1});
   assert.deepEqual(result.coast.chippedColumns,[0]);
   const edges=new Map(),vertices=result.positions;
+  const volume=enclosedVolume(vertices);
+  assert.ok(volume>0 && volume<enclosedVolume(positions),'the clipped box must retain a solid after losing rock');
   const vertex=i=>[0,1,2].map(k=>Math.round(vertices[i+k]*1e5)).join(',');
   for(let i=0;i<vertices.length;i+=9){
    for(let k=0;k<3;k++){
