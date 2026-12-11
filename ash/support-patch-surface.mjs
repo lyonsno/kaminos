@@ -72,6 +72,11 @@ function smoothCoatingCorners(geometry,corners) {
 
 function makeFootprintSurface(surface,showHistory) {
   const intactCorners=new Map();
+  function shareNormal(key,index) {
+    const group=intactCorners.get(key);
+    if (group) group.push(index);
+    else intactCorners.set(key,[index]);
+  }
   const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
   for (const cell of surface.occupied()) {
     const center = depthCoverage(cell.thickness);
@@ -98,19 +103,21 @@ function makeFootprintSurface(surface,showHistory) {
       const ceiling=remainingCeiling(mark,cell.thickness,k);
       const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
       const vertex = (u,v,face=null) => {
-        const y=face ? face.h : coatingHeight(quad,u,v,ceiling);
+        const y=face ? (face.h ?? face.top) : coatingHeight(quad,u,v,ceiling);
         positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
-        let scale=1;
-        if (ceiling!==Infinity) {
-          const base=triangleHeight(quad.bare,u,v), top=coatingTop(quad,u,v);
-          if (top>base) scale=depthCoverage(cell.thickness*(y-base)/(top-base))/Math.max(1,center);
-        }
-        const across = (1-v)*((1-u)*rim[0]+u*rim[1]) + v*((1-u)*rim[2]+u*rim[3]);
-        // Preserve a thin isolated coating at its own centre, taper to the shared corners.
-        const weight = 1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
-        const density = (across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
         if (face) coverage.push(depthCoverage(y-face.base),0,0,0);
-        else coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
+        else {
+          let scale=1;
+          if (ceiling!==Infinity) {
+            const base=triangleHeight(quad.bare,u,v), top=coatingTop(quad,u,v);
+            if (top>base) scale=depthCoverage(cell.thickness*(y-base)/(top-base))/Math.max(1,center);
+          }
+          const across=(1-v)*((1-u)*rim[0]+u*rim[1])+v*((1-u)*rim[2]+u*rim[3]);
+          // Taper an isolated coating from its loaded centre to its shared corners.
+          const weight=1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
+          const density=(across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
+          coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
+        }
         if (surface.poreFraction) packing.push(degree);
         if (showHistory) {
           colors.push(tint,tint,tint);
@@ -118,6 +125,28 @@ function makeFootprintSurface(surface,showHistory) {
         }
         return positions.length/3-1;
       };
+      if(quad.faces && n===1 && ceiling===Infinity){
+        // Undisturbed triangles share positions, depth and lighting. A cut
+        // keeps independent vertices and optical history on either side.
+        const indicesByPoint=new Map();
+        for(const triangle of quad.faces){
+          if(triangle.every(p=>p.top<=p.base))continue;
+          for(const p of triangle){
+            let index=indicesByPoint.get(p);
+            if(index===undefined){
+              index=vertex(p.u,p.v,p);
+              indicesByPoint.set(p,index);
+              const uEdge=p.u===0 || p.u===1, vEdge=p.v===0 || p.v===1;
+              if(uEdge || vEdge){
+                const x=cell.i+p.u,z=cell.j+p.v;
+                shareNormal(uEdge && vEdge ? x+z*(surface.width+1) : x+'/'+z,index);
+              }
+            }
+            indices.push(index);
+          }
+        }
+        continue;
+      }
       if(quad.faces){
         const cuts=Array.isArray(ceiling) ? ceiling : [{cap:ceiling,remaining:1}];
         for(const polygon of contourSubcell(quad.faces,i,j,n))for(const face of coatingFaces(polygon,cuts)){
@@ -138,9 +167,7 @@ function makeFootprintSurface(surface,showHistory) {
         if (n===1) {
           const key=cell.i+du+(cell.j+dv)*(surface.width+1);
           const index=positions.length/3;
-          const sharing=intactCorners.get(key);
-          if (sharing) sharing.push(index);
-          else intactCorners.set(key,[index]);
+          shareNormal(key,index);
         }
         vertex((i+du)/n,(j+dv)/n);
       }
