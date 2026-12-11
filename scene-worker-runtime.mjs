@@ -5,10 +5,9 @@ import {createOffscreenVolumeSurface} from './volume-runtime-surface.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
 import {createVolumeWorkerFrameBinding} from './volume-worker-frame-binding.mjs';
 import {createSceneWorkerMutationBinding} from './scene-worker-mutation-binding.mjs';
-import {createKleinSceneWorkerAdapter} from './authoring-image-worker-adapter.mjs';
-import {createTrellisSceneWorkerAdapter} from './authoring-trellis-worker-adapter.mjs';
+import {createWebGpuForegroundService} from './webgpu-inference-kit/src/foreground-opportunity.js';
 import {createSceneWorkerAssets} from './scene-worker-assets.mjs';
-import {sharedDeviceHostRequirements} from './authoring-image-operation.mjs';
+import {sharedDeviceHostRequirements} from './shared-device-requirements.mjs';
 
 const reserved=new Set(['initialize','retire','frame']);
 function register(...maps){
@@ -17,6 +16,26 @@ function register(...maps){
   if(reserved.has(name)||Object.hasOwn(commands,name))throw Error(`scene worker command collision or reserved operation: ${name}`);
   if(typeof handler!=='function')throw Error(`scene worker command is not callable: ${name}`);
   commands[name]=handler;
+ }
+ return commands;
+}
+
+// Register the command protocol immediately. Module loading and resource ownership
+// begin at the first command, after checking that its caller still owns the epoch.
+function generationCommands(prefix,getAdapter){
+ const commands={};
+ let adapter;
+ for(const key of ['read','generate','retrySave']){
+  const name=prefix+'.'+key;
+  commands[name]=async(input,ctx)=>{
+   if(!adapter){
+    const generation=await ctx.withFrames(()=>import('./scene-worker-generation.mjs'));
+    ctx.assertCurrent();
+    adapter=getAdapter(generation);
+   }
+   const invoke=()=>adapter.commands[name](input,ctx);
+   return key==='read'?ctx.withFrames(invoke):invoke();
+  };
  }
  return commands;
 }
@@ -56,7 +75,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    async initialize(ctx){
     if(started)throw Error('scene worker runtime initialization already attempted');started=true;ctx.assertCurrent();
     const api=services.requestDevice&&services.createVolume?null:await import('./volume-core.js');
-    const kit=services.kit??await import('./webgpu-inference-kit/src/core.js');ctx.assertCurrent();
+    const kit=services.kit??{createWebGpuForegroundService,
+     createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};
     shared=await (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});
     ctx.assertCurrent();
     if(!shared?.device||shared.queue&&shared.queue!==shared.device.queue)throw Error('scene worker acquisition did not return one shared device and queue');
@@ -98,10 +118,12 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     mutations=createSceneWorkerMutationBinding({appHost});
     if(typeof sceneResources.attachVolume!=='function')throw Error('scene worker requires actual scene/flame source and transport attachment');
     await sceneResources.attachVolume({volume,appHost,context:ctx});ctx.assertCurrent();
-    if(imageOptions)image=createKleinSceneWorkerAdapter({...imageOptions,context:()=>({sharedGpu:shared,prototype:volume,host:sceneFrames}),appHost:()=>appHost,kit:()=>kit});
-    if(meshOptions)mesh=createTrellisSceneWorkerAdapter({...meshOptions,appHost:()=>appHost});
+    const imageCommands=imageOptions&&generationCommands('image',module=>image??=module.createImageAdapter(imageOptions,{
+     context:()=>({sharedGpu:shared,prototype:volume,host:sceneFrames}),appHost:()=>appHost,
+     ...(services.kit?{kit:()=>services.kit}:{})}));
+    const meshCommands=meshOptions&&generationCommands('mesh',module=>mesh??=module.createTrellisSceneWorkerAdapter({...meshOptions,appHost:()=>appHost}));
     if(assetOptions)assets=createSceneWorkerAssets(assetOptions);
-    commands=register(sceneResources.commands,image?.commands,mesh?.commands,assets?.commands);
+    commands=register(sceneResources.commands,imageCommands,meshCommands,assets?.commands);
     foregroundCommands=register({'flame.controls':applyFlameControls},sceneResources.foregroundCommands);
     for(const name of Object.keys(foregroundCommands))if(Object.hasOwn(commands,name))throw Error(`scene worker command collision: ${name}`);
     ctx.assertCurrent();

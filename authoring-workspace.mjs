@@ -25,6 +25,7 @@ export function installAuthoringWorkspace({ document, initialMode = 'workbench',
   header.id = 'authoring-header';
   header.innerHTML = `<strong class="authoring-brand">Kaminos</strong>
     <nav class="workspace-switch" aria-label="Workspace"><button type="button" data-workspace-mode="authoring">Authoring</button><button type="button" data-workspace-mode="workbench">Workbench</button></nav>
+    <button id="workbench-tools-toggle" type="button" aria-controls="sidebar" aria-expanded="false">Tools</button>
     <div id="authoring-document-actions" aria-label="Document commands"></div>
     <div class="authoring-header-spacer"></div>
     <button type="button" id="authoring-search" title="Search commands (Space over viewport or F3)">Search · F3</button>
@@ -49,6 +50,11 @@ export function installAuthoringWorkspace({ document, initialMode = 'workbench',
   outlineSplitter.tabIndex = 0; outlineSplitter.setAttribute('role', 'separator'); outlineSplitter.setAttribute('aria-label', 'Outliner height'); outlineSplitter.setAttribute('aria-orientation', 'horizontal');
   right.append(hierarchy, outlineSplitter, inspector);
   document.body.prepend(header);
+  const toolsToggle = byId('workbench-tools-toggle');
+  toolsToggle.onclick = () => {
+    const open = document.body.classList.toggle('workbench-tools-open');
+    toolsToggle.setAttribute('aria-expanded', String(open));
+  };
   document.body.append(right);
   byId('viewport').prepend(toolbar);
   const shot=document.createElement('details');shot.id='scene-camera-settings';shot.open=true;shot.innerHTML='<summary>Camera &amp; output</summary>';shot.append(byId('authoring-camera-properties'));byId('authoring-composition-slot').after(shot);

@@ -1,7 +1,5 @@
 import {installAuthoringAssets,assetSource,assetWithheld} from './authoring-assets.mjs';
-import {installKleinImageGeneration} from './authoring-image-generation-ui.mjs';
 import {installBrowseLayout} from './authoring-browse-layout.mjs';
-import {installGenerateLayout} from './authoring-generate-layout.mjs';
 
 export function createSceneWorkerAssetsController({page,importAsset,mesh,changed=()=>{},report=()=>{}}){
  let state={roots:[],root:'generated-meshes',path:'',entries:[],selected:null,preparation:null,loading:false,adding:false,error:null,results:[]},revision=-1,pending=0,adding=false,insertion=null;
@@ -59,23 +57,55 @@ export function createSceneWorkerAssetsController({page,importAsset,mesh,changed
   preparesInput:()=>mesh?.preparesInput===true,stop:()=>mesh?.stop()??false};
 }
 
-export function installSceneWorkerAssetsDrawer({document,owner,report=()=>{}}){
- let ui,imageUi,layout,browse;
+export function installSceneWorkerAssetsDrawer({document,owner,report=()=>{},whenActive=()=>Promise.resolve()}){
+ let ui,imageUi,layout,browse,generation;
  const render=()=>{ui?.render(controller.read());imageUi?.render();layout?.render();browse?.render(controller.read());};
  const canAdd=typeof owner.editor.importAsset==='function';
  const controller=createSceneWorkerAssetsController({page:owner.page,mesh:owner.mesh,importAsset:canAdd?input=>owner.editor.importAsset(input):undefined,changed:render,report});
  const reason=owner.mesh?null:'Mesh generation is not yet connected to this worker preview.';
  ui=installAuthoringAssets({document,controller,edits:owner.editor.edits,
+  onGenerate:()=>{void ensureGeneration().catch(error=>report('Generate unavailable: '+error.message));},
   capabilities:{add:canAdd,upload:true,meshHistory:false,meshPreviews:false,meshUnavailableReason:reason}});
  const selectSaved=async entry=>{
   if(entry)try{await controller.select({...entry,kind:'image'});}catch(error){report('Image saved; selection unavailable: '+error.message);}
   return entry;
  };
  const images={...owner.image,run:async input=>selectSaved(await owner.image.run(input)),retryOutput:async id=>selectSaved(await owner.image.retryOutput(id)),retryPersistence:async()=>selectSaved(await owner.image.retryPersistence())};
- imageUi=installKleinImageGeneration({document,controller:images,assets:controller,meshBusy:()=>owner.mesh?.busy()??false});
- layout=installGenerateLayout({document,selected:()=>controller.read({selectionOnly:true}).selected,imageState:()=>owner.image.read(),meshModel:owner.mesh?()=>'trellis-page':undefined,meshUnavailableReason:reason});
+ function ensureGeneration(){
+  generation??=(async()=>{
+   const pane=document.getElementById('asset-generate');
+   pane.setAttribute('aria-busy','true');
+   pane.dataset.loadMessage='Opening Generate…';
+   const [{installKleinImageGeneration},{installGenerateLayout}]=await Promise.all([
+    import('./authoring-image-generation-ui.mjs'),import('./authoring-generate-layout.mjs'),whenActive()
+   ]);
+   imageUi??=installKleinImageGeneration({document,controller:images,assets:controller,meshBusy:()=>owner.mesh?.busy()??false});
+   layout??=installGenerateLayout({document,selected:()=>controller.read({selectionOnly:true}).selected,imageState:()=>owner.image.read(),meshModel:owner.mesh?()=>'trellis-page':undefined,meshUnavailableReason:reason});
+   delete pane.dataset.loadMessage;
+   pane.removeAttribute('aria-busy');
+   const statuses=await Promise.allSettled([owner.image.refresh(),owner.mesh?.refresh()]);
+   const errors=statuses.flatMap((result,index)=>result.status==='rejected'
+    ?[(index===0?'Image':'Mesh')+' status unavailable: '+result.reason.message]:[]);
+   if(errors.length){generation=null;report(errors.join('. '));}
+   render();
+  })().catch(error=>{
+   generation=null;
+   const pane=document.getElementById('asset-generate');
+   pane.removeAttribute('aria-busy');
+   pane.dataset.loadMessage='Could not open Generate. Select Generate to retry. '+error.message;
+   throw error;
+  });
+  return generation;
+ }
  browse=installBrowseLayout({document,controller,inScene:()=>new Set((owner.read().ui?.objects??[]).map(row=>row.source)),open:mode=>ui.open(mode),canAdd});
  owner.image.subscribe(render);owner.mesh?.subscribe(render);render();
- const open=mode=>{const result=ui.open(mode);Promise.resolve(result).catch(error=>report(error.message));return result;};
+ const open=mode=>{
+  const catalog=ui.open(mode);
+  // setMode also fires for the drawer tabs. Public callers awaiting open()
+  // can use the installed controls immediately, including with a selected image.
+  const result=mode==='generate'?Promise.all([catalog,ensureGeneration()]).then(([value])=>value):catalog;
+  Promise.resolve(result).catch(()=>{}); // The mode callback reports loading errors for UI callers.
+  return result;
+ };
  return Object.freeze({...controller,open,close:()=>ui.close(),panel:()=>ui.state(),images});
 }
