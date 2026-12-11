@@ -1,0 +1,86 @@
+import * as THREE from '../lib/three.webgpu.js';
+import {basaltSeed,basaltAreaTargets} from '../earth-gpu/basalt-seed.mjs';
+import {bakeJunctionFront} from '../earth-gpu/junction-front.mjs';
+import {frontSurface,frontExchanges} from '../earth-gpu/junction-section.mjs';
+
+const steps=280,modes=['Basalt','Column identity','First exchange'];
+const defaults={section:64,load:.55,sidePreference:.45,terraced:true,tiled:false,mode:'Basalt'};
+function validate(settings){
+ for(const k of ['load','sidePreference'])if(!Number.isFinite(settings[k])||settings[k]<0||settings[k]>1)throw Error('Expected '+k+' between zero and one');
+ if(!Number.isInteger(settings.section)||settings.section<0||settings.section>steps)throw Error('Section outside development history');
+ if(!modes.includes(settings.mode)||['terraced','tiled'].some(k=>typeof settings[k]!=='boolean'))throw Error('Invalid section display');
+}
+export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
+ async create({host,inputs={},updateInputs,record}){
+  let current={...defaults,...inputs};validate(current);
+  const session=await host.scene.open(),device=host.scene.renderer().backend.device;
+  const root=new THREE.Group();root.name='Grist · basalt joint development';
+  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,metalness:.01});
+  let geometry=new THREE.BufferGeometry();
+  const tiles=[];
+  for(const [x,z] of [[0,0],[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]){
+   const tile=new THREE.Mesh(geometry,material);tile.position.set(x*basaltSeed.period,0,z*basaltSeed.period);
+   root.add(tile);tiles.push(tile);
+  }
+  let sections,events,asset,disposed=false,pending=Promise.resolve(),status,controls={},exposure;
+  const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
+  const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
+   steps,events:events??[],exposure,objectId:asset?.id??null});
+  function paint(){
+   const surface=frontSurface(basaltSeed,sections,{...current,identities:current.mode==='Column identity',
+    highlight:current.mode==='First exchange'?events[0]:null,events});
+   exposure=surface.exposure;
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(surface.positions,3));
+   g.setAttribute('color',new THREE.BufferAttribute(surface.colors,3));g.computeVertexNormals();g.computeBoundingSphere();
+   geometry.dispose();geometry=g;
+   tiles.forEach((tile,i)=>{tile.geometry=g;tile.visible=i===0||current.tiled;});session.redraw();
+   if(status){status.textContent=events.length?events.length+' neighbor exchanges through the full depth. First at section '+events[0].step+
+    ' ('+events[0].closed.join('–')+' closes, '+events[0].opened.join('–')+' opens).':'The same pairs stay in contact through the full depth.';
+    for(const [key,el] of Object.entries(controls)){if(el.type==='checkbox')el.checked=current[key];else el.value=current[key];}}
+  }
+  function change(delta){
+   const job=pending.then(async()=>{
+    if(disposed)return;
+    const next={...current,...delta};validate(next);
+    if(next.load!==current.load||next.sidePreference!==current.sidePreference){
+     const fresh=await bake(next);if(disposed)return;sections=fresh;events=frontExchanges(fresh);
+    }
+    current=next;paint();updateInputs(current);record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
+   });pending=job.catch(()=>{});return job;
+  }
+  function frame(){return session.setView({position:[4.7,6.6,6.2],target:[0,.55,0],fov:37});}
+  function joint(){
+   if(!events.length)throw Error('This load has no exchange');
+   const e=events[0],s=sections[e.step],p=s.vertices[s.edges[e.wall][0]],y=.10+(steps-e.step)*.006;
+   return change({section:e.step-6,terraced:false,mode:'First exchange'}).then(()=>session.setView({
+    target:[p[0],y,p[1]],position:[p[0]+1.0,y+2.3,p[1]+2.1],fov:37}));
+  }
+  try{
+   sections=await bake(current);events=frontExchanges(sections);paint();
+   asset=await session.attach(root,{owned:true,metadata:{type:'experiment',source:'grist-basalt-front',label:root.name}});frame();
+  }catch(error){geometry.dispose();material.dispose();await session.dispose();throw error;}
+  return {read,operations:{configure:change,frame,inspectExchange:joint},
+   mount({root:panel,document,invoke}){
+    function control(key,label,type,help){
+     const row=document.createElement('label'),el=document.createElement(type==='select'?'select':'input');
+     row.style.display='block';row.title=help;row.append(label+' ',el);el.setAttribute('aria-label',label);
+     if(type==='select')for(const name of modes){const o=document.createElement('option');o.value=o.textContent=name;el.append(o);}
+     else el.type=type;
+     if(type==='number'){el.className='transform-input';el.min=0;el.max=key==='section'?steps:1;el.step=key==='section'?1:.05;}
+     el.onchange=()=>invoke('configure',{[key]:type==='checkbox'?el.checked:type==='number'?el.valueAsNumber:el.value}).catch(e=>{status.textContent=e.message;});
+     controls[key]=el;panel.append(row);
+    }
+    function button(name,fn){const b=document.createElement('button');b.textContent=name;b.onclick=()=>fn().catch(e=>{status.textContent=e.message;});panel.append(b);}
+    control('mode','Surface','select','Inspect the rock, individual columns, or the two sides of the first exchange.');
+    control('section','Exposed section','number','Zero shows the original seed. Larger values expose later sections of the advancing front.');
+    control('terraced','Stepped exposure','checkbox','Expose neighboring columns at different depths. Clear to see one level slice.');
+    control('tiled','Repeat tile','checkbox','Show the same periodic specimen across both horizontal directions.');
+    control('load','Area load with depth','number','Vary local target areas as the front advances. Zero leaves size targets fixed.');
+    control('sidePreference','Basalt side preference','number','Gently favor a wall length fitted to the areas of its two stones. Zero uses area and line tension alone.');
+    button('Seed section',()=>invoke('configure',{section:0,terraced:false}));
+    button('Mature section',()=>invoke('configure',{section:64,terraced:false}));
+    button('Inspect first exchange',()=>invoke('inspectExchange'));
+    button('Frame tile',()=>invoke('frame'));
+    status=document.createElement('p');panel.append(status);paint();
+   },async dispose(){disposed=true;await pending;await session.dispose();geometry.dispose();material.dispose();}};
+ }};
