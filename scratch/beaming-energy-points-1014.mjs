@@ -9,8 +9,13 @@ const report={status:'running',phase:'start',origin,repoRoot:process.cwd(),error
 const write=()=>fs.writeFile(out+'/report.json',JSON.stringify(report,null,2));await write();let browser;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
- const local=await fs.readFile('scene-point-regions.mjs'),served=Buffer.from(await (await fetch(origin+'/src/scene-point-regions.mjs')).arrayBuffer());
- assert.deepEqual(served,local,'served source must equal reviewed checkout');report.moduleSHA256=createHash('sha256').update(served).digest('hex');
+ const modulePath='src/scene-point-regions.mjs';
+ const response=await fetch(origin+'/'+modulePath);
+ assert.equal(response.status,200,'point-region module must be served');
+ const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+ report.moduleSHA256=digest(Buffer.from(await response.arrayBuffer()));
+ const checkoutSHA256=digest(await fs.readFile(modulePath));
+ assert.equal(report.moduleSHA256,checkoutSHA256,'served source must equal reviewed checkout');
  const {chromium}=await import(process.env.KAMINOS_PLAYWRIGHT_MODULE||'playwright');
  report.executable='/Users/noahlyons/.local/state/kaminos/browsers/chrome-for-testing-154.0.8037.92/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
  browser=await chromium.launch({executablePath:report.executable,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal']});

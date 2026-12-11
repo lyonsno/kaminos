@@ -9,7 +9,7 @@ const report={status:'running',phase:'source',repoRoot:process.cwd(),origin,erro
 const write=()=>fs.writeFile(out+'/shadow.json',JSON.stringify(report,null,2));await write();let browser;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
- report.files={};for(const file of ['fire-light-field-shadow.mjs','fire-shadow-filter.mjs','fire-shadow-sampling.mjs']){
+ report.files={};for(const file of ['src/fire-light-field-shadow.mjs','src/fire-shadow-filter.mjs','src/fire-shadow-sampling.mjs']){
   const response=await fetch(origin+'/'+file);assert.equal(response.status,200);
   const bytes=Buffer.from(await response.arrayBuffer()),local=await fs.readFile(file);assert.deepEqual(bytes,local,'wrong serving source');report.files[file]=createHash('sha256').update(bytes).digest('hex');
  }

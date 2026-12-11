@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {basename} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {visualWork} from '../tools/visual-work.mjs';
@@ -12,9 +13,9 @@ const write=()=>fs.writeFile(out+'/capture-cost.json',JSON.stringify(report,null
 await write();let context,page;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();report.modules={};
- for(const name of ['scene-hybrid-radiance.mjs','fire-light-field-shadow.mjs','scratch/beaming-capture-profiler.mjs']){
+ for(const name of ['src/scene-hybrid-radiance.mjs','src/fire-light-field-shadow.mjs','scratch/beaming-capture-profiler.mjs']){
   const local=await fs.readFile(name),served=Buffer.from(await(await fetch(origin+'/'+name)).arrayBuffer());
-  assert.deepEqual(served,local);report.modules[name]=createHash('sha256').update(local).digest('hex');await fs.writeFile(out+'/'+name.replaceAll('/','_'),local);
+  assert.deepEqual(served,local);report.modules[name]=createHash('sha256').update(local).digest('hex');await fs.writeFile(out+'/'+name.replace(/^src\//,'').replaceAll('/','_'),local);
  }
  report.scene=JSON.parse(await fs.readFile(store+'/scenes/'+sceneFile));await fs.writeFile(out+'/scene.json',JSON.stringify(report.scene));
  const {chromium}=await import(process.env.KAMINOS_PLAYWRIGHT_MODULE);
@@ -28,10 +29,10 @@ try{
  // Only this isolated document imports instrumentation. Served production stays unchanged.
  const rewrite=async(name,change)=>page.route(origin+'/'+name,async route=>{
   const source=await fs.readFile(name,'utf8'),body=change(source);assert.notEqual(body,source,'instrumentation anchor absent');
-  await fs.writeFile(out+'/instrumented-'+name,body);await route.fulfill({status:200,contentType:'text/javascript',body});
+  await fs.writeFile(out+'/instrumented-'+basename(name),body);await route.fulfill({status:200,contentType:'text/javascript',body});
  });
- await rewrite('scene-hybrid-radiance.mjs',s=>"import {installCaptureProfiler} from './scratch/beaming-capture-profiler.mjs';\n"+s.replace('  validateShadowQuality(', '  installCaptureProfiler(device);\n  validateShadowQuality(').replace('    // Source coefficients',"    const originalRender=shadow.render.bind(shadow);shadow.render=(...args)=>globalThis.__captureProfile.measure('shadow',()=>originalRender(...args));\n    // Source coefficients"));
- await rewrite('fire-light-field-shadow.mjs',s=>s.replace('cubeCamera.update(renderer,scene);',"const savedAuto=scene.matrixWorldAutoUpdate;try{if(globalThis.__captureProfile.matrixReuse)scene.matrixWorldAutoUpdate=false;globalThis.__captureProfile.measure(globalThis.__captureProfile.scope==='shadow'?'cube':'other-cube',()=>cubeCamera.update(renderer,scene));}finally{scene.matrixWorldAutoUpdate=savedAuto;}"));
+ await rewrite('src/scene-hybrid-radiance.mjs',s=>"import {installCaptureProfiler} from '../scratch/beaming-capture-profiler.mjs';\n"+s.replace('  validateShadowQuality(', '  installCaptureProfiler(device);\n  validateShadowQuality(').replace('    // Source coefficients',"    const originalRender=shadow.render.bind(shadow);shadow.render=(...args)=>globalThis.__captureProfile.measure('shadow',()=>originalRender(...args));\n    // Source coefficients"));
+ await rewrite('src/fire-light-field-shadow.mjs',s=>s.replace('cubeCamera.update(renderer,scene);',"const savedAuto=scene.matrixWorldAutoUpdate;try{if(globalThis.__captureProfile.matrixReuse)scene.matrixWorldAutoUpdate=false;globalThis.__captureProfile.measure(globalThis.__captureProfile.scope==='shadow'?'cube':'other-cube',()=>cubeCamera.update(renderer,scene));}finally{scene.matrixWorldAutoUpdate=savedAuto;}"));
  const owner={id:'fire-shadow-sampling',inputsText:JSON.stringify({sampling:'complementary',points:4,pointSampling:'paired',shadowQuality:{resolution:36,blockerSamples:4,filterSamples:2}})};
  report.phase='load';
  report.visual=await visualWork({page,origin,repoRoot:process.cwd(),sceneStore:store+'/scenes',basinStore:store+'/basins',sceneFile,workspace:'workbench',owner,out,exercise:async()=>{
