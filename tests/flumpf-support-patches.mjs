@@ -712,3 +712,16 @@ test('the coat follows a small round flange between the boundary probes',()=>{
     }
   }
 });
+
+test('refining a round rim preserves the interior coating across adjoining triangles',async()=>{
+  const {createFootprintSurface}=await import('../ash/support-footprint.mjs');
+  const {contourAt}=await import('../ash/receiver-contour.mjs');
+  const surface=createFootprintSurface({id:'rim',pitch:.04,minX:0,minZ:0,width:1,depth:1,
+    measuredContour:true,sample:(x,z)=>Math.hypot(x-.023,z-.018)<=.018 ? .24 : -Infinity});
+  const cell=surface.neighbors(0,0);
+  surface.land(cell,.005*surface.cellArea(cell));
+  const {faces}=surface.coating(cell);
+  const left=contourAt(faces,.5-1e-7,.875),right=contourAt(faces,.5+1e-7,.875);
+  assert.ok(left && right);
+  assert.ok(Math.abs(left.top-right.top)<1e-7, `coating jumps from ${left.top} to ${right.top}`);
+});
