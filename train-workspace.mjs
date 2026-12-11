@@ -25,6 +25,8 @@ export async function mountTrainPanel(host) {
   const dialog=el('collector');
   function openCollector() {
     if(dialog.open)return;
+    // The editor reparents sidebar tools during startup. Keep the open dialog in the top layer.
+    document.body.append(dialog);
     const frame=document.createElement('iframe');frame.title='Ablation example collections';
     frame.src='./train-collect.html?embedded=1';dialog.append(frame);dialog.showModal();
   }

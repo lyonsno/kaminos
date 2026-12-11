@@ -39,7 +39,7 @@ function editMark(capture) {
   el('quote').textContent = capture.reply || '(Empty reply)';
   el('split').value = sibling?.split || 'discovery';
   el('split').disabled = Boolean(sibling && !saved);
-  el('split-help').textContent = saved ? 'Changing this moves every saved reply from the same conversation.' : 'All marks from one conversation stay together.';
+  el('split-help').textContent = saved ? 'Changing this moves every saved reply from the same conversation.' : 'Reserve fresh conversations for held-out evaluation. Every mark from one conversation stays in the same group.';
   if (saved) {
     el('mark').elements.label.value = saved.label;
     el('note').value = saved.note;
