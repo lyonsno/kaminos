@@ -1,5 +1,6 @@
 // kaminos-test: node
 import {resolveBoundaryFieldExecutionPlan} from '../volume-core.js';
+import {normalizePressureIterationCount} from '../volume-pressure-solver-config.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
 import assert from 'node:assert/strict';
@@ -1219,7 +1220,7 @@ assert.match(core, /TALL_PLUME_PRESSURE_ITERATION_STRATEGY_INACTIVE\s*=\s*'inact
 assert.match(core, /TALL_PLUME_SPATIAL_PRESSURE_TIER_STRATEGY\s*=\s*'tall-plume-spatial-pressure-tiers-v0'/, 'volume core names the spatial tall-plume pressure tier strategy');
 assert.match(core, /PRESSURE_PROJECTION_READ_STRATEGY_COMPOSITE\s*=\s*'composite-pressure-tier-read-v0'/, 'volume core names composite tier pressure projection reads');
 assert.match(core, /PRESSURE_PROJECTION_READ_STRATEGY_SINGLE_BUFFER\s*=\s*'single-pressure-buffer-read-v0'/, 'volume core names single-buffer pressure projection reads');
-assert.match(core, /function defaultPressureIterationsForScene\(value\)\s*\{\s*return 2;/, 'single simulator retains the two-iteration pressure default');
+assert.equal(normalizePressureIterationCount(undefined, 'flame'), 2, 'single simulator retains the two-iteration pressure default');
 assert.match(core, /normalizePressureStrategy/, 'volume core normalizes pressure strategy separately from raw iteration count');
 assert.match(core, /spatial_tiers/, 'volume core recognizes the spatial pressure tier route value');
 assert.match(core, /normalizePressureTierControls/, 'volume core normalizes pressure tier threshold controls');

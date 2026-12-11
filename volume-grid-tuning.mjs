@@ -2,7 +2,7 @@ import {fineGridPlan} from './volume-fine-grid.mjs';
 import {resolveWorldRegions} from './volume-region-controls.mjs';
 import {resolveGridHeight} from './volume-grid-shape.mjs';
 import {pressureResolutionPlan} from './volume-pressure-resolution.mjs';
-import {resolvePressureSolverConfig} from './volume-core.js';
+import {resolvePressureSolverConfig} from './volume-pressure-solver-config.mjs';
 
 // One planning operation shared by the inspector and runtime admission.
 export const GRID_TUNING_GROUPS = [
