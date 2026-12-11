@@ -1,6 +1,6 @@
 import {DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RGBAFormat} from '../lib/three.core.js';
 
-import {scrapeGrainMaterial} from './scrape-grain-material.mjs';
+import {ASH_GRAIN_REFERENCE_PITCH,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
@@ -16,9 +16,14 @@ function grain(x,z,mark,pitch) {
   }
   let [dx,dz] = mark.direction;
   if (dx < 0 || (dx === 0 && dz < 0)) {dx = -dx; dz = -dz;}
-  const across = (-dz*x+dx*z)/pitch, along = (dx*x+dz*z)/pitch;
+  const across = (-dz*x+dx*z)/ASH_GRAIN_REFERENCE_PITCH;
+  const along = (dx*x+dz*z)/ASH_GRAIN_REFERENCE_PITCH;
   const phase = 2*Math.PI*(across*1.15 + .10*Math.sin(along*1.4+across*.7));
-  const furrow = (.5+.5*Math.cos(phase)) ** 2;
+  // Fade to the mean of the squared cosine if coarse atlas texels cannot
+  // resolve this band. Measured imprints above keep their recorded samples.
+  const cyclesPerTexel = 1.23*pitch/(grainSamples*ASH_GRAIN_REFERENCE_PITCH);
+  const resolved = Math.max(0,Math.min(1,(.5-cyclesPerTexel)/.28));
+  const furrow = .375+(((.5+.5*Math.cos(phase)) ** 2)-.375)*resolved;
   return Math.round(255*(1-mark.strength*(.075+.23*furrow)));
 }
 
