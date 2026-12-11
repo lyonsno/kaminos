@@ -11,7 +11,7 @@ const write=()=>fs.writeFile(out+'/quadrature.json',JSON.stringify(report,null,2
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
  report.modules={};
- for(const file of ['scene-hybrid-radiance.mjs','fire-light-field-shadow.mjs','fire-shadow-filter.mjs','fire-source-quadrature.mjs','experiments/fire-shadow-sampling.experiment.mjs']){
+ for(const file of ['src/scene-hybrid-radiance.mjs','src/fire-light-field-shadow.mjs','src/fire-shadow-filter.mjs','src/fire-source-quadrature.mjs','experiments/fire-shadow-sampling.experiment.mjs']){
   const bytes=await fs.readFile(file),served=Buffer.from(await(await fetch(origin+'/'+file)).arrayBuffer());assert.deepEqual(bytes,served);report.modules[file]=createHash('sha256').update(bytes).digest('hex');
  }
  report.inputHash=createHash('sha256').update(await fs.readFile(store+'/scenes/'+sceneFile)).digest('hex');

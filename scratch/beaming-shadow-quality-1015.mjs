@@ -15,7 +15,7 @@ await write();let context,page;
 try{
  report.source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
  report.modules={};
- for(const name of ['scene-hybrid-radiance.mjs','fire-light-field-shadow.mjs','fire-shadow-filter.mjs','fire-shadow-quality.mjs','fire-shadow-sampling.mjs','experiments/fire-shadow-sampling.experiment.mjs']){
+ for(const name of ['src/scene-hybrid-radiance.mjs','src/fire-light-field-shadow.mjs','src/fire-shadow-filter.mjs','src/fire-shadow-quality.mjs','src/fire-shadow-sampling.mjs','experiments/fire-shadow-sampling.experiment.mjs']){
   const local=await fs.readFile(name),served=Buffer.from(await(await fetch(origin+'/'+name)).arrayBuffer());
   assert.deepEqual(served,local);report.modules[name]=createHash('sha256').update(local).digest('hex');
  }
