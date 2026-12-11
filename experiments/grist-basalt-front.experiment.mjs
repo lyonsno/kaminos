@@ -25,7 +25,8 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    root.add(tile);tiles.push(tile);
   }
   let sections,events,asset,disposed=false,pending=Promise.resolve(),status,controls={},exchangeButtons=[],exposure,coast,coastStatus,pristine;
-  const drags=[];
+  const drags=[],editing=new Set();
+  let queuedScrub=null;
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
    steps,events:events??[],exposure,coast,objectId:asset?.id??null});
@@ -47,12 +48,19 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    if(coastStatus)coastStatus.textContent=current.storm?coast.chippedColumns.length+' of '+basaltSeed.cells.length+' columns have shed a lip chip.':'Pristine ledges.';
    if(status){status.textContent=events.length?events.length+' neighbor exchanges through the full depth. First at section '+events[0].step+
     ' ('+events[0].closed.join('–')+' closes, '+events[0].opened.join('–')+' opens).':'The same pairs stay in contact through the full depth.';
-    for(const [key,el] of Object.entries(controls)){if(el.type==='checkbox')el.checked=current[key];else el.value=current[key];}}
+    for(const [key,el] of Object.entries(controls)){if(editing.has(key))continue;if(el.type==='checkbox')el.checked=current[key];else el.value=current[key];}}
   }
-  function change(delta){
+  function change(delta,scrubbing=false){
+   // Retain at most one unstarted preview behind the running GPU edit.
+   // A committed edit seals the previous preview, preserving call order.
+   if(scrubbing && queuedScrub){Object.assign(queuedScrub.delta,delta);return queuedScrub.job;}
+   const edit={delta:{...delta}};
+   queuedScrub=scrubbing?edit:null;
    const job=pending.then(async()=>{
+    if(queuedScrub===edit)queuedScrub=null;
     if(disposed)return;
-    const next={...current,...delta};validate(next);
+    const next={...current,...edit.delta};validate(next);
+    if(Object.keys(edit.delta).every(k=>next[k]===current[k]))return read();
     let history=sections,exchanges=events;
     if(next.load!==current.load||next.sidePreference!==current.sidePreference){
      history=await bake(next);if(disposed)return;exchanges=frontExchanges(history);
@@ -62,7 +70,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     const surface=reshape||next.storm!==current.storm||(next.storm>0&&next.bearing!==current.bearing)?await weather(source,next):null;
     if(disposed)return;
     sections=history;events=exchanges;pristine=source;current=next;paint(surface);updateInputs(current);record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
-   });pending=job.catch(()=>{});return job;
+   });edit.job=job;pending=job.catch(()=>{});return job;
   }
   function frame(){return session.setView({position:[4.7,6.6,6.2],target:[0,.55,0],fov:37});}
   function joint(side='above'){
@@ -78,7 +86,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    sections=await bake(current);events=frontExchanges(sections);pristine=sourceFor(current,sections,events);paint(await weather(pristine,current));
    asset=await session.attach(root,{owned:true,metadata:{type:'experiment',source:'grist-basalt-front',label:root.name}});frame();
   }catch(error){geometry.dispose();material.dispose();await session.dispose();throw error;}
-  return {read,operations:{configure:change,frame,inspectExchange:joint},
+  return {read,operations:{configure:change,scrub:delta=>change(delta,true),frame,inspectExchange:joint},
    mount({root:panel,document,invoke}){
     function control(key,label,type,help){
      const row=document.createElement('label'),el=document.createElement(type==='select'?'select':'input');
@@ -90,7 +98,14 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
       if(key!=='storm')el.max=key==='section'?steps:key==='bearing'?360:1;
       el.step=key==='section'||key==='bearing'?1:key==='storm'?.02:.05;
       el.setAttribute('aria-description',help);
-      drags.push(host.controls.installNumberDrag({input:el,grip:row,step:Number(el.step)}));
+      let startValue;
+      const submit=(op,value)=>invoke(op,{[key]:value}).catch(e=>{status.textContent=e.message;});
+      el.oninput=()=>{if(editing.has(key)&&el.classList.contains('scrubbing'))submit('scrub',el.valueAsNumber);};
+      el.addEventListener('pointercancel',()=>{
+       if(!disposed && editing.delete(key)){el.value=startValue;submit('configure',Number(startValue));}
+      });
+      drags.push(host.controls.installNumberDrag({input:el,grip:row,step:Number(el.step),
+       onStart:()=>{startValue=el.value;editing.add(key);},onEnd:()=>editing.delete(key)}));
      }
      el.onchange=()=>invoke('configure',{[key]:type==='checkbox'?el.checked:type==='number'?el.valueAsNumber:el.value}).catch(e=>{status.textContent=e.message;});
      controls[key]=el;panel.append(row);
