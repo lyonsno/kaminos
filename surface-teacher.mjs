@@ -31,9 +31,9 @@ export class SurfaceTeacher {
   const lightData=packLights(lights);
   if(triangles.some(t=>!Number.isSafeInteger(t.materialIndex)||t.materialIndex<0||t.materialIndex>=materials.length))throw Error('each triangle must address an existing material');
   const packed=buildTriangleVisibility(triangles).packGpu();
-  // The existing optical buffer has an optional tail of three finish records per
-  // authored face. Traversal still reads the compact, unchanged 3-vec4 triangles.
-  const finishCount=triangles.reduce((count,t)=>count+(t.finish?3:0),0);
+  // A finish adds three corner records. A translucent coating also stores
+  // its three optical depths and the index of the material seen through it.
+  const finishCount=triangles.reduce((count,t)=>count+(t.finish?3:0)+(t.coating?1:0),0);
   const materialData=new Float32Array((materials.length+finishCount)*8);
   materials.forEach((m,i)=>{
    const {frequency=0,contrast=0}=m.grain??{};
@@ -45,6 +45,13 @@ export class SurfaceTeacher {
   for(let i=0;i<packed.triangleCount;i++){
    const t=triangles[packed.triangleIndices[i]];
    packed.triangles[i*12+3]=t.materialIndex;
+   if(t.coating){
+    const {substrate,opticalDepth}=t.coating;
+    if(!t.finish||!Number.isSafeInteger(substrate)||substrate<0||substrate>=materials.length||
+       !finite3(opticalDepth)||opticalDepth.some(x=>x<0))throw Error('Coating needs a finish, substrate material and three nonnegative optical depths');
+    indices[i*12+11]=cursor;
+    materialData.set([...opticalDepth,substrate],cursor++*8);
+   }
    if(!t.finish)continue;
    if(t.finish.length!==3)throw Error('Surface finish needs three corners');
    indices[i*12+7]=cursor;

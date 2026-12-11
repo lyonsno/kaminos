@@ -1,6 +1,6 @@
 // Material chart coordinates and deposited volumes are in mm and mm³. Film and
 // tool depths are in µm normal to the substrate. The seed identifies one pass.
-export const recipe=Object.freeze({nx:129,nz:105,pitch:.05,solidFraction:.52,primer:12,
+export const recipe=Object.freeze({nx:129,nz:105,pitch:.05,solidFraction:.52,primer:12,pigmentLength:6,
   short:2,long:520,step:.013,stock:210,toolHalfWidth:.18,toolFlatRadius:.075});
 const {nx,nz,pitch}=recipe;
 export const width=(nx-1)*pitch, length=(nz-1)*pitch;

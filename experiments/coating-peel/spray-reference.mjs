@@ -21,19 +21,19 @@ function clip(face,level,above){
 // per face. The live pipeline instead classifies interpolated film thickness.
 export function referenceSource(surface,config){
   const drawn=makeCoupon(surface,{lights:null}),layers=[[],[],[]];
-  function emit(poly,layer){
+  function emit(poly,layer,translucent=false){
     for(let j=1;j+1<poly.length;j++){
       const corners=[poly[0],poly[j],poly[j+1]],vertices=corners.map(v=>v.p);
       const e=new Vector3().fromArray(vertices[1]).sub(new Vector3().fromArray(vertices[0]));
       const f=new Vector3().fromArray(vertices[2]).sub(new Vector3().fromArray(vertices[0]));
       if(e.cross(f).lengthSq()<1e-24)continue;
       const finish=corners.map(v=>{
-        const opacity=1-Math.exp(-Math.max(0,v.balance)/6);
-        const color=layer===2?materials[1].color.map((c,i)=>c+(materials[2].color[i]-c)*opacity):materials[layer].color;
+        const color=materials[layer].color;
         const normal=new Vector3(...v.n);if(normal.lengthSq()===0)normal.copy(e);
         return {color,uv:v.uv,normal:normal.normalize().toArray()};
       });
       layers[layer].push({a:vertices[0],b:vertices[1],c:vertices[2],materialIndex:layer,
+        ...(translucent?{coating:{substrate:1,opticalDepth:corners.map(v=>Math.max(0,v.balance)/recipe.pigmentLength)}}:{}),
         identity:config.long?'long-leveling':'short-leveling',surface:names[layer],finish,
         rest:corners.map(v=>[v.uv[0]*width,0,v.uv[1]*length])});
     }
@@ -49,11 +49,11 @@ export function referenceSource(surface,config){
       const vs=[0,1,2].map(n=>corners[g.index.getX(i+n)]);
       if(fixedLayer!==undefined){emit(vs,fixedLayer);continue;}
       const lo=Math.min(...vs.map(v=>v.balance)),hi=Math.max(...vs.map(v=>v.balance));
-      if(lo>0)emit(vs,2);
+      if(lo>0)emit(vs,2,true);
       else if(hi<=-recipe.primer)emit(vs,0);
       else if(hi<=0&&lo>-recipe.primer)emit(vs,1);
       else{
-        emit(clip(vs,0,true),2);
+        emit(clip(vs,0,true),2,true);
         emit(clip(clip(vs,0,false),-recipe.primer,true),1);
         emit(clip(vs,-recipe.primer,false),0);
       }

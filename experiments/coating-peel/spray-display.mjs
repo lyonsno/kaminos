@@ -61,7 +61,7 @@ export function makeCoupon(surface,lighting){
   const balance=attribute('coatBalance','float'), enamel=balance.greaterThan(1e-8), steel=balance.lessThanEqual(-primer+1e-8);
   const [metal,ground,paint]=layerColors.map(x=>color(new T.Color(x)));
   // Thin pigment transmits more of the primer. The interface itself is sharp.
-  const opacity=float(1).sub(balance.max(0).div(-6).exp());
+  const opacity=float(1).sub(balance.max(0).div(-recipe.pigmentLength).exp());
   m.colorNode=select(steel,metal,mix(ground,paint,opacity));
   m.roughnessNode=select(enamel,float(.19),select(steel,float(.32),float(.68)));
   m.metalnessNode=select(steel,float(.91),float(0));
@@ -74,7 +74,7 @@ export function makeCoupon(surface,lighting){
     for(let i=0;i<n;i++)for(const k of [2*i,2*i+1])rimUv.setXY(k,uv.getX(border[i]),uv.getY(border[i]));
     geom.setAttribute('uv',rimUv);
     geom.setIndex(ids);geom.setAttribute('position',attr);
-    const mat=new T.MeshStandardNodeMaterial({color:clr,roughness:[.36,.68,.19][layer],metalness:layer===0?.91:0,side:T.DoubleSide});
+    const mat=new T.MeshStandardNodeMaterial({color:clr,roughness:materials[layer].roughness,metalness:layer===0?.91:0,side:T.DoubleSide});
     mat.lightsNode=lighting.lights;
     const mesh=new T.Mesh(geom,mat);meshRoot.add(mesh);
     return mesh;

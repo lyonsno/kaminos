@@ -106,6 +106,12 @@ fn surfaceFinish(h:Hit,toEye:vec3<f32>)->Finish{
   let pigment=.52*grainNoise(p)+.33*grainNoise(p*2.87)+.15*grainNoise(p*6.71);
   albedo*=1.0+(pigment-.5)*2.0*m.optics.w;
  }
+ let coatingIndex=bitcast<u32>(tri.e2.w);
+ if(coatingIndex!=0u){
+  let coating=materials[coatingIndex].color;
+  let transmittance=exp(-max(0.0,dot(coating.xyz,w)));
+  albedo=mix(albedo,materials[u32(coating.w)].color.rgb,transmittance);
+ }
  m.color=vec4<f32>(clamp(albedo,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);
  return Finish(n,m);
 }
