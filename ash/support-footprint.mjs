@@ -39,15 +39,16 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
+    let anchorU=.5,anchorV=.5;
     let y = measuredContour ? sampleGrid(4*i+2,4*j+2) : sample(x,z);
     if(measuredContour && !Number.isFinite(y)) {
       y=-Infinity;
       for(const du of [-.25,.25])for(const dv of [-.25,.25]) {
         const hit=sampleGrid(4*i+2+4*du,4*j+2+4*dv);
-        if(Number.isFinite(hit)) y=Math.max(y,hit);
+        if(Number.isFinite(hit) && hit>y){y=hit;anchorU=.5+du;anchorV=.5+dv;}
       }
     }
-    if (Number.isFinite(y)) cells[i + j * width] = {i, j, x, z, y, thickness:0, closed:0, distance:Infinity, next:null};
+    if (Number.isFinite(y)) cells[i + j * width] = {i, j, x, z, y, anchorU, anchorV, thickness:0, closed:0, distance:Infinity, next:null};
   }
 
   function canTraverse(from, to, di, dj) {
