@@ -174,7 +174,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);
         const mark=candidate.mark ? exposedMark(candidate) : null;
-        const ceilingY=remainingCeiling(mark,candidate.thickness,k,quad.highestTop);
+        const ceilingY=remainingCeiling(mark,candidate.thickness,k);
         ashY=coatingHeight(quad,dx,dz,ceilingY);
       }
       const y = ashY <= ceiling ? ashY : baseY;

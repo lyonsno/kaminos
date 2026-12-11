@@ -245,3 +245,42 @@ test('fresh fallout fills a deep press without lowering its shoulder or a jump w
     near(f.volume(),(.04+added)*area);
   } finally {draw.dispose();}
 });
+
+test('a dusting covers metal exposed by a level scraper on a slope and survives a second shallower touch',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const pitch=.04, area=pitch**2, base=x=>.25+.25*(x-.1);
+  const f=createFlumpf({rail:null,poreFraction:.25,receivers:[
+    {id:'lip',minX:0,minZ:0,width:6,depth:6,pitch,sample:base},
+  ]});
+  f.depositColumn(.1,.1,.012*area);
+  const press=y=>stroke(f,[.1,.31,.1],[.1,y,.1]);
+  press(.25);
+  const x=.1125,z=.1025,bare=f.column(x,z).y;
+  assert.ok(Math.abs(bare-base(x))<1e-7);
+  f.depositColumn(x,z,.001*area);
+  const fresh=f.column(x,z).y;
+  assert.ok(fresh>bare+.000001,'new powder must appear above exposed metal');
+  const samples=[];
+  for(let i=0;i<23;i++)for(let j=0;j<17;j++) {
+    const x=.081+.038*i/22,z=.081+.038*j/16;
+    samples.push({x,z,prior:f.column(x,z).y});
+  }
+  const y=(fresh+bare)*.5;
+  press(y);
+  const draw=createSupportPatchSurface(), ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  try {
+    draw.update(f);draw.root.updateMatrixWorld(true);
+    for(const {x,z,prior} of samples) {
+      const expected=Math.max(base(x),Math.min(prior,y));
+      assert.ok(Math.abs(f.column(x,z).y-expected)<1e-6,'second touch changed untouched or bare material');
+      if(expected>base(x)+1e-6){
+        ray.ray.origin.set(x,1,z); const hit=ray.intersectObject(draw.root,true)[0];
+        assert.ok(hit && Math.abs(hit.point.y-expected)<1e-6,'drawn recoat disagrees with its receiving height');
+      }
+    }
+    const again=press(y);
+    near(again.removed+again.compacted,0);
+    near(f.volume(),.013*area);
+  } finally {draw.dispose();}
+});
