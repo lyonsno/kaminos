@@ -430,3 +430,8 @@ if __name__ == "__main__":
         raise ValueError("Invalid continuation job ID")
     write(Path(sys.argv[1]) / (job + ".json"), descriptor)
     print(json.dumps({"job_id": job, "registered": True}))
+
+
+def ablation_store():
+    from ablation_collections import AblationStore
+    return AblationStore(library_root())

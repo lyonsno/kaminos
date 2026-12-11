@@ -4,7 +4,10 @@ export async function mountTrainPanel(host) {
   host.dataset.mounted = 'true';
   const prefix = host.id ? host.id + '-' : '';
   host.classList.add('training-panel');
-  host.innerHTML = `<h1>Training checkpoints</h1>
+  host.innerHTML = `<h1>Train</h1>
+<section><h2>Ablation examples</h2><p>Define a behavior and mark replies in a Qwen conversation. Save examples for discovery or held-out evaluation.</p>
+<a href="./train-collect.html" data-control="collect">Open example collections →</a></section>
+<dialog class="ablation-dialog" data-control="collector" aria-label="Ablation examples"></dialog>
 <section hidden data-control="adapters"><h2>Trained chat adapters</h2><div data-control="adapter-list"></div></section>
 <section><h2><label for="${prefix}library">Local checkpoint library</label></h2>
 <select data-control="library" id="${prefix}library"></select> <button data-control="refresh" id="${prefix}refresh">Refresh</button><p data-control="registration" id="${prefix}registration" role="status"></p>
@@ -19,6 +22,22 @@ export async function mountTrainPanel(host) {
 <section><details><summary>Inspect an external checkpoint</summary>
 <label for="${prefix}file">Checkpoint JSON</label> <input type="file" data-control="file" id="${prefix}file" accept=".json,application/json"><output data-control="preview" id="${prefix}preview" aria-live="polite"></output></details></section>`;
   const el = name => host.querySelector('[data-control="' + name + '"]');
+  const dialog=el('collector');
+  function openCollector() {
+    if(dialog.open)return;
+    const frame=document.createElement('iframe');frame.title='Ablation example collections';
+    frame.src='./train-collect.html?embedded=1';dialog.append(frame);dialog.showModal();
+  }
+  el('collect').onclick=event=>{
+    if(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)return;
+    event.preventDefault();openCollector();
+  };
+  window.addEventListener('message',event=>{
+    if(event.origin===location.origin && event.source===dialog.querySelector('iframe')?.contentWindow
+      && event.data==='kaminos.ablation.close')dialog.close();
+  });
+  dialog.addEventListener('close',()=>dialog.replaceChildren());
+  if(new URLSearchParams(location.search).get('collect')==='1')openCollector();
   const endpoint = './api/train/library';
   let selected, current, busy = false, version = 0;
   const number = value => Number.isFinite(value) ? value.toPrecision(6) : 'Unavailable';

@@ -56,12 +56,23 @@ export function createQwenTextChat({ model, tokenizer, capacity, systemPrompt = 
       });
       await publish(decoder.end());
       transcript = [...ids, ...result.tokenIds, result.stopTokenId ?? end];
-      const turn = { user:text, assistant:answer, ...result };
+      const turn = { user:text, assistant:answer, inputLength:ids.length, ...result };
       turns.push(turn);
       return { ...result, text:answer };
     } finally { busy = false; }
   }
   return { send,
+    captureTurn(index) {
+      const turn = turns[index];
+      if (!Number.isSafeInteger(index) || index < 0 || !turn) throw new RangeError('Choose a completed reply');
+      const messages = [{role:'system', content:systemPrompt}];
+      for (const previous of turns.slice(0,index)) {
+        messages.push({role:'user',content:previous.user}, {role:'assistant',content:previous.assistant});
+      }
+      messages.push({role:'user',content:turn.user});
+      return {messages, inputIds:transcript.slice(0,turn.inputLength), reply:turn.assistant,
+        replyIds:[...turn.tokenIds], finishReason:turn.finishReason, stopTokenId:turn.stopTokenId};
+    },
     async reset({systemPrompt: nextSystemPrompt = systemPrompt} = {}) {
       if (closed) throw new Error('chat is closed');
       if (busy) throw new Error('chat is busy');

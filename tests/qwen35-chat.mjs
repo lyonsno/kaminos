@@ -25,3 +25,17 @@ test('new system instruction resets conversation state without reloading model w
  await assert.rejects(chat.reset({systemPrompt:42}),/systemPrompt/);assert.equal(chat.snapshot().turns.length,1);
  await chat.dispose();await assert.rejects(chat.reset(),/closed/);
 });
+test('a marked reply retains exactly the input seen at that turn, even after a follow-up',async()=>{
+ const f=fixture(), chat=chatApi.createQwenTextChat({model:f.model,tokenizer:token,capacity:2048,systemPrompt:'S'});
+ await chat.send({text:'First',maxNewTokens:1});
+ const before=chat.snapshot();
+ await chat.send({text:'Second',maxNewTokens:1});
+ assert.equal(typeof chat.captureTurn,'function','chat must expose the observed turn boundary');
+ const first=chat.captureTurn(0), second=chat.captureTurn(1);
+ assert.deepEqual(first.inputIds,f.calls[0]);
+ assert.deepEqual(first.replyIds,[0]);
+ assert.deepEqual(second.inputIds,[...before.tokenIds,...f.calls[1].slice(2)]);
+ assert.deepEqual(second.messages.map(t=>t.role),['system','user','assistant','user']);
+ assert.equal(second.reply,'fox');
+ await chat.reset(); assert.throws(()=>chat.captureTurn(0)); await chat.dispose();
+});

@@ -6,7 +6,7 @@ import { createQwenTextChat } from './pup-text.js';
 
 // Standalone model example owns its device. Embedding apps instead pass their
 // loaded adapter/control directly to createQwenTextChat.
-export async function loadChatExample({ manifestUrl, manifestSha256, modelUrl, trainedAdapter, systemPrompt, onProgress, signal } = {}) {
+export async function loadChatExample({ manifestUrl, manifestSha256, modelUrl, trainedAdapter, requireBaseQwen = false, systemPrompt, onProgress, signal } = {}) {
   let device, control, model, chat;
   const errors = [];
   const dispose = async () => {
@@ -22,6 +22,9 @@ export async function loadChatExample({ manifestUrl, manifestSha256, modelUrl, t
     const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
     if(digest!==manifestSha256) throw Error('Model manifest identity mismatch');
     const manifest=JSON.parse(new TextDecoder().decode(bytes));
+    if(requireBaseQwen && (trainedAdapter || manifest.source?.baseRole!=='qwen' || !manifest.source?.sourceRevision)){
+      throw Error('Collection needs the native Qwen3.5-9B base package with its source revision. Check the qwen35 installation in Kaminos.');
+    }
     const adapter=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'});
     if(!adapter) throw Error('WebGPU unavailable');
     device=await adapter.requestDevice();

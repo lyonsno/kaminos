@@ -4665,6 +4665,32 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_klein_weight(urlparse(self.path).path)
         return super().do_HEAD()
 
+    def handle_ablation_collection(self, write=False):
+        from training_workspace import ablation_store
+        import sqlite3
+        host = self.headers.get("Host", "")
+        if not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host) or self.client_address[0] not in {"127.0.0.1", "::1"}:
+            return self.send_json({"error": "Open Train on localhost"}, 403)
+        try:
+            store = ablation_store()
+            if write:
+                if self.headers.get("Origin") != "http://" + host or self.headers.get_content_type() != "application/json":
+                    return self.send_json({"error": "Save from the local Train page"}, 403)
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0:
+                    raise ValueError("Missing collection request")
+                request = json.loads(self.rfile.read(length))
+                key = store.change(request)
+                return self.send_json({"id": key})
+            args = parse_qs(urlparse(self.path).query)
+            if "id" in args:
+                return self.send_json(store.collection(args["id"][0]))
+            return self.send_json({"collections": store.index()})
+        except (KeyError, ValueError, TypeError, sqlite3.IntegrityError) as error:
+            return self.send_json({"error": str(error)}, 400)
+        except (OSError, sqlite3.Error) as error:
+            return self.send_json({"error": str(error)}, 500)
+
     def handle_training_workspace(self, resume=False, library=False):
         import training_workspace as training
         host = self.headers.get("Host", "")
@@ -4710,6 +4736,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/ablation":
+            return self.handle_ablation_collection(write=False)
         if parsed.path == "/api/train/library":
             return self.handle_training_workspace(library=True)
         if parsed.path == "/api/train/checkpoint":
@@ -4847,6 +4875,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/train/ablation":
+            return self.handle_ablation_collection(write=True)
         if parsed.path == "/api/train/library":
             return self.handle_training_workspace(resume=True, library=True)
         if parsed.path == "/api/train/checkpoint":

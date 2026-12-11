@@ -15,3 +15,6 @@
 .training-panel table { border-collapse:collapse; }
 .training-panel th,.training-panel td { text-align:left; padding:.3rem .7rem .3rem 0; }
 .training-panel output { display:block; overflow-wrap:anywhere; }
+
+.training-panel .ablation-dialog{padding:0;border:1px solid #50605e;background:#111618;width:min(1240px,96vw);height:92vh;max-height:96vh;border-radius:8px}
+.ablation-dialog::backdrop{background:#070c10cc}.training-panel .ablation-dialog iframe{width:100%;height:100%;display:block;border:0}

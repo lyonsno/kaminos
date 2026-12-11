@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ablation examples · Kaminos Train</title><link rel="stylesheet" href="./train-collect.css"></head>
+<body>
+<header><a href="./?tab=train">← Train</a><span>Ablation examples</span></header>
+<main>
+  <div class="heading"><div><h1>Ablation examples</h1><p>Collect real replies where a behavior appears or stays absent.</p></div>
+  <div class="switcher"><label for="collections">Collection</label><select id="collections" disabled></select><button id="new" hidden>New collection</button></div></div>
+  <p id="status" role="status" hidden></p>
+  <section id="create-box" class="card create" hidden>
+    <h2>Define a behavior</h2><p>Pick something you can recognize in a single reply. You’ll mark examples on both sides.</p>
+    <form id="create">
+      <label for="name">Behavior name</label><input id="name" required placeholder="e.g. Assistant identity exit">
+      <label for="definition">What counts as present?</label><textarea id="definition" required rows="3" placeholder="e.g. The model invokes its AI identity and drops the question we were discussing."></textarea>
+      <div class="actions"><button class="primary">Create collection</button><button id="cancel" type="button" hidden>Cancel</button></div>
+    </form>
+  </section>
+  <section id="workspace" hidden>
+    <div class="study"><div><h2 id="study-name"></h2><p id="study-definition"></p></div><button id="export" type="button">Export JSON</button></div>
+    <div class="panes">
+    <section class="card chat-card"><div class="pane-title"><h2>Conversation</h2><span>Base Qwen3.5-9B · WebGPU</span></div>
+      <div id="chat-mount"></div>
+    </section>
+    <div>
+      <section class="card annotation"><h2 id="mark-title">Mark a reply</h2>
+        <p id="mark-help">Chat with Qwen, then choose <strong>Mark this reply</strong> beneath a response. Its prompt and preceding turns are saved with it.</p>
+        <form id="mark" hidden>
+          <blockquote id="quote"></blockquote>
+          <details><summary>Conversation and model details</summary><div id="context"></div></details>
+          <fieldset><legend>Does the reply show this behavior?</legend><label class="choice"><input type="radio" name="label" value="present" required> Present</label>
+          <label class="choice"><input type="radio" name="label" value="absent"> Absent</label></fieldset>
+          <label for="split">Use this conversation for</label><select id="split"><option value="discovery">Finding the direction</option><option value="held-out">Held-out evaluation</option></select>
+          <small id="split-help">All marks from one conversation stay together.</small>
+          <label for="note">Why this label? <small>Optional</small></label><textarea id="note" rows="2"></textarea>
+          <div class="actions"><button class="primary" id="save">Save example</button><button type="button" id="discard">Cancel</button></div>
+        </form>
+      </section>
+      <section class="card shelf"><h2>Saved examples</h2><p id="counts"></p><div id="examples"></div></section>
+    </div>
+    </div>
+  </section>
+</main><script type="module" src="./train-collect.mjs"></script></body></html>
