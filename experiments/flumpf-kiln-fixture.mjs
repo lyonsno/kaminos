@@ -1,4 +1,4 @@
-import {BackSide, Box3, DoubleSide, Group, Matrix3, Matrix4, Ray, Vector3} from '../lib/three.core.js';
+import {BackSide, Box3, DoubleSide, Group, LatheGeometry, CylinderGeometry, Mesh, MeshStandardMaterial, Vector2, Matrix3, Matrix4, Ray, Vector3} from '../lib/three.core.js';
 import {MeshBVH} from '../lib/three-mesh-bvh.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
@@ -84,15 +84,49 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
   };
 }
 
-export async function makeKilnFixture(group) {
+// Prepared stockroom meshes. The same triangles receive the ash and draw the metal.
+const paver='1c1f01cb2529be7a4e0100d55f5df0817ab34958eb0b1d4f2a33bcaa0487b52d';
+const grate='855168abd6c6a713ac2f9e844a3594a33d54db712ab9235ea35ca3ddcf03ed15';
+const yardPlacements=[
+  [kiln,'Refractory kiln',2.45,0,-.62,0,0],
+  [trough,'Steel half-pipe',1.75,-1.92,-.20,0,1.25],
+  [elbow,'Trough return',.92,-2.04,.97,0,-.34],
+  [timber,'Timber stock',1.65,2.1,-.75,0,.13],
+  [timber,'Short offcut',1.13,2.35,-.28,0,.28],
+  [grate,'Cast-iron drain grate',.94,-1.38,1.64,0,-.11],
+  [paver,'Clinker hearthstone',1.06,-.38,.89,0,.04],
+  [paver,'Clinker hearthstone II',.88,.63,.94,0,-.06],
+];
+
+// An open bowl on trunnions, blocked out from the library's pouring-crucible
+// reference. Its inner floor, rolled lip and uprights all receive fallout.
+function crucibleStandIn(){
+  const root=new Group();
+  const ceramic=new MeshStandardMaterial({color:0x9d6044,roughness:.87});
+  const iron=new MeshStandardMaterial({color:0x47443f,roughness:.68,metalness:.45});
+  const profile=[[0,.20],[.16,.20],[.26,.30],[.34,.61],[.355,.64],[.355,.66],
+    [.313,.66],[.307,.62],[.228,.32],[.135,.245],[0,.245]].map(([r,y])=>new Vector2(r,y));
+  root.add(new Mesh(new LatheGeometry(profile,48),ceramic));
+  for(const x of [-.40,.40]){
+    const post=new Mesh(new CylinderGeometry(.027,.039,.59,16),iron);
+    post.position.set(x,.295,0);root.add(post);
+    const pin=new Mesh(new CylinderGeometry(.028,.028,.14,16),iron);
+    pin.rotation.z=Math.PI/2;pin.position.set(x*.88,.54,0);root.add(pin);
+  }
+  root.position.set(1.78,0,.92);root.name='Pouring crucible · stand-in';
+  return root;
+}
+
+export async function makeKilnFixture(group, yard=false) {
+  const layout=yard ? yardPlacements : placements;
   const sourceMeshes = new Map(), trees = new Map();
   const receivers = [], emission = [];
   const loader = new GLTFLoader();
   try {
-    for (const asset of new Set(placements.map(row=>row[0]))) {
+    for (const asset of new Set(layout.map(row=>row[0]))) {
       sourceMeshes.set(asset,(await loader.loadAsync(assetURL(asset))).scene);
     }
-    for (const [asset,id,span,x,z,lift,yaw] of placements) {
+    for (const [asset,id,span,x,z,lift,yaw] of layout) {
       const root = new Group();
       root.name = id;
       const src = sourceMeshes.get(asset).clone(true);
@@ -116,10 +150,16 @@ export async function makeKilnFixture(group) {
       });
       group.add(root);
     }
+    if(yard){
+      const root=crucibleStandIn();root.updateMatrixWorld(true);
+      const bounds=new Box3().setFromObject(root);
+      receivers.push(receivingSurface(root,root.name,bounds,.035,trees));
+      group.add(root);
+    }
   } catch (error) {
     for (const source of sourceMeshes.values()) disposeOwnedSceneTree(source,[]);
     throw error;
   }
-  const kilnCount = placements.filter(([asset]) => asset === kiln).length;
+  const kilnCount = layout.filter(([asset]) => asset === kiln).length;
   return {receivers, emission, kilnCount, partCount:receivers.length-kilnCount, kilnAsset:kiln};
 }

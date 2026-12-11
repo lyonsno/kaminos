@@ -699,3 +699,16 @@ test('a dusted flat fitting leaves shifted bores open to falling ash and the vie
     }finally{draw.dispose();}
   }
 });
+
+test('the coat follows a small round flange between the boundary probes',()=>{
+  const pitch=.04, x=.063, z=.058, radius=.013;
+  const sample=(u,v)=>Math.hypot(u-x,v-z)<=radius ? .24 : -Infinity;
+  const f=createFlumpf({rail:null,receivers:[{id:'flange',pitch,minX:0,minZ:0,width:3,depth:3,measuredContour:true,sample}]});
+  for(let k=0;k<80;k++) {
+    const a=2*Math.PI*(k+.31)/80;
+    for(const sign of [-1,1]){
+      const r=radius+sign*pitch/160;
+      assert.equal(f.column(x+r*Math.cos(a),z+r*Math.sin(a)).support,sign<0?'footprint':'floor','round outer rim at '+k+' side '+sign);
+    }
+  }
+});
