@@ -6,6 +6,7 @@ import {frontSurface,frontExchanges} from '../earth-gpu/junction-section.mjs';
 
 const sourceRevision='57a50eb6ba119c2baa5cd6a269714fbc3c153ede';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
+const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
 const defaults={section:64,load:.55,sidePreference:.45,terraced:true,tiled:false,mode:'Basalt',storm:0,bearing:30};
 function validate(settings){
  for(const k of ['load','sidePreference'])if(!Number.isFinite(settings[k])||settings[k]<0||settings[k]>1)throw Error('Expected '+k+' between zero and one');
@@ -15,10 +16,19 @@ function validate(settings){
 }
 export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
  async create({host,inputs={},updateInputs,record}){
-  const {view,...settings}=inputs;
+  const {view,transform,...settings}=inputs;
   let current={...defaults,...settings};validate(current);
-  const session=await host.scene.open(),device=host.scene.renderer().backend.device;
   const root=new THREE.Group();root.name='Grist · coastal basalt';
+  if(transform!==undefined){
+   if(!finiteVector(transform?.position,3)||!finiteVector(transform?.quaternion,4)||!finiteVector(transform?.scale,3)
+    ||transform.scale.some(value=>value===0)||Math.abs(Math.hypot(...transform.quaternion)-1)>1e-5){
+    throw Error('Invalid coastal basalt transform');
+   }
+   root.position.fromArray(transform.position);
+   root.quaternion.fromArray(transform.quaternion);
+   root.scale.fromArray(transform.scale);
+  }
+  const session=await host.scene.open(),device=host.scene.renderer().backend.device;
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,metalness:.01});
   let geometry=new THREE.BufferGeometry();
   const tiles=[];
@@ -29,9 +39,10 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   let sections,events,asset,disposed=false,pending=Promise.resolve(),seating,exposure,coast,pristine,syncControls=()=>{};
   const drags=[];
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
+  const readTransform=()=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
-   steps,events:events??[],exposure,coast,sourceRevision,objectId:asset?.id??null});
-  const snapshotInputs=()=>({...current,view:session.readView()});
+   steps,events:events??[],exposure,coast,sourceRevision,transform:readTransform(),objectId:asset?.id??null});
+  const snapshotInputs=()=>({...current,transform:readTransform(),view:session.readView()});
   const save=()=>updateInputs(snapshotInputs());
   function sourceFor(settings,history,exchanges){
    return frontSurface(basaltSeed,history,{...settings,identities:settings.mode==='Column identity',
