@@ -5,6 +5,7 @@ import {clipFace,coatingFaces,coatingCorners,coatingHeight,coatingTop,coatingTri
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
+import {contourSubcell} from './receiver-contour.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
 import {applyDepositFringe,depthCoverage,footprintCoverage,FLOOR_COVERAGE_TAG,floorDepthBias} from './deposit-fringe.mjs';
@@ -87,7 +88,7 @@ function makeFootprintSurface(surface,showHistory) {
       | (west && south && !sw ? 16 : 0) | (east && south && !se ? 32 : 0)
       | (west && north && !nw ? 64 : 0) | (east && north && !ne ? 128 : 0);
     const quad = surface.coating(cell), corners = quad.positions;
-    const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.area)*(1-surface.poreFraction)/surface.poreFraction : 0;
+    const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = surface.exposedMark(cell);
     const imprint = mark?.strength>0 ? mark.imprint : null;
     const physicalCut=unfilledCut(mark?.imprint,cell.thickness)>0;
@@ -96,8 +97,8 @@ function makeFootprintSurface(surface,showHistory) {
       const k = j*n+i;
       const ceiling=remainingCeiling(mark,cell.thickness,k);
       const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
-      const vertex = (u,v) => {
-        const y=coatingHeight(quad,u,v,ceiling);
+      const vertex = (u,v,face=null) => {
+        const y=face ? face.h : coatingHeight(quad,u,v,ceiling);
         positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
         let scale=1;
         if (ceiling!==Infinity) {
@@ -108,7 +109,8 @@ function makeFootprintSurface(surface,showHistory) {
         // Preserve a thin isolated coating at its own centre, taper to the shared corners.
         const weight = 1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
         const density = (across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
-        coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
+        if (face) coverage.push(depthCoverage(y-face.base),0,0,0);
+        else coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
         if (surface.poreFraction) packing.push(degree);
         if (showHistory) {
           colors.push(tint,tint,tint);
@@ -116,6 +118,16 @@ function makeFootprintSurface(surface,showHistory) {
         }
         return positions.length/3-1;
       };
+      if(quad.faces){
+        const cuts=Array.isArray(ceiling) ? ceiling : [{cap:ceiling,remaining:1}];
+        for(const polygon of contourSubcell(quad.faces,i,j,n))for(const face of coatingFaces(polygon,cuts)){
+          if(face.length<3 || face.every(p=>p.h<=p.base))continue;
+          const start=positions.length/3;
+          for(const p of face)vertex(p.u,p.v,p);
+          for(let t=2;t<face.length;t++)indices.push(start,start+t-1,start+t);
+        }
+        continue;
+      }
       if (ceiling!==Infinity) {
         const points=coatingCorners(quad,i,j);
         for (const ids of coatingTriangles(i,j)) appendPressedFace(indices,vertex,ids.map(id=>points[id]),ceiling);
@@ -176,6 +188,11 @@ function railSampleAxis(index, count, extent, field) {
 function makeSurface(field, support, i, j) {
   const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j);
   if (!tile) return null;
+  if(tile.vAxis){
+    const coverage=[];
+    for(const h of tile.heights)coverage.push(depthCoverage(h),0,0,0);
+    return geometryFor(tile.positions,tile.indices,coverage,tile.packing);
+  }
   const {nu,nv} = tile;
   const stride=nu+1, sampleStride=nu+4;
   const sampleIndex=(x,z)=>x+2+(z+2)*sampleStride;

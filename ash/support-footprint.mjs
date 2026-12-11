@@ -1,6 +1,8 @@
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
-import {coatingHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
+import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
+
+import {sampleReceiverContour,coatContour,contourAt} from './receiver-contour.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -11,7 +13,7 @@ export function pipeFootprintDepth(axialClearance, radius, angle) {
   return ashRepose * Math.max(0, Math.min(axialClearance, radius * (1 - Math.abs(Math.sin(angle)))));
 }
 
-export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample},poreFraction=0) {
+export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample, measuredContour=false},poreFraction=0) {
   if (typeof id !== 'string' || !id || !Number.isFinite(pitch) || pitch <= 0 ||
       ![minX,minZ].every(Number.isFinite) || ![width,depth].every(n => Number.isSafeInteger(n) && n > 0) ||
       typeof sample !== 'function') throw Error('Invalid ash receiving footprint');
@@ -28,7 +30,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
-    const y = sample(x, z);
+    let y = sample(x, z);
+    if(measuredContour && !Number.isFinite(y)) {
+      y=-Infinity;
+      for(const du of [-.25,.25])for(const dv of [-.25,.25]) {
+        const hit=sample(x+du*pitch,z+dv*pitch);
+        if(Number.isFinite(hit)) y=Math.max(y,hit);
+      }
+    }
     if (Number.isFinite(y)) cells[i + j * width] = {i, j, x, z, y, thickness:0, closed:0, distance:Infinity, next:null};
   }
 
@@ -110,7 +119,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   function geometry(cell) {
     if (cell.quad) return cell.quad;
     const positions = [], bare = [];
-    let atMargin=false;
+    let atMargin=false, nearLip=false;
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
       let base = 0, thickness = 0, samples = 0, wet = 0, sloped = false;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
@@ -133,6 +142,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         // A ray beyond the lip can hit a lower shelf. Stay on this sheet.
         if (Number.isFinite(hit) && Math.abs(hit-base)<=.8*pitch) base=hit;
       }
+      nearLip ||= samples<4;
       const exposed=wet<4;
       atMargin ||= exposed;
       bare.push(Math.fround(base));
@@ -146,6 +156,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       ? Math.max(0,envelope-(top[1]-bare[1]+top[2]-bare[2])*.5) : 0;
     const highestTop=Math.max(...top,(top[1]+top[2])*.5+crown);
     cell.quad = {positions,bare,top,crown,envelope,highestTop};
+    if(measuredContour) {
+      if(cell.contour===undefined)cell.contour=nearLip ? sampleReceiverContour(cell,pitch,sample) : null;
+      if(cell.contour) {
+        cell.quad.faces=coatContour(cell.contour,cell.quad);
+        for(const tri of cell.quad.faces) for(const p of tri)
+          cell.quad.highestTop=Math.max(cell.quad.highestTop,p.top);
+      }
+    }
     return cell.quad;
   }
 
@@ -168,14 +186,16 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
       // Both surfaces share the triangulation. A center-height sample is
       // unable to represent either half of a sloped cell.
-      const baseY = triangleHeight(bare,dx,dz);
+      const face=quad.faces && contourAt(quad.faces,dx,dz);
+      if(quad.faces && !face)continue;
+      const baseY = face ? face.base : triangleHeight(bare,dx,dz);
       let ashY=baseY;
       if (candidate.thickness) {
         const sub = f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
         const k=sub(dz)*imprintSide+sub(dx);
         const mark=candidate.mark ? exposedMark(candidate) : null;
         const ceilingY=remainingCeiling(mark,candidate.thickness,k);
-        ashY=coatingHeight(quad,dx,dz,ceilingY);
+        ashY=face ? cutHeight(face.top,baseY,ceilingY) : coatingHeight(quad,dx,dz,ceilingY);
       }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
@@ -183,7 +203,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return hit;
   }
 
+  function cellArea(cell) {
+    if(measuredContour && cell.contour===undefined) geometry(cell);
+    return area*(cell.contour?.fraction??1);
+  }
   function land(cell, volume, closed=0) {
+    const area=cellArea(cell);
+    if(!area)return 0;
     let limit = ashRepose * cell.distance;
     if (cell.next.i !== undefined && !cell.drop) {
       const neighborTop = cell.next.y + cell.next.thickness;
@@ -208,7 +234,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const depth = Math.min(cell.thickness,excess*.5);
         const closed=cell.closed*(depth/cell.thickness);
         change(cell,-depth,-closed);
-        const volume=depth*area;
+        const volume=depth*cellArea(cell);
         const retained=land(neighbor,volume,closed);
         if (volume>retained) spill(neighbor,volume-retained,closed*((volume-retained)/volume));
       }
@@ -225,7 +251,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, width, area, poreFraction, neighbors, land, contact, relax,
+    id, pitch, width, area, cellArea, poreFraction, neighbors, land, contact, relax,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
@@ -241,7 +267,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       }
       // Every collision in the stroke samples the same pre-contact surface.
       for (const {cell,result} of touched) {
-        const cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
+        const area=cellArea(cell), cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
         const part=packingRate ? partitionCut(cell.thickness*area,volume,cell.closed/(cell.thickness*area),poreFraction,
           packingRate(cell.x,cell.z,cell.y,pitch)) : {collapsed:0,carried:0};
         change(cell,-cutDepth,part.collapsed-part.carried);
