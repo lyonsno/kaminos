@@ -2,8 +2,16 @@
 // draws it. Keep thickness and the contact solver in their original units.
 import {TSL} from '../lib/three.webgpu.js';
 
+// Raised-receiver bits encode exposed sides and missing diagonal neighbors.
+// A missing diagonal is flagged only between two present sides, so 255 is
+// unavailable to a raised cell. Floor vertices use that byte to identify their
+// receiver plane without another vertex attribute or a separate draw.
+export const FLOOR_COVERAGE_TAG=255;
+const opaqueDepth=.003;
+export const floorDepthBias=.00005;
+
 export function depthCoverage(depth) {
-  const t = Math.max(0, Math.min(1, depth / .003));
+  const t = Math.max(0, Math.min(1, depth / opaqueDepth));
   return Math.round(255 * t * (2 - t));
 }
 
@@ -27,9 +35,17 @@ export function applyDepositFringe(material) {
   material.maskNode = Fn(() => {
     const keep = bool(true).toVar();
     const span = fwidth(positionLocal).length().toVar();
-    If(data.x.lessThan(.999).or(data.w.greaterThan(0)), () => {
+    const floor=data.w.greaterThan((FLOOR_COVERAGE_TAG-.5)/255);
+    const raisedEdge=data.w.greaterThan(0).and(floor.not());
+    If(data.x.lessThan(.999).or(raisedEdge), () => {
       const cover = data.x.toVar();
-      If(data.w.greaterThan(0), () => {
+      If(floor, () => {
+        // The blurred outline describes grains at the plate. Where the
+        // reconstructed flank still has depth, it also covers the receiver.
+        const t=positionLocal.y.sub(floorDepthBias).div(opaqueDepth).clamp(0,1);
+        cover.assign(cover.max(t.mul(float(2).sub(t))));
+      });
+      If(raisedEdge, () => {
         // A coating ends inside its last supported cell. Fillet exposed
         // corners in the fragment; two adjacent deposits share an open edge.
         const flags = data.w.mul(255).round().toUint();
