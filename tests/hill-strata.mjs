@@ -69,7 +69,9 @@ test('the whole-ledge reference lets intact bedding deform under redistributed l
 });
 
 test('force from a falling fragment reaches the attached rock it actually touches', () => {
-  const run=ledge.ledgeHistory();
+  const pair=ledge.compareLedge({location:6}),run=pair.local;
+  assert.deepEqual(run.rest,pair.whole.rest);
+  assert.ok(run.events.some(e=>e.contactReleased.length>0),'rockfall must dislodge another attached panel at unchanged excavation depth');
   assert.ok(run.events.some(e=>e.loadedByContact?.length>0), 'no measured reaction from a falling piece reached attached mechanics');
   assert.ok(run.events.every(e=>(e.loadedByContact??[]).every(id=>e.contactSolved.includes(id))));
 });
@@ -98,7 +100,14 @@ test('each admitted resting fragment has held a supported quiet pose over the pr
       if(history.length>90)history.shift();
       histories.set(body,history);
     }
-    return step.apply(this,args);
+    const value=step.apply(this,args);
+    for(const c of this.contacts){
+      if(!c.enabled)continue;
+      const tangentForce=Math.hypot(...c.tangents.map(t=>t.multiplier));
+      assert.ok(tangentForce<=this.defaultContactMaterial.friction*Math.max(0,c.multiplier)+1e-6,
+        'a manifold exerted friction without corresponding normal pressure');
+    }
+    return value;
   };
   C.Body.prototype.sleep=function(){
     const history=histories.get(this);
@@ -106,8 +115,11 @@ test('each admitted resting fragment has held a supported quiet pose over the pr
       const [pos,q]=history[0],rot=this.quaternion;
       const dot=q.x*rot.x+q.y*rot.y+q.z*rot.z+q.w*rot.w;
       const swept=this.position.distanceTo(pos)+2*this.boundingRadius*Math.sqrt(Math.max(0,1-dot*dot));
-      const supported=this.world.contacts.some(c=>c.enabled&&c.multiplier>0&&
-        ((c.bi===this&&c.ni.y<-.25)||(c.bj===this&&c.ni.y>.25)));
+      const supported=this.world.contacts.some(c=>{
+        if(!c.enabled||!(c.multiplier>0))return false;
+        const vertical=c.tangents.reduce((f,t)=>f+t.t.y*t.multiplier,c.ni.y*c.multiplier);
+        return (c.bi===this&&vertical<0)||(c.bj===this&&vertical>0);
+      });
       admitted.push({swept,supported,samples:history.length});
       histories.delete(this);
     }
@@ -120,4 +132,10 @@ test('each admitted resting fragment has held a supported quiet pose over the pr
     // Two observations may lie on opposite sides of that anchor.
     assert.ok(x.samples===90&&x.supported&&x.swept<=.00601,JSON.stringify(x));
   }
+});
+
+test('the broad failing front reaches a supported resting deposit on the inclined bench', () => {
+  const run=ledge.ledgeHistory({reach:15,depth:5});
+  assert.ok(run.released.length>0);
+  assert.deepEqual(run.deposit.flatMap(b=>b.ids).sort((a,b)=>a-b),[...run.released].sort((a,b)=>a-b));
 });

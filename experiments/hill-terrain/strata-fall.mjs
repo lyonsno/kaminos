@@ -13,12 +13,70 @@ function sweptDistance(body, anchor) {
   return body.position.distanceTo(anchor.position)+2*body.boundingRadius*Math.sqrt(Math.max(0,1-dot*dot));
 }
 
+// Keep Cannon's actual manifold and two tangents together. Its default
+// friction limit uses body weight per contact, even on an unloaded side wall.
+class RockNarrowphase extends C.Narrowphase {
+  createFrictionEquationsFromContact(normal,out) {
+    const start=out.length,created=super.createFrictionEquationsFromContact(normal,out);
+    normal.tangents=created?[out[start],out[start+1]]:[];
+    return created;
+  }
+}
+
+// The deposit world contains contact constraints only. Project the two
+// tangential impulses onto the Coulomb disk of their current normal impulse.
+class RockContactSolver extends C.Solver {
+  solve(dt,world) {
+    for(const body of world.bodies){
+      body.updateSolveMassProperties();body.vlambda.setZero();body.wlambda.setZero();
+    }
+    const contacts=this.equations.filter(eq=>eq instanceof C.ContactEquation);
+    function prepare(eq){
+      eq.rockImpulse=0;eq.rockB=eq.computeB(dt);eq.rockInvC=1/eq.computeC();
+    }
+    function proposed(eq){
+      return eq.rockImpulse+(eq.rockB-eq.computeGWlambda()-eq.eps*eq.rockImpulse)*eq.rockInvC;
+    }
+    function apply(eq,next){
+      eq.addToWlambda(next-eq.rockImpulse);eq.rockImpulse=next;
+    }
+    for(const n of contacts){
+      prepare(n);
+      for(const t of n.tangents){
+        // Keep numerical slip compliance small for multi-tonne compounds.
+        t.eps=Math.min(t.eps,.01*(t.bi.invMass+t.bj.invMass));prepare(t);
+      }
+    }
+    for(let it=0;it<this.iterations;it++)for(const n of contacts){
+      apply(n,Math.max(0,Math.min(n.maxForce,proposed(n))));
+      const [a,b]=n.tangents;if(!a||!b)continue;
+      const x=proposed(a),y=proposed(b),length=Math.hypot(x,y);
+      const bound=world.defaultContactMaterial.friction*n.rockImpulse;
+      const scale=length>bound?bound/length:1;
+      apply(a,x*scale);apply(b,y*scale);
+    }
+    for(const n of contacts)for(const eq of [n,...n.tangents])eq.multiplier=eq.rockImpulse/dt;
+    for(const body of world.bodies){
+      body.vlambda.vmul(body.linearFactor,body.vlambda);body.velocity.vadd(body.vlambda,body.velocity);
+      body.wlambda.vmul(body.angularFactor,body.wlambda);body.angularVelocity.vadd(body.wlambda,body.angularVelocity);
+    }
+    return this.iterations;
+  }
+}
+
+function forceOnB(contact) {
+  const force=contact.ni.scale(contact.multiplier);
+  for(const t of contact.tangents)force.addScaledVector(t.multiplier,t.t,force);
+  return force;
+}
+
 // One contact world for the history. Intact rock supplies static boundaries.
 // A compound keeps the surviving joints within a detached fragment.
 export function depositWorld(staticParts) {
   // Only supported fragments that pass the swept-distance window may sleep.
   // Body-level wake on collision remains enabled.
-  const world=new C.World({gravity:new C.Vec3(0,-9.81,0),allowSleep:false});
+  const world=new C.World({gravity:new C.Vec3(0,-9.81,0),allowSleep:false,solver:new RockContactSolver()});
+  world.narrowphase=new RockNarrowphase(world);
   world.broadphase=new C.SAPBroadphase(world);
   world.solver.iterations=16;
   world.defaultContactMaterial.friction=.60;
@@ -56,7 +114,7 @@ export function depositWorld(staticParts) {
     }));
   }
   // The attached model has one downward displacement and two slopes per
-  // panel. Project a measured normal reaction onto those three coordinates by
+  // panel. Project the measured contact reaction onto those three coordinates by
   // virtual work, retaining the moment of a side impact above/below the centre.
   function supportLoads(awake) {
     for(const body of awake)carriedLoads.delete(body);
@@ -66,13 +124,14 @@ export function depositWorld(staticParts) {
       const onA=capIDs.has(c.bi),cap=onA?c.bi:c.bj,id=capIDs.get(cap);
       if(id===undefined)continue;
       const moving=onA?c.bj:c.bi,r=onA?c.ri:c.rj;
-      const scale=(onA?-1:1)*c.multiplier;
-      const down=-scale*c.ni.y;
+      const sign=onA?-1:1;
+      const force=forceOnB(c);
+      const down=-sign*force.y;
       if(!fresh.has(moving))fresh.set(moving,new Map());
       const map=fresh.get(moving),load=map.get(id)??[0,0,0];
       load[0]+=down;
-      load[1]+=down*r.x+scale*c.ni.x*r.y;
-      load[2]+=down*r.z+scale*c.ni.z*r.y;
+      load[1]+=down*r.x+sign*force.x*r.y;
+      load[2]+=down*r.z+sign*force.z*r.y;
       map.set(id,load);
     }
     for(const [body,map] of fresh)carriedLoads.set(body,map);
@@ -95,8 +154,10 @@ export function depositWorld(staticParts) {
       const touching=new Set();
       for(const c of world.contacts){
         if(!c.enabled||!(c.multiplier>0))continue;
-        if(c.ni.y<-.25)touching.add(c.bi);
-        if(c.ni.y>.25)touching.add(c.bj);
+        // A jammed piece can be supported by friction on steep side walls.
+        const up=forceOnB(c).y;
+        if(up<0)touching.add(c.bi);
+        if(up>0)touching.add(c.bj);
       }
       for(const [id,{body}] of bodies){
         if(body.position.y < -15){world.removeBody(body);bodies.delete(id);carriedLoads.delete(body);continue;}
