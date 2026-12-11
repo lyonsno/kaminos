@@ -7,6 +7,10 @@ import {MeshStandardNodeMaterial, TSL} from '../lib/three.webgpu.js';
 
 const {atan, attribute, cos, float, fwidth, mix, positionLocal, sin, smoothstep, texture, uniform, vec2}=TSL;
 
+// Keep the wavelength of the original 0.02-unit floor look when the contact
+// mesh changes pitch. This reference is a material scale in receiver units.
+export const ASH_GRAIN_REFERENCE_PITCH=.02;
+
 function furrow(cycles) {
   const visible=smoothstep(.18,.5,fwidth(cycles)).oneMinus();
   return cos(cycles.mul(2*Math.PI)).mul(visible);
@@ -14,11 +18,11 @@ function furrow(cycles) {
 
 // Relief stays in receiver coordinates and is filtered when a pixel covers
 // several grains. Packing changes the lighting even on a freshly landed pad.
-export function applyPacking(material,pitch,moment=null,relief=true) {
+export function applyPacking(material,moment=null,relief=true) {
   const p=attribute('ashPacking','float').clamp(0,1);
   material.roughnessNode=mix(.96,.59,p);
   if (!relief) return material;
-  const coord=positionLocal.xz.div(pitch);
+  const coord=positionLocal.xz.div(ASH_GRAIN_REFERENCE_PITCH);
   const a=coord.x.mul(2.31).add(coord.y.mul(1.73));
   const b=coord.y.mul(3.17).sub(coord.x.mul(1.23));
   let slope=vec2(furrow(a),furrow(b)).mul(mix(.19,.038,p));
@@ -69,7 +73,7 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
   const strength=moment.length().min(1);
   const angle=atan(moment.y,moment.x.add(strength.lessThan(.001).select(1,0))).mul(.5);
   const axis=vec2(cos(angle),sin(angle)), normal=vec2(axis.y.negate(),axis.x);
-  const p=positionLocal.xz.div(pitch);
+  const p=positionLocal.xz.div(ASH_GRAIN_REFERENCE_PITCH);
   const across=p.dot(normal),along=p.dot(axis);
   // Phase and continuity vary along the stroke. Axial reversal flips the
   // phase sign but leaves both the cosine grooves and their envelope intact.
@@ -81,6 +85,6 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
     .add(cos(along.mul(1.29).sub(across.mul(2.37))).mul(.22)).add(.51);
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
-  if (packing) applyPacking(material,pitch,moment,packingRelief);
+  if (packing) applyPacking(material,moment,packingRelief);
   return applyDepositFringe(material);
 }

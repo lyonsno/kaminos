@@ -256,7 +256,7 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
     update(field) {
       const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
-      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),field.pitch,null,packingRelief));
+      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief));
       for (const surface of field.footprints) {
         if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;
