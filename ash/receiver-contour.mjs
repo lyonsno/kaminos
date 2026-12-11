@@ -7,8 +7,8 @@ const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
 export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
   const localSamples=new Map();
   function metal(u,v) {
-    if(Number.isInteger(4*u) && Number.isInteger(4*v))
-      return sampleGrid(4*cell.i+4*u,4*cell.j+4*v);
+    if(Number.isInteger(8*u) && Number.isInteger(8*v))
+      return sampleGrid(8*cell.i+8*u,8*cell.j+8*v);
     let row=localSamples.get(v);
     if(!row){row=new Map();localSamples.set(v,row);}
     if(!row.has(u))row.set(u,sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch));
@@ -39,9 +39,31 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
   // A planar, fully supported cell needs just its original two triangles.
   // A crease or fitting can cross a cell even when all four neighbours exist.
   const curved=probes.some(p=>p.inside && Math.abs(p.base-triangleHeight(corners,p.u,p.v))>=pitch/1024);
-  if (!curved && probes.every(p=>p.inside)) return null;
   if(curved) {
     side=4;grid=lattice(side);centres=centresOf(side);
+  }
+  // An opening can lie wholly inside a seemingly solid planar face. Check
+  // uniform coarse squares on an eighth-pitch lattice before accepting them.
+  // The largest unsampled disk there has radius pitch*sqrt(2)/16. Only cells
+  // with contradictory samples pay for the finer coating triangles.
+  function missedFeature(){
+    const steps=8/side;
+    for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+      const k=i+(side+1)*j, centre=centres[i+j*side];
+      const ring=[grid[k],grid[k+1],grid[k+side+1],grid[k+side+2]];
+      if(!ring.every(p=>p.inside===centre.inside))continue;
+      for(let v=0;v<=steps;v++)for(let u=0;u<=steps;u++){
+        const p=point((i*steps+u)/8,(j*steps+v)/8);
+        if(p.inside!==centre.inside)return true;
+        if(!curved && p.inside && Math.abs(p.base-triangleHeight(corners,p.u,p.v))>=pitch/1024)return true;
+      }
+    }
+    return false;
+  }
+  if(missedFeature()){
+    side=8;grid=lattice(side);centres=centresOf(side);
+  } else if(!curved && probes.every(p=>p.inside)){
+    return null;
   }
   const triangles=[];
   const crossings=new Map();

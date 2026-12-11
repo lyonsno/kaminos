@@ -28,23 +28,23 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   let dirty = false;
   let unstable = new Set();
 
-  // Shared quarter-cell probes are static in receiver space. A falling grain
+  // Shared eighth-cell probes are static in receiver space. A falling grain
   // pays for a cell's contour once, even across subsequent deposits and cuts.
   const metalSamples=new Map();
   function sampleGrid(i,j) {
-    const key=i+j*(4*width+1);
-    if(!metalSamples.has(key)) metalSamples.set(key,sample(minX+i*pitch/4,minZ+j*pitch/4));
+    const key=i+j*(8*width+1);
+    if(!metalSamples.has(key)) metalSamples.set(key,sample(minX+i*pitch/8,minZ+j*pitch/8));
     return metalSamples.get(key);
   }
 
   for (let j = 0; j < depth; j++) for (let i = 0; i < width; i++) {
     const x = minX + (i + .5) * pitch, z = minZ + (j + .5) * pitch;
     let anchorU=.5,anchorV=.5;
-    let y = measuredContour ? sampleGrid(4*i+2,4*j+2) : sample(x,z);
+    let y = measuredContour ? sampleGrid(8*i+4,8*j+4) : sample(x,z);
     if(measuredContour && !Number.isFinite(y)) {
       y=-Infinity;
       for(const du of [-.25,.25])for(const dv of [-.25,.25]) {
-        const hit=sampleGrid(4*i+2+4*du,4*j+2+4*dv);
+        const hit=sampleGrid(8*i+4+8*du,8*j+4+8*dv);
         if(Number.isFinite(hit) && hit>y){y=hit;anchorU=.5+du;anchorV=.5+dv;}
       }
     }
@@ -148,7 +148,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       if (measuredContour || sloped || samples<4) {
         const key=i+j*(width+1);
         if (!measuredContour && !cornerSamples.has(key)) cornerSamples.set(key,sample(x,z));
-        const hit=measuredContour ? sampleGrid(4*i,4*j) : cornerSamples.get(key);
+        const hit=measuredContour ? sampleGrid(8*i,8*j) : cornerSamples.get(key);
         // A ray beyond the lip can hit a lower shelf. Stay on this sheet.
         if (Number.isFinite(hit) && Math.abs(hit-base)<=.8*pitch) base=hit;
       }
