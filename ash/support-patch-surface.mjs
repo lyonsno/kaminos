@@ -232,11 +232,10 @@ function makeSurface(field, support, i, j) {
   return geometry;
 }
 
-export function createSupportPatchSurface({packingRelief=true}={}) {
+export function createSupportPatchSurface({packingRelief=true,inspection=createSurfaceInspection()}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
-  const inspection=createSurfaceInspection();
   inspection.track(material);
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
