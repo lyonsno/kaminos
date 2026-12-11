@@ -158,8 +158,10 @@ export function createPacketBundleTransport(device){
    device.createRenderPipelineAsync(solidDescriptor).then(p=>{pipelines.solid=p;}),
    device.createRenderPipelineAsync(splatDescriptor).then(p=>{pipelines.splat=p;}),
   ]);},
-  encode(encoder,{material,bundles,width,height,sections,receivers,membership=null,triangles=null,triangleCount=0,momentsOnly=false,cull=false,emitterStride=1,rayStride=1,extinctionGridWidth=0,extinctionOnly=false,profileWrites=()=>({})}){
+  encode(encoder,{material,bundles,width,height,sections,receivers,membership=null,triangles=null,triangleCount=0,momentsOnly=false,bundleMeansOnly=false,cull=false,candidateReserveBytes=0,emitterStride=1,rayStride=1,extinctionGridWidth=0,extinctionOnly=false,profileWrites=()=>({})}){
    count(rayStride,'ray stride');count(emitterStride,'emitter stride');
+   if(!Number.isSafeInteger(candidateReserveBytes)||candidateReserveBytes<0)throw Error('Invalid candidate reservation');
+   if(momentsOnly&&bundleMeansOnly)throw Error('Choose one packet reduction level');
    if(rayStride!==1&&!cull)throw Error('Sparse beam draws require particle culling');
    if(!Number.isSafeInteger(extinctionGridWidth)||extinctionGridWidth<0)throw Error('Invalid fixed extinction width');
    if(!material?.particles||!material.options||!material.identity)throw Error('Packet bundles require current native material');
@@ -183,7 +185,7 @@ export function createPacketBundleTransport(device){
    if(list)device.queue.writeBuffer(r.bundles,0,packPacketBundles(bundles));
    const gridOnly=extinctionGridWidth>0&&extinctionOnly;
    device.queue.writeBuffer(r.plan,0,new Uint32Array([width,height,plan.columns,sections,material.slots,bundleCount,receivers,Number(extinctionOnly),plan.solidColumns,plan.atlasWidth,plan.atlasHeight,extinctionGridWidth,emitterStride,rayStride,0,0]));
-   const selection=cull&&!gridOnly?(candidates??=createPacketCandidates(device,PACKET_BUNDLE_STRUCT_WGSL)).encode(encoder,{material,bundleBuffer,plan,rayStride,profileWrites}):null;
+   const selection=cull&&!gridOnly?(candidates??=createPacketCandidates(device,PACKET_BUNDLE_STRUCT_WGSL)).encode(encoder,{material,bundleBuffer,plan,rayStride,candidateReserveBytes,profileWrites}):null;
    pipelines.solid??=device.createRenderPipeline(solidDescriptor);
    let pass=encoder.beginRenderPass({label:'packet current finite solid visibility',...profileWrites('packet-solid'),colorAttachments:[],depthStencilAttachment:{view:r.solids.createView(),depthLoadOp:'clear',depthStoreOp:'store',depthClearValue:1}});
    if(triangleCount){pass.setPipeline(pipelines.solid);pass.setBindGroup(0,bind(pipelines.solid,[[2,bundleBuffer],[10,triangles]]));
@@ -207,17 +209,19 @@ export function createPacketBundleTransport(device){
     ['integrate',[[4,r.plan],[6,r.atlas],[7,r.rays]],Math.ceil(plan.rays/64)],
     ['average',[[2,bundleBuffer],[4,r.plan],[7,r.rays],[8,r.means]],Math.ceil(bundleCount/64)],
     ['gather',[[2,bundleBuffer],[4,r.plan],[8,r.means],[9,r.incident]],Math.ceil(receivers/64)]]){
+    if(bundleMeansOnly&&entry==='gather')continue;
     const p=pipeline(entry);pass=encoder.beginComputePass({label:'packet bundle '+entry,...profileWrites('packet-'+entry)});pass.setPipeline(p);pass.setBindGroup(0,bind(p,entries));pass.dispatchWorkgroups(groups);pass.end();
    }
    receipt={...plan,bytes:plan.bytes+(selection?.bytes??0),identity:{...material.identity},coverage:{...material.coverage},measure:'projected-base-support-with-acquired-axial-interval',visibility:triangleCount?'current-finite-triangle-depth':'empty-solid-scene',history:'fresh-only',source:'intrinsic-emission-only',quantity:momentsOnly?'ordered-emission-and-extinction-slabs':'spherical-mean-incoming-radiance',depth:'explicit-axial-distance; center-slice mixture',work:{
     rasterSubmission:gridOnly?'none-grid-only':selection?'gpu-current-support-index':'dense',
-    submittedInstances:gridOnly?0:selection?null:plan.instances,denseInstances:plan.instances,
+    submittedInstances:gridOnly?0:selection?null:plan.instances,denseInstances:plan.instances,candidateCapacity:selection?.capacity??null,
     emitterStride,rayStride,indexedSlots:selection?plan.slots:0,indexedCells:selection?.cellCount??0,
     subrays:plan.rays,sectionReads:plan.rays*sections,solidTriangles:triangleCount*bundleCount}};
    receipt.extinction=fixed?'fixed-particle-grid':'directional-particle-splats';
    if(extinctionOnly)receipt.source='none-extinction-only';
    if(fixed){receipt.fixedGrid=fixed;receipt.bytes+=fixed.bytes;}
-   return {buffer:momentsOnly?null:r.incident,count:momentsOnly?0:receivers,identity:{...material.identity},submission:selection?.draw??null,receipt};
+   if(bundleMeansOnly)receipt.quantity='angular-weighted-radiance-per-bundle';
+   return {buffer:momentsOnly?null:bundleMeansOnly?r.means:r.incident,count:momentsOnly?0:bundleMeansOnly?bundleCount:receivers,identity:{...material.identity},submission:selection?.draw??null,receipt};
   },
   read:()=>receipt,
   get buffers(){return resources;},
