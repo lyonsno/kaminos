@@ -20,9 +20,15 @@ def register(root, name, recipe):
     if not isinstance(recipe, dict) or recipe.get('sourceKind') != 'causeway' or not isinstance(recipe.get('source'), dict):
         raise ValueError('A Causeway source recipe is required')
     allowed={'width','depth','seed','relief','shoulder','dish','grain','sheetGap','layoutJitter','slant','contextRadius'}
+    if 'terrace' in recipe['source']:
+        allowed={'terrace','width','depth','relief'}
+        if recipe['source']['terrace'] != 1:
+            raise ValueError('Invalid Causeway terrace shape')
     if any(k not in allowed or isinstance(v,bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 for k,v in recipe['source'].items()):
         raise ValueError('Finite nonnegative source values required')
     source=recipe['source']
+    if 'terrace' in source and source.get('relief', 1)<=0:
+        raise ValueError('Terrace relief must be positive')
     if any(source.get(k,1)<=0 for k in ['width','depth']) or source.get('shoulder',0)>.3 or source.get('dish',0)>.5 or source.get('grain',0)>1 or any(not float(source.get(k,1)).is_integer() for k in ['seed','contextRadius']) or source.get('contextRadius',1)<1:
         raise ValueError('Invalid Causeway shape')
     if 'provenance' in recipe:

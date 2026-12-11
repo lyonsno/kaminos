@@ -1,8 +1,11 @@
 # kaminos-test: python
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neural_material_sources as sources
 
 class Sources(unittest.TestCase):
@@ -19,6 +22,17 @@ class Sources(unittest.TestCase):
             with self.assertRaises(ValueError): sources.register(root, 'causeway/tuned.json', {'sourceKind':'wrong','source':{}})
             self.assertEqual(json.loads(Path(first['path']).read_text())['source']['relief'], .006)
 
+    def test_terrace_recipe_round_trips_its_physical_scale(self):
+        recipe={'sourceKind':'causeway','source':{'terrace':1,'width':.12,'depth':.12,'relief':.0237}}
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            saved=sources.register(root, 'terrace.json', recipe)
+            self.assertEqual(saved['source'], recipe['source'])
+            for overrides in ({'terrace':True}, {'terrace':2}, {'relief':0}, {'dish':.2}):
+                with self.assertRaises(ValueError):
+                    sources.register(root, 'terrace.json', {**recipe,'source':{**recipe['source'],**overrides}})
+            self.assertEqual(sources.catalogue(root)[0]['source'], recipe['source'])
+
     def test_invalid_source_and_revision_pin_replacement(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -29,3 +43,7 @@ class Sources(unittest.TestCase):
                 with self.subTest(key=key),self.assertRaises(ValueError):
                     sources.register(root,'saved.json',{'sourceKind':'causeway','source':{key:value}})
             self.assertEqual(json.loads((root/'saved.json').read_text())['source']['relief'],.004)
+
+
+if __name__ == "__main__":
+    unittest.main()
