@@ -1,7 +1,7 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
 import {skinSide} from './mesh-contact-contour.mjs';
-import {imprintSide,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
+import {imprintSide,cutAtHeight,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
@@ -18,6 +18,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   // A raised receiver shares its four vertices with neighboring cells. Keep
   // each touched sample's cut elevation until more ash covers the mark.
   const ceilings=quad ? new Float64Array(count).fill(Infinity) : null;
+  let refilledCuts;
   let representedDepth=0;
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
@@ -26,19 +27,26 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     slip.keep=1; slip.weight=0;
     const sx=x+(u-.5)*pitch, sz=z+(v-.5)*pitch;
     if (quad) {
-      const prior=remainingCeiling(previous,thickness,k,quad.highestTop);
-      ceilings[k]=prior;
+      const prior=remainingCeiling(previous,thickness,k);
+      let ceiling=prior;
       const points=coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
-      depth=meanCoating(points,triangles,prior);
+      const extent=Array.isArray(prior) ? {peak:-Infinity} : null;
+      depth=meanCoating(points,triangles,prior,extent);
       representedDepth+=depth;
-      top=Math.min(prior,Math.max(...points.map(p=>p.top)));
+      top=extent ? extent.peak : Math.min(prior,Math.max(...points.map(p=>p.top)));
       const bottom=sweep.maxY<Math.min(...points.map(p=>p.base)) ? Infinity : sweep.height(sx,sz,slip,top);
       touches=depth>0 && bottom<=top+1e-8;
-      if (touches && bottom<prior) {
-        const left=meanCoating(points,triangles,bottom);
+      if (touches && (Array.isArray(prior) || bottom<prior)) {
+        const clipped=cutAtHeight(prior,bottom);
+        const left=meanCoating(points,triangles,clipped);
         cut=Math.max(0,depth-left);
-        if (cut>0) ceilings[k]=bottom;
+        if (cut>1e-15) ceiling=clipped;
+        else cut=0;
       }
+      if (Array.isArray(ceiling)) {
+        refilledCuts??=[];
+        refilledCuts[k]=ceiling;
+      } else ceilings[k]=ceiling;
     } else {
       const bottom=sweep.height(sx,sz,slip,top);
       touches=bottom<=top+1e-8;
@@ -85,6 +93,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
   if (shear) imprint.shear=shear;
+  if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
   return {mean,removed:removed/count,cutTop,imprint};

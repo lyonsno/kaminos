@@ -1,7 +1,7 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
 import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mesh} from '../lib/three.core.js';
 
-import {clipFace,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
+import {clipFace,coatingFaces,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
@@ -15,9 +15,6 @@ function appendQuad(indices,a,b,c,d,center) {
 }
 
 function appendPressedFace(indices,vertex,triangle,ceiling) {
-  // Where the sole goes through metal there is no exposed ash to draw.
-  const wet=clipFace(triangle,p=>ceiling-p.base);
-  if (wet.length<3 || wet.every(p=>p.base>=ceiling)) return;
   const append=polygon=>{
     if (polygon.length<3) return;
     const first=vertex(polygon[0].u,polygon[0].v);
@@ -28,6 +25,14 @@ function appendPressedFace(indices,vertex,triangle,ceiling) {
       previous=next;
     }
   };
+  if (Array.isArray(ceiling)) {
+    for (const face of coatingFaces(triangle,ceiling))
+      if (face.some(p=>p.h>p.base+1e-12)) append(face);
+    return;
+  }
+  // Where the sole goes through metal there is no exposed ash to draw.
+  const wet=clipFace(triangle,p=>ceiling-p.base);
+  if (wet.length<3 || wet.every(p=>p.base>=ceiling)) return;
   if (wet.some(p=>p.top>ceiling) && wet.some(p=>p.top<ceiling)) {
     append(clipFace(wet,p=>ceiling-p.top));
     append(clipFace(wet,p=>p.top-ceiling));
@@ -88,7 +93,7 @@ function makeFootprintSurface(surface,showHistory) {
     const n = imprint || physicalCut ? Math.sqrt(mark.imprint.relief.length) : 1;
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
       const k = j*n+i;
-      const ceiling=remainingCeiling(mark,cell.thickness,k,quad.highestTop);
+      const ceiling=remainingCeiling(mark,cell.thickness,k);
       const tint = imprint ? 1-mark.strength*(.11*imprint.worked[k]/255+Math.min(.30,Math.max(0,-imprint.relief[k]/surface.pitch))) : 1;
       const vertex = (u,v) => {
         const y=coatingHeight(quad,u,v,ceiling);
