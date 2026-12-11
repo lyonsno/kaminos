@@ -1,5 +1,5 @@
 // Small-displacement bonded rigid panels. Each has vertical translation and
-// two slopes. An intact, fully bedded panel is clamped by the bonded substrate.
+// two slopes. The cemented substrate has finite stiffness across the entire bed.
 // Partially bedded panels retain finite area-weighted cohesive support.
 // Fracture follows the maximum interface traction in static equilibrium.
 import {stripWidth} from './strata-source.mjs';
@@ -67,80 +67,150 @@ function footingCanHold(ids,slabs,front) {
   });
 }
 
-export function resolveCut(source,state,dirty,mode) {
-  const {slabs}=source, {front,broken,gone}=state;
-  const free=id=>front[slabs[id].row]<slabs[id].b;
-  const seeds=mode==='whole'?slabs.map(s=>s.id):sorted(dirty);
-  const checked=new Set(), solved=new Set(), freed=[], failures=[];
-  let maxDemand=0;
-  // Re-evaluate each unsupported connected patch and its actual bedded edge.
-  // After a seam breaks this traversal can split it into new components.
-  for(;;){
-    const seen=new Set(), loose=[];
-    let worst=null;
-    for(const seed of seeds){
-      if(gone.has(seed)||seen.has(seed))continue;
-      checked.add(seed);
-      if(!free(seed))continue;
-      const ids=[], queue=[seed], edges=new Set();seen.add(seed);
-      let fixedNeighbour=false;
-      for(let q=0;q<queue.length;q++){
-        const id=queue[q],s=slabs[id];ids.push(id);checked.add(id);solved.add(id);
-        for(const e of s.edges){
-          const j=other(e,id);
-          if(broken.has(e.id)||gone.has(j))continue;
-          edges.add(e);checked.add(j);
-          if(!free(j)){fixedNeighbour=true;continue;}
-          if(!seen.has(j)){seen.add(j);queue.push(j);}
-        }
+// Precompute interface stiffness once. Each spring carries a generalized force
+// (vertical force and its two moments). World-space translation cancels.
+function prepare(source) {
+  for(const e of source.bonds){
+    const arms=[e.a,e.b].map(id=>{
+      const p=source.slabs[id].center;
+      return [1,e.point[0]-p[0],e.point[1]-p[2]];
+    });
+    const area=e.length*e.thickness,I=e.length*e.thickness**3/12;
+    e.springs=[[jointShear*area,arms[0],arms[1]],
+      [jointBend*I,[0,1,0],[0,1,0]],[jointBend*I,[0,0,1],[0,0,1]]];
+  }
+}
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function bedSprings(s,front) {
+  const width=Math.max(0,Math.min(s.b,front)-s.a);
+  if(!width)return [];
+  const left=(s.vertices[0][0]+s.vertices[s.vertices.length/2][0])/2;
+  const skew=(s.vertices[s.vertices.length/2][0]-s.vertices[0][0])/stripWidth;
+  const springs=[];
+  for(const signX of [-1,1])for(const signZ of [-1,1]){
+    const z=signZ*stripWidth/Math.sqrt(12);
+    const x=left+width*(.5+signX/Math.sqrt(12))+skew*z;
+    springs.push([foundation*width*stripWidth/4,[1,x-s.center[0],z]]);
+  }
+  return springs;
+}
+
+function equilibrium(source,state,active) {
+  const ids=sorted(active),index=new Map(ids.map((id,i)=>[id,3*i])),n=3*ids.length;
+  const K=Array.from({length:n},()=>new Float64Array(n)),f=new Float64Array(n);
+  const edges=new Set();
+  function spring(k,terms,known=0){
+    for(const [i,a] of terms){
+      f[i]-=k*a*known;
+      for(const [j,b] of terms)K[i][j]+=k*a*b;
+    }
+  }
+  for(const id of ids){
+    const s=source.slabs[id],i=index.get(id);
+    f[i]=s.mass*9.81;
+    for(const [k,v] of bedSprings(s,state.front[s.row]))spring(k,v.map((a,j)=>[i+j,a]));
+    for(const e of s.edges)if(!state.broken.has(e.id)&&!state.gone.has(other(e,id)))edges.add(e);
+  }
+  for(const e of [...edges].sort((a,b)=>a.id-b.id)){
+    for(const [k,a,b] of e.springs){
+      const terms=[];let known=0;
+      for(const [id,arm,sign] of [[e.a,a,1],[e.b,b,-1]]){
+        if(index.has(id))arm.forEach((v,j)=>terms.push([index.get(id)+j,sign*v]));
+        else known+=sign*dot(arm,state.displacement[id]);
       }
-      ids.sort((a,b)=>a-b);
-      if(!fixedNeighbour && !footingCanHold(ids,slabs,front)){loose.push(ids);continue;}
-      const index=new Map(ids.map((id,i)=>[id,3*i])),n=3*ids.length;
-      const K=Array.from({length:n},()=>new Float64Array(n)),f=new Float64Array(n);
-      const springs=[];
-      function term(id, coefficients) {
-        if(!index.has(id))return [];
-        return coefficients.map((v,i)=>[index.get(id)+i,v]);
-      }
-      function spring(terms,k){
-        for(const [i,a] of terms)for(const [j,b] of terms)K[i][j]+=k*a*b;
-      }
-      for(const id of ids){
-        const s=slabs[id], width=Math.max(0,front[s.row]-s.a);
-        f[index.get(id)]=s.mass*9.81;
-        if(!width)continue;
-        // Four Gauss points integrate the cemented rectangular footing.
-        for(const signX of [-1,1])for(const signZ of [-1,1]){
-          const z=signZ*stripWidth/Math.sqrt(12);
-          const left=(s.vertices[0][0]+s.vertices[s.vertices.length/2][0])/2;
-          const skew=(s.vertices[s.vertices.length/2][0]-s.vertices[0][0])/stripWidth;
-          const x=left+width*(.5+signX/Math.sqrt(12))+skew*z;
-          spring(term(id,[1,x-s.center[0],z]),foundation*width*stripWidth/4);
-        }
-      }
-      for(const e of [...edges].sort((a,b)=>a.id-b.id)){
-        const terms=(coeff)=>[...term(e.a,coeff(slabs[e.a])),...term(e.b,coeff(slabs[e.b]).map(x=>-x))];
-        const v=terms(s=>[1,e.point[0]-s.center[0],e.point[1]-s.center[2]]);
-        const rx=terms(()=>[0,1,0]),rz=terms(()=>[0,0,1]);
-        const area=e.length*e.thickness,I=e.length*e.thickness**3/12;
-        spring(v,jointShear*area);spring(rx,jointBend*I);spring(rz,jointBend*I);
-        springs.push({e,v,rx,rz});
-      }
-      const x=solveSPD(K,f), elong=t=>t.reduce((sum,[i,a])=>sum+a*x[i],0);
-      for(const {e,v,rx,rz} of springs){
-        const shear=Math.abs(jointShear*elong(v));
-        const bend=jointBend*e.thickness*.5*Math.hypot(elong(rx),elong(rz));
-        const demand=Math.hypot(shear/shearStrength,bend/bendingStrength);
-        maxDemand=Math.max(maxDemand,demand);
-        if(demand>1&&(!worst||demand>worst.demand||(demand===worst.demand&&e.id<worst.id)))worst={id:e.id,demand};
+      spring(k,terms,known);
+    }
+  }
+  const x=solveSPD(K,f);
+  for(const id of ids)state.displacement[id]=x.slice(index.get(id),index.get(id)+3);
+  return edges;
+}
+
+function residual(source,state,id,checked) {
+  const s=source.slabs[id],u=state.displacement[id],r=[s.mass*9.81,0,0];
+  for(const [k,v] of bedSprings(s,state.front[s.row])){
+    const force=k*dot(v,u);
+    for(let j=0;j<3;j++)r[j]-=force*v[j];
+  }
+  for(const e of s.edges){
+    if(state.broken.has(e.id)||state.gone.has(other(e,id)))continue;
+    checked.add(other(e,id));
+    for(const [k,a,b] of e.springs){
+      const force=k*(dot(a,state.displacement[e.a])-dot(b,state.displacement[e.b]));
+      for(let j=0;j<3;j++)r[j]+=force*(e.a===id?-a[j]:b[j]);
+    }
+  }
+  const width=Math.min(s.b-s.a,stripWidth);
+  return Math.max(Math.abs(r[0]),Math.hypot(r[1],r[2])/width)/(s.mass*9.81);
+}
+
+// An intact contact to a fully bedded slab prevents rigid-body overturning
+// of this island; its finite mechanical response is still solved below.
+function floating(source,state,seeds,checked) {
+  const loose=[],seen=new Set(),{slabs}=source;
+  for(const seed of seeds){
+    if(seen.has(seed)||state.gone.has(seed))continue;
+    const queue=[seed],island=new Set([seed]);
+    let bedded=false;
+    for(let i=0;i<queue.length&&!bedded;i++){
+      const id=queue[i],s=slabs[id];checked.add(id);
+      if(state.front[s.row]>=s.b||seen.has(id)){bedded=true;break;}
+      for(const e of s.edges){
+        const j=other(e,id);
+        if(state.broken.has(e.id)||state.gone.has(j)||island.has(j))continue;
+        island.add(j);queue.push(j);
       }
     }
-    for(const group of loose){group.forEach(id=>gone.add(id));freed.push(group);}
+    if(bedded){for(const id of island)seen.add(id);continue;}
+    const ids=sorted(island);
+    if(!footingCanHold(ids,slabs,state.front)){loose.push(ids);ids.forEach(id=>state.gone.add(id));}
+    ids.forEach(id=>seen.add(id));
+  }
+  return loose;
+}
+
+export function seatLedge(source,state) {
+  prepare(source);
+  state.displacement=source.slabs.map(()=>new Float64Array(3));
+  equilibrium(source,state,new Set(source.slabs.map(s=>s.id)));
+  state.baseline=state.displacement.map(u=>u.slice());
+}
+
+export function resolveCut(source,state,dirty,mode) {
+  const {slabs}=source,{broken,gone}=state;
+  if(!state.displacement)seatLedge(source,state);
+  const seeds=new Set(mode==='whole'?slabs.map(s=>s.id):dirty);
+  const active=new Set([...seeds].filter(id=>!gone.has(id)));
+  const checked=new Set(active),solved=new Set(),freed=[],failures=[];
+  let maxDemand=0,beddedResponseM=0;
+  for(;;){
+    freed.push(...floating(source,state,active,checked));
+    for(const id of gone)active.delete(id);
+    if(!active.size)break;
+    active.forEach(id=>solved.add(id));
+    const edges=equilibrium(source,state,active),collar=new Set();
+    for(const e of edges)for(const id of [e.a,e.b])if(!active.has(id))collar.add(id);
+    let expanded=false;
+    for(const id of collar){
+      checked.add(id);
+      // Compare unbalanced force and moment with this slab's weight and span.
+      // The whole-ledge reference ignores this experimental tolerance entirely.
+      if(residual(source,state,id,checked)>.003){active.add(id);expanded=true;}
+    }
+    if(expanded)continue;
+    let worst=null;
+    for(const e of edges){
+      const delta=e.springs.map(([,a,b])=>dot(a,state.displacement[e.a])-dot(b,state.displacement[e.b]));
+      const demand=Math.hypot(jointShear*delta[0]/shearStrength,
+        jointBend*e.thickness*.5*Math.hypot(delta[1],delta[2])/bendingStrength);
+      maxDemand=Math.max(maxDemand,demand);
+      if(demand>1&&(!worst||demand>worst.demand||(demand===worst.demand&&e.id<worst.id)))worst={id:e.id,demand};
+    }
     if(!worst)break;
     broken.add(worst.id);failures.push(worst.id);
-    // A released connection can change loads on both of its former sides.
-    const e=source.bonds[worst.id];seeds.push(e.a,e.b);
+    const e=source.bonds[worst.id];active.add(e.a);active.add(e.b);
   }
-  return {checked:sorted(checked),solved:sorted(solved),freed,failures,maxDemand};
+  for(const id of solved)if(state.front[slabs[id].row]>=slabs[id].b)
+    beddedResponseM=Math.max(beddedResponseM,Math.abs(state.displacement[id][0]-state.baseline[id][0]));
+  return {checked:sorted(checked),solved:sorted(solved),freed,failures,maxDemand,beddedResponseM};
 }

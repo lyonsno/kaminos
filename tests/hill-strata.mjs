@@ -62,3 +62,8 @@ test('a free slab can tip from a residual toe once the available foot cannot res
   assert.equal(run(-.3).length,0);
   assert.equal(run(-1.64).length,1);
 });
+
+test('the whole-ledge reference lets intact bedding deform under redistributed load',()=>{
+  const h=ledge.ledgeHistory({depth:3},'whole');
+  assert.ok(h.events.some(e=>e.beddedResponseM>1e-6),'an intact panel beyond the cut changes pose relative to its initial gravity equilibrium');
+});

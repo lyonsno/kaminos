@@ -1,5 +1,5 @@
 import {hillside,middleBed,cutRows} from './strata-source.mjs';
-import {resolveCut} from './strata-support.mjs';
+import {resolveCut,seatLedge} from './strata-support.mjs';
 import {depositWorld} from './strata-fall.mjs';
 
 export const defaults={depth:5,reach:6,location:0,jointOffset:-.6,seed:47};
@@ -12,6 +12,7 @@ export function ledgeHistory(input={}, mode='local', sample=false) {
   const source=hillside(recipe), rows=cutRows(source,reach,location);
   const front=source.strips.map(()=>1.8),middle=source.strips.map((_,row)=>middleBed(row,0,seed));
   const state={front,broken:new Set(),gone:new Set()};
+  seatLedge(source,state);
   const checked=new Set(),cutIds=new Set(),failures=[],released=[],events=[];
   let contact=null,peakDemand=0;
   const frames=[];
@@ -40,7 +41,7 @@ export function ledgeHistory(input={}, mode='local', sample=false) {
     result.checked.forEach(id=>checked.add(id));failures.push(...result.failures);
     peakDemand=Math.max(peakDemand,result.maxDemand);
     const newIds=result.freed.flat();
-    events.push({depth:d,failures:result.failures,released:newIds,checked:result.checked.length,solvedOutsideCut:result.solved.filter(id=>!dirty.has(id))});
+    events.push({depth:d,failures:result.failures,released:newIds,checked:result.checked.length,solved:result.solved.length,beddedResponseM:result.beddedResponseM,solvedOutsideCut:result.solved.filter(id=>!dirty.has(id))});
     if(newIds.length&&!contact){
       contact=depositWorld([...source.bench,...middle,...source.soil,...source.slabs]);
     }
