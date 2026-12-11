@@ -63,7 +63,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  const toolPose=()=>{root.updateMatrixWorld(true);tool.updateMatrixWorld(true);const p=root.worldToLocal(tool.getWorldPosition(new THREE.Vector3())),s=tool.getWorldScale(new THREE.Vector3()).x/root.getWorldScale(new THREE.Vector3()).x;return {position:p.toArray(),radius:toolRadius*100*s};};
  const gripDelta=()=>grip.position.clone().sub(gripStart).multiplyScalar(.01).toArray();
  const frame=()=>{
-  session.setView(clodPair?{position:[1.15,1.13,1.37],target:[0,.25,0],fov:35}:deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
+  session.setView(clodPair?{position:[1.75,1.80,2.10],target:[0,.40,0],fov:35}:deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
    {position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});
   return read();
  };
@@ -138,7 +138,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
     : 'Drag the corner grip to peel.';
    return;
   }
-  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':clodPair?'Press the clods together, then lift the upper edge grip.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
+  if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':clodPair?'Press the upper edge down, then lift it. Ochre marks the lower clod.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
   if(!failure&&mixing&&refining){status.textContent='Solving fine material near the tool. The tray stays live.';return;}
   if(!failure&&mixing&&fine?.last&&!packingVisible){status.textContent=fine.last.message;return;}
   status.textContent=failure??(mixing?(packingVisible?'Damp matrix packing · blue is loose, orange is packed.':'Work the gold crumbs, sand and gray gravel into the damp bed.'):compaction?(packingVisible?'Packing cue · blue is loose, orange is packed.':'Lower the forming tool to press. Lift it, then drag across the bed.'):slab?'Move the corner grip to peel. The far edge is held.':'Left edge held · select the right grip to pull, or the translucent tool to press');}
