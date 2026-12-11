@@ -6,8 +6,8 @@ import {stripWidth} from './strata-source.mjs';
 const jointShear=45e6, jointBend=21e6, foundation=180e6;
 const shearStrength=95000, bendingStrength=165000;
 
-function solveSPD(K, rhs) {
-  const n=rhs.length, L=K.map(row=>row.slice()), x=rhs.slice();
+function factorSPD(L) {
+  const n=L.length;
   for(let i=0;i<n;i++){
     for(let j=0;j<=i;j++){
       let v=L[i][j];
@@ -15,6 +15,13 @@ function solveSPD(K, rhs) {
       if(i===j && !(v>0))throw Error('Unrestrained ledge degree of freedom');
       L[i][j]=i===j?Math.sqrt(v):v/L[j][j];
     }
+  }
+  return L;
+}
+
+function solveFactor(L,x) {
+  const n=x.length;
+  for(let i=0;i<n;i++){
     for(let j=0;j<i;j++)x[i]-=L[i][j]*x[j];
     x[i]/=L[i][i];
   }
@@ -31,12 +38,15 @@ const sorted=ids=>[...ids].sort((a,b)=>a-b);
 // overturning moment its remaining cohesive footing can actually supply.
 // For each hull edge compression has a resisting arm of at most zero beyond
 // that edge. Integrate the maximum tensile traction over the remaining toes.
-function footingCanHold(ids,slabs,front) {
+const zeroLoad=[0,0,0];
+function footingCanHold(ids,slabs,state) {
+  const {front}=state;
   const toes=[],points=[];
   let weight=0,mx=0,mz=0;
   for(const id of ids){
-    const s=slabs[id],load=s.mass*9.81,w=Math.max(0,front[s.row]-s.a);
-    weight+=load;mx+=s.center[0]*load;mz+=s.center[2]*load;
+    const s=slabs[id],extra=state.contactLoads?.get(id)??zeroLoad;
+    const load=s.mass*9.81+extra[0],w=Math.max(0,Math.min(s.b,front[s.row])-s.a);
+    weight+=load;mx+=s.center[0]*load+extra[1];mz+=s.center[2]*load+extra[2];
     if(w===0)continue;
     const left=s.vertices[0],right=s.vertices[s.vertices.length/2];
     points.push([left[0],left[2]],[left[0]+w,left[2]],[right[0],right[2]],[right[0]+w,right[2]]);
@@ -61,7 +71,7 @@ function footingCanHold(ids,slabs,front) {
   return hull.every(([x,z],i)=>{
     const next=hull[(i+1)%hull.length],dx=next[0]-x,dz=next[1]-z;
     const arm=(px,pz)=>dz*(px-x)-dx*(pz-z); // common edge length cancels
-    const overturn=weight*arm(mx/weight,mz/weight);
+    const overturn=dz*(mx-weight*x)-dx*(mz-weight*z);
     const resistance=toes.reduce((m,t)=>m-weakBedTension*t.area*arm(t.x,t.z),0);
     return overturn<=resistance;
   });
@@ -97,17 +107,23 @@ function bedSprings(s,front) {
 
 function equilibrium(source,state,active) {
   const ids=sorted(active),index=new Map(ids.map((id,i)=>[id,3*i])),n=3*ids.length;
-  const K=Array.from({length:n},()=>new Float64Array(n)),f=new Float64Array(n);
+  // Contact loads change every physics tick. The stiffness for a given set
+  // of attached panels lasts until the cut, a bond, or the occupancy changes.
+  const version=state.front.join(',')+'|'+state.broken.size+'|'+state.gone.size;
+  if(state.factorVersion!==version){state.factors=new Map();state.factorVersion=version;}
+  const key=ids.join(','),prior=state.factors.get(key);
+  const K=prior?null:Array.from({length:n},()=>new Float64Array(n)),f=new Float64Array(n);
   const edges=new Set();
   function spring(k,terms,known=0){
     for(const [i,a] of terms){
       f[i]-=k*a*known;
-      for(const [j,b] of terms)K[i][j]+=k*a*b;
+      if(K)for(const [j,b] of terms)K[i][j]+=k*a*b;
     }
   }
   for(const id of ids){
     const s=source.slabs[id],i=index.get(id);
-    f[i]=s.mass*9.81;
+    const load=state.contactLoads?.get(id)??zeroLoad;
+    f.set(load,i);f[i]+=s.mass*9.81;
     for(const [k,v] of bedSprings(s,state.front[s.row]))spring(k,v.map((a,j)=>[i+j,a]));
     for(const e of s.edges)if(!state.broken.has(e.id)&&!state.gone.has(other(e,id)))edges.add(e);
   }
@@ -121,13 +137,16 @@ function equilibrium(source,state,active) {
       spring(k,terms,known);
     }
   }
-  const x=solveSPD(K,f);
+  const factor=prior??factorSPD(K);
+  if(!prior)state.factors.set(key,factor);
+  const x=solveFactor(factor,f);
   for(const id of ids)state.displacement[id]=x.slice(index.get(id),index.get(id)+3);
   return edges;
 }
 
 function residual(source,state,id,checked) {
-  const s=source.slabs[id],u=state.displacement[id],r=[s.mass*9.81,0,0];
+  const s=source.slabs[id],u=state.displacement[id],r=[...(state.contactLoads?.get(id)??zeroLoad)];
+  r[0]+=s.mass*9.81;
   for(const [k,v] of bedSprings(s,state.front[s.row])){
     const force=k*dot(v,u);
     for(let j=0;j<3;j++)r[j]-=force*v[j];
@@ -163,7 +182,7 @@ function floating(source,state,seeds,checked) {
     }
     if(bedded){for(const id of island)seen.add(id);continue;}
     const ids=sorted(island);
-    if(!footingCanHold(ids,slabs,state.front)){loose.push(ids);ids.forEach(id=>state.gone.add(id));}
+    if(!footingCanHold(ids,slabs,state)){loose.push(ids);ids.forEach(id=>state.gone.add(id));}
     ids.forEach(id=>seen.add(id));
   }
   return loose;

@@ -14,13 +14,13 @@ export function ledgeHistory(input={}, mode='local', sample=false) {
   const state={front,broken:new Set(),gone:new Set()};
   seatLedge(source,state);
   const checked=new Set(),cutIds=new Set(),failures=[],released=[],events=[];
-  let contact=null,peakDemand=0;
+  let contact=null,peakDemand=0,stepChecked=new Set();
   const frames=[];
   const save=(kind,d)=>{
     if(!sample)return;
     const bodies=contact?.snapshot()??[];
     frames.push({kind,depth:d,faces:front.slice(),groups:bodies.map(b=>b.ids),poses:bodies.map(b=>b.pose),
-      origins:bodies.map(b=>b.origin),missing:[...state.gone],released:released.length});
+      origins:bodies.map(b=>b.origin),missing:[...state.gone],released:released.length,broken:state.broken.size,checked:stepChecked.size});
   };
   save('Intact hillside',0);
   // Same excavation increments in both traversals. Rebuild only changed weak
@@ -37,18 +37,39 @@ export function ledgeHistory(input={}, mode='local', sample=false) {
       }
     }
     for(const id of dirty)cutIds.add(id);
-    const result=resolveCut(source,state,dirty,mode);
-    result.checked.forEach(id=>checked.add(id));failures.push(...result.failures);
-    peakDemand=Math.max(peakDemand,result.maxDemand);
-    const newIds=result.freed.flat();
-    events.push({depth:d,failures:result.failures,released:newIds,checked:result.checked.length,solved:result.solved.length,beddedResponseM:result.beddedResponseM,solvedOutsideCut:result.solved.filter(id=>!dirty.has(id))});
-    if(newIds.length&&!contact){
-      contact=depositWorld([...source.bench,...middle,...source.soil,...source.slabs]);
+    const inspected=new Set(),solved=new Set(),loaded=new Set(),contactSolved=new Set();
+    stepChecked=inspected;
+    const breaks=[],newIds=[],impactReleased=[],impactFailures=[];
+    let beddedResponseM=0;
+    function resolve(dirtyIDs,fromContact=false){
+      const result=resolveCut(source,state,dirtyIDs,mode);
+      for(const id of result.checked){checked.add(id);inspected.add(id);}
+      for(const id of result.solved){solved.add(id);if(fromContact)contactSolved.add(id);}
+      failures.push(...result.failures);breaks.push(...result.failures);
+      if(fromContact)impactFailures.push(...result.failures);
+      peakDemand=Math.max(peakDemand,result.maxDemand);
+      beddedResponseM=Math.max(beddedResponseM,result.beddedResponseM);
+      if(result.freed.length&&!contact)contact=depositWorld([...source.bench,...middle,...source.soil,...source.slabs]);
+      for(const ids of result.freed){
+        released.push(...ids);newIds.push(...ids);
+        if(fromContact)impactReleased.push(...ids);
+        contact.detach(ids.map(id=>source.slabs[id]));
+      }
     }
-    for(const ids of result.freed){
-      released.push(...ids);contact.detach(ids.map(id=>source.slabs[id]));
-    }
-    contact?.settle(()=>save('Rockfall',d));
+    resolve(dirty);
+    contact?.settle(()=>save('Rockfall',d),loads=>{
+      const changed=new Set(),prior=state.contactLoads??new Map();
+      for(const [id,load] of loads){
+        loaded.add(id);
+        if(!prior.has(id)||load.some((v,j)=>v!==prior.get(id)[j]))changed.add(id);
+      }
+      for(const id of prior.keys())if(!loads.has(id)&&!state.gone.has(id))changed.add(id);
+      state.contactLoads=loads;
+      if(changed.size)resolve(changed,true);
+    });
+    events.push({depth:d,failures:breaks,released:newIds,checked:inspected.size,solved:solved.size,beddedResponseM,
+      solvedOutsideCut:[...solved].filter(id=>!dirty.has(id)),loadedByContact:[...loaded],
+      contactSolved:[...contactSolved],contactReleased:impactReleased,contactFailures:impactFailures});
     save('After excavation',d);
   }
   const bodies=contact?.snapshot()??[];

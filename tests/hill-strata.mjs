@@ -67,3 +67,57 @@ test('the whole-ledge reference lets intact bedding deform under redistributed l
   const h=ledge.ledgeHistory({depth:3},'whole');
   assert.ok(h.events.some(e=>e.beddedResponseM>1e-6),'an intact panel beyond the cut changes pose relative to its initial gravity equilibrium');
 });
+
+test('force from a falling fragment reaches the attached rock it actually touches', () => {
+  const run=ledge.ledgeHistory();
+  assert.ok(run.events.some(e=>e.loadedByContact?.length>0), 'no measured reaction from a falling piece reached attached mechanics');
+  assert.ok(run.events.every(e=>(e.loadedByContact??[]).every(id=>e.contactSolved.includes(id))));
+});
+
+test('a downward load on a partly excavated lip can break a joint before further excavation', () => {
+  const source=hillside({seed:47,jointOffset:-.6});
+  const state={front:source.strips.map(()=>1.8),gone:new Set(),broken:new Set()};
+  resolveCut(source,state,[],'local');
+  const lip=source.strips[4].at(-1);
+  state.front[4]=-1.5;
+  const held=resolveCut(source,state,[lip.id],'local');
+  assert.equal(held.freed.length,0);
+  state.contactLoads=new Map([[lip.id,[2e6,0,0]]]);
+  const loaded=resolveCut(source,state,[lip.id],'local');
+  assert.ok(loaded.failures.length>0 || loaded.freed.length>0,'support ignored an applied load at unchanged cut depth');
+});
+
+test('each admitted resting fragment has held a supported quiet pose over the preceding second', async () => {
+  const C=await import('../node_modules/cannon-es/dist/cannon-es.js');
+  const step=C.World.prototype.step,sleep=C.Body.prototype.sleep,histories=new Map(),admitted=[];
+  C.World.prototype.step=function(...args){
+    for(const body of this.bodies){
+      if(!body.mass||body.sleepState===C.Body.SLEEPING)continue;
+      const history=histories.get(body)??[];
+      history.push([body.position.clone(),body.quaternion.clone()]);
+      if(history.length>90)history.shift();
+      histories.set(body,history);
+    }
+    return step.apply(this,args);
+  };
+  C.Body.prototype.sleep=function(){
+    const history=histories.get(this);
+    if(history?.length){
+      const [pos,q]=history[0],rot=this.quaternion;
+      const dot=q.x*rot.x+q.y*rot.y+q.z*rot.z+q.w*rot.w;
+      const swept=this.position.distanceTo(pos)+2*this.boundingRadius*Math.sqrt(Math.max(0,1-dot*dot));
+      const supported=this.world.contacts.some(c=>c.enabled&&c.multiplier>0&&
+        ((c.bi===this&&c.ni.y<-.25)||(c.bj===this&&c.ni.y>.25)));
+      admitted.push({swept,supported,samples:history.length});
+      histories.delete(this);
+    }
+    return sleep.call(this);
+  };
+  try{ledge.ledgeHistory();}finally{C.World.prototype.step=step;C.Body.prototype.sleep=sleep;}
+  assert.ok(admitted.length>0);
+  for(const x of admitted){
+    // Every observed pose in the quiet window is within 3 mm of its anchor.
+    // Two observations may lie on opposite sides of that anchor.
+    assert.ok(x.samples===90&&x.supported&&x.swept<=.00601,JSON.stringify(x));
+  }
+});

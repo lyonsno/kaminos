@@ -68,8 +68,8 @@ export default {id,title,async create({host,inputs={}}){
   }
   const read=()=>({id,recipe:{...recipe},mode,playing,frame,last:(history?.frames.length??1)-1,
     phase:history?.frames[frame]?.kind,cut:history?.frames[frame]?.depth,released:history?.frames[frame]?.released,
-    total:history?.initialCount,checked:history?.events.find(e=>e.depth===history?.frames[frame]?.depth)?.checked??0,
-    broken:history?.events.filter(e=>e.depth<=history?.frames[frame]?.depth).flatMap(e=>e.failures).length??0,
+    total:history?.initialCount,checked:history?.frames[frame]?.checked??0,
+    broken:history?.frames[frame]?.broken??0,
     busy:!!worker,error});
   const ops={read,recipe:()=>({recipe:{...recipe},mode,frame,play:playing,view:session.readView()}),
     configure(v){if(v.mode && !['local','whole'].includes(v.mode))throw Error('Unknown support calculation');
