@@ -12,7 +12,7 @@ const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const controlMapper = readFileSync(join(root, 'src/volume-runtime-control-values.mjs'), 'utf8');
 const receiver = readFileSync(join(root, 'src/scene-fire-light-receiver.mjs'), 'utf8');
-const volumeWitness = readFileSync(join(root, 'volume-witness.mjs'), 'utf8');
+const volumeWitness = readFileSync(join(root, 'tools/volume-witness.mjs'), 'utf8');
 const serve = readFileSync(join(root, 'serve.py'), 'utf8');
 const reactionFrontAtlasWitnessPath = join(root, 'tools/volume-reaction-front-atlas-witness.mjs');
 assert.ok(existsSync(reactionFrontAtlasWitnessPath), 'reaction-front atlas witness exists');
@@ -20,7 +20,7 @@ const reactionFrontAtlasWitness = readFileSync(reactionFrontAtlasWitnessPath, 'u
 const sceneOntologyPath = join(root, 'src/volume-scene-ontology.mjs');
 const basinSmokePagePath = join(root, 'volume-basin-smoke.html');
 const settingsPresetPagePath = join(root, 'volume-settings-preset.html');
-const settingsPresetWitnessPath = join(root, 'volume-settings-preset-witness.mjs');
+const settingsPresetWitnessPath = join(root, 'tools/volume-settings-preset-witness.mjs');
 const settingsPresetContractPath = join(root, 'src/volume-settings-preset-contract.mjs');
 const settingsPresetSchemaPath = join(root, 'volume-settings-preset-schema-v2.json');
 assert.ok(existsSync(sceneOntologyPath), 'Volume scene authority lives in one shared ontology module');
@@ -809,7 +809,7 @@ assert.match(core, /externalEmitterCoordinateSpace/, 'debug state records extern
 assert.match(core, /externalEmitterCount/, 'debug state records effective external emitter count');
 assert.match(core, /externalEmitterAgeMs/, 'debug state records external emitter age for stale-input diagnosis');
 
-const fieldSliceWitnessPath = join(root, 'volume-witness.mjs');
+const fieldSliceWitnessPath = join(root, 'tools/volume-witness.mjs');
 const fieldSliceWitness = existsSync(fieldSliceWitnessPath) ? readFileSync(fieldSliceWitnessPath, 'utf8') : '';
 assert.match(fieldSliceWitness, /--field-slice/, 'volume witness accepts an explicit field-slice artifact path');
 assert.match(fieldSliceWitness, /canonicalFieldSlice/, 'volume witness reports canonical field-slice evidence');
@@ -1346,7 +1346,7 @@ assert.match(core, /faceUv = p\.yz/, 'grid overlay uses volume coordinates on x-
 assert.match(core, /faceUv = p\.xz/, 'grid overlay uses volume coordinates on y-facing cube surfaces');
 assert.match(core, /faceUv = p\.xy/, 'grid overlay uses volume coordinates on z-facing cube surfaces');
 
-const witnessPath = join(root, 'volume-witness.mjs');
+const witnessPath = join(root, 'tools/volume-witness.mjs');
 assert.ok(existsSync(witnessPath), 'volume-witness.mjs exists');
 const witness = existsSync(witnessPath) ? readFileSync(witnessPath, 'utf8') : '';
 assert.match(witness, /kaminos_volume_smoke=1/, 'witness captures the explicit volume route');
@@ -1405,7 +1405,7 @@ assert.match(witness, /pyro_material_bonfire_family_0702/, 'witness recognizes t
 assert.match(witness, /exploding_jellow_fireball_motherfucker_0706/, 'witness recognizes the 2026-07-06 operator-found exploding jellow fireball Pyro basin');
 assert.match(witness, /pyro_flow_small_bonfire_gamut_0707/, 'witness recognizes the 2026-07-07 operator-found Pyro Flow small-bonfire gamut basin');
 assert.match(witness, /boundary_fire_bonfire_a_la_ruffles_0709/, 'witness recognizes the 2026-07-09 operator-found Boundary Fire Bonfire_a_la_ruffles basin');
-assert.match(witness, /DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL\('\.\/artifacts\/default-basin\/cheap-blast-furnace\.json'/, 'witness mirrors the bare smoke route default basin from the same committed export');
+assert.match(witness, /DEFAULT_VOLUME_SMOKE_BASIN_PATH = new URL\('\.\.\/artifacts\/default-basin\/cheap-blast-furnace\.json'/, 'witness mirrors the bare smoke route default basin from the same committed export');
 assert.match(witness, /kaminos_volume_smoke'\)\s*===\s*'1'[\s\S]*defaultVolumeBasin \? volumeBasinScenePreset\(/, 'witness expects bare smoke routes to boot into the default basin');
 assert.ok(witness.includes("['flame', 'tall_plume'].includes(routeParams.get('volume_scene'))"), 'witness preserves the same default basin for both simulator names');
 assert.match(witness, /expectedDetailScaleArtifactQuarantine/, 'witness verifies the tall-plume detail-scale artifact quarantine state');

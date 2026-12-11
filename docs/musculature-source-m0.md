@@ -53,7 +53,7 @@ cannot fill a missing Track M field or promote pending evidence.
 ## Exact Consumer Exercise
 
 ```sh
-node musculature-source-m0-validator.mjs \
+node tools/musculature-source-m0-validator.mjs \
   --input fixtures/track-m-musculature-source-m0.complete.v0.json \
   --output /tmp/kaminos-track-m-m0-report.json
 ```

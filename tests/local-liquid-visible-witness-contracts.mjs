@@ -6,7 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { countChangedVisibleWaterPixels, countVisibleWaterPixels } from '../tools/screenshot-png-rgb.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const witness = readFileSync(join(root, 'scene-object-witness.mjs'), 'utf8');
+const witness = readFileSync(join(root, 'tools/scene-object-witness.mjs'), 'utf8');
 
 test('local-liquid live witness requires a new matched host/solver frame and visible pixels', () => {
   assert.ok(/firstFrameCount/.test(witness), 'witness must prove host frame count advances during the observation interval');

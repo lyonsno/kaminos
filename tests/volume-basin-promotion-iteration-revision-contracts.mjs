@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { validateBasinPromotionPackage } from '../volume-basin-promotion-package.mjs';
+import { validateBasinPromotionPackage } from '../tools/volume-basin-promotion-package.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const handle = 'big-raymarch-hero-flamebowl-cotangent-covariance';

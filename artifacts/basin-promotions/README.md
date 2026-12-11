@@ -24,7 +24,7 @@ root can move between clones without rewriting identity.
 ## Headless Promotion
 
 ```sh
-node volume-basin-promotion-package.mjs promote \
+node tools/volume-basin-promotion-package.mjs promote \
   --handle <stable-handle> \
   --label <human-label> \
   --root artifacts/basin-promotions \
@@ -43,7 +43,7 @@ The consumer chooses its own settings store, runtime origin, and mount receipt
 path while pinning the expected handle and revision:
 
 ```sh
-node volume-basin-promotion-package.mjs mount \
+node tools/volume-basin-promotion-package.mjs mount \
   --channel <promotion-root>/<handle>/current.json \
   --handle <stable-handle> \
   --revision <basinrev-sha256> \

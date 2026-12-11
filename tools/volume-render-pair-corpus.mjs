@@ -578,7 +578,7 @@ function runControlledStepVariant({ variant, index, corpus, cwd }) {
   const debugPort = corpus.reuseWitnessBrowser ? corpus.debugPort : corpus.debugPort + index * 32;
   const command = [
     process.execPath,
-    'volume-witness.mjs',
+    'tools/volume-witness.mjs',
     '--url', route,
     '--out', previewPath,
     '--report', manifestPath,

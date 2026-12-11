@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const witnessPath = join(root, 'scene-object-witness.mjs');
+const witnessPath = join(root, 'tools/scene-object-witness.mjs');
 const indexPath = join(root, 'index.html');
 
 assert.ok(existsSync(witnessPath), 'scene-object-witness.mjs must provide a reusable browser witness for scene object UI');

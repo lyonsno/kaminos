@@ -7,7 +7,7 @@ import {
   BASIN_PROMOTION_MOUNT_SCHEMA,
   mountBasinPromotionPackage,
   validateBasinPromotionPackage,
-} from '../volume-basin-promotion-package.mjs';
+} from './volume-basin-promotion-package.mjs';
 
 
 export const FIRE_ACTOR_MOUNT_SCHEMA = 'kaminos.fire-actor-mount.v1';

@@ -54,7 +54,7 @@ for (const [name, candidate] of [
   ['fallback authority', { ...capture, imageAuthority: 'canvas-screenshot' }],
 ]) assert.throws(() => verifyFrameOnlyReadback(candidate, sample, 13), Error, name);
 
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
 const frozen = core.slice(core.indexOf('async function renderFrozenScaleToCanvas('), core.indexOf('async function renderFrozenScaleToCanvas(') + 18000);
 assert.match(frozen, /enqueueCanvasReadback\(encoder,\s*texture/, 'frozen render encodes its presentation readback before submission');

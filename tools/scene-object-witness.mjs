@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import {runWaterSourceWitness,runWaterCadenceWitness} from './src/authored-water-source-witness.mjs';
-import {assertAuthoredWaterPopulation} from './src/authored-water-evidence.mjs';
+import {runWaterSourceWitness,runWaterCadenceWitness} from '../src/authored-water-source-witness.mjs';
+import {assertAuthoredWaterPopulation} from '../src/authored-water-evidence.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { assertLocalLiquidSelectionContinuity } from './tools/local-liquid-selection-evidence.mjs';
-import { fluidBrowserLaunch } from './tools/finger-fluid-browser-launch.mjs';
-import { countChangedVisibleWaterPixels, countVisibleWaterPixels, decodeScreenshotPngRgb } from './tools/screenshot-png-rgb.mjs';
-import { compositionRestoreUrl } from './src/scene-authoring.mjs';
-import { waterCadenceWindowAdmission } from './src/proxy-evidence-admission.mjs';
-import { createAgentLiveBudget } from './src/agent-live-budget.mjs';
-import { ambientGpuLabel, createGpuUtilizationSampler, windowUtilization } from './tools/gpu-utilization.mjs';
-import {verifyAuthoringServer} from './tools/scene-authoring-witness-identity.mjs';
-import {persistSamEvidenceArtifact} from './tools/sam-image-witness-report.mjs';
+import { assertLocalLiquidSelectionContinuity } from './local-liquid-selection-evidence.mjs';
+import { fluidBrowserLaunch } from './finger-fluid-browser-launch.mjs';
+import { countChangedVisibleWaterPixels, countVisibleWaterPixels, decodeScreenshotPngRgb } from './screenshot-png-rgb.mjs';
+import { compositionRestoreUrl } from '../src/scene-authoring.mjs';
+import { waterCadenceWindowAdmission } from '../src/proxy-evidence-admission.mjs';
+import { createAgentLiveBudget } from '../src/agent-live-budget.mjs';
+import { ambientGpuLabel, createGpuUtilizationSampler, windowUtilization } from './gpu-utilization.mjs';
+import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
+import {persistSamEvidenceArtifact} from './sam-image-witness-report.mjs';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {

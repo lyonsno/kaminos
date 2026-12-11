@@ -11,7 +11,7 @@ import {
   validateWebGpuRouteBackpressureProfile,
   validateWebGpuRouteSchedulerProfile,
 } from '@kaminos/webgpu-inference-kit';
-import { createSchedulerVerificationReceipt } from './lib/scheduler-verification-receipt.mjs';
+import { createSchedulerVerificationReceipt } from '../lib/scheduler-verification-receipt.mjs';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i++) {
@@ -26,7 +26,7 @@ for (let i = 2; i < process.argv.length; i++) {
   }
 }
 
-const defaultManifest = new URL('./pipelines/asset-pipelines.json', import.meta.url).pathname;
+const defaultManifest = new URL('../pipelines/asset-pipelines.json', import.meta.url).pathname;
 const manifestPath = resolve(args.get('--manifest') || defaultManifest);
 const requestedPipelineId = args.get('--pipeline-id') || 'evil-orb-sharp-fixture-pbr-v0';
 const inputPath = args.get('--input') ? resolve(args.get('--input')) : null;

@@ -71,7 +71,7 @@ for (const [name, frames] of [
 assert.equal(assessControlledStepSequence([frame(0, 12, 12), frame(1, 12, 13)], 2, [1, 0.5]).frameEvidenceComplete, false,
   'missing a requested render scale must not look like a complete frame set');
 
-const witness = readFileSync(new URL('../volume-witness.mjs', import.meta.url), 'utf8');
+const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 assert.match(witness, /assessControlledStepSequence\(frames, controlledStepFrames, renderScaleSet\)/);
 assert.match(witness, /sampleAuthority: sequenceAssessment\.sampleAuthority/);
 assert.match(witness, /frameEvidenceComplete: sequenceAssessment\.frameEvidenceComplete/);

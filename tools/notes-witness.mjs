@@ -12,18 +12,18 @@
 // scene that first visits its preset page, open on the note's own view after
 // the scene restores. The report is written after every phase.
 //
-//   node notes-witness.mjs --out DIR --playwright /path/to/playwright-core/index.mjs \
+//   node tools/notes-witness.mjs --out DIR --playwright /path/to/playwright-core/index.mjs \
 //     --browser /path/to/chrome-for-testing [--port N] [--headed] [--negative-no-picture]
 import {execFile, execFileSync, spawn} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {decodeScreenshotPngRgb} from './tools/screenshot-png-rgb.mjs';
-import {noteLink} from './src/notes-core.mjs';
-import {followUpsDelivered} from './src/notes-witness-checks.mjs';
+import {decodeScreenshotPngRgb} from './screenshot-png-rgb.mjs';
+import {noteLink} from '../src/notes-core.mjs';
+import {followUpsDelivered} from '../src/notes-witness-checks.mjs';
 
-const repo = path.dirname(fileURLToPath(import.meta.url));
+const repo = fileURLToPath(new URL('../', import.meta.url));
 const cli = path.join(repo, 'tools/notes.mjs');
 const vantageCli = path.join(repo, 'tools/vantage.mjs');
 const AGENT = 'notes-witness-agent', PERSON = 'noah';

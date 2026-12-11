@@ -65,7 +65,7 @@ Substitute your selected port in both URLs. Use the complete `vsp-…` ID, not t
 Keep `current.json` and its referenced revision directory together. Read the handle and exact revision from the received channel, then pin them explicitly:
 
 ```sh
-node volume-basin-promotion-package.mjs mount \
+node tools/volume-basin-promotion-package.mjs mount \
   --channel /absolute/path/to/promotion/HANDLE/current.json \
   --handle HANDLE \
   --revision basinrev-EXACT_REVISION_HASH \

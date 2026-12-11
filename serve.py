@@ -191,7 +191,7 @@ VOLUME_COCKPIT_LAYOUT_STORE = VOLUME_COCKPIT_LAYOUT_STORE_DEFAULT
 VOLUME_SETTINGS_PRESET_IDENTITY = "kaminos-volume-settings-preset-v2"
 VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY = "kaminos-volume-settings-preset-artifact-v2"
 VOLUME_SETTINGS_PRESET_SCHEMA_IDENTITY = "kaminos-volume-settings-preset-schema-v2"
-VOLUME_BASIN_PROMOTION_CLI = ROOT / "volume-basin-promotion-package.mjs"
+VOLUME_BASIN_PROMOTION_CLI = ROOT / "tools/volume-basin-promotion-package.mjs"
 VOLUME_BASIN_DRIVE_SESSION_CLI = ROOT / "tools/volume-basin-drive-session-cli.mjs"
 
 
@@ -2743,7 +2743,7 @@ for index, extra_root in enumerate(filter(None, os.environ.get("KAMINOS_SPLAT_AS
 JOB_OUTPUT_EVENTS = []
 JOB_OUTPUT_EVENTS_LOCK = threading.Lock()
 PIPELINE_MANIFEST_PATH = ROOT / "pipelines" / "asset-pipelines.json"
-PIPELINE_WITNESS_PATH = ROOT / "pipeline-witness.mjs"
+PIPELINE_WITNESS_PATH = ROOT / "tools/pipeline-witness.mjs"
 
 
 def runtime_config(*, startup=False):
@@ -5501,10 +5501,10 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         smoke_url = f"/volume-basin-smoke.html?capture={capture_id}" if payload.get("kind") == "prototype-basin" else None
         preset_url = f"/volume-settings-preset.html?preset={capture_id}" if payload.get("kind") == "settings-preset" else None
         witness_command = (
-            f"node volume-settings-preset-witness.mjs --url "
+            f"node tools/volume-settings-preset-witness.mjs --url "
             f"http://127.0.0.1:{PORT}{preset_url}"
             if preset_url else
-            f"node volume-witness.mjs --capture {relative_path}"
+            f"node tools/volume-witness.mjs --capture {relative_path}"
         )
         document = {
             "identity": "kaminos-volume-agent-capture-artifact-v1",

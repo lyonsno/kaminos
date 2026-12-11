@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {validateBasinPromotionPackage,mountBasinPromotionPackage,writeBasinPromotionPackage} from '../volume-basin-promotion-package.mjs';
+import {validateBasinPromotionPackage,mountBasinPromotionPackage,writeBasinPromotionPackage} from '../tools/volume-basin-promotion-package.mjs';
 import {mountPromotedFireActor} from '../tools/volume-fire-actor-mount.mjs';
 const root=new URL('../artifacts/basin-promotions/big-raymarch-hero-flamebowl-cotangent-covariance/',import.meta.url);
 const channelPath=new URL('current.json',root),channel=JSON.parse(readFileSync(channelPath));

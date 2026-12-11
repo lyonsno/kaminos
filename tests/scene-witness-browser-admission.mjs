@@ -9,7 +9,7 @@ for(const [name,chrome] of [['missing independent browser',null],['installed ope
     const dir=mkdtempSync(join(tmpdir(),'bathtub-browser-admission-'));
     const env={...process.env};delete env.KAMINOS_CHROME;if(chrome)env.KAMINOS_CHROME=chrome;
     const report=join(dir,'report.json'),png=join(dir,'frame.png');
-    const run=spawnSync(process.execPath,['scene-object-witness.mjs','--debug-port','9497','--report',report,'--out',png],{cwd:new URL('..',import.meta.url),env,encoding:'utf8'});
+    const run=spawnSync(process.execPath,['tools/scene-object-witness.mjs','--debug-port','9497','--report',report,'--out',png],{cwd:new URL('..',import.meta.url),env,encoding:'utf8'});
     assert.notEqual(run.status,0);
     const result=JSON.parse(readFileSync(report,'utf8'));
     assert.equal(result.ok,false);

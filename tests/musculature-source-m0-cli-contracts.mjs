@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url);
-const cli = new URL('../musculature-source-m0-validator.mjs', import.meta.url).pathname;
+const cli = new URL('../tools/musculature-source-m0-validator.mjs', import.meta.url).pathname;
 const fixture = new URL('../fixtures/track-m-musculature-source-m0.complete.v0.json', import.meta.url);
 const directory = await mkdtemp(join(tmpdir(), 'kaminos-track-m-m0-'));
 

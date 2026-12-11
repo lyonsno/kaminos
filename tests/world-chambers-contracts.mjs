@@ -653,7 +653,7 @@ assert.throws(
   'failed composer witness cannot be displayed as chamber evidence',
 );
 
-const witnessPath = join(root, 'scene-object-witness.mjs');
+const witnessPath = join(root, 'tools/scene-object-witness.mjs');
 const witness = readFileSync(witnessPath, 'utf8');
 assert.match(witness, /world-chambers-lerms-underhill/, 'scene witness exposes the LERMS Underhill world chamber scenario');
 assert.match(witness, /world-chambers-lerms-underhill-receipt-url/, 'scene witness exposes the external receipt URL world chamber scenario');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
-const presetWitness = readFileSync(join(root, 'volume-settings-preset-witness.mjs'), 'utf8');
+const presetWitness = readFileSync(join(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
 
 function sourceBetween(startNeedle, endNeedle, message) {
   const start = index.indexOf(startNeedle);

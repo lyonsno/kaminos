@@ -244,7 +244,7 @@ function makeFrameLockedCapturePlan({ pairId, lowRenderScale, highRenderScale, r
   const renderScaleSet = [clampRenderScale(lowRenderScale), clampRenderScale(highRenderScale)];
   const command = [
     process.execPath,
-    'volume-witness.mjs',
+    'tools/volume-witness.mjs',
     '--url', route,
     '--out', out,
     '--report', report,

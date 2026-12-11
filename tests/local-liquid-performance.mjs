@@ -78,7 +78,7 @@ test('a superseded restart cannot publish success into a later scene',async()=>{
 });
 
 test('performance evidence rejects fallback, unchanged solver work, false pause and unsaved budget',()=>{
-  const source=readFileSync(new URL('../scene-object-witness.mjs',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../tools/scene-object-witness.mjs',import.meta.url),'utf8');
   const start=source.indexOf('function assertLocalLiquidPerformanceEvidence(');
   const end=source.indexOf('\nasync function runLocalLiquidPerformanceScenario',start);
   assert.ok(start>=0 && end>start);

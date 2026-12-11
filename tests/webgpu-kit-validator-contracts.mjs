@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const packageJsonPath = join(root, 'package.json');
 const packageLockPath = join(root, 'package-lock.json');
-const witnessPath = join(root, 'pipeline-witness.mjs');
+const witnessPath = join(root, 'tools/pipeline-witness.mjs');
 const wrapperPath = join(root, 'scripts', 'run-sharp-webgpu-adapter.mjs');
 
 assert.ok(existsSync(packageJsonPath), 'Kaminos pipeline tooling must declare npm dependencies');
