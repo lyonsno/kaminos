@@ -1,12 +1,19 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createFireUnitControlDocument} from '../fire-unit-authoring.mjs';
+import {createFireUnitControlDocument,setFireUnitControlValue} from '../fire-unit-authoring.mjs';
 import {installFireUnitFieldEditing} from '../fire-unit-authoring.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 const document=()=>({querySelectorAll:()=>[],implementation:{createHTMLDocument(){const nodes=new Map();return{body:{append(node){nodes.set(node.id,node);}},getElementById:id=>nodes.get(id),createElement:()=>({type:'',value:'',id:''})};}}});
 test('a canonical basin retains its virtual smoke presentation control in a private document',()=>{
  const settings={presentationControls:{'raymarch-smoke-presentation':{id:'raymarch-smoke-presentation',type:'button-state',value:'off'}}};
  const copy=createFireUnitControlDocument(document(),settings);assert.equal(copy.getElementById('raymarch-smoke-presentation').value,'off');
+});
+test('seeding the automatic exterior width keeps a fire tunable and preserves explicit zero',()=>{
+ const control={type:'hidden',id:'volume-ambient-boundary-width',value:'0.25'};
+ setFireUnitControlValue(control,null);
+ assert.equal(control.value,'');
+ setFireUnitControlValue(control,0);
+ assert.equal(control.value,'0');
 });
 test('an unknown physical control still fails rather than silently using a default',()=>{
  assert.throws(()=>createFireUnitControlDocument(document(),{domControls:{missing:{id:'missing',type:'range',value:1}}}),/Unsupported fire control missing/);
