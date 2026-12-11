@@ -2,6 +2,7 @@ import {Group, Mesh, Raycaster, Vector2, Vector3} from '../lib/three.webgpu.js';
 import {comparisonCrops,registerViewportComparison} from '../viewport-comparison.mjs';
 import {recipe,width,length,sample,scoreSegment} from './coating-peel/spray-cure.mjs';
 import {makeCoupon,makeLamp} from './coating-peel/spray-display.mjs';
+import {writeOwnerExperimentAddress} from '../owner-experiment-entry.mjs';
 import {drawSection} from './coating-peel/spray-profile.mjs';
 
 const id='spray-cure',title='Sprayed enamel · cure and score',defaultLamp=[-80,58];
@@ -29,7 +30,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   coupons.forEach((coupon,i)=>{coupon.root.name=['Short leveling','Long leveling'][i];group.add(coupon.root);});
   const asset=await session.attach(group,{owned:true,metadata:{label:group.name,source:'experiment:spray-cure',type:'experiment'}});
   const abort=new AbortController(),ray=new Raycaster(),oldCursor=canvas.style.cursor;
-  let stop,gesture=null,activeStroke=null,lastHit=null,labels,status,profile,caption,depthInput,lightButton,scoreButton,undoButton,saveLink,layout;
+  let stop,gesture=null,activeStroke=null,lastHit=null,labels,status,profile,caption,depthInput,lightButton,scoreButton,undoButton,layout;
   let queuedFrame=0,dirty=false;
   function frame(){
     const paneAspect=canvas.clientWidth/(2*Math.max(1,canvas.clientHeight));
@@ -166,13 +167,14 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       for(const name of ['Enamel','Primer','Steel'])make('span',name,legend).className=name.toLowerCase();
       profile=make('canvas','',panel);profile.setAttribute('aria-label','Section along the last score');caption=make('small','',panel);
       undoButton=make('button','Undo last score',panel);undoButton.onclick=undo;
-      saveLink=make('a','Reopen this specimen',panel);
-      const link=()=>{const url=new URL(document.location.href);url.searchParams.set('experiment',id);url.searchParams.set('experiment_inputs',JSON.stringify(snapshotInputs()));saveLink.href=url.href;};
-      saveLink.target='_blank';saveLink.rel='noopener';saveLink.onfocus=saveLink.onpointerenter=saveLink.onpointerdown=saveLink.onclick=link;link();
-      const reference=make('a','Trace this specimen · 4 bounces',panel);
-      reference.target='_blank';reference.rel='noopener';
-      const traceLink=()=>{const url=new URL(document.location.href);url.searchParams.set('experiment','spray-cure-reference');url.searchParams.set('experiment_inputs',JSON.stringify(snapshotInputs()));reference.href=url.href;};
-      reference.onfocus=reference.onpointerenter=reference.onpointerdown=reference.onclick=traceLink;traceLink();
+      function specimenLink(label,targetId){
+        const link=make('a',label,panel);link.target='_blank';link.rel='noopener';
+        const refreshLink=()=>{link.href=writeOwnerExperimentAddress(document.location.href,
+          {id:targetId,inputs:snapshotInputs()},{fragment:true});};
+        link.onfocus=link.onpointerenter=link.onpointerdown=link.onclick=refreshLink;refreshLink();
+      }
+      specimenLink('Reopen this specimen',id);
+      specimenLink('Trace this specimen · 4 bounces','spray-cure-reference');
       const viewport=canvas.parentElement;
       labels=make('div','',viewport);labels.className='spray-pane-labels';for(const text of ['Short leveling','Long leveling'])make('span',text,labels);
       const toolbar=viewport.querySelector('#authoring-viewport-tools');

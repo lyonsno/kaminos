@@ -23,11 +23,25 @@ fn rayBox(origin:vec3<f32>,direction:vec3<f32>,lo:vec3<f32>,hi:vec3<f32>,limit:f
  return far>=near;
 }
 fn rayTriangle(origin:vec3<f32>,direction:vec3<f32>,a:vec3<f32>,e1:vec3<f32>,e2:vec3<f32>)->vec3<f32>{
- let p=cross(direction,e2);let determinant=dot(e1,p);
- if(abs(determinant)<1e-10){return vec3<f32>(-1.0);}
- let offset=origin-a;let u=dot(offset,p)/determinant;let q=cross(offset,e1);let v=dot(direction,q)/determinant;let t=dot(e2,q)/determinant;
- if(u<0.0||v<0.0||u+v>1.0||t<=0.00001){return vec3<f32>(-1.0);}
- return vec3<f32>(t,u,v);
+ // Project all three vertices into the same ray-aligned plane. Adjacent
+ // faces then evaluate their common edge with the same pair of points.
+ let d=abs(direction);var z=0u;if(d.y>d.x){z=1u;}if(d.z>d[z]){z=2u;}
+ let x=(z+1u)%3u;let y=(x+1u)%3u;
+ let shear=vec2<f32>(direction[x],direction[y])/direction[z];
+ let v0=a-origin;let v1=(a+e1)-origin;let v2=(a+e2)-origin;
+ let p0=vec2<f32>(v0[x],v0[y])-v0[z]*shear;
+ let p1=vec2<f32>(v1[x],v1[y])-v1[z]*shear;
+ let p2=vec2<f32>(v2[x],v2[y])-v2[z]*shear;
+ let w0=p1.x*p2.y-p1.y*p2.x;
+ let w1=p2.x*p0.y-p2.y*p0.x;
+ let w2=p0.x*p1.y-p0.y*p1.x;
+ let weights=vec3<f32>(w0,w1,w2);
+ if(any(weights<vec3<f32>(0.0))&&any(weights>vec3<f32>(0.0))){return vec3<f32>(-1.0);}
+ let det=w0+w1+w2;if(det==0.0){return vec3<f32>(-1.0);}
+ let bary=weights/det;
+ let t=dot(bary,vec3<f32>(v0[z],v1[z],v2[z]))/direction[z];
+ if(t<=0.00001){return vec3<f32>(-1.0);}
+ return vec3<f32>(t,bary.y,bary.z);
 }
 fn traceInterval(origin:vec3<f32>,direction:vec3<f32>,interval:vec2<f32>)->Hit{
  let limit=interval.y;

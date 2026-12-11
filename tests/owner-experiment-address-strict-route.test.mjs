@@ -48,3 +48,11 @@ test('an ordinary page keeps its shareable experiment query', () => {
   assert.equal(ordinary.searchParams.get('experiment'), 'fixture/owner');
   assert.equal(ordinary.searchParams.get('experiment_inputs'), JSON.stringify(inputs));
 });
+
+test('a captured specimen can keep a long stroke history out of HTTP requests across edits',()=>{
+  const inputs={strokes:[{points:[[1,2],[3,4]]}]};
+  const opened=writeOwnerExperimentAddress('http://localhost/?workspace=workbench&experiment=old',{id:'specimen',inputs},{fragment:true});
+  const edited=new URL(writeOwnerExperimentAddress(opened,{id:'specimen',inputs}));
+  assert.equal(edited.search,'?workspace=workbench');
+  assert.deepEqual(readOwnerExperimentAddress(edited),{id:'specimen',inputsText:JSON.stringify(inputs)});
+});
