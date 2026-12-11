@@ -1,4 +1,4 @@
-import { worldSmokePlan, intermediateFlowPlan, intermediateSmokePlan } from './volume-world-smoke.mjs';
+import { worldSmokePlan, intermediateFlowPlan, intermediateSmokePlan } from './volume-world-grid-plan.mjs';
 export const REGION_CONTROL_FIELDS = [
  ['fineVelocity','volume-fine-velocity',0,'Fine velocity width (0 = material)',0],
  ['finePressure','volume-fine-pressure',0,'Fine pressure width (0 = velocity / legacy choice)',0],
