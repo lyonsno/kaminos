@@ -27,7 +27,7 @@ function grain(x,z,mark,pitch) {
   return Math.round(255*(1-mark.strength*(.075+.23*furrow)));
 }
 
-export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMaterial,packingRelief=true) {
+export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMaterial,packingRelief=true,inspection=null) {
   const tiles = new Map();
   function release(id) {
     const tile = tiles.get(id);
@@ -41,7 +41,7 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
-    const material = scrapeGrainMaterial(baseMaterial,texture,pitch,packing,null,packingRelief);
+    const material = scrapeGrainMaterial(baseMaterial,texture,pitch,packing,null,packingRelief,inspection);
     const tile = {texture,material,pixels,visible:new Set()};
     tiles.set(id,tile);
     return tile;
@@ -52,7 +52,7 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
     edges.minFilter=NearestFilter;
     tile.edges=edges;
     tile.material.dispose();
-    tile.material=scrapeGrainMaterial(baseMaterial,tile.texture,pitch,packing,edges,packingRelief);
+    tile.material=scrapeGrainMaterial(baseMaterial,tile.texture,pitch,packing,edges,packingRelief,inspection);
   }
   function update(field,meshes,includeRetained) {
     const history = field.floorHistory;

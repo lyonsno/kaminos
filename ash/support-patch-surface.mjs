@@ -3,6 +3,7 @@ import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mes
 
 import {clipFace,coatingFaces,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
+import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
@@ -234,15 +235,17 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
+  const inspection=createSurfaceInspection();
+  inspection.track(material);
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
     const key=[pitch,packing].join('/');
-    if(!footprintMaterials.has(key)) footprintMaterials.set(key,scrapeGrainMaterial(material,null,pitch,packing,null,packingRelief));
+    if(!footprintMaterials.has(key)) footprintMaterials.set(key,scrapeGrainMaterial(material,null,pitch,packing,null,packingRelief,inspection));
     return footprintMaterials.get(key);
   }
   const tiles = new Map();
   let packedBase=null;
-  const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief);
+  const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief,inspection);
   let rebuilds = 0;
   let displayedField = null;
   return {
@@ -257,7 +260,7 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
     update(field) {
       const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
-      if(field.poreFraction && !packedBase) packedBase=applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief));
+      if(field.poreFraction && !packedBase) packedBase=inspection.track(applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief)),true);
       for (const surface of field.footprints) {
         if (!surface.changed && !(reconstruct && surface.count)) continue;
         const key = `footprint/${surface.id}`;
@@ -303,7 +306,8 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
       displayedField = field;
       return work.size;
     },
-    read() {return {surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},
+    setView:inspection.set,
+    read() {return {surfaceView:inspection.mode,surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},
     dispose() {this.clear();material.dispose();for(const m of footprintMaterials.values()) m.dispose();footprintMaterials.clear();},
   };
 }

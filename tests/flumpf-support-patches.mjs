@@ -568,3 +568,28 @@ test('unbounded fallout finds the upper bare receiver even when the lower one is
   assert.equal(hit.y,Math.fround(.6));
   assert.equal(field.column(.06,.06,.4).surface.id,'lower');
 });
+
+test('switching ash inspection preserves the settled bed and applies the view to new tiles', async () => {
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const field=createFlumpf({rail:null,poreFraction:.25,floorHistory:true});
+  const surface=createSupportPatchSurface();
+  try {
+    field.add('floor',.1,.1,.0001);
+    surface.update(field);
+    const original=surface.root.children[0], geometry=original.geometry;
+    const before=surface.read().surfaceRebuilds, volume=field.volume();
+    assert.equal(surface.read().surfaceView,'material');
+    surface.setView('packing');
+    assert.ok(original.material.outputNode);
+    assert.equal(original.geometry,geometry);
+    assert.equal(surface.read().surfaceRebuilds,before);
+    assert.equal(field.volume(),volume);
+    field.add('floor',1.4,1.4,.0001);
+    surface.update(field);
+    assert.ok(surface.root.children.every(mesh=>mesh.material.outputNode));
+    assert.throws(()=>surface.setView('missing'));
+    assert.equal(surface.read().surfaceView,'packing');
+    surface.setView('material');
+    assert.ok(surface.root.children.every(mesh=>mesh.material.outputNode===null));
+  } finally {surface.dispose();}
+});
