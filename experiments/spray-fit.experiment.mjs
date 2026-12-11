@@ -24,9 +24,10 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   for(const stroke of fit.strokes)stroke.points.forEach((p,i)=>scoreSegment(surface,stroke.points[Math.max(0,i-1)],p,stroke.depth));
   const source=referenceSource(surface,{long:true});
   const appearance=createSprayFit(fit.weights,[state.azimuth,state.elevation]);
+  let stripElevation=state.elevation;
   const experiment=surfaceTeacherExperiment({id,title,initialView,label:'Long-cured enamel · looping cut',
     sourceURL:'trained:spray-fit',createSource:()=>source,liveAppearance:appearance,sourceControls:[],
-    sweepLight:angle=>stripLights(angle,state.elevation),boundary:'The two responses share the scored geometry, camera and strip.'});
+    sweepLight:angle=>stripLights(angle,stripElevation),boundary:'The two responses share the scored geometry, camera and strip.'});
   let scene;
   try{
     scene=await experiment.create({host,record,inputs:{view:inputs.view??initialView,tracing:state.mode==='teacher',
@@ -35,7 +36,8 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   let panel,status,display,sliders=[],pending=Promise.resolve();
   function read(){
     const s=scene.read();
-    return {...state,route:views[state.mode],weightsSHA:fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
+    const mode=s.configuration.tracing?'teacher':'learned';
+    return {...state,mode,azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
       strokeCount:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,failure:s.failure};
   }
   function sync(){
@@ -45,12 +47,12 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     for(const [key,input,output] of sliders){input.value=state[key];output.value=state[key]+'°';}
   }
   async function apply(patch){
-    const previous=state;
-    state=checked({...state,...patch});
-    appearance.move([state.azimuth,state.elevation]);
+    const next=checked({...state,...patch});
+    stripElevation=next.elevation;
     try{
-      await scene.operations.configure({tracing:state.mode==='teacher',keyAngle:state.azimuth});
-    }catch(e){state=previous;appearance.move([state.azimuth,state.elevation]);sync();throw e;}
+      await scene.operations.configure({tracing:next.mode==='teacher',keyAngle:next.azimuth});
+    }catch(e){stripElevation=state.elevation;sync();throw e;}
+    state=next;appearance.move([state.azimuth,state.elevation]);
     scene.operations.redraw();sync();updateInputs({...state,view:scene.read().view});return read();
   }
   function configure(patch){
