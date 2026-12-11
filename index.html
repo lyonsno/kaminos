@@ -6407,6 +6407,7 @@ async function restoreAuthoredSceneFromPreview(options = {}) {
 window.restoreAuthoredSceneFromPreview = restoreAuthoredSceneFromPreview;
 
 function sceneObjectReloadabilityLabel(record) {
+  if(record?.type==='experiment')return 'experiment setup';
   if (isReloadableSceneObjectRecord(record.type===FIRE_UNIT_TYPE&&record.object?serializeSceneObject(record):record)) return 'reloadable';
   if (!record.source) return 'unsourced';
   if (record.type === 'pbr') return 'procedural';
