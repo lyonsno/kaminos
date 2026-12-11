@@ -6,8 +6,8 @@ import experiment from '../experiments/grist-basalt-front.experiment.mjs';
 
 test('shore exposure removes rock before the first local break and follows the incident direction', async () => {
  await withKaminosGpu(async ({device}) => {
-  let tile, view, selected, saved;
-  const session = {redraw(){},setView(next){view=next;},readView(){return view;},dispose(){},attach(group){tile=group.children[0];return {id:'stone'};}};
+  let root, tile, view, selected, saved;
+  const session = {redraw(){},setView(next){view=next;},readView(){return view;},dispose(){},attach(group){root=group;tile=group.children[0];return {id:'stone'};}};
   const host = {scene:{open:async()=>session,select:id=>{selected=id;},renderer:()=>({backend:{device}})}};
   const scene = await experiment.create({host,record(){},updateInputs:inputs=>{saved=inputs;}});
   function volume() {
@@ -46,6 +46,19 @@ test('shore exposure removes rock before the first local break and follows the i
    assert.deepEqual(scene.snapshotInputs(),saved);
    await scene.operations.configure({storm:0,section:64,terraced:true,mode:'Basalt'});
    assert.equal(volume(),pristine);
+   root.position.set(2,.4,-1);
+   root.quaternion.setFromAxisAngle(root.up,.4);
+   root.scale.setScalar(1.25);
+   scene.operations.frame();
+   const setup=JSON.parse(JSON.stringify(saved));
+   assert.deepEqual(setup.transform.position,[2,.4,-1]);
+   const reopened=await experiment.create({host,inputs:setup,record(){},updateInputs(){}});
+   try{
+    assert.deepEqual(root.position.toArray(),setup.transform.position);
+    assert.deepEqual(root.quaternion.toArray(),setup.transform.quaternion);
+    assert.deepEqual(root.scale.toArray(),setup.transform.scale);
+    assert.deepEqual(view,setup.view);
+   }finally{await reopened.dispose();}
   } finally {await scene.dispose();}
  });
 });
