@@ -4,15 +4,26 @@ import {clipFace, coatingTop, triangleHeight, coatingFaces} from './coating-cont
 
 const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
 
-export function sampleReceiverContour(cell,pitch,sample) {
+export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
   const point=(u,v)=>{
-    const base=sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch);
+    const base=Number.isInteger(4*u) && Number.isInteger(4*v)
+      ? sampleGrid(4*cell.i+4*u,4*cell.j+4*v)
+      : sample(cell.x+(u-.5)*pitch,cell.z+(v-.5)*pitch);
     return {u,v,base,inside:Number.isFinite(base) && Math.abs(base-cell.y)<=.8*pitch};
   };
   // Quarter centres also recover a sliver whose nominal cell centre missed.
-  const grid=Array.from({length:9},(_,k)=>point((k%3)/2,Math.floor(k/3)/2));
-  const centres=Array.from({length:4},(_,k)=>point((k%2+.5)/2,(Math.floor(k/2)+.5)/2));
-  if ([...grid,...centres].every(p=>p.inside)) return null;
+  let side=2;
+  const lattice=n=>Array.from({length:(n+1)**2},(_,k)=>point((k%(n+1))/n,Math.floor(k/(n+1))/n));
+  const centresOf=n=>Array.from({length:n*n},(_,k)=>point((k%n+.5)/n,(Math.floor(k/n)+.5)/n));
+  let grid=lattice(side), centres=centresOf(side);
+  const probes=[...grid,...centres];
+  // A planar, fully supported cell needs just its original two triangles.
+  // A crease or fitting can cross a cell even when all four neighbours exist.
+  const curved=probes.some(p=>p.inside && Math.abs(p.base-triangleHeight(corners,p.u,p.v))>=pitch/1024);
+  if (!curved && probes.every(p=>p.inside)) return null;
+  if(curved) {
+    side=4;grid=lattice(side);centres=centresOf(side);
+  }
   const triangles=[];
   const crossings=new Map();
   function crossing(a,b){
@@ -30,9 +41,9 @@ export function sampleReceiverContour(cell,pitch,sample) {
     return crossings.get(key);
   }
   let fraction=0;
-  for(let k=0;k<4;k++){
-    const a=k%2+3*Math.floor(k/2), mid=centres[k];
-    const ring=[grid[a],grid[a+3],grid[a+4],grid[a+1]];
+  for(let k=0;k<side*side;k++){
+    const stride=side+1,a=k%side+stride*Math.floor(k/side),mid=centres[k];
+    const ring=[grid[a],grid[a+stride],grid[a+stride+1],grid[a+1]];
     for(let i=0;i<4;i++){
       const face=[mid,ring[i],ring[(i+1)%4]], poly=[];
       for(let j=0;j<3;j++){
