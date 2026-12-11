@@ -3,7 +3,7 @@ import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
 import {createFootprintSurface, pipeFootprintDepth} from './support-footprint.mjs';
-import {intersectRailTile, supportPatchTile} from './support-patch-geometry.mjs';
+import {intersectRailTile, pipeMetalHeight, supportPatchTile} from './support-patch-geometry.mjs';
 
 const tileId = (i, j) => `${i},${j}`;
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
@@ -62,7 +62,7 @@ export function createFlumpf({
 } = {}) {
   if (!(tileSize > 0 && Number.isFinite(tileSize)) || !Number.isSafeInteger(depth) || depth < 0 || depth > 16 ||
       (rail !== null && (!rail || ![rail.x, rail.y, rail.z, rail.radius, rail.length].every(Number.isFinite) ||
-      rail.radius <= 0 || rail.length <= 0 || rail.y < 0))) throw Error('Invalid Flumpf supports');
+      (rail.segments!==undefined && (!Number.isSafeInteger(rail.segments) || rail.segments<4 || rail.segments%4!==0)) || rail.radius <= 0 || rail.length <= 0 || rail.y < 0))) throw Error('Invalid Flumpf supports');
   if (!Number.isFinite(poreFraction) || poreFraction<0 || poreFraction>=1) throw Error('Invalid ash pore fraction');
   rail = rail && Object.freeze({...rail});
   const railU = (rail?.length ?? 0) / 2, railV = (rail?.radius ?? 0) * Math.PI / 2;
@@ -178,7 +178,7 @@ export function createFlumpf({
       let top = null;
       if (Math.abs(across) < 1) {
         const angle = Math.asin(across);
-        const y = rail.y + rail.radius * Math.cos(angle);
+        const y = rail.y + pipeMetalHeight(rail,z-rail.z);
         if (y <= ceiling) top = {u, v: angle * rail.radius, y};
       }
       for (const column of axial) {

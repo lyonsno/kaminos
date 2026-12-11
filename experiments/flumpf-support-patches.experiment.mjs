@@ -8,7 +8,7 @@ import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
 import {prepareCrossings,dustCrossings,readCrossings} from './flumpf-crossed-bed.mjs';
 
-const rail = {x: 0, y: .44, z: -.62, radius: .063, length: 1.6};
+const rail = {x: 0, y: .44, z: -.62, radius: .063, length: 1.6, segments:32};
 const toolRadius = .16;
 const start = [-1.28, .045, .25];
 const dt = 1 / 30;
@@ -64,6 +64,33 @@ export default {
     // Ordinary contact closes pore space just as it does in the packing study.
     // The matched crossing-history control keeps its original loose beds.
     const poreFraction=crossings && !shoes ? 0 : .25;
+    const detail=inputs.detail;
+    let inspectionPose=null,seedDetail=null;
+    if(kilnField && detail==='kiln-lip'){
+      const receiver=kilnScene.receivers[0], region=kilnScene.emission[0];
+      const x=region.minX+region.width/2;
+      const step=receiver.pitch/2;
+      let front=null;
+      for(let z=region.minZ;z<=region.minZ+region.depth;z+=step){
+        const y=receiver.sample(x,z);
+        if(y>=region.minRoofHeight)front={z,y};
+      }
+      if(!front)throw Error('No supported front lip on the kiln inspection mesh');
+      const {z,y}=front;
+      inspectionPose={target:[x,base+y,z],position:[x+.17,base+y+.07,z+.32]};
+      seedDetail=field=>{
+        for(let i=-9;i<=9;i++)for(let j=-5;j<=2;j++)
+          field.depositColumn(x+i*step,z+j*step,.007*step*step,region.y);
+      };
+    } else if(!kilnField && !crossings && detail==='pipe-end'){
+      const x=rail.x+rail.length/2;
+      inspectionPose={target:[x-.045,base+rail.y+.05,rail.z],position:[x+.17,base+rail.y+.12,rail.z+.29]};
+      seedDetail=field=>{
+        const step=field.pitch/2;
+        for(let i=0;i<30;i++)for(let j=-5;j<=5;j++)
+          field.depositColumn(x-(i+.5)*step,rail.z+j*step,.007*step*step,rail.y+.2);
+      };
+    }
     const makeField = () => kilnField
       ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4,poreFraction})
       : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings,poreFraction, receivers:study ? [study.receiver] : []});
@@ -87,7 +114,7 @@ export default {
       supportMaterial.dispose();
     } else {
       supportMesh(new BoxGeometry(3.3, .055, 2.65), plateMaterial, 0, -.0275, 0);
-      const pipe = supportMesh(new CylinderGeometry(rail.radius, rail.radius, rail.length, 32), supportMaterial, rail.x, rail.y, rail.z);
+      const pipe = supportMesh(new CylinderGeometry(rail.radius, rail.radius, rail.length, rail.segments), supportMaterial, rail.x, rail.y, rail.z);
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
@@ -108,7 +135,8 @@ export default {
       if (packing) comparison=preparePacking(field,study.tools[0].map);
       compared=selected;
     }
-    if (shoes) prepareBeds();
+    if(seedDetail)seedDetail(field);
+    else if (shoes) prepareBeds();
     else if (crossings) prepareCrossings(field,toolRadius);
     else if (!kilnField && inputs.seeded !== false) prime(field);
     let last = [...start], lastScrape = null, fallout = false, emissionTick = 0, elapsed = 0;
@@ -134,7 +162,7 @@ export default {
       ...(packing && {packing:comparison.read()}),
       ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
-        timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].area,0)}),
+        timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].cellArea(c),0)}),
       ...(crossings && !shoes && {crossings:readCrossings(field)}),
       ...(kilnField && {
         kilnCount:kilnScene.kilnCount, partCount:kilnScene.partCount, kilnAsset:kilnScene.kilnAsset,
@@ -264,9 +292,9 @@ export default {
         for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
         toolAsset=selected.handle;host.scene.select(toolAsset.id);
       } else toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView(shoes ? shoeOverview : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
+      session.setView(inspectionPose ?? (shoes ? shoeOverview : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
         ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
-        : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]});
+        : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]}));
       redraw();
       session.onFrame(({deltaSeconds}) => {
         const moved = shoes ? moveShoes() : applyMove(position());
@@ -371,7 +399,8 @@ export default {
         lastScrape = null;
         field = makeField();
         chooseRoofs();
-        if (shoes) prepareBeds();
+        if(seedDetail)seedDetail(field);
+        else if (shoes) prepareBeds();
         else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
@@ -392,7 +421,7 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = packing ? 'The back beds start at the same height. Drag the bear through either bed, or transfer equal amounts onto the clean front pads and press them with the same flat shoe.' : shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
+        intro.textContent = inspectionPose ? 'Orbit below the dusted metal edge. Start fallout to add more ash, or reset to restore the initial dusting.' : packing ? 'The back beds start at the same height. Drag the bear through either bed, or transfer equal amounts onto the clean front pads and press them with the same flat shoe.' : shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
           ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');

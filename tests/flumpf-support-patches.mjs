@@ -593,3 +593,39 @@ test('switching ash inspection preserves the settled bed and applies the view to
     assert.ok(surface.root.children.every(mesh=>mesh.material.outputNode===null));
   } finally {surface.dispose();}
 });
+
+test('a dusted diagonal metal lip ends on the supporting triangle, including its partly covered outer cell', async()=>{
+  const {BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, DoubleSide, Box3, Raycaster, Vector3}=await import('../lib/three.core.js');
+  const {receivingSurface}=await import('../experiments/flumpf-kiln-fixture.mjs');
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const g=new BufferGeometry();
+  g.setAttribute('position',new Float32BufferAttribute([0,.3,0,0,.3,.23,.23,.3,0],3));
+  const metal=new Mesh(g,new MeshBasicMaterial({side:DoubleSide}));
+  metal.updateMatrixWorld(true);
+  const f=createFlumpf({rail:null,receivers:[receivingSurface(metal,'lip',new Box3().setFromObject(metal),.04,new Map())]});
+  for(const x of [.05,.09,.13,.17])for(const z of [.05,.09,.13,.17])
+    if(x+z<.23)f.depositColumn(x,z,.009*.04**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(f);draw.root.updateMatrixWorld(true);
+    const visible=(x,z)=>new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(draw.root,true).find(hit=>hit.point.y>.2)?.point.y;
+    assert.equal(visible(.118,.116),undefined,'a ray past the metal still sees a floating coat');
+    assert.equal(f.column(.118,.116).support,'floor','fallout past the lip must clear the raised support');
+    assert.equal(f.column(.133,.094).support,'footprint','a real sliver outside a centre sample must still receive');
+    const core=visible(.13,.09),toe=visible(.1379,.092);
+    assert.ok(core>.3005 && toe>=.29999 && toe<.30015,`ash should converge to metal: ${core}, ${toe}`);
+    for(const [x,z] of [[.13,.09],[.1379,.092]])
+      assert.ok(Math.abs(f.column(x,z).y-visible(x,z))<1e-6,'the next particle and the camera meet the same face');
+  } finally {draw.dispose();g.dispose();metal.material.dispose();}
+});
+
+test('an end-loaded pipe tapers to bare metal at the axial cut',async()=>{
+  const rail={x:0,y:.44,z:0,radius:.063,length:.31,segments:32};
+  const field=createFlumpf({rail});
+  for(let i=4;i<=7;i++)for(let j=-2;j<2;j++)
+    field.add('rail',(i+.5)*field.pitch,(j+.5)*field.pitch,.008*field.pitch**2);
+  const tile=field.railTile(0,0);
+  const end=tile.positions[3*tile.nu+1];
+  assert.ok(Math.abs(end-(rail.y+rail.radius))<.00001,`pipe end has a hovering ash edge at ${end}`);
+  assert.ok(field.column(.125,0).y>rail.y+rail.radius+.002);
+});
