@@ -36,7 +36,7 @@ export function applyPacking(material,moment=null,relief=true) {
   return material;
 }
 
-export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true) {
+export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true,inspection=null) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
   let moment, tone=float(1);
   if (map) {
@@ -86,5 +86,6 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
   if (packing) applyPacking(material,moment,packingRelief);
+  inspection?.track(material,packing,moment);
   return applyDepositFringe(material);
 }
