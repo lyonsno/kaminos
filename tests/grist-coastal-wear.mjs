@@ -50,8 +50,13 @@ test('shore exposure removes rock before the first local break and follows the i
    root.quaternion.setFromAxisAngle(root.up,.4);
    root.scale.setScalar(1.25);
    scene.operations.frame();
+   const navigated={...view,position:[5,5,8],target:[2,.5,-1],zoom:1.4};
+   session.setView(navigated);
+   assert.equal(typeof scene.operations.saveView,'function','the inspected camera needs an explicit shareable save');
+   scene.operations.saveView();
    const setup=JSON.parse(JSON.stringify(saved));
    assert.deepEqual(setup.transform.position,[2,.4,-1]);
+   assert.deepEqual(setup.view,navigated);
    const reopened=await experiment.create({host,inputs:setup,record(){},updateInputs(){}});
    try{
     assert.deepEqual(root.position.toArray(),setup.transform.position);

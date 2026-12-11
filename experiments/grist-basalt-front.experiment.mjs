@@ -41,9 +41,13 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
   const readTransform=()=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
-   steps,events:events??[],exposure,coast,sourceRevision,transform:readTransform(),objectId:asset?.id??null});
+   steps,events:events??[],exposure,coast,sourceRevision,transform:readTransform(),view:session.readView(),objectId:asset?.id??null});
   const snapshotInputs=()=>({...current,transform:readTransform(),view:session.readView()});
-  const save=()=>updateInputs(snapshotInputs());
+  function saveView(){
+   const snapshot=snapshotInputs();
+   updateInputs(snapshot);
+   return snapshot;
+  }
   function sourceFor(settings,history,exchanges){
    return frontSurface(basaltSeed,history,{...settings,identities:settings.mode==='Column identity',
     highlight:settings.mode==='First exchange'?exchanges[0]:null,events:exchanges});
@@ -72,7 +76,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     const source=reshape?sourceFor(next,history,exchanges):pristine;
     const surface=reshape||next.storm!==current.storm||(next.storm>0&&next.bearing!==current.bearing)?await weather(source,next):null;
     if(disposed)return;
-    sections=history;events=exchanges;pristine=source;current=next;paint(surface);save();record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
+    sections=history;events=exchanges;pristine=source;current=next;paint(surface);saveView();record({kind:'grist.basalt-section',phase:'applied',effective:read()});return read();
    });pending=job.catch(()=>{});return job;
   }
   function setView(target,offset){
@@ -84,7 +88,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   }
   function frame(){
    const view=setView([0,.55,0],[4.7,6.05,6.2]);
-   save();
+   saveView();
    return view;
   }
   async function joint(side='above'){
@@ -96,7 +100,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    const event=events[0],source=sections[event.step],p=source.vertices[source.edges[event.wall][0]];
    const y=.10+(steps-section)*.006;
    setView([p[0],y,p[1]],[.6,3.7,1.5]);
-   save();
+   saveView();
   }
   try{
    sections=await bake(current);events=frontExchanges(sections);pristine=sourceFor(current,sections,events);paint(await weather(pristine,current));
@@ -104,7 +108,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    if(view)session.setView(view);else setView([0,.55,0],[4.7,6.05,6.2]);
    host.scene.select(asset.id);
   }catch(error){geometry.dispose();material.dispose();await session.dispose();throw error;}
-  return {read,snapshotInputs,operations:{configure:change,frame,inspectExchange:joint},
+  return {read,snapshotInputs,operations:{configure:change,frame,inspectExchange:joint,saveView},
    mount({document,invoke}){
     const properties=document.createElement('section');
     properties.setAttribute('aria-label','Coastal basalt');
@@ -116,10 +120,21 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     const error=document.createElement('p');
     error.setAttribute('role','alert');
     error.hidden=true;
+    const saved=document.createElement('p');
+    saved.className='small';
+    saved.setAttribute('role','status');
+    saved.hidden=true;
     const controls={};
     async function run(operation,value){
      error.hidden=true;
-     try{await invoke(operation,value);}
+     saved.hidden=true;
+     try{
+      await invoke(operation,value);
+      if(operation==='saveView'){
+       saved.textContent='View saved in the address bar.';
+       saved.hidden=false;
+      }
+     }
      catch(failure){error.textContent=failure.message;error.hidden=false;syncControls();}
     }
     const configure=delta=>run('configure',delta);
@@ -176,7 +191,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      notice,
      control('mode','Surface view','select',{options:modes}),
      control('tiled','Repeat tile','checkbox'),
-     buttons(button('Frame tile',()=>run('frame'))),development,error);
+     buttons(button('Frame tile',()=>run('frame')),button('Save view to URL',()=>run('saveView'))),saved,development,error);
     syncControls=()=>{
      for(const [key,input] of Object.entries(controls)){
       if(input.type==='checkbox')input.checked=current[key];
