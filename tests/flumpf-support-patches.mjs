@@ -678,3 +678,24 @@ test('a direct dose on the last pipe cell sheds the volume that the barrel canno
   close(f.volume(),.00015);
   assert.ok(f.height('rail',hit.u,hit.v)<.01);
 });
+
+test('a dusted flat fitting leaves shifted bores open to falling ash and the view underneath',async()=>{
+  const {Raycaster,Vector3}=await import('../lib/three.core.js');
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  for(const [x,z] of [[.055,.055],[.055,.060],[.0575,.0625]]) {
+    const pitch=.04;
+    const metal=(u,v)=>Math.hypot(u-x,v-z)<.004 ? -Infinity : .3;
+    const f=createFlumpf({rail:null,receivers:[{id:'bored metal',pitch,minX:0,minZ:0,width:4,depth:4,sample:metal,measuredContour:true}]});
+    for(let j=0;j<4;j++)for(let i=0;i<4;i++)f.depositColumn((i+.5)*pitch,(j+.5)*pitch,.003*pitch**2);
+    f.depositColumn(x+.01,z,.003*pitch**2);
+    const draw=createSupportPatchSurface();
+    try {
+      draw.update(f);draw.root.updateMatrixWorld(true);
+      const coat=(u,v)=>new Raycaster(new Vector3(u,1,v),new Vector3(0,-1,0)).intersectObject(draw.root,true).some(hit=>hit.point.y>.2);
+      assert.equal(f.column(x,z).support,'floor',`a grain should clear the bore at ${x}, ${z}`);
+      assert.equal(coat(x,z),false,'the settled coating must have the same opening');
+      assert.equal(f.column(x+.01,z).support,'footprint');
+      assert.equal(coat(x+.01,z),true,'adjacent wet metal keeps its coat');
+    }finally{draw.dispose();}
+  }
+});
