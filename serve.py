@@ -2663,7 +2663,7 @@ _preparation_spec = importlib.util.spec_from_file_location('kaminos_image_prepar
 _preparation_module = importlib.util.module_from_spec(_preparation_spec)
 _preparation_spec.loader.exec_module(_preparation_module)
 IMAGE_PREPARATION_INSTALLATION = _preparation_module.ImagePreparationInstallation()
-MOUNTED_PACKAGES = {'/pup-weights/': 'pup', '/klein-weights/': 'klein', '/flux3-weights/': 'flux3', '/trellis-checkpoints/': 'trellisPage'}
+MOUNTED_PACKAGES = {'/qwen35-weights/': 'qwen35', '/pup-weights/': 'pup', '/klein-weights/': 'klein', '/flux3-weights/': 'flux3', '/trellis-checkpoints/': 'trellisPage'}
 
 BROWSE_ROOTS = {
     "generated-meshes": Path(os.environ.get("KAMINOS_GENERATED_MESH_DIR", str(KAMINOS_ASSETS_DIR / "generated-meshes"))).expanduser(),
@@ -4594,6 +4594,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def mounted_package(self, path):
+        if re.fullmatch(r"/training-adapters/[a-f0-9]{64}/(adapter\.json|factors\.bin)", path):
+            return "/training-adapters/"
         return next((prefix for prefix in MOUNTED_PACKAGES if path.startswith(prefix)), None)
 
     def send_klein_weight(self, path):
@@ -4602,7 +4604,16 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         from urllib.parse import unquote
         target = None
         prefix = self.mounted_package(path)
-        root = MODEL_INSTALLATIONS.root(MOUNTED_PACKAGES[prefix]) if prefix else None
+        if prefix == "/training-adapters/":
+            if self.client_address[0] not in {"127.0.0.1", "::1"} or not re.fullmatch(
+                r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", self.headers.get("Host", "")
+            ):
+                self.send_error(403, "Open trained adapters on localhost")
+                return
+            data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            root = (Path(os.environ.get("KAMINOS_TRAIN_LIBRARY") or data / "kaminos/training") / "adapters").resolve()
+        else:
+            root = MODEL_INSTALLATIONS.root(MOUNTED_PACKAGES[prefix]) if prefix else None
         if root:
             candidate = (root / unquote(path[len(prefix):])).resolve()
             if candidate.is_relative_to(root) and candidate.is_file():
