@@ -82,22 +82,39 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
     return crossings.get(key);
   }
   let fraction=0;
+  function clipTriangle(face) {
+    const poly=[],rim=[];
+    for(let j=0;j<3;j++){
+      const a=face[(j+2)%3], b=face[j];
+      if(a.inside!==b.inside){
+        const p=crossing(a,b);rim.push(p);poly.push(p);
+      }
+      if(b.inside)poly.push(b);
+    }
+    if(rim.length===2){
+      // A chord cuts across the actual curved lip when metal occupies both
+      // sides of its midpoint (or neither). Refine only that boundary face.
+      const [a,b]=rim, du=b.u-a.u,dv=b.v-a.v,len=Math.hypot(du,dv);
+      if(len>1/16){
+        const u=(a.u+b.u)/2,v=(a.v+b.v)/2,epsilon=1/(256*len);
+        if(point(u-dv*epsilon,v+du*epsilon).inside===point(u+dv*epsilon,v-du*epsilon).inside){
+          const [p,q,r]=face, mid=(m,n)=>point((m.u+n.u)/2,(m.v+n.v)/2);
+          const pq=mid(p,q),qr=mid(q,r),rp=mid(r,p);
+          for(const child of [[p,pq,rp],[pq,q,qr],[rp,qr,r],[pq,qr,rp]])clipTriangle(child);
+          return;
+        }
+      }
+    }
+    for(let j=2;j<poly.length;j++){
+      const tri=[poly[0],poly[j-1],poly[j]];
+      const area=Math.abs(signedArea(...tri))*.5;
+      if(area>0){triangles.push(tri);fraction+=area;}
+    }
+  }
   for(let k=0;k<side*side;k++){
     const stride=side+1,a=k%side+stride*Math.floor(k/side),mid=centres[k];
     const ring=[grid[a],grid[a+stride],grid[a+stride+1],grid[a+1]];
-    for(let i=0;i<4;i++){
-      const face=[mid,ring[i],ring[(i+1)%4]], poly=[];
-      for(let j=0;j<3;j++){
-        const a=face[(j+2)%3], b=face[j];
-        if(a.inside!==b.inside)poly.push(crossing(a,b));
-        if(b.inside)poly.push(b);
-      }
-      for(let j=2;j<poly.length;j++){
-        const tri=[poly[0],poly[j-1],poly[j]];
-        const area=Math.abs(signedArea(...tri))*.5;
-        if(area>0){triangles.push(tri);fraction+=area;}
-      }
-    }
+    for(let i=0;i<4;i++)clipTriangle([mid,ring[i],ring[(i+1)%4]]);
   }
   return {triangles,fraction};
 }
