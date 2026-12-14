@@ -106,7 +106,7 @@ export async function witness(args){
   const previousId=(await read()).host.id;
   await page.getByLabel('Open creature setup',{exact:true}).setInputFiles(saved);await page.waitForFunction(({sha,previousId})=>{if(typeof window.kaminosWalkingCreature!=='function')return false;const r=window.kaminosWalkingCreature({geometry:false});return r.host.id!==previousId&&r.source.caseSha256===sha&&r.rate===.5;},{sha:target.case_sha256,previousId});report.reopened=await read({geometry:true});validateCreatureControlRead(report.reopened,setup);await capture('reopened');
   report.phase='workspace';await page.getByRole('button',{name:'Authoring',exact:true}).click();assert.equal(await page.getByLabel('Creature motion',{exact:true}).isVisible(),true);assert.equal(await track.isVisible(),true);await capture('authoring');
-  await page.getByRole('button',{name:'Workbench',exact:true}).click();assert.equal(await page.locator('#experiment-scene-slot #scene-object-list').isVisible(),true);await capture('workbench-return');
+  await page.getByRole('button',{name:'Workbench',exact:true}).click();assert.equal(await page.locator('#authoring-hierarchy #scene-object-list').isVisible(),true);await capture('workbench-return');
   if(args.display==='true'){
    report.phase='viewport-helpers';await page.getByRole('button',{name:'Authoring',exact:true}).click();
    const menu=page.locator('#authoring-viewport-settings');await menu.locator('summary').click();
