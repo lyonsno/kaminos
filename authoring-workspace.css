@@ -362,9 +362,6 @@ body[data-workspace=workbench] #authoring-gizmo-slot button, body[data-workspace
 #authoring-inspector h3 { margin:16px 0 8px; font-size:11px; font-weight:600; letter-spacing:.3px; color:#c0c2c8; }
 #authoring-inspector section > p, #authoring-inspector .flame-scope { margin:4px 0 0; font-size:10px; line-height:1.4; color:#8e9096; }
 
-/* While Workbench object controls borrow the list into the left panel, the right-hand outliner would be an empty box. */
-body.experiment-workspace.outline-in-experiment #authoring-hierarchy, body.experiment-workspace.outline-in-experiment .authoring-outline-splitter { display:none; }
-
 /* Chrome polish: one type scale, line icons, Blender-style panel headers. */
 #authoring-right { font-size:12px; }
 .authoring-panel-heading { gap:8px; padding:10px 10px 8px 14px; }
