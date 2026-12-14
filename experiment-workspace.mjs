@@ -5,11 +5,11 @@ import {VIEWPORT_QUALITY_TOGGLE_HTML,VIEWPORT_SHADING_TOGGLE_HTML,VIEWPORT_WATER
 // existing owners. Release these slots before another workspace acquires them.
 export function installExperimentWorkspace({document, title, subtitle, instruments, instrumentTitle=title, instrumentHelp='',
   setup, inspector, investigation=null, detailNodes=[], runNodes=[],
-  sceneActions, navigation, tools, openTool, frame, toolPanels=[], extraPanels=[],sceneOutline=null}) {
+  sceneActions, navigation, tools, openTool, frame, toolPanels=[], extraPanels=[]}) {
   const make=(tag,id,html)=>{const node=document.createElement(tag);node.id=id;node.innerHTML=html;return node;};
   const left=make('aside','experiment-instruments',`<div class="experiment-panel-heading"><h2></h2><p></p></div>
     <div class="experiment-instruments-body"><details id="experiment-browser"><summary>Tools</summary><div><input type="search" aria-label="Find a workbench" placeholder="Find a tool…"><div class="experiment-browser-list"></div></div></details>
-    <div id="experiment-scene-slot" hidden></div><div id="experiment-owner-slot"></div><div id="experiment-tool-slot"></div><section id="experiment-setup-slot"></section><section id="experiment-investigation-slot" aria-label="Investigation" hidden></section><h3 id="experiment-tuning-title"></h3><p id="experiment-tuning-help"></p><div id="experiment-instrument-slot"></div>
+    <div id="experiment-owner-slot"></div><div id="experiment-tool-slot"></div><section id="experiment-setup-slot"></section><section id="experiment-investigation-slot" aria-label="Investigation" hidden></section><h3 id="experiment-tuning-title"></h3><p id="experiment-tuning-help"></p><div id="experiment-instrument-slot"></div>
     <details id="experiment-details"><summary>Runtime details</summary><div id="experiment-detail-slot"></div></details></div>`);
   left.querySelector('h2').textContent=title;left.querySelector('p').textContent=subtitle;
   const toolbar=make('nav','experiment-toolbar',`<strong></strong><div id="experiment-add-slot"></div><span class="experiment-toolbar-spacer"></span>
@@ -69,21 +69,12 @@ export function installExperimentWorkspace({document, title, subtitle, instrumen
       investigationSlot.hidden=selectedTool!==investigationTool||!investigationSlot.firstChild;
       byId('experiment-tool-slot').hidden=fluid&&controlsMounted;
       run.hidden=!active||!fluid;
-      const objectScene=ownerControlsActive&&id==='assets';
-      byId('experiment-owner-slot').hidden=objectScene;
-      byId('experiment-scene-slot').hidden=!objectScene;
-      if(objectScene){
-        left.querySelector('h2').textContent='Scene';left.querySelector('p').textContent='Objects in this scene';
-        toolbar.querySelector('strong').textContent='Scene';
+      // Object properties are already in Selection. Keep the experiment chooser
+      // accessible here and let the editor own its Outliner in both workspaces.
+      if(ownerControlsActive&&id==='assets'){
+        left.querySelector('h2').textContent='Experiments';
         byId('experiment-tool-slot').hidden=true;
       }
-      // Reuse the actual outliner node. Authoring owns its placement outside
-      // Workbench; mode switching moves that same node through its existing slots.
-      if(active&&sceneOutline){
-        const destination=objectScene?byId('experiment-scene-slot'):byId('authoring-tree');
-        if(destination&&sceneOutline.parentNode!==destination)destination.append(sceneOutline);
-      }
-      document.body.classList.toggle('outline-in-experiment',active&&objectScene&&!!sceneOutline);
       left.querySelectorAll('[data-workbench]').forEach(button=>button.setAttribute('aria-current',String(button.dataset.workbench===id)));
     },
     setControls({instruments,setup,detailNodes=[],runNodes=[],instrumentTitle='',instrumentHelp=''}){
