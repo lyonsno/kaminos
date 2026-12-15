@@ -1,6 +1,6 @@
 import {Vector3} from '../../lib/three.core.js';
 import {recipe,width,length} from './spray-cure.mjs';
-import {materials,makeCoupon} from './spray-display.mjs';
+import {materials as defaultMaterials,makeCoupon} from './spray-display.mjs';
 
 const names=['Steel','Primer','Enamel'];
 function cross(p,q,t){
@@ -19,7 +19,7 @@ function clip(face,field,above){
 }
 // The tracer intersects explicitly clipped triangles, with one material identity
 // per face. The live pipeline instead classifies interpolated film thickness.
-export function referenceSource(surface,config){
+export function referenceSource(surface,config,materials=defaultMaterials){
   const identity=config.comparison==='primer'?(config.long?'sprayed-primer-ridge':'smooth-primer'):
     (config.long?'long-leveling':'short-leveling');
   const drawn=makeCoupon(surface,{lights:null}),layers=[[],[],[]];

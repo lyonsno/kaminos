@@ -1,32 +1,46 @@
 import {surfaceTeacherExperiment} from './surface-teacher-experiment.mjs';
 import {form} from './coating-peel/form-spray.mjs';
 import {scoreSegment} from './coating-peel/spray-cure.mjs';
-import {stripLights} from './coating-peel/spray-display.mjs';
+import {Color} from '../lib/three.core.js';
+import {materials,stripLights} from './coating-peel/spray-display.mjs';
 import {referenceSource} from './coating-peel/spray-reference.mjs';
 import {createSprayFit} from './coating-peel/spray-fit-material.mjs';
 
 const id='spray-fit',title='Looping score · trained spray and teacher';
-const views={learned:'Trained spray fit',teacher:'Four-bounce teacher'};
+const originalViews={learned:'Trained spray fit',teacher:'Four-bounce teacher'};
 const initialView={position:[-.41,1.64,1.24],target:[-.025,.07,0],fov:36};
 
-function checked({mode,azimuth,elevation}){
+function checked({mode,azimuth,elevation},views){
   if(!Object.hasOwn(views,mode)||!Number.isFinite(azimuth)||Math.abs(azimuth)>180||
      !Number.isFinite(elevation)||elevation<0||elevation>90)throw Error('Choose a listed response and a strip direction above the surface');
   return {mode,azimuth,elevation};
 }
 
 export default {id,title,async create({host,inputs={},record,updateInputs}){
-  let state=checked({mode:inputs.mode??'learned',azimuth:inputs.azimuth??-57,elevation:inputs.elevation??51});
+  const finish=inputs.finish??'original';
+  if(!['original','teal','blue'].includes(finish))throw Error('Unknown coating finish');
+  const views=finish==='original'?originalViews:{learned:'Whole RGB fit',hybrid:'Direct reflection + trained remainder',teacher:'Four-bounce teacher'};
+  let state=checked({mode:inputs.mode??(finish==='original'?'learned':'hybrid'),azimuth:inputs.azimuth??-57,elevation:inputs.elevation??51},views);
   const response=await fetch(new URL('./coating-peel/held-spray-fit.json',import.meta.url));
   if(!response.ok)throw Error('Could not load trained spray coefficients and held-out loop');
   const fit=await response.json();
   const field=await form(fit.seed,'cure'),surface=field.specimens[1];
   for(const stroke of fit.strokes)stroke.points.forEach((p,i)=>scoreSegment(surface,stroke.points[Math.max(0,i-1)],p,stroke.depth));
-  const source=referenceSource(surface,{long:true});
-  const appearance=createSprayFit(fit.weights,[state.azimuth,state.elevation]);
+  let study=null;
+  if(finish!=='original'){
+    const response=await fetch(new URL('./coating-peel/spray-study-fits.json',import.meta.url));
+    if(!response.ok)throw Error('Could not load the optical study coefficients');
+    study=(await response.json())[finish];
+    if(!study)throw Error('No optical study coefficients for '+finish);
+  }
+  const finishes=study?materials.map((m,i)=>({...m,color:new Color('#'+study.colors[i]).toArray()})):materials;
+  const source=referenceSource(surface,{long:true},finishes);
+  const appearance=createSprayFit(study?.whole??fit.weights,[state.azimuth,state.elevation],
+    study?{materials:finishes,residual:study.residual}:undefined);
+  appearance.useHybrid(state.mode==='hybrid');
   let stripElevation=state.elevation;
-  const experiment=surfaceTeacherExperiment({id,title,initialView,label:'Long-cured enamel · looping cut',
-    sourceURL:'trained:spray-fit',createSource:()=>source,liveAppearance:appearance,sourceControls:[],
+  const experiment=surfaceTeacherExperiment({id,title,initialView,label:finish==='original'?'Long-cured enamel · looping cut':finish+' enamel · held-out looping cut',
+    sourceURL:study?'trained:spray-fit/'+finish:'trained:spray-fit',createSource:()=>source,liveAppearance:appearance,sourceControls:[],
     sweepLight:angle=>stripLights(angle,stripElevation),boundary:'The two responses share the scored geometry, camera and strip.'});
   let scene;
   try{
@@ -36,24 +50,24 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   let panel,status,display,sliders=[],pending=Promise.resolve();
   function read(){
     const s=scene.read();
-    const mode=s.configuration.tracing?'teacher':'learned';
-    return {...state,mode,azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
+    const mode=s.configuration.tracing?'teacher':appearance.response;
+    return {...state,mode,finish,azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
       strokeCount:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,failure:s.failure};
   }
   function sync(){
     if(!panel)return;
-    status.textContent=state.mode==='teacher'?'Path-traced reference · accumulating samples':'Saved fit · rendering on the scored geometry';
+    status.textContent=state.mode==='teacher'?'Path-traced reference · accumulating samples':state.mode==='hybrid'?'Analytic direct strip reflection + fitted RGB remainder':'Saved fit · rendering on the scored geometry';
     display.value=state.mode;
     for(const [key,input,output] of sliders){input.value=state[key];output.value=state[key]+'°';}
   }
   async function apply(patch){
-    const next=checked({...state,...patch});
+    const next=checked({...state,...patch},views);
     stripElevation=next.elevation;
     try{
       await scene.operations.configure({tracing:next.mode==='teacher',keyAngle:next.azimuth});
     }catch(e){stripElevation=state.elevation;sync();throw e;}
-    state=next;appearance.move([state.azimuth,state.elevation]);
-    scene.operations.redraw();sync();updateInputs({...state,view:scene.read().view});return read();
+    state=next;appearance.useHybrid(state.mode==='hybrid');appearance.move([state.azimuth,state.elevation]);
+    scene.operations.redraw();sync();updateInputs({...state,finish,view:scene.read().view});return read();
   }
   function configure(patch){
     const result=pending.then(()=>apply(patch));pending=result.catch(()=>{});return result;
