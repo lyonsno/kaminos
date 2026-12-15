@@ -37,10 +37,13 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
  }
  return {
   read,tick,
-  configure(patch){if(disposed)throw Error('Packet lighting is disposed');const {enabled:nextEnabled=enabled,...quality}=patch;if(typeof nextEnabled!=='boolean')throw Error('Packet lighting enabled must be boolean');settings=packetNetworkSettings({...settings,...quality});enabled=nextEnabled;error=null;
-   const changed=Object.keys(quality).some(k=>k!=='view');if(changed)last=null;if(!enabled)clear();onChange(read());return read();},
+  configure(patch){if(disposed)throw Error('Packet lighting is disposed');const {enabled:nextEnabled=enabled,...quality}=patch;if(typeof nextEnabled!=='boolean')throw Error('Packet lighting enabled must be boolean');
+   const next=packetNetworkSettings({...settings,...quality}),changed=Object.keys(next).some(k=>k!=='view'&&next[k]!==settings[k]);
+   settings=next;enabled=nextEnabled;error=null;
+   // A previous field may still be drawn, but it is not an observation for these settings.
+   if(changed){last=null;receipt=null;heldReceipt=null;}if(!enabled)clear();onChange(read());return read();},
   inspectReuse:()=>enabled&&networkMode==='oblique-reuse'&&receipt?.available?network.inspectReuse():Promise.resolve({available:false,reason:'No current oblique comparison'}),
-  inspect:()=>network?.inspect?.()??Promise.resolve({available:false,reason:'Choose current material packets to inspect packet supports'}),
+  inspect:()=>enabled&&networkMode==='material-packets'&&receipt?.available&&network?.inspect?network.inspect():Promise.resolve({available:false,reason:'No current material packet supports'}),
   get buffers(){return network?.buffers;},
   dispose(){disposed=true;revision++;clear();network?.dispose();retire(triangles,device);network=null;triangles=null;},
  };

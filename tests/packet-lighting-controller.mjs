@@ -29,6 +29,9 @@ test('preparation retains only the latest requested section variant and keeps th
  const network={preparationKey:s=>String(s.sections),prepare(s){prepares.push(s.sections);return new Promise(resolve=>pending.push(resolve));},encode(e,{settings:s}){solved.push(s.sections);return {identity:frame.identity,receipt:{identity:frame.identity,settings:s}};},dispose(){}};
  const c=createParticlePacketLighting({runtime:()=>owner,scene:()=>scene,createCommonNetwork:()=>network});
  c.configure({enabled:true,mode:'material-packets',sections:8});c.tick();pending.shift()();await new Promise(setImmediate);c.tick();const first=installed;assert.ok(first);
- c.configure({sections:12});c.tick();c.configure({sections:16});c.tick();c.configure({sections:24});c.tick();assert.deepEqual(prepares,[8,12]);assert.equal(installed,first);
- pending.shift()();await new Promise(setImmediate);c.tick();assert.deepEqual(prepares,[8,12,24]);assert.deepEqual(solved,[8]);pending.shift()();await new Promise(setImmediate);c.tick();assert.deepEqual(solved,[8,24]);assert.notEqual(installed,first);c.dispose();
+ c.configure({...c.read().settings,view:'packets'});c.tick();assert.deepEqual(solved,[8],'changing only the overlay does not trigger another solve');
+ c.configure({sections:12});assert.notEqual(c.read().receipt?.available,true,'the old solve cannot be inspected as the new variant');c.tick();c.configure({sections:16});c.tick();c.configure({sections:24});c.tick();assert.deepEqual(prepares,[8,12]);assert.equal(installed,first);
+ pending.shift()();await new Promise(setImmediate);c.tick();assert.deepEqual(prepares,[8,12,24]);assert.deepEqual(solved,[8]);pending.shift()();await new Promise(setImmediate);c.tick();assert.deepEqual(solved,[8,24]);assert.notEqual(installed,first);
+ c.configure({mode:'fine-reference'});assert.notEqual(c.read().receipt?.available,true,'a new solver does not report a solve from the previous solver');
+ assert.equal((await c.inspect()).available,false);c.dispose();
 });
