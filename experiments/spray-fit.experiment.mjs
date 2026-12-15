@@ -52,7 +52,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     const s=scene.read();
     const mode=s.configuration.tracing?'teacher':appearance.response;
     return {...state,mode,finish,azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
-      strokeCount:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,failure:s.failure};
+      strokeCount:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,teacherLights:s.teacherScene?.lights??null,failure:s.failure};
   }
   function sync(){
     if(!panel)return;
