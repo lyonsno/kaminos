@@ -49,6 +49,19 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false){
     ...(settings.overdrawThinStrength<=0?['overdrawMinKeep','overdrawMaxTau']:[]),
    ]);
 }
+function renderedParticleLight(frame){
+ if(frame.effective!=='world-optical-particles')return 'No particle draw reported';
+ if(frame.settings?.showParticles===false||frame.settings?.debugView>0||frame.packetIncident?.reason==='hidden-or-diagnostic')return 'Hidden or diagnostic particle view';
+ const route=frame.lightSliceView;
+ if(route==='resident-volume-flame'||route==='resident-volume-smoke'){
+  const mode=frame.residentVolume?.requested;
+  return 'Whole-volume history'+(mode==='advected'?' (carried)':mode==='held'?' (held)':'');
+ }
+ if(route==='selected-beam-scattering-only'||route==='selected-resident-beam-scattering-only')return 'Moving light slice';
+ if(frame.packetIncident?.effective==='packet-incident-only')return 'Packet field';
+ if(frame.packetIncident?.effective==='legacy-light'&&(!route||route==='off'))return frame.packetIncident.reason==='packet-source-expired'?'Carried particle light (packet field expired)':'Carried particle light';
+ return 'Unreported';
+}
 export default {
  createWorker:createWorkerParticleExperiment,
 
@@ -140,6 +153,12 @@ export default {
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    if(reuseText){const show=packetSettings.mode==='oblique-reuse';reuseButton.hidden=!show;reuseText.hidden=!show;const rows=reuseInspection?.rows?.filter(r=>r.valid)??[],sample=rows.reduce((best,r)=>!best||Math.abs(r.borrowed[0]-r.fresh[0])>Math.abs(best.borrowed[0]-best.fresh[0])?r:best,null);reuseText.textContent=!reuseInspection?'':!sample?(reuseInspection.reason??'No matched donor at inspected step '+reuseInspection.identity?.step):'Step '+reuseInspection.identity.step+' · '+rows.length+'/'+reuseInspection.rows.length+' matched · largest red difference: receiver '+sample.receiver+' ← donor '+sample.donor+' · source '+sample.source+' · age '+sample.age+' steps · direction ('+sample.direction.map(x=>x.toFixed(2)).join(', ')+') · borrowed / fresh RGB '+[sample.borrowed,sample.fresh].map(v=>v.map(x=>x.toPrecision(3)).join(', ')).join(' / ');const draw=reuseInspection?.draw;if(draw)reuseText.textContent+=' · '+draw.submitted.toLocaleString()+' particle–beam instances submitted across all beams ('+(draw.fallback?'capacity fallback':'compacted')+')';}
    for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode==='material-packets'||role==='reuse'&&packetSettings.mode!=='oblique-reuse'||role==='angular'&&packetSettings.mode==='oblique-reuse';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
+   if(renderedLightStatus){
+    text(renderedLightStatus,'Particle scattering (last draw): '+renderedParticleLight(e));
+    const receipt=packetOwner?.read().receipt,canInspect=packetSettings.enabled&&receipt?.available&&receipt.settings?.mode===packetSettings.mode;
+    supportButton.hidden=packetSettings.mode!=='material-packets';supportButton.disabled=!canInspect;
+    reuseButton.disabled=!canInspect;
+   }
    projectReaction(e.simulationReaction);
    if(pauseButton){const held=playback().paused;pauseButton.textContent=held?'Resume simulation and particles':'Pause simulation and particles';pauseButton.setAttribute('aria-pressed',String(held));}
    if(directionButton)directionButton.textContent=directionView?'Select integral direction':'Edit integral direction';
@@ -181,10 +200,17 @@ export default {
    if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createParticlePacketLighting({runtime:source,scene:()=>packetHelper.parent,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
    if(Object.keys(patch).some(k=>k!=='view')){reuseInspection=null;packetInspection=null;packetSupportView?.set(null,'off');}packetSettings=next;if(next.view==='off')packetSupportView?.set(null,'off');packetOwner?.configure(next);persist();record({kind:'particle.packet-lighting',settings:next});session.redraw();sync(true);return read();
   }
-  async function inspectReuse(){const owner=packetOwner,snapshot=await owner?.inspectReuse();if(disposed||owner!==packetOwner)return {available:false,reason:'Packet owner changed'};reuseInspection=snapshot??{available:false,reason:'Packet lighting is off'};sync();return reuseInspection;}
+  async function inspectReuse(){
+   const owner=packetOwner,requested=packetSettings;
+   if(!requested.enabled||requested.mode!=='oblique-reuse')return {available:false,reason:'Oblique comparison is not enabled'};
+   const snapshot=await owner?.inspectReuse();
+   if(disposed||owner!==packetOwner||requested!==packetSettings)return {available:false,reason:'Packet settings changed'};
+   reuseInspection=snapshot??{available:false,reason:'Packet lighting is off'};sync();return reuseInspection;
+  }
   function inspectPackets(){
+   const requested=packetSettings;if(!requested.enabled||requested.mode!=='material-packets')return Promise.resolve({available:false,reason:'Material packet lighting is not enabled'});
    if(packetInspecting)return packetInspecting;packetInspecting=(async()=>{
-   try{const owner=packetOwner,snapshot=await owner?.inspect();if(disposed||owner!==packetOwner)return {available:false,reason:'Packet owner changed'};
+   try{const owner=packetOwner,snapshot=await owner?.inspect();if(disposed||owner!==packetOwner||requested!==packetSettings)return {available:false,reason:'Packet settings changed'};
     packetInspection=snapshot?summarizePacketInspection(snapshot):{available:false,reason:'Packet lighting is off'};
     if(snapshot?.available&&packetSettings.mode==='material-packets'&&Object.entries(snapshot.settings).every(([k,v])=>k==='view'||packetSettings[k]===v))packetSupportView?.set(snapshot,packetSettings.view);
     session.redraw();sync();return snapshot?.available?{...packetInspection,view:packetSupportView?.read(),packets:Array.from(snapshot.packets),kernels:Array.from(snapshot.kernels),stats:Array.from(snapshot.stats),bounds:Array.from(snapshot.bounds),transform:snapshot.transform}:packetInspection;
@@ -271,7 +297,7 @@ export default {
   function reseedResidentVolume(){
    source().reseedOpticalParticleResidentVolume();session.redraw();return read();
   }
-  let residentStatus=null;
+  let residentStatus=null,renderedLightStatus=null,supportButton=null;
   const residentFields=[];
   function syncResident(e){
    if(!residentStatus)return;
@@ -315,11 +341,11 @@ export default {
    control('Maximum intrinsic glow','smokeHandoffGlow','Maximum intrinsic RGB emission before gains. Bright carriers remain in the trajectory integral; extinction alone does not prevent transfer.',{step:.0001,digits:5});
    const reset=document.createElement('button');reset.textContent='Clear particles and transferred smoke';reset.title='Clear both optical representations and begin collecting fresh observations. The underlying simulation and saved settings are preserved.';reset.addEventListener('click',()=>invoke('reset'));controlRoot.append(reset);
    section('Overdraw and support bounds');
-   control('Cull inactive draw slots','autoCull','Build one GPU live-slot list for the ordinary source and depth draws. Removes released or expired carriers from those draws without reading counts back to the CPU. Simulation and trail history remain independent.');
+   control('Cull inactive draw slots','autoCull','Skip released or expired slots in the ordinary source and depth draws. Does not enable or disable thinning of live carriers or kernel-tail trimming.');
    control('Overdraw thinning target (px)','overdrawTargetPx','Display-pixel 5σ diameter above which overlapping large carriers are stochastically thinned instead of clamping their footprint into beads. Surviving carriers are smoothly compensated so expected emission and extinction stay conserved across both depth deposition and shading. 0 disables thinning; set Footprint ceiling to 0 to let large carriers keep their true world size.',{step:1,digits:1});
    control('Thinning strength','overdrawThinStrength','Thinning exponent above the target diameter: 1 keeps expected fragment overdraw constant (1 / area) regardless of footprint size or zoom; 0.5 thins more gently (1 / diameter); 0 disables thinning.',{step:.05,digits:2});
    control('Minimum keep fraction','overdrawMinKeep','Lower floor on per-carrier survival probability (e.g. 0.05 caps thinning at 20×). Bounds Monte Carlo variance on very large close-up footprints.',{step:.01,digits:4,min:.0001});
-   control('Max survivor optical depth','overdrawMaxTau','Per-survivor peak optical ceiling: caps carved survivor optical depth at maxTau and camera-exposed display radiance (emission + scatter) at 4× maxTau (1.0 at default 0.25). Automatically raises keep probability on optically thick or individually display-bright carriers so thinning never creates opaque bricks or tone-mapped fireflies.',{step:.05,digits:2,min:.01});
+   control('Max survivor optical depth','overdrawMaxTau','Only affects active thinning. A smaller value keeps more bright or optically thick carriers instead of compensating a few survivors. Does not clamp the original particle or turn thinning on.',{step:.05,digits:2,min:.01});
    control('Tight support cutoff','tightSupportCutoff','Relative kernel-tail cutoff in [0, 0.5]: trims each carrier quad in the vertex shader from ±2.5σ down to the contour where exp(-0.5 * r^(2*falloff)) equals this fraction of peak, and skips zero-soot flame quads in depth deposition. Scale-invariant across carrier count, thinning and exposure. 0 keeps the full ±2.5σ square.',{step:.01,digits:3,min:0,max:.5});
    section('Material-dependent representation survival');
    control('Survival clock strength','stateLife','Strength of the representation clock. 0 freezes this clock and its fade; 1 advances it using the fuel, hot, smoke and quiet lifetimes below. It does not stop reaction, exchange or grid transport.',{step:.05});
@@ -366,7 +392,8 @@ export default {
     else{input.min=String(min);input.step=step===1?'1':'any';drags.push(host.controls.installNumberDrag({input,grip,step,...(step===1?{snap:value=>Math.max(1,Math.round(value))}:{})}));drags.push(bindParticleNumber({input,read:()=>packetSettings[key],apply:value=>invoke('setPacketLighting',{[key]:value}),onAccepted:()=>{error=null;sync(true);},onError:e=>{error=e.message;sync(true);}}));}
    }
    reuseButton=document.createElement('button');reuseButton.textContent='Read matched connections';reuseButton.addEventListener('click',()=>void invoke('inspectReuse').catch(e=>{error=e.message;sync();}));reuseText=document.createElement('output');controlRoot.append(reuseButton,reuseText);
-   const inspect=document.createElement('button');inspect.textContent='Read actual packet supports';inspect.addEventListener('click',()=>void invoke('inspectPackets').catch(e=>{error=e.message;sync();}));controlRoot.append(inspect);
+   supportButton=document.createElement('button');supportButton.textContent='Read actual packet supports';supportButton.addEventListener('click',()=>void invoke('inspectPackets').catch(e=>{error=e.message;sync();}));controlRoot.append(supportButton);
+   renderedLightStatus=document.createElement('output');renderedLightStatus.dataset.particleLightSource='';controlRoot.append(renderedLightStatus);
    packetStatus=document.createElement('p');packetStatus.setAttribute('role','status');packetStatus.dataset.packetLightingStatus='';controlRoot.append(packetStatus);controlRoot=root;
 
    if(document.body&&current?.opticalParticleViewport){hud=document.createElement('div');hud.setAttribute('aria-label','Live particle work');hud.style.cssText='position:fixed;pointer-events:none;z-index:90;color:#fff;font:11px ui-monospace,monospace;text-shadow:0 1px 2px #000;overflow:hidden';hudTop=document.createElement('div');hudBottom=document.createElement('div');hudTop.style.cssText='position:absolute;top:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px';hudBottom.style.cssText='position:absolute;bottom:2px;left:6px;right:6px;background:#101820aa;padding:3px 5px;white-space:pre-wrap';hud.append(hudTop,hudBottom);document.body.append(hud);}

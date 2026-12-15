@@ -191,7 +191,15 @@ test('overdraw optimizations default off with zero extra memory and exact baseli
      assert.equal(state.overdraw.bytes,0);
      const b=await draw(0,{depthMode,depthSlices:8,depthScale:.5,tightSupportCutoff:0,overdrawTargetPx:0});
      assert.deepEqual(a,b,`default off must match explicit zero settings byte-for-byte in depthMode ${depthMode}`);
+     const c=await draw(0,{autoCull:false,depthMode,depthSlices:8,depthScale:.5,tightSupportCutoff:0,overdrawTargetPx:0,overdrawMaxTau:10});
+     assert.ok(meanLuma(a)>0,'the held comparison must contain visible particles');
+     assert.deepEqual(a,c,'changing only the survivor limit while thinning is off cannot change the image');
     }
+    const thinning={autoCull:false,overdrawTargetPx:1,overdrawThinStrength:1,radius:1,maxFootprint:0,depthMode:0};
+    const protectedImage=await draw(0,{...thinning,overdrawMaxTau:.01});
+    const permissiveImage=await draw(0,{...thinning,overdrawMaxTau:10});
+    assert.equal(owner.read().overdraw.thinning,'active');
+    assert.ok(maxChannelDiff(protectedImage,permissiveImage)>0,'the same survivor limit changes pixels with thinning active and dead-slot culling off');
    },{width:32,height:32,capacity:32});
   });
  });

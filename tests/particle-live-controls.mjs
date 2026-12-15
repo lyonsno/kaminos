@@ -67,6 +67,29 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  return {owner,document,field,nodes,writes,trace,native,setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+test('reports the rendered particle light independently of packet solver status and scopes inspection actions',async()=>{
+ const x=await mounted(),runtime=x.document.defaultView.__kaminosVolumePrototype,original=runtime.opticalParticleState;
+ const button=label=>x.nodes().find(el=>el.tagName==='BUTTON'&&el.textContent===label);
+ try{
+  const rendered=x.nodes().find(el=>el.dataset.particleLightSource!==undefined);
+  assert.ok(rendered,'expose the rendered particle light independently of the packet solver');
+  const frame=(fields)=>{runtime.opticalParticleState=()=>({...original(),...fields});x.setTiming(null);return rendered.textContent;};
+  assert.match(frame({}),/unreported/i);
+  assert.match(frame({packetIncident:{effective:'packet-incident-only'}}),/packet field/i);
+  assert.match(frame({packetIncident:{effective:'legacy-light',reason:'packet-source-expired'}}),/carried particle light.*expired/i);
+  assert.match(frame({lightSliceView:'selected-beam-scattering-only'}),/moving light slice/i);
+  assert.match(frame({lightSliceView:'resident-volume-flame',residentVolume:{requested:'advected'}}),/whole-volume history.*carried/i);
+  assert.match(frame({lightSliceView:'off',packetIncident:{effective:'legacy-light',reason:'hidden-or-diagnostic'}}),/hidden or diagnostic/i);
+  assert.equal(button('Read actual packet supports').hidden,true,'not available on fine reference');
+  await x.owner.operations.setPacketLighting({mode:'material-packets'});
+  assert.equal(button('Read actual packet supports').hidden,false);
+  assert.equal(button('Read actual packet supports').disabled,true,'off, so no inspection can be taken');
+  await x.owner.operations.setPacketLighting({mode:'oblique-reuse'});
+  assert.equal(button('Read actual packet supports').hidden,true);
+  assert.equal(button('Read matched connections').hidden,false);
+  assert.equal(button('Read matched connections').disabled,true);
+ }finally{await x.dispose();}
+});
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
  const x=await mounted();
  const calls=[];
