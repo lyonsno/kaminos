@@ -57,3 +57,27 @@ test('the cured primer carries through identical enamel deposition, leveling and
   assert.equal(sample(smooth,p).material,'Steel');
   assert.equal(sample(ridge,p).material,'Primer');
 });
+
+test('capillary flow damps the same small ripple faster in a thicker wet film', async()=>{
+  const {cureByThickness}=await import('../experiments/coating-peel/spray-cure.mjs');
+  assert.equal(typeof cureByThickness,'function','the thickness-dependent cure must be available');
+  const {nx,nz,solidFraction}=recipe;
+  const ripple=Float64Array.from({length:nx*nz},(_,k)=>Math.cos(32*Math.PI*((k%nx)+.5)/nx));
+  const amplitude=a=>2*total(a.map((h,k)=>h*ripple[k]))/(nx*nz);
+  const fixed=100;
+  for(const base of [50,fixed,150]){
+    const wet=ripple.map(x=>base+.04*x),copy=wet.slice();
+    const surface=cureByThickness(wet);
+    const fraction=amplitude(surface.film)/(solidFraction*amplitude(wet));
+    // Discrete no-flux Laplacian eigenvalue, squared by capillary flow.
+    const wave=4*Math.sin(16*Math.PI/nx)**2;
+    const expected=Math.exp(-recipe.step*recipe.long*(base/fixed)**3*wave**2);
+    assert.ok(Math.abs(fraction-expected)<.005,`ripple at ${base} microns: ${fraction} vs ${expected}`);
+    assert.ok(Math.abs(total(surface.film)-solidFraction*total(wet))<1e-7*total(wet));
+    assert.deepEqual(wet,copy);
+  }
+  const spray=deposit(34),paint=cureByThickness(spray).film;
+  assert.ok(paint.every(x=>Number.isFinite(x)&&x>=0));
+  assert.ok(Math.abs(total(paint)-solidFraction*total(spray))<1e-7*total(spray));
+  assert.ok(!cureByThickness(spray.map(()=>0)).film.some(Boolean));
+});

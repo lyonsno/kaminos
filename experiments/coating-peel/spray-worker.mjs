@@ -1,4 +1,4 @@
-import {deposit,cure,primerComparison} from './spray-cure.mjs';
+import {deposit,cure,cureByThickness,primerComparison} from './spray-cure.mjs';
 
 self.onmessage=({data:{seed,comparison}})=>{
   try{
@@ -14,5 +14,6 @@ function form(seed,comparison){
     return {wet,specimens:[smooth,ridge]};
   }
   const wet=deposit(seed);
+  if(comparison==='mobility')return {wet,specimens:[cure(wet,'long'),cureByThickness(wet)]};
   return {wet,specimens:[cure(wet,'short'),cure(wet,'long')]};
 }

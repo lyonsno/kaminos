@@ -6,7 +6,7 @@ import {materials,stripLights} from './coating-peel/spray-display.mjs';
 import {referenceSource} from './coating-peel/spray-reference.mjs';
 import {createSprayFit} from './coating-peel/spray-fit-material.mjs';
 
-const id='spray-fit',title='Looping score · trained spray and teacher';
+const id='spray-fit',title='Sprayed enamel · live fits and teacher';
 const originalViews={learned:'Trained spray fit',teacher:'Four-bounce teacher'};
 const initialView={position:[-.41,1.64,1.24],target:[-.025,.07,0],fov:36};
 
@@ -17,15 +17,22 @@ function checked({mode,azimuth,elevation},views){
 }
 
 export default {id,title,async create({host,inputs={},record,updateInputs}){
-  const finish=inputs.finish??'original';
+  const specimen=inputs.specimen??'loop';
+  if(!['loop','intact-flow'].includes(specimen))throw Error('Unknown spray specimen');
+  const intact=specimen==='intact-flow';
+  function validateFlow(value){
+    if(!intact||typeof value!=='boolean')throw Error('Choose a flow model on the intact specimen');
+  }
+  if('thicknessFlow' in inputs)validateFlow(inputs.thicknessFlow);
+  const finish=inputs.finish??(intact?'blue':'original');
   if(!['original','teal','blue'].includes(finish))throw Error('Unknown coating finish');
   const views=finish==='original'?originalViews:{learned:'Whole RGB fit',hybrid:'Direct reflection + trained remainder',teacher:'Four-bounce teacher'};
   let state=checked({mode:inputs.mode??(finish==='original'?'learned':'hybrid'),azimuth:inputs.azimuth??-57,elevation:inputs.elevation??51},views);
   const response=await fetch(new URL('./coating-peel/held-spray-fit.json',import.meta.url));
   if(!response.ok)throw Error('Could not load trained spray coefficients and held-out loop');
   const fit=await response.json();
-  const field=await form(fit.seed,'cure'),surface=field.specimens[1];
-  for(const stroke of fit.strokes)stroke.points.forEach((p,i)=>scoreSegment(surface,stroke.points[Math.max(0,i-1)],p,stroke.depth));
+  const field=await form(fit.seed,intact?'mobility':'cure');
+  if(!intact)for(const stroke of fit.strokes)stroke.points.forEach((p,i)=>scoreSegment(field.specimens[1],stroke.points[Math.max(0,i-1)],p,stroke.depth));
   let study=null;
   if(finish!=='original'){
     const response=await fetch(new URL('./coating-peel/spray-study-fits.json',import.meta.url));
@@ -34,40 +41,53 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     if(!study)throw Error('No optical study coefficients for '+finish);
   }
   const finishes=study?materials.map((m,i)=>({...m,color:new Color('#'+study.colors[i]).toArray()})):materials;
-  const source=referenceSource(surface,{long:true},finishes);
+  const sources=new Map();
+  function sourceFor({thicknessFlow=true}={}){
+    const variant=intact&&thicknessFlow?1:0;
+    if(!sources.has(variant)){
+      const config=intact?{long:true,specimen,thicknessFlow:Boolean(variant)}:{long:true};
+      sources.set(variant,referenceSource(field.specimens[intact?variant:1],config,finishes));
+    }
+    return sources.get(variant);
+  }
   const appearance=createSprayFit(study?.whole??fit.weights,[state.azimuth,state.elevation],
     study?{materials:finishes,residual:study.residual}:undefined);
   appearance.useHybrid(state.mode==='hybrid');
   let stripElevation=state.elevation;
-  const experiment=surfaceTeacherExperiment({id,title,initialView,label:finish==='original'?'Long-cured enamel · looping cut':finish+' enamel · held-out looping cut',
-    sourceURL:study?'trained:spray-fit/'+finish:'trained:spray-fit',createSource:()=>source,liveAppearance:appearance,sourceControls:[],
-    sweepLight:angle=>stripLights(angle,stripElevation),boundary:'The two responses share the scored geometry, camera and strip.'});
+  const experiment=surfaceTeacherExperiment({id,title,initialView,label:intact?'Intact '+finish+' enamel':finish==='original'?'Long-cured enamel · looping cut':finish+' enamel · held-out looping cut',
+    sourceURL:intact?'experiment:spray-fit/intact-flow/'+finish:study?'trained:spray-fit/'+finish:'trained:spray-fit',createSource:sourceFor,liveAppearance:appearance,sourceControls:[],
+    sweepLight:angle=>stripLights(angle,stripElevation),boundary:intact?'Same uncut spray pass, cure time and strip. Flow changes with local wet thickness.':'The two responses share the scored geometry, camera and strip.'});
   let scene;
   try{
     scene=await experiment.create({host,record,inputs:{view:inputs.view??initialView,tracing:state.mode==='teacher',
-      scale:.65,bounces:4,environment:.15,reconstruction:false,keyAngle:state.azimuth}});
+      source:{thicknessFlow:inputs.thicknessFlow??true},scale:intact?1:.65,bounces:4,environment:.15,reconstruction:false,keyAngle:state.azimuth}});
   }catch(e){appearance.dispose();throw e;}
-  let panel,status,display,sliders=[],pending=Promise.resolve();
+  let panel,status,display,flow,sliders=[],pending=Promise.resolve();
   function read(){
     const s=scene.read();
     const mode=s.configuration.tracing?'teacher':appearance.response;
-    return {...state,mode,finish,azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:fit.loopSHA,seed:fit.seed,
-      strokeCount:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,teacherLights:s.teacherScene?.lights??null,failure:s.failure};
+    return {...state,mode,finish,specimen,...(intact?{thicknessFlow:s.source.thicknessFlow}:{}),azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:intact?null:fit.loopSHA,seed:fit.seed,
+      strokeCount:intact?0:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,teacherLights:s.teacherScene?.lights??null,failure:s.failure};
   }
   function sync(){
     if(!panel)return;
-    status.textContent=state.mode==='teacher'?'Path-traced reference · accumulating samples':state.mode==='hybrid'?'Analytic direct strip reflection + fitted RGB remainder':'Saved fit · rendering on the scored geometry';
+    status.textContent=state.mode==='teacher'?'Path-traced reference · accumulating samples':state.mode==='hybrid'?'Analytic direct strip reflection + fitted RGB remainder':(intact?'Saved fit · intact enamel':'Saved fit · rendering on the scored geometry');
     display.value=state.mode;
+    if(flow)flow.checked=scene.read().source.thicknessFlow;
     for(const [key,input,output] of sliders){input.value=state[key];output.value=state[key]+'°';}
   }
   async function apply(patch){
+    if('thicknessFlow' in patch)validateFlow(patch.thicknessFlow);
     const next=checked({...state,...patch},views);
     stripElevation=next.elevation;
     try{
+      if(intact&&patch.thicknessFlow!==undefined&&patch.thicknessFlow!==scene.read().source.thicknessFlow){
+        await scene.operations.source({thicknessFlow:patch.thicknessFlow});
+      }
       await scene.operations.configure({tracing:next.mode==='teacher',keyAngle:next.azimuth});
     }catch(e){stripElevation=state.elevation;sync();throw e;}
     state=next;appearance.useHybrid(state.mode==='hybrid');appearance.move([state.azimuth,state.elevation]);
-    scene.operations.redraw();sync();updateInputs({...state,finish,view:scene.read().view});return read();
+    scene.operations.redraw();sync();updateInputs({...state,finish,...(intact?{specimen,thicknessFlow:scene.read().source.thicknessFlow}:{}),view:scene.read().view});return read();
   }
   function configure(patch){
     const result=pending.then(()=>apply(patch));pending=result.catch(()=>{});return result;
@@ -77,6 +97,12 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./coating-field/fit.css',import.meta.url).href;
     root.append(style,panel);
     const change=patch=>invoke('configure',patch).catch(e=>{sync();status.textContent=e.message;});
+    if(intact){
+      const heading=document.createElement('strong');heading.textContent='Intact '+finish+' enamel';panel.append(heading);
+      const row=document.createElement('label');row.textContent='Thickness-dependent flow ';
+      flow=document.createElement('input');flow.type='checkbox';row.append(flow);panel.append(row);
+      flow.onchange=()=>change({thicknessFlow:flow.checked});
+    }
     const label=document.createElement('label');label.textContent='Surface response ';
     display=document.createElement('select');
     for(const [mode,text] of Object.entries(views)){

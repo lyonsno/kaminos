@@ -25,3 +25,10 @@ test('GPU fit reproduces the saved regression for steel, primer, thin and thick 
     expected.forEach((rgb,i)=>rgb.forEach((v,k)=>assert.ok(Math.abs(actual[i][k]-v)<2e-5,'saved regression row '+i+', channel '+k)));
   });
 });
+
+test('reopened specimen rejects invalid flow states before constructing a coating',async()=>{
+  const {default:experiment}=await import('../experiments/spray-fit.experiment.mjs');
+  for(const inputs of [{specimen:'intact-flow',thicknessFlow:'false'},{specimen:'loop',thicknessFlow:true}]){
+    await assert.rejects(experiment.create({inputs}),/flow model on the intact specimen/);
+  }
+});

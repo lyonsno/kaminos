@@ -38,11 +38,23 @@ export function deposit(seed,pass=enamelPass){
 // follows the gradient of the surface Laplacian. Each internal transfer has
 // an equal debit and credit. No flux across the boundary. Limit each outward
 // transfer to 1/4 of the donor's stock so a dry cell cannot supply paint.
-function level(wet,steps,base){
+// At the comparison thickness, the nonlinear and linear films have equal mobility.
+const referenceWetUm=100;
+function level(wet,steps,base,localMobility=false){
   let h=wet.slice(),next=h.slice();
   const lap=new Float64Array(h.length);
   const top=base?new Float64Array(h.length):null;
-  for(let n=0;n<steps;n++){
+  let dt;
+  for(let remaining=steps;remaining>0;){
+    let fraction=1;
+    if(localMobility){
+      let maxWet=0;
+      for(const thickness of h)maxWet=Math.max(maxWet,thickness);
+      // Keep the largest face coefficient within the linear solver's explicit step.
+      fraction=Math.min(remaining,1/Math.max(1,(maxWet/referenceWetUm)**3));
+    }
+    remaining-=fraction;
+    dt=recipe.step*fraction;
     if(base)for(let k=0;k<h.length;k++)top[k]=base[k]+h[k];
     const free=top??h;
     for(let j=0,k=0;j<nz;j++)for(let i=0;i<nx;i++,k++){
@@ -57,7 +69,9 @@ function level(wet,steps,base){
     [h,next]=[next,h];
   }
   function transfer(a,b){
-    const q=clamp(recipe.step*(lap[b]-lap[a]),-h[b]/4,h[a]/4);
+    const meanWet=(h[a]+h[b])*.5;
+    const mobility=localMobility?(meanWet/referenceWetUm)**3:1;
+    const q=clamp(dt*mobility*(lap[b]-lap[a]),-h[b]/4,h[a]/4);
     next[a]-=q;next[b]+=q;
   }
   return h;
@@ -68,6 +82,12 @@ export function cure(wet,history,primer){
   // histories then lose all solvent, leaving the same nonvolatile composition.
   const film=level(wet,recipe[history],primer).map(h=>Math.max(0,h)*recipe.solidFraction);
   return {film,cut:new Float64Array(film.length),...(primer?{primer}:{})};
+}
+// No-slip Newtonian thin-film flux is proportional to wet thickness cubed.
+export function cureByThickness(wet){
+  if(wet.length!==nx*nz||!wet.every(h=>Number.isFinite(h)&&h>=0))throw Error('Expected a nonnegative wet coupon');
+  const leveled=level(wet,recipe.long,null,true);
+  return {film:leveled.map(h=>Math.max(0,h)*recipe.solidFraction),cut:new Float64Array(wet.length)};
 }
 export function primerComparison(seed){
   const primerWet=deposit((seed^0xa9423ed1)>>>0,primerPass);
