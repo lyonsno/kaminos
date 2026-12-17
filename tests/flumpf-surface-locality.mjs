@@ -10,9 +10,10 @@ function meshDigests(draw) {
     const hash=createHash('sha256');
     for(const name of Object.keys(geometry.attributes).sort()){
       hash.update(name);
-      hash.update(geometry.attributes[name].array);
+      const attr=geometry.attributes[name];
+      hash.update(attr.array.subarray(0,attr.count*attr.itemSize));
     }
-    return hash.update(geometry.index.array).digest('hex');
+    return hash.update(geometry.index.array.subarray(0,geometry.index.count)).digest('hex');
   }).sort();
 }
 function compareReconstruction(draw,field) {
@@ -85,4 +86,94 @@ test('settled floor keeps its mesh, indices and upload buffers after a local lan
     draw.update(field);
     compareReconstruction(draw,field);
   } finally {draw.dispose();}
+});
+
+test('a mature roof keeps one draw and reuses its GPU buffers for fixed-topology landings',()=>{
+  const pitch=.04;
+  const field=createFlumpf({rail:null,receivers:[{id:'sheet',minX:0,minZ:0,width:24,depth:9,pitch,sample:()=>.25}]});
+  for(let j=0;j<9;j++)for(let i=0;i<24;i++)field.depositColumn((i+.5)*pitch,(j+.5)*pitch,.004*pitch**2);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    assert.equal(draw.root.children.length,1,'one coated receiver should take one draw');
+    const mesh=draw.root.children[0],position=mesh.geometry.attributes.position,index=mesh.geometry.index;
+    field.depositColumn(.14,.14,.0000005);
+    draw.update(field);
+    assert.equal(mesh.geometry.attributes.position,position);
+    assert.equal(mesh.geometry.index,index);
+    assert.ok(position.updateRanges.length && position.updateRanges[0].count<position.array.length);
+    compareReconstruction(draw,field);
+  } finally {draw.dispose();}
+});
+
+test('coating growth and removal in different blocks preserve every retained vertex and index',async()=>{
+  const {updateCoatingDraw}=await import('../ash/coating-draw.mjs');
+  const {BufferGeometry,Float32BufferAttribute}=await import('../lib/three.core.js');
+  const blocks=new Map();
+  const block=(key,n)=>{
+    const g=new BufferGeometry(),positions=[],indices=[];
+    for(let t=0;t<n;t++){
+      positions.push(key,t,0,key+1,t,0,key,t,1);
+      indices.push(t*3,t*3+2,t*3+1);
+    }
+    g.setAttribute('position',new Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeBoundingSphere();
+    return g;
+  };
+  let actual=null;
+  try{
+    for(const edit of [[[0,2],[1,8],[2,3],[3,5],[4,4]],[[1,2],[3,9]],[[0,9],[2,0],[3,2]],[[0,20],[3,10]],[[0,0],[1,0],[3,0],[4,0]]]){
+      const changes=new Map();
+      for(const [key,n] of edit){
+        const g=n ? block(key,n) : null;
+        changes.set(key,g);
+        blocks.get(key)?.dispose();
+        if(g)blocks.set(key,g);else blocks.delete(key);
+      }
+      const next=updateCoatingDraw(actual,changes);
+      if(next!==actual)actual?.dispose();
+      actual=next;
+      const full=updateCoatingDraw(null,blocks);
+      try {
+        const snap=g=>meshDigests({root:{children:g ? [{geometry:g}] : []}});
+        assert.deepEqual(snap(actual),snap(full));
+      } finally {full?.dispose();}
+    }
+    assert.equal(actual,null);
+  }finally{actual?.dispose();for(const g of blocks.values())g.dispose();}
+});
+
+test('covered ground beside a dry strip updates in place even though the tile is irregular',()=>{
+  const field=createFlumpf({rail:null,tileSize:1,depth:4,poreFraction:.25});
+  for(let i=1;i<15;i++)for(let j=0;j<12;j++){
+    field.add('floor',(i+.5)/16,(j+.5)/16,.005/256);
+  }
+  field.add('floor',.53,.90,.005/256); // isolated strand adds center vertices outside the landing
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const initial=draw.root.children.map(m=>m.geometry);
+    field.add('floor',.52,.40,.003/256);
+    draw.update(field);
+    assert.deepEqual(draw.root.children.map(m=>m.geometry.uuid),initial.map(g=>g.uuid));
+    assert.ok(draw.read().floorPartialUpdates>0);
+    compareReconstruction(draw,field);
+  } finally {draw.dispose();}
+});
+
+test('switching coating history rebuilds the draw with exactly the current attributes',async()=>{
+  const {updateCoatingDraw}=await import('../ash/coating-draw.mjs');
+  const {BufferGeometry,Float32BufferAttribute}=await import('../lib/three.core.js');
+  const surface=new BufferGeometry();
+  surface.setAttribute('position',new Float32BufferAttribute([0,0,0,0,0,1,1,0,0],3));
+  surface.setIndex([0,1,2]);surface.computeBoundingSphere();
+  const blocks=new Map([[0,surface]]);
+  const before=updateCoatingDraw(null,blocks);
+  surface.setAttribute('scrapeShear',new Float32BufferAttribute([1,0,1,0,1,0],2));
+  const history=updateCoatingDraw(before,blocks);
+  surface.deleteAttribute('scrapeShear');
+  const plain=updateCoatingDraw(history,blocks);
+  try {
+    assert.ok(history.hasAttribute('scrapeShear'));
+    assert.equal(plain.hasAttribute('scrapeShear'),false);
+  } finally {for(const geometry of new Set([before,history,plain,surface]))geometry.dispose();}
 });
