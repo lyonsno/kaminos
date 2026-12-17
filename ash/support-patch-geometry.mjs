@@ -88,7 +88,7 @@ function facetedRailTile(field,loU,hiU,loV,hiV) {
   return indices.length?{positions:Float32Array.from(positions),indices,heights,packing,uAxis,vAxis,nu,nv,loU,hiU,loV,hiV,minZ,maxZ}:null;
 }
 
-export function supportPatchTile(field, support, i, j) {
+export function supportPatchTile(field, support, i, j, region=null) {
   const tile = field.tileSize;
   const rail = support === 'rail' ? field.rail : null;
   const positions = [], indices = [];
@@ -98,8 +98,9 @@ export function supportPatchTile(field, support, i, j) {
   const loV = Math.max(j * tile, -extent[1]), hiV = Math.min((j + 1) * tile, extent[1]);
   if (loU >= hiU || loV >= hiV) return null;
   if(rail?.segments)return facetedRailTile(field,loU,hiU,loV,hiV);
-  const nu = Math.ceil((hiU - loU) / field.pitch - 1e-8);
-  const nv = Math.ceil((hiV - loV) / field.pitch - 1e-8);
+  const fullU=Math.ceil((hiU-loU)/field.pitch-1e-8), fullV=Math.ceil((hiV-loV)/field.pitch-1e-8);
+  const x0=region?.x0??0, z0=region?.z0??0;
+  const nu=region ? region.x1-x0 : fullU, nv=region ? region.z1-z0 : fullV;
   const stride = nu + 1, half = .49999 * field.pitch;
   const heights = [], packing=field.poreFraction ? [] : null;
   const sample=packing ? {closedDepth:0} : null;
@@ -111,13 +112,13 @@ export function supportPatchTile(field, support, i, j) {
   if (depths) {
     for (let z = -halo; z < nv + halo; z++) for (let x = -halo; x < nu + halo; x++) {
       const k = x + halo + (z + halo) * sampleStride;
-      depths[k] = field.height(support, loU + (x+.5)*field.pitch, loV + (z+.5)*field.pitch, sample);
+      depths[k] = field.height(support, loU + (x0+x+.5)*field.pitch, loV + (z0+z+.5)*field.pitch, sample);
       if (closedDepths) closedDepths[k] = sample.closedDepth;
     }
   }
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
-    const u = loU + (hiU - loU) * i / nu;
-    const v = loV + (hiV - loV) * j / nv;
+    const u = loU + (hiU - loU) * (x0+i) / fullU;
+    const v = loV + (hiV - loV) * (z0+j) / fullV;
     let h=0, closed=0;
     if (depths) {
       const k = i + halo + (j + halo) * sampleStride;

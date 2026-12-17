@@ -7,6 +7,7 @@ import {sampleReceiverContour,coatContour,contourAt} from './receiver-contour.mj
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 export const ashRepose = .85;
+export const coatingBlockSide = 8;
 
 export function pipeFootprintDepth(axialClearance, radius, angle) {
   // The projected width left before the ash reaches the side of the pipe.
@@ -25,7 +26,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   const left = Math.min(minX,Math.fround(minX)), right = Math.max(maxX,Math.fround(maxX));
   const front = Math.min(minZ,Math.fround(minZ)), back = Math.max(maxZ,Math.fround(maxZ));
   const queues = [];
-  let dirty = false;
+  const dirtyBlocks=new Set();
+  const blockCols=Math.ceil(width/coatingBlockSide);
   let unstable = new Set();
 
   // Shared eighth-cell probes are static in receiver space. A falling grain
@@ -95,6 +97,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
+  function invalidateCoating(cell) {
+    // Height and coverage use adjacent cells; shared lighting normals add one more cell.
+    const bx0=Math.floor(Math.max(0,cell.i-2)/coatingBlockSide), bz0=Math.floor(Math.max(0,cell.j-2)/coatingBlockSide);
+    const bx1=Math.floor(Math.min(width-1,cell.i+2)/coatingBlockSide), bz1=Math.floor(Math.min(depth-1,cell.j+2)/coatingBlockSide);
+    for(let bz=bz0;bz<=bz1;bz++)for(let bx=bx0;bx<=bx1;bx++)dirtyBlocks.add(bx+bz*blockCols);
+  }
+
   function change(cell, delta, closed=0) {
     if (!delta && !closed) return;
     cell.closed=Math.max(0,cell.closed+closed);
@@ -115,7 +124,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       neighbor.quad = null;
       if ((!di || !dj) && neighbor.thickness > 0) unstable.add(neighbor);
     }
-    dirty = true;
+    invalidateCoating(cell);
   }
 
   // The receiver is static for the lifetime of its chart. Reuse exact mesh
@@ -260,7 +269,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, width, area, cellArea, poreFraction, neighbors, land, contact, relax,
+    id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
@@ -282,7 +291,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         change(cell,-cutDepth,part.collapsed-part.carried);
         compacted+=part.collapsed;
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
-        dirty=true;
+        if (!cutDepth && !part.collapsed && !part.carried) invalidateCoating(cell);
         if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
       }
       return compacted;
@@ -301,7 +310,15 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     },
     occupied: () => [...occupied],
     get count() {return occupied.size;},
-    get changed() {return dirty;},
-    acknowledge() {dirty = false;},
+    get changed() {return dirtyBlocks.size>0;},
+    acknowledge() {dirtyBlocks.clear();},
+    takeDirtyBlocks(reconstruct) {
+      if (reconstruct) for(const cell of occupied) {
+        dirtyBlocks.add(Math.floor(cell.i/coatingBlockSide)+Math.floor(cell.j/coatingBlockSide)*blockCols);
+      }
+      const blocks=[...dirtyBlocks];
+      dirtyBlocks.clear();
+      return blocks;
+    },
   };
 }

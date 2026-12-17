@@ -1,11 +1,12 @@
 import {MeshStandardNodeMaterial} from '../lib/three.webgpu.js';
-import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Group, Mesh} from '../lib/three.core.js';
+import {BufferGeometry, Float32BufferAttribute, Uint8BufferAttribute, Vector3, Group, Mesh} from '../lib/three.core.js';
 
 import {clipFace,coatingFaces,coatingCorners,coatingHeight,coatingTop,coatingTriangles,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {contourSubcell} from './receiver-contour.mjs';
+import {coatingBlockSide} from './support-footprint.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
 import {applyDepositFringe,depthCoverage,footprintCoverage,FLOOR_COVERAGE_TAG,floorDepthBias} from './deposit-fringe.mjs';
@@ -70,7 +71,7 @@ function smoothCoatingCorners(geometry,corners) {
   }
 }
 
-function makeFootprintSurface(surface,showHistory) {
+function makeFootprintSurface(surface,showHistory,block) {
   const intactCorners=new Map();
   function shareNormal(key,index) {
     const group=intactCorners.get(key);
@@ -78,7 +79,7 @@ function makeFootprintSurface(surface,showHistory) {
     else intactCorners.set(key,[index]);
   }
   const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
-  for (const cell of surface.occupied()) {
+  function appendCell(cell) {
     const center = depthCoverage(cell.thickness);
     const sameLevel = (di,dj) => {
       const n = surface.neighbors(cell.i+di,cell.j+dj);
@@ -177,12 +178,31 @@ function makeFootprintSurface(surface,showHistory) {
       else appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
     }
   }
+  const x0=(block%surface.blockCols)*coatingBlockSide, z0=Math.floor(block/surface.blockCols)*coatingBlockSide;
+  const x1=Math.min(x0+coatingBlockSide,surface.width),z1=Math.min(z0+coatingBlockSide,surface.depth);
+  function appendAt(x,z) {
+    const cell=surface.neighbors(x,z);
+    if(cell?.thickness>0)appendCell(cell);
+  }
+  for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++)appendAt(x,z);
   if (!indices.length) return null;
+  const vertexCount=positions.length/3, indexCount=indices.length;
+  // Include neighboring faces for normals, then retain only geometry owned by this block.
+  for(let x=x0-1;x<=x1;x++){appendAt(x,z0-1);appendAt(x,z1);}
+  for(let z=z0;z<z1;z++){appendAt(x0-1,z);appendAt(x1,z);}
   const geometry=geometryFor(positions,indices,coverage,surface.poreFraction ? packing : null);
   smoothCoatingCorners(geometry,intactCorners);
   if (showHistory) {
     geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
     geometry.setAttribute('scrapeShear',new Float32BufferAttribute(shear,2));
+  }
+  if(indices.length!==indexCount || positions.length!==3*vertexCount) {
+    for(const attr of Object.values(geometry.attributes)){
+      attr.array=attr.array.slice(0,vertexCount*attr.itemSize);
+      attr.count=vertexCount;
+    }
+    geometry.setIndex(indices.slice(0,indexCount));
+    geometry.computeBoundingSphere();
   }
   return geometry;
 }
@@ -212,8 +232,8 @@ function railSampleAxis(index, count, extent, field) {
   return Array.from({length:count+4},(_,k)=>centers[first+k-2] ?? Infinity);
 }
 
-function makeSurface(field, support, i, j) {
-  const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j);
+function makeSurface(field, support, i, j,region=null) {
+  const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j,region);
   if (!tile) return null;
   if(tile.vAxis){
     const coverage=[];
@@ -272,8 +292,47 @@ function makeSurface(field, support, i, j) {
     appendQuad(indices,a,b,c,d,mid);
   }
   const geometry=geometryFor(positions,indices,coverage,packing);
+  geometry.userData.regularFloor=support==='floor' && positions.length===3*(nu+1)*(nv+1) && indices.length===6*nu*nv;
   if (history) geometry.setAttribute('uv',new Float32BufferAttribute(uv,2));
   return geometry;
+}
+
+// An unchanged regular grid can keep its GPU allocations. Reconstruct the affected
+// vertices with the production stencil, including one ring of faces for normals.
+function updateFloorRegion(field,i,j,side,changed,target) {
+  const x0=Math.max(0,changed.x0-i*side-2), z0=Math.max(0,changed.z0-j*side-2);
+  const x1=Math.min(side,changed.x1-i*side+2), z1=Math.min(side,changed.z1-j*side+2);
+  const region={x0:Math.max(0,x0-1),z0:Math.max(0,z0-1),x1:Math.min(side,x1+1),z1:Math.min(side,z1+1)};
+  if(region.x1-region.x0===side && region.z1-region.z0===side)return 0;
+  const patch=makeSurface(field,'floor',i,j,region);
+  if(!patch)return 0;
+  try {
+    if(!patch.userData.regularFloor)return 0;
+    const stride=side+1,sourceStride=region.x1-region.x0+1;
+    for(const [name,attribute] of Object.entries(target.attributes)) {
+      if(name==='uv')continue; // Existing history atlas addresses are tile-relative.
+      const source=patch.attributes[name].array, n=attribute.itemSize;
+      for(let z=z0;z<=z1;z++) {
+        const start=((z-region.z0)*sourceStride+x0-region.x0)*n;
+        attribute.array.set(source.subarray(start,start+(x1-x0+1)*n),(z*stride+x0)*n);
+      }
+      // Coalesce outstanding uploads even if this tile has spent many frames off camera.
+      let first=(z0*stride+x0)*n, end=(z1*stride+x1+1)*n;
+      for(const pending of attribute.updateRanges) {
+        first=Math.min(first,pending.start);end=Math.max(end,pending.start+pending.count);
+      }
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(first,end-first);
+      attribute.needsUpdate=true;
+    }
+    const point=new Vector3();
+    for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){
+      point.fromBufferAttribute(target.attributes.position,z*stride+x);
+      target.boundingSphere.expandByPoint(point);
+      target.boundingBox?.expandByPoint(point);
+    }
+    return (x1-x0+1)*(z1-z0+1);
+  } finally {patch.dispose();}
 }
 
 export function createSupportPatchSurface({packingRelief=true}={}) {
@@ -291,8 +350,8 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
   const tiles = new Map();
   let packedBase=null;
   const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief,inspection);
-  let rebuilds = 0;
-  let displayedField = null;
+  let rebuilds = 0, floorPartialUpdates=0, floorVerticesUpdated=0;
+  let displayedField = null, displayedHistory=false;
   return {
     root,
     clear() {
@@ -306,36 +365,57 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
       const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
       if(field.poreFraction && !packedBase) packedBase=inspection.track(applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief)),true);
+      const showHistory=Boolean(field.floorHistory);
+      const refreshCoating=reconstruct || showHistory!==displayedHistory;
       for (const surface of field.footprints) {
-        if (!surface.changed && !(reconstruct && surface.count)) continue;
-        const key = `footprint/${surface.id}`;
-        const previous = tiles.get(key);
-        const geometry = makeFootprintSurface(surface,Boolean(field.floorHistory));
-        if (!geometry) {
-          if (previous) {root.remove(previous);previous.geometry.dispose();tiles.delete(key);}
-        } else if (previous) {
-          previous.geometry.dispose();
-          previous.geometry = geometry;
-          previous.material = field.floorHistory ? footprintMaterial(surface.pitch,Boolean(field.poreFraction)) : packedBase??material;
-        } else {
-          const mesh = new Mesh(geometry, field.floorHistory ? footprintMaterial(surface.pitch,Boolean(field.poreFraction)) : packedBase??material);
-          mesh.receiveShadow = true;
-          root.add(mesh);
-          tiles.set(key,mesh);
+        if(!surface.changed && !refreshCoating)continue;
+        for (const block of surface.takeDirtyBlocks(refreshCoating)) {
+          const key=`footprint/${surface.id}/${block}`;
+          const previous=tiles.get(key);
+          const geometry=makeFootprintSurface(surface,showHistory,block);
+          if (!geometry) {
+            if(previous){root.remove(previous);previous.geometry.dispose();tiles.delete(key);}
+            continue;
+          }
+          const coatingMaterial=showHistory ? footprintMaterial(surface.pitch,Boolean(field.poreFraction)) : packedBase??material;
+          if(previous){
+            previous.geometry.dispose();
+            previous.geometry=geometry;
+            previous.material=coatingMaterial;
+          } else {
+            const mesh=new Mesh(geometry,coatingMaterial);
+            mesh.receiveShadow=true;
+            root.add(mesh);
+            tiles.set(key,mesh);
+          }
+          rebuilds++;
         }
-        surface.acknowledge();
-        rebuilds++;
       }
+      displayedHistory=showHistory;
       const work = new Map();
       const haloTiles = Math.ceil(2*field.pitch/field.tileSize);
-      for (const {support, i, j} of field.takeDirty(reconstruct)) {
-        // The surface stencil shares border samples between neighboring tiles.
-        for (let dz = -haloTiles; dz <= haloTiles; dz++) for (let dx = -haloTiles; dx <= haloTiles; dx++) {
-          work.set(`${support}/${i + dx},${j + dz}`, [support, i + dx, j + dz]);
+      const side=Math.round(field.tileSize/field.pitch);
+      for (const {support,i,j,bounds} of field.takeDirty(reconstruct)) {
+        const x0=bounds ? Math.floor((bounds.x0-2)/side) : i-haloTiles;
+        const z0=bounds ? Math.floor((bounds.z0-2)/side) : j-haloTiles;
+        const x1=bounds ? Math.floor((bounds.x1+2)/side) : i+haloTiles;
+        const z1=bounds ? Math.floor((bounds.z1+2)/side) : j+haloTiles;
+        for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++) {
+          const key=`${support}/${x},${z}`, old=work.get(key);
+          if(!old) work.set(key,{support,i:x,j:z,bounds:bounds && {...bounds}});
+          else if(!bounds) old.bounds=null;
+          else if(old.bounds){
+            old.bounds.x0=Math.min(old.bounds.x0,bounds.x0);old.bounds.z0=Math.min(old.bounds.z0,bounds.z0);
+            old.bounds.x1=Math.max(old.bounds.x1,bounds.x1);old.bounds.z1=Math.max(old.bounds.z1,bounds.z1);
+          }
         }
       }
-      for (const [key, [support, i, j]] of work) {
+      for (const [key,{support,i,j,bounds}] of work) {
         const old = tiles.get(key);
+        if(bounds && old?.geometry.userData.regularFloor) {
+          const count=updateFloorRegion(field,i,j,side,bounds,old.geometry);
+          if(count){floorPartialUpdates++;floorVerticesUpdated+=count;continue;}
+        }
         if (old) {root.remove(old);old.geometry.dispose();tiles.delete(key);}
         const adjacent = [-1, 0, 1];
         if (!adjacent.some(dz => adjacent.some(dx => field.hasTile(support, i + dx, j + dz)))) continue;
@@ -352,7 +432,7 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
       return work.size;
     },
     setView:inspection.set,
-    read() {return {surfaceView:inspection.mode,surfaceTiles: tiles.size, surfaceRebuilds: rebuilds};},
+    read() {return {surfaceView:inspection.mode,surfaceTiles: tiles.size, surfaceRebuilds: rebuilds,floorPartialUpdates,floorVerticesUpdated};},
     dispose() {this.clear();material.dispose();for(const m of footprintMaterials.values()) m.dispose();footprintMaterials.clear();},
   };
 }
