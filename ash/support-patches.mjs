@@ -31,12 +31,15 @@ function branch(node) {
   return node?.children?.slice() ?? Array.from({length: 4}, () => node && {volume: node.volume / 4, closed:(node.closed??0)/4});
 }
 
-function addMass(node, x, z, size, depth, u, v, volume, area, closed) {
-  if (depth === 0) return uniformAdd(node, volume, closed);
+function addMass(node, x, z, size, depth, u, v, volume, area, closed, changed) {
+  if (depth === 0) {
+    changed?.(x,z,size);
+    return uniformAdd(node, volume, closed);
+  }
   const half = size / 2;
   const hit = quadrant(u, v, x, z, half);
   const children = branch(node);
-  children[hit.index] = addMass(children[hit.index], hit.x, hit.z, half, depth - 1, u, v, volume, area, closed);
+  children[hit.index] = addMass(children[hit.index], hit.x, hit.z, half, depth - 1, u, v, volume, area, closed, changed);
   return replace(children, !area || area(x, z, size) >= size * size * (1 - 1e-12));
 }
 
@@ -96,6 +99,21 @@ export function createFlumpf({
     return supports[support];
   }
 
+  // Track the actual quadtree leaves that changed, in global finest-cell indices.
+  // A whole-tile invalidation (e.g. first enabling history) dominates later edits.
+  function changedFloor(x,z,size) {
+    const i=Math.floor((x+size/2)/tileSize), j=Math.floor((z+size/2)/tileSize);
+    const key='floor/'+tileId(i,j), previous=dirty.get(key);
+    const x0=Math.round(x/pitch), z0=Math.round(z/pitch), cells=Math.round(size/pitch);
+    const x1=x0+cells-1,z1=z0+cells-1;
+    if (!previous) dirty.set(key,{support:'floor',i,j,bounds:{x0,z0,x1,z1}});
+    else if(previous.bounds) {
+      const b=previous.bounds;
+      b.x0=Math.min(x0,b.x0); b.z0=Math.min(z0,b.z0);
+      b.x1=Math.max(x1,b.x1); b.z1=Math.max(z1,b.z1);
+    }
+  }
+
   function write(support, i, j, node) {
     const id = tileId(i, j);
     const tiles = map(support);
@@ -105,8 +123,8 @@ export function createFlumpf({
     else tiles.delete(id);
     totals[support] += (node?.leaves ?? Number(Boolean(node))) - (old?.leaves ?? Number(Boolean(old)));
     settledVolume += (node?.volume ?? 0) - (old?.volume ?? 0) + (node?.closed??0) - (old?.closed??0);
-    dirty.set(`${support}/${id}`, {support, i, j});
     if (support === 'rail') {
+      dirty.set(`rail/${id}`, {support,i,j});
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) railGeometry.delete(tileId(i + dx, j + dz));
     }
     return true;
@@ -125,7 +143,7 @@ export function createFlumpf({
   function addAt(support, u, v, volume, level, tiles = map(support), closed=0) {
     const i = Math.floor(u / tileSize), j = Math.floor(v / tileSize);
     write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
-      support === 'rail' ? railArea : null,closed));
+      support === 'rail' ? railArea : null,closed,support === 'floor' ? changedFloor : null));
     if (history && support === 'floor') history.materialChanged(u,v,tileSize / 2 ** level);
   }
 
@@ -314,6 +332,7 @@ export function createFlumpf({
         }
       }
       if (volume <= 0) return node;
+      changedFloor(x,z,size);
       if (packingRate) {
         ({collapsed,carried}=partitionCut(node.volume,volume,ratio,poreFraction,packingRate(u,v,0,size)));
       }
