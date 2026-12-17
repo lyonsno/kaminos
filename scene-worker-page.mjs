@@ -57,11 +57,12 @@ export function createSceneWorkerPage({entryUrl='/scene-worker.entry.bundle.mjs'
  now=()=>performance.now(),timeOrigin=globalThis.performance?.timeOrigin,sessionId}={}){
  if([readViewport,readCamera,readFlameControls,createWorker,raf,caf].some(value=>typeof value!=='function'))throw Error('Worker page requires input readers and scheduling callbacks');
  const canvases={scene:sceneCanvas,volume:volumeCanvas,...(telemetryCanvas?{telemetry:telemetryCanvas}:{})};
+ let deviceEpoch=0,recovering=null;
  let worker=null,client=null,startPromise=null,retirePromise=null,rafId=null,pendingFrame=null,epoch=null,projectionError=null;
  const pending=new Map(),listeners=[];
  function listen(type,callback){worker.addEventListener(type,callback);listeners.push([type,callback]);}
  function detach(){for(const [type,callback] of listeners)worker?.removeEventListener(type,callback);listeners.length=0;}
- const state={phase:'new',initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
+ const state={phase:'new',deviceRecoveryPending:false,initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
  function observe(callback,...args){try{callback(...args);}catch(error){state.observerErrors.push(String(error?.message??error));}}
  const phase=value=>{state.phase=value;observe(onPhase,value);};
  function stopFrames(){if(rafId!==null){caf(rafId);rafId=null;}}
@@ -69,6 +70,7 @@ export function createSceneWorkerPage({entryUrl='/scene-worker.entry.bundle.mjs'
  function epochChanged(){
   if(!client)return;
   const next=client.read().epoch,key=JSON.stringify(next);
+  if(next.device!==deviceEpoch){deviceEpoch=next.device;state.deviceRecoveryPending=state.initialized;}
   if(epoch!==null&&epoch!==key){state.ui=null;if(!['retiring','retired','closed'].includes(state.phase)){phase('held');stopFrames();}}
   epoch=key;
  }
@@ -136,6 +138,17 @@ export function createSceneWorkerPage({entryUrl='/scene-worker.entry.bundle.mjs'
   const observer=options.onProgress;
   return track(client.request(operation,payload,{...options,onProgress:event=>{progress(event);observer?.(event);}}),'command');
  }
+ function recoverDevice(){
+  if(recovering)return recovering;
+  if(!state.deviceRecoveryPending||state.phase!=='held')return Promise.reject(Error('No held GPU device to replace'));
+  const deviceAtStart=deviceEpoch;
+  recovering=(async()=>{
+   const result=await request('device.recover').completion;
+   if(!result.output?.recovered||deviceEpoch!==deviceAtStart||state.phase!=='held')throw Error('GPU replacement was not confirmed for this scene');
+   state.deviceRecoveryPending=false;state.error=null;phase('active');schedule();return result;
+  })().finally(()=>{recovering=null;});
+  return recovering;
+ }
  function retire(){
   if(retirePromise)return retirePromise;
   retirePromise=(async()=>{
@@ -148,7 +161,7 @@ export function createSceneWorkerPage({entryUrl='/scene-worker.entry.bundle.mjs'
   })().catch(error=>{if(!['closed','retired'].includes(state.phase))phase('held');fail(error);retirePromise=null;throw error;});
   retirePromise.catch(()=>{});return retirePromise;
  }
- return Object.freeze({start,request,retire,
+ return Object.freeze({start,request,retire,recoverDevice,
   holdFrames(reason='Worker frame requests held'){if(['retiring','retired','closed'].includes(state.phase))return;stopFrames();state.error=reason;phase('held');},
   resumeFrames(){if(!client||client.read().closed||!state.initialized||state.phase!=='held')throw Error('Worker page cannot resume frame requests');state.error=null;phase('active');schedule();},
   disconnect(){stopFrames();client?.disconnect();detach();phase('closed');},

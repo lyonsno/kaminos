@@ -73,6 +73,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
  return Object.freeze({projection,clear(){placement=null;edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+  cancelInterrupted(ctx){if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();placement=null;},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),
   asyncCommands:workflow?.commands??{},commands:Object.freeze({...commands,...workflow?.foregroundCommands})});

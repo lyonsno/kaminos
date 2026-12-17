@@ -343,6 +343,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   check(ctx);checkSources(next,values);plan=next;prepared=values;rendering=nextRendering;
   if(values)applyFlameControls(values.controls,ctx);
  }
+ let recoveryState=null;
  const shell={
   get initialVolumeActive(){return !payload.admission?.data&&present();},
   get volumeOptions(){return {transparentCanvas:Boolean(plan?.composition),externalProductTransform:{translate:plan?.flameDomainTranslation??[0,0,0],scale:plan?.flameDomainScale??1},
@@ -350,7 +351,30 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   async initialize(ctx){check(ctx);if(payload.admission?.data){const data=payload.admission.data;const next=planSceneRestore(data,{allowEmpty:true});shell.document.assertSupported(data,next);const values=await loader.prepare(next,ctx);accept(data,next,values,ctx);}},
   async prepareVolume({volume:next,context}){check(context);if(volume!==next){configured=null;sourceSignature=null;}volume=next;configure();},
   async attachVolume({volume:next,context}){check(context);volume=next;if(!payload.admission?.data)await mount(context);},
-  async reattachVolume({volume:next,context}){check(context);if(next!==volume)throw Error('Prepare the replacement volume before reattachment');configure();await mount(context);restoreParticles(documentData?.opticalParticleSetup);},
+  async releaseVolume({context}){
+   check(context);
+   recoveryState??={particles:captureParticles().opticalParticleSetup??documentData?.opticalParticleSetup,
+    liveParticles:volume?.opticalParticleSettings?.(),
+    lighting:radiance?.liveLightingState?.()?.requested,world:volume?.worldFrame?.(),water:waterFeature.recoveryRequested,waterPaused:waterFeature.paused};
+   particleBaseline=null;
+   if(waterFeature.host||waterFeature.isLoading())waterFeature.restart(waterFeature.setup);
+   waterSignature=null;
+   await releaseRadiance();check(context);
+   for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}
+   volume=null;configured=null;sourceSignature=null;
+  },
+  async reattachVolume({volume:next,context}){
+   check(context);if(next!==volume)throw Error('Prepare the replacement volume before reattachment');
+   configure();
+   if(recoveryState?.world)volume.restoreWorldFrame(recoveryState.world);
+   await mount(context);check(context);
+   const setup=recoveryState?.particles??documentData?.opticalParticleSetup;
+   if(setup)restoreParticles(setup);
+   else if(recoveryState?.liveParticles)volume.setOpticalParticles(recoveryState.liveParticles);
+   if(recoveryState?.lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(recoveryState.lighting);
+   if(recoveryState?.water)await waterOperation(context,()=>waterFeature.recover(recoveryState.waterPaused));
+   syncTransport();check(context);recoveryState=null;
+  },
   prepareFrame(){syncSources();syncWaterSources();syncTransport();syncWaterPreview();},
   readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},
@@ -396,9 +420,9 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    },
    capture(){
     if(prepared&&Object.entries(prepared.controls).some(([key,value])=>JSON.stringify(readFlameControls()[key])!==JSON.stringify(value)))throw Error('Fire controls changed outside the saved settings owner; saving would lose those changes');
-    return {...captureParticles(),composition:plan?.composition??null,fireSettings:prepared?.settings??null,volumePrimitives:plan?.volumePrimitives,
+    return {...(recoveryState?.particles?{opticalParticleSetup:recoveryState.particles}:captureParticles()),composition:plan?.composition??null,fireSettings:prepared?.settings??null,volumePrimitives:plan?.volumePrimitives,
      flameDomainTranslation:plan?.flameDomainTranslation,flameDomainScale:plan?.flameDomainScale??1,flameDomainFollowSource:plan?.flameDomainFollowSource??true,
-     flameWorldFrame:volume?.worldFrame?.()??plan?.flameWorldFrame??null,localLiquid:waterFeature.setup,postprocessing:{fireLighting:structuredClone(rendering)}};
+     flameWorldFrame:recoveryState?.world??volume?.worldFrame?.()??plan?.flameWorldFrame??null,localLiquid:waterFeature.setup,postprocessing:{fireLighting:structuredClone(rendering)}};
    },
   },
   foregroundCommands:{

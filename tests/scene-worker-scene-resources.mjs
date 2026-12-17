@@ -584,3 +584,19 @@ test('keyboard placement previews, cancels and commits through worker object his
   }
  }finally{await f.shell.retire(f.ctx);}
 });
+
+test('resuming an interrupted placement rolls back only the drag and admits Save with retained history',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const invoke=(name,args)=>f.shell.foregroundCommands[name](args,f.ctx);
+  invoke('scene.select',{ids:['mesh'],activeId:'mesh'});
+  const changed=invoke('scene.transformComponent',{id:'mesh',field:'position.x',value:2}),before=changed.ui.objects.find(o=>o.id==='mesh').transform;
+  const {token}=invoke('scene.placement',{id:'mesh',phase:'begin',before});
+  invoke('scene.placement',{id:'mesh',phase:'preview',token,pose:{...before,position:[9,0,0]}});
+  f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+  await f.shell.prepareVolume({volume:{},context:f.ctx});const {ui}=await f.shell.reattachVolume({volume:{},context:f.ctx});
+  assert.equal(ui.history.active,null);assert.equal(ui.history.undoCount,changed.ui.history.undoCount);
+  assert.deepEqual(ui.objects.find(o=>o.id==='mesh').transform,before);assert.ok(f.shell.commands['scene.beginSave']({},f.ctx).saveIntent);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});

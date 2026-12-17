@@ -301,6 +301,7 @@ export function createSceneWorkerSceneResources(context){
   async reattachVolume(input){
    current(input.context);if(!presentationHeld||!presentationRestored)throw Error('Restore presentation before reattaching its volume');
    await required(domains.reattachVolume,'domains.reattachVolume').call(domains,input);current(input.context);
+   authoring.cancelInterrupted(input.context);
    const ui=projection();current(input.context);attached=true;presentationHeld=false;appearance.environment.releaseFull();return {attached:true,ui};
   },
   async prepareVolume(input){current(input.context);volume=input.volume;await domains.prepareVolume(input);current(input.context);},

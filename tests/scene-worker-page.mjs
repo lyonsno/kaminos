@@ -118,3 +118,19 @@ test('a serviced foreground edit projects its nested canonical UI to the actual 
  const f=await fixture(t,{commandsOverride:{edit:()=>({mutationApplied:true,value:{ui}})}});await f.page.start();
  await f.page.request('edit').completion;assert.deepEqual(f.page.read().ui.selection,ui.selection);assert.deepEqual(f.surfaces.at(-1).ui,ui);await f.page.retire();
 });
+
+test('Retry GPU resumes the same worker only after confirmed replacement',async t=>{
+ let attempts=0;
+ const f=await fixture(t,{commandsOverride:{'device.recover':(_,ctx)=>{
+  if(++attempts===1)throw Error('No adapter');
+  ctx.activate();return {recovered:true,ui:{objects:[{id:'edited'}]}};
+ }}});
+ await f.page.start();f.host.invalidate('device');await tick();await tick();
+ assert.equal(f.page.read().deviceRecoveryPending,true);
+ await assert.rejects(f.page.recoverDevice(),/No adapter/);
+ assert.equal(f.page.read().phase,'held');
+ await f.page.recoverDevice();await f.step();
+ assert.equal(f.page.read().phase,'active');assert.equal(f.page.read().initializations,1);
+ assert.deepEqual(f.page.read().ui.objects,[{id:'edited'}]);assert.equal(f.frames.length,1);
+ await f.page.retire();
+});

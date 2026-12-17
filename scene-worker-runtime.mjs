@@ -1,5 +1,6 @@
 import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createSceneRenderResources} from './scene-render-resources.mjs';
+import {createDeviceRecovery} from './scene-device-recovery.mjs';
 import {createSceneWorkerView} from './scene-worker-view.mjs';
 import {createOffscreenVolumeSurface} from './volume-runtime-surface.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
@@ -24,16 +25,15 @@ function register(...maps){
 // begin at the first command, after checking that its caller still owns the epoch.
 function generationCommands(prefix,getAdapter){
  const commands={};
- let adapter;
+ let generation;
  for(const key of ['read','generate','retrySave']){
   const name=prefix+'.'+key;
   commands[name]=async(input,ctx)=>{
-   if(!adapter){
-    const generation=await ctx.withFrames(()=>import('./scene-worker-generation.mjs'));
+   if(!generation){
+    generation=await ctx.withFrames(()=>import('./scene-worker-generation.mjs'));
     ctx.assertCurrent();
-    adapter=getAdapter(generation);
    }
-   const invoke=()=>adapter.commands[name](input,ctx);
+   const invoke=()=>getAdapter(generation).commands[name](input,ctx);
    return key==='read'?ctx.withFrames(invoke):invoke();
   };
  }
@@ -50,6 +50,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
  return ({payload,lifecycle})=>{
   let shared=null,renderResources=null,view=null,sceneResources=null,volume=null,appHost=null,frames=null,mutations=null,image=null,mesh=null,assets=null;
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
+  let acquireDevice,createHost,createVolume,recovery,playback=null;
+  let retiring=false,held=false,recoveredUi=null;
   let appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
   const surfaceState={active:false,transparent:false};
   const viewport=()=>appliedViewport;
@@ -69,7 +71,48 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    return {...live,...extra,surfaces:{...live.surfaces,...extra.surfaces,
     volume:{...live.surfaces?.volume,...extra.surfaces?.volume,...surfaceState}}};
   }
-  function current(){if(!frames)throw Error('scene worker runtime is not initialized');}
+  async function releaseHost(){
+   if(appHost?.unsettledRuns().length)throw Object.assign(Error('Scene worker still has unsettled inference runs'),{gpuRouteHeld:true});
+   if(image){await image.retire();image=null;}
+   if(mesh){await mesh.retire();mesh=null;}
+   if(appHost&&!appRetired){await appHost.retire();appRetired=true;}
+  }
+  async function rebuild({watch,assertCurrent}){
+   const ctx={...recoveryContext,assertCurrent};
+   await releaseHost();assertCurrent();
+   await sceneResources.releaseVolume({volume,context:ctx});assertCurrent();
+   if(volume){await volume.dispose();volume=null;}assertCurrent();
+   await sceneResources.releaseRendererPresentation(ctx);assertCurrent();
+   const next=await acquireDevice();
+   try{
+    assertCurrent();
+    if(!next?.device||next.device===shared?.device||next.queue&&next.queue!==next.device.queue)throw Error('Replacement must supply a fresh shared GPU device and its queue');
+   }catch(error){if(next?.device!==shared?.device)next?.device?.destroy();throw error;}
+   watch(next.device);
+   const previous=shared;shared=next;queueSettled=false;previous.device.destroy();
+   await renderResources.replaceRenderer(next,ctx);assertCurrent();
+   await sceneResources.restoreRendererPresentation(ctx);assertCurrent();
+   appHost=createHost();appRetired=false;volume=createVolume();
+   await sceneResources.prepareVolume({volume,context:ctx});assertCurrent();
+   await volume.setActive(playback.active);assertCurrent();volume.setSimulationPaused(playback.paused);
+   frames=createVolumeWorkerFrameBinding({appHost,volume,applyFrameInputs,allowDormant:!playback.active});
+   mutations=createSceneWorkerMutationBinding({appHost});
+   const result=await sceneResources.reattachVolume({volume,appHost,context:ctx});assertCurrent();
+   recoveredUi=result.ui;
+  }
+  let recoveryContext=null;
+  async function recover(_input,ctx){
+   ctx.assertCurrent();
+   if(!held||retiring||recoveryContext)throw Error('No available device recovery');
+   recoveryContext=ctx;
+   try{
+    const action=recovery.state().phase==='failed'?'retry':'recover';
+    await recovery[action](ctx);ctx.assertCurrent();
+    if(recovery.state().phase!=='active')throw Error('Replacement device did not become active');
+    held=false;playback=null;ctx.activate();return {recovered:true,ui:runtimeUi(recoveredUi)};
+   }finally{recoveryContext=null;}
+  }
+  function current(){if(held)throw Error('GPU device lost; rendering is held');if(!frames)throw Error('scene worker runtime is not initialized');}
   return {
    get host(){return appHost;},get commands(){return commands;},get foregroundCommands(){return foregroundCommands;},
    async initialize(ctx){
@@ -77,14 +120,17 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     const api=services.requestDevice&&services.createVolume?null:await import('./volume-core.js');
     const kit=services.kit??{createWebGpuForegroundService,
      createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};
-    shared=await (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});
-    ctx.assertCurrent();
+    acquireDevice=()=> (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});
+    shared=await acquireDevice();ctx.assertCurrent();
     if(!shared?.device||shared.queue&&shared.queue!==shared.device.queue)throw Error('scene worker acquisition did not return one shared device and queue');
     const device=shared.device;
-    device.lost?.then(()=>{
-     // A retired device may deliver its loss after its owner has released it.
-     if(shared?.device===device)lifecycle.invalidate('device');
-    });
+    if(device.lost?.then)recovery=createDeviceRecovery({device,automatic:false,rebuild,stop(){
+     if(retiring)return;
+     held=true;
+     playback??={active:Boolean(volume?.isActive?.()),paused:Boolean(volume?.isSimulationPaused?.())};
+     lifecycle.invalidate('device');
+     sceneResources?.stopRendererResources?.();volume?.retireLostDevice?.();
+    }});
     const objects=(services.createRenderObjects??createSceneRenderObjects)({THREE,viewport});
     renderResources=(services.createRenderResources??createSceneRenderResources)({THREE,...objects,canvas:payload.sceneCanvas,
      readViewport:viewport,readSharedGpu:()=>shared,readRendererOptions:()=>({exposure:payload.exposure??1}),
@@ -106,12 +152,14 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     const sceneFrames=sceneResources.frames;
     if(typeof sceneFrames?.runForegroundFrame!=='function'||typeof sceneFrames?.setForegroundServiceActive!=='function')throw Error('scene worker requires the actual ordinary scene frame runtime');
     if(typeof sceneResources.applyFrameInputs!=='function')throw Error('scene worker requires the actual frame input consumer');
-    appHost=createAppGpuHost({sharedGpu:shared,host:sceneFrames,kit,frameOwner:()=>frames});
-    volume=(services.createVolume??api.createKaminosVolumePrototype)({...sceneResources.volumeOptions,
+    createHost=()=>createAppGpuHost({sharedGpu:shared,host:sceneFrames,kit,frameOwner:()=>frames});
+    appHost=createHost();
+    createVolume=()=> (services.createVolume??api.createKaminosVolumePrototype)({...sceneResources.volumeOptions,
      THREE,camera:objects.camera,getControls:()=>appliedControls,
      presentationSurface:createOffscreenVolumeSurface({canvas:payload.volumeCanvas,readViewport:viewport,
       onActive:value=>{surfaceState.active=Boolean(value);},onTransparent:value=>{surfaceState.transparent=Boolean(value);}}),
      sharedGpuContext:shared,frameScheduleOwner:'host',productFrameOwner:'prototype'});
+    volume=createVolume();
     if(sceneResources.prepareVolume){await sceneResources.prepareVolume({volume,context:ctx});ctx.assertCurrent();}
     await volume.setActive(sceneResources.initialVolumeActive??true);ctx.assertCurrent();
     frames=createVolumeWorkerFrameBinding({appHost,volume,applyFrameInputs,allowDormant:sceneResources.initialVolumeActive===false});
@@ -123,7 +171,11 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      ...(services.kit?{kit:()=>services.kit}:{})}));
     const meshCommands=meshOptions&&generationCommands('mesh',module=>mesh??=module.createTrellisSceneWorkerAdapter({...meshOptions,appHost:()=>appHost}));
     if(assetOptions)assets=createSceneWorkerAssets(assetOptions);
-    commands=register(sceneResources.commands,imageCommands,meshCommands,assets?.commands);
+    commands=register({'device.recover':recover},sceneResources.commands,imageCommands,meshCommands,assets?.commands);
+    for(const [name,handler] of Object.entries(commands)){
+     if(['device.recover','scene.captureDocument','scene.beginSave','scene.save'].includes(name))continue;
+     commands[name]=(...args)=>{if(held)throw Error('GPU device lost; recover the scene before continuing');return handler(...args);};
+    }
     foregroundCommands=register({'flame.controls':applyFlameControls},sceneResources.foregroundCommands);
     for(const name of Object.keys(foregroundCommands))if(Object.hasOwn(commands,name))throw Error(`scene worker command collision: ${name}`);
     ctx.assertCurrent();
@@ -147,12 +199,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    },
    control(action,input,ctx){current();if(!image)throw Error('scene worker has no image operation');return image.control(action,input,ctx);},
    async retire(ctx){
-    if(appHost?.unsettledRuns().length)throw Object.assign(Error('scene worker still has unsettled inference runs'),{gpuRouteHeld:true});
-    // Clear handles only after their cleanup succeeds. A failure leaves this
-    // same retained shell available to explicit retirement retry.
-    if(image){await image.retire();image=null;}
-    if(mesh){await mesh.retire();mesh=null;}
-    if(appHost&&!appRetired){await appHost.retire();appRetired=true;}
+    retiring=true;recovery?.dispose();
+    await releaseHost();
     if(shared&&!queueSettled){await shared.device.queue.onSubmittedWorkDone();queueSettled=true;}
     if(sceneResources){await sceneResources.retire(ctx);sceneResources=null;}
     if(volume){await volume.dispose();volume=null;}

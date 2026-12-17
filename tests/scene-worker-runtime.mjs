@@ -199,3 +199,34 @@ test('intentional destruction during retirement leaves epoch advancement to the 
  await loss.promise;
  assert.deepEqual(epochs,[]);
 });
+
+test('device recovery retains the scene and admits a frame only on the replacement host',async()=>{
+ const f=fixture(),first=Promise.withResolvers(),second=Promise.withResolvers();
+ f.device.lost=first.promise;
+ const device={queue:{submit(){},async onSubmittedWorkDone(){}},lost:second.promise,destroy(){}};
+ const shared={device,queue:device.queue};
+ const initial=f.options.services.requestDevice;
+ let asks=0,restored=false;
+ f.options.services.requestDevice=()=>++asks===1?initial():shared;
+ const build=f.options.services.createVolume;
+ f.options.services.createVolume=input=>{
+  const owner=build(input),gpu=input.sharedGpuContext;
+  return Object.assign(owner,{isActive:()=>true,isSimulationPaused:()=>true,setSimulationPaused:flag=>assert.equal(flag,true),
+   retireLostDevice(){},foregroundGpuContext:()=>({...gpu,active:true,productFrameOwner:'prototype'}),
+   renderSharedFrame({service}){assert.equal(service.device,device);return {flameDrawn:true};}});
+ };
+ const render=f.options.services.createRenderResources;
+ f.options.services.createRenderResources=input=>Object.assign(render(input),{async replaceRenderer(next){assert.equal(next,shared);}});
+ Object.assign(f.sceneResources,{async prepareVolume(){},stopRendererResources(){},async releaseRendererPresentation(){},async restoreRendererPresentation(){},
+  async releaseVolume(){},async reattachVolume(){restored=true;return {ui:{objects:[{id:'unsaved'}]}};}});
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{invalidate(){}}}),ctx={...f.context,activate(){}};
+ await runtime.initialize(ctx);
+ first.resolve({reason:'destroyed'});await first.promise;
+ assert.equal(typeof runtime.commands['device.recover'],'function','register the worker recovery operation');
+ await assert.rejects(runtime.commands['device.recover'](null,{...ctx,assertCurrent(){throw Error('stale');}}),/stale/);
+ const result=await runtime.commands['device.recover'](null,ctx);
+ assert.deepEqual(result.ui.objects,[{id:'unsaved'}]);assert.equal(restored,true);
+ assert.equal(asks,2);assert.equal(runtime.host.device,device);
+ assert.equal((await runtime.requestFrame({},ctx,()=>runtime.frame({},ctx))).result.flameDrawn,true);
+ await runtime.retire(ctx);
+});

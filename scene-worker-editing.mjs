@@ -199,5 +199,14 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
    slots:ordinary.materials.slots(entry).map(({key,label,recipeId,base})=>({key,label,recipeId,nodeMaterial:base?.isNodeMaterial===true})),
    definitions:materialDefinitions.map(({id,version,title,description,fields,sources})=>({id,version,title,description,fields:structuredClone(fields),hasSources:typeof sources==='function'}))};
  }
- return Object.freeze({prepare,commit,write,materialProjection,clear:()=>{materialGesture=null;},foregroundCommands:Object.freeze(foregroundCommands),constructionContext:()=>{current();return context;},commands:Object.freeze(commands)});
+ // After device replacement the page no longer owns the pointer gesture.
+ // Roll back synchronously while the replacement domain owners are attached.
+ function cancelInterrupted(ctx){
+  ctx.assertCurrent();
+  if(context)throw Error('Another ordered scene edit is active');
+  context=ctx;insideCommit=true;
+  try{edits.cancel();materialGesture=null;fireGesture=null;coverageToken=null;}
+  finally{insideCommit=false;context=null;}
+ }
+ return Object.freeze({prepare,commit,write,materialProjection,cancelInterrupted,clear:()=>{materialGesture=null;},foregroundCommands:Object.freeze(foregroundCommands),constructionContext:()=>{current();return context;},commands:Object.freeze(commands)});
 }

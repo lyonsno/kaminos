@@ -343,3 +343,32 @@ test('volume primitive keeps its authored world frame through domain placement, 
  await f.volume.setActive(false);owner.domainPlacement.write({...placed,scale:[3,3,3]});
  assert.equal(owner.capture().flameDomainScale,3);
 });
+
+test('device release detaches the flame domain and leaves authored source objects available for reattachment',async()=>{
+ const f=fixture();await f.resources.initialize(f.ctx);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ const root=await f.resources.loaders.flame(f.plan.flameSources[0],{context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1});
+ assert.equal(typeof f.resources.releaseVolume,'function','retained fire domain must release its lost device');
+ await f.resources.releaseVolume({volume:f.volume,context:f.ctx});
+ assert.equal(root.parent,f.input.scene);assert.equal(f.calls.includes('radiance.dispose'),true);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.reattachVolume({volume:f.volume,context:f.ctx});
+ assert.equal(root.parent,f.input.scene);await f.resources.retire(f.ctx);
+});
+
+test('GPU replacement preserves live Workbench particle changes on a scene without a particle preset',async()=>{
+ const f=fixture();
+ function volume(){
+  let settings={enabled:false,pixelFloor:1};
+  return {...f.volume,opticalParticleSettings:()=>({...settings}),setOpticalParticles:patch=>(settings={...settings,...patch})};
+ }
+ const original=volume(),replacement=volume();
+ await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:original,context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ f.resources.foregroundCommands['fire.setOpticalParticles']({generation:f.ordinary.workingScene.generation,patch:{enabled:true,pixelFloor:2.25}},f.ctx);
+ await f.resources.releaseVolume({context:f.ctx});await f.resources.prepareVolume({volume:replacement,context:f.ctx});
+ await f.resources.reattachVolume({volume:replacement,context:f.ctx});
+ assert.deepEqual(replacement.opticalParticleSettings(),{enabled:true,pixelFloor:2.25});
+ await f.resources.retire(f.ctx);
+});

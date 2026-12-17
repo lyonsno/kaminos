@@ -21,6 +21,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
  report=()=>{},onProgress=()=>{},createPage=createSceneWorkerPage}={}){
  const viewport=document.getElementById('viewport');
  let ui=null,closed=false;
+ const recoveryButton=document.getElementById('worker-recover-device');
  const playbackListeners=new Set();
  const playbackState=()=>ui?.firePlayback??{active:false,paused:null};
  function updateUi(next){
@@ -92,6 +93,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   },
   onPhase(value){
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
+   if(recoveryButton)recoveryButton.hidden=value!=='held'||!page.read().deviceRecoveryPending;
    if(value==='active'){report(ui?.fireSettingsWarning??'Scene loaded');editor?.render(ui);}
    if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
@@ -102,7 +104,14 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
  pointerSelection=installSceneWorkerPointerSelection({canvases,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
- function detach(){if(closed)return;closed=true;placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}
+ function detach(){if(closed)return;closed=true;recoveryButton?.removeEventListener('click',recover);placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}
+ const recover=async()=>{
+  recoveryButton.disabled=true;report('Restoring the scene on a new GPU device…');
+  try{await page.recoverDevice();report('GPU restored. Simulations restarted from their authored settings.');}
+  catch(error){report('GPU recovery failed: '+error.message);}
+  finally{recoveryButton.disabled=false;}
+ };
+ recoveryButton?.addEventListener('click',recover);
  const pagehide=()=>{page.holdFrames('Page leaving; resource retirement requested');void page.retire().then(detach,error=>report(`Worker cleanup held: ${error.message}`));};
  window.addEventListener('pagehide',pagehide,{once:true});
  const flame=Object.freeze({
