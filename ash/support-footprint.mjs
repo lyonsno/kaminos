@@ -14,7 +14,7 @@ export function pipeFootprintDepth(axialClearance, radius, angle) {
   return ashRepose * Math.max(0, Math.min(axialClearance, radius * (1 - Math.abs(Math.sin(angle)))));
 }
 
-export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample, measuredContour=false},poreFraction=0) {
+export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sample, measuredContour=false, bareMaxY=Infinity},poreFraction=0) {
   if (typeof id !== 'string' || !id || !Number.isFinite(pitch) || pitch <= 0 ||
       ![minX,minZ].every(Number.isFinite) || ![width,depth].every(n => Number.isSafeInteger(n) && n > 0) ||
       typeof sample !== 'function') throw Error('Invalid ash receiving footprint');
@@ -185,7 +185,10 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return cell.quad;
   }
 
-  function contact(x,z,ceiling) {
+  // A bare chart may have a mesh bound before its first detailed probe.
+  // Include the Float32 corner heights used in the rendered triangles.
+  const bareTop=Math.max(bareMaxY,Math.fround(bareMaxY));
+  function contact(x,z,ceiling,bottom=-Infinity) {
     if (x < left || x > right || z < front || z > back) return null;
     const i = Math.floor((x-minX)/pitch), j = Math.floor((z-minZ)/pitch);
     let hit = null;
@@ -197,8 +200,12 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if (z >= Math.fround(minZ + (j+1)*pitch)) jj.push(j+1);
     for (const v of jj) for (const u of ii) {
       const candidate = neighbors(u,v);
-      if (!candidate) continue;
+      if (!candidate || (!candidate.thickness && bottom>bareTop+1e-7)) continue;
       const quad = geometry(candidate);
+      // The coating envelope includes measured ridges and the centre
+      // crown. A scrape can only lower it. Keep the contact calculation
+      // for the step that actually crosses it, including at a seam.
+      if (bottom>quad.highestTop+1e-7) continue;
       const {positions:p,bare} = quad;
       if (x < p[0] || x > p[3] || z < p[2] || z > p[8]) continue;
       const dx = (x-p[0])/(p[3]-p[0]), dz = (z-p[2])/(p[8]-p[2]);
