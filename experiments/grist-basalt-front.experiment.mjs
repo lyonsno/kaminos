@@ -4,7 +4,7 @@ import {bakeJunctionFront} from '../earth-gpu/junction-front.mjs';
 import {weatherCoast} from '../earth-gpu/coastal-wear.mjs';
 import {frontSurface,frontExchanges} from '../earth-gpu/junction-section.mjs';
 
-const sourceRevision='57a50eb6ba119c2baa5cd6a269714fbc3c153ede';
+const sourceRevision='314934c5746046c46562faba197d9b25655880ee';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
 const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
 const defaults={section:64,load:.55,sidePreference:.45,terraced:true,tiled:false,mode:'Basalt',storm:0,bearing:30};
