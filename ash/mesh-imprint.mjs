@@ -13,7 +13,10 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
-  const exposure=previous?.strength ?? 0;
+  const visible=previous?.strength ?? 0;
+  const exposure=visible*(old?.printWeight??1);
+  const axis=previous?.direction;
+  const background=visible && (axis || old?.background) ? new Float32Array(2*count) : null;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
   // A raised receiver shares its four vertices with neighboring cells. Keep
   // each touched sample's cut elevation until more ash covers the mark.
@@ -53,6 +56,13 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       cut=top-Math.max(base,bottom)>1e-8 ? Math.min(depth,top-Math.max(base,bottom)) : 0;
     }
     contact ||= touches;
+    // Preserve the exposed lip outside this stroke. At contact, use the
+    // same excavation and sliding survival as for the mesh shear.
+    if (background && depth-cut>1e-8) {
+      const carry=slip.keep*visible;
+      background[2*k]=carry*(axis ? axis[0]**2-axis[1]**2 : old.background[2*k]);
+      background[2*k+1]=carry*(axis ? 2*axis[0]*axis[1] : old.background[2*k+1]);
+    }
     if (depth-cut>1e-8 && (slip.weight>0 || old?.shear)) {
       // Two doubled-angle moments carry both axial direction and strength.
       // Crossing work blends by rubbing distance; fresh excavation erases
@@ -92,6 +102,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
+  if (background) imprint.background=background;
   if (shear) imprint.shear=shear;
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,

@@ -70,29 +70,41 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
           tile.visible.add(index);
         } else if (!tile?.visible.delete(index)) continue;
         const strength=mark?.strength??0;
-        const imprint=mark?.imprint, shear=imprint?.shear;
+        const imprint=mark?.imprint, shear=imprint?.shear, background=imprint?.background;
+        const printStrength=strength*(imprint?.printWeight??1);
         // Landed lips and simple strokes store one undirected axis per cell.
         // Encode it like the mesh's per-sample shear. Exposure is in worked.
         const dx=mark?.direction?.[0]??0, dz=mark?.direction?.[1]??0;
         const axisX=dx*dx-dz*dz, axisZ=2*dx*dz;
         if(imprint?.skin?.line && !tile.edges)addEdges(tile,side,field.pitch,Boolean(field.poreFraction));
-        const n=shear ? Math.sqrt(imprint.worked.length) : 0;
+        const n=shear || background ? Math.sqrt(imprint.worked.length) : 0;
         for (let sz=0;sz<grainSamples;sz++) for (let sx=0;sx<grainSamples;sx++) {
           const offset = 4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
           const k=Math.floor(sz*n/grainSamples)*n+Math.floor(sx*n/grainSamples);
           const skin=imprint?.skin, sk=sz*grainSamples+sx;
+          const bx=background ? background[2*k]*strength : 0;
+          const bz=background ? background[2*k+1]*strength : 0;
+          // An optically negligible deposit must not replace a partial
+          // footprint with a fully covered texel or erase its edge chord.
+          const mixed=Math.round(127*bx)!==0 || Math.round(127*bz)!==0;
           if(tile.edges){
-            const data=tile.edges.image.data, line=skin?.line;
+            const data=tile.edges.image.data, line=mixed || !strength ? null : skin?.line;
             for(let n=0;n<4;n++)data[offset+n]=line?.[4*sk+n]??0;
           }
-          const worked=skin ? skin.strength[sk]/255*strength : strength;
-          const area=skin ? coveredFraction(skin.mask[sk]) : mark ? 1 : 0;
+          const worked=skin ? skin.strength[sk]/255*printStrength : printStrength;
+          const area=!strength ? 0 : skin ? coveredFraction(skin.mask[sk]) : 1;
           const value=skin ? Math.round(255*(1-worked*(.11+Math.min(.30,skin.cut[sk]/field.pitch))))
             : strength ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch) : 255;
-          tile.pixels[offset]=Math.round(255-area*(255-value));
-          tile.pixels[offset+3]=Math.round(255*area);
-          tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??axisX)*worked*area);
-          tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??axisZ)*worked*area);
+          let outside=255;
+          if (mixed && area<1) {
+            const angle=.5*Math.atan2(bz,bx);
+            outside=grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,
+              {direction:[Math.cos(angle),Math.sin(angle)],strength:Math.hypot(bx,bz)},field.pitch);
+          }
+          tile.pixels[offset]=Math.round(outside*(1-area)+area*value);
+          tile.pixels[offset+3]=mixed ? 255 : Math.round(255*area);
+          tile.pixels[offset+1]=128+Math.round(127*(bx+(shear?.[2*k]??axisX)*worked*area));
+          tile.pixels[offset+2]=128+Math.round(127*(bz+(shear?.[2*k+1]??axisZ)*worked*area));
         }
       }
       if (tile?.visible.size) {

@@ -35,8 +35,21 @@ export function createFloorHistory(tileSize, pitch, height) {
     const previous = tile.get(index);
     // Double-angle components blend undirected furrows. Exponential decay
     // composes by distance when one drag is delivered in several events.
-    const old = previous?.direction ? exposure(previous,h)*Math.exp(-work) : 0;
+    const old = previous ? exposure(previous,h)*Math.exp(-work) : 0;
     const weight = -Math.expm1(-work);
+    // A landing works the whole cell, including the gaps in a sole print.
+    // Keep its moment separate from the contour until another shoe rubs it.
+    // Only mixed cells need the extra pair per existing contact probe.
+    const print=previous?.imprint;
+    if (print && old>0) {
+      const background=new Float32Array(2*print.worked.length);
+      for (let k=0;k<background.length;k+=2) {
+        background[k]=old*(print.background?.[k]??0)+weight*(dx*dx-dz*dz);
+        background[k+1]=old*(print.background?.[k+1]??0)+weight*2*dx*dz;
+      }
+      impress(x,z,h,{...print,background,printWeight:old*(print.printWeight??1)});
+      return;
+    }
     const [px,pz] = previous?.direction ?? [0,0];
     const axisX = old*(px*px-pz*pz) + weight*(dx*dx-dz*dz);
     const axisZ = old*2*px*pz + weight*2*dx*dz;

@@ -5,6 +5,72 @@ import {BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '..
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
+import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
+
+function workedFloor() {
+  const field=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const p=field.pitch;
+  for(let i=-19;i<19;i++)for(let j=-13;j<13;j++)field.add('floor',(i+.5)*p,(j+.5)*p,.04*p*p);
+  const feet=new Group();
+  for(const x of [-.055,.055]){
+    const foot=new Mesh(new BoxGeometry(.036,.033,.052));
+    foot.position.set(x,.0165,0);feet.add(foot);
+  }
+  const bar=new Mesh(new BoxGeometry(.157,.023,.044));bar.position.y=.044;feet.add(bar);
+  const disk=new Mesh(new CylinderGeometry(.055,.055,.04,24));disk.position.y=.02;
+  const pad=bakeUnderside(new Group().add(disk));
+  function stroke(map,from,to){return field.sweep(from,to,map.radius,shoeSweep(map,from,to,0));}
+  function settle(){for(let i=0;i<30;i++)field.advance(1/30);}
+  stroke(bakeUnderside(feet),[.055,.031,-.17],[.055,.031,.085]);
+  settle();
+  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95}), meshes=new Map();
+  function pixel(x,z){
+    floor.update(field,meshes,false);
+    const i=Math.floor(x/field.tileSize), j=Math.floor(z/field.tileSize);
+    const {data,width}=floor.get(i+','+j).map.image;
+    const k=4*(Math.floor((x/field.tileSize-i)*width)+Math.floor((z/field.tileSize-j)*width)*width);
+    return Array.from(data.subarray(k,k+4));
+  }
+  return {field,settle,pixel,sweep:(a,b)=>stroke(pad,a,b),close:()=>floor.clear()};
+}
+
+test('a trace of lateral ejecta preserves the track as ordinary cover does until buried',()=>{
+  const bed=workedFloor(), control=workedFloor();
+  try{
+    const {field,pixel,sweep,settle}=bed;
+    const x=-.01,z=-.03, h=field.height('floor',x,z), before=pixel(x,z);
+    assert.ok(before[1]<30);
+    const pass=sweep([-.09,.04674,-.18],[-.09,.04674,.08]);
+    assert.ok(pass.removed>0 && field.parcels.length>0);
+    assert.deepEqual(pixel(x,z),before);
+    settle();
+    const thickness=field.height('floor',x,z)-h;
+    assert.ok(thickness>0 && thickness<.000002,'real ejecta must reach the earlier track');
+    control.field.add('floor',x,z,thickness*field.pitch**2);
+    assert.deepEqual(control.pixel(x,z),before);
+    assert.deepEqual(pixel(x,z),control.pixel(x,z),'trace deposit preserves the previous optical moment');
+    field.add('floor',x,z,.013*field.pitch**2);
+    assert.deepEqual(pixel(x,z),[255,128,128,0]);
+  }finally{bed.close();control.close();}
+});
+
+for(const tangent of [true,false])test('the untouched side of a landed lip survives a disk '+(tangent?'touch':'press')+' and lift',()=>{
+  const bed=workedFloor();
+  try{
+    const {field,pixel,sweep}=bed;
+    const x=.145,z=.03,before=pixel(x,z);
+    assert.ok(before[1]>155 && before[3]===255);
+    const up=[.21,.11,z], down=[.21,tangent?field.height('floor',x,z):.046,z];
+    const contact=sweep(up,down);
+    assert.equal(contact.removed,0);
+    if(tangent)assert.equal(contact.compacted,0);
+    else assert.ok(contact.compacted>0);
+    assert.ok(field.floorHistory.sample(x,z)?.imprint,'the western edge of the disk touches this cell');
+    assert.deepEqual(pixel(x,z),before,'outside the footprint at contact');
+    sweep(down,up);
+    assert.deepEqual(pixel(x,z),before,'outside the footprint on lift');
+  }finally{bed.close();}
+});
 
 function brokenComb() {
   const tool = new Group();
