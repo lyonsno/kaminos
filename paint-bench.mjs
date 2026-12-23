@@ -4,6 +4,21 @@ const hand='enamel-hand-peel', fit='coating-field-live';
 const titles=new Map([[hand,'Hand peel'],[fit,'Trained enamel']]);
 const prefix='kaminos.paint.panel.v1.';
 const keyPattern=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+// OrbitControls reconstructs position every frame, even at rest. Ignore
+// roundoff in the three camera vectors only. Damage and settings stay exact.
+function sameInputs(a,b){
+ const equal=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+ if(!a.view?.position||!b.view?.position)return equal(a,b);
+ const left={...a.view},right={...b.view};
+ for(const name of ['position','up','target']){
+  const x=left[name],y=right[name];
+  if(!Array.isArray(x)||!Array.isArray(y))continue;
+  if(x.length!==y.length||!x.every((v,i)=>Math.abs(v-y[i])<=1e-12*Math.max(1,Math.abs(v),Math.abs(y[i]))))return false;
+  delete left[name];delete right[name];
+ }
+ return equal({...a,view:left},{...b,view:right});
+}
+
 export function paintHistory(storage){
  // Only a loaded working copy establishes a write baseline. Refreshing the
  // list must never acknowledge somebody else's later release in another tab.
@@ -30,26 +45,46 @@ export function paintHistory(storage){
  }
  function save(id,inputs,key,baseline=accepted.get(key),{activate=false,fromHand=baseline?.fromHand}={}){
   if(!titles.has(id)||!inputs)throw Error('Missing Paint setup');
+  let interrupted=false;
   if(key){
    const stored=get(key);
    if(stored.id!==id)throw Error('Cannot overwrite a different study');
    // Explicitly opening a record takes the bench. Preserving an unchanged
    // camera on exit must not take it back from another tab.
-   const unchanged=baseline&&JSON.stringify(inputs)===JSON.stringify(baseline.inputs);
+   const unchanged=baseline&&sameInputs(inputs,baseline.inputs);
    if(unchanged&&!activate)return baseline;
    if(baseline&&(baseline.generation!==stored.generation||baseline.order!==stored.order)){
     if(unchanged)return baseline;
     key=undefined; // A real edit to a stale working copy gets its own record.
    }
+   if(key&&stored.interrupted){
+    // A comparison may still be open elsewhere. Keep its exact release
+    // and camera under that key. The first real edit starts a new copy.
+    if(!sameInputs(inputs,stored.inputs))key=undefined;
+    else{interrupted=true;inputs=stored.inputs;}
+   }
   }
   const order=(all()[0]?.order??0)+1;
   const panel={id,key:key??crypto.randomUUID(),generation:crypto.randomUUID(),inputs:structuredClone(inputs),order,time:Date.now()};
+  if(interrupted)panel.interrupted=true;
   if(id===fit&&fromHand)panel.fromHand=fromHand;
   storage.setItem(prefix+panel.key,JSON.stringify(panel));
   accepted.set(panel.key,panel);
   return panel;
  }
- return {read,all,save,last:()=>all()[0],hand:()=>all().find(p=>p.id===hand)};
+ function interrupt(panel){
+  if(panel.id!==hand)throw Error('Only a hand panel can be interrupted');
+  let stored=get(panel.key);
+  // Another tab may have advanced the stored copy before this tab left.
+  // Retain the release we actually saw without replacing the other one.
+  if(!sameInputs(stored.inputs,panel.inputs))stored=save(hand,panel.inputs);
+  if(!stored.interrupted){
+   stored.interrupted=true;
+   storage.setItem(prefix+stored.key,JSON.stringify(stored));
+  }
+  return stored.key;
+ }
+ return {read,all,save,interrupt,last:()=>all()[0],hand:()=>all().find(p=>p.id===hand)};
 }
 
 // Pinned visit to the scored loop. The branch adds a return link to the
@@ -122,7 +157,7 @@ export function installPaintBench({root,document,open,controls}){
   if(!response.ok)throw Error('Cannot verify the current revision');
   const {source}=await response.json();
   save();
-  const target=current?.id===fit&&fromHand?fromHand:key;
+  const target=current?.id===hand?records().interrupt(baseline):fromHand??key;
   const url=blueStudy(source,target);
   status.textContent='Opening the scored blue panel on its own revision…';
   location.assign(url);
@@ -166,7 +201,7 @@ export function installPaintBench({root,document,open,controls}){
   beforeClose(study){
    if(current!==study)return;
    save();
-   if(current.id===hand)fromHand=key;
+   if(current.id===hand)fromHand=records().interrupt(baseline);
    current=null;key=undefined;baseline=undefined;show();
   },
   mounted(study,context){
@@ -175,7 +210,13 @@ export function installPaintBench({root,document,open,controls}){
    // A saved comparison owns its particular return, even across reloads.
    // Only an unassociated new inspection may consult the lab's last hand.
    try{
-    if(study.id===fit)fromHand=baseline?baseline.fromHand:fromHand??records().hand()?.key;
+    if(study.id===fit){
+     if(baseline)fromHand=baseline.fromHand;
+     else if(!fromHand){
+      const recent=records().hand();
+      if(recent)fromHand=records().interrupt(recent);
+     }
+    }
     save(true);
    }catch(e){warn(e);}
   },

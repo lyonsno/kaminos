@@ -153,3 +153,75 @@ test('orbit alone can fork a working copy and the tab reload must follow that ne
  assert.deepEqual(restored.read(),{damage:'torn',view:4});
  assert.equal(reload().read(b.key()).inputs.view,3);
 }));
+
+test('the tear and camera at interruption survive work on that very panel in another tab',()=>twoTabs(async(tab,reload,visited)=>{
+ const a=tab(),b=tab();
+ await a.go('peel');
+ const atCut={removed:22,view:23},later={removed:40,view:9};
+ a.work(atCut);
+ const cut=a.key();
+ await a.go('compare');
+ const savedComparison=a.key();
+ await b.go(cut);
+ b.work(later);
+ await a.go('blue');
+ const back=tab();
+ await back.go(visited());
+ assert.deepEqual(back.read(),atCut);
+ assert.deepEqual(reload().read(b.key()).inputs,later);
+ back.orbit(12);
+ assert.deepEqual(reload().read(back.key()).inputs,{removed:22,view:12});
+ const fromSaved=tab();
+ await fromSaved.go(savedComparison);
+ await fromSaved.go('return');
+ assert.deepEqual(fromSaved.read(),atCut);
+ assert.deepEqual(reload().read(b.key()).inputs,later);
+}));
+
+test('a direct blue visit protects even an unchanged view while the original panel advances',()=>twoTabs(async(tab,reload,visited)=>{
+ const a=tab(),b=tab();
+ await a.go('peel');
+ a.work({removed:22,view:23});
+ await b.go(a.key());
+ b.work({removed:40,view:9});
+ await a.go('blue');
+ const ticket=visited();
+ const c=tab();
+ await c.go(ticket);
+ c.orbit(18);
+ assert.deepEqual(reload().read(ticket).inputs,{removed:22,view:23});
+ assert.deepEqual(reload().read(b.key()).inputs,{removed:40,view:9});
+ assert.deepEqual(reload().read(c.key()).inputs,{removed:22,view:18});
+}));
+
+
+test('idle orbit updates cannot take the bench back from another sheet or inspection',()=>twoTabs(async(tab,reload)=>{
+ const {PerspectiveCamera}=await import('three');
+ const {OrbitControls}=await import('three/addons/controls/OrbitControls.js');
+ const {orbitCamera}=await import('../scene-navigation.mjs');
+ const camera=new PerspectiveCamera(43,1,.01,100);
+ const controls=new OrbitControls(camera);
+ controls.enableDamping=true;controls.dampingFactor=.06;
+ camera.position.set(.20,2.25,1.93);controls.target.set(0,.01,.04);controls.update();
+ const snapshot=()=>({position:camera.position.toArray(),up:camera.up.toArray(),target:controls.target.toArray(),fov:camera.fov});
+ const a=tab(),b=tab();
+ await a.go('peel');
+ a.work({removed:22,view:snapshot()});
+ orbitCamera(camera,controls.target,controls.target.clone(),.05,.10);controls.update();
+ a.orbit(snapshot());
+ const original=a.key(),before=reload().read(original);
+ for(const next of ['peel','compare']){
+  await b.go(next);
+  const last=reload().last(),count=reload().all().length;
+  for(let n=0;n<60;n++)controls.update();
+  a.read().view=snapshot();
+  a.exit();
+  assert.equal(reload().last().key,last.key);
+  assert.equal(reload().all().length,count);
+  assert.deepEqual(reload().read(original),before);
+ }
+ orbitCamera(camera,controls.target,controls.target.clone(),-.02,.03);
+ a.orbit(snapshot());
+ assert.deepEqual(reload().last().inputs.view,snapshot());
+ assert.equal(reload().last().inputs.removed,22);
+}));
