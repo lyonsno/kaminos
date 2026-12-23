@@ -107,3 +107,38 @@ test('reacting peer density excludes self and cold neighbors, follows material w
   });
  }
 }));
+
+test('whole sheet uses the core pitch beyond the emitter and only reduces nodes touching occupied bins',async()=>withKaminosGpu(async({device:d})=>{
+ const rows=[rec([-.99,-.99,-.99],[1,4,0,1],3),rec([-.92,-.98,-.96],[2,1,2,1]),rec([.98,.94,.96],[2,3,1,4]),rec([.9,.9,.9],[4,1,1,5],2)];
+ let dense;
+ await fixture(d,rows,async({update})=>{dense=await update({cellSize:1/3});});
+ await fixture(d,rows,async({b,before,owner,update})=>{
+  const opts={exchangeWholeSheet:true,exchangeEmitterSubdivisions:3,refineEmitter:{lo:[0,0,0],span:[1,1,1]}};
+  const a=await update(opts);
+  near(a.state.field.spacing,1/6,'subdivided pitch through entire volume');
+  assert.equal(a.state.field.patch,null);
+  assert.deepEqual(a.state.fractions,dense.state.fractions);
+  a.records.forEach((v,i)=>near(v,dense.records[i],'fine exchange '+i));
+  const stats=await owner.statistics({fineSupport:true});
+  assert.equal(stats.reducedNodes,16,'two disjoint bins at opposite corners');
+  assert.ok(stats.finePeerShare>0);
+  const held=await update({...opts,stepDelta:0,exchangeWholeSheet:false});
+  assert.equal(held.state.field.wholeSheet,true);
+  assert.equal(held.state.planned.wholeSheet,false);
+  d.queue.writeBuffer(b,0,new Float32Array(before.length));owner.invalidate();
+  const empty=await update(opts);
+  assert.equal((await owner.statistics()).reducedNodes,0);
+  assert.ok((await read(d,empty.state.field.buffer)).every(v=>v===0),'no old heat in an empty field');
+ });
+}));
+
+test('whole sheet compact dispatch handles adjacent bins, a partial last row and a non-cubic domain',async()=>withKaminosGpu(async({device:d})=>{
+ const limited=new Proxy(d,{get(t,k){if(k==='limits')return new Proxy(t.limits,{get(l,p){return p==='maxComputeWorkgroupsPerDimension'?7:Reflect.get(l,p,l);}});const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;}});
+ const rows=[rec([-.2,-.8,-.8],[1,1,0,1]),rec([.1,-.8,-.8],[3,0,1,2]),rec([1,1,1],[2,1,1,1])];
+ await fixture(limited,rows,async({owner,update})=>{
+  const a=await update({exchangeWholeSheet:true,exchangeEmitterSubdivisions:1,dims:[2,3,2],pitch:1});
+  assert.equal((await owner.statistics()).reducedNodes,20);
+  assert.ok(a.records[45]>0);near(a.records[21]+a.records[45],1,'across a bin face');
+  near((await read(d,a.state.field.buffer))[(2+3*(2+4*2))*8+1],1,'far corner');
+ });
+}));

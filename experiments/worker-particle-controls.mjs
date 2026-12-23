@@ -5,6 +5,8 @@ import {installRelativeNumberDrag} from '../scene-control-history.mjs';
 import {particleCoverage} from '../volume-particle-coverage.mjs';
 
 const refinement=settings=>({
+ exchangeWholeSheet:settings.exchangeWholeSheet??false,
+ exchangeSpacing:settings.exchangeSpacing??0,
  exchangeRefineEmitter:settings.exchangeRefineEmitter??false,
  ...Object.fromEntries(reactingFadeKeys.map(key=>[key,settings[key]??PARTICLE_WORK_DEFAULTS[key]])),
  exchangeEmitterPadding:settings.exchangeEmitterPadding??1,
@@ -15,7 +17,7 @@ const support=({coverage,pixelFloor,maxFootprint})=>({coverage,pixelFloor,maxFoo
 export async function createWorkerParticleExperiment({host,inputs={},updateInputs}){
  const flame=host.flame;
  if(Object.keys(inputs).some(key=>!['particles','sharedLighting'].includes(key))||
-   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(key)))throw Error('Unsupported worker particle controls');
+   Object.keys(inputs.particles??{}).some(key=>!['enabled','coverage','pixelFloor','maxFootprint','exchangeRefineEmitter','exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(key)))throw Error('Unsupported worker particle controls');
  let before=await flame.readOpticalParticles(),priorLight=await flame.readLighting();
  let lighting=priorLight,settings=before.settings;
  try{
@@ -42,7 +44,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
   settings=await flame.setOpticalParticles({exchangeRefineEmitter:value},generation);persist();return settings.exchangeRefineEmitter;
  });
  const setEmitterNeighborhood=patch=>ordered(async()=>{
-  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
+  if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!['exchangeWholeSheet','exchangeSpacing','exchangeEmitterPadding','exchangeEmitterSubdivisions',...reactingFadeKeys].includes(k)))throw Error('Expected an emitter neighborhood or reacting fade control');
   settings=await flame.setOpticalParticles(patch,generation);persist();return refinement(settings);
  });
  const send=(phase,token,extra={})=>flame.coverageGesture({phase,token,generation,...extra});
@@ -80,14 +82,16 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
    status=document.createElement('p');status.title=reactingFadeStatusHelp;toggle.type='checkbox';toggle.checked=settings.enabled;
    label.append(toggle,' Use particle integrator');
    const patchLabel=document.createElement('label'),patch=document.createElement('input');
-   patch.type='checkbox';patch.checked=!!settings.exchangeRefineEmitter;
+   patch.title='Use the finer pitch locally. Whole sheet overrides this region.';patch.type='checkbox';patch.checked=!!settings.exchangeRefineEmitter;
    patchLabel.append(patch,' Refine exchange near emitter');root.append(label,patchLabel,status);
    patch.onchange=async()=>{patch.disabled=true;try{await invoke('setRefinement',patch.checked);}
     catch(error){patch.checked=!!settings.exchangeRefineEmitter;fail(error);}finally{patch.disabled=false;}};
    const neighborhood=[];
    for(const [key,title,min,step,tip] of [
-    ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25],
-    ['exchangeEmitterSubdivisions','Emitter granularity (subdivisions per cell)',1,1],
+    ['exchangeWholeSheet','Fine exchange over whole sheet',0,null,'Emitter births only. Divide the field spacing throughout the volume and skip empty reductions. Overrides local refinement and padding. Finer spacing uses more storage everywhere. Changes on the next exchange.'],
+    ['exchangeSpacing','Base field spacing',0,.01,'Domain width is 2. Zero uses the saved cell-scaled spacing.'],
+    ['exchangeEmitterPadding','Emitter extent (padding in coarse cells)',0,.25,'Padding around the source. Ignored with whole sheet on.'],
+    ['exchangeEmitterSubdivisions','Exchange granularity (subdivisions per cell)',1,1,'Divide base spacing by this number over the whole sheet or the emitter region.'],
     ...reactingFadeControls.map(([key,title,tip,step])=>[key,title,0,step,tip])
    ]){
     const label=document.createElement('label'),input=document.createElement('input');
@@ -115,8 +119,17 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        if(replaced){before=state;priorLight=light;generation=state.generation;}
        const changed=JSON.stringify(support(settings))!==JSON.stringify(support(state.settings));
        settings=state.settings;lighting=light;toggle.checked=settings.enabled;patch.checked=!!settings.exchangeRefineEmitter;if(changed||replaced)persist();
-       for(const [key,input] of neighborhood)if(!input.disabled&&document.activeElement!==input){if(input.type==='checkbox')input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);}
-       popups.sync();status.textContent=state.effective==='world-optical-particles'?reactingFadeStatus(state.reactingFade):state.reason??state.effective;
+       for(const [key,input] of neighborhood)if(document.activeElement!==input){if(input.type==='checkbox')input.checked=!!refinement(settings)[key];else input.value=String(refinement(settings)[key]);}
+       const whole=settings.acquisitionMode===2&&settings.exchangeWholeSheet;
+       patch.disabled=!!whole;
+       for(const [key,input] of neighborhood){
+        if(key==='exchangeEmitterPadding')input.disabled=!!whole;
+        if(key==='exchangeWholeSheet')input.disabled=settings.acquisitionMode!==2;
+       }
+       popups.sync();
+       const field=state.exchange?.field;
+       const sheet=field?.wholeSheet&&field.valid?'Whole sheet · '+field.nodeDims.join('×')+' @ '+field.spacing.toPrecision(3)+' · ':'';
+       status.textContent=state.effective==='world-optical-particles'?sheet+reactingFadeStatus(state.reactingFade):state.reason??state.effective;
       }
      }
     }catch(error){fail(error);}

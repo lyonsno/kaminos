@@ -479,3 +479,17 @@ test('overdraw thinning and tight support controls stay gated when off, during d
   assert.equal(saved.particles.tightSupportCutoff,.15);
  }finally{await x.dispose();}
 });
+
+test('whole-sheet control overrides local extent and retains the chosen subdivisions for switching back',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:256,exchangeRefineEmitter:true,exchangeEmitterSubdivisions:5}}});
+ try{
+  const sheet=x.field('exchangeWholeSheet');assert.ok(sheet,'whole-sheet switch');
+  sheet.checked=true;sheet.fire('change');await Promise.resolve();
+  assert.equal(x.accepted().exchangeWholeSheet,true);
+  assert.equal(x.field('exchangeEmitterPadding').disabled,true);
+  assert.equal(x.accepted().exchangeEmitterSubdivisions,5);
+  x.owner.operations.setOptions({exchangeWholeSheet:false});
+  assert.equal(x.accepted().exchangeRefineEmitter,true);
+  assert.equal(x.field('exchangeEmitterPadding').disabled,false);
+ }finally{x.owner.dispose();}
+});
