@@ -5,6 +5,7 @@ import {ASH_GRAIN_REFERENCE_PITCH,scrapeGrainMaterial} from './scrape-grain-mate
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
 import {skinSide as grainSamples,coveredFraction} from './mesh-contact-contour.mjs';
+import {printExposure} from './floor-surface-history.mjs';
 function grain(x,z,mark,pitch) {
   if (mark.imprint) {
     const {relief,worked}=mark.imprint;
@@ -64,14 +65,17 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
       for (const index of indices) {
         const ix = index%cells, iz = Math.floor(index/cells);
         const x = i*field.tileSize+ix*field.pitch, z = j*field.tileSize+iz*field.pitch;
-        const mark = history.sample(x+field.pitch/2,z+field.pitch/2);
+        let mark = history.sample(x+field.pitch/2,z+field.pitch/2);
+        // Opposing arrivals can cancel to roundoff. An unresolvable
+        // landing cannot create area coverage on an otherwise bare cell.
+        if (mark?.direction && Math.round(127*mark.strength)===0) mark=null;
         if (mark?.strength > 0) {
           tile ??= allocate(id,side,field.pitch,Boolean(field.poreFraction));
           tile.visible.add(index);
         } else if (!tile?.visible.delete(index)) continue;
         const strength=mark?.strength??0;
         const imprint=mark?.imprint, shear=imprint?.shear, background=imprint?.background;
-        const printStrength=mark?.printStrength??strength;
+        const backgroundStrength=mark?.backgroundStrength??strength, earlier=imprint?.earlier;
         // Landed lips and simple strokes store one undirected axis per cell.
         // Encode it like the mesh's per-sample shear. pressCell already
         // carries preceding exposure into both shear and skin strength.
@@ -85,8 +89,10 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
           const k=Math.floor(sz*n/grainSamples)*n+Math.floor(sx*n/grainSamples);
           const skin=imprint?.skin, sk=sz*grainSamples+sx;
           const b=background?.length===2 ? 0 : 2*sk;
-          const bx=background ? background[b]*strength : 0;
-          const bz=background ? background[b+1]*strength : 0;
+          const bx=background ? background[b]*backgroundStrength : 0;
+          const bz=background ? background[b+1]*backgroundStrength : 0;
+          const prior=earlier?.[3*sk];
+          const printStrength=prior ? printExposure(mark,sk) : mark?.printStrength??strength;
           // An optically negligible deposit must not replace a partial
           // footprint with a fully covered texel or erase its edge chord.
           const mixed=Math.round(127*bx)!==0 || Math.round(127*bz)!==0;
@@ -106,8 +112,10 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
           }
           tile.pixels[offset]=Math.round(outside*(1-area)+area*value);
           tile.pixels[offset+3]=mixed ? 255 : Math.round(255*area);
-          tile.pixels[offset+1]=128+Math.round(127*(bx+(shear?.[2*k]??axisX)*printStrength*area));
-          tile.pixels[offset+2]=128+Math.round(127*(bz+(shear?.[2*k+1]??axisZ)*printStrength*area));
+          const mx=prior ? earlier[3*sk+1] : shear?.[2*k]??axisX;
+          const mz=prior ? earlier[3*sk+2] : shear?.[2*k+1]??axisZ;
+          tile.pixels[offset+1]=128+Math.round(127*(bx+mx*printStrength*area));
+          tile.pixels[offset+2]=128+Math.round(127*(bz+mz*printStrength*area));
         }
       }
       if (tile?.visible.size) {

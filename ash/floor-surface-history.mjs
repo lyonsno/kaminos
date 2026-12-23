@@ -1,9 +1,20 @@
+const skinDepth = .012;
+function uncovered(elevation,h) {
+  return Math.max(0,1-Math.max(0,h-elevation)/skinDepth);
+}
+
+// Contact can renew the surface on one side of the cell while leaving
+// the other side under older dust. These samples keep their own height.
+export function printExposure(mark,k) {
+  const height=mark.imprint?.earlier?.[3*k];
+  return height ? mark.printWeight*uncovered(height,mark.height) : mark.printStrength??mark.strength;
+}
+
 // Records only contacted floor cells. The depth of each imprint is measured
 // from the same support as the settled mass, so cover has units of length.
 export function createFloorHistory(tileSize, pitch, height) {
   const tiles = new Map(), changed = new Map();
   const cells = Math.round(tileSize / pitch);
-  const skinDepth = .012;
   function where(x,z) {
     const gx = Math.floor(x/pitch), gz = Math.floor(z/pitch);
     const i = Math.floor(gx/cells), j = Math.floor(gz/cells);
@@ -13,21 +24,20 @@ export function createFloorHistory(tileSize, pitch, height) {
     if (!changed.has(key)) changed.set(key,new Set());
     changed.get(key).add(index);
   }
-  function uncovered(elevation,h) {
-    return Math.max(0,1-Math.max(0,h-elevation)/skinDepth);
-  }
   function exposure(mark,h) {
     return mark.strength*uncovered(mark.elevation,h);
   }
   function sample(x,z) {
     const {key,index} = where(x,z), mark = tiles.get(key)?.get(index);
     if (!mark) return null;
-    const h=height('floor',x,z), result={...mark,strength:exposure(mark,h)};
+    const h=height('floor',x,z), result={...mark,strength:exposure(mark,h),height:h,uncoveredStrength:mark.strength};
     // The newer landing and the underlying print have distinct cover depths.
     // Work can weaken the print, but cannot bring it to the top of the bed.
     const print=mark.imprint;
-    if (print?.printElevation!==undefined) {
-      result.printStrength=mark.strength*print.printWeight*uncovered(print.printElevation,h);
+    if (print) {
+      result.printWeight=mark.strength*(print.printWeight??1);
+      result.printStrength=result.printWeight*uncovered(print.printElevation??mark.elevation,h);
+      result.backgroundStrength=mark.strength*uncovered(print.backgroundElevation??mark.elevation,h);
     }
     return result;
   }
@@ -56,13 +66,14 @@ export function createFloorHistory(tileSize, pitch, height) {
     const print=previous?.imprint;
     if (print && old>0) {
       const background=new Float32Array(print.background?.length??2);
+      const carry=previous.strength*uncovered(print.backgroundElevation??previous.elevation,h)*Math.exp(-work);
       for (let k=0;k<background.length;k+=2) {
-        background[k]=old*(print.background?.[k]??0)+weight*mx;
-        background[k+1]=old*(print.background?.[k+1]??0)+weight*mz;
+        background[k]=carry*(print.background?.[k]??0)+weight*mx;
+        background[k+1]=carry*(print.background?.[k+1]??0)+weight*mz;
       }
       const printElevation=print.printElevation??previous.elevation;
       const printWeight=previous.strength*Math.exp(-work)*(print.printWeight??1);
-      impress(x,z,h,{...print,background,printElevation,printWeight});
+      impress(x,z,h,{...print,background,backgroundElevation:h,printElevation,printWeight});
       return;
     }
     const [px,pz] = previous?.direction ?? [0,0];

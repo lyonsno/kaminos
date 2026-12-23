@@ -92,6 +92,8 @@ test('grazing the edge of a half-covered mesh track leaves its exposed direction
     check();
     sweep(down,up);
     check();
+    field.add('floor',x,z,.0065*field.pitch**2);
+    assert.deepEqual(pixel(x,z),[255,128,128,0],'touching beside a track cannot restart its burial');
   }finally{bed.close();}
 });
 
@@ -140,13 +142,15 @@ test('a trace landing between dustings does not renew the buried track',()=>{
 });
 
 test('a disk beside a track mixed with an opposing lip cannot turn the track on touch or lift',()=>{
-  const bed=workedFloor();
+  const bed=workedFloor(), control=workedFloor();
   try{
-    const {field,pixel,sweep,settle}=bed;
+    const {field,pixel,sweep}=bed;
     const x=-.01125,z=-.03125,up=[.05,.11,z];
     const path=[[-.09,.11,-.18],[-.09,.03775,-.18],[-.09,.03775,.08],[-.09,.11,.08],up];
-    for(let i=1;i<path.length;i++)sweep(path[i-1],path[i]);
-    settle();
+    for(const b of [bed,control]){
+      for(let i=1;i<path.length;i++)b.sweep(path[i-1],path[i]);
+      b.settle();
+    }
     const before=pixel(x,z),y=field.height('floor',x,z),down=[.05,y,z];
     assert.ok(before[1]>80 && before[1]<128,'the landing partially cancels the cut');
     for(const [a,b] of [[up,down],[down,up]]){
@@ -155,7 +159,80 @@ test('a disk beside a track mixed with an opposing lip cannot turn the track on 
       const after=pixel(x,z);
       assert.ok(after.every((v,i)=>Math.abs(v-before[i])<=1),'mixed contact '+before+' became '+after);
     }
+    for(const b of [bed,control])b.field.add('floor',x,z,.0065*field.pitch**2);
+    assert.equal(field.height('floor',x,z),control.field.height('floor',x,z));
+    const dusted=control.pixel(x,z);
+    assert.ok(dusted[1]>128,'the underlying print is covered but the opposite lip still shows');
+    assert.deepEqual(pixel(x,z),dusted);
+  }finally{bed.close();control.close();}
+});
+
+test('an adjacent graze cannot bring a half-covered lip to the top of the bed',()=>{
+  const bed=workedFloor();
+  try{
+    const {field,pixel,sweep}=bed;
+    const x=.15625,z=.02875;
+    field.add('floor',x,z,.006*field.pitch**2);
+    const covered=pixel(x,z),y=field.height('floor',x,z);
+    assert.ok(covered[1]>140);
+    const up=[.2124,.11,.03],down=[.2124,y,.03];
+    sweep(up,down);
+    sweep(down,up);
+    assert.equal(field.height('floor',x,z),y);
+    assert.ok(field.floorHistory.sample(x,z).imprint.skin.mask[31]);
+    assert.deepEqual(pixel(x,z),covered);
+    field.add('floor',x,z,.0065*field.pitch**2);
+    assert.deepEqual(pixel(x,z),[255,128,128,0]);
   }finally{bed.close();}
+});
+
+test('sliding across half a probe only turns the exposed track inside the disk',()=>{
+  const bed=workedFloor();
+  try{
+    const {field,pixel,sweep,settle}=bed;
+    const x=-.01375,z=-.03125,inside=-.01125;
+    const up=[.0424,.11,-.04125];
+    const path=[[-.09,.11,-.18],[-.09,.036,-.18],[-.09,.036,.08],[-.09,.11,.08],up];
+    for(let i=1;i<path.length;i++)sweep(path[i-1],path[i]);
+    settle();
+    const h=field.height('floor',x,z), down=[up[0],h,up[2]], end=[up[0],h,-.02125];
+    sweep(up,down);
+    const before=pixel(x,z), adjacent=pixel(inside,z);
+    assert.ok(x<up[0]-.055 && inside>up[0]-.055 && before[1]>150 && adjacent[1]>150);
+    sweep(down,end);
+    function check(){
+      assert.equal(field.height('floor',x,z),h);
+      assert.ok(pixel(inside,z)[1]<100,'the disk turned the neighboring mark');
+      assert.deepEqual(pixel(x,z),before,'the disk missed this part of the old print');
+    }
+    check();
+    sweep(end,[end[0],.11,end[2]]);
+    check();
+    settle();
+    check();
+    // A later vertical touch must start with this sample's own direction.
+    sweep([x,.11,z],[x,h,z]);
+    assert.equal(field.height('floor',x,z),h);
+    assert.deepEqual(pixel(x,z).slice(1),before.slice(1));
+  }finally{bed.close();}
+});
+
+test('cancelling simultaneous landings leave clean coverage in either order',()=>{
+  for(const grouped of [false,true]){
+    const bed=workedFloor();
+    try{
+      const {field,pixel}=bed, dt=1/30, x=-.01,z=-.03,h=field.height('floor',x,z);
+      assert.ok(pixel(x,z)[1]<30);
+      for(let i=0;i<26;i++){
+        const alongX=grouped ? i<13 : i%2===0;
+        const vx=alongX ? .09 : 0,vz=alongX ? 0 : .09;
+        field.parcels.push({x:x-vx*dt,z:z-vz*dt,y:h+.001,vx,vz,vy:-.25,
+          floorLevel:5,fromScrape:true,volume:.013*field.pitch**2/26});
+      }
+      assert.ok(Math.abs(field.advance(dt)-.013*field.pitch**2)<1e-11);
+      assert.deepEqual(pixel(x,z),[255,128,128,0]);
+    }finally{bed.close();}
+  }
 });
 
 test('a press cutting through a probe only weakens the lip under the measured sole',()=>{
