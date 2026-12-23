@@ -1,3 +1,5 @@
+import {ordinaryObjectType,newWorkerObject} from './scene-worker-objects.mjs';
+import {GROUP_TYPE,identityGroupPose} from './scene-group.mjs';
 import {checkedPose} from './scene-edit-session.mjs';
 import {createSceneMaterialOperations} from './scene-material-operations.mjs';
 
@@ -95,6 +97,8 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   try{
    await prepare(async()=>{prepared=await authored.membership.prepareReconstruction(record);});
    await commit(()=>{
+    if(edits.state().active)throw Error('Finish the active scene edit first');
+    edits.assertCanRecordApplied(authored.membership.ensureTarget(record.id));
     const entry=prepared.commit();
     if(bindings.length)ordinary.materials.restoreBindings(entry,bindings);
     scene.select([entry.id],entry.id);
@@ -103,7 +107,82 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
    return {objectId:record.id};
   }finally{prepared?.dispose();}
  }
+ // The first and last sources also create or retire a host. Take the
+ // current authored state, including edits made since opening the document.
+ const fieldTarget=type=>'@scene-field:'+type;
+ function readField(type){
+  const source=scene.objects.find(row=>row.type===type);
+  const selection=structuredClone(scene.selection);
+  if(!source)return {selection};
+  const {record,index,groups}=authored.membership.snapshot(source.id);
+  return {selection,record,index,groups,field:ordinary.sources.capture(type)};
+ }
+ async function changeField(type,next,label){
+  const target=fieldTarget(type),sources=ordinary.sources;
+  if(label)edits.assertCanRecordApplied(target);
+  const before=readField(type);
+  const select=()=>{
+   if(next.selection)scene.select(next.selection.ids,next.selection.activeId,['flame-field','water-field']);
+   if(label)edits.recordApplied(target,before,readField(type),label);
+  };
+  if(!next.record){
+   if(!before.record||scene.objects.filter(row=>row.type===type).length!==1)throw Error('Expected one source to remove');
+   await sources.stop(type,context);
+   return commit(()=>{authored.membership.remove(before.record.id,{recordHistory:false});select();});
+  }
+  const {record}=next;
+  if(before.record||scene.find(record.id))throw Error('Source already exists: '+record.id);
+  await sources.start(structuredClone(next),context);
+  try{
+   const item=sources.prepareRecord(record,context);
+   await commit(()=>{
+    item.commit();
+    if(next.index!=null)scene.move(record.id,next.index);
+    if(next.groups)authored.membership.restoreGroups(scene.find(record.id),next.groups);
+    select();
+   });
+  }catch(error){
+   if(!scene.find(record.id))await sources.stop(type,context);
+   throw error;
+  }
+ }
+ for(const type of ['flame-emitter','local-liquid-emitter'])edits.register(fieldTarget(type),{
+  read:()=>readField(type),check:value=>value,write:value=>changeField(type,value),
+ });
+ async function addSource(input){
+  if(!ordinary.sources)throw Error('Simulation sources are unavailable in this worker');
+  const {record,field}=await prepare(()=>ordinary.sources.prepare(input,context));
+  authored.assertLoadable([record]);
+  if(!field)return insert(record);
+  if(edits.state().active)throw Error('Finish the active scene edit first');
+  await changeField(record.type,{record,field,selection:{ids:[record.id],activeId:record.id}},'Add '+record.label);
+  return {objectId:record.id};
+ }
+ const groupTarget='@scene-groups';
+ edits.register(groupTarget,{
+  read:()=>({groups:structuredClone(scene.groups),selection:structuredClone(scene.selection)}),
+  check:value=>value,
+  write:value=>write(()=>{
+   scene.setGroups(value.groups);
+   scene.select(value.selection.ids,value.selection.activeId,['flame-field','water-field']);
+  }),
+ });
  const commands={
+  'scene.group':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   const ids=[...new Set(input?.ids??scene.selection.ids)];
+   if(!ids.length||ids.some(id=>!scene.find(id)||scene.find(id).groupId))throw Error('Choose ungrouped objects first');
+   const id='group:'+crypto.randomUUID(),selected='@group:'+id;
+   const transform=identityGroupPose();
+   for(const member of ids)scene.find(member).object.position.toArray().forEach((v,i)=>transform.position[i]+=v/ids.length);
+   const group={id,type:GROUP_TYPE,label:'Group',objectIds:ids,transform,createdAt:new Date().toISOString()};
+   edits.apply(groupTarget,{groups:[...scene.groups,group],selection:{ids:[selected],activeId:selected}},'Group objects');
+   return {groupId:id};
+  })),
+  'scene.addObject':(input,ctx)=>operation(ctx,()=>{
+   if(['flame-emitter','water-emitter','water-volume'].includes(input.kind))return addSource(input);
+   const record=authored.records.normalize(newWorkerObject(input));
+   authored.assertLoadable([record]);return insert(record);
+  }),
   ...(fireInspector?.readCoverage?{'fire.coverageGesture':(input,ctx)=>operation(ctx,()=>commit(()=>{
    if(input.generation!==scene.generation)throw Error('Particle scene changed');
    if(input.phase==='release'){
@@ -169,16 +248,26 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   'scene.remove':(input,ctx)=>operation(ctx,async()=>{
    const id=input?.id??scene.selection.activeId;
    if(!id||!scene.find(id))throw Error('Choose a scene object to remove');
-   if(scene.find(id).type!=='glb')throw Error('Remove this source through its domain owner');
+   const type=scene.find(id).type;
+   if(type!=='glb'&&!ordinaryObjectType(type)){
+    if(!['flame-emitter','local-liquid-emitter'].includes(type)||!ordinary.sources)throw Error('Remove this source through its domain owner');
+    if(scene.objects.filter(row=>row.type===type).length===1){
+     await changeField(type,{},'Remove '+scene.find(id).label);
+     return {objectId:id};
+    }
+   }
    await commit(()=>{if(authored.membership.remove(id)===false)throw Error('Scene removal was refused');});
    return {objectId:id};
   }),
   'scene.duplicate':(input,ctx)=>operation(ctx,()=>{
    const id=input?.id??scene.selection.activeId;
    const entry=scene.find(id);if(!entry)throw Error('Choose a scene object to duplicate');
-   if(entry.type!=='glb')throw Error('Duplicate this source through its domain owner');
-   const record=authored.records.serialize(entry);
-   return insert(sourceRecord({...record,label:`${entry.label??entry.fileName} copy`}),{bindings:ordinary.materials.bindings(id)});
+   if(entry.type==='flame-emitter')return addSource({kind:entry.type,fromId:id});
+   if(entry.type!=='glb'&&entry.type!=='local-liquid-emitter'&&!ordinaryObjectType(entry.type))throw Error('Duplicate this source through its domain owner');
+   const record={...authored.records.serialize(entry),groupId:null,label:`${entry.label??entry.fileName} copy`,createdAt:new Date().toISOString()};
+   const copy=entry.type==='glb'?sourceRecord(record):authored.records.normalize({...record,id:(entry.type==='local-liquid-emitter'?'water':entry.type)+':'+crypto.randomUUID()});
+   authored.assertLoadable([copy]);
+   return insert(copy,{bindings:ordinary.materials.bindings(id)});
   }),
   'scene.undo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.undo()})),
   'scene.redo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.redo()})),

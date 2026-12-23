@@ -49,7 +49,22 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(fields)fields.hidden=!selected;if(none){none.hidden=!!selected||!!selectedFlameField;none.textContent=selection.ids.length?'Choose one source or mesh to edit its transform':'No object selected';}
   if(selected){document.getElementById('transform-inspector-name').textContent=selected.label??selected.id;document.getElementById('transform-inspector-id').textContent=selected.id;}
   const editingBusy=pending+gesturePending>0||!!ui?.history?.active||ui?.history?.replaying;
-  for(const [id,title]of [['authoring-duplicate','Duplicate selected mesh'],['authoring-delete','Delete selected mesh']]){const button=document.getElementById(id);if(button){button.disabled=editingBusy||selected?.type!=='glb';button.title=title;}}
+  const editable=['glb','procedural-mesh','camera','light'].includes(selected?.type);
+  for(const [id,title]of [['authoring-duplicate','Duplicate selected object (Shift D)'],['authoring-delete','Delete selected object']]){
+   const source=['flame-emitter','local-liquid-emitter'].includes(selected?.type);
+   const extra=source&&objects.filter(row=>row.type===selected.type).length>1;
+   const allowed=editable||source;
+   const button=document.getElementById(id);
+   if(button){button.disabled=editingBusy||!allowed;button.title=source&&!extra&&id==='authoring-delete'?'Delete the last source and its simulation':title;}
+  }
+  const groupButton=document.getElementById('authoring-group-selection');
+  if(groupButton){
+   groupButton.disabled=editingBusy||!selection.ids.length||!selection.ids.every(id=>objects.some(row=>row.id===id&&!row.groupId));
+   groupButton.title='Group selected objects';
+   groupButton.onclick=()=>{groupButton.blur();void run(group);};
+  }
+  const trigger=document.getElementById('scene-add-menu-trigger');
+  if(trigger)trigger.disabled=!ui?.history||editingBusy;
   for(const listener of historyListeners)listener();
   for(const input of inputs){input.disabled=!selected||editingBusy;const [group,axis]=input.dataset.transformField.split('.');const value=selected?.transform?.[group]?.[{x:0,y:1,z:2}[axis]];if(document.activeElement!==input)input.value=value===undefined?'':String(group==='rotation'?value*180/Math.PI:value);}
   const materialRoot=document.getElementById('authoring-material-properties');
@@ -79,6 +94,8 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(sceneFile)window.history.replaceState(window.history.state,'',savedSceneLocation(window.location.href,sceneFile));
   report('Loaded: '+(sceneFile??file.name??'scene'));return {ok:true,...result};
  }
+ const addObject=(kind,options={})=>call('scene.addObject',{...options,kind,camera:readCamera()});
+ const group=()=>call('scene.group',{ids:readUi()?.selection?.ids??[]});
  const previous={saveScene:window.saveScene,saveSceneAs:window.saveSceneAs,selection:window.kaminosSelection};
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
@@ -90,7 +107,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate();}
  },true);
  render(null);
- return Object.freeze({render,save,load,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),
+ return Object.freeze({render,save,load,addObject,group,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

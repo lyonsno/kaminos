@@ -7,13 +7,13 @@ import {createSceneWorkerEditing} from './scene-worker-editing.mjs';
 
 // Authored state stays with the real worker registry. The page receives plain
 // records only, and these synchronous edits use the existing Kit boundaries.
-export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
+export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainGuide=()=>null,domainPlacement=null,checkTransform=()=>{},transformed=()=>{},changed=()=>{},editing=false,fireInspector=null,materialDefinitions=[]}){
  const scene=ordinary.workingScene;
  let workflow=null;
  function entry(id){const row=scene.find(id);if(!row)throw Error('Scene object is absent: '+id);return row;}
  function validate(id,value){const row=entry(id),pose=checkedPose(value);if(row.type!=='glb')checkTransform(row,pose);return pose;}
  const edits=createSceneEdits({read:id=>sceneObjectTransformState(entry(id).object),write(id,value){
-  const apply=()=>{const pose=validate(id,value),root=entry(id).object;applySceneObjectTransformState(root,pose);root.updateWorldMatrix(true,true);};
+  const apply=()=>{const pose=validate(id,value),root=entry(id).object;applySceneObjectTransformState(root,pose);transformed(entry(id));root.updateWorldMatrix(true,true);};
   return workflow?workflow.write(apply):apply();
  },changed});
  function projection(){

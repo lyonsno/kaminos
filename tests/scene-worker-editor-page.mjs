@@ -56,3 +56,12 @@ test('Save As obtains worker document identity before prompting and retains it t
   assert.equal(calls[1].input.overwrite,false);assert.equal(calls[2].input.overwrite,true);
  }finally{f.editor.dispose();}
 });
+
+test('Add sends current camera and kind to the worker and returns accepted identity',async()=>{
+ const calls=[],camera={target:[1,2,3]},f=fixture((op,input)=>{calls.push({op,input});return {completion:Promise.resolve({output:{objectId:'new-cube'}})};},{readCamera:()=>camera});
+ try{
+  assert.equal(typeof f.editor.addObject,'function');
+  assert.equal((await f.editor.addObject('box')).objectId,'new-cube');
+  assert.deepEqual(calls,[{op:'scene.addObject',input:{kind:'box',camera}}]);
+ }finally{f.editor.dispose();}
+});

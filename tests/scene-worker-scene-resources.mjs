@@ -14,7 +14,7 @@ const context=()=>{const signal=new AbortController().signal;const ctx={signal,a
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
  environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
-function fixture({document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+function fixture({createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
  const renderer={toneMappingExposure:1,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
@@ -33,7 +33,7 @@ function fixture({document=null,failInit=false,failRetire=false,domainOverrides=
  const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
  let shared={device,queue:device.queue};
  const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
-  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return domain;},services:{...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
  return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
@@ -599,4 +599,179 @@ test('resuming an interrupted placement rolls back only the drag and admits Save
   assert.equal(ui.history.active,null);assert.equal(ui.history.undoCount,changed.ui.history.undoCount);
   assert.deepEqual(ui.objects.find(o=>o.id==='mesh').transform,before);assert.ok(f.shell.commands['scene.beginSave']({},f.ctx).saveIntent);
  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('blank worker scene builds real geometry, a spot and a camera, then restores them in another session',async()=>{
+ const view={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture({postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'ordinary.kaminos.json'})})});
+ const call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const add=kind=>call('addObject',{kind,camera:view});
+ const find=id=>f.shell.ordinary.workingScene.find(id)?.object;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  assert.equal(typeof f.shell.commands['scene.addObject'],'function','empty scenes need native object construction');
+  await assert.rejects(add('invalid'),/unsupported/i);
+  assert.equal((await call('editorState')).ui.history.undoCount,0);
+  const cube=await add('box'),id=cube.objectId;
+  assert.equal(cube.mutationApplied,true);assert.deepEqual(cube.ui.selection.ids,[id]);
+  assert.deepEqual(find(id).position.toArray(),view.target);
+  assert.equal(find(id).geometry.type,'BoxGeometry');assert.equal(typeof find(id).geometry.boundsTree?.raycast,'function');
+  f.shell.foregroundCommands['scene.transformComponent']({id,field:'position.x',value:4},f.ctx);
+  const copy=await call('duplicate',{id});
+  assert.notEqual(copy.objectId,id);assert.equal(find(copy.objectId).position.x,4);
+  await call('remove',{id});assert.equal(find(id),undefined);
+  await call('undo');assert.equal(find(id).position.x,4);
+  await call('redo');assert.equal(find(id),undefined);await call('undo');
+  const spot=await add('spot-light'),camera=await add('camera');
+  const light=find(spot.objectId).getObjectByProperty('isSpotLight',true);
+  assert.equal(light.intensity,30);assert.equal(find(spot.objectId).parent,f.scene);
+  f.shell.foregroundCommands['scene.transformComponent']({id:spot.objectId,field:'position.x',value:7},f.ctx);
+  const checkLight=(root,scale)=>{
+   const spot=root.getObjectByProperty('isSpotLight',true);
+   assert.deepEqual(spot.getWorldPosition(new THREE.Vector3()).toArray(),[7,3,2]);
+   const aim=Math.max(.5,3*scale);
+   const target=new THREE.Vector3(0,0,-aim).applyEuler(root.rotation).add(root.position);
+   assert.ok(spot.target.getWorldPosition(new THREE.Vector3()).distanceTo(target)<1e-6);
+   assert.equal(spot.shadow.camera.far,Math.max(8,aim*3));
+   assert.equal(spot.shadow.camera.near,Math.max(.1,Math.min(.5,aim*.12)));
+  };
+  const scaleLight=value=>f.shell.foregroundCommands['scene.transformComponent']({id:spot.objectId,field:'scale.z',value},f.ctx);
+  checkLight(find(spot.objectId),1);
+  scaleLight(10);assert.equal(light.shadow.camera.far,90);
+  checkLight(find(spot.objectId),10);
+  await call('undo');checkLight(find(spot.objectId),1);
+  scaleLight(.1);checkLight(find(spot.objectId),.1);scaleLight(10);
+  assert.deepEqual(find(camera.objectId).position.toArray(),view.position);
+  const group=await call('group',{ids:[id,copy.objectId]});
+  assert.deepEqual(group.ui.groups[0].objectIds,[id,copy.objectId]);
+  assert.equal((await call('undo')).ui.groups.length,0);await call('redo');
+  const saved=await call('save',{camera:view,saveAs:true,name:'ordinary'});
+  assert.equal(saved.ok,true);
+  const fresh=fixture({document:saved.document});
+  try{
+   await fresh.shell.initialize(fresh.ctx);await fresh.shell.attachVolume({volume:{},context:fresh.ctx});
+   const scene=fresh.shell.ordinary.workingScene;
+   assert.deepEqual(scene.objects.map(e=>e.type),['procedural-mesh','procedural-mesh','light','camera']);
+   assert.deepEqual(scene.groups[0].objectIds,[id,copy.objectId]);assert.equal(scene.find(id).object.position.x,4);
+   assert.equal(scene.find(spot.objectId).light.intensity,30);checkLight(scene.find(spot.objectId).object,10);
+   assert.equal(scene.find(camera.objectId).camera.near,.02);
+   fresh.shell.foregroundCommands['scene.transformComponent']({id,field:'position.x',value:5},fresh.ctx);
+   await fresh.shell.commands['scene.undo']({},fresh.ctx);assert.equal(scene.find(id).object.position.x,4);
+  }finally{await fresh.shell.retire(fresh.ctx);}
+ }finally{await f.shell.retire(f.ctx);}
+});
+
+test('worker starts shared sources in a blank document, without replacing the scene or losing history',async()=>{
+ const {createSceneWorkerFireResources}=await import('../scene-worker-fire-resources.mjs');
+ const settings=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url))).settings;
+ const view={position:[3,4,5],target:[0,0,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const presetId='vsp-'+'a'.repeat(64);
+ let savedDocument;
+ let controls={},active=false,sources=[],fail=true,loading=0,water=[],disposed=0;
+ const volume={setSceneCompositionPresentation(){},setVolumePrimitives(){},restoreWorldFrame(){},relocateOrdinaryDomain(){},
+  setImmersedSources:next=>{sources=next;},setRaymarchSmokePresentationMode:mode=>({effectiveMode:mode}),setSceneTransportConsumer(){},
+  isActive:()=>active,setActive:async on=>{active=on;},isSimulationPaused:()=>false,fineDomainBounds:()=>({}),emissiveCameraState:()=>null};
+ const createDomain=input=>({...createSceneWorkerFireResources({...input,readFlameControls:()=>controls,applyFlameControls:c=>{controls=c;}},{
+  settingsLoader:{async prepare(plan){
+   loading++;if(!plan.composition)return null;
+   return {settings,presentation:'on',source:{presetId,presetRoute:new URL('http://kaminos.invalid/')},controls:{emitterSourceLaw:'immersed-source',worldSmoke:'on'}};
+  }},
+  mountRadiance:async()=>{if(fail)throw Error('radiance failed');return {dispose(){},canRender:()=>true,setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(){},setAngularPattern(){}};},
+  loadWaterHost:async()=>({createAuthoredWaterHost:async()=>({setEmitters:v=>{water=v;},setPaused(){},state:()=>({mode:'continuous'}),dispose(){disposed++;}})}),
+ }),createFireLightReceiver:base=>({outputNode:base})});
+ const f=fixture({createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'authored.kaminos.json'})})});
+ const call=(key,input={})=>f.shell.commands['scene.'+key](input,f.ctx);
+ const add=(kind,params={})=>call('addObject',{kind,camera:view,...params});
+ await f.shell.initialize(f.ctx);await f.shell.prepareVolume({volume,context:f.ctx});await f.shell.attachVolume({volume,context:f.ctx});
+ try{
+  const cube=await add('box'),scene=f.shell.ordinary.workingScene,root=scene.find(cube.objectId).object;
+  await assert.rejects(add('flame-emitter'),/basin/i);
+  await assert.rejects(add('flame-emitter',{presetId}),/radiance failed/);
+  assert.equal(active,false);assert.equal(scene.objects.length,1);assert.equal((await call('editorState')).ui.history.undoCount,1);
+  fail=false;
+  const fire=await add('flame-emitter',{presetId});
+  assert.equal(active,true);assert.equal(sources.length,1);assert.equal(fire.ui.fields[0].id,'flame-field');
+  assert.equal(sources[0].id,fire.objectId);const reads=loading;
+  await call('undo');assert.equal(active,false);assert.equal(scene.objects.length,1);
+  await call('redo');assert.equal(active,true);assert.equal(loading,reads);assert.equal(scene.find(fire.objectId).type,'flame-emitter');
+  const extra=await add('flame-emitter');assert.notEqual(extra.objectId,fire.objectId);
+  const inlet=await add('water-emitter');assert.equal(water[0].id,inlet.objectId);
+  await call('undo');assert.equal(disposed,1);assert.equal(active,true);await call('redo');
+  const save=await call('save',{camera:view,saveAs:true,name:'authored'});
+  const {planSceneRestore}=await import('../scene-persistence-core.js');
+  const plan=planSceneRestore(save.document);
+  savedDocument=save.document;
+  assert.equal(plan.composition.flame.presetId,presetId);
+  assert.deepEqual(plan.flameSources.map(s=>s.id),[fire.objectId,extra.objectId]);
+  assert.equal(plan.objects.find(r=>r.id===inlet.objectId).localLiquidEmitter.mode,'continuous');
+  assert.equal(scene.find(cube.objectId).object,root);
+  await call('remove',{id:extra.objectId});await call('undo');assert.ok(scene.find(extra.objectId));
+ }finally{await f.shell.retire(f.ctx);}
+ const fresh=fixture({document:savedDocument,createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'cleared.kaminos.json'})})});
+ const run=(key,input={})=>fresh.shell.commands['scene.'+key](input,fresh.ctx);
+ try{
+  await fresh.shell.initialize(fresh.ctx);await fresh.shell.prepareVolume({volume,context:fresh.ctx});await fresh.shell.attachVolume({volume,context:fresh.ctx});
+  const scene=fresh.shell.ordinary.workingScene;
+  const [cube,first,extra,inlet]=scene.objects.map(o=>o.id);
+  assert.equal((await run('editorState')).ui.history.undoCount,0);
+  await run('remove',{id:extra});
+  await run('group',{ids:[cube,first]});
+  const group=structuredClone(scene.groups);
+  const waterOnly=await run('remove',{id:first});
+  assert.equal(active,false);assert.deepEqual(waterOnly.ui.fields.map(f=>f.id),['water-field']);
+  assert.deepEqual(scene.objects.map(o=>o.id),[cube,inlet]);
+  const dry=await run('remove',{id:inlet});assert.equal(dry.ui.fields.length,0);
+  const cleared=await run('save',{camera:view,saveAs:true,name:'cleared'});
+  const {planSceneRestore}=await import('../scene-persistence-core.js');
+  const empty=planSceneRestore(cleared.document);
+  assert.ok(!empty.composition&&!empty.localLiquid);assert.deepEqual(empty.objects.map(o=>o.id),[cube]);
+  await run('undo');assert.equal(water[0].id,inlet);
+  const reads=loading;
+  await run('undo');assert.equal(active,true);assert.equal(loading,reads);
+  assert.deepEqual(scene.objects.map(o=>o.id),[cube,first,inlet]);
+  assert.deepEqual(scene.groups,group);
+  await run('redo');assert.equal(active,false);await run('undo');
+  const copy=await run('duplicate',{id:inlet});assert.notEqual(copy.objectId,inlet);
+  assert.equal(scene.find(copy.objectId).localLiquidEmitter.mode,'continuous');
+  await run('undo');assert.equal(scene.objects.length,3);
+ }finally{await fresh.shell.retire(fresh.ctx);}
+});
+
+test('finite water preview tracks shared release sampling through membership edits and reopen',async()=>{
+ const {createSceneWorkerFireResources}=await import('../scene-worker-fire-resources.mjs');
+ const {authoredMlsSetup}=await import('../authored-mls-water.mjs');
+ const createDomain=input=>({...createSceneWorkerFireResources({...input,readFlameControls:()=>({}),applyFlameControls(){}},{
+  settingsLoader:{async prepare(){return null;}},
+ }),createFireLightReceiver:base=>({outputNode:base})});
+ const view={position:[3,4,5],target:[0,0,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const volume={setSceneCompositionPresentation(){},setVolumePrimitives(){},restoreWorldFrame(){},relocateOrdinaryDomain(){},isActive:()=>false,setActive:async()=>{}};
+ const open=async document=>{
+  const f=fixture({document,createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'finite.kaminos.json'})})});
+  await f.shell.initialize(f.ctx);await f.shell.prepareVolume({volume,context:f.ctx});await f.shell.attachVolume({volume,context:f.ctx});
+  return f;
+ };
+ let setup;
+ const check=(f,n)=>{
+  const {objects}=f.shell.ordinary.workingScene,records=objects.map(row=>f.shell.ordinary.authored.records.serialize(row));
+  const release=authoredMlsSetup(records,setup);
+  const previews=objects.map(row=>row.object.getObjectByName('Initial water particles'));
+  assert.equal(previews.length,n);
+  assert.equal(previews.reduce((sum,p)=>sum+p.count,0),release.initialCount);
+  for(const p of previews)assert.ok(Math.abs(p.userData.spacing-release.waterSampling.spacing)<1e-10);
+  return previews.map(p=>p.count);
+ };
+ const f=await open(),call=(key,input={})=>f.shell.commands['scene.'+key](input,f.ctx);
+ try{
+  await call('addObject',{kind:'water-volume',camera:view});
+  setup=(await call('save',{camera:view,saveAs:true,name:'initial'})).document.localLiquid;
+  const one=check(f,1);
+  const second=await call('addObject',{kind:'water-volume',camera:{...view,target:[.6,0,0]}});
+  const two=check(f,2);
+  await call('remove',{id:second.objectId});assert.deepEqual(check(f,1),one);
+  await call('undo');assert.deepEqual(check(f,2),two);
+  await call('redo');assert.deepEqual(check(f,1),one);await call('undo');
+  const saved=await call('save',{camera:view,saveAs:true,name:'finite'}),fresh=await open(saved.document);
+  try{assert.deepEqual(check(fresh,2),two);}finally{await fresh.shell.retire(fresh.ctx);}
+ }finally{await f.shell.retire(f.ctx);}
 });

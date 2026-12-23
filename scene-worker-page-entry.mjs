@@ -1,3 +1,4 @@
+import {installWorkerAddMenu} from './scene-worker-add-menu.mjs';
 import * as THREE from './lib/three.webgpu.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {installSceneWorkerAssetsDrawer} from './scene-worker-assets-page.mjs';
@@ -60,13 +61,15 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   window.kaminosWorkspace=workspace;workspace.setWorkbenchInspector(true);window.kaminosFrameSelected=owner.frameSelected;
   window.selectSceneField=id=>owner.editor.select([id]).catch(error=>report(error.message));
   for(const tab of document.querySelectorAll('.tab'))tab.addEventListener('click',()=>tab.dataset.tab==='generate'?window.kaminosAssets.open('generate'):setActiveTab(tab.dataset.tab));
-  for(const selector of ['#authoring-box','#authoring-duplicate','#authoring-delete','#authoring-group-selection','#authoring-presets button','#authoring-gizmo-slot button','#selection-orientation','#selection-pivot','#viewport-studio-look-select','#authoring-viewport-settings input','#authoring-object-tools button','#authoring-transform-slot button','#scene-add-menu button','#composition-capture','button[onclick="exportGLB()"]'])for(const control of document.querySelectorAll(selector)){control.disabled=true;control.title='Unavailable in this preview';}
+  for(const selector of ['#authoring-box','#authoring-duplicate','#authoring-delete','#authoring-group-selection','#authoring-presets button','#authoring-gizmo-slot button','#selection-orientation','#selection-pivot','#viewport-studio-look-select','#authoring-viewport-settings input','#authoring-object-tools button','#authoring-transform-slot button','#composition-capture','button[onclick="exportGLB()"]'])for(const control of document.querySelectorAll(selector)){control.disabled=true;control.title='Unavailable in this preview';}
   window.openSavedScene=async()=>{if(document.querySelector('.scene-load-picker'))return;
    try{const choice=await chooseSavedSceneFromLibrary({pickSavedScene,request:fetch,resolveDocument:false});if(choice==='browse'){document.getElementById('scene-file-input').click();return;}if(choice)await owner.editor.openSaved(choice);}catch(error){report(error.message);}};
   const fileInput=document.getElementById('scene-file-input');fileInput.addEventListener('change',()=>{const file=fileInput.files[0];fileInput.value='';if(file)void owner.editor.load(file).catch(error=>report('Scene load failed: '+error.message));});
   window.addEventListener('keydown',event=>{if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]')||!(event.metaKey||event.ctrlKey))return;
    if(event.key.toLowerCase()==='s'){event.preventDefault();void(event.shiftKey?owner.editor.save({saveAs:true,promptName:true}):owner.editor.save());}
    if(event.key.toLowerCase()==='o'){event.preventDefault();void window.openSavedScene();}});
+  const menu=installWorkerAddMenu({document,owner,assets:window.kaminosAssets,report});
+  window.addEventListener('pagehide',()=>menu.dispose(),{once:true});
   await owner.start();
   // Discovery and optional experiment activation follow the admitted viewport.
   // A failed catalogue fetch must leave the scene usable.

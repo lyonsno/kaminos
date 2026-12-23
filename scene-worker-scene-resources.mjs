@@ -1,3 +1,5 @@
+import {syncWorkerSpot,constructWorkerObject,ordinaryObjectType} from './scene-worker-objects.mjs';
+import {checkedSceneLightRecord} from './scene-spot-light.mjs';
 import {createSceneAppearanceResources,SCENE_HDR_PRESETS} from './scene-appearance-resources.mjs';
 import {createSceneAOState} from './scene-ao-state.mjs';
 import {createSceneEnvironmentState} from './scene-environment-state.mjs';
@@ -65,6 +67,13 @@ export function createSceneWorkerSceneResources(context){
  const visible=id=>sceneItemVisible(id,editorDisplay.hiddenIds,workingScene);
  const roots=()=>[scene,...workingScene.retainedObjects().map(e=>e.object),...workingScene.suspendedObjects().map(e=>e.object)];
  function disposeRoot(root){
+  if(root.userData?.kaminosSceneObject?.type==='light'||root.isLineSegments){
+   const spot=root.getObjectByProperty('isSpotLight',true);
+   if(spot){
+    if(lightingPreparation&&!retiring&&!presentationHeld)lightingPreparation.deferDisposal(()=>spot.dispose());
+    else spot.dispose();
+   }
+  }
   materials?.releaseObject(root);beautyLods?.release(root);giProxies?.release(root);
   disposeOwnedSceneTree(root,roots(),[scene.environment,scene.background]);pendingRoots.delete(root);
  }
@@ -175,7 +184,7 @@ export function createSceneWorkerSceneResources(context){
   get bloom(){return sceneBloom;},decorateOutput:node=>selection.output(node),
   get lightingPreparation(){return lightingPreparation;},get surfaceLighting(){return lighting()?.sceneGI.surfaceLighting;},
   get output(){return output;},get coordinator(){return coordinator;},readSettings:settings,get editorDisplay(){return editorDisplay;},applySettings,visible,
-  get startup(){return startup;},
+  get sources(){return domains?.authoring?.sources;},get startup(){return startup;},
   readBounds(){const box=new THREE.Box3();for(const row of workingScene.objects)if(row.object&&row.type!=='light'&&row.type!=='camera')box.expandByObject(row.object);return box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()};},
   rebuildDisplay:()=>display.rebuild(),registerSceneObject:(...args)=>authored.registerSceneObject(...args),
   setArrival(patch){arrival={...arrival,...structuredClone(patch)};replanAppearance();},
@@ -214,10 +223,15 @@ export function createSceneWorkerSceneResources(context){
     authored=createAuthoredSceneRuntime({scene,workingScene,readers:{transform:sceneObjectTransformState,materials:object=>materials.withSource(object,()=>getMaterialStateForObject(object)),...domains.recordReaders},
      roots:{...domains.roots,prepare(entry){if(entry.giProxy){const task=entry.giProxy.enabled?giProxies.select(entry.object,entry.giProxy.selection):giProxies.disable(entry.object,{retainLevels:true});Promise.resolve(task).catch(()=>{});}domains.roots?.prepare?.(entry);},restore(entry,record){restoreAuthoredSceneRecord(entry,record,{transform:applySceneObjectTransformState,materials:applyMaterialStateToObject,...domains.restoreOperations});domains.roots?.restore?.(entry,record);materials.sync();},dispose(root){domains.roots?.dispose?.(root);disposeRoot(root);}},
      membership:{...domains.membership,
-      prepareRecord:record=>{if(record.type!=='glb')throw Error('Detached reconstruction is not mounted for '+record.type);return prepareMesh(record);},
+      prepareRecord:record=>prepareMesh(record),
       prepareMutation:run=>authoring.prepare(run),commitMutation:run=>authoring.commit(run)},
      replacement:{...domains.replacement,context:{...domains.replacement?.context,retire:async()=>{await queue()?.onSubmittedWorkDone();await domains.replacement?.context?.retire?.();}}},
-     assertRecordSupported(record,loaders){if(record.type==='glb')return;return domains.assertRecordSupported(record,loaders);},
+     assertRecordSupported(record,loaders){if(record.type==='glb')return;
+      if(ordinaryObjectType(record.type)){
+       if(record.surface?.fieldBinding)throw Error('Flame-bound surface response requires the standard editor');
+       return;
+      }
+      return domains.assertRecordSupported(record,loaders);},
      createLoaders({registerSceneObject}){
       const show=createSceneGlbLoader({GLTFLoader,workingScene,readScene:()=>scene,readAssetBytes:services.readAssetBytes??readAssetBytes,
        shouldClearSceneForImport:options=>options.clear===true,clearScene:()=>authored.lifecycle.clear(),resolveAssetArrivalMode,loadingTelemetry:telemetry,
@@ -225,21 +239,53 @@ export function createSceneWorkerSceneResources(context){
        prepareArrivedMeshMaterials,applyAssetArrival:(root,mode)=>{pendingRoots.add(root);if(mode)throw Error('Fresh asset placement needs its ordinary geometry arrival service');return null;},
        registerSceneObject:(root,...args)=>{pendingRoots.delete(root);return registerSceneObject(root,...args);},
        ...services.glbOptions});
+      function detached(record){
+       const root=constructWorkerObject(THREE,record);
+       let attached=false;
+       return {
+        root,
+        commit(){
+         registerSceneObject(root,record,{activate:false});
+         scene.add(root);attached=true;return root;
+        },
+        dispose(){if(!attached)disposeRoot(root);},
+       };
+      }
+      function loadObject(record,options){
+       options.context?.assertCurrent();
+       const item=detached(record);
+       try{return item.commit();}finally{item.dispose();}
+      }
       prepareMesh=async record=>{
        const ctx=authoring.constructionContext();
+       if(ordinaryObjectType(record.type)){
+        const item=detached(record);
+        try{await prepareNavigationGeometry(item.root);ctx.assertCurrent();return item;}
+        catch(error){item.dispose();throw error;}
+       }
+       if(record.type!=='glb'&&ordinary.sources)return ordinary.sources.prepareRecord(record,ctx);
+       if(record.type!=='glb')throw Error('Detached reconstruction is not mounted for '+record.type);
        const prepared=await show.prepare(record.source,{clear:false,normalize:false,activate:false,returnAsset:true,metadata:record,signal:ctx.signal,isCurrent:()=>{try{ctx.assertCurrent();return true;}catch{return false;}}});
        try{await prepareNavigationGeometry(prepared.root);ctx.assertCurrent();
         return {commit:()=>prepared.commit().root,dispose:()=>prepared.dispose()};
        }catch(error){prepared.dispose();throw error;}
       };
-      return {...domains.loaders,glb:(record,options)=>show(record.source,{...options,clear:false,normalize:false,metadata:record})};
+      return {...domains.loaders,procedural:loadObject,light:loadObject,camera:loadObject,glb:(record,options)=>show(record.source,{...options,clear:false,normalize:false,metadata:record})};
      }});
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
      async beforeReplace(data,plan,meta){authoring?.clear();applySettings(data,meta.context);return domains.document.beforeReplace(data,plan,meta);},
      async afterReplace(data,plan,meta){materials.write(plan.materialLibrary??{recipes:[],bindings:[]});await giProxies.whenIdle();await Promise.all(workingScene.objects.map(row=>prepareNavigationGeometry(row.object)));current(meta.context);await domains.document.afterReplace(data,plan,meta);appearance.applyEnvironment();documentTemplate=structuredClone(data);},
      documentServices:{post:services.postSceneDocument??(body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body})),restoreUrl:(_data,filename,address)=>savedSceneLocation(address.href,filename),readAddress:()=>{const url=new URL(payload.location?.href??payload.location);return {href:url.href,origin:url.origin,search:url.search,hash:url.hash};},...domains.documentServices}});
-    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),checkTransform:(row,pose)=>{if(!domains.authoring?.checkTransform)throw Error('Transform owner is not mounted: '+row.type);domains.authoring.checkTransform(row,pose);}});
+    authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),transformed(row){
+     if(row.type==='light')syncWorkerSpot(row.object,row.light);
+     else domains.authoring?.transformed?.(row);
+    },checkTransform:(row,pose)=>{
+     if(ordinaryObjectType(row.type)){
+      if(row.type==='light')checkedSceneLightRecord({...row,transform:pose});
+      return;
+     }
+     if(!domains.authoring?.checkTransform)throw Error('Transform owner is not mounted: '+row.type);domains.authoring.checkTransform(row,pose);}});
     await domains.initialize(ctx);current(ctx);
     if(startup.startupDefaults.defaults){assertOrdinarySupport(startup.startupDefaults.defaults,{});applySettings(startup.startupDefaults.defaults,ctx);await domains.applyPreferences?.(startup,ctx);}
     replanAppearance();await appearance.initialize(ctx);current(ctx);
