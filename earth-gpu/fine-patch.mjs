@@ -30,11 +30,14 @@ function runWorker(plan,signal,output,progress){
  });
 }
 
-export function createFinePatch({capture,display,changed,solve=runFineWorker,automatic=false}){
- const groups=new Map(),unfinished=new Set();
+export function createFinePatch({capture,display,changed,solve=runFineWorker,automatic=false,checkpoint}){
+ const groups=new Map(checkpoint?.groups.map(group=>[group.body,group]));
+ const unfinished=new Set(checkpoint?.unfinished);
+ if(groups.size)display([...groups.values()]);
  let active=null,last=null;
  function read(){
-  return {phase:active?.phase??last?.phase??'idle',cachedParents:groups.size,
+  // The automatic scheduler can retry rejected parents while the tray is paused.
+  return {phase:active?.phase??last?.phase??(automatic&&unfinished.size?'changed':'idle'),cachedParents:groups.size,
    ...(automatic?{retryParents:unfinished.size}:{}),last};
  }
  async function execute(task,tool){
@@ -102,7 +105,10 @@ export function createFinePatch({capture,display,changed,solve=runFineWorker,aut
   last=null;
   changed();
  }
- return {refine,read,reset,wait:()=>active?.done,history:()=>[...groups.values()],snapshot(coarse){
+ const history=()=>[...groups.values()];
+ return {refine,read,reset,wait:()=>active?.done,history,
+  checkpoint:()=>({groups:history(),unfinished:[...unfinished]}),
+  snapshot(coarse){
   const saved=[...groups.values()];
   const state=resumeFinePatch(coarse,saved),current=new Set(state.current);
   return {...read(),...state,groups:saved.map(g=>({...g,children:g.children.map(c=>({

@@ -1,3 +1,4 @@
+import {mountEarthPanel,EARTH_SCHEMA,PHYSICS_SCHEMA,checkSavedEarth,checkContinuation} from './grist-bench.mjs';
 import {createFinePatch} from '../earth-gpu/fine-patch.mjs';
 import {createWorkedInspection} from './grist-worked-inspection.mjs';
 import {readGritBindings} from '../earth-gpu/worked-earth-integral.mjs';
@@ -5,12 +6,12 @@ import {readClayBonds} from '../earth-gpu/clay-state.mjs';
 import {MIXING_RECIPE} from '../earth-gpu/mixing-recipe.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 import {makeRegionState,regionSummary} from '../earth-gpu/regions.mjs';
-import {createRegionSolver,MAX_CONNECTEDNESS} from '../earth-gpu/region-solver.mjs';
+import {createRegionSolver,MAX_CONNECTEDNESS,savedVector} from '../earth-gpu/region-solver.mjs';
 import {installGristTrackpadGrip} from './grist-trackpad-input.mjs';
 import {createPacketView} from '../earth-gpu/packet-view.mjs';
 export default {id:'grist-regions',title:'Grist — two connected material regions',create:createGristRegions};
 
-export async function createGristRegions({host,inputs={},record,updateInputs},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
+export async function createGristRegions({host,inputs={},record,updateInputs,checkpoint,bench},{slab=false,trackpad=false,compaction=false,mixing=false,worked=false}={}){
  const largeWorked=worked&&inputs.largeWorked===true;
  const deepWorked=worked&&inputs.deepWorked===true;
  const clodPair=worked&&inputs.clodPair===true;
@@ -24,9 +25,20 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  const source=worked?'grist-worked-earth':mixing?'grist-mixing':compaction?'grist-compaction':trackpad?'grist-trackpad':slab?'grist-peel':'grist-regions';
  const width=state.width*100,depth=state.depth*100;
  const footprint=slab||compaction?Math.max(width,depth)/2.6:1;
- const session=await host.scene.open(),renderer=host.scene.renderer(),device=renderer.backend.device;
- let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,ui,css,uiDocument,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
+ let session,renderer,device;
+ let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,panel,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
  let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
+ let restoredStep=checkpoint?.step??null,preparedLift=false;
+ let saving=false,saveError=null,leaveButton,discardButton,releaseButton,discard=false;
+ if(checkpoint){
+  paused=true;
+  gripGain=checkpoint.physics.controls.gripGain;
+  packingVisible=checkpoint.packingVisible;
+  // Leave lastFineStep unset. The last physical tick may have invalidated
+  // accepted detail before the next automatic check, even with no retries.
+  autoPose=checkpoint.autoPose;
+  autoPosition=checkpoint.autoPosition;
+ }
  const materialDrags=[],materialFields=[];
  const root=new THREE.Group();root.name=clay?'Earth with damp clay':worked?'Worked earth':mixing?'Earth mixture':compaction?'Loose earth bed':slab?'Peelable material slab':'Two connected material regions';root.scale.setScalar(100);
  const toolRadius=compaction?.0034:.0022;
@@ -59,11 +71,26 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  }
 
  const hold=new THREE.Mesh(new THREE.BoxGeometry(.13,.13,slab?size*state.patchPitch[1]*100:.85),jawMaterial);hold.name='Fixed left edge';hold.position.set(slab?-size*state.patchPitch[0]*50:-.75,.03,0);
+ const objects={root,tray,tool,...(clodPair?{grip}:{})};
+ function objectPoses(){
+  return Object.fromEntries(Object.entries(objects).map(([name,object])=>[name,{
+   position:object.position.toArray(),quaternion:object.quaternion.toArray(),scale:object.scale.toArray(),
+  }]));
+ }
+ function applyPoses(poses){
+  for(const [name,object] of Object.entries(objects)){
+   for(const [key,n] of [['position',3],['quaternion',4],['scale',3]]){
+    const values=poses[name]?.[key];
+    if(!savedVector(values,n))throw Error('Invalid saved '+name+' '+key);
+    object[key].fromArray(values);
+   }
+  }
+ }
  let toolAsset,gripAsset;
  const toolPose=()=>{root.updateMatrixWorld(true);tool.updateMatrixWorld(true);const p=root.worldToLocal(tool.getWorldPosition(new THREE.Vector3())),s=tool.getWorldScale(new THREE.Vector3()).x/root.getWorldScale(new THREE.Vector3()).x;return {position:p.toArray(),radius:toolRadius*100*s};};
  const gripDelta=()=>grip.position.clone().sub(gripStart).multiplyScalar(.01).toArray();
  const frame=()=>{
-  session.setView(clodPair?{position:[1.75,1.80,2.10],target:[0,.40,0],fov:35}:deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
+  session.setView(clodPair?{position:[1.75,1.63,2.10],target:[0,.13,0],fov:45}:deepWorked?{position:[2.83,5.82,3.52],target:[0,1.40,0],fov:35}:
    {position:[2.5*footprint,(compaction?2.6:1.9)*footprint,3.1*footprint],target:[0,.22,0],fov:35});
   return read();
  };
@@ -71,7 +98,8 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
   slabSize:size,notch:slab?state.notch:null,tool:toolPose(),gripDelta:gripDelta(),
   ...(compaction?{packingVisible}:{}),
   ...(mixing?{ingredients:state.ingredients,refinement:refinement?.read()}:{}),
-  ...(worked?{inspection:inspection?.read(),preview:view?.read(),view:session.readView()}:{}),
+  ...(clodPair?{gripHeld:gripGain!==0}:{}),
+  ...(worked?{bench:{restoredStep,saving,saveError},inspection:inspection?.read(),preview:view?.read(),view:session.readView()}:{}),
   ...(trackpad?{gripInput:directGrip?.read(),gripGain}:{}),
   limits:worked?'Compactable clods with breakable interfaces and contact-dependent grit attachment.':mixing?'Detachable grains and crumbs over a compactable cohesive bed.':compaction?'One continuous matrix, retained local pore closure and analytical grit.':slab?'Breakable patch boundaries; each patch retains its own material history.':'Fixed two-region yielding-lattice surrogate; fine particles have compliant local response.',
   adapter:renderer.backend.adapter?.info??device.adapterInfo??null});
@@ -89,13 +117,20 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
  function requiresPageRecovery(){return Boolean(solver?.read().failure);}
  function update(){
   const inspecting=inspection?.active(),integral=inspection?.read();
+  const blocked=saving||restarting||manualStep;
+  if(leaveButton)leaveButton.disabled=blocked||integral.phase==='preparing'||integral.phase==='closing';
+  if(discardButton)discardButton.hidden=!saveError||saving;
+  if(releaseButton){
+   releaseButton.disabled=blocked||Boolean(inspecting)||gripGain===0;
+   releaseButton.textContent=gripGain===0?'Released':'Release grip';
+  }
   if(inspectButton){
    inspectButton.textContent=integral.phase==='preparing'?'Cancel inspection':inspecting?'Back to shaping':'Inspect integral';
-   inspectButton.disabled=restarting||integral.phase==='closing'||Boolean(solver?.read().failure&&!inspecting);
+   inspectButton.disabled=blocked||integral.phase==='closing'||Boolean(solver?.read().failure&&!inspecting);
   }
-  if(playButton){playButton.disabled=Boolean(inspecting);playButton.textContent=paused?'Play':'Pause';}
+  if(playButton){playButton.disabled=blocked||Boolean(inspecting);playButton.textContent=paused?'Play':'Pause';}
   if (resetButton) {
-   resetButton.disabled=restarting||Boolean(inspecting);
+   resetButton.disabled=blocked||Boolean(inspecting);
    resetButton.textContent=restarting?'Restarting…':requiresPageRecovery()?'Reload page':'Start again';
   }
   const fine=refinement?.read();
@@ -104,9 +139,10 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    refineButton.disabled=restarting||refining||Boolean(solver?.read().failure);
    refineButton.textContent=refining?'Refining…':'Refine near tool';
   }
-  for(const input of materialFields)input.disabled=Boolean(inspecting);
-  if(packingButton){packingButton.disabled=Boolean(inspecting);packingButton.textContent=packingVisible?'Hide packing':'Show packing';packingButton.setAttribute('aria-pressed',String(packingVisible));}
+  for(const input of materialFields)input.disabled=blocked||Boolean(inspecting);
+  if(packingButton){packingButton.disabled=blocked||Boolean(inspecting);packingButton.textContent=packingVisible?'Hide packing':'Show packing';packingButton.setAttribute('aria-pressed',String(packingVisible));}
   if (!status) return;
+  if(saving||saveError){status.textContent=saving?'Saving Earth in this browser…':'Save failed · '+saveError;return;}
   if(integral?.failure){status.textContent=integral.failure;return;}
   if(integral?.phase==='preparing'){
    const progress=integral.progress;
@@ -138,6 +174,13 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
     : 'Drag the corner grip to peel.';
    return;
   }
+  if(!failure&&clodPair&&gripGain===0){status.textContent=paused?'Grip released · Play to let the clods settle.':'Grip released · the clods are free to settle.';return;}
+  if(!failure&&restoredStep!==null&&paused&&solver.read().steps===restoredStep&&!packingVisible){
+   status.textContent='Restored step '+restoredStep+(clodPair?' · grip held':'')+' · Play to continue.';return;
+  }
+  if(!failure&&preparedLift&&paused&&solver.read().steps===122){
+   status.textContent='Pressed and lifted · grip held · ochre marks the lower clod.';return;
+  }
   if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':clodPair?'Press the upper edge down, then lift it. Ochre marks the lower clod.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
   if(!failure&&mixing&&refining){status.textContent='Solving fine material near the tool. The tray stays live.';return;}
   if(!failure&&mixing&&fine?.last&&!packingVisible){status.textContent=fine.last.message;return;}
@@ -157,7 +200,9 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    await solver.wait();
    if(disposed) return;
    solver.restart();
+   restoredStep=null;preparedLift=false;
    setGripGain(1);
+   if(clodPair)grip.visible=true;
    if(!compaction||clodPair)moveGrip(gripStart);
    tool.position.copy(toolStart);
    tool.quaternion.identity();
@@ -225,45 +270,113 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    await solver.wait();
    session.redraw();
    return read();
-  }finally{manualStep=false;}
+  }finally{manualStep=false;if(panel)update();}
  }
- const ops={restart,...(worked?{
+ async function saveSpecimen(){
+  if(discard)return;
+  if(restarting||manualStep||saving||disposed)throw Error('Let the current Earth edit finish');
+  saving=true;saveError=null;update();
+  try{
+   const frozen=inspection.checkpoint(),poses=objectPoses(),camera=session.readView();
+   await refinement.wait()?.catch(()=>{});
+   const {physicalSteps,controls,solverSettings,lastTool,floats,tets,linkWords}=await solver.capture();
+   const specimen={schema:EARTH_SCHEMA,inputs,step:physicalSteps,view:camera,objects:poses,
+    packingVisible,autoPose,autoPosition,fine:refinement.checkpoint(),inspection:frozen,
+    physics:{schema:PHYSICS_SCHEMA,physicalSteps,controls,solverSettings,lastTool,floats,tets,linkWords}};
+   checkSavedEarth(specimen);checkContinuation(specimen);
+   await bench.write(specimen);
+   return {step:physicalSteps,integral:Boolean(frozen)};
+  }catch(error){
+   saveError=error.message||String(error);
+   throw error;
+  }finally{saving=false;update();}
+ }
+ function clearReleasedSelection(){
+  const selection=window.kaminosSelection;
+  if(selection?.read().ids.includes(gripAsset.id))selection.clear();
+ }
+ // A direct setup for the same press and lift as the contact experiment.
+ // Only the fresh link performs this gesture. Returning uploads the saved state.
+ async function prepareLift(){
+  let last=0;
+  for(const [target,count] of [[0,8],[-.001,20],[-.001,16],[0,12],[.0028,36],[.005,30]]){
+   for(let i=1;i<=count;i++){
+    grip.position.copy(gripStart);
+    grip.position.y+=(last+(target-last)*i/count)*100;
+    await advance();
+   }
+   last=target;
+  }
+  host.scene.refreshPresentation(gripAsset);
+ }
+ function releaseGrip(){
+  solver.control({gripGain:0});
+  setGripGain(0);
+  grip.visible=false;
+  clearReleasedSelection();
+  session.redraw();update();
+  return read();
+ }
+ const ops={restart,...(clodPair?{releaseGrip}:{}),...(worked?{
+  saveSpecimen,
   inspectIntegral:values=>{
    if(restarting||manualStep)throw Error('Let the current material edit finish before inspection');
    return inspection.inspect(values);
   },
-  returnToShaping:()=>inspection.close(),
+  returnToShaping:()=>{saveError=null;return inspection.close();},
   material(values){
    if(inspection.active())throw Error('Return to shaping to tune the mixture');
+   if(Object.keys(values).some(key=>!['pickup','breakability','clayCohesion'].includes(key)))throw Error('Unknown mixture control');
    solver.control(values);
-   if(clay&&values.clayCohesion!==undefined)updateInputs?.({...inputs,clayCohesion:values.clayCohesion});
+   for(const field of materialFields){
+    const key=field.dataset.key;
+    if(values[key]!==undefined&&field.valueAsNumber!==values[key])field.value=String(values[key]);
+   }
+   if(!checkpoint&&clay&&values.clayCohesion!==undefined)updateInputs?.({...inputs,clayCohesion:values.clayCohesion});
    record({kind:'grist.material',value:values});return read();
   },
- }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),pause(value){if(typeof value!=='boolean')throw Error('Boolean pause required');paused=value;record({kind:'grist.pause',value});update();return read();},connection(value){solver.control({strength:value});record({kind:'grist.connection',value});return read();},tool({position,radius}={}){if(position){if(position.length!==3||!position.every(Number.isFinite))throw Error('Finite tool position required');tool.position.fromArray(position.map(x=>x*100));}if(radius!==undefined){if(!(radius>0&&Number.isFinite(radius)))throw Error('Positive radius required');tool.scale.setScalar(radius/toolRadius);}host.scene.refreshPresentation(toolAsset);record({kind:'grist.tool',value:toolPose()});return read();},grip(value){if(compaction&&!clodPair)throw Error('The compaction bed uses the forming tool');if(value.length!==3||!value.every(Number.isFinite))throw Error('Finite grip displacement required');moveGrip(new THREE.Vector3(...value).multiplyScalar(100).add(gripStart));return read();},advance,async snapshot(){const s=await solver.capture();
+ }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),pause(value){if(typeof value!=='boolean')throw Error('Boolean pause required');paused=value;record({kind:'grist.pause',value});update();return read();},connection(value){solver.control({strength:value});record({kind:'grist.connection',value});return read();},tool({position,radius}={}){if(position){if(position.length!==3||!position.every(Number.isFinite))throw Error('Finite tool position required');tool.position.fromArray(position.map(x=>x*100));}if(radius!==undefined){if(!(radius>0&&Number.isFinite(radius)))throw Error('Positive radius required');tool.scale.setScalar(radius/toolRadius);}host.scene.refreshPresentation(toolAsset);record({kind:'grist.tool',value:toolPose()});return read();},grip(value){if(gripGain===0)throw Error('The grip was released');if(compaction&&!clodPair)throw Error('The compaction bed uses the forming tool');if(value.length!==3||!value.every(Number.isFinite))throw Error('Finite grip displacement required');moveGrip(new THREE.Vector3(...value).multiplyScalar(100).add(gripStart));return read();},advance,async snapshot(){const s=await solver.capture();
   const connections=s.connections.map((_,index)=>{
    const offset=(s.attachments.length+index)*16;
    return {rest:s.linkWords[offset+13],damage:s.linkWords[offset+14]};
   });return {...s,...(refinement?{fine:refinement.snapshot(s)}:{}),floats:Array.from(s.floats),tets:Array.from(s.tets),triangles:Array.from(s.triangles),ties:Array.from(s.ties),linkWords:Array.from(s.linkWords),connections,...(worked?{gritBindings:readGritBindings(s)}:{}),...(clay?{clayBonds:readClayBonds(s)}:{}),solver:solver.read()};},frame};
  try{
+  if(checkpoint){applyPoses(checkpoint.objects);grip.visible=gripGain!==0;}
+  session=await host.scene.open();
+  renderer=host.scene.renderer();
+  device=renderer.backend.device;
   view=createPacketView(renderer,{...state,grainCount:state.mineralCount,packetCount:state.sampleCount+state.crumbCount});root.add(view.group);
-  solver=await createRegionSolver({device,state,bodyBuffer:view.bodyBuffer,tetBuffer:view.tetBuffer,linkBuffer:view.linkBuffer,iterations:6,dt:1/480});
-  if(clay&&inputs.clayCohesion!==undefined)solver.control({clayCohesion:inputs.clayCohesion});
+  solver=await createRegionSolver({device,state,checkpoint:checkpoint?.physics,bodyBuffer:view.bodyBuffer,tetBuffer:view.tetBuffer,linkBuffer:view.linkBuffer,iterations:6,dt:1/480});
+  if(!checkpoint&&clay&&inputs.clayCohesion!==undefined)solver.control({clayCohesion:inputs.clayCohesion});
   if(mixing)refinement=createFinePatch({
    capture:()=>solver.capture(),
    display:groups=>{view.setFinePatch(groups);if(!disposed)session.redraw();},
-   changed:update,automatic:worked,
+   changed:update,automatic:worked,checkpoint:checkpoint?.fine,
   });
   if(worked)inspection=createWorkedInspection({
-   host,session,record,root,tray,tool,grip:clodPair?grip:null,capture:()=>solver.capture(),
+   host,session,record,root,tray,tool,grip:clodPair?grip:null,
+   capture:async()=>{await refinement.wait()?.catch(()=>{});return solver.capture();},
    history:()=>refinement.history(),changed:update,
   });
   await session.attach(root,{owned:true,metadata:{label:root.name,source:'kaminos:'+source,type:'experiment'}});await session.attach(tray,{owned:true,metadata:{label:'Material tray',source:'kaminos:grist-tray',type:'experiment'}});if(!compaction)await session.attach(hold,{owned:true,metadata:{label:hold.name,source:'kaminos:grist-hold',type:'experiment'}});
-  toolAsset=await session.attach(tool,{owned:true,metadata:{label:tool.name,source:'kaminos:grist-forming-tool',type:'experiment'}});if(!compaction||clodPair)gripAsset=await session.attach(grip,{owned:true,presentation:trackpad,metadata:{label:grip.name,source:'kaminos:grist-grip',type:'experiment'}});ops.frame();
+  toolAsset=await session.attach(tool,{owned:true,metadata:{label:tool.name,source:'kaminos:grist-forming-tool',type:'experiment'}});if(!compaction||clodPair)gripAsset=await session.attach(grip,{owned:true,presentation:trackpad,metadata:{label:grip.name,source:'kaminos:grist-grip',type:'experiment'}});
+  if(checkpoint){
+   view.packing(packingVisible);
+   session.setView(checkpoint.view);
+   if(clodPair&&gripGain===0)clearReleasedSelection();
+   if(checkpoint.inspection)await inspection.reopen(checkpoint.inspection);
+  }else{
+   ops.frame();
+   if(clodPair&&inputs.lifted===true){
+    paused=true;
+    await prepareLift();preparedLift=true;
+   }
+  }
   if (trackpad) directGrip=installGristTrackpadGrip({
    canvas:renderer.domElement,camera:host.scene.viewportCamera(),grip,occluders:[tray,hold],
    admit:()=>!restarting&&host.scene.admitsViewportGrip(),move:moveGrip,setGain:setGripGain,changed:update,
   });
-  stop=session.onFrame(()=>{if(disposed)return;try{if(!restarting&&!manualStep&&!inspection?.active()){
+  stop=session.onFrame(()=>{if(disposed)return;try{if(!saving&&!restarting&&!manualStep&&!inspection?.active()){
    if(!paused){
     const pose=toolPose();
     solver.control({gripDelta:gripDelta(),gripGain});
@@ -272,10 +385,20 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    }
    if(worked)refreshFine();
   }if(++frames%15===0)update();const f=solver.read().failure;if(f){failure=f;paused=true;update();}}catch(e){failure=e.message;paused=true;update();}});
-  return {read,operations:ops,mount({document,invoke}){uiDocument=document;css=document.createElement('style');css.textContent='body.grist-region-study{grid-template-columns:0 minmax(0,1fr) 316px!important}body.grist-region-study #experiment-instruments{display:none!important}.grist-region-tools{position:absolute;bottom:85px;left:18px;z-index:40;color:#eee;background:#24271fdc;padding:9px 12px;border-radius:9px;font:13px system-ui;max-width:600px}.grist-region-tools button{margin-right:12px;padding:5px 9px}.grist-region-tools input{width:64px;margin:0 8px}.grist-region-tools p{margin:7px 0 0;line-height:1.35}';document.head.append(css);document.body.classList.add('grist-region-study');ui=document.createElement('div');ui.className='grist-region-tools';
-  if(compaction){
-   for(const type of ['pointerdown','click'])ui.addEventListener(type,event=>event.stopPropagation());
+  if(worked){
+   for(const [name,operation] of Object.entries(ops)){
+    ops[name]=value=>{
+     if(saving)throw Error('Earth is being saved');
+     if(inspection.active()&&!['snapshot','saveSpecimen','returnToShaping'].includes(name))
+      throw Error('Return to shaping before changing the tray');
+     return operation(value);
+    };
+   }
   }
+  return {read,operations:ops,beforeLeave:worked?saveSpecimen:undefined,mount({document,invoke,leave}){
+  panel=mountEarthPanel(document,compaction);
+  const {ui}=panel;
+  if(worked)ui.classList.add('grist-bench');
   const play=document.createElement('button');play.textContent=paused?'Play':'Pause';play.onclick=()=>{ops.pause(!paused);play.textContent=paused?'Play':'Pause';};ui.append(play);playButton=play;resetButton=document.createElement('button');resetButton.onclick=()=>{
    if(requiresPageRecovery()) location.reload();
    else void invoke('restart').catch(()=>{});
@@ -290,18 +413,35 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    inspectButton.title='Pause shaping and render finer material across this tray';
    inspectButton.onclick=()=>void invoke(inspection.active()?'returnToShaping':'inspectIntegral').catch(update);
    ui.append(inspectButton);
+   if(clodPair){
+    releaseButton=document.createElement('button');
+    releaseButton.onclick=()=>ops.releaseGrip();
+    ui.append(releaseButton);
+   }
+   if(leave){
+    leaveButton=document.createElement('button');
+    leaveButton.textContent='Save & leave';
+    leaveButton.title='Save this step in this browser. Choose Grist — mix an earth specimen to return.';
+    leaveButton.onclick=()=>void leave().catch(update);
+    discardButton=document.createElement('button');
+    discardButton.textContent='Leave without saving';
+    discardButton.onclick=()=>{discard=true;void leave().catch(update);};
+    ui.append(leaveButton,discardButton);
+   }
+   const mixture=document.createElement('div');mixture.className='mixture';ui.append(mixture);
    const fields=[['Breakability','breakability'],['Grit uptake','pickup']];
    if(clay)fields.push(['Clay cohesion','clayCohesion']);
    for(const [label,key] of fields){
     const row=document.createElement('label'),input=document.createElement('input');
+    input.dataset.key=key;
     row.textContent=label+' ';
     input.type='number';input.min='0';input.max='4';input.step='.05';input.value=String(solver.read()[key]);
     input.setAttribute('aria-label',label);
     input.oninput=()=>{
      const value=input.valueAsNumber;
-     if(Number.isFinite(value)&&value>=0&&value<=4&&!inspection.active())ops.material({[key]:value});
+     if(Number.isFinite(value)&&value>=0&&value<=4&&!saving&&!inspection.active())ops.material({[key]:value});
     };
-    row.append(input);ui.append(row);materialFields.push(input);
+    row.append(input);mixture.append(row);materialFields.push(input);
     materialDrags.push(host.controls.installNumberDrag?.({input,grip:row,step:.05}));
    }
   }else if(mixing){
@@ -325,6 +465,11 @@ export async function createGristRegions({host,inputs={},record,updateInputs},{s
    label.append(select);
    ui.append(label);
   }
-  if(!compaction){const label=document.createElement('label');label.textContent='Connectedness ';const input=document.createElement('input');input.type='number';input.min='0';input.max=String(MAX_CONNECTEDNESS);input.step='.05';input.value=String(solver.read().connectionStrength);input.setAttribute('aria-label','Connectedness');label.title='Above 1, seams tolerate more stretch before damage';input.setAttribute('aria-description',label.title);input.oninput=()=>{const x=input.valueAsNumber;if(Number.isFinite(x)&&x>=0&&x<=MAX_CONNECTEDNESS)ops.connection(x);};label.append(input);ui.append(label);disposeDrag=host.controls.installNumberDrag?.({input,grip:label,step:.05});}status=document.createElement('p');ui.append(status);document.getElementById('viewport').append(ui);update();},async dispose(){disposed=true;stop?.();directGrip?.dispose();disposeDrag?.dispose();for(const handle of materialDrags)handle?.dispose?.();ui?.remove();css?.remove();uiDocument?.body.classList.remove('grist-region-study');await inspection?.dispose();await refinement?.reset();await solver?.wait();solver?.dispose();view?.dispose();tool.geometry.dispose();tool.material.dispose();tray.traverse(o=>o.geometry?.dispose());tray.material.dispose();jawMaterial.dispose();grip.traverse(o=>o.geometry?.dispose());hold.geometry.dispose();await session.dispose();}};
- }catch(e){disposed=true;stop?.();directGrip?.dispose();solver?.dispose();view?.dispose();await session.dispose();throw e;}
+  if(!compaction){const label=document.createElement('label');label.textContent='Connectedness ';const input=document.createElement('input');input.type='number';input.min='0';input.max=String(MAX_CONNECTEDNESS);input.step='.05';input.value=String(solver.read().connectionStrength);input.setAttribute('aria-label','Connectedness');label.title='Above 1, seams tolerate more stretch before damage';input.setAttribute('aria-description',label.title);input.oninput=()=>{const x=input.valueAsNumber;if(Number.isFinite(x)&&x>=0&&x<=MAX_CONNECTEDNESS)ops.connection(x);};label.append(input);ui.append(label);disposeDrag=host.controls.installNumberDrag?.({input,grip:label,step:.05});}status=document.createElement('p');ui.append(status);update();},async dispose(){disposed=true;stop?.();directGrip?.dispose();disposeDrag?.dispose();for(const handle of materialDrags)handle?.dispose?.();panel?.dispose();await inspection?.dispose();await refinement?.reset();await solver?.wait();solver?.dispose();view?.dispose();tool.geometry.dispose();tool.material.dispose();tray.traverse(o=>o.geometry?.dispose());tray.material.dispose();jawMaterial.dispose();grip.traverse(o=>o.geometry?.dispose());hold.geometry.dispose();await session.dispose();}};
+ }catch(e){
+  disposed=true;stop?.();directGrip?.dispose();
+  try{await inspection?.dispose();await refinement?.reset();solver?.dispose();view?.dispose();}
+  finally{await session?.dispose();}
+  throw e;
+ }
 }

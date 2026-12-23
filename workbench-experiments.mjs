@@ -38,17 +38,17 @@ export async function loadExperimentContributions(entries, {loadModule=url=>impo
   }}));
 }
 
-export async function openExperiment(definition, {host,inputs={},record=operation=>investigationOperations.emit(operation),onInputsChange=()=>{}}={}) {
+export async function openExperiment(definition, {host,inputs={},fromChooser=false,record=operation=>investigationOperations.emit(operation),onInputsChange=()=>{}}={}) {
   validateDefinition(definition);
   let disposed=false, disposal;
-  const instance=await definition.create({host,inputs,record,updateInputs:value=>{if(disposed)throw Error(`Experiment ${definition.id} is disposed`);onInputsChange(value);}});
+  const instance=await definition.create({host,inputs,fromChooser,record,updateInputs:value=>{if(disposed)throw Error(`Experiment ${definition.id} is disposed`);onInputsChange(value);}});
   try {
     if(typeof instance?.read !== 'function')throw Error(`${definition.id}: read required`);
     if(!instance.operations || typeof instance.operations !== 'object')throw Error(`${definition.id}: operations required`);
     for(const [name,operation] of Object.entries(instance.operations)) {
       if(typeof operation !== 'function')throw Error(`${definition.id}: operation ${name} must be a function`);
     }
-    for(const name of ['mount','dispose']) {
+    for(const name of ['mount','beforeLeave','dispose']) {
       if(instance[name] !== undefined && typeof instance[name] !== 'function')throw Error(`${definition.id}: ${name} must be a function`);
     }
   } catch(error) {
@@ -72,6 +72,10 @@ export async function openExperiment(definition, {host,inputs={},record=operatio
     async mount(context) {
       active();
       return instance.mount ? instance.mount({...context,invoke:api.invoke,read:api.read}) : null;
+    },
+    async beforeLeave() {
+      active();
+      await instance.beforeLeave?.();
     },
     dispose() {
       if(!disposed) {

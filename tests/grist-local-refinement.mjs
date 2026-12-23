@@ -8,6 +8,19 @@ const tool={position:[-.006,.0092,0],radius:.0034};
 const copy=s=>({...s,floats:s.floats.slice(),linkWords:s.linkWords.slice()});
 const specimen=()=>makeRegionState({compaction:true,mixing:true,samplesPerRegion:1152,gritCount:272});
 
+test('a restored fine patch republishes its retained children without relaxing them again',async()=>{
+ const {createFinePatch}=await import('../earth-gpu/fine-patch.mjs');
+ const state=specimen();
+ const groups=solveFineJob(makeFineJob(state,tool));
+ const pending=state.attachments.find(a=>!groups.some(g=>g.body===a.body)).body;
+ let visible=[];
+ const patch=createFinePatch({capture:async()=>state,display:values=>{visible=values;},changed(){},
+  automatic:true,checkpoint:structuredClone({groups,unfinished:[pending]})});
+ assert.deepEqual(visible.map(g=>g.body),groups.map(g=>g.body));
+ assert.deepEqual(visible[0].children,groups[0].children);
+ assert.deepEqual(patch.checkpoint(),{groups,unfinished:[pending]});
+});
+
 test('a local fine solve replaces parent mass, keeps mineral identity, and uses a physical halo',()=>{
  const s=specimen(),job=makeFineJob(s,tool);
  assert.ok(job.parents.length>0&&job.parents.length<s.sampleCount);
@@ -151,6 +164,15 @@ test('automatic refinement revisits an unfinished parent after publication rejec
  });
  await patch.refine(tool);
  assert.ok(!displayed.some(g=>g.body===changedBody));
+ const restored=createFinePatch({
+  automatic:true,checkpoint:structuredClone(patch.checkpoint()),capture:async()=>state,
+  display:values=>{displayed=values;},changed(){},solve:job=>solveFineJob(job),
+ });
+ assert.equal(restored.read().phase,'changed');
+ assert.equal(restored.read().retryParents,1);
+ await restored.refine(null);
+ assert.ok(displayed.some(g=>g.body===changedBody));
+ assert.equal(restored.read().retryParents,0);
  await patch.refine({...tool,position:[.006,.0092,0]});
  assert.ok(displayed.some(g=>g.body===changedBody),'a rejected parent remains eligible after the tool leaves');
  assert.deepEqual(patch.snapshot(state).needsSolve,[]);

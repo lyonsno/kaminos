@@ -29,7 +29,18 @@ export async function installOwnerExperimentEntry({document,root,host,discover,o
  let definitions=[],current=null,pending=Promise.resolve(),selected=null,currentModuleUrl=null,catalogueRequest=0;
  const serial=action=>{const result=pending.then(action);pending=result.catch(()=>{});return result;};
  const fail=error=>{status.textContent=error.message||String(error);};
- async function close(){if(current){const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();}content.replaceChildren();}
+ async function close(save=true){
+  if(current){
+   const old=current;
+   if(save){
+    try{await old.beforeLeave();}
+    catch(error){select.value=old.id;fail(error);throw error;}
+   }
+   current=null;selected=null;currentModuleUrl=null;
+   await old.dispose();
+  }
+  content.replaceChildren();
+ }
  const api={
   list:()=>definitions.map(({id,title,moduleUrl,error})=>({id,title,moduleUrl,...(error?{error}:{})})),
   state:()=>({id:current?.id??null,selected,moduleUrl:currentModuleUrl}),
@@ -52,11 +63,23 @@ export async function installOwnerExperimentEntry({document,root,host,discover,o
     if(request===catalogueRequest){refresh.disabled=false;refresh.textContent='Refresh experiments';}
    }
   },
-  open(id,inputs={}){return serial(async()=>{
+  open(id,inputs){return serial(async()=>{
+   const fromChooser=inputs===undefined;
+   if(fromChooser)inputs={};
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error)throw Error(definition.error);
    await close();status.textContent='Opening '+definition.title+'…';
-   try{await onOpen(definition,inputs);current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});selected=id;currentModuleUrl=definition.moduleUrl;await current.mount({root:content,document});select.value=id;status.textContent=definition.title;onChange({id,inputs,moduleUrl:definition.moduleUrl});return current.read();}
-   catch(error){await close();select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
+   try{
+    await onOpen(definition,inputs);
+    let mounted=false;
+    const address=()=>onChange({id,inputs,moduleUrl:definition.moduleUrl});
+    current=await openExperiment(definition,{host,inputs,fromChooser,onInputsChange:value=>{
+     inputs=value;if(mounted)address();
+    }});
+    selected=id;currentModuleUrl=definition.moduleUrl;
+    await current.mount({root:content,document,leave:api.close});
+    mounted=true;select.value=id;status.textContent=definition.title;address();return current.read();
+   }
+   catch(error){await close(false);select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
   });},
   read:()=>{if(!current)throw Error('No experiment open');return current.read();},
   invoke:(name,input)=>serial(async()=>{if(!current)throw Error('No experiment open');return current.invoke(name,input);}),

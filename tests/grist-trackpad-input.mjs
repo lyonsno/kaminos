@@ -1,3 +1,4 @@
+// kaminos-test: node
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from '../lib/three.webgpu.js';

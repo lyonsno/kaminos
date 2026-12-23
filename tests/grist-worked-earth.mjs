@@ -8,6 +8,126 @@ const makeTray=()=>makeRegionState({
   compaction:true,mixing:true,worked:true,gritCount:272,samplesPerRegion:12,
 });
 
+test('an explicit Earth return cannot silently seed a different specimen',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const open=(inputs,value)=>earth.create({inputs,bench:{read:async()=>value},
+    host:{scene:{open(){throw Error('started a new tray');}}}});
+  await assert.rejects(open({returnToEarth:true}),/No saved Earth specimen/);
+  await assert.rejects(open({returnToEarth:true},{schema:'unknown'}),/Unsupported Earth/);
+  await assert.rejects(open({returnToEarth:true,worked:true}),/separate from a setup/);
+  await assert.rejects(open({},{schema:'unknown'}),/started a new tray/);
+  await assert.rejects(open({worked:true,clay:true,clodPair:true},{schema:'unknown'}),/started a new tray/);
+  for(const flag of ['true',1,false,null])await assert.rejects(open({returnToEarth:flag}),/returnToEarth must be true/);
+});
+
+const camera=()=>({schema:'kaminos.workbench-scene-view.v0',position:[1,2,3],target:[0,0,0],up:[0,1,0],
+  zoom:1,fov:42,near:.05,far:200});
+const lifted=async()=>{
+  const {EARTH_SCHEMA,PHYSICS_SCHEMA}=await import('../experiments/grist-bench.mjs');
+  return {schema:EARTH_SCHEMA,view:camera(),step:122,inputs:{worked:true,clay:true,clodPair:true},
+    physics:{schema:PHYSICS_SCHEMA,physicalSteps:122,lastTool:[0,0,0,0],controls:{gripGain:1,gripDelta:[0,.005,0],strength:.7,breakability:1,pickup:1,clayCohesion:1.6}},
+    objects:Object.fromEntries(['root','tray','tool','grip'].map(name=>[name,{position:[0,0,0],quaternion:[0,0,0,1],scale:[1,1,1]}])),
+    fine:{groups:[],unfinished:[]},inspection:{scale:.5,shapingView:camera(),
+      source:{schema:'kaminos.grist-worked-integral.v1',config:{triangles:5,step:122},packed:{triangleCount:5}}}};
+};
+
+test('sparse camera coordinates cannot enter either saved view',async()=>{
+  const {checkSavedEarth,checkContinuation}=await import('../experiments/grist-bench.mjs');
+  for(const key of ['position','target','up']){
+    const saved=await lifted();
+    delete saved.view[key][1];
+    assert.throws(()=>checkSavedEarth(structuredClone(saved)),/Earth camera/,key);
+    saved.view=camera();
+    delete saved.inspection.shapingView[key][1];
+    checkSavedEarth(saved);
+    assert.throws(()=>checkContinuation(structuredClone(saved)),/shaping camera/,key);
+  }
+});
+
+test('sparse controls or object coordinates fail before live scene acquisition',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const {checkContinuation}=await import('../experiments/grist-bench.mjs');
+  const saved=await lifted();
+  checkContinuation(saved);
+  delete saved.inspection;
+  let opened=0;
+  for(const [edit,error] of [
+    [s=>delete s.physics.controls.gripDelta[1],/grip controls/],
+    [s=>delete s.physics.lastTool[1],/previous tool/],
+    [s=>delete s.objects.tool.quaternion[1],/tool quaternion/],
+    [s=>{s.objects.grip.position='abc';},/grip position/],
+    [s=>{s.autoPose={position:[0,,0],radius:.0034};},/tool pose/],
+  ]){
+    const specimen=structuredClone(saved);
+    edit(specimen);
+    await assert.rejects(earth.create({inputs:{returnToEarth:true},bench:{read:async()=>structuredClone(specimen)},
+      host:{scene:{open(){opened++;throw Error('opened scene');}}}}),error);
+  }
+  assert.equal(opened,0);
+});
+
+test('a retained fine grain needs all three local coordinates before a live return',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const {checkContinuation,checkSavedEarth}=await import('../experiments/grist-bench.mjs');
+  const saved=await lifted();
+  const state=makeRegionState({...saved.inputs,compaction:true,mixing:true,samplesPerRegion:96});
+  const body=state.attachments[0].body;
+  saved.fine.groups=solveFineJob(makeFineJob(state,null,[],new Set([body])));
+  const child=saved.fine.groups[0].children[0];
+  assert.equal(child.id,body*8);
+  checkContinuation(saved);
+  for(const edit of [
+    children=>delete children[0].local[1],
+    children=>{children[0].local='abc';},
+    children=>delete children[1],
+    children=>{children[7]=null;},
+    children=>{children[0].local[2]=Infinity;},
+    children=>{children[0].local[1]=Number.MAX_VALUE;},
+    children=>{children[2].radius=NaN;},
+  ]){
+    const copy=structuredClone(saved);
+    edit(copy.fine.groups[0].children);
+    const invalid=structuredClone(copy);
+    checkSavedEarth(invalid);
+    assert.throws(()=>checkContinuation(invalid),/saved fine grain/);
+    delete invalid.inspection;
+    let opened=0;
+    await assert.rejects(earth.create({inputs:{returnToEarth:true},bench:{read:async()=>invalid},
+      host:{scene:{open(){opened++;throw Error('live scene acquired');}}}}),/saved fine grain/);
+    assert.equal(opened,0);
+  }
+});
+
+test('an incomplete saved inspection cannot borrow the current camera',async()=>{
+  const {checkSavedEarth}=await import('../experiments/grist-bench.mjs');
+  for(const key of Object.keys(camera())){
+    const specimen=await lifted();
+    delete specimen.view[key];
+    assert.throws(()=>checkSavedEarth(specimen),/Earth camera/,key);
+  }
+});
+
+test('a broken shaping camera leaves a valid orbit but no live return',async()=>{
+  const {checkSavedEarth,checkContinuation}=await import('../experiments/grist-bench.mjs');
+  for(const invalid of [{near:undefined},{target:[NaN,0,1]},{up:[0,0,0]},{fov:180},{position:[0,0,0]},{far:.05}]){
+    const specimen=await lifted();
+    Object.assign(specimen.inspection.shapingView,invalid);
+    checkSavedEarth(specimen);
+    assert.throws(()=>checkContinuation(specimen),/shaping camera/);
+  }
+});
+
+test('a missing held control is refused before acquiring a live scene',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const specimen=await lifted();
+  delete specimen.inspection;
+  delete specimen.physics.controls;
+  let opened=0;
+  await assert.rejects(earth.create({inputs:{returnToEarth:true},bench:{read:async()=>specimen},
+    host:{scene:{open(){opened++;throw Error('opened scene');}}}}),/controls/);
+  assert.equal(opened,0);
+});
+
 test('worked tray has separate compactable clods and initially free mineral grains',()=>{
   const state=makeTray();
   assert.ok(state.regionCount>1);

@@ -7,6 +7,49 @@ function fixture(){
  const nodes=new Map();const node=key=>{if(!nodes.has(key))nodes.set(key,{value:'',textContent:'',listeners:{},addEventListener(k,f){this.listeners[k]=f;},replaceChildren(){}});return nodes.get(key);};
  const section={querySelector:node};return {nodes,document:{createElement:()=>section},root:{append(){}}};
 }
+test('choosing a bench and opening a named empty recipe keep distinct reload addresses',async()=>{
+ const f=fixture(),old=globalThis.Option,addresses=[];
+ globalThis.Option=class{};
+ const moduleUrl='data:text/javascript,'+encodeURIComponent(`
+  export default {id:'soil',title:'Soil',create({fromChooser,updateInputs}){
+   return {read:()=>({}),operations:{},mount(){if(fromChooser)updateInputs({resume:true});}};
+  }};`);
+ try{
+  const api=await installOwnerExperimentEntry({...f,host:{},discover:async()=>[{id:'soil',title:'Soil',moduleUrl}],
+   onChange:v=>addresses.push(v.inputs)});
+  await api.open('soil');
+  assert.deepEqual(addresses.at(-1),{resume:true});
+  await api.open('soil',{});
+  assert.deepEqual(addresses.at(-1),{});
+ }finally{globalThis.Option=old;}
+});
+test('switching waits for an accepted save and keeps the working specimen on failure',async()=>{
+ const f=fixture(),oldOption=globalThis.Option,events=[];
+ globalThis.Option=class{};
+ globalThis.__benchEvents=events;
+ const row=id=>({id,title:id,moduleUrl:'data:text/javascript,'+encodeURIComponent(`
+  export default {id:'${id}',title:'${id}',create(){
+   const events=globalThis.__benchEvents;
+   events.push('open ${id}');
+   return {read:()=>({step:122}),operations:{},dispose(){events.push('dispose ${id}');},
+    async beforeLeave(){events.push('save ${id}');if(events.length===2)throw Error('storage full');await Promise.resolve();events.push('saved');}};
+  }};`)});
+ const entries=[row('earth'),row('paint')];
+ try{
+  const api=await installOwnerExperimentEntry({...f,host:{},discover:async()=>entries});
+  await api.open('earth');
+  f.nodes.get('select').value='paint';
+  await assert.rejects(api.open('paint'),/storage full/);
+  assert.equal(api.state().id,'earth');
+  assert.equal(f.nodes.get('select').value,'earth');
+  assert.equal((await api.read()).step,122);
+  await api.open('paint');
+  assert.deepEqual(events,['open earth','save earth','save earth','saved','dispose earth','open paint']);
+  await api.close();
+  assert.deepEqual(events.slice(-3),['save paint','saved','dispose paint']);
+ }finally{globalThis.Option=oldOption;delete globalThis.__benchEvents;}
+});
+
 for(const where of ['onOpen','factory'])test('failed '+where+' leaves chooser, address and actual entry empty',async()=>{
  const f=fixture(),changes=[],oldOption=globalThis.Option;globalThis.Option=class{constructor(text,value){this.text=text;this.value=value;}};
  try{
