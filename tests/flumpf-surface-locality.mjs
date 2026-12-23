@@ -177,3 +177,31 @@ test('switching coating history rebuilds the draw with exactly the current attri
     assert.equal(plain.hasAttribute('scrapeShear'),false);
   } finally {for(const geometry of new Set([before,history,plain,surface]))geometry.dispose();}
 });
+
+test('recoating a measured block junction only visits the changed surface and its normal stencil',()=>{
+  const pitch=.035;
+  const field=createFlumpf({rail:null,poreFraction:.25,receivers:[{
+    id:'stone',pitch,minX:0,minZ:0,width:16,depth:16,measuredContour:true,
+    sample:(x,z)=>.25+.001*Math.sin(x*112+z*70),
+  }]});
+  const roof=field.footprints[0],draw=createSupportPatchSurface();
+  const land=(i,j)=>field.depositColumn((i+.8)*pitch,(j+.35)*pitch,1.5e-6);
+  for(let j=0;j<16;j++)for(let i=0;i<16;i++)land(i,j);
+  try {
+    draw.update(field);
+    const mesh=draw.root.children[0],geometry=mesh.geometry;
+    const coating=roof.coating,visited=new Set();
+    roof.coating=cell=>{visited.add(cell);return coating(cell);};
+    land(7,7);
+    draw.update(field);
+    assert.equal(mesh.geometry,geometry);
+    assert.ok(visited.size>0 && [...visited].every(c=>Math.abs(c.i-7)<=3 && Math.abs(c.j-7)<=3),
+      'one hit visited '+visited.size+' cells, beyond two changed rings and the normal halo');
+    assert.ok(geometry.attributes.position.updateRanges.length);
+    assert.equal(geometry.index.updateRanges.length,0);
+    compareReconstruction(draw,field);
+    land(1,2);land(13,14);
+    draw.update(field);
+    compareReconstruction(draw,field);
+  } finally {draw.dispose();}
+});

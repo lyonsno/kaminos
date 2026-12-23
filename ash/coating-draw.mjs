@@ -65,12 +65,41 @@ function overwriteBlock(target,span,block) {
     if(index.array[span.index+i]!==value){index.array[span.index+i]=value;changed=true;}
   }
   if(changed)queueUpload(index,span.index,span.index+span.indexCount);
+  span.cells=block.userData.cells;
   span.sphere=block.boundingSphere;
   target.boundingSphere.union(span.sphere);
   if(target.boundingBox){
     block.computeBoundingBox();
     target.boundingBox.union(block.boundingBox);
   }
+}
+
+// A landing on a settled sheet usually changes only heights, normals and
+// coverage. Prove the local triangles stayed put before touching the draw.
+// A cut or a changed fan can have the same vertex count but different indices.
+export function overwriteCoatingRegion(target,span,patch) {
+  const cells=patch.userData.cells;
+  for(const [cell,source] of cells){
+    const dest=span.cells.get(cell);
+    if(!dest || dest.vertexCount!==source.vertexCount || dest.indexCount!==source.indexCount)return false;
+    const delta=span.vertex+dest.vertex-source.vertex;
+    for(let i=0;i<source.indexCount;i++)
+      if(target.index.array[span.index+dest.index+i]!==patch.index.array[source.index+i]+delta)return false;
+  }
+  for(const [name,attr] of Object.entries(target.attributes)){
+    const data=patch.attributes[name].array, n=attr.itemSize;
+    let first=Infinity,last=0;
+    for(const [cell,source] of cells){
+      const start=(span.vertex+span.cells.get(cell).vertex)*n;
+      attr.array.set(data.subarray(source.vertex*n,(source.vertex+source.vertexCount)*n),start);
+      first=Math.min(first,start);last=Math.max(last,start+source.vertexCount*n);
+    }
+    queueUpload(attr,first,last);
+  }
+  span.sphere.union(patch.boundingSphere);
+  target.boundingSphere.union(patch.boundingSphere);
+  if(target.boundingBox){patch.computeBoundingBox();target.boundingBox.union(patch.boundingBox);}
+  return true;
 }
 
 export function updateCoatingDraw(previous,changes) {
@@ -88,7 +117,7 @@ export function updateCoatingDraw(previous,changes) {
     const old=oldRows.get(key),block=changes.get(key);
     const vertexCount=block?.attributes.position.count??old.vertexCount;
     const indexCount=block?.index.count??old.indexCount;
-    const row={vertex:vertices,index:indices,vertexCount,indexCount,sphere:block?.boundingSphere??old.sphere};
+    const row={vertex:vertices,index:indices,vertexCount,indexCount,cells:block?.userData.cells??old?.cells,sphere:block?.boundingSphere??old.sphere};
     spans.set(key,row);
     const move={...row,old,block};
     rows.push(move);

@@ -6,7 +6,7 @@ import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {contourSubcell} from './receiver-contour.mjs';
-import {queueUpload,updateCoatingDraw} from './coating-draw.mjs';
+import {queueUpload,updateCoatingDraw,overwriteCoatingRegion} from './coating-draw.mjs';
 import {coatingBlockSide} from './support-footprint.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
@@ -72,7 +72,7 @@ function smoothCoatingCorners(geometry,corners) {
   }
 }
 
-function makeFootprintSurface(surface,showHistory,block) {
+function makeFootprintSurface(surface,showHistory,block,bounds=null) {
   const intactCorners=new Map();
   function shareNormal(key,index) {
     const group=intactCorners.get(key);
@@ -191,19 +191,28 @@ function makeFootprintSurface(surface,showHistory,block) {
       else appendQuad(indices,a,a+1,a+2,a+3,extra ? a+4 : undefined);
     }
   }
-  const x0=(block%surface.blockCols)*coatingBlockSide, z0=Math.floor(block/surface.blockCols)*coatingBlockSide;
-  const x1=Math.min(x0+coatingBlockSide,surface.width),z1=Math.min(z0+coatingBlockSide,surface.depth);
-  function appendAt(x,z) {
-    const cell=surface.neighbors(x,z);
-    if(cell?.thickness>0)appendCell(cell);
+  let x0=(block%surface.blockCols)*coatingBlockSide, z0=Math.floor(block/surface.blockCols)*coatingBlockSide;
+  let x1=Math.min(x0+coatingBlockSide,surface.width),z1=Math.min(z0+coatingBlockSide,surface.depth);
+  if(bounds) {
+    x0=Math.max(x0,bounds.x0);x1=Math.min(x1,bounds.x1);
+    z0=Math.max(z0,bounds.z0);z1=Math.min(z1,bounds.z1);
   }
-  for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++)appendAt(x,z);
+  const cells=new Map();
+  function appendAt(x,z,owned=false) {
+    const cell=surface.neighbors(x,z);
+    if(!(cell?.thickness>0))return;
+    const vertex=positions.length/3,index=indices.length;
+    appendCell(cell);
+    if(owned)cells.set(cell,{vertex,index,vertexCount:positions.length/3-vertex,indexCount:indices.length-index});
+  }
+  for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++)appendAt(x,z,true);
   if (!indices.length) return null;
   const vertexCount=positions.length/3, indexCount=indices.length;
   // Include neighboring faces for normals, then retain only geometry owned by this block.
   for(let x=x0-1;x<=x1;x++){appendAt(x,z0-1);appendAt(x,z1);}
   for(let z=z0;z<z1;z++){appendAt(x0-1,z);appendAt(x1,z);}
   const geometry=geometryFor(positions,indices,coverage,surface.poreFraction ? packing : null);
+  geometry.userData.cells=cells;
   smoothCoatingCorners(geometry,intactCorners);
   if (showHistory) {
     geometry.setAttribute('color',new Float32BufferAttribute(colors,3));
@@ -393,7 +402,14 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
       for (const surface of field.footprints) {
         if(!surface.changed && !refreshCoating)continue;
         const key='footprint/'+surface.id,mesh=tiles.get(key),changes=new Map();
-        for(const block of surface.takeDirtyBlocks(refreshCoating)){
+        for(const [block,bounds] of surface.takeDirtyBlocks(refreshCoating)){
+          const span=mesh?.geometry.userData.coatingSpans.get(block);
+          if(bounds && span && !refreshCoating) {
+            const patch=makeFootprintSurface(surface,showHistory,block,bounds);
+            const updated=patch && overwriteCoatingRegion(mesh.geometry,span,patch);
+            patch?.dispose();
+            if(updated){rebuilds++;continue;}
+          }
           const patch=makeFootprintSurface(surface,showHistory,block);
           if(patch || mesh?.geometry.userData.coatingSpans.has(block))changes.set(block,patch);
         }
