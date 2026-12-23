@@ -186,7 +186,7 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
   const mask=new Uint16Array(skinSide**2),cut=new Float32Array(mask.length);
   // A floor cell has sixteen physical probes. Reuse their local exposed
   // heights for narrow-phase clipping, and keep the fine result cosmetic.
-  return function measure(x,z,size,thickness,old,exposure,gain) {
+  return function measure(x,z,size,thickness,old,exposure,gain,contactMask) {
     const left=x-size/2,near=z-size/2, step=size/skinSide, sub=step/samples;
     const roof=thickness+(old?.peak??0)+1e-8;
     const list=candidates(x,z,roof).filter(f=>f.maxX>left && f.minX<left+size && f.maxZ>near && f.minZ<near+size &&
@@ -197,6 +197,7 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       let bottom=Infinity;
       for(const f of list)bottom=Math.min(bottom,f.minY);
       if(list.some(f=>f.flat && f.minY===bottom && containsCell(below(f,roof),left,near,size))) {
+        contactMask?.fill(full);
         return uniform(Math.max(0,thickness-Math.max(0,bottom)));
       }
     }
@@ -257,6 +258,8 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       any ||= cover!==0;
     }
     if(!any)return null;
+    // Keep the present contact distinct from the union with older marks.
+    contactMask?.set(mask);
     const strength=new Uint8Array(mask.length);
     for(let k=0;k<mask.length;k++){
       const oldStrength=Math.round((prev?.strength[k]??0)*exposure);
@@ -265,7 +268,8 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       const union=prior|mask[k];
       if(union){
         strength[k]=Math.round((255*coveredFraction(mask[k])+oldStrength*coveredFraction(carried))/coveredFraction(union));
-        if(prior)cut[k]=Math.max(cut[k],prev.cut[k]*gain);
+        // Outside the new footprint oldStrength already carries the cover.
+        if(prior)cut[k]=mask[k] ? Math.max(cut[k],prev.cut[k]*gain) : prev.cut[k];
       }
       mask[k]=union;
     }

@@ -13,13 +13,23 @@ export function createFloorHistory(tileSize, pitch, height) {
     if (!changed.has(key)) changed.set(key,new Set());
     changed.get(key).add(index);
   }
-  function exposure(mark, h) {
-    const cover = Math.max(0,h-mark.elevation);
-    return mark.strength * Math.max(0,1-cover/skinDepth);
+  function uncovered(elevation,h) {
+    return Math.max(0,1-Math.max(0,h-elevation)/skinDepth);
+  }
+  function exposure(mark,h) {
+    return mark.strength*uncovered(mark.elevation,h);
   }
   function sample(x,z) {
     const {key,index} = where(x,z), mark = tiles.get(key)?.get(index);
-    return mark ? {...mark,strength:exposure(mark,height('floor',x,z))} : null;
+    if (!mark) return null;
+    const h=height('floor',x,z), result={...mark,strength:exposure(mark,h)};
+    // The newer landing and the underlying print have distinct cover depths.
+    // Work can weaken the print, but cannot bring it to the top of the bed.
+    const print=mark.imprint;
+    if (print?.printElevation!==undefined) {
+      result.printStrength=mark.strength*print.printWeight*uncovered(print.printElevation,h);
+    }
+    return result;
   }
   function clear(tile,key,index) {
     if (!tile?.delete(index)) return;
@@ -27,6 +37,9 @@ export function createFloorHistory(tileSize, pitch, height) {
     if (!tile.size) tiles.delete(key);
   }
   function record(x,z,h,dx,dz,work) {
+    recordMoment(x,z,h,dx*dx-dz*dz,2*dx*dz,work);
+  }
+  function recordMoment(x,z,h,mx,mz,work) {
     const {key,index} = where(x,z);
     let tile = tiles.get(key);
     if (h <= 0) {clear(tile,key,index); return;}
@@ -39,20 +52,22 @@ export function createFloorHistory(tileSize, pitch, height) {
     const weight = -Math.expm1(-work);
     // A landing works the whole cell, including the gaps in a sole print.
     // Keep its moment separate from the contour until another shoe rubs it.
-    // Only mixed cells need the extra pair per existing contact probe.
+    // A uniform landing only needs one pair until a stroke splits it.
     const print=previous?.imprint;
     if (print && old>0) {
-      const background=new Float32Array(2*print.worked.length);
+      const background=new Float32Array(print.background?.length??2);
       for (let k=0;k<background.length;k+=2) {
-        background[k]=old*(print.background?.[k]??0)+weight*(dx*dx-dz*dz);
-        background[k+1]=old*(print.background?.[k+1]??0)+weight*2*dx*dz;
+        background[k]=old*(print.background?.[k]??0)+weight*mx;
+        background[k+1]=old*(print.background?.[k+1]??0)+weight*mz;
       }
-      impress(x,z,h,{...print,background,printWeight:old*(print.printWeight??1)});
+      const printElevation=print.printElevation??previous.elevation;
+      const printWeight=previous.strength*Math.exp(-work)*(print.printWeight??1);
+      impress(x,z,h,{...print,background,printElevation,printWeight});
       return;
     }
     const [px,pz] = previous?.direction ?? [0,0];
-    const axisX = old*(px*px-pz*pz) + weight*(dx*dx-dz*dz);
-    const axisZ = old*2*px*pz + weight*2*dx*dz;
+    const axisX = old*(px*px-pz*pz) + weight*mx;
+    const axisZ = old*2*px*pz + weight*mz;
     const strength = Math.hypot(axisX,axisZ);
     const angle = .5*Math.atan2(axisZ,axisX);
     const direction = axisZ === 0 ? (axisX < 0 ? [0,1] : [1,0]) : [Math.cos(angle),Math.sin(angle)];
@@ -98,7 +113,7 @@ export function createFloorHistory(tileSize, pitch, height) {
       }
     }
   }
-  return {cells,record,impress,erode,materialChanged,sample,takeChanged(includeRetained = false) {
+  return {cells,record,recordMoment,impress,erode,materialChanged,sample,takeChanged(includeRetained = false) {
     if (includeRetained) {
       for (const [key,tile] of tiles) for (const index of tile.keys()) dirty(key,index);
     }

@@ -1,10 +1,12 @@
 // The 4 × 4 samples retain tooth-width cuts inside one bulk ash cell.
 // Their mean is carried by the bulk solver. Relief adds no mass.
-import {skinSide} from './mesh-contact-contour.mjs';
+import {skinSide,coveredFraction} from './mesh-contact-contour.mjs';
 import {imprintSide,cutAtHeight,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
 const depths = new Float64Array(imprintSide ** 2);
 const worked = new Uint8Array(depths.length);
+const retained = new Float32Array(depths.length);
+const contactMask = new Uint16Array(skinSide**2);
 
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true) {
   const n=imprintSide, count=n*n, old=previous?.imprint;
@@ -14,9 +16,9 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   let contact=false, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
   const visible=previous?.strength ?? 0;
-  const exposure=visible*(old?.printWeight??1);
+  const exposure=previous?.printStrength??visible;
   const axis=previous?.direction;
-  const background=visible && (axis || old?.background) ? new Float32Array(2*count) : null;
+  const hasLip=visible>0 && (axis || old?.background);
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
   // A raised receiver shares its four vertices with neighboring cells. Keep
   // each touched sample's cut elevation until more ash covers the mark.
@@ -56,13 +58,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       cut=top-Math.max(base,bottom)>1e-8 ? Math.min(depth,top-Math.max(base,bottom)) : 0;
     }
     contact ||= touches;
-    // Preserve the exposed lip outside this stroke. At contact, use the
-    // same excavation and sliding survival as for the mesh shear.
-    if (background && depth-cut>1e-8) {
-      const carry=slip.keep*visible;
-      background[2*k]=carry*(axis ? axis[0]**2-axis[1]**2 : old.background[2*k]);
-      background[2*k+1]=carry*(axis ? 2*axis[0]*axis[1] : old.background[2*k+1]);
-    }
+    if (hasLip) retained[k]=depth-cut>1e-8 ? slip.keep : 0;
     if (depth-cut>1e-8 && (slip.weight>0 || old?.shear)) {
       // Two doubled-angle moments carry both axial direction and strength.
       // Crossing work blends by rubbing distance; fresh excavation erases
@@ -83,7 +79,8 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
   }
   const detailed=detailFloor && !quad && sweep.floorSkin;
-  let skin=detailed && detailed(x,z,pitch,thickness,old,exposure,gain);
+  if (hasLip) contactMask.fill(0);
+  let skin=detailed && detailed(x,z,pitch,thickness,old,exposure,gain,hasLip ? contactMask : null);
   if (!contact && !skin) return null;
   if(detailed && !skin){
     skin=old?.skin??clearFloorSkin;
@@ -102,7 +99,21 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
-  if (background) imprint.background=background;
+  if (hasLip) {
+    // A disk can touch only part of a physical probe. Only that part
+    // loses the old landing direction to excavation or sliding.
+    const bg=old?.background;
+    const background=new Float32Array(2*contactMask.length);
+    for(let j=0;j<skinSide;j++)for(let i=0;i<skinSide;i++){
+      const sk=j*skinSide+i, k=Math.floor(j*n/skinSide)*n+Math.floor(i*n/skinSide);
+      const coverage=detailed ? coveredFraction(contactMask[sk]) : 1;
+      const carry=visible*(1-coverage*(1-retained[k]));
+      const from=bg?.length===2 ? 0 : 2*sk;
+      background[2*sk]=carry*(axis ? axis[0]**2-axis[1]**2 : bg[from]);
+      background[2*sk+1]=carry*(axis ? 2*axis[0]*axis[1] : bg[from+1]);
+    }
+    imprint.background=background;
+  }
   if (shear) imprint.shear=shear;
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
