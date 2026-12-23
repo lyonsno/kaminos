@@ -122,6 +122,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(admission?.body!=null||admission?.sceneFile&&admission.data==null){
      const {body,sceneFile}=admission;
      if(!(body instanceof Blob)||admission.data!=null)throw Error('Expected saved scene bytes for '+sceneFile);
+     ctx.report({phase:'Parsing saved scene'});
      const text=await body.text();ctx.assertCurrent();
      let data;
      try{data=JSON.parse(text);}catch(error){throw Error('Invalid saved scene '+sceneFile+': '+error.message);}
@@ -132,6 +133,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     const kit=services.kit??{createWebGpuForegroundService,
      createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};
     acquireDevice=()=> (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});
+    ctx.report({phase:'Requesting GPU device'});
     shared=await acquireDevice();ctx.assertCurrent();
     if(!shared?.device||shared.queue&&shared.queue!==shared.device.queue)throw Error('scene worker acquisition did not return one shared device and queue');
     const device=shared.device;
@@ -142,6 +144,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      lifecycle.invalidate('device');
      sceneResources?.stopRendererResources?.();volume?.retireLostDevice?.();
     }});
+    ctx.report({phase:'Initializing renderer'});
     const objects=(services.createRenderObjects??createSceneRenderObjects)({THREE,viewport});
     renderResources=(services.createRenderResources??createSceneRenderResources)({THREE,...objects,canvas:payload.sceneCanvas,
      readViewport:viewport,readSharedGpu:()=>shared,readRendererOptions:()=>({exposure:payload.exposure??1}),
@@ -154,6 +157,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     view=createSceneWorkerView({camera:objects.camera,renderResources,readViewport:viewport,writeViewport:value=>{appliedViewport=value;}});
     view.apply({camera:payload.camera},ctx);
 
+    ctx.report({phase:'Preparing scene settings'});
     sceneResources=createSceneResources({...objects,THREE,renderer:renderResources.renderer,pmremGenerator:renderResources.pmremGenerator,
      renderResources,sharedGpu:shared,readSharedGpu:()=>shared,payload,lifecycle,viewport,
      readFlameControls:()=>appliedControls,applyFlameControls,readAppHost:()=>appHost});
@@ -163,6 +167,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     const sceneFrames=sceneResources.frames;
     if(typeof sceneFrames?.runForegroundFrame!=='function'||typeof sceneFrames?.setForegroundServiceActive!=='function')throw Error('scene worker requires the actual ordinary scene frame runtime');
     if(typeof sceneResources.applyFrameInputs!=='function')throw Error('scene worker requires the actual frame input consumer');
+    ctx.report({phase:'Preparing simulation resources'});
     createHost=()=>createAppGpuHost({sharedGpu:shared,host:sceneFrames,kit,frameOwner:()=>frames});
     appHost=createHost();
     createVolume=()=> (services.createVolume??api.createKaminosVolumePrototype)({...sceneResources.volumeOptions,
@@ -177,6 +182,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     mutations=createSceneWorkerMutationBinding({appHost});
     if(typeof sceneResources.attachVolume!=='function')throw Error('scene worker requires actual scene/flame source and transport attachment');
     await sceneResources.attachVolume({volume,appHost,context:ctx});ctx.assertCurrent();
+    ctx.report({phase:'Connecting editor controls'});
     const imageCommands=imageOptions&&generationCommands('image',module=>image??=module.createImageAdapter(imageOptions,{
      context:()=>({sharedGpu:shared,prototype:volume,host:sceneFrames}),appHost:()=>appHost,
      ...(services.kit?{kit:()=>services.kit}:{})}));

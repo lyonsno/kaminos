@@ -14,7 +14,7 @@ const context=()=>{const signal=new AbortController().signal;const ctx={signal,a
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
  environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
-function fixture({createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+function fixture({proxyOptions,createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
  const renderer={toneMappingExposure:1,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
@@ -33,7 +33,7 @@ function fixture({createDomain,document=null,failInit=false,failRetire=false,dom
  const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
  let shared={device,queue:device.queue};
  const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
-  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
  return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
@@ -57,11 +57,35 @@ test('saved GLB reaches actual parser, registry, transform/material restore and 
  entry.object.traverse(n=>{if(n.isMesh){assert.equal(n.material.opacity,.6);assert.equal(n.material.side,THREE.DoubleSide);}});
  assert.equal(f.shell.ordinary.appearance.ground.position.y,-2);assert.equal(f.shell.ordinary.readSettings().gi.gain,3);assert.equal(f.renderer.toneMappingExposure,2);
  assert(f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied===true));
- entry.object.traverse(node=>{if(node.isMesh)assert.equal(typeof node.geometry.boundsTree?.raycast,'function','saved geometry must be indexed before publishing applied-scene metadata');});
+ const {prepareNavigationGeometry}=await import('../src/scene-navigation.mjs');
+ await prepareNavigationGeometry(entry.object);
+ entry.object.traverse(node=>{if(node.isMesh)assert.equal(typeof node.geometry.boundsTree?.raycast,'function');});
  const old=entry.object;await f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);assert.equal(old.parent,null);
  assert.deepEqual(f.shell.ordinary.workingScene.objects.map(o=>o.id),['replacement']);
  await f.shell.retire(f.ctx);
  }finally{delete globalThis.self;}
+});
+test('startup identifies the pending lighting mesh before navigation and stops reporting after attachment',async()=>{
+ globalThis.self=globalThis;
+ const data=saved(),lookup=Promise.withResolvers(),waiting=Promise.withResolvers();
+ data.objects[0].source='/api/read?root=generated-meshes&path=kiln.glb';
+ const f=fixture({document:data,proxyOptions:{fetchJson(){waiting.resolve();return lookup.promise;}}});
+ const phases=()=>f.ctx.reports.map(r=>r.phase).filter(Boolean);
+ try{
+  await f.shell.initialize(f.ctx);
+  const load=f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+  try{
+   await Promise.race([waiting.promise,load.then(()=>assert.fail('skipped lighting mesh lookup'))]);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(phases().at(-1),'Preparing lighting meshes');
+   assert.ok(phases().includes('Decoding scene geometry'));
+   assert.ok(!f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied));
+  }finally{lookup.resolve({levels:[]});await load;}
+  assert.ok(phases().indexOf('Starting navigation indexing')>phases().indexOf('Preparing lighting meshes'));
+  const startup=phases();
+  await f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);
+  assert.deepEqual(phases(),startup);
+ }finally{delete globalThis.self;await f.shell.retire(f.ctx);}
 });
 test('unmounted domain and unsupported presentation refuse before clearing registered roots',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});try{
@@ -783,4 +807,47 @@ test('finite water preview tracks shared release sampling through membership edi
   const saved=await call('save',{camera:view,saveAs:true,name:'finite'}),fresh=await open(saved.document);
   try{assert.deepEqual(check(fresh,2),two);}finally{await fresh.shell.retire(fresh.ctx);}
  }finally{await f.shell.retire(f.ctx);}
+});
+
+test('saved meshes can draw and pick the nearest object before indexing completes',async t=>{
+ const {captureSceneWorkerCamera}=await import('../src/scene-worker-page.mjs');
+ const {prepareNavigationGeometry}=await import('../src/scene-navigation.mjs');
+ const jobs=[],sent=Promise.withResolvers();
+ let worker;
+ const original=globalThis.Worker,scope=globalThis.self;
+ globalThis.Worker=class {
+  constructor(url){assert.match(url.pathname,/navigation-bvh/);worker=this;}
+  postMessage(message){jobs.push(message);sent.resolve();}
+  terminate(){}
+ };
+ globalThis.self={URL,postMessage:data=>worker.onmessage({data})};
+ t.after(()=>{worker?.onerror({message:'test worker shutdown'});globalThis.Worker=original;globalThis.self=scope;});
+ await import('../src/navigation-bvh.worker.mjs');
+ const data=saved('back'),front=saved('front').objects[0];
+ front.transform.position[2]+=10;data.objects.push(front);
+ const f=fixture({document:data});
+ await f.shell.initialize(f.ctx);
+ const load=f.shell.attachVolume({volume:{},context:f.ctx});
+ try{
+  await Promise.race([sent.promise,load.then(()=>assert.fail('no navigation work'))]);
+  const admitted=await Promise.race([load.then(()=>true),new Promise(resolve=>setImmediate(()=>resolve(false)))]);
+  assert.equal(admitted,true,'admission still waits for the navigation worker');
+  f.shell.applyFrameInputs({now:1},f.ctx);f.shell.frames.setForegroundServiceActive(true);
+  assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,true);
+  const root=f.shell.ordinary.workingScene.find('front').object;
+  root.updateWorldMatrix(true,true);
+  const mesh=root.getObjectByProperty('isMesh',true),g=mesh.geometry;
+  const target=new THREE.Vector3();
+  for(let i=0;i<3;i++)target.add(new THREE.Vector3().fromBufferAttribute(g.attributes.position,g.index?.getX(i)??i));
+  target.divideScalar(3).applyMatrix4(mesh.matrixWorld);
+  const camera=f.camera.clone();camera.position.copy(target);camera.position.z+=5;camera.lookAt(target);camera.updateMatrixWorld(true);
+  const pick=()=>f.shell.foregroundCommands['scene.pick']({extend:false,ndc:{x:0,y:0},viewport:f.payload.viewport,camera:captureSceneWorkerCamera(camera,target)},f.ctx).ui.selection.activeId;
+  assert.ok(!g.boundsTree);assert.equal(pick(),'front');
+  for(const request of jobs.splice(0))self.onmessage({data:request});
+  await prepareNavigationGeometry(root);
+  assert.ok(g.boundsTree);assert.equal(pick(),'front');
+ }finally{
+  for(const request of jobs.splice(0))self.onmessage({data:request});
+  await load;await f.shell.retire(f.ctx);
+ }
 });

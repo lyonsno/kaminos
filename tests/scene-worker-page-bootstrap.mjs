@@ -13,11 +13,12 @@ test('a worker initialize acknowledgement cannot impersonate applied saved scene
  assert.doesNotThrow(()=>module.assertSceneWorkerStartup({output:{initialized:true}},{admission,preferences:{},ui:{initialization:{sceneApplied:true,preferencesApplied:true}}}));
 });
 import * as THREE from '../lib/three.core.js';
-function fixture({retireFailure=false,sceneInput={data:{camera:{position:[1,2,3],target:[0,1,0]}}},preferences={schema:'kaminos.preferences.v1',navigationInput:'mouse'},href='http://localhost/?scene_worker=1'}={}){
+function fixture({badge,retireFailure=false,sceneInput={data:{camera:{position:[1,2,3],target:[0,1,0]}}},preferences={schema:'kaminos.preferences.v1',navigationInput:'mouse'},href='http://localhost/?scene_worker=1'}={}){
  const elements=new Map(),listeners=new Map();
  const element=()=>({style:{},dataset:{},events:new Map(),getBoundingClientRect:()=>({left:10,top:20,width:80,height:40}),classList:{toggle(){}},addEventListener(type,handler){this.events.set(type,handler);},removeEventListener(type){this.events.delete(type);},blur(){},remove(){elements.delete(this.id);}});
  const viewport={clientWidth:80,clientHeight:40,appendChild(node){elements.set(node.id,node);}};
  elements.set('viewport',viewport);elements.set('navigation-input-mode',element());elements.set('navigation-hint',element());
+ if(badge)elements.set('worker-first-draw',badge);
  const document={getElementById:id=>elements.get(id),createElement:element};
  const window={devicePixelRatio:2,location:{href,search:new URL(href).search,hash:new URL(href).hash},navigator:{platform:'MacIntel'},localStorage:{getItem(){return null;},setItem(){}},
   addEventListener:(key,fn)=>listeners.set(key,fn),removeEventListener:key=>listeners.delete(key)};
@@ -103,4 +104,14 @@ test('Frame Selected includes live domain bounds even when its outline is hidden
   f.config.applyUi({domainGuide:{...guide,max:[3,10,5]},selection:{ids:['mesh','flame-field'],activeId:'mesh'},selectionBounds:{min:[-2,3,3],max:[2,4,5]}});
   assert.ok(f.instance.frameSelected());assert.deepEqual(f.framed(),{min:[-2,2,3],max:[3,10,5]});
  }finally{await f.instance.retire();}
+});
+
+test('the editor stays accessible while the first scene draw is pending and clears feedback on hold',async()=>{
+ const badge={hidden:true},f=fixture({badge});
+ f.config.onPhase('active');assert.equal(badge.hidden,false);
+ f.config.onPhase('held');assert.equal(badge.hidden,true);
+ f.config.onPhase('active');assert.equal(badge.hidden,false);
+ f.config.onFirstDraw();assert.equal(badge.hidden,true);
+ f.config.onPhase('held');f.config.onPhase('active');assert.equal(badge.hidden,true);
+ await f.instance.retire();
 });

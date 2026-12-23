@@ -21,6 +21,8 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
  report=()=>{},onProgress=()=>{},createPage=createSceneWorkerPage}={}){
  const viewport=document.getElementById('viewport');
  let ui=null,closed=false;
+ const firstDrawStatus=document.getElementById('worker-first-draw');
+ let drawn=false;
  const recoveryButton=document.getElementById('worker-recover-device');
  const playbackListeners=new Set();
  const playbackState=()=>ui?.firePlayback??{active:false,paused:null};
@@ -91,10 +93,12 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    const guideChanged='domainGuide' in value&&JSON.stringify(value.domainGuide)!==JSON.stringify(ui?.domainGuide);
    updateUi(next);if(Object.keys(value).some(key=>['objects','selection','groups','history','document'].includes(key))){editor?.render(ui);placement?.sync();}else if(guideChanged)placement?.sync();waterControls?.render(ui);
   },
+  onFirstDraw(){drawn=true;if(firstDrawStatus)firstDrawStatus.hidden=true;},
   onPhase(value){
+   if(firstDrawStatus)firstDrawStatus.hidden=drawn||value!=='active';
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
    if(recoveryButton)recoveryButton.hidden=value!=='held'||!page.read().deviceRecoveryPending;
-   if(value==='active'){report(ui?.fireSettingsWarning??'Scene loaded');editor?.render(ui);}
+   if(value==='active'){report(ui?.fireSettingsWarning??'Scene initialized');editor?.render(ui);}
    if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});

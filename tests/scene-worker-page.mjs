@@ -7,20 +7,20 @@ import {installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 import {createSceneWorkerPage,captureSceneWorkerCamera,applySceneWorkerSurfaces,mergeSceneWorkerUi} from '../src/scene-worker-page.mjs';
 const tick=()=>new Promise(r=>setImmediate(r));
 const gate=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
-async function fixture(t,{holdFrame=null,retire=()=>true,commandsOverride={}}={}){
+async function fixture(t,{holdFrame=null,onFirstDraw,frameResult,retire=()=>true,commandsOverride={}}={}){
  const {port1,port2}=new MessageChannel(),frames=[],commands=[],raf=new Map(),surfaces=[],progress=[];let serial=0,terminated=0,x=1;
  const worker=port1;worker.terminate=()=>terminated++;
  const host=installSceneWorkerHost({port:port2,createRuntime:({payload})=>({initialize:async ctx=>{ctx.report({ui:{surfaces:{volume:{active:true,transparent:true}}}});assert.equal(payload.flameControls.resolution,16);},
   commands:{read:()=>({value:x}),load:(_,ctx)=>{ctx.advanceEpoch('load');ctx.activate();return {loaded:true};},...commandsOverride},
   foregroundCommands:{'flame.controls':patch=>{commands.push(patch);return {acceptedControls:{resolution:16,...patch}};}},
   requestMutation:async(_,payload,ctx,apply)=>apply(),requestFrame:async(_,ctx,draw)=>{if(holdFrame)await holdFrame.promise;return draw();},
-  frame:input=>{frames.push(input);return {ui:{surfaces:{volume:{active:true,transparent:true}}},drawn:true};},retire,
+  frame:input=>{frames.push(input);return frameResult?.()??{ui:{surfaces:{volume:{active:true,transparent:true}}},drawn:true};},retire,
  })});
  const canvas=()=>({transferControlToOffscreen:()=>new ArrayBuffer(8)});
  const page=createSceneWorkerPage({entryUrl:'/src/scene-worker.entry.bundle.mjs',createWorker:()=>worker,sceneCanvas:canvas(),volumeCanvas:canvas(),
   readViewport:()=>({width:32,height:24,pixelRatio:2}),readCamera:()=>({value:x}),readFlameControls:()=>({resolution:16}),
   requestAnimationFrame:run=>{raf.set(++serial,run);return serial;},cancelAnimationFrame:id=>raf.delete(id),
-  now:()=>12,timeOrigin:1000,applyUi:(ui,meta)=>surfaces.push({ui,meta}),onProgress:event=>progress.push(event)});
+  now:()=>12,timeOrigin:1000,onFirstDraw,applyUi:(ui,meta)=>surfaces.push({ui,meta}),onProgress:event=>progress.push(event)});
  t.after(()=>{page.disconnect();host.disconnect();port1.close();port2.close();});
  async function step(){const callbacks=[...raf.values()];raf.clear();for(const fn of callbacks)fn(15);await tick();await tick();}
  return {page,host,frames,commands,surfaces,progress,step,setX:value=>x=value,terminated:()=>terminated,raf};
@@ -132,5 +132,21 @@ test('Retry GPU resumes the same worker only after confirmed replacement',async 
  await f.page.recoverDevice();await f.step();
  assert.equal(f.page.read().phase,'active');assert.equal(f.page.read().initializations,1);
  assert.deepEqual(f.page.read().ui.objects,[{id:'edited'}]);assert.equal(f.frames.length,1);
+ await f.page.retire();
+});
+
+test('first scene draw waits for a real draw reply and reports it only once',async t=>{
+ const seen=[],held=gate();
+ let sceneDrawn=false;
+ const f=await fixture(t,{holdFrame:held,onFirstDraw:value=>seen.push(value),frameResult:()=>({result:{sceneDrawn,simStepCount:1}})});
+ await f.page.start();await f.step();
+ assert.equal(seen.length,0);
+ held.resolve();await tick();await tick();
+ assert.equal(f.page.read().frameCompletions,1);
+ assert.equal(seen.length,0,'a completed request can skip drawing');
+ sceneDrawn=true;await f.step();await f.step();
+ assert.equal(seen.length,1);
+ assert.deepEqual(seen[0],{requestedAt:12,completedAt:12,attempts:2});
+ assert.deepEqual(f.page.read().firstDraw,seen[0]);
  await f.page.retire();
 });

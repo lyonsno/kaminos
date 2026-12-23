@@ -22,8 +22,8 @@ export function pickSceneWorkerObject({THREE,ordinary,input,domainGuide=()=>null
   for(const child of root.children)check(child);
  }
  for(const root of [...roots,...queryRoots]){root.updateWorldMatrix(true,true);check(root);}
- // Saved roots are indexed before document admission; prepare newly displayed
- // LODs and invalidate changed geometry through the same off-thread owner.
+ // Use ordinary mesh raycasts until the index is installed. Reuse any
+ // pending build and check for changed geometry or newly displayed LODs.
  for(const root of queryRoots)if(!(lods?.interactiveOwner(root)??root).userData?.kaminosVertexWarp)void prepareNavigationGeometry(root);
  const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
  const hits=visibleSceneIntersections({raycaster,roots:queryRoots,camera,viewport});

@@ -16,5 +16,11 @@ body:not(.kaminos-starting) #kaminos-startup-veil { display: none; }
 .kaminos-startup-metrics { color: #888; font-size: 11px; font-variant-numeric: tabular-nums; }
 .kaminos-startup-metrics p { margin: 4px 0; }
 #kaminos-startup-actions button { margin-top: 12px; padding: 6px 12px; border: 1px solid #555; border-radius: 4px; background: #252525; color: #eee; cursor: pointer; font: inherit; }
+#worker-first-draw:not([hidden]) {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 9px; width: max-content; max-width: 90%;
+  z-index: 30; pointer-events: none; padding: 9px 14px; border-radius: 6px;
+  background: #191919eb; color: #eee; font-size: 13px;
+}
 @keyframes kaminos-startup-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .kaminos-startup-spinner { animation: none; } }

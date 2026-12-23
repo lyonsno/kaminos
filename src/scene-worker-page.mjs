@@ -52,7 +52,7 @@ export function applySceneWorkerSurfaces(canvases,surfaces){
 // constructed here. Camera snapshots coalesce; authored commands never do.
 export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.mjs',createWorker=url=>new Worker(url,{type:'module'}),
  sceneCanvas,volumeCanvas,telemetryCanvas=null,readViewport,readCamera,readFlameControls,initializePayload={},
- applyUi=()=>{},validateInitialization=()=>{},onProgress=()=>{},onError=()=>{},onPhase=()=>{},beforeFrame=()=>{},
+ applyUi=()=>{},validateInitialization=()=>{},onProgress=()=>{},onError=()=>{},onPhase=()=>{},onFirstDraw=()=>{},beforeFrame=()=>{},
  requestAnimationFrame:raf=callback=>globalThis.requestAnimationFrame(callback),cancelAnimationFrame:caf=id=>globalThis.cancelAnimationFrame(id),
  now=()=>performance.now(),timeOrigin=globalThis.performance?.timeOrigin,sessionId}={}){
  if([readViewport,readCamera,readFlameControls,createWorker,raf,caf].some(value=>typeof value!=='function'))throw Error('Worker page requires input readers and scheduling callbacks');
@@ -62,7 +62,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  const pending=new Map(),listeners=[];
  function listen(type,callback){worker.addEventListener(type,callback);listeners.push([type,callback]);}
  function detach(){for(const [type,callback] of listeners)worker?.removeEventListener(type,callback);listeners.length=0;}
- const state={phase:'new',deviceRecoveryPending:false,initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
+ const state={phase:'new',firstDraw:null,deviceRecoveryPending:false,initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
  function observe(callback,...args){try{callback(...args);}catch(error){state.observerErrors.push(String(error?.message??error));}}
  const phase=value=>{state.phase=value;observe(onPhase,value);};
  function stopFrames(){if(rafId!==null){caf(rafId);rafId=null;}}
@@ -106,7 +106,15 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    const stamp=now();if(!Number.isFinite(stamp)||!Number.isFinite(timeOrigin))throw Error('Worker page frame clock must be finite');
    const input={now:stamp,timeOrigin,viewport:viewport(readViewport()),camera:copy(readCamera())};
    const handle=track(client.request('frame',input),'frame');pendingFrame=handle;state.frameRequests++;
-   handle.completion.then(result=>{state.lastFrame=result;state.frameCompletions++;},fail).finally(()=>{pendingFrame=null;});
+   handle.completion.then(result=>{
+    state.lastFrame=result;state.frameCompletions++;
+    // A successful request can skip rendering while lighting is held. Only
+    // record a confirmed scene draw. This does not time GPU presentation.
+    if(!state.firstDraw&&state.phase==='active'&&result.output?.result?.sceneDrawn===true){
+     state.firstDraw=Object.freeze({requestedAt:stamp,completedAt:now(),attempts:state.frameRequests});
+     observe(onFirstDraw,state.firstDraw);
+    }
+   },fail).finally(()=>{pendingFrame=null;});
   }catch(error){fail(error);}
  }
  function start(){

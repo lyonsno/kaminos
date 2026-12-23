@@ -77,7 +77,15 @@ export function createSceneWorkerSceneResources(context){
   materials?.releaseObject(root);beautyLods?.release(root);giProxies?.release(root);
   disposeOwnedSceneTree(root,roots(),[scene.environment,scene.background]);pendingRoots.delete(root);
  }
- const telemetry=createLoadingTelemetryTracker({onChange:value=>{activeContext?.report?.({ui:{loading:value}});}});
+ // Only the initial attachment drives the startup veil. Keep byte updates on
+ // their existing UI channel without restarting the phase clock for each one.
+ let startupPhase=null;
+ const assetPhases={'reading-file':'Reading scene assets',downloading:'Downloading scene assets',
+  decoding:'Decoding scene geometry','preparing-geometry':'Preparing scene geometry','preparing-materials':'Preparing scene materials'};
+ const telemetry=createLoadingTelemetryTracker({onChange:value=>{
+  if(value.primary?.id==='asset')startupPhase?.(assetPhases[value.primary.phase]);
+  activeContext?.report?.({ui:{loading:value}});
+ }});
  let activeContext=null;
  function frameState(now){
   const value=domains.readFrameState(now);
@@ -274,8 +282,22 @@ export function createSceneWorkerSceneResources(context){
      }});
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
-     async beforeReplace(data,plan,meta){authoring?.clear();applySettings(data,meta.context);return domains.document.beforeReplace(data,plan,meta);},
-     async afterReplace(data,plan,meta){materials.write(plan.materialLibrary??{recipes:[],bindings:[]});await giProxies.whenIdle();await Promise.all(workingScene.objects.map(row=>prepareNavigationGeometry(row.object)));current(meta.context);await domains.document.afterReplace(data,plan,meta);appearance.applyEnvironment();documentTemplate=structuredClone(data);},
+     async beforeReplace(data,plan,meta){startupPhase?.('Loading scene objects');authoring?.clear();applySettings(data,meta.context);return domains.document.beforeReplace(data,plan,meta);},
+     async afterReplace(data,plan,meta){
+      materials.write(plan.materialLibrary??{recipes:[],bindings:[]});
+      startupPhase?.('Preparing lighting meshes');
+      await giProxies.whenIdle();current(meta.context);
+      // During first load the meshes already support exact raycasts. Let
+      // their optional acceleration build in parallel with simulation setup.
+      startupPhase?.('Starting navigation indexing');
+      const indexing=workingScene.objects.map(row=>prepareNavigationGeometry(row.object));
+      if(!startupPhase)await Promise.all(indexing);
+      current(meta.context);
+      startupPhase?.('Applying simulation settings');
+      await domains.document.afterReplace(data,plan,meta,startupPhase);
+      startupPhase?.('Applying scene appearance');
+      appearance.applyEnvironment();documentTemplate=structuredClone(data);
+     },
      documentServices:{post:services.postSceneDocument??(body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body})),restoreUrl:(_data,filename,address)=>savedSceneLocation(address.href,filename),readAddress:()=>{const url=new URL(payload.location?.href??payload.location);return {href:url.href,origin:url.origin,search:url.search,hash:url.hash};},...domains.documentServices}});
     authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),transformed(row){
      if(row.type==='light')syncWorkerSpot(row.object,row.light);
@@ -288,6 +310,7 @@ export function createSceneWorkerSceneResources(context){
      if(!domains.authoring?.checkTransform)throw Error('Transform owner is not mounted: '+row.type);domains.authoring.checkTransform(row,pose);}});
     await domains.initialize(ctx);current(ctx);
     if(startup.startupDefaults.defaults){assertOrdinarySupport(startup.startupDefaults.defaults,{});applySettings(startup.startupDefaults.defaults,ctx);await domains.applyPreferences?.(startup,ctx);}
+    ctx.report?.({phase:'Initializing scene lighting'});
     replanAppearance();await appearance.initialize(ctx);current(ctx);
     buildPresentation(ctx);
     frames=createSceneFrameRuntime({readInputs:()=>{const state=frameState();return {...state,lightingHeld:retiring||presentationHeld||!attached||lightingHeld||documentHolds>0||document.session.state().phase==='applying'||state.lightingHeld===true};},draw:()=>draw(),frameCount:()=>frameCount,
@@ -353,9 +376,16 @@ export function createSceneWorkerSceneResources(context){
   async prepareVolume(input){current(input.context);volume=input.volume;await domains.prepareVolume(input);current(input.context);},
   async attachVolume(input){
    current(input.context);await domains.attachVolume(input);current(input.context);activeContext=input.context;
-   try{const applied=payload.admission?.data?await commandMap['scene.applyDocument']({document:payload.admission.data,sceneFile:payload.admission.sceneFile??null,emptySettings:true},input.context):null;
+   let lastPhase;
+   startupPhase=phase=>{
+    if(!phase||phase===lastPhase)return;
+    lastPhase=phase;input.context.report?.({phase});
+   };
+   try{
+    if(payload.admission?.data)startupPhase('Preparing saved materials and settings');
+    const applied=payload.admission?.data?await commandMap['scene.applyDocument']({document:payload.admission.data,sceneFile:payload.admission.sceneFile??null,emptySettings:true},input.context):null;
     current(input.context);attached=true;appearance.environment.releaseFull();report(input.context,{...(applied?.ui??projection()),initialization:{sceneApplied:true,preferencesApplied:true}});
-   }finally{activeContext=null;}
+   }finally{startupPhase=null;activeContext=null;}
   },
   applyFrameInputs(input,ctx){current(ctx);if(!attached||presentationHeld)throw Error('Ordinary scene is not attached');frameContext=ctx;domains.applyFrameInputs?.(input,ctx);},
   async retire(ctx){

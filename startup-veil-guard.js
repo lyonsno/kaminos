@@ -12,6 +12,9 @@
   function starting() {
     return !!(document.body && document.body.classList.contains(STARTING));
   }
+  function awaitingStartup() {
+    return status === 'revealed' || (status === 'starting' && starting());
+  }
   function read() {
     var at = ended === null ? now() : ended;
     return {schema: 'kaminos.startup.v1', status: status, phase: phase,
@@ -30,17 +33,22 @@
   }
   function finish(nextStatus) {
     if (status !== 'starting' && status !== 'revealed') return;
-    status = nextStatus; ended = now();
-    // A synchronous stall can finish startup before its overdue timer runs.
-    var overdue = Math.max(0, ended - lastPulse - 250);
-    if (overdue > 0) { lastDelay = overdue; maxDelay = Math.max(maxDelay, overdue); }
-    window.clearTimeout(pulseTimer); window.clearTimeout(watchdog);
+    var at = now();
+    if (status === 'starting') {
+      // A synchronous stall can finish startup before its overdue timer runs.
+      var overdue = Math.max(0, at - lastPulse - 250);
+      if (overdue > 0) { lastDelay = overdue; maxDelay = Math.max(maxDelay, overdue); }
+      window.clearTimeout(pulseTimer); window.clearTimeout(watchdog);
+    }
+    // Revealing the page stops the UI heartbeat, but startup is still in progress.
+    status = nextStatus; ended = nextStatus === 'revealed' ? null : at;
   }
   window.kaminosStartup = {
     read: read,
     phase: function (label) {
-      if (status !== 'starting' || phase === label) return;
-      phase = label; phaseAt = now(); phases.push({phase: phase, atMs: phaseAt - began}); render();
+      if ((status !== 'starting' && status !== 'revealed') || phase === label) return;
+      phase = label; phaseAt = now(); phases.push({phase: phase, atMs: phaseAt - began});
+      if (status === 'starting') render();
     },
     finish: finish,
   };
@@ -63,10 +71,10 @@
   window.addEventListener('error', function (event) {
     var target = event && event.target;
     var scriptFailure = !!(event && event.message) || !!(target && target.tagName === 'SCRIPT');
-    if (scriptFailure && starting()) lift(true);
+    if (scriptFailure && awaitingStartup()) lift(true);
   }, true);
   window.addEventListener('unhandledrejection', function () {
-    if (starting()) lift(true);
+    if (awaitingStartup()) lift(true);
   });
   watchdog = window.setTimeout(function () {
     if (!starting() || status !== 'starting') return;
@@ -80,6 +88,9 @@
   }, 20000);
   try {
     window.__kaminosEarlyRuntimeConfig = window.fetch('/api/runtime-config?startup=1', { cache: 'no-store' });
+    // The worker page may never adopt this speculative request. Keep the
+    // original rejection for any consumer without failing unrelated startup.
+    window.__kaminosEarlyRuntimeConfig.catch(function () {});
   } catch (error) {
     window.__kaminosEarlyRuntimeConfig = null;
   }

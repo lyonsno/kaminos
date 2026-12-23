@@ -38,7 +38,7 @@ function fixture({route={},realLoader=false,waterHost=null}={}){
   setSceneTransportConsumer:value=>calls.push(['transport',value]),emissiveCameraState:()=>null};
  const input={THREE,scene,camera,sharedGpu:{device},renderResources:{renderer:{}},ordinary,payload:{location:{href:'http://localhost/?scene_worker=1'},admission:{data:document}},
   readFlameControls:()=>controls,applyFlameControls(next){calls.push(['accepted',next]);controls={...controls,...next};}};
- const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device]);mount.readResources().onStatus({status:'mounted'});return ({debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
+ const options={settingsLoader:{prepare:async()=>prepared},mountRadiance:async mount=>{calls.push(['mount-device',mount.readResources().device],['registry',mount.readResources().giProxies]);mount.readResources().onStatus({status:'mounted'});return ({debugState(){throw Error('Resource-bearing debug is worker-local');},canRender:()=>true,dispose(){calls.push('radiance.dispose');},setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(value){calls.push(['directions',value]);},setAngularPattern(value){calls.push(['pattern',value]);},setShadowCasterLevel:async value=>calls.push(['casterLevel',value]),prepareShadowCasters:async()=>calls.push('casters')});}};
  if(waterHost)options.loadWaterHost=async()=>({createAuthoredWaterHost:async()=>waterHost});
  if(realLoader){delete options.settingsLoader;options.definitions=JSON.parse(execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;options.fetch=async url=>({ok:true,json:async()=>url.includes('schema')?schema:basin});}
  const resources=api.createSceneWorkerFireResources(input,options);
@@ -51,7 +51,11 @@ test('saved fire remains dormant until actual document roots and sources are ins
  await f.resources.attachVolume({volume:f.volume,appHost:{},context:f.ctx});assert.equal(f.active(),false);
  const record=f.plan.flameSources[0];const root=await f.resources.loaders.flame(record,{context:f.ctx});
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),pose.position);
- await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1});
+ const phases=[];
+ f.ordinary.giProxies={get(){}};
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1},phase=>phases.push([phase,f.active()]));
+ assert.equal(f.calls.find(row=>row[0]==='registry')[1],f.ordinary.giProxies);
+ assert.deepEqual(phases,[['Starting fire simulation',false],['Preparing flame lighting',true]]);
  assert.equal(f.active(),true);const sources=f.calls.findLast(row=>row[0]==='sources')[1];
  assert.equal(sources.length,1);assert.equal(sources[0].id,'source');assert.equal(sources[0].worldSource,true);
  assert.equal(sources[0].controls.immersedCentreX,pose.position[0]);
@@ -116,7 +120,11 @@ test('actual authored water preview restores beside fire without allocating a wa
  await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
  await f.resources.document.prepareDocument(f.document,plan,{context:f.ctx});await f.resources.document.beforeReplace(f.document,plan,{context:f.ctx});
  await f.resources.loaders.flame(plan.flameSources[0],{context:f.ctx});const root=await f.resources.loaders.water(source,{context:f.ctx});
- await f.resources.document.afterReplace(f.document,plan,{context:f.ctx});const water=f.resources.commands['water.read'](null,f.ctx);
+ const stages=[];
+ await f.resources.document.afterReplace(f.document,plan,{context:f.ctx},stage=>stages.push(stage));
+ assert.ok(stages.includes('Restoring water setup'));
+ assert.ok(!stages.includes('Starting water simulation'));
+ const water=f.resources.commands['water.read'](null,f.ctx);
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),source.transform.position);assert.equal(water.present,true);assert.equal(water.preview,true);assert.equal(water.paused,true);assert.equal(water.host,null);
  assert(root.children.some(node=>node.userData.kaminosWaterPreview&&node.visible));assert.equal(f.resources.readFrameState().simInputs.water.active,false);
  assert.equal(f.resources.readUi().water.preview,true);assert.equal(f.resources.readDrawResources().waterFeature.host,null);await f.resources.retire(f.ctx);

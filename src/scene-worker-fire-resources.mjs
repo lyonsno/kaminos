@@ -303,11 +303,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(radiance){await radiance.dispose();radiance=null;}
   if(hdr){await hdr.dispose();hdr=null;}
  }
- async function mount(ctx){
+ async function mount(ctx,startupPhase){
   check(ctx);await releaseRadiance();check(ctx);
   const params=route();if(!present()||params.get('volume_light_field')!=='1'){refreshOrdinaryLighting();return;}
+  startupPhase?.('Preparing flame lighting');
   radiance=await mountRadiance({params,readResources:()=>({renderer:renderResources.renderer,scene,prototype:volume,device:readGpu().device,
-   surfaceLighting:ordinary.surfaceLighting,shadowSettings:params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):undefined,
+   surfaceLighting:ordinary.surfaceLighting,giProxies:ordinary.giProxies,shadowSettings:params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):undefined,
    rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:change=>ordinary.lightingPreparation.request(change)},
    readSourceRecords:sourceRecords,readControls:readFlameControls,
    getSourceGuide:()=>{const c=readFlameControls();return {position:sourceRecords()[0]?.transform.position??[0,0,0],radius:c.inputRadius,height:c.plumeHeight,depth:c.emitterSourceDepth};},
@@ -532,7 +533,24 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    async beforeReplace(data,next,meta){check(meta.context);const cached=preparedDocuments.get(next);if(!cached)throw Error('Scene fire settings were not prepared');if(volume)releaseParticles();if(volume)await volume.setActive(false);await releaseRadiance();check(meta.context);if(volume)volume.setSceneCompositionPresentation(Boolean(next.composition));
     colliders.clear();
     accept(data,next,cached.values,meta.context,cached.rendering);priorFire=null;waterSignature=null;waterFeature.clear();waterFeature.setup=structuredClone(cached.waterSetup);waterPreview=false;documentData=null;configured=null;sourceSignature=null;return {};},
-   async afterReplace(data,next,meta){check(meta.context);documentData=data;plan=next;configure();await prepareCollision(meta.context);if(volume){await volume.setActive(present()&&ordinary.visible('flame-field'));check(meta.context);await mount(meta.context);restoreParticles(data.opticalParticleSetup);}if(waterFeature.setup)await waterOperation(meta.context,()=>waterFeature.restore());},
+   async afterReplace(data,next,meta,startupPhase){
+    const ctx=meta.context;
+    check(ctx);documentData=data;plan=next;configure();
+    if(collisionEnabled())startupPhase?.('Preparing fire collisions');
+    await prepareCollision(ctx);
+    if(volume){
+     const active=present()&&ordinary.visible('flame-field');
+     if(active)startupPhase?.('Starting fire simulation');
+     await volume.setActive(active);check(ctx);
+     await mount(ctx,startupPhase);
+     if(data.opticalParticleSetup)startupPhase?.('Restoring particle settings');
+     restoreParticles(data.opticalParticleSetup);
+    }
+    if(waterFeature.setup){
+     startupPhase?.('Restoring water setup');
+     await waterOperation(ctx,()=>waterFeature.restore());
+    }
+   },
   },
   membership:{domains:{[LOCAL_LIQUID_EMITTER_TYPE]:{removed(entry){
    if(entry.localLiquidEmitter.mode==='finite_drop')syncDropPreviews();
