@@ -12,6 +12,9 @@
   function starting() {
     return !!(document.body && document.body.classList.contains(STARTING));
   }
+  function awaitingStartup() {
+    return status === 'revealed' || (status === 'starting' && starting());
+  }
   function read() {
     var at = ended === null ? now() : ended;
     return {schema: 'kaminos.startup.v1', status: status, phase: phase,
@@ -68,10 +71,10 @@
   window.addEventListener('error', function (event) {
     var target = event && event.target;
     var scriptFailure = !!(event && event.message) || !!(target && target.tagName === 'SCRIPT');
-    if (scriptFailure && starting()) lift(true);
+    if (scriptFailure && awaitingStartup()) lift(true);
   }, true);
   window.addEventListener('unhandledrejection', function () {
-    if (starting()) lift(true);
+    if (awaitingStartup()) lift(true);
   });
   watchdog = window.setTimeout(function () {
     if (!starting() || status !== 'starting') return;

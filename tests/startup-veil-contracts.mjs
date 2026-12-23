@@ -168,6 +168,35 @@ test('revealing a slow workspace keeps recording later stages until actual settl
  assert.deepEqual(Array.from(state.phases,row=>row.atMs),[0,1000,58000,60000]);
 });
 
+test('a failed script or unhandled rejection after reveal still ends startup', () => {
+  for (const event of ['error', 'unhandledrejection']) {
+    const world = guardWorld(), startup = world.window.kaminosStartup;
+    world.advance(20000);
+    world.timers.find(timer => timer.ms === 20000).fn();
+    world.nodes.actions.children[0].onclick();
+    world.advance(1200);
+    world.listeners[event]({target: {tagName: 'SCRIPT'}});
+    assert.equal(startup.read().status, 'failed', event);
+    assert.ok(world.classes.has('kaminos-startup-failed'));
+    world.advance(5000);
+    startup.phase('Too late');
+    assert.equal(startup.read().elapsedMs, 21200);
+    assert.equal(startup.read().phases.length, 1);
+  }
+});
+
+test('settlement after reveal keeps later errors out of startup history', async () => {
+  const world = guardWorld(), startup = world.window.kaminosStartup;
+  world.advance(20000);
+  world.timers.find(timer => timer.ms === 20000).fn();
+  world.nodes.actions.children[0].onclick();
+  await settleStartupVeil(world.document, Promise.resolve());
+  world.listeners.error({message: 'later'});
+  world.listeners.unhandledrejection({});
+  assert.equal(startup.read().status, 'workspace-visible');
+  assert.equal(world.classes.has('kaminos-startup-failed'), false);
+});
+
 test('the guard starts the runtime configuration request before the page module loads', async () => {
   let calls = 0;
   const world = guardWorld({fetchImpl: async (url, init) => { calls += 1; assert.equal(url, '/api/runtime-config?startup=1'); assert.equal(init.cache, 'no-store'); return {ok: true, json: async () => ({sam3: {mounted: true}})}; }});
