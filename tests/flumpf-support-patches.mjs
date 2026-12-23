@@ -865,3 +865,35 @@ test('nearby fallout joins across a measured block boundary while distant hits l
   }
   assert.ok(near.at(.5,0)[0]>.5 && far.at(.5,0)[0]<.1,'coverage should follow the distance between impacts');
 });
+
+test('clipping the far edge of a measured plate keeps coverage continuous one cell inland',()=>{
+  const pitch=.035;
+  function seam(edge,shift){
+    const sample=(x,z)=>x<edge*pitch ? .25+.001*Math.sin(112*x+70*z) : -Infinity;
+    const field=createFlumpf({rail:null,receivers:[{id:'plate',pitch,minX:0,minZ:0,
+      width:17,depth:10,measuredContour:true,sample}]});
+    for(let j=3;j<=5;j++)for(let i=6;i<=8;i++)
+      field.depositColumn((i+.5+(i===7 ? shift : i===8 ? -shift : 0))*pitch,(j+.5)*pitch,1.5e-6);
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(field);
+      const {position:p,ashCoverage:a}=draw.root.children[0].geometry.attributes;
+      const samples=[[],[],[]];
+      for(let k=0;k<p.count;k++){
+        assert.ok(p.getX(k)<edge*pitch,'ash crossed the metal outline');
+        if(Math.abs(p.getX(k)-8*pitch)>1e-6)continue;
+        for(let q=1;q<=3;q++)if(Math.abs(p.getZ(k)-(4+q/4)*pitch)<1e-6){
+          assert.equal(a.getW(k),0);
+          samples[q-1].push(Math.round(255*a.getX(k)));
+        }
+      }
+      for(const pair of samples){
+        assert.equal(pair.length,2);
+        assert.equal(pair[0],pair[1],JSON.stringify({edge,shift,samples}));
+      }
+      return samples[1][0];
+    }finally{draw.dispose();}
+  }
+  assert.ok(seam(9.01,.38)>seam(9.01,0));
+  for(const shift of [0,.38])assert.ok(seam(8.99,shift)>0);
+});
