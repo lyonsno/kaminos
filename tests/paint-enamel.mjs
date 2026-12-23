@@ -110,3 +110,25 @@ test('a destination must pick a real unambiguous enamel door on every selected o
  assert.deepEqual(applied.targets,[{objectId:'west',slot:'1:0'},{objectId:'east',slot:'2:0'}]);
  await kiln.dispose();
 });
+
+test('resuming an empty Paint workbench restores its own room light and releases it on close',async()=>{
+ const {default:paint}=await import('../experiments/paint-enamel.experiment.mjs');
+ const mem=new Map(),storage={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)};
+ const cam={position:[1,2,3],target:[0,1,0]};
+ const studio={name:'studio',showBackground:true,intensity:.7},sunset={name:'sunset',showBackground:false,intensity:1.1};
+ let room=studio;
+ const host={scene:{open:async()=>({attach:async()=>{},readView:()=>cam,setView:()=>{},dispose:()=>{},redraw:()=>{}}),
+  objects:()=>[],environment:{read:()=>room,apply:async p=>{room=p;}}}};
+ const open=()=>paint.create({host,inputs:{},storage,record:()=>{}});
+ const bench=await open();await bench.dispose();
+ room=sunset;
+ const restored=await open();
+ assert.deepEqual(room,studio);
+ await restored.dispose();assert.deepEqual(room,sunset);
+ host.scene.objects=()=>[{id:'existing'}];
+ const borrowed=await open();
+ assert.deepEqual(room,sunset);await borrowed.dispose();
+ room=studio;
+ const resumed=await open();
+ assert.deepEqual(room,studio);await resumed.dispose();
+});

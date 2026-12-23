@@ -13241,6 +13241,16 @@ async function installOwnerWorkbenchEntry() {
     isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
     selection:()=>window.kaminosSelection.read(),setSelection:ids=>window.kaminosSelection.set(ids),
+    environment:{
+      read:()=>({name:sceneEnvironment.read().name??'studio',...sceneEnvironment.recipe(),showBackground:sceneEnvironment.read().showBackground}),
+      async apply({name,...recipe}){
+        if(!Object.hasOwn(HDR_ENVS,name))throw Error('Unknown lighting environment');
+        sceneEnvironment.check(recipe);
+        if(sceneEnvironment.read().name!==name)await loadEnvironment(name,{remember:false});
+        if(sceneEnvironment.read().name!==name)throw Error('Lighting changed during restore');
+        sceneEnvironment.patch(recipe);
+      },
+    },
     materials:{create:options=>materialInspector.create(options),edit:(id,patch)=>materialInspector.edit(id,patch),read:()=>sceneMaterials.read(),subscribe:fn=>scenePlacementTools.edits.subscribe(fn),
       slots:id=>sceneMaterials.slots(workingScene.objects.find(e=>e.id===id)).map(s=>({key:s.key,sourceName:s.base.name,recipeId:s.recipeId})),
       applyFinish:options=>materialInspector.applyFinish(options)},

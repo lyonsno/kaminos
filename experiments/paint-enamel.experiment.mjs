@@ -34,7 +34,7 @@ function checkedBench(raw){
  if(!Array.isArray(raw?.samples)||raw.samples.length!==2||![0,1].includes(raw.pick)||
     typeof raw.solo!=='boolean'||!Number.isFinite(raw.angle)||Math.abs(raw.angle)>180||!raw.view?.position||!raw.view?.target)
   throw Error('Invalid Paint comparison');
- return {samples:raw.samples.map(checked),angle:raw.angle,solo:raw.solo,pick:raw.pick,view:structuredClone(raw.view)};
+ return {samples:raw.samples.map(checked),angle:raw.angle,solo:raw.solo,pick:raw.pick,view:structuredClone(raw.view),room:structuredClone(raw.room)};
 }
 function address(document,inputs,scene){
  const url=new URL('/',document.location.href);
@@ -133,10 +133,16 @@ export default {
   });
   root.add(light,light.target);light.target.position.set(0,.87,0);
   let sync=()=>{},cleanup=()=>{};
-  const read=()=>structuredClone({...state,view:session.readView()});
+  // A bench may borrow the empty Workbench's lighting. Never replace the
+  // environment or the saved comparison when inspecting a populated scene.
+  const environment=host.scene.environment;
+  const empty=()=>!host.scene.objects?.().length;
+  const previous=empty()?environment?.read():null;
+  const release=async()=>{if(previous&&empty())await environment.apply(previous);};
+  const read=()=>structuredClone({...state,view:session.readView(),room:environment?.read()});
   let last=saved,warn=()=>{};
   function save(){
-   if(inputs.snapshot)return;
+   if(inputs.snapshot||!empty()||(environment&&!previous))return;
    try{
     const next=JSON.stringify(read());
     if(last===next)return;
@@ -158,8 +164,10 @@ export default {
   }
   try{
    await session.attach(root,{owned:true,presentation:true,metadata:{source:'paint-enamel'}});
-   session.setView(state.view);render();
-  }catch(error){await session.dispose();throw error;}
+   session.setView(state.view);
+   if(previous&&state.room)await environment.apply(state.room);
+   render();
+  }catch(error){await session.dispose();await release();throw error;}
   function change(next){
    state=checkedBench(next);render();save();return read();
   }
@@ -205,7 +213,7 @@ export default {
     try{await win.navigator.clipboard.writeText(address(document,{snapshot:read()}));info.textContent='Copied both samples, camera and key light.';}
     catch(e){info.textContent=e.message;}
    });
-   const note=add('small',inputs.snapshot?'This copy leaves your drafts alone. Copy a link to keep edits.':'Draft saved in this browser. Drag the labels to adjust values.');finish();
+   const note=add('small',!empty()?'Scene lighting is active. Copy a comparison link to keep edits.':inputs.snapshot?'This copy leaves your drafts alone. Copy a link to keep edits.':'Draft saved in this browser. Drag the labels to adjust values.');finish();
    warn=message=>{note.textContent=message;};
    sync=(force=false)=>{
     picks.forEach((b,i)=>{b.style.borderBottom='3px solid '+state.samples[i].parameters.glaze;b.setAttribute('aria-pressed',String(i===state.pick));});
@@ -221,6 +229,6 @@ export default {
    win.addEventListener('pagehide',persist);document.addEventListener('visibilitychange',hide);
    cleanup=()=>{for(const d of drags)d.dispose();win.removeEventListener('pagehide',persist);document.removeEventListener('visibilitychange',hide);panel.classList.remove('paint-enamel');};
    sync();persist();
-  },async dispose(){try{save();}finally{cleanup();await session.dispose();}}};
+  },async dispose(){try{save();}finally{cleanup();await session.dispose();await release();}}};
  },
 };
