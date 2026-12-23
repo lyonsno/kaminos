@@ -82,19 +82,25 @@ function makeFootprintSurface(surface,showHistory,block) {
   const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
   function appendCell(cell) {
     const center = depthCoverage(cell.thickness);
-    const sameLevel = (di,dj) => {
+    const quad = surface.coating(cell), corners = quad.positions;
+    // Measured triangles already taper at the metal boundary. Only feather
+    // into dry space on the same sheet, never again across a physical rim.
+    let dry=0;
+    const sameLevel = (di,dj,bit) => {
       const n = surface.neighbors(cell.i+di,cell.j+dj);
-      return n && Math.abs(n.y-cell.y)<=.8*surface.pitch ? depthCoverage(n.thickness) : 0;
+      if (n && Math.abs(n.y-cell.y)<=.8*surface.pitch) {
+        if(n.thickness>0)return depthCoverage(n.thickness);
+        dry|=bit;
+      } else if(!quad.faces)dry|=bit;
+      return 0;
     };
-    const west=sameLevel(-1,0), east=sameLevel(1,0), south=sameLevel(0,-1), north=sameLevel(0,1);
-    const sw=sameLevel(-1,-1), se=sameLevel(1,-1), nw=sameLevel(-1,1), ne=sameLevel(1,1);
+    const west=sameLevel(-1,0,1), east=sameLevel(1,0,2), south=sameLevel(0,-1,4), north=sameLevel(0,1,8);
+    const sw=sameLevel(-1,-1,16), se=sameLevel(1,-1,32), nw=sameLevel(-1,1,64), ne=sameLevel(1,1,128);
     const rim = [(center+west+south+sw)/4, (center+east+south+se)/4,
       (center+west+north+nw)/4, (center+east+north+ne)/4];
     const solid = rim.every(value => value === 255);
-    const exposed = (west ? 0 : 1) | (east ? 0 : 2) | (south ? 0 : 4) | (north ? 0 : 8)
-      | (west && south && !sw ? 16 : 0) | (east && south && !se ? 32 : 0)
-      | (west && north && !nw ? 64 : 0) | (east && north && !ne ? 128 : 0);
-    const quad = surface.coating(cell), corners = quad.positions;
+    const exposed = dry & (15 | (west && south ? 16 : 0) | (east && south ? 32 : 0)
+      | (west && north ? 64 : 0) | (east && north ? 128 : 0));
     const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = surface.exposedMark(cell);
     const imprint = mark?.strength>0 ? mark.imprint : null;

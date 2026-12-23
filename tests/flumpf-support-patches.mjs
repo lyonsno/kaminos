@@ -768,6 +768,24 @@ test('light fallout biases the optical footprint toward the impact on a measured
   } finally {draw.dispose();}
 });
 
+test('a measured 12 mm rib feathers along dry metal, never across its cut edges',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const pitch=.035;
+  // A much lower shelf on the left, a narrow bar, then open air on the right.
+  const sample=x=>x<.07 ? .1 : x<.082 ? .3 : -Infinity;
+  const f=createFlumpf({rail:null,receivers:[{id:'rib',pitch,minX:0,minZ:0,width:6,depth:6,measuredContour:true,sample}]});
+  const draw=createSupportPatchSurface();
+  try{
+    const {cell,surface}=f.depositColumn(.079,2.5*pitch,.006*.012*pitch);
+    assert.ok(surface.coating(cell).faces && cell.contour.fraction<.35);
+    draw.update(f);
+    const {ashCoverage}=draw.root.children[0].geometry.attributes;
+    const masks=new Set();
+    for(let k=0;k<ashCoverage.count;k++)masks.add(Math.round(255*ashCoverage.getW(k)));
+    assert.deepEqual(masks,new Set([4|8]),'only the two dry ends of the rib need optical feathering');
+  }finally{draw.dispose();}
+});
+
 test('fallout above a measured coat skips face walks until it can reach the surface',()=>{
   const pitch=.035,x=3.5*pitch,z=4.5*pitch;
   const sample=(u,v)=>.3+.006*Math.cos((u-x)*100);
