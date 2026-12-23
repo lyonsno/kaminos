@@ -13266,6 +13266,7 @@ async function installOwnerWorkbenchEntry() {
   flame:{async open(){await workbenchViewerReady;return openFlameWorkbench();}}};
   const root=document.getElementById('experiment-owner-slot');
   const paint=installPaintBench({root,document,controls,open:(...args)=>ownerExperimentEntry.open(...args)});
+  host.controls.beforeFreshSpecimen=paint.beforeFreshSpecimen;
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,
     beforeClose:paint.beforeClose,onMounted:paint.mounted,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},

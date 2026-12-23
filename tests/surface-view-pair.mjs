@@ -66,3 +66,19 @@ test('background navigation indexing preserves a picked point when triangle orde
   mesh.geometry.index.needsUpdate=true;
   assert.equal(tool.observationState(),'empty');
 });
+test('restoring a free inspection retains both sides of the held point, while an observation still opens on B',()=>{
+ const {tool}=setup();
+ tool.pick({ndc:[.1,.12],degrees:28});
+ const a=tool.show('A').view,b=tool.show('B').view,recipe=tool.read();
+ const free={...b,position:[1,1,4]};
+ const restored=setup();
+ restored.tool.restore(recipe,{resumeView:free});
+ assert.deepEqual(restored.camera.position.toArray(),free.position);
+ assert.equal(restored.tool.observationState(),'free');
+ assert.deepEqual(restored.tool.show('A').view,a);
+ assert.deepEqual(restored.tool.show('B').view,b);
+ const observation=setup();
+ observation.tool.restore(recipe);
+ assert.deepEqual(observation.camera.position.toArray(),b.position);
+ assert.equal(observation.tool.observationState(),'fixed');
+});

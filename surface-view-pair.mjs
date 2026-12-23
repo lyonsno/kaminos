@@ -43,7 +43,7 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
   function hit() {
     return isVisible() && cast.intersectObject(mesh, false)[0];
   }
-  function restore(recipe) {
+  function restore(recipe,{resumeView}={}) {
     if (!finiteVector(recipe?.point) || !finiteVector(recipe?.eye) || !Number.isFinite(recipe.degrees)
         || !['A','B'].includes(recipe.side) || !recipe.view || !finiteVector(recipe.view.up)) {
       throw Error('Invalid surface view pair');
@@ -60,7 +60,11 @@ export function createSurfaceViewPair({mesh, camera, readView, setView, isVisibl
       surface={geometry,position,index,positionVersion:position.version,indexVersion:index?.version};
       const a=show('A');
       if(!a.visible)throw Error('The saved point is no longer visible on this specimen from A');
-      return recipe.side==='B' ? show('B') : a;
+      const result=recipe.side==='B' ? show('B') : a;
+      // A working copy can retain A/B while looking somewhere else.
+      // Explicit observation links still open on their requested side.
+      if(resumeView)setView(resumeView);
+      return result;
     } catch(error) {
       ({pair,surface,observation,side}=previous);
       setView(previous.view);

@@ -51,3 +51,30 @@ test('collinear pointer subdivision preserves torn and adhesive bonds',async()=>
   };
   assert.deepEqual(run(9),run(1));
 });
+
+test('fresh specimen checkpoints a released tear before replacing it and respects a failed checkpoint',async()=>{
+  const {default:hand}=await import('../experiments/enamel-hand-peel.experiment.mjs');
+  let hold=true;
+  const session={attach:()=>({id:'hand'}),setView(){},readView:()=>({fov:41}),redraw(){},dispose(){}};
+  const host={scene:{open:()=>session,rendering:()=>({renderer:{domElement:{style:{}}}})},controls:{}};
+  const study=await hand.create({host,record(){},updateInputs(){}});
+  try{
+    const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+    const lip=createSheet().nearestLip(0,.53);
+    assert.equal(study.operations.grab(lip),true);
+    study.operations.pull([-.63,.85,-.56]);study.operations.release();
+    assert.ok(study.read().removed>0);
+    const worked=study.snapshotInputs();
+    let saved;
+    host.controls.beforeFreshSpecimen=id=>{
+      assert.equal(id,hand.id);
+      if(hold)throw Error('storage blocked');
+      saved=study.snapshotInputs();
+    };
+    assert.throws(()=>study.operations.reset(),/storage blocked/);
+    assert.deepEqual(study.snapshotInputs(),worked);
+    hold=false;study.operations.reset();
+    assert.deepEqual(saved,worked);
+    assert.equal(study.read().removed,0);
+  }finally{await study.dispose();}
+});

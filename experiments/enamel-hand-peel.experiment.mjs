@@ -53,6 +53,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     return piece;
   }
   function reset(){
+    host.controls?.beforeFreshSpecimen?.(id);
     if(gesture)finishPointer();
     sheet=createSheet();path=[];lastTaken=0;update();void invalidateNavigationGeometry(display.root);updateInputs(snapshotInputs());
     record({kind:'enamel.reset'});if(status)status.textContent=hint;return read();
@@ -116,7 +117,9 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   }
   return {read,snapshotInputs,operations:{grab,pull,release,reset,locate},mount({root,document}){
     status=document.createElement('p');status.textContent=hint;status.setAttribute('role','status');
-    const button=document.createElement('button');button.type='button';button.textContent='Fresh specimen';button.onclick=reset;root.append(status,button);
+    const button=document.createElement('button');button.type='button';button.textContent='Fresh specimen';
+    button.onclick=()=>{try{reset();}catch(error){status.textContent=error.message;}};
+    root.append(status,button);
     for(const [event,fn] of Object.entries({pointerdown:down,pointermove:move,pointerup:up,pointercancel:up,lostpointercapture:up})){
       document.addEventListener(event,fn,{capture:true,signal:abort.signal});
     }

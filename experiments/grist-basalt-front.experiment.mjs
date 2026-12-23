@@ -168,6 +168,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      if(type!=='checkbox')input.className='transform-input';
      if(type==='number'){
       input.step=step;
+      if(key==='bearing')input.dataset.displayDecimals='1';
       if(min!==undefined)input.min=min;
       if(max!==undefined)input.max=max;
       drags.push(host.controls.installNumberDrag({input,grip:label,step}));
@@ -229,12 +230,13 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    async dispose(){
     disposed=true;
     handle?.dispose();
-    await swell?.dispose();
     seating?.dispose();
     for(const drag of drags)drag.dispose();
-    await pending;
-    await session.dispose();
-    geometry.dispose();
-    material.dispose();
+    try{await swell?.dispose();}
+    finally{
+     await pending;
+     try{await session.dispose();}
+     finally{geometry.dispose();material.dispose();}
+    }
    }};
  }};

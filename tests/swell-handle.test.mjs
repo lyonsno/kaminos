@@ -46,3 +46,36 @@ test('a first preview on the current angle cannot swallow the actual drag tick',
  assert.equal(angle,90);
  await control.dispose();
 });
+test('a panned specimen can lose the grip at the viewport boundary, never switch the direction of incidence',()=>{
+ const root=new Group(),camera=new PerspectiveCamera(37,1.5,.01,100);
+ camera.position.set(0,6,6);camera.lookAt(0,.55,0);
+ for(const sign of [-1,1]){
+  root.position.set(sign*5,0,0);
+  const plane=coast.swellProjection(root,camera,{width:900,height:600});
+  assert.equal(plane.tail(sign===1?0:180),null);
+  assert.ok(plane.tail(sign===1?180:0));
+  for(let b=0;b<360;b+=5){
+   const p=plane.tail(b);if(!p)continue;
+   assert.ok(p.x>=24.99&&p.y>=37.99&&p.x<=875.01&&p.y<=540.01);
+   assert.ok(Math.abs((plane.angle(p)-b+540)%360-180)<1e-6);
+  }
+ }
+});
+test('switching during a settled inspector write releases the target and preserves unrelated undo',async()=>{
+ const edits=createSceneEdits({});
+ let release,start,angle=30,other=1;
+ const entered=new Promise(r=>{start=r;});
+ edits.register('@other',{read:()=>({value:other}),check:x=>x,write:x=>{other=x.value;}});
+ edits.apply('@other',{value:2});
+ const fixture={id:'shore',edits,read:()=>angle,write:async v=>{
+  if(v===90){start();await new Promise(r=>{release=r;});}angle=v;
+ }};
+ const control=coast.swellEdits(fixture);
+ const application=control.apply(90);await entered;
+ const closing=control.dispose();
+ const results=Promise.allSettled([application,closing]);
+ await new Promise(resolve=>setImmediate(resolve));release();
+ assert.deepEqual((await results).map(r=>r.status),['fulfilled','fulfilled']);
+ await coast.swellEdits(fixture).dispose();
+ assert.equal(edits.state().undoCount,1);await edits.undo();assert.equal(other,1);
+});

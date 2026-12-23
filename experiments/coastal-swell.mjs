@@ -35,7 +35,12 @@ export function swellProjection(root,camera,{width,height},halfWidth=2) {
   // Extend the projected line offshore while leaving a reachable grip.
   const limit=(d,c,max)=>d>0?(max-c)/d:d<0?-c/d:Infinity;
   const scale=Math.min(1+62/length,limit(dx,center.x-25,width-50),limit(dy,center.y-38,height-98));
-  return {x:center.x+dx*scale,y:center.y+dy*scale};
+  if(!(scale>0))return null;
+  const p={x:center.x+dx*scale,y:center.y+dy*scale};
+  if(p.x<25-1e-6||p.x>width-25+1e-6||p.y<38-1e-6||p.y>height-60+1e-6)return null;
+  const recovered=angle(p);
+  if(recovered===null||!(Math.abs(wrap(recovered-bearing+180)-180)<1e-5))return null;
+  return p;
  }
  return {center,tail,angle};
 }
@@ -86,9 +91,18 @@ export function swellEdits({id,edits,read,write}){
   })().finally(()=>{ending=null;});
   return ending;
  }
- return {begin,preview,finish,apply:bearing=>edits.applySettled(target,{bearing},label),
+ const applying=new Set();
+ async function apply(bearing){
+  const pending=edits.applySettled(target,{bearing},label);
+  applying.add(pending);
+  try{return await pending;}finally{applying.delete(pending);}
+ }
+ return {begin,preview,finish,apply,
   async dispose(){
-   try{await finish(false);await edits.waitForReplay();}
+   try{
+    await Promise.allSettled([...applying,finish(false)]);
+    await edits.waitForReplay();
+   }
    finally{edits.discard(row=>row.id===target,{preserveUnrelatedActive:true});edits.unregister(target);}
   }};
 }
@@ -107,6 +121,7 @@ export function mountSwellHandle({document,root,camera,canvas,session,halfWidth,
  function sync(){
   if(!selected||!root.parent||!visible()){overlay.hidden=true;return;}
   const {tail,center}=projection(),bearing=drag?.bearing??read(),p=tail(bearing);
+  if(!p){overlay.hidden=true;return;}
   const dx=center.x-p.x,dy=center.y-p.y;
   if(!Number.isFinite(dx+dy)||Math.abs(center.z)>1||Math.hypot(dx,dy)<48){overlay.hidden=true;return;}
   overlay.hidden=false;
@@ -118,6 +133,7 @@ export function mountSwellHandle({document,root,camera,canvas,session,halfWidth,
   overlay.style.transform='translate('+x+'px,'+y+'px)';
   arrow.style.transform='rotate('+rotation+'rad)';
   label.style.left=Math.min(Math.max(0,p.x-61),rect.width-122)-p.x+'px';
+  label.style.top=dy>0&&p.y>50?'-47px':'22px';
   label.textContent=text;
  }
  function angle(e){
@@ -140,6 +156,9 @@ export function mountSwellHandle({document,root,camera,canvas,session,halfWidth,
   if(grip.hasPointerCapture(id))grip.releasePointerCapture(id);
   edit.finish(accept).catch(report).finally(sync);
  }
+ // Pointer capture also targets the synthesized click here. Letting it reach
+ // the scene picker can clear the selection while the last bake is pending.
+ for(const type of ['click','dblclick'])grip.addEventListener(type,e=>e.stopPropagation(),options);
  grip.addEventListener('pointerdown',e=>{
   if(drag||e.button!==0||e.isPrimary===false)return;
   e.preventDefault();e.stopPropagation();

@@ -101,7 +101,7 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    comparisonDisplay=liveAppearance?.mountComparisonDisplay?.({renderer,root,screen});
    presentationMode();
    session.setView(inputs.view??initialView);
-   if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair);
+   if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair,{resumeView:inputs.resumeInspection?inputs.view:undefined});
    stop=session.onFrame(()=>{
     const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
     if(!visible){screen.visible=false;return;}screen.visible=showTeacherImage();if(!screen.visible)return;

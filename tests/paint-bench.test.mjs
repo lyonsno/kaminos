@@ -51,3 +51,19 @@ test('scored observation pins both revisions without carrying the tear to the vi
  for(const source of [{dirty:true,commit:home},{commit:'main',dirty:false},{}])
   assert.throws(()=>blueStudy(source,panel.key),/clean revision/);
 });
+test('a stale tab closing cannot roll back the tear or change the last view, and divergent edits get separate panels',async()=>{
+ const {history,reload}=await bench();
+ const first=history.save(hand,{removed:22});
+ const older=reload();older.read(first.key);
+ const advanced=history.save(hand,{removed:40},first.key);
+ const comparison=history.save(trained,{mode:'compare'});
+ older.all(); // refreshing the chooser does not refresh a mounted specimen
+ older.save(hand,{removed:22},first.key);
+ assert.deepEqual(reload().read(first.key),advanced);
+ assert.deepEqual(reload().last(),comparison);
+ assert.equal(reload().all().length,2);
+ const fork=older.save(hand,{removed:37},first.key);
+ assert.notEqual(fork.key,first.key);
+ assert.deepEqual(reload().read(first.key),advanced);
+ assert.equal(reload().read(fork.key).inputs.removed,37);
+});

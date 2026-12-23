@@ -5,27 +5,43 @@ const titles=new Map([[hand,'Hand peel'],[fit,'Trained enamel']]);
 const prefix='kaminos.paint.panel.v1.';
 const keyPattern=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export function paintHistory(storage){
- function read(key){
+ // Only a loaded working copy establishes a write baseline. Refreshing the
+ // list must never acknowledge somebody else's later release in another tab.
+ const accepted=new Map();
+ function get(key){
   const raw=keyPattern.test(key)&&storage.getItem(prefix+key);
   const panel=raw&&JSON.parse(raw);
   if(!panel||panel.key!==key||!titles.has(panel.id)||!panel.inputs)
    throw Error('Panel unavailable here. Open a saved panel in its original browser and revision.');
   return panel;
  }
+ function read(key){
+  const panel=get(key);
+  accepted.set(key,panel);
+  return panel;
+ }
  function all(){
   const panels=[];
   for(let i=0;i<storage.length;i++){
    const k=storage.key(i);
-   if(k?.startsWith(prefix))panels.push(read(k.slice(prefix.length)));
+   if(k?.startsWith(prefix))panels.push(get(k.slice(prefix.length)));
   }
   return panels.sort((a,b)=>b.order-a.order);
  }
- function save(id,inputs,key){
+ function save(id,inputs,key,baseline=accepted.get(key)){
   if(!titles.has(id)||!inputs)throw Error('Missing Paint setup');
-  if(key&&read(key).id!==id)throw Error('Cannot overwrite a different study');
+  if(key){
+   const stored=get(key);
+   if(stored.id!==id)throw Error('Cannot overwrite a different study');
+   if(baseline&&(baseline.generation!==stored.generation||baseline.order!==stored.order)){
+    if(JSON.stringify(inputs)===JSON.stringify(baseline.inputs))return baseline;
+    key=undefined; // A real edit to a stale working copy gets its own record.
+   }
+  }
   const order=(all()[0]?.order??0)+1;
-  const panel={id,key:key??crypto.randomUUID(),inputs,order,time:Date.now()};
+  const panel={id,key:key??crypto.randomUUID(),generation:crypto.randomUUID(),inputs:structuredClone(inputs),order,time:Date.now()};
   storage.setItem(prefix+panel.key,JSON.stringify(panel));
+  accepted.set(panel.key,panel);
   return panel;
  }
  return {read,all,save,last:()=>all()[0],hand:()=>all().find(p=>p.id===hand)};
@@ -59,7 +75,7 @@ export function installPaintBench({root,document,open,controls}){
  const body=node.querySelector('[data-panels]'),menu=node.querySelector('select');
  const button=name=>node.querySelector('[data-paint="'+name+'"]');
  const status=node.querySelector('[role=status]');
- let current=null,key,history,busy=false;
+ let current=null,key,baseline,history,busy=false;
  const records=()=>history??=paintHistory(window.localStorage);
  const warn=error=>{status.textContent=error.message||String(error);};
  function show(){
@@ -80,11 +96,12 @@ export function installPaintBench({root,document,open,controls}){
  function save(){
   if(!current)return;
   const inputs=current.snapshotInputs();
-  key=records().save(current.id,inputs,key).key;
+  baseline=records().save(current.id,inputs,key,baseline);
+  key=baseline.key;
   status.textContent='';show();
  }
  const checkpoint=()=>{try{save();}catch(e){warn(e);}};
- const restore=p=>open(p.id,p.inputs,{panel:p.key});
+ const restore=p=>open(p.id,p.inputs,{panel:p.key,baseline:p});
  async function visit(){
   if(!current&&!records().last())await open(hand,{});
   save();
@@ -127,10 +144,17 @@ export function installPaintBench({root,document,open,controls}){
  window.addEventListener('pagehide',checkpoint);
  return {
   navigate,
-  beforeClose(study){if(current===study){save();current=null;key=undefined;show();}},
+  beforeFreshSpecimen(id){
+   if(current?.id!==id)return;
+   // Finish the worked record while it still has the old sheet and camera.
+   // Reset's ensuing inputs change starts a separate panel at the same view.
+   save();
+   key=undefined;baseline=undefined;
+  },
+  beforeClose(study){if(current===study){save();current=null;key=undefined;baseline=undefined;show();}},
   mounted(study,context){
    if(!titles.has(study.id))return;
-   current=study;key=context?.panel;checkpoint();
+   current=study;key=context?.panel;baseline=context?.baseline;checkpoint();
   },
   changed(id){if(current?.id===id)checkpoint();},
   panel:()=>key,
