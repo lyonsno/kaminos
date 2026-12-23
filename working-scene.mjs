@@ -11,6 +11,12 @@ export function createWorkingScene() {
   let generation = 0, suspended = null;
   const loads = createSceneLoadRequests();
   const retained = new Map(), disposers = new WeakMap();
+  const populated = new Set();
+  function setMembers(next) {
+    const first = !objects.length && next.length > 0;
+    objects = next;
+    if (first) for (const listener of populated) listener();
+  }
 
   function freezeSelection(value) {
     return Object.freeze({ids:Object.freeze([...value.ids]),activeId:value.activeId});
@@ -76,19 +82,20 @@ export function createWorkingScene() {
     get activeGroupId(){return selection.activeId?.startsWith('@group:')?selection.activeId.slice(7):null;},
     get activeObjectId(){return api.activeFieldId||api.activeGroupId?null:selection.activeId;},
     get generation(){return generation;}, loads,
+    onPopulated(listener){populated.add(listener);return ()=>populated.delete(listener);},
     find:id=>objects.find(row=>row.id===id), findRoot:root=>objects.find(row=>row.object===root),
     put(record,{index=null}={}) {
       if(suspended)throw Error('Scene membership is suspended for preview');
       const next=objects.filter(row=>row.id!==record.id);
       next.splice(index===null?next.length:Math.min(index,next.length),0,record);
-      objects=checkedObjects(next);return record;
+      setMembers(checkedObjects(next));return record;
     },
     forget(id) {
       const record=api.find(id);if(!record)return undefined;
       objects=Object.freeze(objects.filter(row=>row!==record));
       pruneGroups();pruneSelection({fields:['flame-field','water-field']});return record;
     },
-    replaceObjects(rows){objects=checkedObjects(rows);return objects;},
+    replaceObjects(rows){setMembers(checkedObjects(rows));return objects;},
     reorder(ids){
       if(ids.length!==objects.length||new Set(ids).size!==ids.length||ids.some(id=>!api.find(id)))throw Error('Scene order must contain every current member once');
       objects=Object.freeze(ids.map(id=>api.find(id)));return objects;
@@ -130,7 +137,7 @@ export function createWorkingScene() {
     resumeMembership(){
       if(!suspended)throw Error('Scene membership is not suspended');
       if(objects.length)throw Error('Cannot resume over current scene membership');
-      const snapshot=suspended;suspended=null;objects=snapshot.objects;api.setGroups(snapshot.groups);
+      const snapshot=suspended;suspended=null;setMembers(snapshot.objects);api.setGroups(snapshot.groups);
       api.select(snapshot.selection.ids,snapshot.selection.activeId,['flame-field','water-field']);return snapshot;
     },
     discardSuspendedMembership(){const snapshot=suspended;suspended=null;return snapshot;},

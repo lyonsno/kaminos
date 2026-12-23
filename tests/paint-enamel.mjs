@@ -8,7 +8,9 @@ import {createSceneEdits} from '../scene-edit-session.mjs';
 import {createSceneEnvironmentState,experimentEnvironment} from '../scene-environment-state.mjs';
 import {openExperiment} from '../workbench-experiments.mjs';
 import {createInvestigationRecording} from '../investigation-recording.mjs';
-import {environmentLegacySettings} from '../scene-environment-controls.mjs';
+import {createWorkingScene} from '../working-scene.mjs';
+import {createSceneMembershipOperations} from '../scene-membership-operations.mjs';
+import {bindSceneEnvironmentControls,environmentLegacySettings} from '../scene-environment-controls.mjs';
 import {createSceneAOState,bindSceneAOControls} from '../scene-ao-state.mjs';
 import paint from '../experiments/paint-enamel.experiment.mjs';
 
@@ -250,4 +252,68 @@ test('a newly populated editor can save its own lighting during Paint and after 
  await bench.dispose();entries=[];
  assert.equal(state.read().intensity,4);
  assert.equal(environmentLegacySettings(state)['env-intensity-slider'],'4');
+});
+
+function membershipFixture(){
+ const f=fixture(),scene=createWorkingScene(),presets={studio:{exposure:1.1,intensity:.7},sunset:{exposure:1.5,intensity:1},warehouse:{exposure:1.2,intensity:1.2}};
+ const state=createSceneEnvironmentState({presets}),ao=createSceneAOState();
+ const operations=createSceneMembershipOperations({scene,domains:{fixture:{retainRoot:true}},
+  records:{serialize:({id,type})=>({id,type}),reloadable:()=>true},
+  roots:{attach(){},detach(){},dispose(){},restore(){}}});
+ operations.attachHistory(createSceneEdits({read:()=>null,write(){}}));
+ const load=name=>{state.select(name);};
+ f.host.scene.objects=()=>scene.objects;
+ f.host.scene.environment=experimentEnvironment(state,presets,load);
+ const add=()=>scene.put({id:'kiln',label:'Kiln',type:'fixture',object:{userData:{}}});
+ const remove=()=>{operations.remove('kiln');assert.equal(scene.objects.length,0);};
+ let stored;
+ const save=()=>{stored=JSON.stringify({...environmentLegacySettings(state),...ao.legacySettings()});};
+ const intensity=new EventTarget(),toggle=new EventTarget();
+ const document={getElementById:id=>({'env-intensity-slider':intensity,'ao-toggle':toggle})[id]};
+ const lighting=bindSceneEnvironmentControls({state,document,onAccepted:save});
+ const controls=bindSceneAOControls({state:ao,document,onAccepted:save});
+ const fresh=()=>{
+  const prefs=JSON.parse(stored),next=createSceneEnvironmentState({presets}),nextAO=createSceneAOState();
+  next.restoreRecipes(prefs.environmentRecipes);next.patch({showBackground:prefs['show-env-bg']});next.select(prefs.environmentName);
+  nextAO.restoreLegacy(prefs);return {room:next.document(),ao:nextAO.read().enabled};
+ };
+ return {...f,scene,state,add,remove,save,fresh,load,edit(v){intensity.value=String(v);intensity.dispatchEvent(new Event('input'));},
+  disableAO(){toggle.checked=false;toggle.dispatchEvent(new Event('change'));},dispose(){controls.dispose();lighting.dispose();}};
+}
+for(const known of [true,false])test('ordinary object admission permanently releases Paint and preserves '+(known?'edited':'absent')+' inactive maps',async()=>{
+ const f=membershipFixture(),{state,host,definition}=f;
+ if(known){state.select('studio');state.patch({intensity:2.2,exposure:1.9});}
+ state.select('sunset');state.patch({intensity:1.8,showBackground:false});f.save();
+ const original=f.fresh().room;
+ const bench=await openExperiment(definition,{host,inputs:{snapshot}});
+ assert.equal(state.read().intensity,.7);
+ f.add();f.load('warehouse');f.edit(4);
+ const accepted=f.fresh().room;
+ assert.deepEqual(accepted.recipes.studio,original.recipes.studio);
+ assert.deepEqual(accepted.recipes.sunset,original.recipes.sunset);
+ assert.equal(accepted.name,'warehouse');assert.equal(accepted.intensity,4);assert.equal(accepted.showBackground,false);
+ const newView={...view,fov:53};f.session.setView(newView);
+ f.remove();f.disableAO();
+ assert.deepEqual(f.fresh(),{room:accepted,ao:false});
+ await bench.dispose();f.save();
+ assert.deepEqual(state.document(),accepted);assert.deepEqual(f.fresh(),{room:accepted,ao:false});
+ assert.deepEqual(f.session.readView(),newView);f.dispose();
+});
+test('after loading a room, removing its last object cannot revive the old comparison',async()=>{
+ const f=membershipFixture(),{host,definition,state}=f;
+ state.select('sunset');const bench=await openExperiment(definition,{host,inputs:{snapshot}});
+ state.restoreDocument({name:'warehouse',intensity:4,showBackground:true,recipes:{studio:{intensity:3.5}}});
+ const saved=state.document();f.add();f.remove();f.disableAO();
+ assert.deepEqual(f.fresh(),{room:saved,ao:false});
+ await bench.dispose();assert.deepEqual(state.document(),saved);f.dispose();
+});
+test('the first ordinary object returns the borrowed map even with no controls touched',async()=>{
+ const f=membershipFixture(),{host,definition,state,scene}=f;
+ const maps=[];
+ host.scene.environment=experimentEnvironment(state,{studio:{},sunset:{}},name=>{maps.push(name);state.select(name);},scene);
+ state.select('sunset');state.patch({intensity:1.8,showBackground:false});
+ const saved=state.document(),bench=await openExperiment(definition,{host,inputs:{snapshot}});
+ f.add();assert.deepEqual(state.document(),saved);assert.deepEqual(maps,['studio','sunset']);
+ f.remove();state.patch({intensity:3});await bench.dispose();
+ assert.equal(state.read().intensity,3);assert.deepEqual(maps,['studio','sunset']);f.dispose();
 });

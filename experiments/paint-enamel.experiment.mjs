@@ -143,8 +143,9 @@ export default {
   const empty=()=>!host.scene.objects?.().length;
   const borrowed=empty(),previousView=borrowed?session.readView():null;
   const releaseRoom=borrowed?environment?.retain(empty):null;
+  const onBench=()=>borrowed&&empty()&&(releaseRoom?.active?.()??true);
   async function release(){
-   try{if(borrowed&&empty())session.setView(previousView);}
+   try{if(onBench())session.setView(previousView);}
    finally{
     try{await releaseRoom?.(empty);}
     finally{await session.dispose();}
@@ -153,7 +154,8 @@ export default {
   const read=()=>structuredClone({...state,view:session.readView(),room:environment?.read()});
   let last=saved,warn=()=>{};
   function save(){
-   if(inputs.snapshot||!borrowed||!empty())return;
+   if(inputs.snapshot)return;
+   if(!onBench()){warn('Scene lighting is active. Copy a comparison link to keep edits.');return;}
    try{
     const next=JSON.stringify(read());
     if(last===next)return;
@@ -175,9 +177,9 @@ export default {
   }
   try{
    await session.attach(root,{owned:true,presentation:true,metadata:{source:'paint-enamel'}});
-   if(borrowed&&empty()){
+   if(onBench()){
     session.setView(state.view);
-    if(environment&&state.room)await environment.apply(state.room,empty);
+    if(environment&&state.room)await environment.apply(state.room,onBench);
    }
    render();
   }catch(error){await release();throw error;}
@@ -229,7 +231,7 @@ export default {
     try{await win.navigator.clipboard.writeText(address(document,{snapshot:read()}));info.textContent='Copied both samples, camera and key light.';}
     catch(e){info.textContent=e.message;}
    });
-   const note=add('small',!empty()?'Scene lighting is active. Copy a comparison link to keep edits.':inputs.snapshot?'This copy leaves your drafts alone. Copy a link to keep edits.':'Draft saved in this browser. Drag the labels to adjust values.');finish();
+   const note=add('small',!onBench()?'Scene lighting is active. Copy a comparison link to keep edits.':inputs.snapshot?'This copy leaves your drafts alone. Copy a link to keep edits.':'This browser saves the draft until a scene takes over. Drag labels to adjust values.');finish();
    warn=message=>{note.textContent=message;};
    sync=(force=false)=>{
     picks.forEach((b,i)=>{b.style.borderBottom='3px solid '+state.samples[i].parameters.glaze;b.setAttribute('aria-pressed',String(i===state.pick));});

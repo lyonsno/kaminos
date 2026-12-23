@@ -12164,6 +12164,10 @@ function createProceduralEnv(){return sceneAppearanceResources.createNeutralEnvi
 async function loadEnvironment(name, { remember = true } = {}) {
   if (!HDR_ENVS[name]) return;
   sceneEnvironment.select(name);
+  return showEnvironmentMap(name);
+}
+
+function showEnvironmentMap(name) {
   document.querySelectorAll('.env-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.env === name);
   });
@@ -13241,7 +13245,7 @@ async function installOwnerWorkbenchEntry() {
     isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
     selection:()=>window.kaminosSelection.read(),setSelection:ids=>window.kaminosSelection.set(ids),
-    environment:experimentEnvironment(sceneEnvironment,HDR_ENVS,loadEnvironment),
+    environment:experimentEnvironment(sceneEnvironment,HDR_ENVS,loadEnvironment,workingScene,showEnvironmentMap),
     materials:{create:options=>materialInspector.create(options),edit:(id,patch)=>materialInspector.edit(id,patch),read:()=>sceneMaterials.read(),subscribe:fn=>scenePlacementTools.edits.subscribe(fn),
       slots:id=>sceneMaterials.slots(workingScene.objects.find(e=>e.id===id)).map(s=>({key:s.key,sourceName:s.base.name,recipeId:s.recipeId})),
       applyFinish:options=>materialInspector.applyFinish(options)},

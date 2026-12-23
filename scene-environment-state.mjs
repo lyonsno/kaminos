@@ -22,8 +22,13 @@ export function normalizeEnvironmentRecipes(presets,recipes={}){
 // Accepted authored values are independent of controls, renderer resources and
 // async HDR decoding. The latter consumes this state at actual publication.
 export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
- const catalog=structuredClone(presets),listeners=new Set(),comparisons=new Set();
- let snapshot;
+ const catalog=structuredClone(presets),listeners=new Set();
+ let snapshot,comparison=null;
+ // Hosts without membership notifications must return the borrowed recipes
+ // before editing or deriving a new map from the current recipe collection.
+ function beforeEdit(){
+  if(comparison&&!comparison.available())comparison.release();
+ }
  const freeze=(name,recipe,showBackground,recipes)=>Object.freeze({name,...Object.freeze({...recipe}),showBackground,
   recipes:Object.freeze(Object.fromEntries(Object.entries(recipes).map(([id,value])=>[id,Object.freeze({...value})])))});
  function publish(name,recipe,showBackground,recipes){
@@ -43,39 +48,45 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
  const api={
   read:()=>snapshot,recipe,
   document:()=>structuredClone(snapshot),
-  // A temporary comparison must also return inactive recipes, including
-  // maps for which the editor had no saved settings on entry.
-  // Browser preferences can be saved by unrelated controls during a preview.
-  // Rendering, scene documents and the bench itself still use the live state.
-  readSettings(){
-   for(const {before,available} of comparisons)if(available())return before;
-   return snapshot;
-  },
-  retain(available=()=>true){
-   const before=snapshot,active=recipe(),entry={before,available};
-   comparisons.add(entry);
-   return (restore=true)=>{
-    if(comparisons.delete(entry)&&restore)publish(before.name,active,before.showBackground,before.recipes);
-   };
+  // Save the editor's complete recipe collection while a comparison borrows
+  // its light. An accepted scene document supersedes the loan outright.
+  readSettings(){return comparison?.before??snapshot;},
+  retain(available=()=>true,returnMap=()=>{}){
+   if(comparison)throw Error('Lighting is already in use by a comparison');
+   const before=snapshot;
+   const active=()=>comparison?.release===release;
+   function release(){
+    if(!active())return;
+    comparison=null;
+    const changed=snapshot.name!==before.name;
+    snapshot=before;
+    for(const listener of listeners)listener(snapshot);
+    if(changed)return returnMap(before.name??defaultName);
+   }
+   comparison={before,available,release};
+   return {active,release};
   },
   subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
   defaults:name=>environmentDefaults(catalog,name),
   select(name){
+   beforeEdit();
    const next=normalizeEnvironmentRecipe(catalog,name,snapshot.recipes[name]);
    return publish(name,next,snapshot.showBackground,{...snapshot.recipes,[name]:next});
   },
   check:checkedPatch,
   patch(patch){
+   beforeEdit();
    const {showBackground,...next}=checkedPatch(patch);
    return publish(snapshot.name,next,showBackground,{...snapshot.recipes,...(snapshot.name?{[snapshot.name]:next}:{})});
   },
-  reset(){return api.patch(api.defaults(snapshot.name??defaultName));},
-  restoreRecipes(recipes){return publish(snapshot.name,recipe(),snapshot.showBackground,normalizeEnvironmentRecipes(catalog,recipes));},
+  reset(){beforeEdit();return api.patch(api.defaults(snapshot.name??defaultName));},
+  restoreRecipes(recipes){beforeEdit();return publish(snapshot.name,recipe(),snapshot.showBackground,normalizeEnvironmentRecipes(catalog,recipes));},
   restoreDocument(value){
    if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid scene environment');
    const name=value.name||defaultName,recipes=normalizeEnvironmentRecipes(catalog,value.recipes);
    const next=normalizeEnvironmentRecipe(catalog,name,{...value,exposure:value.exposure??1.5,intensity:value.intensity??1,rotation:value.rotation??0});
    const showBackground=value.showBackground??false;if(typeof showBackground!=='boolean')throw Error('Invalid environment background visibility');
+   comparison=null;
    return publish(name,next,showBackground,{...recipes,[name]:next});
   },
  };
@@ -83,7 +94,7 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
 }
 
 
-export function experimentEnvironment(state,presets,load){
+export function experimentEnvironment(state,presets,load,scene,restoreMap=load){
  const active=()=>state.read().name??'studio';
  const select=async name=>{
   if(!Object.hasOwn(presets,name))throw Error('Unknown lighting environment');
@@ -98,11 +109,12 @@ export function experimentEnvironment(state,presets,load){
    if(available())state.patch(recipe);
   },
   retain(available=()=>true){
-   const name=active(),release=state.retain(available);
-   return async (canRestore=available)=>{
-    try{if(canRestore())await select(name);}
-    finally{release(canRestore()&&active()===name);}
-   };
+   const {active,release}=state.retain(available,name=>restoreMap(name,{remember:false}));
+   // A scene that becomes empty again still owns its lighting and camera.
+   const stop=scene?.onPopulated?.(release);
+   const finish=()=>{stop?.();return release();};
+   finish.active=active;
+   return finish;
   },
  };
 }
