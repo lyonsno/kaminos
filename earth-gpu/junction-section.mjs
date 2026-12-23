@@ -27,6 +27,7 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   if(!eventSteps.has(event.step))eventSteps.set(event.step,[]);
   eventSteps.get(event.step).push(event.wall);
  }
+ const rims=[],opposite=new Map();
  const top=cells.map(([x,z])=>Math.min(last,section+(terraced?Math.round(50*(1+(.75*Math.sin(2*Math.PI*x/period)+.25*Math.cos(2*Math.PI*z/period)))):0)));
  // Use the material's seed chart to select its tile image throughout the bake.
  const levelY=i=>.10+(last-i)*.006;
@@ -68,6 +69,11 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
    const p=cap.points.get(a),q=cap.points.get(b),dx=q[0]-p[0],dz=q[1]-p[1],length=Math.hypot(dx,dz);
    if(!length)continue;
    const edge=cap.edges[wall],neighbor=edge[2]===id?edge[3]:edge[2];
+   // Store the real top edge of each stone in its own periodic image.
+   // A contact can disappear between the two cap depths at an exchange.
+   const j=rims.length;
+   rims.push({a:vertex(cap,a,y,.105),b:vertex(cap,b,y,.105),wall,id,neighbor});
+   opposite.set(wall+'/'+id,j);
    shoreWalls.push(dz/length,-dx/length,y-levelY(top[neighbor]),length);
   }
   const center=[cap.c[0],y,cap.c[1]];
@@ -97,5 +103,14 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   for(const [v,w] of previous.sides.values())tri([previous.c[0],0,previous.c[1]],vertex(previous,v,0,.032),vertex(previous,w,0,.032));
   columns.push(firstTriangle,positions.length/9-firstTriangle,firstWall,shoreWalls.length/4-firstWall);
  }
- return {columns:new Uint32Array(columns),shoreWalls:new Float32Array(shoreWalls),positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
+ const shoreRims=new Float32Array(rims.length*16);
+ for(const [j,r] of rims.entries()){
+  const n=rims[opposite.get(r.wall+'/'+r.neighbor)];
+  const paired=n?.neighbor===r.id;
+  shoreRims.set([...r.a,paired?r.neighbor:-1,...r.b,r.wall],16*j);
+  // Directed twins traverse the joint in opposite order. No wrap across
+  // world space is needed when evaluating each column's own cut plane.
+  if(paired)shoreRims.set([...n.b,0,...n.a,0],16*j+8);
+ }
+ return {columns:new Uint32Array(columns),shoreRims,shoreWalls:new Float32Array(shoreWalls),positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
 }
