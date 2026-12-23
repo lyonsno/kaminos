@@ -1007,6 +1007,48 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    illuminate(11);
    const secondCohort=cohort(await draw(5,{emitterBirthsPerStep:2,lightRefreshEvery:0}));
    assert.ok(secondCohort.every(p=>Math.abs(p[4]-(p[3]===1?11:7))<1e-5),'newborn lighting leaves earlier cached samples alone');
+   // Static grid. The only possible transverse motion comes from the virtual wall.
+   const jet={transportEnabled:true,carryVelocity:true,nozzleBlend:1,nozzleLength:0,nozzleRoughness:0,velocityDecay:0,velocityMemory:0,velocityExchange:0};
+   owner.reset();await draw(0,jet);
+   const launch=cohort(await draw(1,jet)),up=cohort(await draw(2,jet));
+   const check=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,a+' versus '+b);
+   for(let i=0;i<4;i++){
+    check(up[i][1]-launch[i][1],.1);check(up[i][0],launch[i][0]);check(up[i][2],launch[i][2]);
+    assert.deepEqual(up[i].slice(16),launch[i].slice(16));
+   }
+   const decay={...jet,velocityDecay:Math.log(2),exchangeEnabled:true,groupingEnabled:true,velocityExchange:.1};
+   assert.deepEqual(cohort(await draw(2,decay)),up,'held velocity edits preserve particles');
+   const half=cohort(await draw(3,decay)),quarter=cohort(await draw(4,{...decay,exchangeWholeSheet:true,exchangeEmitterSubdivisions:3}));
+   for(let i=0;i<4;i++){
+    check(half[i][1]-up[i][1],.05/Math.log(2));check(quarter[i][1]-half[i][1],.025/Math.log(2));
+   }
+   const released=cohort(await draw(5,{...jet,carryVelocity:false}));
+   const restored=cohort(await draw(6,{...jet,nozzleBlend:0}));
+   for(let i=0;i<4;i++){check(released[i][1],quarter[i][1]);check(restored[i][1],released[i][1]);}
+   const wall={...jet,nozzleRoughness:.75,nozzleLength:1};
+   owner.reset();await draw(0,wall);
+   const entry=cohort(await draw(1,wall)),exit=cohort(await draw(2,wall));
+   assert.deepEqual(entry.map(p=>p.slice(0,3)).sort(),launch.map(p=>p.slice(0,3)).sort(),'wall preserves stratification');
+   assert.ok(exit.some((p,i)=>Math.hypot(p[0]-entry[i][0],p[2]-entry[i][2])>.001),'some rim flow turns');
+   for(let i=0;i<4;i++)assert.ok(Math.hypot(...exit[i].slice(0,3).map((x,j)=>x-entry[i][j]))<=.10001,'wall adds no speed');
+   await draw(3,{...wall,maxAge:1,birthsEnabled:false});
+   const neutral={...jet,nozzleBlend:0};
+   const freshSlots=cohort(await draw(4,neutral)),still=cohort(await draw(5,neutral));
+   assert.ok(still.every((p,i)=>p[3]===2&&p.slice(0,3).every((x,k)=>x===freshSlots[i][k])),'recycled slots lose old slip');
+   // The source already supplies momentum to the grid. Starting at jet
+   // speed should never add that same speed a second time.
+   const gridFlow=y=>{for(let i=0;i<8;i++)d.queue.writeBuffer(grid.fine,i*64,new Float32Array([0,y,0]));};
+   for(const memory of [0,.5,1]){
+    const follow={...jet,velocityMemory:memory};
+    owner.reset();gridFlow(.04);await draw(0,follow);
+    const atBirth=cohort(await draw(1,follow)),moving=cohort(await draw(2,follow));
+    gridFlow(-.02);const turned=cohort(await draw(3,follow));
+    for(let i=0;i<4;i++){
+     check(moving[i][1]-atBirth[i][1],.1);
+     check(turned[i][1]-moving[i][1],.04+.06*memory);
+    }
+   }
+   gridFlow(0);
    // The ray-born comparison can opt in to the same refresh; old presets
    // keep their captured scattering until it is explicitly requested.
    owner.reset();

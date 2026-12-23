@@ -39,6 +39,33 @@ fn emitterCell(i:u32)->vec3<i32>{
  }
 }
 fn emitterRandom(seed:u32)->f32{return f32(hash32(seed)>>8u)/16777216.0;}
+// Virtual throat, evaluated once per birth. A straight axial streamline
+// intersects a taper if it lies outside its exit aperture. Project the jet
+// onto the local wall tangent without changing the admitted source measure.
+fn exitVelocity(position:vec3<f32>,pitch:f32)->vec3<f32>{
+ let axis=emitter.immersed_source_b.xyz;
+ let jet=axis*emitter.immersed_source_c.y*pitch;
+ let lengthCells=emitter.stepScale.y;
+ let roughness=emitter.stepScale.z;
+ if(lengthCells<=0||roughness<=0){return jet;}
+ let rel=(position+1.0)/pitch-emitter.immersed_source_a.yzw;
+ let plane=rel-dot(rel,axis)*axis;
+ let r=length(plane);
+ if(r<=0){return jet;}
+ let radius=emitter.immersed_source_b.w;
+ let radial=plane/r;
+ let tangent=cross(axis,radial);
+ // Lip inset = roughness * radius * (1 + cos(3 theta)) / 2.
+ // Its derivative tilts the normal in azimuth as well as toward the axis.
+ let c=dot(radial,emitter.immersed_source_e.xyz);
+ let s=-dot(tangent,emitter.immersed_source_e.xyz);
+ let inset=.5*roughness*radius*(1.0+c*(4.0*c*c-3.0));
+ if(r<=radius-inset||inset<=0){return jet;}
+ let travel=clamp((radius-r)/inset,0.0,1.0);
+ let slope=-1.5*roughness*radius*s*(4.0*c*c-1.0);
+ let normal=normalize(lengthCells*(radial+travel*slope/r*tangent)+inset*axis);
+ return jet-max(0.0,dot(normal,jet))*normal;
+}
 @compute @workgroup_size(64) fn birthFromEmitter(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;let count=emitter.schedule.x;
  if(i>=count){return;}
@@ -64,6 +91,11 @@ fn emitterRandom(seed:u32)->f32{return f32(hash32(seed)>>8u)/16777216.0;}
  let slot=atomicLoad(&freeSlots[i+1u]);
  particles[slot]=Particle(vec4<f32>(position,1),vec4<f32>(0),vec4<f32>(intrinsic,material.x),
    vec4<f32>(0),vec4<f32>(pitch,0,1,thickness),material);
+ if(u.carryVelocity!=0u){
+  let grid=particleFineVelocity(position);
+  velocities[slot]=vec4<f32>((exitVelocity(position,pitch)-grid)*emitter.stepScale.w,0);
+  velocities[u.size.z+slot]=vec4<f32>(grid,1);
+ }
  recordParticleBirth(slot);
 }
 `;
@@ -76,6 +108,6 @@ export function emitterBirthDispatch(device,settings,emitter,dims,step,delta,bac
  if(!Number.isSafeInteger(cells)||cells>0xffffffff||cells*4>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error('Emitter support exceeds device storage capacity');
  const data=new ArrayBuffer(160),f=new Float32Array(data),u=new Uint32Array(data),i=new Int32Array(data);
  f.set(emitter.uniformValues);i.set(emitter.lo,24);u.set([...emitter.span,cells],28);
- u.set([count,step,dims[0],0],32);f.set([backtrace,0,0,0],36);
+ u.set([count,step,dims[0],0],32);f.set([backtrace,settings.nozzleLength??0,settings.nozzleRoughness??0,settings.nozzleBlend??0],36);
  return {data,count,cells,sourceStep:emitter.sourceStep};
 }

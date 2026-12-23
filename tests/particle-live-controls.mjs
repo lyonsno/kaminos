@@ -493,3 +493,17 @@ test('whole-sheet control overrides local extent and retains the chosen subdivis
   assert.equal(x.field('exchangeEmitterPadding').disabled,false);
  }finally{x.owner.dispose();}
 });
+
+test('carried emitter velocity exposes independent launch, wall, memory and neighbor settings',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:256}}});
+ try{
+  const toggle=x.field('carryVelocity');assert.ok(toggle,'velocity switch');
+  toggle.checked=true;toggle.fire('change');await Promise.resolve();
+  assert.equal(x.accepted().carryVelocity,true);
+  for(const [key,value] of Object.entries({nozzleLength:3,nozzleRoughness:.2,nozzleBlend:.7,velocityDecay:0,velocityMemory:1,velocityExchange:.4})){
+   const input=x.field(key);assert.ok(input?.title,key);assert.ok(!input.disabled);
+   input.value=String(value);input.fire('input');input.fire('change');await Promise.resolve();assert.equal(x.accepted()[key],value,key);
+  }
+  x.owner.operations.setOptions({carryVelocity:false});assert.equal(x.accepted().nozzleLength,3);
+ }finally{x.owner.dispose();}
+});

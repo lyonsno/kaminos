@@ -142,3 +142,18 @@ test('whole sheet compact dispatch handles adjacent bins, a partial last row and
   near((await read(d,a.state.field.buffer))[(2+3*(2+4*2))*8+1],1,'far corner');
  });
 }));
+
+test('carriers share slip by represented volume without changing chemistry, far carriers or velocity history',async()=>withKaminosGpu(async({device:d})=>{
+ const cold=[0,0,0,3],hot=[1,4,1,0],p=[-.65,-.7,-.82];
+ await fixture(d,[rec(p,cold,2),rec(p,hot),rec([.75,.75,.75],cold)],async({update,before})=>{
+  const velocities=d.createBuffer({size:(2*3+9**3)*16,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST|GPUBufferUsage.STORAGE});
+  try{
+   const v=new Float32Array([3,0,0,0, 0,3,-3,0, 2,1,8,0, 1,2,3,1, 3,2,1,1, 7,6,5,1]);d.queue.writeBuffer(velocities,0,v);
+   const opts={velocities,velocityExchange:Math.log(2),exchangeWholeSheet:true,exchangeEmitterSubdivisions:2,heatRate:0,speciesRate:0,sootRate:0};
+   const {records}=await update(opts);assert.deepEqual(records,before);
+   const a=await read(d,velocities);
+   [2.5,.5,-.5,0, 1,2,-2,0, ...v.slice(8)].forEach((x,i)=>near(a[i],x,'velocity '+i));
+   await update({...opts,stepDelta:0});assert.deepEqual((await read(d,velocities)).slice(0,24),a.slice(0,24));
+  }finally{velocities.destroy();}
+ });
+}));

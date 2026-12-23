@@ -1,3 +1,4 @@
+import {velocityControls,velocityKeys} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
 import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mjs';
@@ -26,7 +27,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false){
     ...(!focused?['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
     ...(mode!==0?['fineAcquisition']:[]),
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
-    ...(!emitter?['emitterBirthsPerStep','exchangeWholeSheet']:[]),
+    ...(!emitter?['emitterBirthsPerStep','exchangeWholeSheet',...velocityKeys]:!settings.carryVelocity?velocityKeys.slice(1):[]),
     ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
     ...(settings.capacity?['populationWidth','populationHeight']:[]),
     ...(settings.capacity||settings.populationWidth&&settings.populationHeight?['spacing']:[]),
@@ -492,6 +493,8 @@ export default {
    controlRoot.append(inspectSupport,supportResult);
    control('Field spacing (domain units; 0 = cells)','exchangeSpacing','World distance between field nodes in the Fine-normalized domain, whose width is 2. Positive values decouple locality from Fine resolution. 0 uses the cell-scaled setting below. Smaller spacing means more nodes and shorter exchange reach.',{step:.01});
    control('Exchange cell size (Fine cells)','exchangeCellSize','Field spacing in Fine-cell widths, used only when Field spacing is 0. Nodes overlap neighboring bins; no hard exchange wall remains at a bin face.',{step:.25});
+   section('Emitter particle velocity');
+   for(const [key,label,tip,step,max] of velocityControls)control(label,key,tip,{step:step??1,digits:4,max});
    section('Camera emission shutter');
    const shutterRow=document.createElement('label'),shutterStyle=document.createElement('select');
    shutterRow.textContent='Trail appearance ';shutterStyle.dataset.particle='shutterStyle';shutterStyle.setAttribute('aria-label','Trail appearance');
