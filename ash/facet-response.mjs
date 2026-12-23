@@ -38,11 +38,22 @@ const facetIndex=Fn(([uv])=>{
   return hash(owner.bitXor(1274126177)).mul(8).floor().min(7);
 });
 
-// Reconstruct an oriented patch of relief from the exposed *axis* of work.
-// Steer the amplitudes of bed-fixed waves, never their phase. That avoids a
-// sign seam on reversal or a phase jump when the axis changes far from zero.
-// Each wave contributes the gradient of a height mode, strongest across the
-// stroke. The shared slope is a hypothesis, not a measurement of ridge phase.
+// Derivative of a cubic B-spline through independent unit-interval heights.
+// Each span shares three knots with the next, so slopes join continuously
+// without repeating a waveform down the lip. Mean square over spans is 1/18.
+const ridgeSlope=Fn(([x,seed])=>{
+  const knot=x.floor().toInt(), f=x.fract();
+  const h=i=>hash(knot.add(TSL.int(i)).toUint().bitXor(seed));
+  const a=h(-1), b=h(0), c=h(1), d=h(2);
+  return b.sub(a).mul(f.oneMinus().pow2()).mul(.5)
+    .add(c.sub(b).mul(f.mul(f.oneMinus()).add(.5)))
+    .add(d.sub(c).mul(f.pow2()).mul(.5));
+});
+
+// Steer the amplitudes of bed-fixed profiles using the exposed work axis.
+// Rotating the profiles themselves would make them jump on stroke reversal.
+// Each contributes the gradient of a height profile, strongest across the
+// stroke. Only the orientation and exposure come from the simulation.
 const neighborhood=Fn(([point,shear,coherence])=>{
   const strength=shear.length().min(1);
   const axis=shear.div(strength.max(1e-6));
@@ -53,16 +64,17 @@ const neighborhood=Fn(([point,shear,coherence])=>{
     const doubled=vec2(Math.cos(2*angle),Math.sin(2*angle));
     const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² to stroke
     const weight=across.mul(across).mul(across);
-    const phase=point.dot(direction).mul(2*Math.PI*(1+.16*Math.cos(i*2.4))).add(i*2.4+1);
-    sum.addAssign(direction.mul(weight.mul(sin(phase))));
+    const x=point.dot(direction).mul(2.5).add(i*.618);
+    const slope=ridgeSlope(x,TSL.uint((i+1)*19349663));
+    sum.addAssign(direction.mul(weight.mul(slope)));
   }
   // For eight equally spaced axes, sum(sin^12) = 8 * 924 / 4096.
-  // A sine has mean square 1/2. Transfer a share of the existing slope
-  // variance (1 + strength²) and return it as the waves go subpixel.
+  // Transfer a share of the existing slope variance (1 + strength²) and
+  // return it as the profiles go subpixel.
   const span=fwidth(point);
-  const resolved=smoothstep(.2,.43,span.x.max(span.y)).oneMinus();
+  const resolved=smoothstep(.16,.4,span.length()).oneMinus();
   const share=strength.mul(coherence).mul(resolved);
-  const scale=share.mul(strength.mul(strength).add(1)).div(4*924/4096).sqrt();
+  const scale=share.mul(strength.mul(strength).add(1)).div((8*924/4096)/18).sqrt();
   return vec3(sum.mul(scale),share.oneMinus().max(0).sqrt());
 });
 
