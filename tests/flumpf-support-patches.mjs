@@ -895,5 +895,69 @@ test('clipping the far edge of a measured plate keeps coverage continuous one ce
     }finally{draw.dispose();}
   }
   assert.ok(seam(9.01,.38)>seam(9.01,0));
-  for(const shift of [0,.38])assert.ok(seam(8.99,shift)>0);
+  assert.ok(seam(8.99,.38)>seam(8.99,0)+100,'distant clipping erased the gap between centred hits');
+});
+
+test('a diagonal impact reaches both copies of the same intact seam near a clipped corner',()=>{
+  const pitch=.035;
+  function acrossCorner(clipped,reverse){
+    const sample=(x,z)=>clipped && x>=8.99*pitch && z>=5.1*pitch ?
+      -Infinity : .25+.001*Math.sin(112*x+70*z);
+    const field=createFlumpf({rail:null,receivers:[{id:'plate',pitch,minX:0,minZ:0,
+      width:17,depth:10,measuredContour:true,sample}]});
+    for(let j=3;j<=5;j++)for(let i=6;i<=9;i++){
+      if(j===5 && (i===7 || (i===9 && clipped)))continue;
+      field.depositColumn((i+.5)*pitch,(j+.5)*pitch,1.5e-6);
+    }
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(field);
+      for(const [u,v] of [[.99,reverse ? .85 : .01],[.45,reverse ? .01 : .85]]){
+        field.depositColumn((7+u)*pitch,(5+v)*pitch,1.5e-6);
+        draw.update(field);
+      }
+      const {position:p,ashCoverage:a}=draw.root.children[0].geometry.attributes;
+      const samples=[[],[],[]];
+      for(let k=0;k<p.count;k++)if(Math.abs(p.getX(k)-8*pitch)<1e-6){
+        for(let q=1;q<=3;q++)if(Math.abs(p.getZ(k)-(4+q/4)*pitch)<1e-6)
+          samples[q-1].push([p.getY(k),Math.round(255*a.getX(k)),a.getW(k)]);
+      }
+      for(const pair of samples){
+        assert.equal(pair.length,2);
+        assert.equal(pair[0][2],0);
+        assert.deepEqual(pair[0],pair[1],JSON.stringify({clipped,reverse,samples}));
+      }
+      return samples[2][0][1];
+    }finally{draw.dispose();}
+  }
+  for(const clipped of [false,true])
+    assert.ok(acrossCorner(clipped,false)>acrossCorner(clipped,true)+50,'the two diagonals should remain distinct');
+});
+
+test('an opening between a hit and the seam blocks its light even within a loaded cell',()=>{
+  function through(hole,radius=.09){
+    const pitch=.035, sample=(x,z)=>x>8.21*pitch && x<8.29*pitch && Math.abs(z/pitch-hole)<radius ?
+      -Infinity : .25+.001*Math.sin(112*x+70*z);
+    const field=createFlumpf({rail:null,receivers:[{id:'slot',pitch,minX:0,minZ:0,
+      width:17,depth:10,measuredContour:true,sample}]});
+    const draw=createSupportPatchSurface();
+    try{
+      for(let j=3;j<=5;j++)for(let i=6;i<=9;i++)
+        field.depositColumn((i===8 ? 8.34 : i+.5)*pitch,(j+.55)*pitch,1.5e-6);
+      assert.equal(field.column(8.25*pitch,hole*pitch).support,'floor');
+      draw.update(field);
+      const {position:p,ashCoverage:a}=draw.root.children[0].geometry.attributes;
+      const seam=[];
+      for(let k=0;k<p.count;k++)if(Math.abs(p.getX(k)-8*pitch)<1e-6 && Math.abs(p.getZ(k)-4.5*pitch)<1e-6)
+        seam.push(Math.round(255*a.getX(k)));
+      assert.equal(seam.length,2);
+      const c=field.footprints[0].neighbors(8,4);
+      assert.ok(c.contour.fraction<1 && c.contour.fraction>.9);
+      assert.equal(seam[0],seam[1]);
+      return seam[0];
+    }finally{draw.dispose();}
+  }
+  assert.ok(through(4.5)<10,'the lobe leaked through a bore');
+  assert.ok(through(4.75)>30,'the lobe should pass beside a bore');
+  assert.ok(through(4.5,.012)>30,'the lobe should pass just beyond a rim segment');
 });
