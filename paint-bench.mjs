@@ -28,18 +28,23 @@ export function paintHistory(storage){
   }
   return panels.sort((a,b)=>b.order-a.order);
  }
- function save(id,inputs,key,baseline=accepted.get(key)){
+ function save(id,inputs,key,baseline=accepted.get(key),{activate=false,fromHand=baseline?.fromHand}={}){
   if(!titles.has(id)||!inputs)throw Error('Missing Paint setup');
   if(key){
    const stored=get(key);
    if(stored.id!==id)throw Error('Cannot overwrite a different study');
+   // Explicitly opening a record takes the bench. Preserving an unchanged
+   // camera on exit must not take it back from another tab.
+   const unchanged=baseline&&JSON.stringify(inputs)===JSON.stringify(baseline.inputs);
+   if(unchanged&&!activate)return baseline;
    if(baseline&&(baseline.generation!==stored.generation||baseline.order!==stored.order)){
-    if(JSON.stringify(inputs)===JSON.stringify(baseline.inputs))return baseline;
+    if(unchanged)return baseline;
     key=undefined; // A real edit to a stale working copy gets its own record.
    }
   }
   const order=(all()[0]?.order??0)+1;
   const panel={id,key:key??crypto.randomUUID(),generation:crypto.randomUUID(),inputs:structuredClone(inputs),order,time:Date.now()};
+  if(id===fit&&fromHand)panel.fromHand=fromHand;
   storage.setItem(prefix+panel.key,JSON.stringify(panel));
   accepted.set(panel.key,panel);
   return panel;
@@ -75,15 +80,19 @@ export function installPaintBench({root,document,open,controls}){
  const body=node.querySelector('[data-panels]'),menu=node.querySelector('select');
  const button=name=>node.querySelector('[data-paint="'+name+'"]');
  const status=node.querySelector('[role=status]');
- let current=null,key,baseline,history,busy=false;
- const records=()=>history??=paintHistory(window.localStorage);
+ const page=document.defaultView??window;
+ let current=null,key,baseline,history,fromHand,busy=false;
+ const records=()=>history??=paintHistory(page.localStorage);
  const warn=error=>{status.textContent=error.message||String(error);};
+ function returnKey(panels){
+  return current?.id===fit?fromHand:panels.find(p=>p.id===hand&&p.key!==key)?.key;
+ }
  function show(){
   body.hidden=!current;button('resume').hidden=!!current;
   if(!current)return;
   const panels=records().all();
   node.querySelector('.paint-title span').textContent=current.id===hand?'Weathered panel':'Separate trained panel';
-  const back=panels.find(p=>p.id===hand&&p.key!==key);
+  const back=returnKey(panels);
   button('return').hidden=!back;
   button('return').textContent=current.id===hand?'← Previous hand panel':'← Return to my panel';
   for(const [name,id] of [['peel',hand],['compare',fit]])button(name).setAttribute('aria-pressed',String(current.id===id));
@@ -93,11 +102,14 @@ export function installPaintBench({root,document,open,controls}){
    menu.append(new Option((p.key===key?'Here · ':'')+titles.get(p.id)+' · '+time+' · '+p.key.slice(0,4),p.key));
   }
  }
- function save(){
+ function save(activate=false){
   if(!current)return;
   const inputs=current.snapshotInputs();
-  baseline=records().save(current.id,inputs,key,baseline);
+  baseline=records().save(current.id,inputs,key,baseline,{activate,fromHand});
   key=baseline.key;
+  // An orbit can fork a stale copy without any owner input event.
+  const nav=page.history;
+  if(nav.state?.paintPanel!==key)nav.replaceState({...nav.state,paintPanel:key},'');
   status.textContent='';show();
  }
  const checkpoint=()=>{try{save();}catch(e){warn(e);}};
@@ -110,8 +122,8 @@ export function installPaintBench({root,document,open,controls}){
   if(!response.ok)throw Error('Cannot verify the current revision');
   const {source}=await response.json();
   save();
-  const target=records().hand()??records().last();
-  const url=blueStudy(source,target?.key);
+  const target=current?.id===fit&&fromHand?fromHand:key;
+  const url=blueStudy(source,target);
   status.textContent='Opening the scored blue panel on its own revision…';
   location.assign(url);
  }
@@ -123,9 +135,9 @@ export function installPaintBench({root,document,open,controls}){
    if(action==='peel')return await open(hand,{});
    if(action==='compare')return await open(fit,{mode:'compare'});
    if(action==='return'){
-    const p=records().all().find(p=>p.id===hand&&p.key!==key);
-    if(!p)throw Error('No previous hand panel');
-    return await restore(p);
+    const target=returnKey(records().all());
+    if(!target)throw Error('No previous hand panel');
+    return await restore(records().read(target));
    }
    if(action==='blue')return await visit();
    const p=action==='resume'?records().last():records().read(action);
@@ -141,7 +153,7 @@ export function installPaintBench({root,document,open,controls}){
  // Orbit has no experiment edit event. Capture its final camera, and sample
  // again synchronously at every exit, including reload and a branch visit.
  controls.addEventListener('end',checkpoint);
- window.addEventListener('pagehide',checkpoint);
+ page.addEventListener('pagehide',checkpoint);
  return {
   navigate,
   beforeFreshSpecimen(id){
@@ -151,10 +163,21 @@ export function installPaintBench({root,document,open,controls}){
    save();
    key=undefined;baseline=undefined;
   },
-  beforeClose(study){if(current===study){save();current=null;key=undefined;baseline=undefined;show();}},
+  beforeClose(study){
+   if(current!==study)return;
+   save();
+   if(current.id===hand)fromHand=key;
+   current=null;key=undefined;baseline=undefined;show();
+  },
   mounted(study,context){
    if(!titles.has(study.id))return;
-   current=study;key=context?.panel;baseline=context?.baseline;checkpoint();
+   current=study;key=context?.panel;baseline=context?.baseline;
+   // A saved comparison owns its particular return, even across reloads.
+   // Only an unassociated new inspection may consult the lab's last hand.
+   try{
+    if(study.id===fit)fromHand=baseline?baseline.fromHand:fromHand??records().hand()?.key;
+    save(true);
+   }catch(e){warn(e);}
   },
   changed(id){if(current?.id===id)checkpoint();},
   panel:()=>key,

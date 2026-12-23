@@ -67,3 +67,89 @@ test('a stale tab closing cannot roll back the tear or change the last view, and
  assert.deepEqual(reload().read(first.key),advanced);
  assert.equal(reload().read(fork.key).inputs.removed,37);
 });
+
+// Each instance shares storage but has its own page, orbit and session history.
+async function twoTabs(run){
+ const {storage,reload}=await bench();
+ const {installPaintBench}=await import('../paint-bench.mjs');
+ const globals={window:globalThis.window,Option:globalThis.Option,fetch:globalThis.fetch,location:globalThis.location};
+ let visit;
+ globalThis.Option=class{};
+ globalThis.fetch=async()=>({ok:true,json:async()=>({source:{commit:'a'.repeat(40),dirty:false}})});
+ globalThis.location={assign:url=>{visit=new URL(url);}};
+ function tab(){
+  const element={addEventListener(){},setAttribute(){},removeAttribute(){},append(){},replaceChildren(){},querySelector(){return this;}};
+  const events={};
+  const page=globalThis.window={localStorage:storage,addEventListener(type,f){events[type]=f;},
+   history:{state:{other:1},replaceState(next){this.state=next;}}};
+  let study,inputs;
+  const lab=installPaintBench({document:{createElement:()=>element,defaultView:page},
+   controls:{addEventListener(type,f){events[type]=f;}},root:{prepend(){}},
+   open:(id,setup,context)=>{
+    if(study)lab.beforeClose(study);
+    inputs=structuredClone(setup);
+    study={id,snapshotInputs:()=>inputs};
+    lab.mounted(study,context);
+    // The normal owner onChange only runs when opening or editing the study.
+    page.history.state.paintPanel=lab.panel();
+   }});
+  return {go:action=>lab.navigate(action),key:lab.panel,read:()=>inputs,
+   work:delta=>{Object.assign(inputs,delta);lab.changed(study.id);},
+   orbit:view=>{inputs.view=view;events.end();},exit:events.pagehide,entry:()=>page.history.state};
+ }
+ try{await run(tab,reload,()=>new URLSearchParams(visit.hash.slice(1)).get('paint_panel'));}
+ finally{for(const [k,v] of Object.entries(globals))if(v===undefined)delete globalThis[k];else globalThis[k]=v;}
+}
+
+test('a comparison returns to its interrupted tear even after reload and a fresh sheet in another tab',()=>twoTabs(async(tab,reload,visited)=>{
+ const a=tab(),b=tab();
+ await a.go('peel');
+ const tear=a.key(),worked={damage:'torn',view:23};
+ a.work(worked);
+ await a.go('compare');
+ const comparison=a.key();
+ await b.go('peel');
+ assert.equal(reload().last().key,b.key());
+ await a.go('blue');
+ assert.equal(visited(),tear);
+ const restored=tab();
+ await restored.go(comparison);
+ await restored.go('blue');
+ assert.equal(visited(),tear);
+ await restored.go('return');
+ assert.equal(restored.key(),tear);
+ assert.deepEqual(restored.read(),worked);
+ await b.go('blue');
+ assert.equal(visited(),b.key());
+}));
+
+test('exiting an unchanged tab leaves another panel current, reopening it deliberately takes the bench',()=>twoTabs(async(tab,reload)=>{
+ const a=tab(),b=tab();
+ await a.go('peel');
+ a.work({removed:2});
+ await b.go('peel');
+ b.work({removed:40});
+ a.exit();
+ assert.equal(reload().last().key,b.key());
+ await b.go('compare');
+ a.exit();
+ assert.equal(reload().last().key,b.key());
+ const c=tab();
+ await c.go(a.key());
+ assert.equal(reload().last().key,a.key());
+}));
+
+test('orbit alone can fork a working copy and the tab reload must follow that new key',()=>twoTabs(async(tab,reload)=>{
+ const a=tab(),b=tab();
+ await a.go('peel');
+ a.work({damage:'torn',view:1});
+ await b.go(a.key());
+ b.orbit(3);
+ a.orbit(4);
+ assert.notEqual(a.key(),b.key());
+ assert.deepEqual(a.entry(),{paintPanel:a.key(),other:1});
+ const restored=tab();
+ await restored.go(a.entry().paintPanel);
+ assert.deepEqual(restored.read(),{damage:'torn',view:4});
+ assert.equal(reload().read(b.key()).inputs.view,3);
+}));
