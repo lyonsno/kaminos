@@ -725,3 +725,45 @@ test('refining a round rim preserves the interior coating across adjoining trian
   assert.ok(left && right);
   assert.ok(Math.abs(left.top-right.top)<1e-7, `coating jumps from ${left.top} to ${right.top}`);
 });
+
+test('light fallout biases the optical footprint toward the impact on a measured hearthstone',async()=>{
+  const {createSupportPatchSurface}=await import('../ash/support-patch-surface.mjs');
+  const pitch=.035, dose=1.5e-6, x=3.5*pitch, z=4.5*pitch;
+  const sample=(u,v)=>.2+.0005*Math.cos(2*Math.PI*(u-x)/pitch);
+  const f=createFlumpf({rail:null,receivers:[{id:'brick',pitch,minX:0,minZ:0,width:8,depth:8,measuredContour:true,sample}]});
+  const draw=createSupportPatchSurface();
+  function land(dx,dz,volume=dose) {
+    const {cell}=f.depositColumn(x+dx*pitch,z+dz*pitch,volume);
+    assert.ok(f.footprints[0].coating(cell).faces,'exercise the measured contour route');
+    draw.update(f);
+    const {position,ashCoverage}=draw.root.children[0].geometry.attributes;
+    for(let k=0;k<position.count;k++) {
+      if(Math.abs(position.getX(k)-x)<1e-6 && Math.abs(position.getZ(k)-z)<1e-6)
+        return {density:ashCoverage.getX(k),u:ashCoverage.getY(k),v:ashCoverage.getZ(k),
+          exposed:Math.round(255*ashCoverage.getW(k)),height:position.getY(k)};
+    }
+    assert.fail('missing coating centre');
+  }
+  try {
+    const first=land(.35,-.35);
+    assert.equal(first.exposed,15,'an isolated hit must feather on every side of the measured face');
+    assert.ok(first.u<.45 && first.v>.55,'the dusting should shift toward the landing');
+    assert.ok(first.density>0 && first.density<.8);
+    const twice=land(-.35,.35);
+    assert.ok(Math.abs(twice.u-.5)<.005 && Math.abs(twice.v-.5)<.005,'equal opposite hits recenter the footprint');
+    assert.ok(twice.density>first.density && twice.density<1);
+    const full=land(0,0);
+    assert.equal(full.density,1);
+    assert.ok(Math.abs(full.height-sample(x,z)-3*dose/pitch**2)<1e-6);
+    close(f.volume(),3*dose);
+    f.depositColumn(x+pitch,z,dose);
+    draw.update(f);
+    const {position,ashCoverage}=draw.root.children[0].geometry.attributes;
+    const edges=new Set();
+    for(let k=0;k<position.count;k++) if(Math.abs(position.getX(k)-x-pitch/2)<1e-6){
+      edges.add(Math.round(255*ashCoverage.getW(k)));
+      assert.ok([0,1].includes(ashCoverage.getY(k)),'the shared edge stays fixed');
+    }
+    assert.deepEqual(edges,new Set([13,14]),'the two deposits open toward one another');
+  } finally {draw.dispose();}
+});

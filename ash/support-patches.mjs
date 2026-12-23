@@ -425,7 +425,7 @@ export function createFlumpf({
 
   function landOnFootprint(hit, parcel) {
     const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell, parcel.volume,parcel.closed);
+    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z);
     const ratio=(parcel.closed??0)/parcel.volume;
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;

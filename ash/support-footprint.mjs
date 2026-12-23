@@ -225,7 +225,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if(measuredContour && cell.contour===undefined) geometry(cell);
     return area*(cell.contour?.fraction??1);
   }
-  function land(cell, volume, closed=0) {
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z) {
     const area=cellArea(cell);
     if(!area)return 0;
     let limit = ashRepose * cell.distance;
@@ -236,6 +236,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
     const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
+    if (retained>0) {
+      // Two first moments per loaded cell. A cut removes a mixed share,
+      // a fresh hit on an empty cell replaces the old centre completely.
+      const share=retained/(retained+cell.thickness*area);
+      cell.offsetU=(cell.offsetU??0)*(1-share)+share*(x-cell.x)/pitch;
+      cell.offsetV=(cell.offsetV??0)*(1-share)+share*(z-cell.z)/pitch;
+    }
     change(cell,retained / area,closed*(retained/volume));
     return retained;
   }
