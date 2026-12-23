@@ -971,3 +971,80 @@ test('an opening between a hit and the seam blocks its light even within a loade
     assert.ok(blocked.seam>70 && blocked.centre<10,JSON.stringify({hit,blocked,clear}));
   }
 });
+
+test('collinear landings on either axis agree on both copies of the shared seam',()=>{
+  const pitch=.035, origin=-7.5*pitch;
+  const X=u=>u===8 ? .5*pitch : origin+u*pitch;
+  for(const transpose of [false,true])for(const inset of [0,.00001]){
+    const coords=(x,z)=>transpose ? [z,x] : [x,z];
+    const [minX,minZ]=coords(origin,0),[width,depth]=coords(17,10);
+    const sample=(a,b)=>{
+      const [x,z]=coords(a,b),u=(x-origin)/pitch,v=z/pitch;
+      if((u>8.15 && v>5.15) || (Math.abs(u-8)<.075 && Math.abs(v-4.375)<.065))return -Infinity;
+      return .25+.001*Math.sin(112*x+70*z);
+    };
+    const field=createFlumpf({rail:null,receivers:[{id:'edge',pitch,minX,minZ,width,depth,measuredContour:true,sample}]});
+    for(let j=3;j<=5;j++)for(let i=6;i<=9;i++)
+      if(j!==5 || i===6)field.depositColumn(...coords(X(i+.5),(j+.5)*pitch),1.5e-6);
+    const draw=createSupportPatchSurface();
+    try {
+      draw.update(field);
+      const [x,z]=coords(X(8-inset),5.01*pitch);
+      field.emit({x,z,y:.3,vy:-1,volume:1.5e-6});
+      field.advance(1/30);field.advance(1/30);
+      assert.equal(field.parcels.length,0);
+      draw.update(field);
+      const [u,v]=coords(X(8),4.875*pitch);
+      const seam=coverageAt(draw,u,v);
+      assert.equal(seam.length,2);
+      assert.ok(seam[0]>25 && seam[0]===seam[1],JSON.stringify({transpose,inset,seam}));
+    }finally{draw.dispose();}
+  }
+});
+
+function coverageAt(draw,x,z){
+  const {position:p,ashCoverage:a}=draw.root.children[0].geometry.attributes,values=[];
+  for(let k=0;k<p.count;k++)if(Math.abs(p.getX(k)-x)<1e-6 && Math.abs(p.getZ(k)-z)<1e-6)
+    values.push(Math.round(255*a.getX(k)));
+  return values;
+}
+
+function boreShower(hits){
+  const pitch=.035, sample=(x,z)=>x>8.21*pitch && x<8.29*pitch && Math.abs(z/pitch-4.5)<.09 ?
+    -Infinity : .25+.001*Math.sin(112*x+70*z);
+  const field=createFlumpf({rail:null,receivers:[{id:'bore',pitch,minX:0,minZ:0,
+    width:17,depth:10,measuredContour:true,sample}]});
+  const draw=createSupportPatchSurface();
+  try{
+    return hits.map((hit,i)=>{
+      field.depositColumn(hit*pitch,4.55*pitch,1.5e-6);
+      draw.update(field);
+      assert.equal(field.column(8.25*pitch,4.5*pitch).support,'floor');
+      close(field.footprints[0].neighbors(8,4).thickness*field.footprints[0].cellArea(field.footprints[0].neighbors(8,4)),(i+1)*1.5e-6);
+      return [8,8.5].map(x=>coverageAt(draw,x*pitch,4.5*pitch)[0]);
+    });
+  }finally{draw.dispose();}
+}
+
+test('a repeated shower builds up on its side of a bore without whitening the far side',()=>{
+  for(const x of [8.18,8.05]){
+    const doses=boreShower([x,x,x,x]);
+    assert.ok(doses.every(([near,far])=>near>60 && far<10),JSON.stringify(doses));
+    assert.ok(doses[3][0]>doses[0][0]);
+  }
+});
+
+test('a bore receives distinct dust on both banks even when the combined mean is in the hole',()=>{
+  const doses=boreShower([8.18,8.32]);
+  assert.ok(doses[1][0]>60 && doses[1][1]>60,JSON.stringify(doses));
+  assert.deepEqual(doses[1],boreShower([8.32,8.18])[1]);
+});
+
+test('thick dust retains the impact axis beyond the old blanket opacity threshold',()=>{
+  const bed=[];
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)if(i||j)bed.push([i,j,2.6]);
+  const a=dustOnStone([...bed,[-.28,-.28,1.3],[.28,.28,1.3]]),b=dustOnStone([...bed,[-.28,.28,1.3],[.28,-.28,1.3]]);
+  const contrast=s=>s.at(.25,.25)[0]-s.at(.25,-.25)[0];
+  assert.ok(contrast(a)>.05 && contrast(b)<-.05,JSON.stringify([contrast(a),contrast(b)]));
+  assert.equal(a.at(0,0)[0],1);
+});

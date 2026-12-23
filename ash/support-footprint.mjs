@@ -1,3 +1,4 @@
+import {rememberLanding} from './landing-history.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
@@ -130,6 +131,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     else {
       occupied.delete(cell);
       cell.offsetU=cell.offsetV=cell.covUU=cell.covUV=cell.covVV=0;
+      delete cell.banks;
     }
     unstable.add(cell);
     for (let dj=-1; dj<=1; dj++) for (let di=-1; di<=1; di++) {
@@ -261,13 +263,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       // Weighted central moments in cell widths. Only stock that stays
       // here counts. A partial cut removes a mixed share of that stock.
       const share=retained/(retained+cell.thickness*area);
-      const u=cell.offsetU??0, v=cell.offsetV??0;
-      const du=(x-cell.x)/pitch-u, dv=(z-cell.z)/pitch-v;
-      cell.offsetU=u+share*du;
-      cell.offsetV=v+share*dv;
-      cell.covUU=(1-share)*((cell.covUU??0)+share*du*du);
-      cell.covUV=(1-share)*((cell.covUV??0)+share*du*dv);
-      cell.covVV=(1-share)*((cell.covVV??0)+share*dv*dv);
+      rememberLanding(cell,(x-cell.x)/pitch,(z-cell.z)/pitch,share);
     }
     change(cell,retained / area,closed*(retained/volume));
     return retained;
