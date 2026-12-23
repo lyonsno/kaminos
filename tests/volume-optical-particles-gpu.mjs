@@ -1007,6 +1007,26 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    illuminate(11);
    const secondCohort=cohort(await draw(5,{emitterBirthsPerStep:2,lightRefreshEvery:0}));
    assert.ok(secondCohort.every(p=>Math.abs(p[4]-(p[3]===1?11:7))<1e-5),'newborn lighting leaves earlier cached samples alone');
+   // All four parked births occupy one coarse cell. The resident fine
+   // lattice separates them even while a coarser edit waits for its turn.
+   owner.reset();
+   const bins={debugView:7,exchangeEnabled:true,groupingEnabled:true,exchangeWholeSheet:true,
+    exchangeStrength:1,exchangeSpacing:1,exchangeEvery:2,exchangeEmitterSubdivisions:4};
+   const coarse={...bins,exchangeEmitterSubdivisions:1};
+   await draw(0,bins);
+   const fixed=cohort(await draw(1,bins));
+   assert.ok(new Set(fixed.map(p=>p.slice(0,3).map(v=>Math.floor((v+1)*4)).join())).size>1);
+   const binImage=(step,opts)=>draw(step,opts,null,{},true);
+   const fineImage=await binImage(3,bins);
+   assert.equal(owner.read().exchange.residentGrouping.spacing,.25);
+   assert.ok(fineImage.some(x=>x));
+   assert.deepEqual(await binImage(3,coarse),fineImage,'paused edit retains the last grouping');
+   assert.deepEqual(await binImage(4,coarse),fineImage,'cadence holds the same bin display');
+   const coarseImage=await binImage(5,coarse);
+   assert.equal(owner.read().exchange.residentGrouping.spacing,1);
+   assert.ok(coarseImage.some((v,i)=>v!==fineImage[i]),'actual grouping pitch must change the bin colors');
+   assert.deepEqual(await binImage(7,{...coarse,exchangeSpacing:.25}),fineImage,'same pitch gives same colors');
+   assert.deepEqual(cohort(await draw(7,bins)).map(p=>p.slice(0,3)),fixed.map(p=>p.slice(0,3)));
    // The ray-born comparison can opt in to the same refresh; old presets
    // keep their captured scattering until it is explicitly requested.
    owner.reset();
