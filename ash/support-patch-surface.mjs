@@ -474,6 +474,7 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false}=
         if(mesh){mesh.geometry=geometry;mesh.material=coatingMaterial;}
         else {
           const added=new Mesh(geometry,coatingMaterial);
+          added.userData.ashReceiver=surface.id;
           added.receiveShadow=true;
           root.add(added);
           tiles.set(key,added);
