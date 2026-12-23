@@ -46,7 +46,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   const preferencesLoaded=createUserPreferences().load().catch(error=>{console.warn('User preferences unavailable:',error.message);return null;});
   const [body,preferences]=await Promise.all([sceneBody,preferencesLoaded]);
   const admission={sceneFile,body};
-  window.kaminosStartup?.phase('Starting scene worker');
+  window.kaminosStartup?.phase('Building editor layout');
   const owner=mountSceneWorkerPage({document,window,THREE,createControls:(camera,canvas)=>new OrbitControls(camera,canvas),installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,frameBox,
    admission,preferences,readFlameControls:()=>readSceneWorkerPageControls({document,location}),report,
    onProgress:event=>{const phase=event.value?.phase;if(typeof phase==='string')window.kaminosStartup?.phase(phase);}});
@@ -68,6 +68,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
    if(event.key.toLowerCase()==='o'){event.preventDefault();void window.openSavedScene();}});
   const menu=installWorkerAddMenu({document,owner,assets:window.kaminosAssets,report});
   window.addEventListener('pagehide',()=>menu.dispose(),{once:true});
+  window.kaminosStartup?.phase('Starting scene worker');
   try{await owner.start();}finally{admission.body=null;}
   // Discovery and optional experiment activation follow the admitted viewport.
   // A failed catalogue fetch must leave the scene usable.

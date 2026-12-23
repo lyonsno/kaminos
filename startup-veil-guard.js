@@ -30,17 +30,22 @@
   }
   function finish(nextStatus) {
     if (status !== 'starting' && status !== 'revealed') return;
-    status = nextStatus; ended = now();
-    // A synchronous stall can finish startup before its overdue timer runs.
-    var overdue = Math.max(0, ended - lastPulse - 250);
-    if (overdue > 0) { lastDelay = overdue; maxDelay = Math.max(maxDelay, overdue); }
-    window.clearTimeout(pulseTimer); window.clearTimeout(watchdog);
+    var at = now();
+    if (status === 'starting') {
+      // A synchronous stall can finish startup before its overdue timer runs.
+      var overdue = Math.max(0, at - lastPulse - 250);
+      if (overdue > 0) { lastDelay = overdue; maxDelay = Math.max(maxDelay, overdue); }
+      window.clearTimeout(pulseTimer); window.clearTimeout(watchdog);
+    }
+    // Revealing the page stops the UI heartbeat, but startup is still in progress.
+    status = nextStatus; ended = nextStatus === 'revealed' ? null : at;
   }
   window.kaminosStartup = {
     read: read,
     phase: function (label) {
-      if (status !== 'starting' || phase === label) return;
-      phase = label; phaseAt = now(); phases.push({phase: phase, atMs: phaseAt - began}); render();
+      if ((status !== 'starting' && status !== 'revealed') || phase === label) return;
+      phase = label; phaseAt = now(); phases.push({phase: phase, atMs: phaseAt - began});
+      if (status === 'starting') render();
     },
     finish: finish,
   };

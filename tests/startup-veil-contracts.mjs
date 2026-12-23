@@ -145,6 +145,29 @@ test('a hung startup offers a way to see the page after the watchdog', () => {
   assert.equal(world.veil.removed, true);
 });
 
+test('revealing a slow workspace keeps recording later stages until actual settlement',async()=>{
+ const world=guardWorld(),startup=world.window.kaminosStartup;
+ world.advance(1000);startup.phase('Preparing lighting meshes');
+ world.advance(19000);world.pulse();
+ world.timers.find(timer=>timer.ms===20000).fn();
+ world.nodes.actions.children[0].onclick();
+ const peak=startup.read().maxUiDelayMs;
+ assert.equal(startup.read().status,'revealed');
+ assert.ok(world.timers.every(t=>t.cancelled));
+ world.advance(38000);startup.phase('Preparing navigation geometry');
+ world.advance(2000);startup.phase('Starting fire simulation');
+ assert.equal(startup.read().phase,'Starting fire simulation');
+ assert.equal(startup.read().elapsedMs,60000);
+ world.advance(2000);await settleStartupVeil(world.document,Promise.resolve());
+ world.advance(100);startup.phase('A later operation');
+ const state=startup.read();
+ assert.equal(state.status,'workspace-visible');
+ assert.equal(state.elapsedMs,62000);
+ assert.equal(state.phaseElapsedMs,2000);
+ assert.equal(state.maxUiDelayMs,peak,'a stopped heartbeat cannot measure UI delay after reveal');
+ assert.deepEqual(Array.from(state.phases,row=>row.atMs),[0,1000,58000,60000]);
+});
+
 test('the guard starts the runtime configuration request before the page module loads', async () => {
   let calls = 0;
   const world = guardWorld({fetchImpl: async (url, init) => { calls += 1; assert.equal(url, '/api/runtime-config?startup=1'); assert.equal(init.cache, 'no-store'); return {ok: true, json: async () => ({sam3: {mounted: true}})}; }});

@@ -14,7 +14,7 @@ const context=()=>{const signal=new AbortController().signal;const ctx={signal,a
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
  environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
-function fixture({createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+function fixture({proxyOptions,createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
  const renderer={toneMappingExposure:1,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
@@ -33,7 +33,7 @@ function fixture({createDomain,document=null,failInit=false,failRetire=false,dom
  const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
  let shared={device,queue:device.queue};
  const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
-  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
  return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
@@ -62,6 +62,28 @@ test('saved GLB reaches actual parser, registry, transform/material restore and 
  assert.deepEqual(f.shell.ordinary.workingScene.objects.map(o=>o.id),['replacement']);
  await f.shell.retire(f.ctx);
  }finally{delete globalThis.self;}
+});
+test('startup identifies the pending lighting mesh before navigation and stops reporting after attachment',async()=>{
+ globalThis.self=globalThis;
+ const data=saved(),lookup=Promise.withResolvers(),waiting=Promise.withResolvers();
+ data.objects[0].source='/api/read?root=generated-meshes&path=kiln.glb';
+ const f=fixture({document:data,proxyOptions:{fetchJson(){waiting.resolve();return lookup.promise;}}});
+ const phases=()=>f.ctx.reports.map(r=>r.phase).filter(Boolean);
+ try{
+  await f.shell.initialize(f.ctx);
+  const load=f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+  try{
+   await Promise.race([waiting.promise,load.then(()=>assert.fail('skipped lighting mesh lookup'))]);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(phases().at(-1),'Preparing lighting meshes');
+   assert.ok(phases().includes('Decoding scene geometry'));
+   assert.ok(!f.ctx.reports.some(r=>r.ui?.initialization?.sceneApplied));
+  }finally{lookup.resolve({levels:[]});await load;}
+  assert.ok(phases().indexOf('Preparing navigation geometry')>phases().indexOf('Preparing lighting meshes'));
+  const startup=phases();
+  await f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);
+  assert.deepEqual(phases(),startup);
+ }finally{delete globalThis.self;await f.shell.retire(f.ctx);}
 });
 test('unmounted domain and unsupported presentation refuse before clearing registered roots',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});try{

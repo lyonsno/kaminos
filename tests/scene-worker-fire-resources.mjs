@@ -51,7 +51,9 @@ test('saved fire remains dormant until actual document roots and sources are ins
  await f.resources.attachVolume({volume:f.volume,appHost:{},context:f.ctx});assert.equal(f.active(),false);
  const record=f.plan.flameSources[0];const root=await f.resources.loaders.flame(record,{context:f.ctx});
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),pose.position);
- await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1});
+ const phases=[];
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx,requestId:1},phase=>phases.push([phase,f.active()]));
+ assert.deepEqual(phases,[['Starting fire simulation',false],['Preparing flame lighting',true]]);
  assert.equal(f.active(),true);const sources=f.calls.findLast(row=>row[0]==='sources')[1];
  assert.equal(sources.length,1);assert.equal(sources[0].id,'source');assert.equal(sources[0].worldSource,true);
  assert.equal(sources[0].controls.immersedCentreX,pose.position[0]);
@@ -116,7 +118,11 @@ test('actual authored water preview restores beside fire without allocating a wa
  await f.resources.initialize(f.ctx);await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
  await f.resources.document.prepareDocument(f.document,plan,{context:f.ctx});await f.resources.document.beforeReplace(f.document,plan,{context:f.ctx});
  await f.resources.loaders.flame(plan.flameSources[0],{context:f.ctx});const root=await f.resources.loaders.water(source,{context:f.ctx});
- await f.resources.document.afterReplace(f.document,plan,{context:f.ctx});const water=f.resources.commands['water.read'](null,f.ctx);
+ const stages=[];
+ await f.resources.document.afterReplace(f.document,plan,{context:f.ctx},stage=>stages.push(stage));
+ assert.ok(stages.includes('Restoring water setup'));
+ assert.ok(!stages.includes('Starting water simulation'));
+ const water=f.resources.commands['water.read'](null,f.ctx);
  assert.equal(root.parent,f.input.scene);assert.deepEqual(root.position.toArray(),source.transform.position);assert.equal(water.present,true);assert.equal(water.preview,true);assert.equal(water.paused,true);assert.equal(water.host,null);
  assert(root.children.some(node=>node.userData.kaminosWaterPreview&&node.visible));assert.equal(f.resources.readFrameState().simInputs.water.active,false);
  assert.equal(f.resources.readUi().water.preview,true);assert.equal(f.resources.readDrawResources().waterFeature.host,null);await f.resources.retire(f.ctx);

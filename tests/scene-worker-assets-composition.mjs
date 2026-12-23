@@ -7,11 +7,12 @@ test('actual worker entry mounts the shared drawer before its header can use the
  const source=await readFile(new URL('../scene-worker-page-entry.mjs',import.meta.url),'utf8');
  const entry=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
  let opened=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let generationReads=0;let mounted=0,started=0,addMenu=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
- const owner={image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;},frameSelected(){}};
+ const phases=[];let onProgress;
+ const owner={image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;assert.equal(phases.at(-1),'Starting scene worker');onProgress({value:{phase:'Preparing lighting meshes'}});onProgress({value:{ui:{loading:{}}}});assert.equal(phases.at(-1),'Preparing lighting meshes');},frameSelected(){}};
  const doc={createElement:()=>({before(){}}),querySelector:()=>({before(){}}),body:{classList:{add(){}}},getElementById:()=>({addEventListener(){},before(){}}),querySelectorAll:selector=>selector==='.tab'?[tab]:[]};
- const win={location:{hash:'',search:''},addEventListener(){}};
- const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:()=>owner,createUserPreferences:()=>({load:async()=>null}),
-  initializeVolumeCockpitLayout:async()=>({}),installAuthoringWorkspace:()=>({setWorkbenchInspector(){}}),
+ const win={kaminosStartup:{phase:label=>phases.push(label)},location:{hash:'',search:''},addEventListener(){}};
+ const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:options=>{onProgress=options.onProgress;return owner;},createUserPreferences:()=>({load:async()=>null}),
+  initializeVolumeCockpitLayout:async()=>{assert.equal(phases.at(-1),'Building editor layout');return {};},installAuthoringWorkspace:()=>({setWorkbenchInspector(){}}),
   installWorkerAddMenu:({owner:actual,assets:drawer})=>{
    assert.equal(actual,owner);assert.equal(drawer,assets);assert.equal(started,0);addMenu++;return {dispose(){}};
   },
