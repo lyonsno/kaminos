@@ -55,6 +55,16 @@ test('relighting and view changes preserve the other material controls', () => {
   assert.deepEqual(appearance.read(),{...before,azimuth:80});
 });
 
+test('the facet comparison can isolate shared tilt without changing the stroke or its grain size',()=>{
+  const appearance=createFacetInspection({width:.00143,alignment:.772});
+  const initial=appearance.read();
+  assert.ok(initial.coherence>0 && initial.spacing>initial.width,'a stroke should organize multiple grains');
+  appearance.configure({coherence:0});
+  assert.deepEqual(appearance.read(),{...initial,coherence:0});
+  assert.throws(()=>appearance.configure({coherence:1,spacing:0}),/Invalid facet control/);
+  assert.equal(appearance.read().coherence,0);
+});
+
 test('an investigation retains the light edit, display, tool contact and reset',async()=>{
   const session={attach:async root=>({id:root.name}),dispose(){},redraw(){},setView(){},onFrame(){}};
   const scene={open:async()=>session,select(){},ground:()=>({height:0}),refreshPresentation(){},
@@ -62,7 +72,7 @@ test('an investigation retains the light edit, display, tool contact and reset',
   const experiment=await openExperiment(definition,{host:{scene},inputs:{view:'facets'}});
   const recording=createInvestigationRecording({id:'ash',source:{kind:'fixture'},initial:{},startingConditions:{kind:'bed'}});
   try{
-    await experiment.invoke('setParameters',{azimuth:50});
+    await experiment.invoke('setParameters',{azimuth:50,coherence:.85,spacing:.021});
     await experiment.invoke('setView','integral');
     await experiment.invoke('moveTool',{id:'disk',position:[-.12,.025,-.08]});
     await experiment.invoke('resetBed');
@@ -71,9 +81,11 @@ test('an investigation retains the light edit, display, tool contact and reset',
     assert.deepEqual(result.operations.map(row=>row.target),['Ash bed','Ash bed','Round press','Ash bed']);
     const [light,view,contact,reset]=result.operations;
     assert.equal(light.effective.azimuth,50);
+    assert.equal(light.effective.coherence,.85);
     assert.equal(view.effective,'integral');
     assert.ok(contact.effective.compacted>0);
     assert.equal(reset.effective.lastContact,null);
     assert.equal(reset.effective.parameters.azimuth,50);
+    assert.equal(reset.effective.parameters.spacing,.021);
   }finally{recording.finish();await experiment.dispose();}
 });

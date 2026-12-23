@@ -1,5 +1,5 @@
-// A receiver-local model of exposed slopes. Individual facets and the mean
-// evaluate the same eight equally probable orientations under one diffuse key.
+// The two views share a receiver-local slope. Individual facets sample one of
+// eight residual slopes. The integral averages all eight under one diffuse key.
 import {Vector3} from '../lib/three.core.js';
 import {TSL} from '../lib/three.webgpu.js';
 
@@ -10,6 +10,8 @@ export const facetParameters = Object.freeze({
   loose:     {label:'Loose slope',initial:.48,min:0,max:3,step:.02},
   packed:    {label:'Packed slope',initial:.14,min:0,max:3,step:.02},
   alignment: {label:'Scrape alignment',initial:.65,min:0,max:1,step:.02},
+  coherence: {label:'Shared slope fraction',initial:.9,min:0,max:1,step:.02},
+  spacing:   {label:'Ridge spacing (scene units)',initial:.018,min:.0001,max:1,step:.001},
   azimuth:   {label:'Ash light azimuth (°)',initial:0,min:-180,max:180,step:2},
   elevation: {label:'Ash light elevation (°)',initial:10,min:0,max:90,step:1},
   fill:      {label:'Ambient fill',initial:.08,min:0,max:1,step:.01},
@@ -36,6 +38,34 @@ const facetIndex=Fn(([uv])=>{
   return hash(owner.bitXor(1274126177)).mul(8).floor().min(7);
 });
 
+// Reconstruct an oriented patch of relief from the exposed *axis* of work.
+// Steer the amplitudes of bed-fixed waves, never their phase. That avoids a
+// sign seam on reversal or a phase jump when the axis changes far from zero.
+// Each wave contributes the gradient of a height mode, strongest across the
+// stroke. The shared slope is a hypothesis, not a measurement of ridge phase.
+const neighborhood=Fn(([point,shear,coherence])=>{
+  const strength=shear.length().min(1);
+  const axis=shear.div(strength.max(1e-6));
+  const sum=vec2(0).toVar();
+  for(let i=0;i<8;i++){
+    const angle=(i+.25)*Math.PI/8;
+    const direction=vec2(Math.cos(angle),Math.sin(angle));
+    const doubled=vec2(Math.cos(2*angle),Math.sin(2*angle));
+    const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² to stroke
+    const weight=across.mul(across).mul(across);
+    const phase=point.dot(direction).mul(2*Math.PI*(1+.16*Math.cos(i*2.4))).add(i*2.4+1);
+    sum.addAssign(direction.mul(weight.mul(sin(phase))));
+  }
+  // For eight equally spaced axes, sum(sin^12) = 8 * 924 / 4096.
+  // A sine has mean square 1/2. Transfer a share of the existing slope
+  // variance (1 + strength²) and return it as the waves go subpixel.
+  const span=fwidth(point);
+  const resolved=smoothstep(.2,.43,span.x.max(span.y)).oneMinus();
+  const share=strength.mul(coherence).mul(resolved);
+  const scale=share.mul(strength.mul(strength).add(1)).div(4*924/4096).sqrt();
+  return vec3(sum.mul(scale),share.oneMinus().max(0).sqrt());
+});
+
 function facetNodes(packed,moment,u) {
   const p=packed ? attribute('ashPacking','float').clamp(0,1) : float(0);
   const spread=mix(u.loose,u.packed,p);
@@ -43,14 +73,16 @@ function facetNodes(packed,moment,u) {
   // At zero shear it becomes isotropic without needing a fallback angle.
   const m=moment ?? vec2(0,0);
   const shear=m.mul(u.alignment).div(m.length().max(1));
+  const tilt=moment ? neighborhood(positionLocal.xz.div(u.spacing),shear,u.coherence) : vec3(0,0,1);
   const n=normalWorldGeometry.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
   const bitangent=tangent.cross(n);
   function normal(x,z) {
-    const sx=x.sub(x.mul(shear.x).add(z.mul(shear.y))).mul(spread);
-    const sz=z.sub(x.mul(shear.y)).add(z.mul(shear.x)).mul(spread);
-    return n.add(tangent.mul(sx)).add(bitangent.mul(sz)).normalize();
+    const sx=x.sub(x.mul(shear.x).add(z.mul(shear.y)));
+    const sz=z.sub(x.mul(shear.y)).add(z.mul(shear.x));
+    const slope=vec2(sx,sz).mul(tilt.z).add(tilt.xy).mul(spread);
+    return n.add(tangent.mul(slope.x)).add(bitangent.mul(slope.y)).normalize();
   }
   const lit=normal=>normal.dot(u.light).max(0);
   const color=value=>vec4(vec3(.79,.73,.65).mul(mix(value,1,u.fill)),1);

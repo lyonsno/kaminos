@@ -177,7 +177,7 @@ export default {
       const reset=document.createElement('button');reset.textContent='Reset ash bed';
       reset.addEventListener('click',()=>invoke('resetBed').catch(error));root.append(reset);
       sync=()=>{view.value=inspection.mode;
-        status.textContent=({compare:'Left · individual facets. Right · mean light return.',filtered:'Blends to the mean as facets become smaller than a pixel.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean diffuse response of the eight modeled slopes.'})[view.value];
+        status.textContent=({compare:'Left · individual facets. Right · mean light on the same ridges. Set shared slope to 0 for independent grains.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];
         for(const [key,value] of Object.entries(inspection.read()))if(document.activeElement!==fields[key])fields[key].value=String(value);
       };sync();
     }};
