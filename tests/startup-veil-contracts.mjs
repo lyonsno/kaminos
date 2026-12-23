@@ -197,6 +197,39 @@ test('settlement after reveal keeps later errors out of startup history', async 
   assert.equal(world.classes.has('kaminos-startup-failed'), false);
 });
 
+test('unused configuration failure after reveal leaves worker startup running', async () => {
+  let rejectConfig;
+  const config = new Promise((_, reject) => { rejectConfig = reject; });
+  const world = guardWorld({
+    search: '?scene_worker=1', hash: '#scene=kiln.kaminos.json',
+    fetchImpl: url => url.startsWith('/api/runtime-config') ? config :
+      Promise.resolve({ok: true, blob: async () => new Blob(['{}'])}),
+  });
+  const startup = world.window.kaminosStartup;
+  world.advance(20000);
+  world.timers.find(timer => timer.ms === 20000).fn();
+  world.nodes.actions.children[0].onclick();
+  world.advance(1200);
+  rejectConfig(new Error('configuration offline'));
+  // Let the runtime report any unhandled rejection before the next worker event.
+  await new Promise(resolve => setImmediate(resolve));
+  world.advance(36800);
+  startup.phase('Preparing navigation geometry');
+  assert.equal(startup.read().phase, 'Preparing navigation geometry');
+  assert.equal(startup.read().elapsedMs, 58000);
+  world.advance(4000);
+  await settleStartupVeil(world.document, Promise.resolve());
+  assert.equal(startup.read().status, 'workspace-visible');
+  assert.equal(startup.read().elapsedMs, 62000);
+  assert.equal(world.classes.has('kaminos-startup-failed'), false);
+});
+
+test('the ordinary page still observes the original configuration refusal', async () => {
+  const world = guardWorld({fetchImpl: async () => { throw new Error('configuration offline'); }});
+  const load = createRuntimeConfigLoader(() => assert.fail('must adopt early request'), world.window);
+  await assert.rejects(load(), /configuration offline/);
+});
+
 test('the guard starts the runtime configuration request before the page module loads', async () => {
   let calls = 0;
   const world = guardWorld({fetchImpl: async (url, init) => { calls += 1; assert.equal(url, '/api/runtime-config?startup=1'); assert.equal(init.cache, 'no-store'); return {ok: true, json: async () => ({sam3: {mounted: true}})}; }});

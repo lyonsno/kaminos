@@ -88,6 +88,9 @@
   }, 20000);
   try {
     window.__kaminosEarlyRuntimeConfig = window.fetch('/api/runtime-config?startup=1', { cache: 'no-store' });
+    // The worker page may never adopt this speculative request. Keep the
+    // original rejection for any consumer without failing unrelated startup.
+    window.__kaminosEarlyRuntimeConfig.catch(function () {});
   } catch (error) {
     window.__kaminosEarlyRuntimeConfig = null;
   }
