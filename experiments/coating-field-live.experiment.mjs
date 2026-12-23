@@ -89,7 +89,8 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     const op=chain.then(()=>{const r=scene.operations[name](args);const s=read();updateInputs({...settings,view:s.view,viewPair:s.viewPair});return r;});
     chain=op.catch(()=>{});return op;
   }
-  return {read,operations:{firstHits:scene.operations.firstHits,query:scene.operations.query,pickViewPair:args=>{
+  const snapshotInputs=()=>{const {view,viewPair}=scene.read();return {...settings,view,viewPair};};
+  return {read,snapshotInputs,operations:{firstHits:scene.operations.firstHits,query:scene.operations.query,pickViewPair:args=>{
     if(settings.mode==='compare' && args?.ndc?.length===2 && Math.abs(args.ndc[0])<=1){const [x,y]=args.ndc;args={...args,ndc:[x+(x<-1/3?2/3:x>=1/3?-2/3:0),y]};}
     return compare('pickViewPair',args);},showViewPair:args=>compare('showViewPair',args),configure:apply,frame:()=>scene.operations.frame()},mount({root,document,invoke}){
     const panel=document.createElement('section');panel.className='coating-fit-controls';

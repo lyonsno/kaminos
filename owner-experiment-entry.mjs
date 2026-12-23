@@ -27,7 +27,7 @@ export function writeOwnerExperimentAddress(href,{id,inputs}) {
 }
 
 /** Discovery is metadata only; opening is explicit and serialized with disposal. */
-export async function installOwnerExperimentEntry({document,root,host,discover,worker=false,onOpen=()=>{},onChange=()=>{}}) {
+export async function installOwnerExperimentEntry({document,root,host,discover,worker=false,onOpen=()=>{},onChange=()=>{},beforeClose=()=>{},onMounted=()=>{}}) {
  const section=document.createElement('section');section.className='owner-experiment-entry';
  section.innerHTML='<label>Experiment<select aria-label="Workbench experiment"><option value="">Choose an experiment…</option></select></label><button type="button">Refresh experiments</button><div class="owner-experiment-status" role="status"></div><div class="owner-experiment-diagnostics"></div><div class="owner-experiment-content"></div>';
  root.append(section);
@@ -36,7 +36,7 @@ export async function installOwnerExperimentEntry({document,root,host,discover,w
  let definitions=[],current=null,pending=Promise.resolve(),selected=null,currentModuleUrl=null,catalogueRequest=0;
  const serial=action=>{const result=pending.then(action);pending=result.catch(()=>{});return result;};
  const fail=error=>{status.textContent=error.message||String(error);};
- async function close(){if(current){const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();}content.replaceChildren();}
+ async function close(checkpoint=true){if(current){if(checkpoint)await beforeClose(current);const old=current;current=null;selected=null;currentModuleUrl=null;await old.dispose();}content.replaceChildren();}
  const api={
   list:()=>definitions.map(({id,title,moduleUrl,error,unavailable})=>({id,title,moduleUrl,...(error?{error}:{}),...(unavailable?{unavailable}:{})})),
   state:()=>({id:current?.id??null,selected,moduleUrl:currentModuleUrl}),
@@ -59,16 +59,18 @@ export async function installOwnerExperimentEntry({document,root,host,discover,w
     if(request===catalogueRequest){refresh.disabled=false;refresh.textContent='Refresh experiments';}
    }
   },
-  open(id,inputs={}){return serial(async()=>{
+  open(id,inputs={},context){return serial(async()=>{
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error||definition.unavailable)throw Error(definition.error||definition.unavailable);
-   await close();status.textContent='Opening '+definition.title+'…';
-   try{await onOpen(definition,inputs);current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});selected=id;currentModuleUrl=definition.moduleUrl;await current.mount({root:content,document});select.value=id;status.textContent=definition.title;onChange({id,inputs,moduleUrl:definition.moduleUrl});return current.read();}
-   catch(error){await close();select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
+   try{await close();}catch(error){select.value=current?.id??'';fail(error);throw error;}
+   status.textContent='Opening '+definition.title+'…';
+   try{await onOpen(definition,inputs);current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});selected=id;currentModuleUrl=definition.moduleUrl;await current.mount({root:content,document});const result=await current.read();
+    select.value=id;status.textContent=definition.title;onMounted(current,context);onChange({id,inputs,moduleUrl:definition.moduleUrl});return result;}
+   catch(error){await close(false);select.value='';onChange({id:null,inputs:null});fail(error);throw error;}
   });},
   snapshotOpticalParticleSetup:()=>current?.id==='optical-particles'?current.snapshotInputs():null,
   read:()=>{if(!current)throw Error('No experiment open');return current.read();},
   invoke:(name,input)=>serial(async()=>{if(!current)throw Error('No experiment open');return current.invoke(name,input);}),
-  close:()=>serial(async()=>{await close();select.value='';status.textContent='';onChange({id:null,inputs:null});}),
+  close:()=>serial(async()=>{try{await close();}catch(error){select.value=current?.id??'';throw error;}select.value='';status.textContent='';onChange({id:null,inputs:null});}),
  };
  select.addEventListener('change',()=>{if(select.value)api.open(select.value).catch(fail);else api.close().catch(fail);});
  refresh.addEventListener('click',()=>api.refresh().catch(()=>{}));

@@ -45,3 +45,17 @@ test('close queued during lazy activation disposes the mounted instance before n
   await entry.open('slow');assert.deepEqual(events,['create','mount','dispose','create','mount']);
  }finally{release();await entry?.close();globalThis.Option=oldOption;delete globalThis.__activationWait;delete globalThis.__activationStarted;delete globalThis.__activationEvents;}
 });
+
+test('a change of study checkpoints the last live view before disposal and can refuse to discard a held lip',async()=>{
+ const f=fixture(),oldOption=globalThis.Option,events=[];globalThis.Option=class{};
+ const host={held:true,view:1};
+ const moduleUrl='data:text/javascript,'+encodeURIComponent("export default {id:'peel',title:'Peel',create({host}){return {read:()=>({}),snapshotInputs(){if(host.held)throw Error('Release the edge');return {view:host.view};},operations:{},dispose(){host.view=0;}}}}");
+ const entry=await installOwnerExperimentEntry({...f,host,discover:async()=>[{id:'peel',title:'Peel',moduleUrl}],
+   beforeClose:current=>events.push(current.snapshotInputs())});
+ try{
+  await entry.open('peel');await assert.rejects(entry.open('peel'),/Release the edge/);
+  assert.equal(entry.state().id,'peel');assert.equal(host.view,1);
+  host.held=false;host.view=7;await entry.close();
+  assert.deepEqual(events,[{view:7}]);assert.equal(host.view,0);
+ }finally{globalThis.Option=oldOption;}
+});

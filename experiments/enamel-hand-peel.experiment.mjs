@@ -35,7 +35,10 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   session.setView(inputs.view??initialView);
   const read=()=>({objectId:asset.id,held:sheet.held,removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
     loose:sheet.cells.filter(c=>!c.bonded&&!c.removed).length,tears:sheet.seams.filter(e=>e.broken).length,view:session.readView()});
-  const snapshotInputs=()=>({damage:damage(sheet),view:session.readView()});
+  const snapshotInputs=()=>{
+    if(sheet.held!==null)throw Error('Release the enamel edge before switching panels.');
+    return {damage:damage(sheet),view:session.readView()};
+  };
   function update(){display.update(sheet);session.redraw();}
   function grab(i){
     if(!sheet.grab(i))return false;
