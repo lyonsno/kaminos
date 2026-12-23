@@ -4,7 +4,7 @@ export const ENVIRONMENT_CONTROL_FIELDS=Object.freeze({
 });
 export const ENVIRONMENT_LEGACY_FIELDS=Object.freeze({exposure:'exposure-slider',...ENVIRONMENT_CONTROL_FIELDS});
 export function environmentLegacySettings(state){
- const value=state.read();return {...Object.fromEntries(Object.entries(ENVIRONMENT_LEGACY_FIELDS).map(([key,id])=>[id,key==='showBackground'?value[key]:String(value[key])])),environmentRecipes:value.recipes,environmentName:value.name};
+ const value=state.readSettings();return {...Object.fromEntries(Object.entries(ENVIRONMENT_LEGACY_FIELDS).map(([key,id])=>[id,key==='showBackground'?value[key]:String(value[key])])),environmentRecipes:value.recipes,environmentName:value.name};
 }
 // One-way projection of accepted values plus explicit input admission. A draft
 // stays in its focused editor until commit; it is never a persistence input.

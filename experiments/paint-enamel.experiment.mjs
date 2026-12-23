@@ -142,14 +142,13 @@ export default {
   const environment=host.scene.environment;
   const empty=()=>!host.scene.objects?.().length;
   const borrowed=empty(),previousView=borrowed?session.readView():null;
-  const restore=borrowed?environment?.retain():null;
+  const releaseRoom=borrowed?environment?.retain(empty):null;
   async function release(){
-   try{
-    if(borrowed&&empty()){
-     session.setView(previousView);
-     await restore?.(empty);
-    }
-   }finally{await session.dispose();}
+   try{if(borrowed&&empty())session.setView(previousView);}
+   finally{
+    try{await releaseRoom?.(empty);}
+    finally{await session.dispose();}
+   }
   }
   const read=()=>structuredClone({...state,view:session.readView(),room:environment?.read()});
   let last=saved,warn=()=>{};

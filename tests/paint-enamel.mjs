@@ -8,6 +8,8 @@ import {createSceneEdits} from '../scene-edit-session.mjs';
 import {createSceneEnvironmentState,experimentEnvironment} from '../scene-environment-state.mjs';
 import {openExperiment} from '../workbench-experiments.mjs';
 import {createInvestigationRecording} from '../investigation-recording.mjs';
+import {environmentLegacySettings} from '../scene-environment-controls.mjs';
+import {createSceneAOState,bindSceneAOControls} from '../scene-ao-state.mjs';
 import paint from '../experiments/paint-enamel.experiment.mjs';
 
 const finish={name:'A · Lagoon',implementation:'kiln-glaze',version:1,mapping:'object-local',
@@ -164,6 +166,7 @@ test('Paint returns every borrowed HDR recipe on close and failed open, includin
    await bench.dispose();
   }
   assert.deepEqual(state.document(),before);
+  assert.equal(state.readSettings(),state.read());
   assert.deepEqual(session.readView(),view);
   assert.equal(state.select('studio').intensity,known?2.2:.7);
   assert.equal(state.select('sunset').intensity,1.8);
@@ -173,7 +176,7 @@ test('a scene added while Paint is open keeps its own lighting and framing',asyn
  const {host,definition,session}=fixture();
  let room={name:'sunset'},active=[];
  host.scene.objects=()=>active;
- host.scene.environment={read:()=>room,retain:()=>()=>assert.fail("populated scene"),apply:p=>{room=p;}};
+ host.scene.environment={read:()=>room,retain:()=>canRestore=>assert.equal(canRestore(),false),apply:p=>{room=p;}};
  const bench=await openExperiment(definition,{host,inputs:{snapshot}});
  active=[{id:'mounted'}];room={name:'new'};const pose={...view,fov:54};session.setView(pose);
  await bench.dispose();assert.equal(room.name,'new');assert.deepEqual(session.readView(),pose);
@@ -205,4 +208,46 @@ test('native investigation observes resolved Paint actions and only successful d
   assert.deepEqual(result.operations[3].effective,sent);
   assert.deepEqual(result.operations[4].effective,{targets,id,finish:sent});
  }finally{recording.finish();}
+});
+
+test('saving AO during Paint keeps the editor lighting on a fresh launch',async()=>{
+ for(const known of [true,false]){
+  const {host,definition}=fixture();
+  const presets={studio:{exposure:1.1,intensity:.7},sunset:{exposure:1.5,intensity:1}};
+  const state=createSceneEnvironmentState({presets}),ao=createSceneAOState();
+  if(known){state.select('studio');state.patch({intensity:2.2,exposure:1.9});}
+  state.select('sunset');state.patch({intensity:1.8,showBackground:false});
+  const before=state.document();
+  const toggle=new EventTarget(),document={getElementById:id=>id==='ao-toggle'?toggle:null};
+  let stored;
+  const controls=bindSceneAOControls({state:ao,document,onAccepted:()=>{
+   stored=JSON.stringify({...environmentLegacySettings(state),...ao.legacySettings()});
+  }});
+  host.scene.environment=experimentEnvironment(state,presets,async name=>state.select(name));
+  const bench=await openExperiment(definition,{host,inputs:{snapshot}});
+  assert.equal(state.read().name,'studio');assert.equal(state.read().intensity,.7);
+  toggle.checked=false;toggle.dispatchEvent(new Event('change'));
+  await bench.dispose();controls.dispose();
+  assert.deepEqual(state.document(),before);
+  const settings=JSON.parse(stored),next=createSceneEnvironmentState({presets}),nextAO=createSceneAOState();
+  nextAO.restoreLegacy(settings);next.restoreRecipes(settings.environmentRecipes);
+  next.patch({showBackground:settings['show-env-bg']});next.select(settings.environmentName);
+  assert.equal(nextAO.read().enabled,false);
+  assert.deepEqual(next.document(),before);
+  state.patch({exposure:3});
+  assert.equal(environmentLegacySettings(state).environmentRecipes.sunset.exposure,3);
+ }
+});
+test('a newly populated editor can save its own lighting during Paint and after disposal',async()=>{
+ const {host,definition}=fixture();
+ const presets={studio:{exposure:1.1,intensity:.7},sunset:{exposure:1.5,intensity:1}};
+ const state=createSceneEnvironmentState({presets});state.select('sunset');
+ host.scene.environment=experimentEnvironment(state,presets,async name=>state.select(name));
+ const bench=await openExperiment(definition,{host,inputs:{snapshot}});
+ let entries=[{id:'ordinary-scene'}];host.scene.objects=()=>entries;
+ state.restoreDocument({name:'studio',intensity:4,showBackground:false});
+ assert.equal(environmentLegacySettings(state)['env-intensity-slider'],'4');
+ await bench.dispose();entries=[];
+ assert.equal(state.read().intensity,4);
+ assert.equal(environmentLegacySettings(state)['env-intensity-slider'],'4');
 });

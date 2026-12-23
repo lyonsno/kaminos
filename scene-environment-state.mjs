@@ -22,7 +22,7 @@ export function normalizeEnvironmentRecipes(presets,recipes={}){
 // Accepted authored values are independent of controls, renderer resources and
 // async HDR decoding. The latter consumes this state at actual publication.
 export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
- const catalog=structuredClone(presets),listeners=new Set();
+ const catalog=structuredClone(presets),listeners=new Set(),comparisons=new Set();
  let snapshot;
  const freeze=(name,recipe,showBackground,recipes)=>Object.freeze({name,...Object.freeze({...recipe}),showBackground,
   recipes:Object.freeze(Object.fromEntries(Object.entries(recipes).map(([id,value])=>[id,Object.freeze({...value})])))});
@@ -45,9 +45,18 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
   document:()=>structuredClone(snapshot),
   // A temporary comparison must also return inactive recipes, including
   // maps for which the editor had no saved settings on entry.
-  retain(){
-   const before=snapshot,active=recipe();
-   return ()=>publish(before.name,active,before.showBackground,before.recipes);
+  // Browser preferences can be saved by unrelated controls during a preview.
+  // Rendering, scene documents and the bench itself still use the live state.
+  readSettings(){
+   for(const {before,available} of comparisons)if(available())return before;
+   return snapshot;
+  },
+  retain(available=()=>true){
+   const before=snapshot,active=recipe(),entry={before,available};
+   comparisons.add(entry);
+   return (restore=true)=>{
+    if(comparisons.delete(entry)&&restore)publish(before.name,active,before.showBackground,before.recipes);
+   };
   },
   subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
   defaults:name=>environmentDefaults(catalog,name),
@@ -88,12 +97,11 @@ export function experimentEnvironment(state,presets,load){
    await select(name);
    if(available())state.patch(recipe);
   },
-  retain(){
-   const name=active(),restore=state.retain();
-   return async available=>{
-    if(!available())return;
-    try{await select(name);}
-    finally{if(available()&&active()===name)restore();}
+  retain(available=()=>true){
+   const name=active(),release=state.retain(available);
+   return async (canRestore=available)=>{
+    try{if(canRestore())await select(name);}
+    finally{release(canRestore()&&active()===name);}
    };
   },
  };
