@@ -347,14 +347,14 @@ function updateFloorRegion(field,i,j,side,changed,target) {
       const source=patch.attributes[name].array, n=attribute.itemSize;
       for(let z=z0;z<=z1;z++) {
         const start=((z-region.z0)*sourceStride+x0-region.x0)*n;
-        attribute.array.set(source.subarray(start,start+(x1-x0+1)*n),(z*stride+x0)*n);
+        const dest=(z*stride+x0)*n, size=(x1-x0+1)*n;
+        attribute.array.set(source.subarray(start,start+size),dest);
+        queueUpload(attribute,dest,dest+size);
       }
-      let last=(z1*stride+x1+1)*n;
       for(const [from,to] of centers){
         attribute.array.set(source.subarray(from*n,(from+1)*n),to*n);
-        last=Math.max(last,(to+1)*n);
+        queueUpload(attribute,to*n,(to+1)*n);
       }
-      queueUpload(attribute,(z0*stride+x0)*n,last);
     }
     const point=new Vector3();
     function include(vertex){
@@ -368,7 +368,58 @@ function updateFloorRegion(field,i,j,side,changed,target) {
   } finally {patch.dispose();}
 }
 
-export function createSupportPatchSurface({packingRelief=true}={}) {
+// The yard has many small floor tiles sharing one material. Keep local
+// triangulation on the CPU, with one packed draw per 4×4 group for culling.
+// Floor history needs distinct textures, so it stays on the tile path.
+function floorDraws(root) {
+  const groups=new Map(),pending=new Map();
+  function tile(i,j,geometry,partial=false){
+    const x=Math.floor(i/4),z=Math.floor(j/4),id=x+','+z;
+    const key=i-4*x+4*(j-4*z);
+    if(partial){
+      // Apply before repacking. Even if an adjacent tile grows later this
+      // tick, moveSpans will then move the current vertices.
+      const packed=groups.get(id).geometry,span=packed.userData.coatingSpans.get(key);
+      for(const [name,attr] of Object.entries(geometry.attributes)){
+        const dest=packed.attributes[name],offset=span.vertex*attr.itemSize;
+        for(const {start,count} of attr.updateRanges){
+          dest.array.set(attr.array.subarray(start,start+count),offset+start);
+          queueUpload(dest,offset+start,offset+start+count);
+        }
+        attr.clearUpdateRanges();
+      }
+      packed.boundingSphere.union(geometry.boundingSphere);
+      if(packed.boundingBox){geometry.computeBoundingBox();packed.boundingBox.union(geometry.boundingBox);}
+      return;
+    }
+    if(!pending.has(id))pending.set(id,new Map());
+    pending.get(id).set(key,geometry);
+  }
+  function flush(material){
+    for(const [id,changes] of pending){
+      const mesh=groups.get(id);
+      const next=updateCoatingDraw(mesh?.geometry,changes);
+      if(mesh && next!==mesh.geometry)mesh.geometry.dispose();
+      if(!next){
+        if(mesh){root.remove(mesh);groups.delete(id);}
+      } else if(mesh)mesh.geometry=next;
+      else {
+        const added=new Mesh(next,material);
+        added.receiveShadow=true;
+        root.add(added);
+        groups.set(id,added);
+      }
+    }
+    pending.clear();
+  }
+  function clear(){
+    for(const mesh of groups.values()){root.remove(mesh);mesh.geometry.dispose();}
+    groups.clear();pending.clear();
+  }
+  return {tile,flush,clear};
+}
+
+export function createSupportPatchSurface({packingRelief=true,batchFloor=false}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
@@ -380,7 +431,7 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
     if(!footprintMaterials.has(key)) footprintMaterials.set(key,scrapeGrainMaterial(material,null,pitch,packing,null,packingRelief,inspection));
     return footprintMaterials.get(key);
   }
-  const tiles = new Map();
+  const tiles = new Map(), batches=floorDraws(root);
   let packedBase=null;
   const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief,inspection);
   let rebuilds = 0, floorPartialUpdates=0, floorVerticesUpdated=0;
@@ -389,16 +440,16 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
     root,
     clear() {
       for (const mesh of tiles.values()) {root.remove(mesh);mesh.geometry.dispose();}
-      tiles.clear();
+      tiles.clear();batches.clear();
       floorMaterials.clear();
       packedBase?.dispose();packedBase=null;
       displayedField = null;
     },
     update(field) {
-      const reconstruct = displayedField !== field;
+      const showHistory=Boolean(field.floorHistory);
+      const reconstruct = displayedField !== field || (batchFloor && displayedHistory!==showHistory);
       if (reconstruct && displayedField) this.clear();
       if(field.poreFraction && !packedBase) packedBase=inspection.track(applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief)),true);
-      const showHistory=Boolean(field.floorHistory);
       const refreshCoating=reconstruct || showHistory!==displayedHistory;
       for (const surface of field.footprints) {
         if(!surface.changed && !refreshCoating)continue;
@@ -450,21 +501,29 @@ export function createSupportPatchSurface({packingRelief=true}={}) {
       }
       for (const [key,{support,i,j,bounds}] of work) {
         const old = tiles.get(key);
+        const batch=batchFloor && !showHistory && support==='floor';
         if(bounds && old?.geometry.userData.floorFaces) {
           const count=updateFloorRegion(field,i,j,side,bounds,old.geometry);
-          if(count){floorPartialUpdates++;floorVerticesUpdated+=count;continue;}
+          if(count){
+            if(batch)batches.tile(i,j,old.geometry,true);
+            floorPartialUpdates++;floorVerticesUpdated+=count;continue;
+          }
         }
-        if (old) {root.remove(old);old.geometry.dispose();tiles.delete(key);}
+        if (old) {
+          if(batch)batches.tile(i,j,null);else root.remove(old);
+          old.geometry.dispose();tiles.delete(key);
+        }
         const adjacent = [-1, 0, 1];
         if (!adjacent.some(dz => adjacent.some(dx => field.hasTile(support, i + dx, j + dz)))) continue;
         const geometry = makeSurface(field, support, i, j);
         if (!geometry) continue;
         const mesh = new Mesh(geometry, support === 'floor' ? floorMaterials.get(i+','+j) : packedBase??material);
         mesh.receiveShadow = true;
-        root.add(mesh);
+        if(batch)batches.tile(i,j,geometry);else root.add(mesh);
         tiles.set(key, mesh);
         rebuilds++;
       }
+      batches.flush(packedBase??material);
       floorMaterials.update(field,tiles,reconstruct);
       displayedField = field;
       return work.size;

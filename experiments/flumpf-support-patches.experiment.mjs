@@ -130,7 +130,7 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const surface = createSupportPatchSurface({packingRelief:packing});
+    const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard});
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
     let flakes = null, flakeCapacity = 0;

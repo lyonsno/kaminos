@@ -4,13 +4,21 @@ import {BufferGeometry,BufferAttribute,Sphere} from '../lib/three.core.js';
 
 export function queueUpload(attribute,first,end) {
   if(end<=first)return;
-  // Retain a single pending interval when the mesh is off screen.
-  for(const range of attribute.updateRanges){
-    first=Math.min(first,range.start);
-    end=Math.max(end,range.start+range.count);
+  // A culled draw may miss several uploads. Keep the union of touched
+  // spans until Three consumes them, including edits arriving out of order.
+  const ranges=attribute.updateRanges;
+  let lo=0,hi=ranges.length;
+  while(lo<hi){
+    const k=(lo+hi)>>>1,r=ranges[k];
+    if(r.start+r.count<first)lo=k+1;else hi=k;
   }
-  attribute.clearUpdateRanges();
-  attribute.addUpdateRange(first,end-first);
+  let i=lo;
+  while(i<ranges.length && ranges[i].start<=end){
+    const r=ranges[i++];
+    first=Math.min(first,r.start);
+    end=Math.max(end,r.start+r.count);
+  }
+  ranges.splice(lo,i-lo,{start:first,count:end-first});
   attribute.needsUpdate=true;
 }
 
@@ -88,13 +96,11 @@ export function overwriteCoatingRegion(target,span,patch) {
   }
   for(const [name,attr] of Object.entries(target.attributes)){
     const data=patch.attributes[name].array, n=attr.itemSize;
-    let first=Infinity,last=0;
     for(const [cell,source] of cells){
       const start=(span.vertex+span.cells.get(cell).vertex)*n;
       attr.array.set(data.subarray(source.vertex*n,(source.vertex+source.vertexCount)*n),start);
-      first=Math.min(first,start);last=Math.max(last,start+source.vertexCount*n);
+      queueUpload(attr,start,start+source.vertexCount*n);
     }
-    queueUpload(attr,first,last);
   }
   span.sphere.union(patch.boundingSphere);
   target.boundingSphere.union(patch.boundingSphere);
@@ -136,19 +142,14 @@ export function updateCoatingDraw(previous,changes) {
   for(const [name,attr] of Object.entries(result.attributes)){
     const n=attr.itemSize,source=previous?.getAttribute(name);
     if(source)moveSpans(attr.array,source.array,retained,'vertex','vertexCount',n);
-    let first=vertices,last=0;
     for(const row of rows){
       if(row.block)attr.array.set(row.block.getAttribute(name).array,row.vertex*n);
-      if(row.block || row.vertex!==row.old.vertex){
-        first=Math.min(first,row.vertex);last=Math.max(last,row.vertex+row.vertexCount);
-      }
+      if(!replace && (row.block || row.vertex!==row.old.vertex))queueUpload(attr,row.vertex*n,(row.vertex+row.vertexCount)*n);
     }
     attr.count=vertices;
-    if(!replace)queueUpload(attr,first*n,last*n);
   }
   const index=result.index;
   if(previous)moveSpans(index.array,previous.index.array,retained,'index','indexCount',1);
-  let first=indices,last=0;
   for(const row of rows){
     if(row.block){
       const local=row.block.index.array;
@@ -157,12 +158,11 @@ export function updateCoatingDraw(previous,changes) {
       const delta=row.vertex-row.old.vertex;
       for(let k=row.index;k<row.index+row.indexCount;k++)index.array[k]+=delta;
     }
-    if(row.block || row.index!==row.old.index || row.vertex!==row.old.vertex){
-      first=Math.min(first,row.index);last=Math.max(last,row.index+row.indexCount);
+    if(!replace && (row.block || row.index!==row.old.index || row.vertex!==row.old.vertex)){
+      queueUpload(index,row.index,row.index+row.indexCount);
     }
   }
   index.count=indices;
-  if(!replace)queueUpload(index,first,last);
   result.setDrawRange(0,indices);
   result.boundingSphere=new Sphere();
   for(const row of rows)result.boundingSphere.union(row.sphere);

@@ -205,3 +205,81 @@ test('recoating a measured block junction only visits the changed surface and it
     compareReconstruction(draw,field);
   } finally {draw.dispose();}
 });
+
+test('offscreen measured hits upload the changed rows without bridging untouched blocks',t=>{
+  const pitch=.035;
+  const field=createFlumpf({rail:null,poreFraction:.25,receivers:[{
+    id:'stone',pitch,minX:0,minZ:0,width:32,depth:16,measuredContour:true,
+    sample:(x,z)=>.25+.001*Math.sin(x*112+z*70),
+  }]});
+  const land=(i,j)=>field.depositColumn((i+.8)*pitch,(j+.35)*pitch,1.5e-6);
+  for(let j=0;j<16;j++)for(let i=0;i<32;i++)land(i,j);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const g=draw.root.children[0].geometry;
+    const copy=new Map(Object.values(g.attributes).map(a=>[a,a.array.slice()]));
+    for(const [i,j] of [[3,3],[28,12],[3,3]]){land(i,j);draw.update(field);}
+    assert.equal(draw.root.children[0].geometry,g);
+    for(const [attr,gpu] of copy){
+      let end=-1,uploaded=0;
+      for(const r of attr.updateRanges){
+        assert.ok(r.start>end,'pending intervals overlap or touch');
+        end=r.start+r.count;
+        gpu.set(attr.array.subarray(r.start,end),r.start);
+        uploaded+=r.count;
+      }
+      assert.deepEqual(gpu,attr.array);
+      t.diagnostic(`queued ${uploaded*attr.array.BYTES_PER_ELEMENT} bytes in ${attr.updateRanges.length} ranges of ${attr.array.byteLength}`);
+      assert.ok(uploaded<attr.array.length*.18,'queued '+uploaded+' of '+attr.array.length+' elements for two local patches');
+    }
+    assert.equal(g.index.updateRanges.length,0);
+    compareReconstruction(draw,field);
+  }finally{draw.dispose();}
+});
+
+function triangles(draw) {
+  const result=[];
+  for(const mesh of draw.root.children){
+    const g=mesh.geometry;
+    for(let k=0;k<g.index.count;k+=3){
+      const hash=createHash('sha256');
+      for(let n=k;n<k+3;n++)for(const name of Object.keys(g.attributes).sort()){
+        const a=g.attributes[name],s=g.index.getX(n)*a.itemSize;
+        hash.update(name).update(a.array.subarray(s,s+a.itemSize));
+      }
+      result.push(hash.digest('hex'));
+    }
+  }
+  return result.sort();
+}
+
+test('yard batches retain the actual lit triangles through sleep, new landings, motion and reset',t=>{
+  const field=createFlumpf({rail:null,tileSize:1,depth:4,poreFraction:.25});
+  for(let i=-4;i<4;i++)for(let j=-2;j<2;j++)field.add('floor',i+.5,j+.5,.02,0);
+  const draw=createSupportPatchSurface({batchFloor:true});
+  function compare(){
+    draw.update(field);
+    const fresh=createSupportPatchSurface();
+    try {
+      fresh.update(field);
+      t.diagnostic(`floor draws ${fresh.root.children.length} -> ${draw.root.children.length}`);
+      assert.ok(draw.root.children.length<=fresh.root.children.length/3,'still drawing every floor tile');
+      assert.deepEqual(triangles(draw),triangles(fresh));
+      assert.ok(draw.root.children.every(mesh=>mesh.receiveShadow));
+    } finally {fresh.dispose();}
+  }
+  try {
+    compare();
+    const ids=draw.root.children.map(m=>m.geometry.uuid);
+    assert.equal(draw.update(field),0);
+    assert.deepEqual(draw.root.children.map(m=>m.geometry.uuid),ids);
+    field.add('floor',-.55,-.55,.002);
+    compare();
+    assert.deepEqual(draw.root.children.map(m=>m.geometry.uuid),ids);
+    field.sweep([-.46,0,-.54],[.52,0,-.54],.12);
+    compare();
+    draw.update(createFlumpf({rail:null}));
+    assert.equal(draw.root.children.length,0);
+  }finally{draw.dispose();}
+});
