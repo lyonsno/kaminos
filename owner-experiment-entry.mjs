@@ -31,6 +31,16 @@ export function writeOwnerExperimentAddress(href,{id,inputs},{fragment=false}={}
 export async function installOwnerExperimentEntry({document,root,host,discover,worker=false,onOpen=()=>{},onChange=()=>{}}) {
  const section=document.createElement('section');section.className='owner-experiment-entry';
  section.innerHTML='<label>Experiment<select aria-label="Workbench experiment"><option value="">Choose an experiment…</option></select></label><button type="button">Refresh experiments</button><div class="owner-experiment-status" role="status"></div><div class="owner-experiment-diagnostics"></div><div class="owner-experiment-content"></div>';
+ // Only the revision and a working-copy key cross origins. Keep the exit
+ // outside the owner mount so it also survives a failed experiment import.
+ const fragment=new URLSearchParams(document.location?.hash?.slice(1));
+ const home=fragment.get('paint_home'), panel=fragment.get('paint_panel');
+ if(!worker&&/^[a-f0-9]{40}$/.test(home)&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(panel)){
+  const link=document.createElement('a');
+  link.className='paint-return';link.textContent='← Return to my panel';
+  link.href='http://127.0.0.1:8480/@'+home+'?workspace=workbench&notes=0&paint='+panel;
+  section.prepend(link);
+ }
  root.append(section);
  const select=section.querySelector('select'),refresh=section.querySelector('button'),status=section.querySelector('[role=status]'),content=section.querySelector('.owner-experiment-content');
  const diagnostics=section.querySelector('.owner-experiment-diagnostics');

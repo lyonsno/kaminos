@@ -103,3 +103,10 @@ body.experiment-workspace #authored-mix-panel-content { display:block; }
 .owner-experiment-content { margin-top:12px; }
 #experiment-scene-slot .scene-object-tools { display:none; }
 #experiment-scene-slot .panel { border:0;padding:0; }
+
+.owner-experiment-entry .paint-return {
+  display:block; margin:0 0 12px; padding:9px 10px; border:1px solid #557a93;
+  background:#193348; color:#c6e9ff; border-radius:6px; text-decoration:none;
+  font:600 12px/1.3 system-ui;
+}
+.owner-experiment-entry .paint-return:is(:hover,:focus-visible) { background:#254a63; color:white; }
