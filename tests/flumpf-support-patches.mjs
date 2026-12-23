@@ -344,6 +344,41 @@ test('the scraper lip receives a lateral mark from displaced packets when they l
   assert.ok(samples.some(mark=>mark?.strength>0 && Math.abs(mark.direction[1])>.9),'a transferred lip should record transverse motion');
 });
 
+test('the floor material carries slide direction through ejection, landing and burial', async () => {
+  const {createFloorHistoryMaterials}=await import('../ash/floor-history-material.mjs');
+  const f=createFlumpf({rail:null,floorHistory:true});
+  f.add('floor',.32,.32,.05*f.tileSize**2,0);
+  f.sweep([.12,.034,.30],[.50,.034,.30],.09);
+  while(f.parcels.length) f.advance(1/30);
+  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95});
+  const meshes=new Map();
+  function moment(x,z) {
+    const {data,width}=floor.get('0,0').map.image;
+    const i=Math.floor(x*width/f.tileSize), j=Math.floor(z*width/f.tileSize);
+    const k=4*(i+j*width);
+    return [(data[k+1]-128)/127,(data[k+2]-128)/127];
+  }
+  try {
+    // Positive X tool travel, transverse lip, and a diagonal landing away from both.
+    const x=.31, z=.51, d=Math.SQRT1_2;
+    f.floorHistory.record(.31,.61,.05,d,-d,1);
+    floor.update(f,meshes,true);
+    const lip=f.floorHistory.sample(x,z);
+    assert.ok(lip.strength>.1 && Math.abs(lip.direction[1])>.99);
+    const [along,cross]=moment(x,z);
+    assert.ok(Math.abs(along+lip.strength)<=.5/127 && cross===0,
+      'the landed lip must light across the cut, got '+[along,cross]+' at strength '+lip.strength);
+    assert.ok(moment(.31,.31)[0]>.9,'the original sweep retains its own axis');
+    assert.ok(Math.abs(moment(.31,.61)[1]+(1-Math.exp(-1)))<=.5/127);
+    f.add('floor',x,z,.006*f.pitch**2);
+    floor.update(f,meshes,false);
+    assert.ok(Math.abs(moment(x,z)[0]+lip.strength/2)<=.5/127,'half cover attenuates once');
+    f.add('floor',x,z,.01*f.pitch**2);
+    floor.update(f,meshes,false);
+    assert.deepEqual(moment(x,z),[0,0],'the buried surface loses its optical axis');
+  } finally {floor.clear();}
+});
+
 test('cutting under a scored layer exposes fresh material before applying the new stroke', () => {
   function deepCut(earlier) {
     const f = createFlumpf({floorHistory:true,rail:null});

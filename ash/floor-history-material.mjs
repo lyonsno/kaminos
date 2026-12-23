@@ -71,6 +71,10 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
         } else if (!tile?.visible.delete(index)) continue;
         const strength=mark?.strength??0;
         const imprint=mark?.imprint, shear=imprint?.shear;
+        // Landed lips and simple strokes store one undirected axis per cell.
+        // Encode it like the mesh's per-sample shear. Exposure is in worked.
+        const dx=mark?.direction?.[0]??0, dz=mark?.direction?.[1]??0;
+        const axisX=dx*dx-dz*dz, axisZ=2*dx*dz;
         if(imprint?.skin?.line && !tile.edges)addEdges(tile,side,field.pitch,Boolean(field.poreFraction));
         const n=shear ? Math.sqrt(imprint.worked.length) : 0;
         for (let sz=0;sz<grainSamples;sz++) for (let sx=0;sx<grainSamples;sx++) {
@@ -87,8 +91,8 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
             : strength ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch) : 255;
           tile.pixels[offset]=Math.round(255-area*(255-value));
           tile.pixels[offset+3]=Math.round(255*area);
-          tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??0)*worked*area);
-          tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??0)*worked*area);
+          tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??axisX)*worked*area);
+          tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??axisZ)*worked*area);
         }
       }
       if (tile?.visible.size) {
