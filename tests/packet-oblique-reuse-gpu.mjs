@@ -113,15 +113,22 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    assert.ok(check.fresh[0]<check.borrowed[0]*.4);
    settings.freshAudit=false;
    assert.deepEqual(await sample(34),auditedHold,'changed extinction on audit must not overwrite measurements');
-   assert.equal((await network.inspectReuse()).rows.find(v=>v.source===1&&v.receiver===dim.receiver).age,2);
+   const baseline=await network.inspectReuse();
+   assert.equal(baseline.rows.find(v=>v.source===1&&v.receiver===dim.receiver).age,2);
    settings.freshRays=1;row(2,[-.21,.25,.65],0,0);records[4*24+8]=1e8;
    await sample(35);
    const rejected=await network.inspectReuse();
    assert.equal(rejected.acquisitions.length,0,'saturated measurements cannot count as acquisitions');
    assert.equal(rejected.rejected.length,1);
    const bad=rejected.rejected[0];assert.equal(bad.source,1);
+   // Compare with the same activity and refitted solid angle, before saturation.
+   const incumbent=baseline.rows.find(v=>v.receiver===bad.receiver&&v.source===bad.source);
+   assert.equal(incumbent.donor,bad.receiver);
    settings.freshRays=0;records[4*24+8]=3;await sample(36);
-   assert.ok((await network.inspectReuse()).rows.find(v=>v.source===1&&v.receiver===bad.receiver).age>=4);
+   const after=(await network.inspectReuse()).rows.find(v=>v.receiver===bad.receiver&&v.source===bad.source);
+   assert.equal(after.donor,incumbent.donor);
+   assert.equal(after.age,incumbent.age+2);
+   assert.deepEqual(after.borrowed,incumbent.borrowed);
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });
