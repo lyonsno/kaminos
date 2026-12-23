@@ -935,7 +935,7 @@ test('a diagonal impact reaches both copies of the same intact seam near a clipp
 });
 
 test('an opening between a hit and the seam blocks its light even within a loaded cell',()=>{
-  function through(hole,radius=.09){
+  function through(hole,radius=.09,hit=8.34){
     const pitch=.035, sample=(x,z)=>x>8.21*pitch && x<8.29*pitch && Math.abs(z/pitch-hole)<radius ?
       -Infinity : .25+.001*Math.sin(112*x+70*z);
     const field=createFlumpf({rail:null,receivers:[{id:'slot',pitch,minX:0,minZ:0,
@@ -943,21 +943,31 @@ test('an opening between a hit and the seam blocks its light even within a loade
     const draw=createSupportPatchSurface();
     try{
       for(let j=3;j<=5;j++)for(let i=6;i<=9;i++)
-        field.depositColumn((i===8 ? 8.34 : i+.5)*pitch,(j+.55)*pitch,1.5e-6);
+        field.depositColumn((i===8 ? (j===4 ? hit : 8.34) : i+.5)*pitch,(j+.55)*pitch,1.5e-6);
       assert.equal(field.column(8.25*pitch,hole*pitch).support,'floor');
       draw.update(field);
       const {position:p,ashCoverage:a}=draw.root.children[0].geometry.attributes;
-      const seam=[];
-      for(let k=0;k<p.count;k++)if(Math.abs(p.getX(k)-8*pitch)<1e-6 && Math.abs(p.getZ(k)-4.5*pitch)<1e-6)
-        seam.push(Math.round(255*a.getX(k)));
+      const seam=[],centre=[];
+      for(let k=0;k<p.count;k++)if(Math.abs(p.getZ(k)-4.5*pitch)<1e-6){
+        if(Math.abs(p.getX(k)-8*pitch)<1e-6)seam.push(Math.round(255*a.getX(k)));
+        if(Math.abs(p.getX(k)-8.5*pitch)<1e-6)centre.push(Math.round(255*a.getX(k)));
+      }
       assert.equal(seam.length,2);
+      assert.equal(centre.length,1);
       const c=field.footprints[0].neighbors(8,4);
       assert.ok(c.contour.fraction<1 && c.contour.fraction>.9);
       assert.equal(seam[0],seam[1]);
-      return seam[0];
+      return {seam:seam[0],centre:centre[0]};
     }finally{draw.dispose();}
   }
-  assert.ok(through(4.5)<10,'the lobe leaked through a bore');
-  assert.ok(through(4.75)>30,'the lobe should pass beside a bore');
-  assert.ok(through(4.5,.012)>30,'the lobe should pass just beyond a rim segment');
+  assert.ok(through(4.5).seam<10,'the lobe leaked through a bore');
+  assert.ok(through(4.75).seam>30,'the lobe should pass beside a bore');
+  assert.ok(through(4.5,.012).seam>30,'the lobe should pass just beyond a rim segment');
+  // The smoothed optical centre for these hits is beyond or inside
+  // the hole. Visibility must trace back to the actual retained hit.
+  for(const hit of [8.18,8.05]){
+    const blocked=through(4.5,.09,hit),clear=through(4.75,.09,hit);
+    assert.ok(clear.seam>70 && clear.centre>70);
+    assert.ok(blocked.seam>70 && blocked.centre<10,JSON.stringify({hit,blocked,clear}));
+  }
 });

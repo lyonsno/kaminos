@@ -24,6 +24,7 @@ function landingLobe(cell,di,dj) {
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
   const det=a*c-b*b;
   return {u:di+.5+.6*cell.offsetU,v:dj+.5+.6*cell.offsetV,
+    hitU:di+.5+cell.offsetU,hitV:dj+.5+cell.offsetV,
     xx:c/det,xz:-2*b/det,zz:a/det,depth:cell.thickness};
 }
 
@@ -93,9 +94,12 @@ export function landingCoverage(surface,cell) {
     if(depth>=opaqueDepth)return 255;
     let dust=0;
     for(const lobe of lobes){
-      const x=u-lobe.u,z=v-lobe.v;
-      const q=x*x*lobe.xx+x*z*lobe.xz+z*z*lobe.zz;
+      const du=u-lobe.u,dv=v-lobe.v;
+      const q=du*du*lobe.xx+du*dv*lobe.xz+dv*dv*lobe.zz;
       if(q>=1)continue;
+      // Softening the footprint can put its centre across a bore.
+      // Trace the support path to the retained mean, including at corners.
+      const x=u-lobe.hitU,z=v-lobe.hitV;
       if(local && crosses(local,cell.i+u,cell.j+v,x,z))continue;
       if(lobe.edges && crosses(lobe.edges,cell.i+u,cell.j+v,x,z))continue;
       const corner=lobe.corner;
