@@ -767,3 +767,39 @@ test('light fallout biases the optical footprint toward the impact on a measured
     assert.deepEqual(edges,new Set([13,14]),'the two deposits open toward one another');
   } finally {draw.dispose();}
 });
+
+test('fallout above a measured coat skips face walks until it can reach the surface',()=>{
+  const pitch=.035,x=3.5*pitch,z=4.5*pitch;
+  const sample=(u,v)=>.3+.006*Math.cos((u-x)*100);
+  const f=createFlumpf({rail:null,receivers:[{id:'ridge',pitch,minX:0,minZ:0,width:8,depth:8,measuredContour:true,sample}]});
+  const {cell,surface}=f.depositColumn(x,z,.008*pitch**2);
+  const quad=surface.coating(cell);
+  const faces=quad.faces;
+  assert.ok(faces.length);
+  let walks=0;
+  quad.faces={*[Symbol.iterator](){walks++;yield* faces;}};
+  f.emit({x,z,y:quad.highestTop+.068,vy:-1,volume:1e-6});
+  f.advance(1/30);
+  assert.equal(f.parcels.length,1);
+  assert.equal(walks,0,'the entire fall segment is still in clear air');
+  f.advance(1/30);
+  assert.ok(walks>0,'crossing the coating requires measured support');
+  assert.equal(f.parcels.length,0);
+  close(cell.thickness,.008+1e-6/pitch**2);
+});
+
+test('a bare mesh defers contour probes until the particle can reach its bounds',()=>{
+  let probes=0;
+  const f=createFlumpf({rail:null,receivers:[{
+    id:'plate',pitch:.04,minX:0,minZ:0,width:6,depth:6,measuredContour:true,bareMaxY:.3,
+    sample(){probes++;return .3;},
+  }]});
+  const initial=probes;
+  f.emit({x:.1,z:.1,y:.36,vy:-1,volume:1e-6});
+  f.advance(1/30);
+  assert.equal(probes,initial,'no mesh queries while the flake is above the plate');
+  f.advance(1/30);
+  assert.ok(probes>initial);
+  assert.equal(f.footprints[0].count,1);
+  assert.equal(f.parcels.length,0);
+});

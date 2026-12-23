@@ -177,11 +177,11 @@ export function createFlumpf({
     return railGeometry.get(id);
   }
 
-  function column(x, z, ceiling = Infinity) {
+  function column(x, z, ceiling = Infinity, bottom = -Infinity) {
     const floor = height('floor', x, z);
     let result = {support:'floor', u:x, v:z, y:floor};
     for (const surface of footprints) {
-      const hit = surface.contact(x,z,ceiling);
+      const hit = surface.contact(x,z,ceiling,bottom);
       if (hit && hit.y >= result.y) result = {support:'footprint', surface, ...hit, x, z};
     }
     const u = x - (rail?.x ?? 0);
@@ -506,8 +506,8 @@ export function createFlumpf({
       const x = parcel.x + parcel.vx * dt, z = parcel.z + parcel.vz * dt;
       const vy = Math.max(-1.2, parcel.vy - gravity * dt);
       const y = parcel.y + (parcel.vy + vy) * .5 * dt;
-      const hit = column(x, z, parcel.y);
-      if (vy < 0 && y <= hit.y) {
+      const hit = vy < 0 ? column(x, z, parcel.y, y) : null;
+      if (hit && y <= hit.y) {
         landings.push({hit, parcel});
       } else {
         pending.push({...parcel, x, y, z, vy});
