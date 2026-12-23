@@ -154,6 +154,9 @@ export default {
     let last = [...start], lastScrape = null, fallout = yard, emissionTick = 0, elapsed = 0;
     let status, falloutButton, undersideView, lastMap, viewSelect, viewKey;
     let intensity = 1, falloutPattern = 'field';
+    // A 1.5 cm³ packet adds ~1.2 mm across a full hearthstone cell.
+    // Keep the number of moving flakes independent of the loose bulk.
+    let packetCm3=1.5, packetInput;
     let roofs = [];
     function chooseRoofs() {
       if (!kilnField || yard) return;
@@ -171,6 +174,7 @@ export default {
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
+      ...(yard && {packetCm3}),
       ...(packing && {packing:comparison.read()}),
       ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
@@ -280,7 +284,7 @@ export default {
       } else if (fallout && yard) {
         for(let i=0;i<intensity*8;i++){
           const n=emissionTick++;
-          field.emit({x:(sample(2*n)-.5)*5.9,z:(sample(2*n+1)-.5)*4.9,y:kilnScene.emission[0].y+.25,volume:.000024,floorLevel:4});
+          field.emit({x:(sample(2*n)-.5)*5.9,z:(sample(2*n+1)-.5)*4.9,y:kilnScene.emission[0].y+.25,volume:packetCm3/1e6,floorLevel:4});
         }
       } else if (fallout && kilnField) {
         for (const region of kilnScene.emission) for (let i = 0; i < intensity; i++) {
@@ -350,7 +354,16 @@ export default {
       return fireRequest;
     }
     const operations = {
-      ...(yard && {lightKiln}),
+      ...(yard && {
+        lightKiln,
+        setPacketCm3(value) {
+          if (!Number.isFinite(value) || !(value/1e6>0)) throw Error('Enter a positive volume in cm³');
+          packetCm3=value;
+          if (packetInput) packetInput.value=String(value);
+          record({kind:'flumpf.packetCm3',phase:'applied',effective:value});
+          return read();
+        },
+      }),
       setSurfaceView(view) {
         if ((view==='packing' && !poreFraction) || (view==='sliding' && !shoes)) throw Error('This fixture does not record that signal');
         surface.setView(view);
@@ -538,6 +551,20 @@ export default {
           select.addEventListener('change', () => invoke('setFalloutPattern',select.value));
           patternLabel.append(select);
           if(!yard)root.append(patternLabel);
+          else {
+            const dose=document.createElement('label');
+            dose.textContent='Ash per packet (cm³) ';
+            packetInput=document.createElement('input');
+            packetInput.type='number';
+            packetInput.step='any';
+            packetInput.value=String(packetCm3);
+            packetInput.addEventListener('change',()=>invoke('setPacketCm3',packetInput.valueAsNumber).catch(error=>{
+              packetInput.value=String(packetCm3);
+              status.textContent=error.message;
+            }));
+            dose.append(packetInput);
+            root.append(dose);
+          }
           const label = document.createElement('label');
           label.textContent = 'Fallout intensity ';
           const input = document.createElement('input');

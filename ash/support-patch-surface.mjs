@@ -107,7 +107,8 @@ function makeFootprintSurface(surface,showHistory,block) {
       const vertex = (u,v,face=null) => {
         const y=face ? (face.h ?? face.top) : coatingHeight(quad,u,v,ceiling);
         positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
-        if (face) coverage.push(depthCoverage(y-face.base),0,0,0);
+        let density;
+        if (face) density=depthCoverage(y-face.base);
         else {
           let scale=1;
           if (ceiling!==Infinity) {
@@ -117,9 +118,14 @@ function makeFootprintSurface(surface,showHistory,block) {
           const across=(1-v)*((1-u)*rim[0]+u*rim[1])+v*((1-u)*rim[2]+u*rim[3]);
           // Taper an isolated coating from its loaded centre to its shared corners.
           const weight=1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5));
-          const density=(across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
-          coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*u),Math.round(255*v),exposed);
+          density=(across+(center-(rim[0]+rim[1]+rim[2]+rim[3])/4)*weight)*scale;
         }
+        // Move the optical centre toward the retained hits. This bubble
+        // vanishes on all four seams, including an edge opened by a new
+        // neighbor. Preserve the measured cut and the actual metal outline.
+        const shift=exposed ? .4*16*u*(1-u)*v*(1-v) : 0;
+        const s=u-shift*cell.offsetU, t=v-shift*cell.offsetV;
+        coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*s),Math.round(255*t),exposed);
         if (surface.poreFraction) packing.push(degree);
         if (showHistory) {
           colors.push(tint,tint,tint);
