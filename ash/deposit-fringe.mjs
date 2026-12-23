@@ -30,14 +30,19 @@ function landingLobe(cell,di,dj) {
 // Only pool light on contiguous, loaded, intact sheets. Narrow lips
 // and tool cuts already carry an explicit taper in their measured faces.
 export function landingCoverage(surface,cell) {
-  const intact=n=>n?.thickness>0 && !n.mark && n.contour?.fraction>=1-1e-8 &&
-    Math.abs(n.y-cell.y)<=.8*surface.pitch;
+  const loaded=n=>n?.thickness>0 && Math.abs(n.y-cell.y)<=.8*surface.pitch;
+  const intact=n=>loaded(n) && !n.mark && n.contour?.fraction>=1-1e-8;
   if(!intact(cell))return null;
-  const lobes=[landingLobe(cell,0,0)];
+  const lobes=[landingLobe(cell,0,0)], transitions=[];
   for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
     if(!i && !j)continue;
     const other=surface.neighbors(cell.i+i,cell.j+j);
-    if(!intact(other))continue;
+    if(!intact(other)){
+      // The clipped or pressed side already draws its measured depth.
+      // Approach that same law from this side, including at corners.
+      if(loaded(other) && other.contour)transitions.push([i,j]);
+      continue;
+    }
     if(i && j && (!intact(surface.neighbors(cell.i+i,cell.j)) ||
                   !intact(surface.neighbors(cell.i,cell.j+j))))continue;
     lobes.push(landingLobe(other,i,j));
@@ -52,7 +57,12 @@ export function landingCoverage(surface,cell) {
     }
     // As the loose dust disappears into a continuous bed, let the
     // actual local depth take over. Keep mass and tool height unchanged.
-    const fill=Math.max(0,(depth/opaqueDepth-.6)/.4);
+    let fill=Math.max(0,(depth/opaqueDepth-.6)/.4);
+    for(const [i,j] of transitions){
+      const dx=i<0 ? u : i>0 ? 1-u : 0;
+      const dz=j<0 ? v : j>0 ? 1-v : 0;
+      fill=Math.max(fill,1-2*Math.max(dx,dz));
+    }
     return depthCoverage(dust+(depth-dust)*fill);
   };
 }
