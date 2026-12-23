@@ -27,25 +27,67 @@ function landingLobe(cell,di,dj) {
     xx:c/det,xz:-2*b/det,zz:a/det,depth:cell.thickness};
 }
 
-// Only pool light on contiguous, loaded, intact sheets. Narrow lips
-// and tool cuts already carry an explicit taper in their measured faces.
+// A partial cell can be missing metal far from a landing. Test only the
+// actual clipped outline crossed by a lobe, cached with the static chart.
+const outlines=new WeakMap();
+function outline(cell) {
+  const contour=cell.contour;
+  if(contour.fraction>=1-1e-8)return null;
+  if(!outlines.has(contour)){
+    const edges=[];
+    for(const tri of contour.triangles)for(let i=0;i<3;i++){
+      const a=tri[i],b=tri[(i+1)%3];
+      if(a.rim && b.rim)edges.push([cell.i+a.u,cell.j+a.v,b.u-a.u,b.v-a.v]);
+    }
+    outlines.set(contour,edges);
+  }
+  return outlines.get(contour);
+}
+
+function crosses(edges,u,v,x,z) {
+  if(!edges)return false;
+  for(const [a,b,du,dv] of edges){
+    // A contour endpoint itself carries the measured zero-depth taper,
+    // even if the line to the impact runs parallel to that edge.
+    if((u===a && v===b) || (u===a+du && v===b+dv))return true;
+    const det=x*dv-z*du;
+    if(det===0)continue;
+    const t=((u-a)*dv-(v-b)*du)/det;
+    if(t<0 || t>1)continue;
+    const s=((v-b)*x-(u-a)*z)/det;
+    if(s>=0 && s<=1)return true;
+  }
+  return false;
+}
+
+// A point on a shared edge has the same line to an impact from either
+// triangle. For diagonal paths check the intermediate cell actually crossed.
+// A corner alone never licenses a jump between disconnected deposits.
 export function landingCoverage(surface,cell) {
   const loaded=n=>n?.thickness>0 && Math.abs(n.y-cell.y)<=.8*surface.pitch;
-  const intact=n=>loaded(n) && !n.mark && n.contour?.fraction>=1-1e-8;
-  if(!intact(cell))return null;
-  const lobes=[landingLobe(cell,0,0)], transitions=[];
+  const supported=n=>loaded(n) && !n.mark && n.contour;
+  if(!supported(cell))return null;
+  const local=outline(cell), lobes=[], transitions=[];
   for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
-    if(!i && !j)continue;
     const other=surface.neighbors(cell.i+i,cell.j+j);
-    if(!intact(other)){
-      // The clipped or pressed side already draws its measured depth.
-      // Approach that same law from this side, including at corners.
-      if(loaded(other) && other.contour)transitions.push([i,j]);
-      continue;
+    if(!loaded(other) || !other.contour)continue;
+    // Let the measured taper dominate on narrow ribs and physical cuts.
+    const weight=other.mark ? 1 : 1-other.contour.fraction;
+    if(weight>1e-8)transitions.push([i,j,weight]);
+    if(other.mark)continue;
+    const lobe=landingLobe(other,i,j);
+    lobe.edges=other===cell ? null : outline(other);
+    if(i && j){
+      const across=surface.neighbors(cell.i+i,cell.j),along=surface.neighbors(cell.i,cell.j+j);
+      // null is a clear sheet, false a missing or cut one. Skip path
+      // selection entirely in the common case of two clear sheets.
+      const sideX=supported(across) ? outline(across) : false;
+      const sideZ=supported(along) ? outline(along) : false;
+      if(sideX===false && sideZ===false)continue;
+      if(sideX!==null || sideZ!==null)
+        lobe.corner={u:i>0 ? 1 : 0,v:j>0 ? 1 : 0,across:sideX,along:sideZ};
     }
-    if(i && j && (!intact(surface.neighbors(cell.i+i,cell.j)) ||
-                  !intact(surface.neighbors(cell.i,cell.j+j))))continue;
-    lobes.push(landingLobe(other,i,j));
+    lobes.push(lobe);
   }
   return (u,v,depth)=>{
     if(depth>=opaqueDepth)return 255;
@@ -53,15 +95,24 @@ export function landingCoverage(surface,cell) {
     for(const lobe of lobes){
       const x=u-lobe.u,z=v-lobe.v;
       const q=x*x*lobe.xx+x*z*lobe.xz+z*z*lobe.zz;
-      if(q<1)dust+=lobe.depth*(1-q);
+      if(q>=1)continue;
+      if(local && crosses(local,cell.i+u,cell.j+v,x,z))continue;
+      if(lobe.edges && crosses(lobe.edges,cell.i+u,cell.j+v,x,z))continue;
+      const corner=lobe.corner;
+      if(corner && (u!==corner.u || v!==corner.v)){
+        const tx=(u-corner.u)/x,tz=(v-corner.v)/z;
+        if(tx===tz && (corner.across===false || corner.along===false))continue;
+        const via=tx<tz ? corner.across : corner.along;
+        if(via===false || (via && crosses(via,cell.i+u,cell.j+v,x,z)))continue;
+      }
+      dust+=lobe.depth*(1-q);
     }
-    // As the loose dust disappears into a continuous bed, let the
-    // actual local depth take over. Keep mass and tool height unchanged.
+    // Return to local depth as the loose dust becomes a continuous bed.
     let fill=Math.max(0,(depth/opaqueDepth-.6)/.4);
-    for(const [i,j] of transitions){
+    for(const [i,j,weight] of transitions){
       const dx=i<0 ? u : i>0 ? 1-u : 0;
       const dz=j<0 ? v : j>0 ? 1-v : 0;
-      fill=Math.max(fill,1-2*Math.max(dx,dz));
+      fill=Math.max(fill,weight*(1-2*Math.max(dx,dz)));
     }
     return depthCoverage(dust+(depth-dust)*fill);
   };
