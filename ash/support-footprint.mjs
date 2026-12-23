@@ -26,7 +26,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   const left = Math.min(minX,Math.fround(minX)), right = Math.max(maxX,Math.fround(maxX));
   const front = Math.min(minZ,Math.fround(minZ)), back = Math.max(maxZ,Math.fround(maxZ));
   const queues = [];
-  const dirtyBlocks=new Set();
+  const dirtyBlocks=new Map();
   const blockCols=Math.ceil(width/coatingBlockSide);
   let unstable = new Set();
 
@@ -97,16 +97,27 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
-  function invalidateCoating(cell) {
+  function invalidateCoating(cell,topology=false) {
     // Height and coverage use adjacent cells; shared lighting normals add one more cell.
     const bx0=Math.floor(Math.max(0,cell.i-2)/coatingBlockSide), bz0=Math.floor(Math.max(0,cell.j-2)/coatingBlockSide);
     const bx1=Math.floor(Math.min(width-1,cell.i+2)/coatingBlockSide), bz1=Math.floor(Math.min(depth-1,cell.j+2)/coatingBlockSide);
-    for(let bz=bz0;bz<=bz1;bz++)for(let bx=bx0;bx<=bx1;bx++)dirtyBlocks.add(bx+bz*blockCols);
+    for(let bz=bz0;bz<=bz1;bz++)for(let bx=bx0;bx<=bx1;bx++) {
+      const key=bx+bz*blockCols, old=dirtyBlocks.get(key);
+      if(old===null)continue;
+      if(topology && bx===Math.floor(cell.i/coatingBlockSide) && bz===Math.floor(cell.j/coatingBlockSide))
+        dirtyBlocks.set(key,null);
+      else if(!old)dirtyBlocks.set(key,{x0:cell.i-2,x1:cell.i+3,z0:cell.j-2,z1:cell.j+3});
+      else {
+        old.x0=Math.min(old.x0,cell.i-2);old.x1=Math.max(old.x1,cell.i+3);
+        old.z0=Math.min(old.z0,cell.j-2);old.z1=Math.max(old.z1,cell.j+3);
+      }
+    }
   }
 
   function change(cell, delta, closed=0) {
     if (!delta && !closed) return;
     cell.closed=Math.max(0,cell.closed+closed);
+    const wasWet=cell.thickness>0;
     cell.thickness += delta;
     if (cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
@@ -124,7 +135,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       neighbor.quad = null;
       if ((!di || !dj) && neighbor.thickness > 0) unstable.add(neighbor);
     }
-    invalidateCoating(cell);
+    invalidateCoating(cell,wasWet!==(cell.thickness>0));
   }
 
   // The receiver is static for the lifetime of its chart. Reuse exact mesh
@@ -328,7 +339,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     acknowledge() {dirtyBlocks.clear();},
     takeDirtyBlocks(reconstruct) {
       if (reconstruct) for(const cell of occupied) {
-        dirtyBlocks.add(Math.floor(cell.i/coatingBlockSide)+Math.floor(cell.j/coatingBlockSide)*blockCols);
+        dirtyBlocks.set(Math.floor(cell.i/coatingBlockSide)+Math.floor(cell.j/coatingBlockSide)*blockCols,null);
       }
       const blocks=[...dirtyBlocks];
       dirtyBlocks.clear();
