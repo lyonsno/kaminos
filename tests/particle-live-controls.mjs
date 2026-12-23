@@ -497,6 +497,9 @@ test('whole-sheet control overrides local extent and retains the chosen subdivis
 test('carried emitter velocity exposes independent launch, wall, memory and neighbor settings',async()=>{
  const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:256}}});
  try{
+  const aperture=x.field('apertureBirth');assert.ok(aperture?.title&&!aperture.disabled,'aperture-only control');
+  aperture.checked=true;aperture.fire('change');await Promise.resolve();
+  assert.equal(x.accepted().apertureBirth,true);assert.equal(x.accepted().carryVelocity,false);
   const toggle=x.field('carryVelocity');assert.ok(toggle,'velocity switch');
   toggle.checked=true;toggle.fire('change');await Promise.resolve();
   assert.equal(x.accepted().carryVelocity,true);

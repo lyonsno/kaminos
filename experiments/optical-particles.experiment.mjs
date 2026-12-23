@@ -1,4 +1,4 @@
-import {velocityControls,velocityKeys} from './particle-velocity-controls.mjs';
+import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {createLiveCohortCockpit} from './particle-live-cohort-cockpit.mjs';
 import {createParticleLightSliceCockpit} from './particle-light-slice-cockpit.mjs';
@@ -27,7 +27,8 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false){
     ...(!focused?['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
     ...(mode!==0?['fineAcquisition']:[]),
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
-    ...(!emitter?['emitterBirthsPerStep','exchangeWholeSheet',...velocityKeys]:!settings.carryVelocity?velocityKeys.slice(1):[]),
+    ...(!emitter?['emitterBirthsPerStep','exchangeWholeSheet']:[]),
+    ...velocityKeys.filter(key=>velocityInactive(settings,key)),
     ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
     ...(settings.capacity?['populationWidth','populationHeight']:[]),
     ...(settings.capacity||settings.populationWidth&&settings.populationHeight?['spacing']:[]),

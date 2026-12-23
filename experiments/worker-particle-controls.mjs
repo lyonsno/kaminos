@@ -1,4 +1,4 @@
-import {velocityControls,velocityKeys} from './particle-velocity-controls.mjs';
+import {velocityControls,velocityKeys,velocityInactive} from './particle-velocity-controls.mjs';
 import {reactingFadeControls,reactingFadeKeys,reactingFadeStatus,reactingFadeStatusHelp} from './particle-reacting-fade-controls.mjs';
 import {PARTICLE_WORK_DEFAULTS} from '../volume-particle-work.mjs';
 import {mountParticleLivePopups} from './particle-live-popups.mjs';
@@ -125,7 +125,7 @@ export async function createWorkerParticleExperiment({host,inputs={},updateInput
        const whole=settings.acquisitionMode===2&&settings.exchangeWholeSheet;
        patch.disabled=!!whole;
        for(const [key,input] of neighborhood){
-        if(velocityKeys.includes(key))input.disabled=settings.acquisitionMode!==2||key!=='carryVelocity'&&!settings.carryVelocity;
+        if(velocityKeys.includes(key))input.disabled=velocityInactive(settings,key);
         if(key==='exchangeEmitterPadding')input.disabled=!!whole;
         if(key==='exchangeWholeSheet')input.disabled=settings.acquisitionMode!==2;
        }

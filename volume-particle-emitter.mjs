@@ -39,32 +39,53 @@ fn emitterCell(i:u32)->vec3<i32>{
  }
 }
 fn emitterRandom(seed:u32)->f32{return f32(hash32(seed)>>8u)/16777216.0;}
+// Check the measured supply, including mask and solid exclusion, before
+// moving a sample into a different cell. Never discard or rescale its share.
+fn admittedAt(position:vec3<f32>,pitch:f32)->bool{
+ let cell=vec3<i32>(floor((position+1.0)/pitch))-emitter.lo.xyz;
+ if(any(cell<vec3<i32>(0))||any(cell>=vec3<i32>(emitter.span.xyz))){return false;}
+ let p=vec3<u32>(cell);
+ let id=p.x+emitter.span.x*(p.y+emitter.span.y*p.z);
+ if(id==0u){return sourceCdf[0u]>0;}
+ return sourceCdf[id]>sourceCdf[id-1u];
+}
+struct NozzleExit {position:vec3<f32>,velocity:vec3<f32>}
 // Virtual throat, evaluated once per birth. A straight axial streamline
 // intersects a taper if it lies outside its exit aperture. Project the jet
 // onto the local wall tangent without changing the admitted source measure.
-fn exitVelocity(position:vec3<f32>,pitch:f32)->vec3<f32>{
+fn nozzleExit(position:vec3<f32>,pitch:f32)->NozzleExit{
  let axis=emitter.immersed_source_b.xyz;
  let jet=axis*emitter.immersed_source_c.y*pitch;
  let lengthCells=emitter.stepScale.y;
  let roughness=emitter.stepScale.z;
- if(lengthCells<=0||roughness<=0){return jet;}
+ var exit=NozzleExit(position,jet);
+ if(emitter.schedule.w==0u&&(lengthCells<=0||roughness<=0)){return exit;}
  let rel=(position+1.0)/pitch-emitter.immersed_source_a.yzw;
  let plane=rel-dot(rel,axis)*axis;
  let r=length(plane);
- if(r<=0){return jet;}
+ if(r<=0){return exit;}
  let radius=emitter.immersed_source_b.w;
  let radial=plane/r;
  let tangent=cross(axis,radial);
  // Lip inset = roughness * radius * (1 + cos(3 theta)) / 2.
  // Its derivative tilts the normal in azimuth as well as toward the axis.
- let c=dot(radial,emitter.immersed_source_e.xyz);
+ let c=clamp(dot(radial,emitter.immersed_source_e.xyz),-1.0,1.0);
  let s=-dot(tangent,emitter.immersed_source_e.xyz);
- let inset=.5*roughness*radius*(1.0+c*(4.0*c*c-3.0));
- if(r<=radius-inset||inset<=0){return jet;}
+ let inset=select(0.0,.5*roughness*radius*(1.0+c*(4.0*c*c-3.0)),lengthCells>0);
+ let opening=radius-inset;
+ if(r<=opening){return exit;}
+ if(emitter.schedule.w!=0u){
+  // Invert radial overshoot into the aperture. Projecting onto the
+  // circumference would pile every stray sample on a visible ring.
+  let placed=position+(opening*opening/r-r)*pitch*radial;
+  if(admittedAt(placed,pitch)){exit.position=placed;}
+ }
+ if(inset<=0){return exit;}
  let travel=clamp((radius-r)/inset,0.0,1.0);
  let slope=-1.5*roughness*radius*s*(4.0*c*c-1.0);
  let normal=normalize(lengthCells*(radial+travel*slope/r*tangent)+inset*axis);
- return jet-max(0.0,dot(normal,jet))*normal;
+ exit.velocity=jet-max(0.0,dot(normal,jet))*normal;
+ return exit;
 }
 @compute @workgroup_size(64) fn birthFromEmitter(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;let count=emitter.schedule.x;
@@ -89,11 +110,13 @@ fn exitVelocity(position:vec3<f32>,pitch:f32)->vec3<f32>{
  // pitch² × thickness = physical share in Fine-local volume units.
  let thickness=total*pitch/f32(count);
  let slot=atomicLoad(&freeSlots[i+1u]);
- particles[slot]=Particle(vec4<f32>(position,1),vec4<f32>(0),vec4<f32>(intrinsic,material.x),
+ var exit=NozzleExit(position,vec3<f32>(0));
+ if(u.carryVelocity!=0u||emitter.schedule.w!=0u){exit=nozzleExit(position,pitch);}
+ particles[slot]=Particle(vec4<f32>(exit.position,1),vec4<f32>(0),vec4<f32>(intrinsic,material.x),
    vec4<f32>(0),vec4<f32>(pitch,0,1,thickness),material);
  if(u.carryVelocity!=0u){
-  let grid=particleFineVelocity(position);
-  velocities[slot]=vec4<f32>((exitVelocity(position,pitch)-grid)*emitter.stepScale.w,0);
+  let grid=particleFineVelocity(exit.position);
+  velocities[slot]=vec4<f32>((exit.velocity-grid)*emitter.stepScale.w,0);
   velocities[u.size.z+slot]=vec4<f32>(grid,1);
  }
  recordParticleBirth(slot);
@@ -108,6 +131,6 @@ export function emitterBirthDispatch(device,settings,emitter,dims,step,delta,bac
  if(!Number.isSafeInteger(cells)||cells>0xffffffff||cells*4>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize))throw Error('Emitter support exceeds device storage capacity');
  const data=new ArrayBuffer(160),f=new Float32Array(data),u=new Uint32Array(data),i=new Int32Array(data);
  f.set(emitter.uniformValues);i.set(emitter.lo,24);u.set([...emitter.span,cells],28);
- u.set([count,step,dims[0],0],32);f.set([backtrace,settings.nozzleLength??0,settings.nozzleRoughness??0,settings.nozzleBlend??0],36);
+ u.set([count,step,dims[0],Number(!!settings.apertureBirth)],32);f.set([backtrace,settings.nozzleLength??0,settings.nozzleRoughness??0,settings.nozzleBlend??0],36);
  return {data,count,cells,sourceStep:emitter.sourceStep};
 }

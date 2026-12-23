@@ -1035,6 +1035,23 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    const neutral={...jet,nozzleBlend:0};
    const freshSlots=cohort(await draw(4,neutral)),still=cohort(await draw(5,neutral));
    assert.ok(still.every((p,i)=>p[3]===2&&p.slice(0,3).every((x,k)=>x===freshSlots[i][k])),'recycled slots lose old slip');
+   // A small smooth aperture in a single admitted cell. Placement must
+   // also work without turning on velocity retention or a rough lip.
+   const apertureOnly={...jet,carryVelocity:false,apertureBirth:true};
+   uniformValues[7]=.16;
+   const smoothGrid={...apertureOnly,apertureBirth:false};
+   owner.reset();await draw(0,smoothGrid);
+   const original=cohort(await draw(1,smoothGrid));
+   owner.reset();await draw(0,apertureOnly);
+   const contained=cohort(await draw(1,apertureOnly));
+   const radial=p=>Math.hypot(p[0]+.5,p[2]+.5);
+   assert.ok(original.some(p=>radial(p)>.16),'this population crosses the real rim');
+   assert.ok(contained.every(p=>radial(p)<=.160001),'smooth aperture contains outside births');
+   assert.deepEqual(contained.map(p=>p[1]).sort(),original.map(p=>p[1]).sort(),'unchanged axial distribution');
+   assert.deepEqual(contained.map(p=>p.slice(16)).sort(),original.map(p=>p.slice(16)).sort(),'unchanged support, weight and material at equal source radius');
+   const neutralExit=cohort(await draw(2,apertureOnly));
+   assert.deepEqual(neutralExit.map(p=>p.slice(0,3)),contained.map(p=>p.slice(0,3)));
+   uniformValues[7]=.5;
    // The source already supplies momentum to the grid. Starting at jet
    // speed should never add that same speed a second time.
    const gridFlow=y=>{for(let i=0;i<8;i++)d.queue.writeBuffer(grid.fine,i*64,new Float32Array([0,y,0]));};
