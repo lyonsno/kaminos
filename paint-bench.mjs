@@ -86,13 +86,17 @@ export function installPaintBench({root,document,open,controls}){
  const checkpoint=()=>{try{save();}catch(e){warn(e);}};
  const restore=p=>open(p.id,p.inputs,{panel:p.key});
  async function visit(){
+  if(!current&&!records().last())await open(hand,{});
   save();
+  status.textContent='Opening the scored blue panel on its own revision…';
   const response=await fetch('/api/runtime-config',{cache:'no-store'});
   if(!response.ok)throw Error('Cannot verify the current revision');
   const {source}=await response.json();
   save();
   const target=records().hand()??records().last();
-  location.assign(blueStudy(source,target?.key));
+  const url=blueStudy(source,target?.key);
+  status.textContent='Opening the scored blue panel on its own revision…';
+  location.assign(url);
  }
  async function navigate(action){
   if(busy)return;

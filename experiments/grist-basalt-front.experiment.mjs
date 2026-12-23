@@ -4,6 +4,9 @@ import {bakeJunctionFront} from '../earth-gpu/junction-front.mjs';
 import {weatherCoast} from '../earth-gpu/coastal-wear.mjs';
 import {frontSurface,frontExchanges} from '../earth-gpu/junction-section.mjs';
 
+import {mountSwellHandle,swellEdits} from './coastal-swell.mjs';
+export {swellProjection,swellEdits} from './coastal-swell.mjs';
+
 const sourceRevision='314934c5746046c46562faba197d9b25655880ee';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
 const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
@@ -37,7 +40,15 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    root.add(tile);tiles.push(tile);
   }
   let sections,events,asset,disposed=false,pending=Promise.resolve(),seating,exposure,coast,pristine,syncControls=()=>{};
+  let swell,handle;
   const drags=[];
+  async function configure(delta){
+   if(swell&&Object.keys(delta).length===1&&Object.hasOwn(delta,'bearing')){
+    await swell.apply(delta.bearing);
+    return read();
+   }
+   return change(delta);
+  }
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
   const readTransform=()=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
@@ -108,7 +119,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    if(view)session.setView(view);else setView([0,.55,0],[4.7,6.05,6.2]);
    host.scene.select(asset.id);
   }catch(error){geometry.dispose();material.dispose();await session.dispose();throw error;}
-  return {read,snapshotInputs,operations:{configure:change,frame,inspectExchange:joint,saveView},
+  return {read,snapshotInputs,operations:{configure,frame,inspectExchange:joint,saveView},
    mount({document,invoke}){
     const properties=document.createElement('section');
     properties.setAttribute('aria-label','Coastal basalt');
@@ -125,6 +136,12 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     saved.setAttribute('role','status');
     saved.hidden=true;
     const controls={};
+    const {camera,renderer}=host.scene.rendering();
+    swell=swellEdits({id:asset.id,edits:host.controls.edits,read:()=>current.bearing,write:bearing=>change({bearing})});
+    handle=mountSwellHandle({document,root,camera,canvas:renderer.domElement,session,halfWidth:basaltSeed.period/2,
+     edit:swell,read:()=>current.bearing,visible:()=>host.scene.isVisible(asset.id),
+     report:failure=>{error.textContent=failure.message;error.hidden=false;syncControls();}});
+
     async function run(operation,value){
      error.hidden=true;
      saved.hidden=true;
@@ -185,7 +202,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      buttons(above,below),sectionInfo);
     properties.append(title,
      control('storm','Shore exposure','number',{step:.02,min:0,help:'Accumulated wave loading. A lip chips when its local dose reaches one.'}),
-     control('bearing','Swell bearing (°)','number',{step:1,help:'Waves arrive from +X at 0° and from +Z at 90°.'}),
+     control('bearing','Swell from (°)','number',{step:1,help:'Drag the blue tail offshore. Waves arrive from +X at 0° and +Z at 90°. Shift for fine control.'}),
      buttons(button('Weather the shore',()=>configure({storm:2})),button('Reverse swell',()=>configure({bearing:((current.bearing+180)%360+360)%360})),
       button('Reset wear',()=>configure({storm:0}))),
      notice,
@@ -197,6 +214,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
       if(input.type==='checkbox')input.checked=current[key];
       else input.value=current[key];
      }
+     handle.sync();
      notice.textContent=current.storm
       ?coast.chippedColumns.length+' of '+basaltSeed.cells.length+' columns have shed a lip chip.'
       :'Pristine ledges.';
@@ -206,10 +224,12 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
       :'The same pairs stay in contact through the full depth.';
     };
     syncControls();
-    seating=host.controls.mountObject({asset,properties,onSelected:syncControls});
+    seating=host.controls.mountObject({asset,properties,onSelected:()=>{handle.select(true);syncControls();},onDeselected:()=>handle.select(false)});
    },
    async dispose(){
     disposed=true;
+    handle?.dispose();
+    await swell?.dispose();
     seating?.dispose();
     for(const drag of drags)drag.dispose();
     await pending;

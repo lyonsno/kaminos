@@ -103,7 +103,7 @@ body.experiment-workspace #authored-mix-panel-content { display:block; }
 .owner-experiment-content { margin-top:12px; }
 
 .paint-bench { padding:12px 0; border-bottom:1px solid #43464e; color:#e2e5e8; font:12px/1.4 system-ui; }
-.paint-bench [hidden] { display:none; }
+.paint-bench [hidden] { display:none !important; }
 .paint-bench [data-panels] { display:grid; gap:6px; }
 .paint-bench .paint-title, .paint-bench [data-paint=resume], .paint-bench [data-paint=blue] { display:flex; align-items:center; justify-content:space-between; }
 .paint-bench .paint-title { margin:0 0 4px; font-size:14px; }
@@ -115,3 +115,11 @@ body.experiment-workspace #authored-mix-panel-content { display:block; }
 .paint-bench [data-paint=return] { background:#193348; color:#c6e9ff; border-color:#557a93; }
 .paint-bench [role=status]:not(:empty) { color:#ffbb88; padding-top:7px; }
 .paint-bench[aria-busy=true] { opacity:.7; pointer-events:none; }
+
+.coastal-swell { position:absolute; left:0; top:0; z-index:7; width:0; height:0; pointer-events:none; color:#6ee1ff; }
+.coastal-swell button { position:absolute; pointer-events:auto; cursor:grab; touch-action:none; left:-18px; top:-18px; width:36px; height:36px; padding:0; background:#092a3cef; border:2px solid currentColor; border-radius:50%; color:inherit; box-shadow:0 1px 5px #061928a6; }
+.coastal-swell button:is(:hover,:focus-visible), .coastal-swell.dragging button { cursor:grabbing; background:#11799d; color:white; }
+.coastal-swell button span { display:block; border:2px solid; border-radius:50%; margin:auto; width:9px; height:9px; }
+.coastal-swell output { position:absolute; width:122px; top:22px; padding:4px 0; text-align:center; background:#092330e8; color:#c9f4ff; border-radius:5px; font:600 12px/1.35 system-ui; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.coastal-swell .swell-arrow { position:absolute; left:0; top:-2px; width:73px; height:4px; background:currentColor; transform-origin:0 50%; filter:drop-shadow(0 1px 2px #082636); }
+.coastal-swell .swell-arrow::after { content:""; position:absolute; right:-10px; top:-6px; border-left:15px solid; border-block:8px solid transparent; }
