@@ -192,6 +192,25 @@ async function opticalFixture(d,run,view={}){
  const draw=async(step=0,settings={})=>{source.step=step;let publish;const e=d.createCommandEncoder();if(view.background){const bg=e.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:"clear",storeOp:"store",clearValue:view.background}]});bg.end();}const dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:view.depth??1,depthStoreOp:'store'}});dp.end();const measured=view.trace||view.passTrace||view.occlusion?new Proxy(e,{get(target,key){if(key==='beginRenderPass')return desc=>{view.passTrace?.push(desc.label);const queried=!!view.occlusion&&desc.label==='spatial material support'&&desc.colorAttachments[0].loadOp==='clear';const pass=target.beginRenderPass(queried?{...desc,occlusionQuerySet:view.occlusion.query}:desc);if(queried)pass.beginOcclusionQuery(0);return desc.label==='spatial material support'?new Proxy(pass,{get(p,k){const value=p[k];return typeof value==='function'?function(...args){if(k==='draw'||k==='drawIndexed')view.trace?.push({method:k,args});if(k==='end'&&queried)p.endOcclusionQuery();return value.apply(p,args);}:value;}}):pass;};const value=target[key];return typeof value==='function'?value.bind(target):value;}}):e;owner.encode(measured,{inspectionPaused:view.inspectionPaused,view:target.createView(),format:'rgba8unorm',source,fine,reactants,dims:[2,2,2],invViewProj:view.inverse??identity,depthZeroToOne:view.depthZeroToOne??false,settings:{enabled:true,refresh:0,exchangeStrength:0,stateLife:0,smokeHandoffSteps:0,smokeHandoffSupport:0,smokeHandoffAge:0,...settings},cameraValues:camera,depth,identity:'fixture',incident:view.incident,material:view.material,gridExtinction:view.gridExtinction,allowUnavailableGridExtinction:view.allowUnavailableGridExtinction,...(view.materialQuery?{materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}}:{}),profileWrites:label=>{view.profiles?.push(label);return {};}});if(view.occlusion){e.resolveQuerySet(view.occlusion.query,0,1,view.occlusion.result,0);e.copyBufferToBuffer(view.occlusion.result,0,view.occlusion.read,0,8);}const read=d.createBuffer({size:256*outputSize,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[outputSize,outputSize]);d.queue.submit([e.finish()]);publish?.();await read.mapAsync(GPUMapMode.READ);const pixels=new Uint8Array(read.getMappedRange().slice(0));read.unmap();read.destroy();return pixels;};
  try{await run({owner,seed,draw,setMaterial:grid.upload,upload:rows=>d.queue.writeBuffer(births,0,rows)});}finally{owner.dispose();births.destroy();uniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
+test('grouping view uses allocated bins at the closed upper wall even when two pitches round to the same float',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
+  async function paint(x,spacing,cells){
+   const rows=new Float32Array(16*16);
+   rows.set([1,.5,.25,.1,x,0,0,1,-.5,.5,1,1,1,.5,.25,0]);seed(rows);
+   const opts={debugView:7,exchangeEnabled:true,groupingEnabled:true,exchangeStrength:1,
+    exchangeSpacing:spacing,transportEnabled:false,reactionEnabled:false};
+   await draw(0,opts);
+   const pixels=await draw(1,opts);
+   assert.equal(owner.read().exchange.residentGrouping.cellDims[0],cells);
+   assert.ok(pixels.some(v=>v));
+   return pixels;
+  }
+  const smaller=1-1e-9;
+  assert.deepEqual(await paint(.99,1,2),await paint(.99,smaller,3));
+  const wall=await paint(1,1,2),extra=await paint(1,smaller,3);
+  assert.ok(wall.some((v,i)=>v!==extra[i]),'wall belongs to the last allocated grouping cell');
+ },{outputSize:16,vp:[1,0,0,0,0,1,0,0,0,0,1,0,-.5,0,0,1],state:[1,1,0,3]}));
+});
 test('optically negligible carriers cannot dilute an overlapping live carrier',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw})=>{
   const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);const alone=await draw();

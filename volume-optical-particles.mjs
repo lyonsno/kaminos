@@ -418,7 +418,7 @@ fn particleMatchesPhase(p:Particle,u:Options)->bool {
  return phase==3u&&p.state.z>0.0;
 }
 `;
-const renderSource=(trail,smokeOnly)=>/* wgsl */`${particleBufferAbi(',reactingFade:vec4<f32>,fadeAfterglow:u32')}
+const renderSource=(trail,smokeOnly)=>/* wgsl */`${particleBufferAbi(',reactingFade:vec4<f32>,fadeAndBins:vec4<u32>')}
 ${PARTICLE_STATE_WGSL}
 ${PARTICLE_KERNEL_WGSL}
 ${PARTICLE_MATERIAL_WGSL}
@@ -533,10 +533,11 @@ ${trail?SHUTTER_GEOMETRY:"center.x+=offset.x*2.0/u.raster.x*center.w;center.y+=o
   FIELD_VIEW_COLOR
   else{
    let pos=p.anchor.xyz+vec3<f32>(1);
-   let extent=u.fine.xyz*(2.0/u.fine.x);
+   let extent=2.0*u.fine.xyz/u.fine.x;
    color=vec3<f32>(.25);
    if(u.kernelE.w>0&&all(pos>=vec3<f32>(0))&&all(pos<=extent)){
-    let c=min(floor(pos/u.kernelE.w),ceil(extent/u.kernelE.w)-1.0);
+    let cell=min(vec3<u32>(floor(pos/u.kernelE.w)),u.fadeAndBins.yzw-vec3<u32>(1));
+    let c=vec3<f32>(cell);
     color=.3+.7*fract(sin(c*vec3<f32>(12.9898,78.233,39.425))*43758.5453);
    }
   }
@@ -748,7 +749,10 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),peerGenerations:s.reactingFadeStrength>0?birthGenerations:null,burnReference:model.appearanceBurnReference,peerBurnScale:s.reactingFadePeerBurn,refineEmitter:s.exchangeRefineEmitter&&emitterMode?emitter:null,requireGrouping:false,profileWrites});
   stagedAcquisition=null;
   // Paint current anchors against the resident bins, even during held edits.
-  f[107]=exchangeState?.residentGrouping?.spacing??0;
+  // The host chooses bin counts before the shader pitch rounds to f32.
+  const grouping=exchangeState?.residentGrouping;
+  f[107]=grouping?.spacing??0;
+  if(grouping)u.set(grouping.cellDims,169);
   const fieldPatch=exchangeState?.field?.patch;
   if(fieldPatch){f.set([...fieldPatch.start,fieldPatch.subdivisions],148);u.set([...fieldPatch.nodeDims,fieldPatch.nodeCount],152);f.set(fieldPatch.coreLo,156);f.set(fieldPatch.coreHi,160);}
   f.set([...(exchangeState?.field?.nodeDims??[0,0,0]),Number(exchangeState?.field?.valid??false)],124);f[123]=exchangeState?.field?.spacing??0;
@@ -941,7 +945,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
       if(p.motion.x>0.0){
        burning=1.0;let fullBurn=u.appearance.w*u.reactingFade.w;
        if(fullBurn>0.0){burning=smoothstep(0.0,fullBurn,p.motion.x);}
-      }else if(p.motion.x<0.0 && u.fadeAfterglow!=0u && any(p.emission.xyz>vec3<f32>(0))){
+      }else if(p.motion.x<0.0 && u.fadeAndBins.x!=0u && any(p.emission.xyz>vec3<f32>(0))){
        burning=1.0;
       }
       reactingVisibility=mix(1.0,peers,u.reactingFade.z*burning);
