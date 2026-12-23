@@ -2931,6 +2931,12 @@ def save_mesh_generation_origin(result):
 
 _SHA256_HEX = re.compile(r'[a-f0-9]{64}')
 _NAMED_GENERATED_MESH_CACHE = {}
+_NAMED_GENERATED_MESH_PATHS = {}
+
+
+def _named_mesh_key(path):
+    st = path.stat()
+    return (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 class MeshLodRecordError(Exception):
@@ -2943,6 +2949,15 @@ def _generated_mesh_path_for_sha(root, sha):
     for direct in (root / (sha + '.glb'), root / '.lod-beauty' / (sha + '.glb')):
         if direct.is_file():
             return direct
+    # The LOD request often just resolved this exact file by name. Reuse
+    # that result while its identity is current, before scanning the library.
+    known = _NAMED_GENERATED_MESH_PATHS.get((root, sha))
+    if known is not None:
+        try:
+            if known.resolve() == known and _NAMED_GENERATED_MESH_CACHE.get(_named_mesh_key(known)) == sha:
+                return known
+        except (OSError, RuntimeError):
+            pass  # A rename or replacement can invalidate this hint.
     for candidate in sorted(root.rglob('*.glb')):
         try:
             rel_parts = candidate.relative_to(root).parts
@@ -2951,8 +2966,7 @@ def _generated_mesh_path_for_sha(root, sha):
         if _SHA256_HEX.fullmatch(candidate.stem) or any(p.startswith('.') for p in rel_parts) or not candidate.is_file():
             continue
         try:
-            st = candidate.stat()
-            key = (str(candidate), st.st_size, st.st_mtime_ns)
+            key = _named_mesh_key(candidate)
             digest = _NAMED_GENERATED_MESH_CACHE.get(key)
             if digest is None:
                 digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
@@ -2976,12 +2990,12 @@ def _resolve_generated_mesh_source(source):
     candidate = (root / source).resolve()
     if not candidate.is_relative_to(root) or not candidate.is_file():
         raise ValueError('Source mesh sha256 required')
-    st = candidate.stat()
-    key = (str(candidate), st.st_size, st.st_mtime_ns)
+    key = _named_mesh_key(candidate)
     digest = _NAMED_GENERATED_MESH_CACHE.get(key)
     if digest is None:
         digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
         _NAMED_GENERATED_MESH_CACHE[key] = digest
+    _NAMED_GENERATED_MESH_PATHS[root, digest] = candidate
     return digest
 
 

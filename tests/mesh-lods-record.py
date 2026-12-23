@@ -191,7 +191,20 @@ with tempfile.TemporaryDirectory() as directory:
         named_bytes = glb('named-trellis-kiln')
         named_sha = hashlib.sha256(named_bytes).hexdigest()
         (root / 'named-trellis-kiln.glb').write_bytes(named_bytes)
-        st, empty_named = request('GET', '/api/mesh-lods?source=named-trellis-kiln.glb&faces=2000')
+        # Opening a saved kiln already identifies its source by name. Looking
+        # up the lighting proxy must not hash the rest of the library first.
+        unrelated = root / 'another-model.glb'
+        unrelated.write_bytes(glb('unrelated'))
+        reads = []
+        original_read = Path.read_bytes
+
+        def observe_read(path):
+            reads.append(path)
+            return original_read(path)
+
+        with patch.object(Path, 'read_bytes', observe_read):
+            st, empty_named = request('GET', '/api/mesh-lods?source=named-trellis-kiln.glb&faces=2000')
+        assert unrelated.resolve() not in reads, reads
         assert st == 200 and empty_named['source'] == named_sha and empty_named['levels'] == [], (st, empty_named)
         conn = http.client.HTTPConnection(*server.server_address)
         conn.request('GET', f'/api/read?root=generated-meshes&path={named_sha}.glb')
@@ -203,6 +216,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert st == 200 and reg_named['source'] == named_sha, (st, reg_named)
         st, chosen_named = request('GET', '/api/mesh-lods?source=named-trellis-kiln.glb&faces=2000')
         assert st == 200 and chosen_named['source'] == named_sha and chosen_named['choice']['sha256'] == stored['l1000'], (st, chosen_named)
+
+        # A new file at the old name must not be served as the older content.
+        moved = root / 'renamed-kiln.glb'
+        (root / 'named-trellis-kiln.glb').rename(moved)
+        (root / 'named-trellis-kiln.glb').write_bytes(glb('replacement'))
+        assert serve._generated_mesh_path_for_sha(root.resolve(), named_sha) == moved.resolve()
+        with tempfile.TemporaryDirectory() as other_root:
+            assert serve._generated_mesh_path_for_sha(Path(other_root).resolve(), named_sha) is None
 
         # Subdirectory .glb files in generated-meshes also resolve to their content sha256.
         nested_bytes = glb('nested-trellis-kiln')
