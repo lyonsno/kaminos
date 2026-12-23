@@ -12,7 +12,7 @@ import {Group} from '../lib/three.core.js';
 import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
 import {createPacketSupportView,summarizePacketInspection} from '../particle-packet-support-view.mjs';
 import {RESIDENT_VOLUME_ROUTE} from '../particle-resident-volume.mjs';
-import {packetNetworkSettings} from '../volume-packet-network.mjs';
+import {packetNetworkSettings,isOblique} from '../volume-packet-network.mjs';
 const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
 const BOUNDARY_FIELDS={ambientWidthWorld:'widthWorld',ambientExchangeTime:'exchangeTime',ambientVelocityDamping:'velocityDamping'};
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
@@ -151,8 +151,34 @@ export default {
   let controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
-   if(reuseText){const show=packetSettings.mode==='oblique-reuse';reuseButton.hidden=!show;reuseText.hidden=!show;const rows=reuseInspection?.rows?.filter(r=>r.valid)??[],sample=rows.reduce((best,r)=>!best||Math.abs(r.borrowed[0]-r.fresh[0])>Math.abs(best.borrowed[0]-best.fresh[0])?r:best,null);reuseText.textContent=!reuseInspection?'':!sample?(reuseInspection.reason??'No matched donor at inspected step '+reuseInspection.identity?.step):'Step '+reuseInspection.identity.step+' · '+rows.length+'/'+reuseInspection.rows.length+' matched · largest red difference: receiver '+sample.receiver+' ← donor '+sample.donor+' · source '+sample.source+' · age '+sample.age+' steps · direction ('+sample.direction.map(x=>x.toFixed(2)).join(', ')+') · borrowed / fresh RGB '+[sample.borrowed,sample.fresh].map(v=>v.map(x=>x.toPrecision(3)).join(', ')).join(' / ');const draw=reuseInspection?.draw;if(draw)reuseText.textContent+=' · '+draw.submitted.toLocaleString()+' particle–beam instances submitted across all beams ('+(draw.fallback?'capacity fallback':'compacted')+')';}
-   for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode==='material-packets'||role==='reuse'&&packetSettings.mode!=='oblique-reuse'||role==='angular'&&packetSettings.mode==='oblique-reuse';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
+   const oblique=isOblique(packetSettings.mode),history=packetSettings.mode==='oblique-history';
+   if(oblique&&packetStatus){
+    const work=packetOwner?.read().receipt?.work;
+    if(work?.historySlots){
+     const rays=packetSettings.width**2;
+     packetStatus.textContent+=' · '+work.acquisitionBundles+' acquisition paths ('+work.acquisitionBundles*rays+' rays) · '+work.auditBundles*rays+' extra audit rays';
+     if(history)packetStatus.textContent+=' · '+work.historySlots+' source slots per receiver';
+    }
+   }
+   if(reuseText){
+    reuseButton.hidden=!oblique;reuseText.hidden=!oblique;
+    const rows=reuseInspection?.rows?.filter(r=>r.valid)??[];
+    const difference=r=>r.fresh?Math.abs(r.borrowed[0]-r.fresh[0]):-1;
+    const sample=rows.reduce((best,r)=>!best||(packetSettings.freshAudit?difference(r)>difference(best):r.age>best.age)?r:best,null);
+    reuseText.textContent=!reuseInspection?'':!sample?(reuseInspection.reason??'No measured paths at inspected step '+reuseInspection.identity?.step):
+     'Step '+reuseInspection.identity.step+' · '+rows.length+'/'+reuseInspection.rows.length+' measured · '+(sample.fresh?'largest red difference':packetSettings.freshAudit?'audit unavailable':'oldest')+': receiver '+sample.receiver+' ← donor '+sample.donor+' · source '+sample.source+' · age '+sample.age+' steps · direction ('+sample.direction.map(x=>x.toFixed(2)).join(', ')+') · retained'+(sample.fresh?' / fresh':'')+' RGB '+[sample.borrowed,sample.fresh].filter(Boolean).map(v=>v.map(x=>x.toPrecision(3)).join(', ')).join(' / ');
+    if(reuseInspection?.acquisitions)reuseText.textContent+=' · '+reuseInspection.acquisitions.length+' live acquisitions';
+    const draw=reuseInspection?.draw;if(draw)reuseText.textContent+=' · '+draw.submitted.toLocaleString()+' particle–beam instances submitted across all beams ('+(draw.fallback?'capacity fallback':'compacted')+')';
+   }
+   for(const {key,input,row,role} of packetFields){
+    row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode==='material-packets'||
+     role==='reuse'&&!oblique||role==='angular'&&oblique||role==='history'&&!history||role==='audit'&&(!oblique||!packetSettings.freshAudit);
+    row.style.display=row.hidden?'none':'grid';
+    if(key==='reuseEvery')text(row.children[0],history?'Age priority scale (sim steps)':'Donor refresh (sim steps)');
+    if(key==='reuseDisplay')text(input.children[0],history?'Retained sum':'Borrowed from neighbor');
+    if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;
+    if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);
+   }
    if(renderedLightStatus){
     text(renderedLightStatus,'Particle scattering (last draw): '+renderedParticleLight(e));
     const receipt=packetOwner?.read().receipt,canInspect=packetSettings.enabled&&receipt?.available&&receipt.settings?.mode===packetSettings.mode;
@@ -202,7 +228,7 @@ export default {
   }
   async function inspectReuse(){
    const owner=packetOwner,requested=packetSettings;
-   if(!requested.enabled||requested.mode!=='oblique-reuse')return {available:false,reason:'Oblique comparison is not enabled'};
+   if(!requested.enabled||!isOblique(requested.mode))return {available:false,reason:'Oblique lighting is not enabled'};
    const snapshot=await owner?.inspectReuse();
    if(disposed||owner!==packetOwner||requested!==packetSettings)return {available:false,reason:'Packet settings changed'};
    reuseInspection=snapshot??{available:false,reason:'Packet lighting is off'};sync();return reuseInspection;
@@ -379,17 +405,22 @@ export default {
    residentStatus=document.createElement('p');residentStatus.style.cssText='font:12px monospace';
    controlRoot.append(seedVolume,residentStatus);syncResident(source().opticalParticleState());
    section('Packet illumination');
-   if(packetSettings.mode==='oblique-reuse')root.prepend(controlRoot);
-   const explanation=document.createElement('p');explanation.textContent='Current material packets have both source and receiver roles. Their separate emission/extinction supports are fitted from the primary material. Every emitting packet is evaluated; intervening smoke remains in the integral. The oblique comparison isolates a single source contribution per matched receiver. Its fresh audit runs in all three views.';controlRoot.append(explanation);
-   for(const [key,label,choices] of [['mode','Lighting representation',[['material-packets','Current material packets'],['fine-reference','Fine material reference'],['oblique-reuse','Oblique neighbor comparison']]],['reuseDisplay','Light on smoke',[['borrowed','Borrowed from neighbor'],['fresh','Fresh on the same connection'],['difference','Absolute difference']]],['view','Packet support view',[['off','Off'],['packets','Packet bounds'],['emission','Emission shapes'],['extinction','Extinction shapes']]]]){
-    const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('select');name.textContent=label;input.dataset.packetSetting=key;input.setAttribute('aria-label',label);for(const [value,label]of choices){const option=document.createElement('option');option.value=value;option.textContent=label;input.append(option);}row.style.cssText='display:grid;grid-template-columns:1fr 1.2fr;gap:12px;margin:8px 0';row.append(name,input);controlRoot.append(row);packetFields.push({key,input,row,role:key==='view'?'common':key==='reuseDisplay'?'reuse':null});input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.value}).catch(e=>{error=e.message;sync();}));
+   if(isOblique(packetSettings.mode))root.prepend(controlRoot);
+   const explanation=document.createElement('p');explanation.textContent='Oblique history sums measured source groups from earlier steps. The neighbor comparison isolates one borrowed group. Fresh audits measure the same paths separately.';controlRoot.append(explanation);
+   for(const [key,label,choices] of [['mode','Lighting representation',[['material-packets','Current material packets'],['fine-reference','Fine material reference'],['oblique-reuse','Oblique neighbor comparison'],['oblique-history','Oblique source history']]],['reuseDisplay','Light on smoke',[['borrowed','Borrowed from neighbor'],['fresh','Fresh on the same connection'],['difference','Absolute difference']]],['view','Packet support view',[['off','Off'],['packets','Packet bounds'],['emission','Emission shapes'],['extinction','Extinction shapes']]]]){
+    const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('select');name.textContent=label;input.dataset.packetSetting=key;input.setAttribute('aria-label',label);for(const [value,label]of choices){const option=document.createElement('option');option.value=value;option.textContent=label;input.append(option);}row.style.cssText='display:grid;grid-template-columns:1fr 1.2fr;gap:12px;margin:8px 0';row.append(name,input);controlRoot.append(row);packetFields.push({key,input,row,role:key==='view'?'common':key==='reuseDisplay'?'audit':null});input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.value}).catch(e=>{error=e.message;sync();}));
    }
-   for(const [key,label,step,min,role] of [['enabled','Use packet illumination',null],['packetWidth','Packets across volume width',1,1,'common'],['materialSubdivisions','Material strata per packet axis',1,1,'common'],['packetSmoothing','Material shape scale',.05,.001,'common'],['receiverBlend','Receiving blend scale',.05,.001,'common'],['receiverPatch','Near receiving patch scale',.05,.001,'common'],['supportSigmas','Material support cutoff (σ)',.1,.001,'common'],['receivers','Material receivers',1,1,'reference'],['sources','Source groups',1,1,'reference'],['emitterStride','Emitter carriers (1 in N)',1,1,'reuse'],['rayStride','Particles per beam (1 in N)',1,1,'reuse'],['width','Transverse samples per axis',1,1],['sections','Depth sections',1,1],['reuseEvery','Donor refresh (sim steps)',1,1,'reuse'],['nearDirections','Near directions',1,1,'angular'],['receiverRadius','Receiver support (Fine units)',.05,.001,'reference'],['nearRatio','Near angular split threshold',.05,.001,'angular'],['gain','Incident light gain',.05,0]]){
+   for(const [key,label,step,min,role] of [['enabled','Use packet illumination',null],
+    ['freshAudit','Fresh audit (extra rays)',null,null,'reuse'],['rememberedSources','Sources remembered per receiver',1,1,'history'],['freshRays','Fresh rays per sim step',1,0,'history'],
+    ['packetWidth','Packets across volume width',1,1,'common'],['materialSubdivisions','Material strata per packet axis',1,1,'common'],['packetSmoothing','Material shape scale',.05,.001,'common'],['receiverBlend','Receiving blend scale',.05,.001,'common'],['receiverPatch','Near receiving patch scale',.05,.001,'common'],['supportSigmas','Material support cutoff (σ)',.1,.001,'common'],['receivers','Material receivers',1,1,'reference'],['sources','Source groups',1,1,'reference'],['emitterStride','Emitter carriers (1 in N)',1,1,'reuse'],['rayStride','Particles per beam (1 in N)',1,1,'reuse'],['width','Transverse samples per axis',1,1],['sections','Depth sections',1,1],['reuseEvery','Donor refresh (sim steps)',1,1,'reuse'],['nearDirections','Near directions',1,1,'angular'],['receiverRadius','Receiver support (Fine units)',.05,.001,'reference'],['nearRatio','Near angular split threshold',.05,.001,'angular'],['gain','Incident light gain',.05,0]]){
     const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.type=step===null?'checkbox':'number';input.setAttribute('aria-label',label);input.dataset.packetSetting=key;row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(7em,10em);gap:12px;align-items:center;margin:8px 0';row.append(grip,input);controlRoot.append(row);packetFields.push({key,input,row,role});
+    if(key==='freshAudit')row.title=input.title='Spend a separate path per slot for comparison only. Off keeps retained light without auditing.';
+    if(key==='rememberedSources')row.title=input.title='At most the number of source groups. Changing the effective size starts a new history.';
+    if(key==='freshRays')row.title=input.title='Global acquisition budget. Each path takes a whole square of transverse rays. Unused rays do not carry over. Zero holds existing observations.';
     if(key==='emitterStride')row.title=input.title='Sample source carriers independently of extinction. 1 uses all carriers.';
     if(key==='rayStride')row.title=input.title='Sample particle slots before the beam raster. The transverse rays share this draw. 1 uses all spatial candidates.';
     if(step===null)input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.checked}).catch(e=>{error=e.message;sync(true);}));
-    else{input.min=String(min);input.step=step===1?'1':'any';drags.push(host.controls.installNumberDrag({input,grip,step,...(step===1?{snap:value=>Math.max(1,Math.round(value))}:{})}));drags.push(bindParticleNumber({input,read:()=>packetSettings[key],apply:value=>invoke('setPacketLighting',{[key]:value}),onAccepted:()=>{error=null;sync(true);},onError:e=>{error=e.message;sync(true);}}));}
+    else{input.min=String(min);input.step=step===1?'1':'any';drags.push(host.controls.installNumberDrag({input,grip,step,...(step===1?{snap:value=>Math.max(min,Math.round(value))}:{})}));drags.push(bindParticleNumber({input,read:()=>packetSettings[key],apply:value=>invoke('setPacketLighting',{[key]:value}),onAccepted:()=>{error=null;sync(true);},onError:e=>{error=e.message;sync(true);}}));}
    }
    reuseButton=document.createElement('button');reuseButton.textContent='Read matched connections';reuseButton.addEventListener('click',()=>void invoke('inspectReuse').catch(e=>{error=e.message;sync();}));reuseText=document.createElement('output');controlRoot.append(reuseButton,reuseText);
    supportButton=document.createElement('button');supportButton.textContent='Read actual packet supports';supportButton.addEventListener('click',()=>void invoke('inspectPackets').catch(e=>{error=e.message;sync();}));controlRoot.append(supportButton);

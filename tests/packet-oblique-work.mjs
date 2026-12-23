@@ -32,6 +32,15 @@ test('oblique smoke keeps its candidate list and consumes beam means without gat
    assert.ok(labels.includes('packet bundle average')&&labels.includes('oblique compare'));
    assert.ok(!labels.includes('packet bundle gather'),'comparison consumes means directly');
   }
+  const settings={mode:'oblique-history',sources:3,receivers:12,width:4,sections:16,rememberedSources:2,freshAudit:false};
+  for(const [step,freshRays,beams] of [[41,47,2],[42,15,0],[43,0,0],[44,512,24]]){
+   material.identity.step=step;labels.length=0;
+   const enc=encoder(),field=network.encode(enc,{material,settings:{...settings,freshRays}});
+   enc.finish();
+   assert.equal(field.receipt.work.subrays,beams*16);
+   assert.equal(labels.includes('packet bundle average'),beams>0);
+   if(beams)assert.equal(field.receipt.work.candidateCapacity,beams*slots);
+  }
   const e=encoder(),b=finitePacketBundle({origin:[0,0,0],target:[0,0,1],halfSize:[1,1],far:2,weight:1});labels.length=0;
   d.pushErrorScope('validation');const regular=ref.encode(e,{material,bundles:[b,b,b,b],width:1,height:1,sections:2,receivers:1,cull:true});
   e.finish();const err=await d.popErrorScope();assert.equal(err,null,err?.message);

@@ -88,6 +88,20 @@ test('reports the rendered particle light independently of packet solver status 
   assert.equal(button('Read actual packet supports').hidden,true);
   assert.equal(button('Read matched connections').hidden,false);
   assert.equal(button('Read matched connections').disabled,true);
+  const field=key=>x.nodes().find(n=>n.dataset.packetSetting===key);
+  assert.equal(field('freshAudit').checked,true);
+  assert.equal(field('freshRays').parentNode.hidden,true);
+  await x.owner.operations.setPacketLighting({mode:'oblique-history',rememberedSources:3,freshRays:0,reuseDisplay:'difference'});
+  assert.equal(field('freshRays').parentNode.hidden,false);
+  assert.equal(Number(field('freshRays').value),0);
+  assert.equal(Number(field('rememberedSources').value),3);
+  await x.owner.operations.setPacketLighting({freshAudit:false});
+  assert.equal(field('reuseDisplay').parentNode.hidden,true);
+  assert.equal(field('reuseDisplay').value,'borrowed');
+  assert.equal(button('Read matched connections').hidden,false);
+  for(const patch of [{freshRays:-1},{freshRays:1.5},{rememberedSources:0},{freshAudit:1}]){
+   await assert.rejects(x.owner.operations.setPacketLighting(patch),new RegExp(Object.keys(patch)[0]));
+  }
  }finally{await x.dispose();}
 });
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
