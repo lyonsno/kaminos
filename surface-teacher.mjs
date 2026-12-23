@@ -1,6 +1,6 @@
 import {PerspectiveCamera,WebGPUCoordinateSystem,Matrix4} from './lib/three.core.js';
 import {buildTriangleVisibility} from './scene-light-visibility.mjs';
-import {SURFACE_TEACHER_IMAGE_WGSL,SURFACE_TEACHER_QUERY_WGSL,SURFACE_TEACHER_FIRST_HIT_WGSL,SURFACE_TEACHER_HISTORY_WGSL,SURFACE_TEACHER_FILTER_WGSL} from './surface-teacher-wgsl.mjs';
+import {SURFACE_TEACHER_IMAGE_WGSL,SURFACE_TEACHER_QUERY_WGSL,SURFACE_TEACHER_SECOND_LIGHT_WGSL,SURFACE_TEACHER_FIRST_HIT_WGSL,SURFACE_TEACHER_HISTORY_WGSL,SURFACE_TEACHER_FILTER_WGSL} from './surface-teacher-wgsl.mjs';
 
 const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
 function packLights(lights){
@@ -106,25 +106,54 @@ export class SurfaceTeacher {
  async firstHits(queries){
   return this.rayQueries(queries,0,true);
  }
- async rayQueries(queries,sample,firstHit){
+ // Sample-major records of barycentric u, v, returned linear Y and packed
+ // triangle ID (uint32, 0xffffffff on miss). pixel keeps subregions on the
+ // same random stream as the corresponding full-frame evaluate() rays.
+ async secondLight(queries,{sample=0,samples=1}={}){
+  if(this.bounces<2)throw Error('Second light requires at least two surface hits');
+  if(!Number.isInteger(sample)||sample<0||!Number.isInteger(samples)||samples<1||sample+samples>2**32||
+     samples>this.device.limits.maxComputeWorkgroupsPerDimension)throw Error('Invalid second light samples');
+  return this.rayQueries(queries,sample,false,samples);
+ }
+ async rayQueries(queries,sample,firstHit,probeSamples=0){
   if(this.disposed)throw Error('surface teacher is disposed');
   if(!Array.isArray(queries)||!queries.length||queries.some(q=>!finite3(q.origin)||!finite3(q.direction)||Math.hypot(...q.direction)===0))throw Error('nonempty finite ray queries required');
-  const data=new Float32Array(queries.length*8);queries.forEach((q,i)=>data.set([...q.origin,0,...q.direction,0],i*8));
-  const input=this.buffer('surface teacher ray queries',data);const output=this.buffer('surface teacher raw linear answers',new Float32Array(queries.length*4),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
-  const read=this.device.createBuffer({size:queries.length*16,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const samples=probeSamples||1,size=queries.length*samples*16,device=this.device;
+  if(queries.length>device.limits.maxComputeWorkgroupsPerDimension*64||size>Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize))throw Error('Query exceeds device capacity');
+  const data=new Float32Array(queries.length*8),seeds=new Uint32Array(data.buffer);
+  queries.forEach((q,i)=>{
+   data.set(q.origin,i*8);data.set(q.direction,i*8+4);
+   if(probeSamples){
+    const pixel=q.pixel??i;
+    if(!Number.isInteger(pixel)||pixel<0||pixel>0xffffffff)throw Error('Invalid pixel index');
+    seeds[i*8+3]=pixel;
+   }
+  });
+  const input=this.buffer('surface teacher ray queries',data);
+  let output,read;
   try{
+   output=device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+   read=device.createBuffer({size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+   if(probeSamples&&!this.pipelines.secondLight){
+    this.pipelines.secondLight=device.createComputePipeline({label:'light from second surface',layout:'auto',
+     compute:{module:device.createShaderModule({code:SURFACE_TEACHER_SECOND_LIGHT_WGSL}),entryPoint:'main'}});
+   }
    if(firstHit&&!this.pipelines.firstHit){
     this.pipelines.firstHit=this.device.createComputePipeline({label:'surface teacher first hit',layout:'auto',
      compute:{module:this.device.createShaderModule({code:SURFACE_TEACHER_FIRST_HIT_WGSL}),entryPoint:'main'}});
    }
-   const pipeline=firstHit?this.pipelines.firstHit:this.pipelines.query;
+   const pipeline=probeSamples?this.pipelines.secondLight:firstHit?this.pipelines.firstHit:this.pipelines.query;
    const sourceTriangles=this.sourceTriangles,packedIndices=this.packedIndices;
    const group=firstHit?this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:
     [[0,this.sceneBuffers[0]],[1,this.sceneBuffers[1]],[5,input],[6,output]].map(([binding,buffer])=>({binding,resource:{buffer}}))}):this.group(pipeline,[...this.common(),input,output]);
    this.writeParams({frame:sample});
    const encoder=this.device.createCommandEncoder(),pass=encoder.beginComputePass();
-   pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.dispatchWorkgroups(Math.ceil(queries.length/64));pass.end();
-   encoder.copyBufferToBuffer(output,0,read,0,queries.length*16);this.device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);
+   pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.dispatchWorkgroups(Math.ceil(queries.length/64),samples);pass.end();
+   encoder.copyBufferToBuffer(output,0,read,0,size);this.device.queue.submit([encoder.finish()]);await read.mapAsync(GPUMapMode.READ);
+   if(probeSamples){
+    const buffer=read.getMappedRange().slice(0);
+    return {data:new Float32Array(buffer),ids:new Uint32Array(buffer),indices:packedIndices,triangles:sourceTriangles};
+   }
    const values=new Float32Array(read.getMappedRange()),words=new Uint32Array(values.buffer);
    return queries.map((query,i)=>{
     const j=i*4;
@@ -136,7 +165,7 @@ export class SurfaceTeacher {
     return {triangleIndex,identity:triangle.identity??null,surface:triangle.surface??null,
      rest:triangle.rest?interpolate(triangle.rest):null,position:interpolate([triangle.a,triangle.b,triangle.c]),distance,barycentric,materialIndex:triangle.materialIndex};
    });
-  }finally{read.destroy();for(const b of [input,output]){b.destroy();this.resources.splice(this.resources.indexOf(b),1);}}
+  }finally{read?.destroy();output?.destroy();input.destroy();const i=this.resources.indexOf(input);if(i>=0)this.resources.splice(i,1);}
  }
  resize(width,height){
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||width>this.device.limits.maxTextureDimension2D||height>this.device.limits.maxTextureDimension2D)throw Error('image extent exceeds the active device capacity');

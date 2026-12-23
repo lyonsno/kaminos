@@ -10,7 +10,7 @@ function checkedConfiguration(value){
  return value;
 }
 
-export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,describeSource,defaultTracing=true,defaultMaterials,liveAppearance,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
+export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,onTeacherFrame,describeSource,defaultTracing=true,defaultMaterials,liveAppearance,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
  id,title,
  async create({host,inputs={},record,updateInputs=()=>{}}){
   if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('Teacher inputs must be an object');
@@ -104,9 +104,11 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair);
    stop=session.onFrame(()=>{
     const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
-    if(!visible){screen.visible=false;return;}screen.visible=showTeacherImage();if(!screen.visible)return;
-    if(configuration.paused||capturing||failure||document.hidden||pending)return;
-    try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
+    if(!visible){screen.visible=false;onTeacherFrame?.(null);return;}
+    screen.visible=showTeacherImage();
+    if(!screen.visible||failure){onTeacherFrame?.(null);return;}
+    if(configuration.paused||capturing||document.hidden||pending)return;
+    try{render();onTeacherFrame?.({engine,camera,root,canvas:renderer.domElement});pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={
     pickViewPair:args=>comparisonOperation('pick',args),

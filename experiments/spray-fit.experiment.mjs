@@ -1,3 +1,5 @@
+import * as secondLightStudy from './coating-peel/strip-return.mjs';
+import {mountStripReturn} from './coating-peel/strip-return-display.mjs';
 import {surfaceTeacherExperiment} from './surface-teacher-experiment.mjs';
 import {form} from './coating-peel/form-spray.mjs';
 import {scoreSegment} from './coating-peel/spray-cure.mjs';
@@ -26,11 +28,21 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   if('thicknessFlow' in inputs)validateFlow(inputs.thicknessFlow);
   const finish=inputs.finish??(intact?'blue':'original');
   if(!['original','teal','blue'].includes(finish))throw Error('Unknown coating finish');
+  let supported=finish==='blue'&&!intact;
+  function checkProbe({follow,region}){
+    if((follow!==undefined||region!==undefined)&&(!supported||(follow!==undefined&&typeof follow!=='boolean')))
+      throw Error('The third line needs the registered blue loop');
+    if(region!==undefined)secondLightStudy.checkedRegion(region);
+  }
+  checkProbe(inputs);
+  let follow=inputs.follow??false,region=inputs.region??secondLightStudy.entire,probe;
   const views=finish==='original'?originalViews:{learned:'Whole RGB fit',hybrid:'Direct reflection + trained remainder',teacher:'Four-bounce teacher'};
-  let state=checked({mode:inputs.mode??(finish==='original'?'learned':'hybrid'),azimuth:inputs.azimuth??-57,elevation:inputs.elevation??51},views);
+  let state=checked({mode:inputs.mode??(follow?'teacher':finish==='original'?'learned':'hybrid'),azimuth:inputs.azimuth??(follow?18:-57),elevation:inputs.elevation??(follow?39:51)},views);
   const response=await fetch(new URL('./coating-peel/held-spray-fit.json',import.meta.url));
   if(!response.ok)throw Error('Could not load trained spray coefficients and held-out loop');
   const fit=await response.json();
+  supported&&=await secondLightStudy.registered(fit);
+  checkProbe(inputs);
   const field=await form(fit.seed,intact?'mobility':'cure');
   if(!intact)for(const stroke of fit.strokes)stroke.points.forEach((p,i)=>scoreSegment(field.specimens[1],stroke.points[Math.max(0,i-1)],p,stroke.depth));
   let study=null;
@@ -56,28 +68,31 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   let stripElevation=state.elevation;
   const experiment=surfaceTeacherExperiment({id,title,initialView,label:intact?'Intact '+finish+' enamel':finish==='original'?'Long-cured enamel · looping cut':finish+' enamel · held-out looping cut',
     sourceURL:intact?'experiment:spray-fit/intact-flow/'+finish:study?'trained:spray-fit/'+finish:'trained:spray-fit',createSource:sourceFor,liveAppearance:appearance,sourceControls:[],
+    onTeacherFrame:supported?frame=>probe?.frame(frame):undefined,
     sweepLight:angle=>stripLights(angle,stripElevation),boundary:intact?'Same uncut spray pass, cure time and strip. Flow changes with local wet thickness.':'The two responses share the scored geometry, camera and strip.'});
   let scene;
   try{
-    scene=await experiment.create({host,record,inputs:{view:inputs.view??initialView,tracing:state.mode==='teacher',
+    scene=await experiment.create({host,record,inputs:{view:inputs.view??(follow?secondLightStudy.originalView:initialView),tracing:state.mode==='teacher',
       source:{thicknessFlow:inputs.thicknessFlow??true},scale:intact?1:.65,bounces:4,environment:.15,reconstruction:false,keyAngle:state.azimuth}});
   }catch(e){appearance.dispose();throw e;}
   let panel,status,display,flow,sliders=[],pending=Promise.resolve();
   function read(){
     const s=scene.read();
     const mode=s.configuration.tracing?'teacher':appearance.response;
-    return {...state,mode,finish,specimen,...(intact?{thicknessFlow:s.source.thicknessFlow}:{}),azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:intact?null:fit.loopSHA,seed:fit.seed,
+    return {...state,mode,finish,specimen,...(supported?{follow,region,reflection:probe?.read()??null}:{}),...(intact?{thicknessFlow:s.source.thicknessFlow}:{}),azimuth:s.configuration.keyAngle,route:views[mode],weightsSHA:study?.weightsSHA??fit.weightsSHA,loopSHA:intact?null:fit.loopSHA,seed:fit.seed,
       strokeCount:intact?0:fit.strokes.length,view:s.view,configuration:s.configuration,effective:s.effective,teacherLights:s.teacherScene?.lights??null,failure:s.failure};
   }
   function sync(){
     if(!panel)return;
     status.textContent=state.mode==='teacher'?'Path-traced reference · accumulating samples':state.mode==='hybrid'?'Analytic direct strip reflection + fitted RGB remainder':(intact?'Saved fit · intact enamel':'Saved fit · rendering on the scored geometry');
     display.value=state.mode;
+    probe?.sync({...state,follow,region});
     if(flow)flow.checked=scene.read().source.thicknessFlow;
     for(const [key,input,output] of sliders){input.value=state[key];output.value=state[key]+'°';}
   }
   async function apply(patch){
     if('thicknessFlow' in patch)validateFlow(patch.thicknessFlow);
+    checkProbe(patch);
     const next=checked({...state,...patch},views);
     stripElevation=next.elevation;
     try{
@@ -86,8 +101,11 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       }
       await scene.operations.configure({tracing:next.mode==='teacher',keyAngle:next.azimuth});
     }catch(e){stripElevation=state.elevation;sync();throw e;}
+    follow=patch.follow??follow;
+    if(patch.region)region=secondLightStudy.checkedRegion(patch.region);
     state=next;appearance.useHybrid(state.mode==='hybrid');appearance.move([state.azimuth,state.elevation]);
-    scene.operations.redraw();sync();updateInputs({...state,finish,...(intact?{specimen,thicknessFlow:scene.read().source.thicknessFlow}:{}),view:scene.read().view});return read();
+    scene.operations.redraw();sync();if(supported)record({kind:'spray.strip',effective:{...state,follow,region}});
+    updateInputs({...state,finish,...(supported?{follow,region}:{}),...(intact?{specimen,thicknessFlow:scene.read().source.thicknessFlow}:{}),view:scene.read().view});return read();
   }
   function configure(patch){
     const result=pending.then(()=>apply(patch));pending=result.catch(()=>{});return result;
@@ -114,6 +132,8 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
       row.textContent=name+' ';input.type='range';input.setAttribute('aria-label',name);input.min=low;input.max=high;input.step=1;
       row.append(input,output);panel.append(row);sliders.push([key,input,output]);input.oninput=()=>change({[key]:input.valueAsNumber});
     }
-    status=document.createElement('p');status.setAttribute('role','status');panel.append(status);sync();
-  },async dispose(){await pending;try{await scene.dispose();}finally{appearance.dispose();}}};
+    status=document.createElement('p');status.setAttribute('role','status');panel.append(status);
+    if(supported)probe=mountStripReturn({document,panel,change});
+    sync();
+  },async dispose(){await pending;probe?.dispose();try{await scene.dispose();}finally{appearance.dispose();}}};
 }};
