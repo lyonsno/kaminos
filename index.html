@@ -3422,7 +3422,7 @@ import {installCameraAuthoring} from './authoring-cameras.mjs';
 import {installNotes} from './notes-panel.mjs';
 import {installViewPie} from './view-navigation-pie.mjs';
 import {installExperimentWorkspace} from './experiment-workspace.mjs';
-import {createSceneEnvironmentState} from './scene-environment-state.mjs';
+import {createSceneEnvironmentState,experimentEnvironment} from './scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
@@ -13241,16 +13241,7 @@ async function installOwnerWorkbenchEntry() {
     isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
     selection:()=>window.kaminosSelection.read(),setSelection:ids=>window.kaminosSelection.set(ids),
-    environment:{
-      read:()=>({name:sceneEnvironment.read().name??'studio',...sceneEnvironment.recipe(),showBackground:sceneEnvironment.read().showBackground}),
-      async apply({name,...recipe}){
-        if(!Object.hasOwn(HDR_ENVS,name))throw Error('Unknown lighting environment');
-        sceneEnvironment.check(recipe);
-        if(sceneEnvironment.read().name!==name)await loadEnvironment(name,{remember:false});
-        if(sceneEnvironment.read().name!==name)throw Error('Lighting changed during restore');
-        sceneEnvironment.patch(recipe);
-      },
-    },
+    environment:experimentEnvironment(sceneEnvironment,HDR_ENVS,loadEnvironment),
     materials:{create:options=>materialInspector.create(options),edit:(id,patch)=>materialInspector.edit(id,patch),read:()=>sceneMaterials.read(),subscribe:fn=>scenePlacementTools.edits.subscribe(fn),
       slots:id=>sceneMaterials.slots(workingScene.objects.find(e=>e.id===id)).map(s=>({key:s.key,sourceName:s.base.name,recipeId:s.recipeId})),
       applyFinish:options=>materialInspector.applyFinish(options)},

@@ -43,6 +43,12 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
  const api={
   read:()=>snapshot,recipe,
   document:()=>structuredClone(snapshot),
+  // A temporary comparison must also return inactive recipes, including
+  // maps for which the editor had no saved settings on entry.
+  retain(){
+   const before=snapshot,active=recipe();
+   return ()=>publish(before.name,active,before.showBackground,before.recipes);
+  },
   subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
   defaults:name=>environmentDefaults(catalog,name),
   select(name){
@@ -65,4 +71,30 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
   },
  };
  return Object.freeze(api);
+}
+
+
+export function experimentEnvironment(state,presets,load){
+ const active=()=>state.read().name??'studio';
+ const select=async name=>{
+  if(!Object.hasOwn(presets,name))throw Error('Unknown lighting environment');
+  if(state.read().name!==name)await load(name,{remember:false});
+  if(state.read().name!==name)throw Error('Lighting changed during restore');
+ };
+ return {
+  read:()=>({name:active(),...state.recipe(),showBackground:state.read().showBackground}),
+  async apply({name,...recipe},available=()=>true){
+   state.check(recipe);
+   await select(name);
+   if(available())state.patch(recipe);
+  },
+  retain(){
+   const name=active(),restore=state.retain();
+   return async available=>{
+    if(!available())return;
+    try{await select(name);}
+    finally{if(available()&&active()===name)restore();}
+   };
+  },
+ };
 }

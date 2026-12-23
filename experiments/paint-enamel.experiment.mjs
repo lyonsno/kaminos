@@ -72,12 +72,16 @@ function destination({host,inputs,record,storage,session}){
   selectDoors(){
    const ids=scene.objects().filter(e=>scene.isVisible(e.id)&&slots(e.id).length===1).map(e=>e.id);
    if(!ids.length)throw Error('Open the two-slot kilns to select their doors');
-   scene.setSelection(ids);sync();return ids;
+   scene.setSelection(ids);sync();
+   record({kind:'paint-enamel.selectDoors',phase:'applied',target:'selection',effective:scene.selection().memberIds});
+   return ids;
   },
   receive(){
    const latest=storage.getItem(clipboardKey);
    if(!latest)throw Error('Send a sample from Paint in this browser first');
-   finish=checked(JSON.parse(latest));sync();return structuredClone(finish);
+   finish=checked(JSON.parse(latest));sync();
+   record({kind:'paint-enamel.receive',phase:'applied',target:'pending-finish',effective:finish});
+   return structuredClone(finish);
   },
   apply(){
    const targets=scene.selection().memberIds.map(objectId=>{
@@ -86,7 +90,7 @@ function destination({host,inputs,record,storage,session}){
     return {objectId,slot:doors[0].key};
    });
    const id=scene.materials.applyFinish({finish,targets});
-   record({kind:'paint-enamel.apply',target:targets,effective:{id,finish}});sync();
+   record({kind:'paint-enamel.apply',phase:'applied',target:'scene-materials',effective:{targets,id,finish}});sync();
    return id;
   },
  },mount({root,document,invoke}){
@@ -137,12 +141,20 @@ export default {
   // environment or the saved comparison when inspecting a populated scene.
   const environment=host.scene.environment;
   const empty=()=>!host.scene.objects?.().length;
-  const previous=empty()?environment?.read():null;
-  const release=async()=>{if(previous&&empty())await environment.apply(previous);};
+  const borrowed=empty(),previousView=borrowed?session.readView():null;
+  const restore=borrowed?environment?.retain():null;
+  async function release(){
+   try{
+    if(borrowed&&empty()){
+     session.setView(previousView);
+     await restore?.(empty);
+    }
+   }finally{await session.dispose();}
+  }
   const read=()=>structuredClone({...state,view:session.readView(),room:environment?.read()});
   let last=saved,warn=()=>{};
   function save(){
-   if(inputs.snapshot||!empty()||(environment&&!previous))return;
+   if(inputs.snapshot||!borrowed||!empty())return;
    try{
     const next=JSON.stringify(read());
     if(last===next)return;
@@ -164,25 +176,30 @@ export default {
   }
   try{
    await session.attach(root,{owned:true,presentation:true,metadata:{source:'paint-enamel'}});
-   session.setView(state.view);
-   if(previous&&state.room)await environment.apply(state.room);
+   if(borrowed&&empty()){
+    session.setView(state.view);
+    if(environment&&state.room)await environment.apply(state.room,empty);
+   }
    render();
-  }catch(error){await session.dispose();await release();throw error;}
-  function change(next){
-   state=checkedBench(next);render();save();return read();
+  }catch(error){await release();throw error;}
+  function change(action,next){
+   state=checkedBench(next);render();save();
+   const effective=read();
+   record({kind:'paint-enamel.'+action,phase:'applied',target:'comparison',effective});
+   return effective;
   }
   return {read,operations:{
-   pick:pick=>change({...state,pick}),
-   light:angle=>change({...state,angle}),
-   solo:solo=>change({...state,solo}),
+   pick:pick=>change('pick',{...state,pick}),
+   light:angle=>change('light',{...state,angle}),
+   solo:solo=>change('solo',{...state,solo}),
    edit(patch){
     const next=structuredClone(state);
-    Object.assign(next.samples[next.pick].parameters,patch);return change(next);
+    Object.assign(next.samples[next.pick].parameters,patch);return change('edit',next);
    },
    take(){
     const finish=structuredClone(state.samples[state.pick]);save();
     storage.setItem(clipboardKey,JSON.stringify(finish));
-    record({kind:'paint-enamel.take',effective:finish});return finish;
+    record({kind:'paint-enamel.take',phase:'applied',target:'sample',effective:finish});return finish;
    },
   },mount({root:panel,document,invoke}){
    const win=document.defaultView;
@@ -229,6 +246,6 @@ export default {
    win.addEventListener('pagehide',persist);document.addEventListener('visibilitychange',hide);
    cleanup=()=>{for(const d of drags)d.dispose();win.removeEventListener('pagehide',persist);document.removeEventListener('visibilitychange',hide);panel.classList.remove('paint-enamel');};
    sync();persist();
-  },async dispose(){try{save();}finally{cleanup();await session.dispose();await release();}}};
+  },async dispose(){try{save();}finally{cleanup();await release();}}};
  },
 };

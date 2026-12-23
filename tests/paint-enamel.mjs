@@ -5,6 +5,10 @@ import {Group,Mesh,BoxGeometry,MeshStandardMaterial} from '../lib/three.core.js'
 import {materialDefinitions,createSceneMaterials} from '../scene-material-recipes.mjs';
 import {createSceneMaterialOperations} from '../scene-material-operations.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
+import {createSceneEnvironmentState,experimentEnvironment} from '../scene-environment-state.mjs';
+import {openExperiment} from '../workbench-experiments.mjs';
+import {createInvestigationRecording} from '../investigation-recording.mjs';
+import paint from '../experiments/paint-enamel.experiment.mjs';
 
 const finish={name:'A · Lagoon',implementation:'kiln-glaze',version:1,mapping:'object-local',
  parameters:{clay:'#733e21',glaze:'#00afbe',coverage:.85,scale:12,roughness:.17,relief:.3}};
@@ -118,7 +122,7 @@ test('resuming an empty Paint workbench restores its own room light and releases
  const studio={name:'studio',showBackground:true,intensity:.7},sunset={name:'sunset',showBackground:false,intensity:1.1};
  let room=studio;
  const host={scene:{open:async()=>({attach:async()=>{},readView:()=>cam,setView:()=>{},dispose:()=>{},redraw:()=>{}}),
-  objects:()=>[],environment:{read:()=>room,apply:async p=>{room=p;}}}};
+  objects:()=>[],environment:{read:()=>room,retain:()=>{const before=room;return ()=>{room=before;};},apply:async p=>{room=p;}}}};
  const open=()=>paint.create({host,inputs:{},storage,record:()=>{}});
  const bench=await open();await bench.dispose();
  room=sunset;
@@ -131,4 +135,74 @@ test('resuming an empty Paint workbench restores its own room light and releases
  room=studio;
  const resumed=await open();
  assert.deepEqual(room,studio);await resumed.dispose();
+});
+
+
+const view={position:[4,5,8],target:[0,1,0],fov:41};
+const snapshot={samples:[finish,{...finish,name:'B'}],angle:15,solo:false,pick:0,
+ view:{position:[1,2,3],target:[0,1,0],fov:32},
+ room:{name:'studio',exposure:1.1,intensity:.7,showBackground:true}};
+function fixture(){
+ const mem=new Map(),storage={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)};
+ let camera=view;
+ const session={attach:async()=>{},readView:()=>camera,setView:v=>{camera=v;},dispose:()=>{},redraw:()=>{}};
+ return {definition:{...paint,create:context=>paint.create({...context,storage})},session,host:{scene:{objects:()=>[],open:async()=>session}}};
+}
+test('Paint returns every borrowed HDR recipe on close and failed open, including an absent recipe',async()=>{
+ for(const known of [true,false])for(const fail of [false,true]){
+  const {host,definition,session}=fixture();
+  const presets={studio:{exposure:1.1,intensity:.7},sunset:{exposure:1.5,intensity:1}};
+  const state=createSceneEnvironmentState({presets});
+  if(known){state.select('studio');state.patch({intensity:2.2,exposure:1.9});}
+  state.select('sunset');state.patch({intensity:1.8,showBackground:false});
+  const before=state.document();
+  host.scene.environment=experimentEnvironment(state,presets,async name=>state.select(name));
+  const open=()=>openExperiment(definition,{host,inputs:{snapshot}});
+  if(fail){session.redraw=()=>{throw Error('Failed after lighting');};await assert.rejects(open,/Failed after lighting/);}
+  else{
+   const bench=await open();assert.equal(state.read().name,'studio');assert.equal(state.read().intensity,.7);
+   await bench.dispose();
+  }
+  assert.deepEqual(state.document(),before);
+  assert.deepEqual(session.readView(),view);
+  assert.equal(state.select('studio').intensity,known?2.2:.7);
+  assert.equal(state.select('sunset').intensity,1.8);
+ }
+});
+test('a scene added while Paint is open keeps its own lighting and framing',async()=>{
+ const {host,definition,session}=fixture();
+ let room={name:'sunset'},active=[];
+ host.scene.objects=()=>active;
+ host.scene.environment={read:()=>room,retain:()=>()=>assert.fail("populated scene"),apply:p=>{room=p;}};
+ const bench=await openExperiment(definition,{host,inputs:{snapshot}});
+ active=[{id:'mounted'}];room={name:'new'};const pose={...view,fov:54};session.setView(pose);
+ await bench.dispose();assert.equal(room.name,'new');assert.deepEqual(session.readView(),pose);
+ const again=await openExperiment(definition,{host,inputs:{snapshot}});
+ assert.deepEqual(session.readView(),pose);await again.dispose();
+});
+
+test('native investigation observes resolved Paint actions and only successful door assignments',async()=>{
+ const {host,definition}=fixture(),{api}=editor();
+ const recording=createInvestigationRecording({id:'paint',source:{kind:'workbench'},initial:{},startingConditions:{kind:'test'}});
+ let result;
+ try{
+  const bench=await openExperiment(definition,{host});
+  await bench.invoke('light',-62);await bench.invoke('edit',{roughness:.19});
+  const sent=await bench.invoke('take');await bench.dispose();
+  let ids=['west','missing'];
+  host.scene.selection=()=>({memberIds:ids});
+  host.scene.materials={slots:id=>id==='missing'?[]:[{sourceName:'Enamel door',key:'1:0'}],applyFinish:api.applyFinish};
+  const kiln=await openExperiment(definition,{host,inputs:{finish}});
+  await kiln.invoke('receive');
+  await assert.rejects(kiln.invoke('apply'),/exactly one/);
+  ids=['west','east'];const id=await kiln.invoke('apply');await kiln.dispose();
+  result=recording.snapshot();assert.deepEqual(result.issues,[]);assert.equal(result.complete,true);
+  assert.deepEqual(result.operations.map(o=>o.kind),['light','edit','take','receive','apply'].map(op=>'paint-enamel.'+op));
+  assert.ok(result.operations.every(o=>o.phase==='applied'&&o.target.length));
+  assert.equal(result.operations[0].effective.angle,-62);
+  assert.deepEqual(result.operations[1].effective.samples[0],sent);
+  assert.deepEqual(result.operations[2].effective,sent);
+  assert.deepEqual(result.operations[3].effective,sent);
+  assert.deepEqual(result.operations[4].effective,{targets,id,finish:sent});
+ }finally{recording.finish();}
 });
