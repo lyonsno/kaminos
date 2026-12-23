@@ -87,6 +87,41 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    assert.ok(swapping.rows.every(v=>v.source===1&&v.fresh[0]>0),'audit follows the retained paths, not the pending replacements');
    await sample(21);
    assert.ok((await network.inspectReuse()).rows.some(v=>v.valid&&v.source===0));
+
+   // Both paths to source 1 start blocked. Probe just one after the smoke
+   // clears, then return to the original power and endpoint geometry.
+   material.identity.epoch++;
+   Object.assign(settings,{rememberedSources:2,freshRays:4,freshAudit:false});
+   records[24+8]=4;records[4*24+8]=3;
+   row(2,[-.21,.25,.65],0,10);
+   await sample(30);
+   row(2,[-.21,.25,.65],0,0);
+   settings.freshRays=1;records[4*24+8]=3.3;
+   await sample(31);
+   const first=(await network.inspectReuse()).acquisitions[0];
+   assert.equal(first.source,1);
+   records[4*24+8]=3;
+   await sample(32);
+   const contrast=await network.inspectReuse(),sameSource=contrast.rows.filter(v=>v.source===1);
+   const dim=sameSource.find(v=>v.receiver!==first.receiver),lit=sameSource.find(v=>v.receiver===first.receiver);
+   assert.ok(dim.borrowed[0]<lit.borrowed[0]*.4,'neighbor sees light the other measurement missed');
+   assert.deepEqual(contrast.acquisitions,[{receiver:dim.receiver,source:1}],'new neighbor disagreement should trigger a recheck, not a brightness correction');
+   settings.freshRays=0;settings.freshAudit=true;
+   row(2,[-.21,.25,.65],0,10);
+   const auditedHold=await sample(33);
+   const check=(await network.inspectReuse()).rows.find(v=>v.source===1&&v.receiver===dim.receiver);
+   assert.ok(check.fresh[0]<check.borrowed[0]*.4);
+   settings.freshAudit=false;
+   assert.deepEqual(await sample(34),auditedHold,'changed extinction on audit must not overwrite measurements');
+   assert.equal((await network.inspectReuse()).rows.find(v=>v.source===1&&v.receiver===dim.receiver).age,2);
+   settings.freshRays=1;row(2,[-.21,.25,.65],0,0);records[4*24+8]=1e8;
+   await sample(35);
+   const rejected=await network.inspectReuse();
+   assert.equal(rejected.acquisitions.length,0,'saturated measurements cannot count as acquisitions');
+   assert.equal(rejected.rejected.length,1);
+   const bad=rejected.rejected[0];assert.equal(bad.source,1);
+   settings.freshRays=0;records[4*24+8]=3;await sample(36);
+   assert.ok((await network.inspectReuse()).rows.find(v=>v.source===1&&v.receiver===bad.receiver).age>=4);
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });

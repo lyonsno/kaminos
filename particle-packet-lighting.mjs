@@ -3,6 +3,7 @@ import {createMaterialPacketNetwork} from './volume-material-packet-transport.mj
 import {collectStaticSceneGeometry,staticSceneGeometryRevision} from './scene-light-geometry.mjs';
 
 export function createParticlePacketLighting({runtime,scene,onChange=()=>{},createNetwork=createPacketNetwork,createCommonNetwork=createMaterialPacketNetwork}){
+ let historyStep={};
  let settings=packetNetworkSettings(),enabled=false,owner=null,device=null,network=null,networkMode=null,preparing=null,preparedKey=null,disposed=false,last=null,error=null,geometryKey=null,geometry=null,triangles=null,receipt=null,heldReceipt=null,revision=0;
  const retire=(buffer,ownDevice)=>{if(buffer)queueMicrotask(()=>ownDevice.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  const targetKey=()=>network?.preparationKey?.(settings)??'default';
@@ -19,12 +20,12 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
  function tick(){
   if(disposed||!enabled)return read();
   try{
-   const next=runtime();if(next!==owner||(network&&networkMode!==settings.mode)){clear();network?.dispose();retire(triangles,device);owner=next;network=null;device=null;triangles=null;geometryKey=null;preparedKey=null;preparing=null;revision++;}
+   const next=runtime();if(next!==owner)historyStep={};if(next!==owner||(network&&networkMode!==settings.mode)){clear();network?.dispose();retire(triangles,device);owner=next;network=null;device=null;triangles=null;geometryKey=null;preparedKey=null;preparing=null;revision++;}
    if(!owner?.submitOpticalParticleMaterial)return read();
    if(network&&preparedKey!==targetKey()){prepare();return read();}
    let result=null;
    const submitted=owner.submitOpticalParticleMaterial((encoder,frame,currentDevice)=>{
-    if(!network){device=currentDevice;networkMode=settings.mode;network=(settings.mode==='material-packets'?createCommonNetwork:createNetwork)(device);prepare();return;}
+    if(!network){device=currentDevice;networkMode=settings.mode;network=settings.mode==='material-packets'?createCommonNetwork(device):createNetwork(device,historyStep);prepare();return;}
     const {view,...solveSettings}=settings;
     const identity=JSON.stringify([frame.identity.epoch,frame.identity.step,frame.identity.materialStamp??frame.identity.frame,solveSettings,staticSceneGeometryRevision(scene()),frame.domain.worldFromFine]);
     if(identity===last){receipt=heldReceipt;return;}

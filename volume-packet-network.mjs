@@ -109,25 +109,26 @@ fn packetPower(p:Particle)->f32{
 }
 `;
 
-export function createPacketNetwork(device){
+export function createPacketNetwork(device,historyStep={}){
  const module=device.createShaderModule({label:'current material packet network',code:PACKET_NETWORK_WGSL}),transport=createPacketBundleTransport(device),pipelines={};
  let resources=null,key=null,latest=null,epoch=null;const retire=items=>queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>items.forEach(b=>b.destroy())));
  let preparing=null,comparison=null,submission=null;
  return {
-  prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(isOblique(s.mode)?[(comparison??=createObliqueComparison(device,retire)).prepare(s)]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
+  prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(isOblique(s.mode)?[(comparison??=createObliqueComparison(device,retire,historyStep)).prepare(s)]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
   encode(encoder,{material,settings,triangles=null,triangleCount=0}){
    if(!material.birthGenerations||material.birthGenerations.size<material.slots*4)throw Error('Packet anchors require current primary birth generations');
    const s=packetNetworkSettings(settings),paired=isOblique(s.mode);
-   const oblique=paired?(comparison??=createObliqueComparison(device,retire)).plan(material,s):null;
+   const oblique=paired?(comparison??=createObliqueComparison(device,retire,historyStep)).plan(material,s):null;
    const count=oblique?.count??s.receivers*s.sources*s.nearDirections,capacity=Math.max(1,count);
    packetBundlePlan(device.limits,{width:s.width,height:s.width,sections:s.sections,bundles:capacity,slots:material.slots,receivers:s.receivers});
    if(Math.max(s.sources,s.receivers)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Packet network exceeds effective reduction dispatch');
    const next=JSON.stringify([material.slots,s.receivers,s.sources]);
    if(next!==key){if(resources)retire(Object.values(resources));const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC;
     resources={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),seeds:device.createBuffer({size:s.sources*16,usage:storage}),membership:device.createBuffer({size:material.slots*4,usage:storage}),groups:device.createBuffer({size:s.sources*48,usage:storage}),centers:device.createBuffer({size:s.receivers*16,usage:storage}),bundles:device.createBuffer({size:capacity*96,usage:storage}),sourceKeys:device.createBuffer({size:s.sources*8,usage:storage}),receiverKeys:device.createBuffer({size:s.receivers*8,usage:storage})};key=next;epoch=null;}
-   if(epoch!==material.identity.epoch){encoder.clearBuffer(resources.sourceKeys);encoder.clearBuffer(resources.receiverKeys);epoch=material.identity.epoch;}
+   if(epoch!==material.identity.epoch){encoder.clearBuffer(resources.sourceKeys);encoder.clearBuffer(resources.receiverKeys);}
    if(resources.bundles.size!==capacity*96){retire([resources.bundles]);resources.bundles=device.createBuffer({size:capacity*96,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});}
    const r=resources,data=new ArrayBuffer(48);new Uint32Array(data)[8]=paired?s.emitterStride:1;new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);new Float32Array(data).set([s.receiverRadius,s.nearRatio,material.domain.pitch,s.gain],4);device.queue.writeBuffer(r.params,0,data);
+   try{
    for(const [entry,entries,groups] of [
     ['sourceSeeds',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[8,material.birthGenerations],[9,r.sourceKeys]],s.sources],
     ['assignSources',[[0,material.particles],[1,material.options],[2,r.params],[3,r.seeds],[4,r.membership]],Math.ceil(material.slots/64)],
@@ -145,15 +146,17 @@ export function createPacketNetwork(device){
     identity:{...material.identity},submission:null,buffer:null,
     receipt:{identity:{...material.identity},coverage:{...material.coverage},bytes:0,bundles:0,rays:0,work:{rasterSubmission:'none-history-only',submittedInstances:0,subrays:0,sectionReads:0,solidTriangles:0}}
    };
+   const field=paired?comparison.finish(encoder,r,result.buffer,s.receivers):result.buffer;
+   epoch=material.identity.epoch;
    const domain=material.domain,extent=domain.dims.map(n=>n*domain.pitch),pitch=s.receiverRadius;
    latest={...result.receipt,settings:s,sourcePartition:paired&&s.emitterStride>1?'block-sampled emissive carriers around surviving source anchors':'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
    submission=result.submission;
-   const field=paired?comparison.finish(encoder,r,result.buffer,s.receivers):result.buffer;
    if(paired){
     Object.assign(latest,{history:oblique.history?'retained receiver and neighborhood observations':'previous neighbor observation',quantity:oblique.history?'sum over distinct measured source groups':'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
     Object.assign(latest.work,{historySlots:oblique.k,acquisitionBundles:oblique.fresh,auditBundles:oblique.audit});
    }
    return {identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
+   }catch(error){comparison?.discard();throw error;}
   },
   inspectReuse:()=>latest?.temporalReuse&&comparison?comparison.inspect(submission):Promise.resolve({available:false,reason:'No oblique comparison'}),
   read:()=>latest,

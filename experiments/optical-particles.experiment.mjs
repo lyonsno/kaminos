@@ -156,7 +156,7 @@ export default {
     const work=packetOwner?.read().receipt?.work;
     if(work?.historySlots){
      const rays=packetSettings.width**2;
-     packetStatus.textContent+=' · '+work.acquisitionBundles+' acquisition paths ('+work.acquisitionBundles*rays+' rays) · '+work.auditBundles*rays+' extra audit rays';
+     packetStatus.textContent+=' · '+work.acquisitionBundles+' acquisition slots ('+work.acquisitionBundles*rays+' rays) · '+work.auditBundles*rays+' extra audit rays';
      if(history)packetStatus.textContent+=' · '+work.historySlots+' source slots per receiver';
     }
    }
@@ -167,7 +167,10 @@ export default {
     const sample=rows.reduce((best,r)=>!best||(packetSettings.freshAudit?difference(r)>difference(best):r.age>best.age)?r:best,null);
     reuseText.textContent=!reuseInspection?'':!sample?(reuseInspection.reason??'No measured paths at inspected step '+reuseInspection.identity?.step):
      'Step '+reuseInspection.identity.step+' · '+rows.length+'/'+reuseInspection.rows.length+' measured · '+(sample.fresh?'largest red difference':packetSettings.freshAudit?'audit unavailable':'oldest')+': receiver '+sample.receiver+' ← donor '+sample.donor+' · source '+sample.source+' · age '+sample.age+' steps · direction ('+sample.direction.map(x=>x.toFixed(2)).join(', ')+') · retained'+(sample.fresh?' / fresh':'')+' RGB '+[sample.borrowed,sample.fresh].filter(Boolean).map(v=>v.map(x=>x.toPrecision(3)).join(', ')).join(' / ');
-    if(reuseInspection?.acquisitions)reuseText.textContent+=' · '+reuseInspection.acquisitions.length+' live acquisitions';
+    if(reuseInspection?.acquisitions){
+     const accepted=reuseInspection.acquisitions.length,rejected=reuseInspection.rejected.length;
+     reuseText.textContent+=' · '+(accepted+rejected)+' requested · '+accepted+' accepted · '+rejected+' rejected';
+    }
     const draw=reuseInspection?.draw;if(draw)reuseText.textContent+=' · '+draw.submitted.toLocaleString()+' particle–beam instances submitted across all beams ('+(draw.fallback?'capacity fallback':'compacted')+')';
    }
    for(const {key,input,row,role} of packetFields){
@@ -406,9 +409,9 @@ export default {
    controlRoot.append(seedVolume,residentStatus);syncResident(source().opticalParticleState());
    section('Packet illumination');
    if(isOblique(packetSettings.mode))root.prepend(controlRoot);
-   const explanation=document.createElement('p');explanation.textContent='Oblique history sums measured source groups from earlier steps. The neighbor comparison isolates one borrowed group. Fresh audits measure the same paths separately.';controlRoot.append(explanation);
+   const explanation=document.createElement('p');explanation.textContent='History sums measured groups. Comparison isolates one borrowed group. Each path costs a square of transverse samples.';controlRoot.append(explanation);
    for(const [key,label,choices] of [['mode','Lighting representation',[['material-packets','Current material packets'],['fine-reference','Fine material reference'],['oblique-reuse','Oblique neighbor comparison'],['oblique-history','Oblique source history']]],['reuseDisplay','Light on smoke',[['borrowed','Borrowed from neighbor'],['fresh','Fresh on the same connection'],['difference','Absolute difference']]],['view','Packet support view',[['off','Off'],['packets','Packet bounds'],['emission','Emission shapes'],['extinction','Extinction shapes']]]]){
-    const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('select');name.textContent=label;input.dataset.packetSetting=key;input.setAttribute('aria-label',label);for(const [value,label]of choices){const option=document.createElement('option');option.value=value;option.textContent=label;input.append(option);}row.style.cssText='display:grid;grid-template-columns:1fr 1.2fr;gap:12px;margin:8px 0';row.append(name,input);controlRoot.append(row);packetFields.push({key,input,row,role:key==='view'?'common':key==='reuseDisplay'?'audit':null});input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.value}).catch(e=>{error=e.message;sync();}));
+    const row=document.createElement('label'),name=document.createElement('span'),input=document.createElement('select');name.textContent=label;input.dataset.packetSetting=key;input.setAttribute('aria-label',label);for(const [value,label]of choices){const option=document.createElement('option');option.value=value;option.textContent=label;input.append(option);}row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin:8px 0';input.style.width='100%';row.append(name,input);controlRoot.append(row);packetFields.push({key,input,row,role:key==='view'?'common':key==='reuseDisplay'?'audit':null});input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.value}).catch(e=>{error=e.message;sync();}));
    }
    for(const [key,label,step,min,role] of [['enabled','Use packet illumination',null],
     ['freshAudit','Fresh audit (extra rays)',null,null,'reuse'],['rememberedSources','Sources remembered per receiver',1,1,'history'],['freshRays','Fresh rays per sim step',1,0,'history'],

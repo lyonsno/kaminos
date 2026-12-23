@@ -21,6 +21,7 @@ struct Setup {counts:vec4<u32>,scale:vec4<f32>,budget:vec4<u32>}
 @group(0) @binding(11) var<storage,read_write> result:array<vec4<f32>>;
 @group(0) @binding(12) var<storage,read_write> queries:array<Bundle>;
 const NONE=0xffffffffu;
+const REJECTED=0xfffffffeu;
 fn audited()->bool{return cfg.budget.z>0u;}
 fn stride()->u32{return select(1u,2u,audited());}
 fn valid(o:Observation,i:u32)->bool{
@@ -86,7 +87,8 @@ fn uncertainty(o:Observation,b:Bundle,g:Group)->f32{
  let turn=1.0-clamp(dot(direction,b.forward.xyz),-1.0,1.0);
  let shift=distance(b.origin.xyz,o.origin.xyz)+distance(g.center.xyz,o.endpoint.xyz);
  let span=max(cfg.scale.x,distance(g.center.xyz,b.origin.xyz));
- return age+change*2.0+turn+min(shift/span,2.0);
+ let relit=g.center.w>o.endpoint.w && all(o.value.xyz==vec3<f32>(0));
+ return age+change*select(2.0,3.0,relit)+turn+min(shift/span,2.0);
 }
 fn matches(o:Observation,r:u32,s:u32)->bool{
  return o.value.w>0 && o.ids.x==s && o.ids.y<cfg.counts.z &&
@@ -113,8 +115,10 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
  var displaced=0u;
  for(var j=0u;j<k;j++){
   let slot=r*k+j;let request=queries[slot];var s=request.ids.y;var b=request;
-  var retained=false;
-  for(var t=0u;t<k;t++){if(matches(prior[r*k+t],r,s)){retained=true;break;}}
+  var retained=false;var own:Observation;
+  for(var t=0u;t<k;t++){
+   let o=prior[r*k+t];if(matches(o,r,s)){retained=true;own=o;break;}
+  }
   while(!retained && displaced<k){
    let o=prior[r*k+displaced];displaced++;
    if(o.value.w<=0 || !matches(o,r,o.ids.x)){continue;}
@@ -122,19 +126,24 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
    for(var t=0u;t<k;t++){if(queries[r*k+t].ids.y==o.ids.x){wanted=true;break;}}
    if(wanted){continue;}
    let incumbent=directed(r,o.ids.x);
-   if(incumbent.weight.x>0){b=incumbent;s=o.ids.x;break;}
+   if(incumbent.weight.x>0){b=incumbent;s=o.ids.x;own=o;break;}
   }
   var row:Reading;row.ids=vec4<u32>(NONE,s,0,request.ids.y);
-  var own:Observation;
   if(s!=NONE){
    let g=groups[s];row.origin=b.origin;row.endpoint=g.center;
-   var best=3.402823e38;var urgency=0.0;
+   var best=3.402823e38;var urgency=0.0;var disagreement=0.0;
    for(var i=0u;i<cfg.counts.x;i++){
     if(centers[i].w<=0 || distance(centers[i].xyz,center.xyz)>center.w){continue;}
     for(var t=0u;t<k;t++){
      let o=prior[i*k+t];if(!matches(o,i,s)){continue;}
      let error=uncertainty(o,b,g);
-     if(i==r){own=o;urgency=error;}
+     if(i==r){urgency=error;}
+     // Compare unweighted measurements, not different receivers' angular
+     // weights. A newer, compatible dissenting path buys a recheck, not fill.
+     if(retained && o.ids.y>own.ids.y){
+      let scale=max(1e-8,length(o.value.xyz)+length(own.value.xyz));
+      disagreement=max(disagreement,distance(o.value.xyz,own.value.xyz)/(scale*(1.0+error)));
+     }
      let cost=error+select(0.5,0.0,i==r);
      if(cost<best){
       best=cost;row.ids.x=i;row.ids.z=cfg.counts.z-o.ids.y;
@@ -146,7 +155,8 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
    // Cold, uncovered paths first, then fill locally borrowed slots. Age
    // eventually outweighs changes in power or relative endpoint geometry.
    if(own.value.w==0){urgency=select(3.0,5.0,row.ids.x==NONE);}
-   queries[slot].weight.y=select(urgency,3.0,s!=request.ids.y);
+   queries[slot].weight.y=select(urgency+2.0*disagreement,3.0,s!=request.ids.y);
+   row.origin.w=disagreement;row.oldOrigin.w=queries[slot].weight.y;
   }
   // Only measured paths persist. A borrowed reading cannot reseed itself.
   if(cfg.budget.w!=0u){next[slot]=own;}
@@ -172,7 +182,7 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
 }
 @compute @workgroup_size(64) fn rememberHistory(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=cfg.counts.x*cfg.budget.x||picks[i]==NONE){return;}
- let b=queries[i];let m=means[picks[i]];if(m.w<=0){return;}
+ let b=queries[i];let m=means[picks[i]];if(m.w<=0){picks[i]=REJECTED;return;}
  var o:Observation;o.value=vec4<f32>(m.xyz/b.weight.x,m.w);
  o.ids=vec4<u32>(b.ids.y,cfg.counts.z,0,0);o.donorKey=rk[b.ids.x];o.sourceKey=sk[b.ids.y];
  o.origin=b.origin;o.endpoint=groups[b.ids.y].center;next[i]=o;
@@ -192,7 +202,7 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
  result[r]=vec4<f32>(sum,select(0.0,1.0,found&&(cfg.scale.z==0||complete)));
 }`;
 
-export function createObliqueComparison(device,retire){
+export function createObliqueComparison(device,retire,historyStep){
  const module=device.createShaderModule({label:'oblique receiver light',code:shader});
  const pipes={};let allocated=null,previousStep=null,cacheKey=null,identity=null,current=null;
  const pipe=entry=>pipes[entry]??=device.createComputePipeline({layout:'auto',compute:{module,entryPoint:entry}});
@@ -200,8 +210,14 @@ export function createObliqueComparison(device,retire){
   const p=pipe(entry),pass=encoder.beginComputePass({label:'oblique '+entry});
   pass.setPipeline(p);pass.setBindGroup(0,device.createBindGroup({layout:p.getBindGroupLayout(0),entries:bindings.map(([binding,buffer])=>({binding,resource:{buffer}}))}));pass.dispatchWorkgroups(Math.ceil(n/64));pass.end();
  }
- function release(){if(allocated)retire(Object.values(allocated));allocated=null;previousStep=null;cacheKey=null;identity=null;current=null;}
+ let pending=null;
+ function discard(){
+  if(pending&&allocated!==pending.buffers)retire(Object.values(pending.buffers));
+  pending=null;
+ }
+ function release(){discard();if(allocated)retire(Object.values(allocated));allocated=null;previousStep=null;cacheKey=null;identity=null;current=null;}
  return {
+  discard,
   prepare(s){const entries=s.mode==='oblique-history'?['chooseHistory','schedule','rememberHistory','resolveHistory']:['choose','remember','compare'];
    return Promise.all(entries.map(async entry=>{pipes[entry]=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:entry}});}));},
   plan(material,s){
@@ -210,21 +226,23 @@ export function createObliqueComparison(device,retire){
    if(slots*112>limit.maxStorageBufferBindingSize||slots*116+24>limit.maxBufferSize||Math.ceil(slots/64)>limit.maxComputeWorkgroupsPerDimension)throw Error('Oblique history exceeds effective GPU capacity');
    const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:s.reuseEvery,s.emitterStride,s.rayStride]);
    const reset=key!==cacheKey||step<previousStep,advance=reset||step!==previousStep;
-   const fresh=history?(advance?Math.min(slots,Math.floor(s.freshRays/(s.width*s.width))):0):s.receivers;
+   const spent=historyStep.epoch===material.identity.epoch&&historyStep.step===step;
+   const fresh=history?(advance&&!spent?Math.min(slots,Math.floor(s.freshRays/(s.width*s.width))):0):s.receivers;
    const audit=s.freshAudit?slots:0;
    return {history,k,slots,key,reset,advance,fresh,audit,count:fresh+audit};
   },
   begin(encoder,material,s,r,plan){
-   const n=s.receivers,{history,k,slots,key,reset,advance,fresh,audit}=plan;
-   if(!allocated||current.slots!==slots||current.history!==history||current.k!==k){release();
+   const n=s.receivers,{history,k,slots,reset,advance,fresh,audit}=plan;
+   let a=allocated;
+   if(!a||current.slots!==slots||current.history!==history||current.k!==k){
     const storage=size=>device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-    allocated={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),prior:storage(slots*80),next:storage(slots*80),picks:storage(slots*4),readings:storage(slots*112),result:storage(n*16)};
-    if(history)allocated.queries=storage(slots*96);
+    a={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),prior:storage(slots*80),next:storage(slots*80),picks:storage(slots*4),readings:storage(slots*112),result:storage(n*16)};
+    if(history)a.queries=storage(slots*96);
    }
-   const a=allocated,step=material.identity.step;
-   if(reset){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);cacheKey=key;}
+   const step=material.identity.step;
+   pending={buffers:a,plan,stamp:{...material.identity}};
+   if(reset){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);}
    else if(advance)encoder.copyBufferToBuffer(a.next,0,a.prior,0,a.next.size);
-   previousStep=step;identity={...material.identity};current=plan;
    const data=new ArrayBuffer(48),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance)],8);
    new Float32Array(data).set([material.domain.pitch,s.gain,['borrowed','fresh','difference'].indexOf(s.reuseDisplay),0],4);
    device.queue.writeBuffer(a.params,0,data);
@@ -237,15 +255,20 @@ export function createObliqueComparison(device,retire){
   },
   get bytes(){return allocated?Object.values(allocated).reduce((n,b)=>n+b.size,0):0;},
   finish(encoder,r,means,n){
-   const a=allocated;
-   if(current.history){
-    if(current.fresh)dispatch(encoder,'rememberHistory',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[7,a.picks],[8,means],[9,a.next],[12,a.queries]],current.slots);
+   const {buffers:a,plan,stamp}=pending;
+   if(plan.history){
+    if(plan.fresh)dispatch(encoder,'rememberHistory',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[7,a.picks],[8,means],[9,a.next],[12,a.queries]],plan.slots);
     // With no audit the means binding is unused, even on a zero-work hold.
     dispatch(encoder,'resolveHistory',[[0,a.params],[8,means??a.prior],[10,a.readings],[11,a.result]],n);
    }else{
     dispatch(encoder,'remember',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior],[6,r.bundles],[8,means],[9,a.next]],n);
     dispatch(encoder,'compare',[[0,a.params],[1,r.groups],[2,r.centers],[5,a.prior],[6,r.bundles],[7,a.picks],[8,means],[10,a.readings],[11,a.result]],n);
    }
+   // A discarded encoder never ran its clears, promotions or acquisitions.
+   // Publish the transition only after every transport pass encoded.
+   if(allocated&&a!==allocated)retire(Object.values(allocated));
+   allocated=a;cacheKey=plan.key;previousStep=stamp.step;identity=stamp;current=plan;pending=null;
+   if(plan.history){historyStep.epoch=stamp.epoch;historyStep.step=stamp.step;}
    return a.result;
   },
   async inspect(submission){
@@ -258,14 +281,17 @@ export function createObliqueComparison(device,retire){
     if(submission)e.copyBufferToBuffer(submission,0,read,offset,24);
     device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);
     const data=read.getMappedRange(),u=new Uint32Array(data,0,a.readings.size/4),f=new Float32Array(data);
-    const picks=new Uint32Array(data,a.readings.size,slots),rows=[],acquisitions=[];
+    const picks=new Uint32Array(data,a.readings.size,slots),rows=[],acquisitions=[],rejected=[];
     for(let i=0;i<u.length;i+=28){
      const xyz=j=>Array.from(f.subarray(i+j,i+j+3)),origin=xyz(4),end=xyz(8),delta=end.map((v,k)=>v-origin[k]);
      const slot=i/28,receiver=Math.floor(slot/k),valid=u[i]!==0xffffffff&&f[i+23]>0;
-     if(history&&picks[slot]!==0xffffffff)acquisitions.push({receiver,source:u[i+3]});
-     rows.push({receiver,valid,donor:valid?u[i]:null,source:valid?u[i+1]:null,age:valid?u[i+2]:null,origin,end,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:audit&&f[i+27]>0?xyz(24):null});
+     if(history&&picks[slot]!==0xffffffff){
+      (picks[slot]===0xfffffffe?rejected:acquisitions).push({receiver,source:u[i+3]});
+     }
+     rows.push({receiver,valid,donor:valid?u[i]:null,source:valid?u[i+1]:null,age:valid?u[i+2]:null,origin,end,sourceActivity:f[i+11],measuredActivity:f[i+19],disagreement:history?f[i+7]:null,priority:history?f[i+15]:null,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:audit&&f[i+27]>0?xyz(24):null});
     }
-    const d=new Uint32Array(data,offset,6);return {available:true,identity:stamp,rows,acquisitions:history?acquisitions:null,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};
+    const d=new Uint32Array(data,offset,6);
+    return {available:true,identity:stamp,rows,acquisitions:history?acquisitions:null,rejected:history?rejected:null,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};
    }finally{read.destroy();}
   },dispose:release
  };
