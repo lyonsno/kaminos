@@ -26,24 +26,34 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  };
  const run=action=>Promise.resolve().then(action).catch(error=>{report((error.mutationApplied===true?'Change applied; ':'')+error.message);render(readUi());});
  function listen(target,type,fn,options){target?.addEventListener(type,fn,options);stops.push(()=>target?.removeEventListener(type,fn,options));}
+ // A status or history update retains the last object projection. Keep
+ // its rows (and keyboard focus) until the outliner actually changes.
+ let outline=null,objectRows,byId=new Map();
  function render(ui){
   if(closed)return;
   const objects=ui?.objects??[],selection=ui?.selection??{ids:[],activeId:null};
   if(empty)empty.style.display=objects.length?'none':'';
-  if(list){list.replaceChildren();
+  if(objectRows!==objects){
+   objectRows=objects;byId=new Map(objects.map(row=>[row.id,row]));
+  }
+  if(list&&(!outline||outline.objects!==objects||outline.groups!==ui?.groups||outline.fields!==ui?.fields||outline.selection!==selection)){
+   outline={objects,groups:ui?.groups,fields:ui?.fields,selection};
+   const byKind={object:byId,group:new Map(ui?.groups?.map(row=>[row.id,row])),field:new Map(ui?.fields?.map(row=>[row.id,row]))};
+   const selectedIds=new Set(selection.ids);
+   list.replaceChildren();
    for(const row of visibleOutlineRows(buildSceneOutline({objects,groups:ui?.groups??[],fields:ui?.fields??[],emitterFields:{'flame-emitter':'flame-field','local-liquid-emitter':'water-field'}}),collapsed)){
     const id=row.kind==='group'?'@group:'+row.id:row.id;
-    const record=row.kind==='object'?objects.find(e=>e.id===row.id):row.kind==='group'?ui.groups.find(e=>e.id===row.id):ui.fields.find(e=>e.id===row.id);
-    const item=document.createElement('div');item.className='scene-object-row'+(selection.activeId===id?' active':selection.ids.includes(id)?' selected':'');item.dataset.sceneWorkerItemId=id;if(row.kind==='object')item.dataset.sceneObjectId=id;else if(row.kind==='group')item.dataset.sceneGroupId=row.id;item.tabIndex=0;item.setAttribute('role','button');item.setAttribute('aria-pressed',String(selection.ids.includes(id)));item.style.paddingLeft=(8+row.depth*16)+'px';
+    const record=byKind[row.kind].get(row.id);
+    const item=document.createElement('div');item.className='scene-object-row'+(selection.activeId===id?' active':selectedIds.has(id)?' selected':'');item.dataset.sceneWorkerItemId=id;if(row.kind==='object')item.dataset.sceneObjectId=id;else if(row.kind==='group')item.dataset.sceneGroupId=row.id;item.tabIndex=0;item.setAttribute('role','button');item.setAttribute('aria-pressed',String(selectedIds.has(id)));item.style.paddingLeft=(8+row.depth*16)+'px';
     const leading=document.createElement('span');item.appendChild(leading);
-    if(row.childCount){const toggle=document.createElement('button');toggle.type='button';toggle.className='scene-outline-toggle';toggle.textContent=row.collapsed?'▸':'▾';toggle.setAttribute('aria-label',(row.collapsed?'Expand ':'Collapse ')+(record?.label??id));toggle.setAttribute('aria-expanded',String(!row.collapsed));toggle.onclick=event=>{event.stopPropagation();collapsed.has(row.key)?collapsed.delete(row.key):collapsed.add(row.key);render(readUi());};leading.appendChild(toggle);}
+    if(row.childCount){const toggle=document.createElement('button');toggle.type='button';toggle.className='scene-outline-toggle';toggle.textContent=row.collapsed?'▸':'▾';toggle.setAttribute('aria-label',(row.collapsed?'Expand ':'Collapse ')+(record?.label??id));toggle.setAttribute('aria-expanded',String(!row.collapsed));toggle.onclick=event=>{event.stopPropagation();collapsed.has(row.key)?collapsed.delete(row.key):collapsed.add(row.key);outline=null;render(readUi());};leading.appendChild(toggle);}
     else {const spacer=document.createElement('span');spacer.className='scene-outline-toggle-space';spacer.setAttribute('aria-hidden','true');leading.appendChild(spacer);}
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
     const select=event=>{const previous=readUi()?.selection?.ids??[];const ids=event.shiftKey?(previous.includes(id)?previous.filter(value=>value!==id):[...previous,id]):[id];void run(()=>call('scene.select',{ids,activeId:ids.includes(id)?id:ids.at(-1)??null}));};
     item.onclick=select;item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
    }
   }
-  const selected=selection.ids.length===1?objects.find(row=>row.id===selection.activeId):null;
+  const selected=selection.ids.length===1?byId.get(selection.activeId):null;
   if(inspector){inspector.hidden=false;inspector.dataset.selectedObjectId=selected?.id??'';inspector.dataset.selectionCount=String(selection.ids.length);}
   const selectedFlameField=selection.ids.length===1&&selection.activeId==='flame-field'&&ui?.fields?.some(row=>row.id==='flame-field');
   if(fields)fields.hidden=!selected;if(none){none.hidden=!!selected||!!selectedFlameField;none.textContent=selection.ids.length?'Choose one source or mesh to edit its transform':'No object selected';}
@@ -59,7 +69,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   }
   const groupButton=document.getElementById('authoring-group-selection');
   if(groupButton){
-   groupButton.disabled=editingBusy||!selection.ids.length||!selection.ids.every(id=>objects.some(row=>row.id===id&&!row.groupId));
+   groupButton.disabled=editingBusy||!selection.ids.length||!selection.ids.every(id=>byId.has(id)&&!byId.get(id).groupId);
    groupButton.title='Group selected objects';
    groupButton.onclick=()=>{groupButton.blur();void run(group);};
   }

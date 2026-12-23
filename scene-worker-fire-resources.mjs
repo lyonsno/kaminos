@@ -1,3 +1,4 @@
+import {createSceneColliderCollection} from './scene-collider.mjs';
 import {opticalParticleSettings} from './volume-optical-particles.mjs';
 import {prepareFirstFlame,newWaterSource,checkWaterInsertion} from './scene-worker-sources.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
@@ -46,6 +47,25 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  const loader=settingsLoader??createSceneWorkerFireSettingsLoader({definitions,fetch:request,mappingOptions:next=>({route:routeValues(readFlameControls()),params:url.searchParams,lightFieldParams:route(next)})});
  const check=ctx=>{ctx.assertCurrent();if(retiring)throw Error('Fire resources are retiring');};
  const records=()=>ordinary.workingScene.objects.filter(row=>row.type===FLAME_EMITTER_TYPE).map(row=>ordinary.authored.records.serialize(row));
+ const colliders=createSceneColliderCollection(THREE,{giProxies:()=>ordinary.giProxies,beautyLods:()=>ordinary.beautyLods});
+ const collisionEnabled=()=>plan?.fireDomain?.simulation.collision??(plan?.composition?.route?.volume_collision==='kiln');
+ function colliderOptions(){
+  return {grid:readFlameControls().resolution,domainScale:plan?.flameDomainScale??1};
+ }
+ function getSceneCollision(){
+  return collisionEnabled()?colliders.update(ordinary.workingScene.objects,colliderOptions()):null;
+ }
+ async function prepareCollision(ctx){
+  if(!collisionEnabled())return;
+  await colliders.prepare(ordinary.workingScene.objects,colliderOptions());
+  check(ctx);
+ }
+ // The domain switch is authoritative, including a saved explicit off.
+ function savedComposition(){
+  const composition=plan?.composition;
+  if(!composition||!plan.fireDomain||collisionEnabled()===(composition.route?.volume_collision==='kiln'))return composition??null;
+  return {...composition,route:{...composition.route,volume_collision:collisionEnabled()?'kiln':'off'}};
+ }
  const waterFeature=createAuthoredWaterFeature({services:()=>({renderer:renderResources.renderer,scene,camera,pipeline:ordinary.lighting.renderPipeline,device:readGpu().device,
    readColliders:()=>ordinary.workingScene.objects,decorateOutput:node=>ordinary.decorateOutput(node),
    getDisplayPolicy:()=>({rawOutput:ordinary.output.rawSceneOutput,cameraState:ordinary.output.sceneEmissiveCamera&&(ordinary.readSettings().gi.mode==='gtao'||ordinary.readSettings().gi.view==='scene')?ordinary.output.sceneEmissiveCamera.debugState():{effective:false}})}),
@@ -380,6 +400,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   releaseParticles();
   await volume.setActive(false);
   await releaseRadiance();
+  colliders.clear();
+  for(const row of ordinary.workingScene.objects)if(row.collision)row.collision=null;
   volume.setSceneCompositionPresentation(false);
   ({plan,prepared,documentData,rendering}=dormant);
   if(dormant.controls)applyFlameControls(dormant.controls,ctx);
@@ -391,7 +413,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    if(type===LOCAL_LIQUID_EMITTER_TYPE)return {setup:structuredClone(waterFeature.setup)};
    if(!prepared||!plan?.composition||plan.hasVolumePrimitiveScene||url.searchParams.get('kaminos_volume_smoke')==='1')throw Error('This fire field has independent volume inputs');
    const {composition,flameDomainScale,flameDomainTranslation,flameDomainFollowSource,flameWorldFrame,opticalParticleSetup}=shell.authoring.capture();
-   return structuredClone({composition,flameDomainScale,flameDomainTranslation,flameDomainFollowSource,flameWorldFrame,
+   const memberships=ordinary.workingScene.objects.filter(row=>row.collision).map(row=>({id:row.id,collision:row.collision}));
+   return structuredClone({composition,memberships,flameDomainScale,flameDomainTranslation,flameDomainFollowSource,flameWorldFrame,
     opticalParticleSetup,rendering,values:{...prepared,source:prepared.source?{presetId:prepared.source.presetId}:null}});
   },
   async prepare(input,ctx){
@@ -421,7 +444,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      documentData={...documentData,composition:next.composition,opticalParticleSetup:field.opticalParticleSetup};
      volume.setSceneCompositionPresentation(true);
      accept(documentData,next,field.values,ctx,field.rendering);
-     configure();await volume.setActive(ordinary.visible('flame-field'));check(ctx);await mount(ctx);restoreParticles(field.opticalParticleSetup);
+     for(const member of field.memberships??[]){
+      const row=ordinary.workingScene.objects.find(entry=>entry.id===member.id);
+      if(!row)throw Error('Missing fire obstacle: '+member.id);
+      row.collision=structuredClone(member.collision);
+     }
+     configure();await prepareCollision(ctx);await volume.setActive(ordinary.visible('flame-field'));check(ctx);await mount(ctx);restoreParticles(field.opticalParticleSetup);
     }
    }catch(error){await stopField(record.type,ctx);throw error;}
    finally{startingSource=null;}
@@ -443,7 +471,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  };
  const shell={
   get initialVolumeActive(){return !payload.admission?.data&&present();},
-  get volumeOptions(){return {transparentCanvas:Boolean(plan?.composition),externalProductTransform:{translate:plan?.flameDomainTranslation??[0,0,0],scale:plan?.flameDomainScale??1},
+  get volumeOptions(){return {getSceneCollision,transparentCanvas:Boolean(plan?.composition),externalProductTransform:{translate:plan?.flameDomainTranslation??[0,0,0],scale:plan?.flameDomainScale??1},
    getSceneDepth:()=>ordinary.frames.depth({enabled:route().get('volume_light_field_scene_depth')==='1',held:retiring})};},
   async initialize(ctx){check(ctx);if(payload.admission?.data){const data=payload.admission.data;const next=planSceneRestore(data,{allowEmpty:true});shell.document.assertSupported(data,next);const values=await loader.prepare(next,ctx);accept(data,next,values,ctx);}},
   async prepareVolume({volume:next,context}){check(context);if(volume!==next){configured=null;sourceSignature=null;}volume=next;configure();},
@@ -500,11 +528,11 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
     if(data.backdrop===true)throw Error('Backdrop presentation is not mounted in this worker constructor');
     if(next.localLiquid){const sources=(next.objects??[]).filter(row=>row.type===LOCAL_LIQUID_EMITTER_TYPE);if(!sources.length)throw Error('Water simulation requires an authored source');for(const source of sources)assertWaterRecord(source);}
     if(next.sceneCamera?.activeId)throw Error('Output-camera presentation is not mounted yet');
-    if(next.fireDomain?.simulation.collision||next.composition?.route?.volume_collision==='kiln')throw Error('Fire geometry collision preparation is not mounted yet');
    },prepareDocument,
    async beforeReplace(data,next,meta){check(meta.context);const cached=preparedDocuments.get(next);if(!cached)throw Error('Scene fire settings were not prepared');if(volume)releaseParticles();if(volume)await volume.setActive(false);await releaseRadiance();check(meta.context);if(volume)volume.setSceneCompositionPresentation(Boolean(next.composition));
+    colliders.clear();
     accept(data,next,cached.values,meta.context,cached.rendering);priorFire=null;waterSignature=null;waterFeature.clear();waterFeature.setup=structuredClone(cached.waterSetup);waterPreview=false;documentData=null;configured=null;sourceSignature=null;return {};},
-   async afterReplace(data,next,meta){check(meta.context);documentData=data;plan=next;configure();if(volume){await volume.setActive(present()&&ordinary.visible('flame-field'));check(meta.context);await mount(meta.context);restoreParticles(data.opticalParticleSetup);}if(waterFeature.setup)await waterOperation(meta.context,()=>waterFeature.restore());},
+   async afterReplace(data,next,meta){check(meta.context);documentData=data;plan=next;configure();await prepareCollision(meta.context);if(volume){await volume.setActive(present()&&ordinary.visible('flame-field'));check(meta.context);await mount(meta.context);restoreParticles(data.opticalParticleSetup);}if(waterFeature.setup)await waterOperation(meta.context,()=>waterFeature.restore());},
   },
   membership:{domains:{[LOCAL_LIQUID_EMITTER_TYPE]:{removed(entry){
    if(entry.localLiquidEmitter.mode==='finite_drop')syncDropPreviews();
@@ -522,7 +550,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    },
    capture(){
     if(prepared&&Object.entries(prepared.controls).some(([key,value])=>JSON.stringify(readFlameControls()[key])!==JSON.stringify(value)))throw Error('Fire controls changed outside the saved settings owner; saving would lose those changes');
-    return {...(recoveryState?.particles?{opticalParticleSetup:recoveryState.particles}:captureParticles()),composition:plan?.composition??null,fireSettings:prepared?.settings??null,volumePrimitives:plan?.volumePrimitives,
+    return {...(recoveryState?.particles?{opticalParticleSetup:recoveryState.particles}:captureParticles()),composition:savedComposition(),fireSettings:prepared?.settings??null,volumePrimitives:plan?.volumePrimitives,
      flameDomainTranslation:plan?.flameDomainTranslation,flameDomainScale:plan?.flameDomainScale??1,flameDomainFollowSource:plan?.flameDomainFollowSource??true,
      flameWorldFrame:recoveryState?.world??volume?.worldFrame?.()??plan?.flameWorldFrame??null,localLiquid:waterFeature.setup,postprocessing:{fireLighting:structuredClone(rendering)}};
    },
@@ -548,13 +576,18 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    'water.reset'(_input,ctx){check(ctx);if(!waterFeature.setup)throw Error('Add a water source');waterSignature=null;waterFeature.reset();syncTransport();return {ui:{water:readWater()}};},
   },
   commands:{'fire.grid'(_input,ctx){check(ctx);return fireInspector.grid();},
+   async 'fire.sampleCollision'(_input,ctx){
+    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
+    const {status,runtime}=await volume.sampleSceneCollisionMask();check(ctx);
+    return {status,runtime};
+   },
    'fire.liveLighting'(_input,ctx){check(ctx);return radiance?.liveLightingState?.()??null;},
    'fire.readOpticalParticles'(_input,ctx){
    check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
    const {effective,reason}=volume.opticalParticleState();
    return {settings:volume.opticalParticleSettings(),sceneOwnsSetup:Boolean(documentData?.opticalParticleSetup),effective,reason,generation:ordinary.workingScene.generation};
   },'fire.inspect'({id},ctx){check(ctx);return fireInspector.inspect(id);},'water.release'(_input,ctx){return waterOperation(ctx,()=>waterFeature.release());},'water.read'(_input,ctx){check(ctx);return readWater();},'fire.read'(_input,ctx){check(ctx);return {active:Boolean(volume?.isActive()),present:present(),source:prepared?.source?{presetId:prepared.source.presetId}:null,lighting:structuredClone(lightingStatus)};}},
-  async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)releaseParticles();if(volume)await volume.setActive(false);await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
+  async retire(ctx){ctx.assertCurrent();retiring=true;if(volume)releaseParticles();if(volume)await volume.setActive(false);colliders.clear();await colliders.whenIdle();await releaseRadiance();for(const owner of receiverOwners){await owner.dispose();receiverOwners.delete(owner);}for(const object of pendingHandles){object.removeFromParent();object.traverse(node=>{node.geometry?.dispose();for(const material of [].concat(node.material??[]))material.dispose();});pendingHandles.delete(object);}waterSignature=null;waterFeature.clear();volume=null;},
  };
  return shell;
 }

@@ -89,7 +89,7 @@ test('a failed runtime configuration request is shared, then retried on the next
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const guardSource = readFileSync(new URL('../startup-veil-guard.js', import.meta.url), 'utf8');
-function guardWorld({fetchImpl,hash=''} = {}) {
+function guardWorld({fetchImpl,hash='',search=''} = {}) {
   const listeners = {};
   const classes = new Set(['kaminos-starting']);
   const veil = {textContent: 'Starting Kaminos…', removed: false, children: [], style: {}, remove() { this.removed = true; }, append(node) { this.children.push(node); }};
@@ -104,7 +104,7 @@ function guardWorld({fetchImpl,hash=''} = {}) {
     getElementById: id => id==='kaminos-startup-veil'?(!veil.removed?veil:null):nodes[id.replace('kaminos-startup-','')]??null,
     createElement: () => ({textContent: '', addEventListener(type, fn) { this.onclick = fn; }}),
   };
-  const window = {document, URLSearchParams,location:{hash}, addEventListener: (type, fn) => { listeners[type] = fn; }, setTimeout: (fn, ms) => {const timer={fn,ms,cancelled:false};timers.push(timer);return timer;},clearTimeout: timer=>{if(timer)timer.cancelled=true;},performance:{now:()=>clock},
+  const window = {document, URLSearchParams,location:{hash,search}, addEventListener: (type, fn) => { listeners[type] = fn; }, setTimeout: (fn, ms) => {const timer={fn,ms,cancelled:false};timers.push(timer);return timer;},clearTimeout: timer=>{if(timer)timer.cancelled=true;},performance:{now:()=>clock},
     fetch: fetchImpl || (async () => ({ok: true, json: async () => ({sam3: null})}))};
   window.window = window;
   vm.runInNewContext(guardSource, window);
@@ -226,4 +226,11 @@ test('head downloads the named scene body while application modules are still un
 test('head scene refusal remains rejected for admission without unhandled rejection during module loading',async()=>{
  const world=guardWorld({hash:'#scene=missing.kaminos.json',fetchImpl:async url=>({ok:!url.includes('root=scenes'),text:async()=>'{}',json:async()=>({})})});
  assert.ok(world.window.__kaminosEarlySceneText,'the failed request must remain available for the real admission path');await assert.rejects(world.window.__kaminosEarlySceneText.text,/Scene unavailable: missing/);
+});
+
+test('worker startup starts the saved scene download early and passes its bytes without decoding them on the page',async()=>{
+ const body=new Blob(['{"version":11}']);
+ const world=guardWorld({hash:'#scene=shrine%20one.kaminos.json',search:'?scene_worker=1',fetchImpl:async()=>({ok:true,blob:async()=>body,json:async()=>({}),text:()=>assert.fail('decoded the saved scene on the page')})});
+ assert.equal(await world.window.__kaminosEarlySceneBlob?.body,body);
+ assert.equal(world.window.__kaminosEarlySceneText,undefined);
 });

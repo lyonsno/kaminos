@@ -65,3 +65,51 @@ test('Add sends current camera and kind to the worker and returns accepted ident
   assert.deepEqual(calls,[{op:'scene.addObject',input:{kind:'box',camera}}]);
  }finally{f.editor.dispose();}
 });
+
+function domNode(){
+ return {style:{},children:[],dataset:{},attributes:{},append(...items){this.children.push(...items);},
+  appendChild(item){this.append(item);return item;},replaceChildren(...items){this.children=items;},
+  setAttribute(name,value){this.attributes[name]=value;},remove(){}};
+}
+test('worker status and pending edits keep outliner focus while actual scene and collapse changes refresh rows',()=>{
+ const list=domNode(),group=domNode();
+ const document={getElementById:id=>id==='scene-object-list'?list:id==='authoring-group-selection'?group:null,createElement:domNode,querySelectorAll:()=>[]};
+ let ui={objects:[{id:'a',label:'A',type:'glb'},{id:'b',label:'B',type:'glb'}],selection:{ids:['a','b'],activeId:'a'}};
+ const {editor}=fixture(()=>{},{document,readUi:()=>ui});
+ try{
+  editor.render(ui);
+  const first=list.children[0];
+  assert.equal(first.attributes['aria-pressed'],'true');
+  assert.equal(group.disabled,false);
+  editor.render({...ui,history:{undoCount:1}});
+  assert.ok(list.children[0]===first,'history-only change discarded the focused object row');
+  ui={...ui,groups:[{id:'pair',label:'Pair',objectIds:['a','b']}],objects:ui.objects.map(row=>({...row,groupId:'pair'}))};
+  editor.render(ui);assert.equal(group.disabled,true);assert.equal(list.children.length,3);
+  assert.equal(list.children[0].dataset.sceneGroupId,'pair');
+  list.children[0].children[0].children[0].onclick({stopPropagation(){}});
+  assert.equal(list.children.length,1);
+  list.children[0].children[0].children[0].onclick({stopPropagation(){}});
+  assert.equal(list.children.length,3);
+  editor.render({...ui,selection:{ids:[],activeId:null}});
+  assert.equal(list.children[1].attributes['aria-pressed'],'false');
+ }finally{editor.dispose();}
+});
+test('water tick updates leave the object list alone until a new projection arrives',async()=>{
+ const {mountSceneWorkerWaterControls}=await import('../scene-worker-water-controls.mjs');
+ const root=domNode(),section=domNode(),document={getElementById:id=>id==='water-simulation-property-slot'?root:section,createElement:domNode};
+ let reads=0;
+ const objects=[{id:'tap',get type(){reads++;return 'local-liquid-emitter';}}];
+ const selection={ids:['tap'],activeId:'tap'};
+ const tick=step=>({objects,selection,water:{present:true,simulationMounted:true,host:{clock:{step}}}});
+ const panel=mountSceneWorkerWaterControls({document,page:{},readUi:()=>null});
+ try{
+  panel.render({...tick(0),water:{present:false}});assert.equal(reads,0,'no water field needs no object scan');
+  panel.render(tick(1));assert.equal(section.hidden,false);
+  const before=reads;
+  panel.render(tick(2));assert.equal(reads,before,'an advancing clock rescanned scene objects');
+  assert.match(root.children[0].children[1].textContent,/tick 2$/);
+  panel.render({...tick(3),selection:{ids:[]}});assert.equal(section.hidden,true);
+  panel.render({...tick(4),objects:[{id:'tap',type:'glb'}]});assert.equal(section.hidden,true);
+  panel.render({...tick(5),selection:{ids:['water-field']}});assert.equal(section.hidden,false);
+ }finally{panel.dispose();}
+});

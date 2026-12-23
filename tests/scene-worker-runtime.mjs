@@ -230,3 +230,23 @@ test('device recovery retains the scene and admits a frame only on the replaceme
  assert.equal((await runtime.requestFrame({},ctx,()=>runtime.frame({},ctx))).result.flameDrawn,true);
  await runtime.retire(ctx);
 });
+
+test('saved scene bytes are decoded in the worker before domain preparation and invalid input fails before GPU acquisition',async()=>{
+ const f=fixture(),data={objects:[{id:'kiln'}]};
+ f.payload.admission={sceneFile:'kiln.kaminos.json',body:new Blob([JSON.stringify(data)])};
+ const create=f.options.createSceneResources;
+ let received;
+ f.options.createSceneResources=input=>{received=input.payload.admission;return create(input);};
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ assert.deepEqual(received.data,data);
+ assert.equal(received.sceneFile,'kiln.kaminos.json');
+ assert.equal(received.body,undefined);
+ await runtime.retire(f.context);
+ for(const body of ['{','null','false']){
+  const bad=fixture();
+  bad.payload.admission={sceneFile:'broken.kaminos.json',body:new Blob([body])};
+  await assert.rejects(factory(bad.options)({payload:bad.payload,lifecycle:{}}).initialize(bad.context),/broken.kaminos.json/);
+  assert.deepEqual(bad.calls,[]);
+ }
+});

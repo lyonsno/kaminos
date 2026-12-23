@@ -117,6 +117,17 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    get host(){return appHost;},get commands(){return commands;},get foregroundCommands(){return foregroundCommands;},
    async initialize(ctx){
     if(started)throw Error('scene worker runtime initialization already attempted');started=true;ctx.assertCurrent();
+    // Consume the original download in this worker, before creating a GPU owner.
+    const admission=payload.admission;
+    if(admission?.body!=null||admission?.sceneFile&&admission.data==null){
+     const {body,sceneFile}=admission;
+     if(!(body instanceof Blob)||admission.data!=null)throw Error('Expected saved scene bytes for '+sceneFile);
+     const text=await body.text();ctx.assertCurrent();
+     let data;
+     try{data=JSON.parse(text);}catch(error){throw Error('Invalid saved scene '+sceneFile+': '+error.message);}
+     if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid saved scene '+sceneFile);
+     payload={...payload,admission:{sceneFile,data}};
+    }
     const api=services.requestDevice&&services.createVolume?null:await import('./volume-core.js');
     const kit=services.kit??{createWebGpuForegroundService,
      createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};

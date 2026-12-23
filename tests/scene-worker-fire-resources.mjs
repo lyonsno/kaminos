@@ -372,3 +372,41 @@ test('GPU replacement preserves live Workbench particle changes on a scene witho
  assert.deepEqual(replacement.opticalParticleSettings(),{enabled:true,pixelFloor:2.25});
  await f.resources.retire(f.ctx);
 });
+test('worker collision is the authored mesh in its current pose and can be sampled without sending the cell array to the editor',async()=>{
+ const f=fixture({route:{volume_collision:'kiln'}});
+ const mesh=new THREE.Mesh(new THREE.BoxGeometry());
+ const row={id:'stock-kiln',type:'glb',object:mesh,collision:{domainId:'flame-field',enabled:true}};
+ f.ordinary.workingScene.objects.push(row);
+ await f.resources.initialize(f.ctx);
+ await f.resources.prepareVolume({volume:f.volume,context:f.ctx});
+ await f.resources.document.afterReplace(f.document,f.plan,{context:f.ctx});
+ const {getSceneCollision}=f.resources.volumeOptions;
+ f.volume.debugState=()=>assert.fail('ordinary collision refresh copied diagnostic state');
+ assert.deepEqual(getSceneCollision().memberIds,[row.id]);
+ mesh.position.set(2,3,4);
+ assert.deepEqual(new THREE.Box3().setFromObject(getSceneCollision().object).getCenter(new THREE.Vector3()).toArray(),[2,3,4]);
+ const runtime={effective:'mesh-voxel-solid',solidCellCount:1};
+ f.volume.sampleSceneCollisionMask=async()=>({status:'sampled',runtime,cells:new Uint8Array([1])});
+ assert.deepEqual(await f.resources.commands['fire.sampleCollision']({},f.ctx),{status:'sampled',runtime});
+ assert.equal(f.resources.authoring.capture().composition.route.volume_collision,'kiln');
+ row.collision.enabled=false;
+ assert.equal(getSceneCollision(),null);
+ await f.resources.retire(f.ctx);
+});
+test('disabled fire collision does not contribute solids even with an enrolled mesh',async()=>{
+ const f=fixture({route:{volume_collision:'off'}});
+ f.ordinary.workingScene.objects.push({id:'kiln',type:'glb',object:new THREE.Mesh(new THREE.BoxGeometry()),collision:{domainId:'flame-field',enabled:true}});
+ await f.resources.initialize(f.ctx);
+ assert.equal(f.resources.volumeOptions.getSceneCollision(),null);
+ await f.resources.retire(f.ctx);
+});
+
+test('the explicit domain collision switch wins when the legacy composition disagrees and saves the resolved switch',async()=>{
+ const f=fixture({route:{volume_collision:'kiln'}});
+ f.document.objects.find(o=>o.type==='simulation-domain').simulation.collision=false;
+ f.ordinary.workingScene.objects.push({id:'kiln',type:'glb',object:new THREE.Mesh(new THREE.BoxGeometry()),collision:{domainId:'flame-field',enabled:true}});
+ await f.resources.initialize(f.ctx);
+ assert.equal(f.resources.volumeOptions.getSceneCollision(),null);
+ assert.equal(f.resources.authoring.capture().composition.route.volume_collision,'off');
+ await f.resources.retire(f.ctx);
+});

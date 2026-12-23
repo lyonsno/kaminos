@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 const module=await import('../scene-worker-page-bootstrap.mjs').catch(error=>{if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;return {};});
 test('a worker initialize acknowledgement cannot impersonate applied saved scene or preferences',()=>{
  assert.equal(typeof module.assertSceneWorkerStartup,'function');
+ assert.throws(()=>module.assertSceneWorkerStartup({}, {admission:{sceneFile:'one.kaminos.json',body:new Blob(['{}'])}}),/saved scene/);
  const admission={data:{objects:[{id:'authored'}]},plan:{}};
  assert.throws(()=>module.assertSceneWorkerStartup({}, {admission,preferences:{studioLook:'default'}}),/saved scene/);
  assert.throws(()=>module.assertSceneWorkerStartup({output:{ui:{initialization:{sceneApplied:true}}}}, {admission,preferences:{studioLook:'default'}}),/preferences/);

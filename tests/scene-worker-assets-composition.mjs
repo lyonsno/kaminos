@@ -6,16 +6,20 @@ import {readFile} from 'node:fs/promises';
 test('actual worker entry mounts the shared drawer before its header can use the legacy tab fallback',async()=>{
  const source=await readFile(new URL('../scene-worker-page-entry.mjs',import.meta.url),'utf8');
  const entry=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
- let opened=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let generationReads=0;let mounted=0,started=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
+ let opened=null;const assets={open(mode){opened=mode;},close(){},panel:()=>({open:false,mode:'browse'})};let generationReads=0;let mounted=0,started=0,addMenu=0;const tab={dataset:{tab:'generate'},classList:{toggle(){}},addEventListener(_type,fn){this.click=fn;}};
  const owner={image:{refresh:async()=>{generationReads++;}},editor:{edits:{},select(){}},start:async()=>{started++;},frameSelected(){}};
  const doc={createElement:()=>({before(){}}),querySelector:()=>({before(){}}),body:{classList:{add(){}}},getElementById:()=>({addEventListener(){},before(){}}),querySelectorAll:selector=>selector==='.tab'?[tab]:[]};
  const win={location:{hash:'',search:''},addEventListener(){}};
  const dependencies={mountWorkerGridEditor:()=>({dispose(){}}),installOwnerExperimentEntry:async()=>({}),readOwnerExperimentAddress:()=>({}),installWorkerPlacement(){},mountSceneWorkerPage:()=>owner,createUserPreferences:()=>({load:async()=>null}),
   initializeVolumeCockpitLayout:async()=>({}),installAuthoringWorkspace:()=>({setWorkbenchInspector(){}}),
+  installWorkerAddMenu:({owner:actual,assets:drawer})=>{
+   assert.equal(actual,owner);assert.equal(drawer,assets);assert.equal(started,0);addMenu++;return {dispose(){}};
+  },
   installSceneWorkerAssetsDrawer:({owner:actual})=>{assert.equal(actual,owner);mounted++;return assets;},
   settleStartupVeil:(_doc,promise)=>promise,THREE:{},OrbitControls:function(){},installSceneNavigation(){},frameBox(){}};
  const start=new Function(...Object.keys(dependencies),entry+';return startSceneWorkerPage;')(...Object.values(dependencies));
  await start({document:doc,window:win});
+ assert.equal(addMenu,1);
  assert.equal(generationReads,0,"scene startup must leave generation idle");
  assert.equal(mounted,1,'the actual worker page must install its shared Assets/Generate drawer');
  assert.equal(win.kaminosAssets,assets);assert.equal(started,1);tab.click();assert.equal(opened,'generate','legacy Workbench Generate must reach the shared bottom drawer too');

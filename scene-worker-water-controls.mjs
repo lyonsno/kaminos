@@ -7,6 +7,7 @@ export function mountSceneWorkerWaterControls({document,page,readUi,report=()=>{
  actions.className='authoring-actions';status.className='hint';status.setAttribute('role','status');error.setAttribute('role','alert');
  node.dataset.sceneWorkerWaterControls='';node.append(actions,status,error);root.append(node);
  let busy=false,closed=false;
+ let objects,selection,selected=false;
  const buttons={};
  async function run(operation,input){
   if(closed||busy)return;busy=true;error.textContent='';render(readUi());
@@ -20,12 +21,25 @@ export function mountSceneWorkerWaterControls({document,page,readUi,report=()=>{
  ]){const button=document.createElement('button');button.type='button';button.className='btn';button.dataset.workerWaterAction=name;button.textContent=label;button.onclick=action;actions.append(button);buttons[name]=button;}
  function render(ui){
   if(closed)return;
-  const water=ui?.water,ids=ui?.selection?.ids??[],selected=ids.includes('water-field')||ui?.objects?.some(row=>row.type==='local-liquid-emitter'&&ids.includes(row.id));
-  section.hidden=!(water?.present&&selected);
-  for(const button of Object.values(buttons))button.disabled=busy||!water?.present;
-  buttons.play.textContent=water?.simulationMounted&&!water.paused?'Pause':'Play';
+  const water=ui?.water;
+  // Worker patches replace selection and object arrays. Clock-only updates
+  // retain both, so an MLS tick never needs to walk the scene.
+  if(!water?.present){
+   objects=selection=undefined;selected=false;
+  }else if(objects!==ui.objects||selection!==ui.selection){
+   objects=ui.objects;selection=ui.selection;
+   const ids=new Set(selection?.ids);
+   selected=ids.has('water-field')||Boolean(ids.size&&objects?.some(row=>row.type==='local-liquid-emitter'&&ids.has(row.id)));
+  }
+  const hidden=!selected;
+  if(section.hidden!==hidden)section.hidden=hidden;
+  if(!selected)return;
+  for(const button of Object.values(buttons))if(button.disabled!==busy)button.disabled=busy;
+  const label=water.simulationMounted&&!water.paused?'Pause':'Play';
+  if(buttons.play.textContent!==label)buttons.play.textContent=label;
   const host=water?.host;
-  status.textContent=!water?.present?'Water state unavailable':water.failure?'Water stopped: '+water.failure:host?`${water.paused?'Paused':'Playing'} · MLS · tick ${host.clock?.step??host.solver?.stepCount??0}`:water.preview?'Initial water preview. Play releases water from the saved sources.':'Water has no running simulation';
+  const text=water.failure?'Water stopped: '+water.failure:host?`${water.paused?'Paused':'Playing'} · MLS · tick ${host.clock?.step??host.solver?.stepCount??0}`:water.preview?'Initial water preview. Play releases water from the saved sources.':'Water has no running simulation';
+  if(status.textContent!==text)status.textContent=text;
  }
  render(readUi());
  return Object.freeze({render,dispose(){closed=true;for(const button of Object.values(buttons))button.onclick=null;node.remove();section.hidden=true;}});

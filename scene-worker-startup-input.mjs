@@ -10,6 +10,6 @@ export function resolveSceneWorkerStartupInput({preferences=null,location,admiss
  url.searchParams.delete('scene_worker');
  const accepted=preferences===null?null:checkedPreferences(preferences);
  const startupDefaults=resolveStartupSceneDefaults(accepted,url.href);
- const camera=admission?.data!=null?admission.data.camera??null:startupDefaults.defaults?.camera??null;
+ const camera=(admission?.data!=null||admission?.sceneFile)?admission.data?.camera??null:startupDefaults.defaults?.camera??null;
  return {preferences:accepted,startupDefaults,camera:structuredClone(camera)};
 }

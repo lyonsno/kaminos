@@ -708,6 +708,10 @@ test('worker starts shared sources in a blank document, without replacing the sc
   assert.equal(scene.find(cube.objectId).object,root);
   await call('remove',{id:extra.objectId});await call('undo');assert.ok(scene.find(extra.objectId));
  }finally{await f.shell.retire(f.ctx);}
+ const obstacle=savedDocument.objects.find(row=>row.type==='procedural-mesh');
+ obstacle.collision={domainId:'flame-field',enabled:true};
+ savedDocument.objects.find(row=>row.id==='flame-field').simulation.collision=true;
+ savedDocument.composition.route.volume_collision='kiln';
  const fresh=fixture({document:savedDocument,createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'cleared.kaminos.json'})})});
  const run=(key,input={})=>fresh.shell.commands['scene.'+key](input,fresh.ctx);
  try{
@@ -718,7 +722,10 @@ test('worker starts shared sources in a blank document, without replacing the sc
   await run('remove',{id:extra});
   await run('group',{ids:[cube,first]});
   const group=structuredClone(scene.groups);
+  assert.deepEqual(fresh.shell.volumeOptions.getSceneCollision().memberIds,[cube]);
   const waterOnly=await run('remove',{id:first});
+  assert.equal(scene.find(cube).collision,null);
+  assert.equal(fresh.shell.volumeOptions.getSceneCollision(),null);
   assert.equal(active,false);assert.deepEqual(waterOnly.ui.fields.map(f=>f.id),['water-field']);
   assert.deepEqual(scene.objects.map(o=>o.id),[cube,inlet]);
   const dry=await run('remove',{id:inlet});assert.equal(dry.ui.fields.length,0);
@@ -731,6 +738,8 @@ test('worker starts shared sources in a blank document, without replacing the sc
   await run('undo');assert.equal(active,true);assert.equal(loading,reads);
   assert.deepEqual(scene.objects.map(o=>o.id),[cube,first,inlet]);
   assert.deepEqual(scene.groups,group);
+  assert.deepEqual(scene.find(cube).collision,obstacle.collision);
+  assert.deepEqual(fresh.shell.volumeOptions.getSceneCollision().memberIds,[cube]);
   await run('redo');assert.equal(active,false);await run('undo');
   const copy=await run('duplicate',{id:inlet});assert.notEqual(copy.objectId,inlet);
   assert.equal(scene.find(copy.objectId).localLiquidEmitter.mode,'continuous');

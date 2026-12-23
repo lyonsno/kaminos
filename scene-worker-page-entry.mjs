@@ -9,7 +9,6 @@ import {installSceneNavigation} from './scene-navigation.mjs';
 import {frameBox} from './scene-frame-selected.mjs';
 import {installAuthoringWorkspace} from './authoring-workspace.mjs';
 import {createUserPreferences} from './user-preferences.mjs';
-import {planSceneRestore} from './scene-persistence-core.js';
 import {settleStartupVeil} from './startup-veil.mjs';
 import {initializeVolumeCockpitLayout} from './volume-cockpit-layout.mjs';
 import {readVolumeRuntimeControlValues,volumeAperturePatternValue,createInitialVolumeRuntimeRoute} from './volume-runtime-control-values.mjs';
@@ -37,17 +36,16 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
   document.body.classList.add('scene-worker-page');
   const sceneFile=new URLSearchParams(location.hash.slice(1)).get('scene');
   window.kaminosStartup?.phase(sceneFile?'Reading saved scene':'Preparing workspace');
-  // Preserve the current startup admission contract while the worker's scene
-  // owner retains actual recipe/application and applied-state certification.
-  const sceneData=(async()=>{
-   if(!sceneFile)return null;
-   const early=window.__kaminosEarlySceneText;window.__kaminosEarlySceneText=null;
-   const text=early?.filename===sceneFile?await early.text:await fetch('/api/read?root=scenes&path='+encodeURIComponent(sceneFile)+'&raw=1',{cache:'no-store'}).then(response=>{if(!response.ok)throw Error('Scene unavailable: '+sceneFile);return response.text();});
-   return JSON.parse(text);
-  })();
+  const early=window.__kaminosEarlySceneBlob;
+  window.__kaminosEarlySceneBlob=null;
+  const sceneBody=!sceneFile?null:early?.filename===sceneFile?early.body:
+   fetch('/api/read?root=scenes&path='+encodeURIComponent(sceneFile)+'&raw=1',{cache:'no-store'}).then(response=>{
+    if(!response.ok)throw Error('Scene unavailable: '+sceneFile);
+    return response.blob();
+   });
   const preferencesLoaded=createUserPreferences().load().catch(error=>{console.warn('User preferences unavailable:',error.message);return null;});
-  const [data,preferences]=await Promise.all([sceneData,preferencesLoaded]);
-  const admission={data,plan:data?planSceneRestore(data):null,sceneFile};
+  const [body,preferences]=await Promise.all([sceneBody,preferencesLoaded]);
+  const admission={sceneFile,body};
   window.kaminosStartup?.phase('Starting scene worker');
   const owner=mountSceneWorkerPage({document,window,THREE,createControls:(camera,canvas)=>new OrbitControls(camera,canvas),installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,frameBox,
    admission,preferences,readFlameControls:()=>readSceneWorkerPageControls({document,location}),report,
@@ -70,7 +68,7 @@ export async function startSceneWorkerPage({document=globalThis.document,window=
    if(event.key.toLowerCase()==='o'){event.preventDefault();void window.openSavedScene();}});
   const menu=installWorkerAddMenu({document,owner,assets:window.kaminosAssets,report});
   window.addEventListener('pagehide',()=>menu.dispose(),{once:true});
-  await owner.start();
+  try{await owner.start();}finally{admission.body=null;}
   // Discovery and optional experiment activation follow the admitted viewport.
   // A failed catalogue fetch must leave the scene usable.
   const root=document.createElement('div');

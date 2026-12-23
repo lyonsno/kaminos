@@ -9,7 +9,7 @@ import {installSceneWorkerPointerSelection} from './scene-worker-pointer-selecti
 
 export function assertSceneWorkerStartup(reply,{admission,preferences,ui=reply.output?.ui}){
  const applied=ui?.initialization;
- if(admission?.data!=null&&applied?.sceneApplied!==true)throw Error('Worker has not confirmed applying the saved scene');
+ if((admission?.data!=null||admission?.sceneFile||admission?.body!=null)&&applied?.sceneApplied!==true)throw Error('Worker has not confirmed applying the saved scene');
  if(preferences!=null&&applied?.preferencesApplied!==true)throw Error('Worker has not confirmed applying startup preferences');
 }
 
