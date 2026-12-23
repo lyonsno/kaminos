@@ -127,7 +127,10 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       }
     }
     if (cell.thickness > 0) occupied.add(cell);
-    else occupied.delete(cell);
+    else {
+      occupied.delete(cell);
+      cell.offsetU=cell.offsetV=cell.covUU=cell.covUV=cell.covVV=0;
+    }
     unstable.add(cell);
     for (let dj=-1; dj<=1; dj++) for (let di=-1; di<=1; di++) {
       const neighbor = neighbors(cell.i+di,cell.j+dj);
@@ -255,11 +258,16 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
     const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
     if (retained>0) {
-      // Two first moments per loaded cell. A cut removes a mixed share,
-      // a fresh hit on an empty cell replaces the old centre completely.
+      // Weighted central moments in cell widths. Only stock that stays
+      // here counts. A partial cut removes a mixed share of that stock.
       const share=retained/(retained+cell.thickness*area);
-      cell.offsetU=(cell.offsetU??0)*(1-share)+share*(x-cell.x)/pitch;
-      cell.offsetV=(cell.offsetV??0)*(1-share)+share*(z-cell.z)/pitch;
+      const u=cell.offsetU??0, v=cell.offsetV??0;
+      const du=(x-cell.x)/pitch-u, dv=(z-cell.z)/pitch-v;
+      cell.offsetU=u+share*du;
+      cell.offsetV=v+share*dv;
+      cell.covUU=(1-share)*((cell.covUU??0)+share*du*du);
+      cell.covUV=(1-share)*((cell.covUV??0)+share*du*dv);
+      cell.covVV=(1-share)*((cell.covVV??0)+share*dv*dv);
     }
     change(cell,retained / area,closed*(retained/volume));
     return retained;

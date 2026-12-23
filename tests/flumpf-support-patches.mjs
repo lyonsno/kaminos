@@ -1,6 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} differs from ${b}`);
@@ -820,4 +821,47 @@ test('a bare mesh defers contour probes until the particle can reach its bounds'
   assert.ok(probes>initial);
   assert.equal(f.footprints[0].count,1);
   assert.equal(f.parcels.length,0);
+});
+
+function dustOnStone(hits) {
+  const pitch=.035, x=7.5*pitch, z=4.5*pitch;
+  const sample=(u,v)=>.2+.0005*Math.cos(2*Math.PI*(u-x)/pitch);
+  const field=createFlumpf({rail:null,receivers:[{id:'stone',pitch,minX:0,minZ:0,
+    width:16,depth:10,measuredContour:true,sample}]});
+  for(const [u,v,amount=1] of hits)field.depositColumn(x+u*pitch,z+v*pitch,amount*1.5e-6);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    const {position:p,ashCoverage:coverage}=draw.root.children[0].geometry.attributes;
+    const at=(u,v)=>{
+      const values=[];
+      for(let k=0;k<p.count;k++)if(Math.abs(p.getX(k)-x-u*pitch)<1e-6 && Math.abs(p.getZ(k)-z-v*pitch)<1e-6)
+        values.push(coverage.getX(k));
+      assert.ok(values.length,'missing measured sample');
+      return values;
+    };
+    return {at,field,cell:field.footprints[0].neighbors(7,4)};
+  } finally {draw.dispose();}
+}
+
+test('equal amounts and centres on a hearthstone remember the axis of retained impacts',()=>{
+  const a=dustOnStone([[-.28,-.28],[.28,.28]]), b=dustOnStone([[-.28,.28],[.28,-.28]]);
+  close(a.field.volume(),3e-6);close(b.field.volume(),3e-6);
+  close(a.cell.offsetU,b.cell.offsetU);close(a.cell.offsetV,b.cell.offsetV);
+  const contrast=s=>s.at(.25,.25)[0]-s.at(.25,-.25)[0];
+  assert.ok(contrast(a)>.1 && contrast(b)<-.1,'reversing the impact axis should reverse the bright diagonal');
+  const split=dustOnStone([[-.28,-.28,.25],[.28,.28],[-.28,-.28,.75]]);
+  close(contrast(split),contrast(a));
+  close(split.cell.covUV,.28**2);
+});
+
+test('nearby fallout joins across a measured block boundary while distant hits leave a gap',()=>{
+  const near=dustOnStone([[.38,0],[.62,0]]), far=dustOnStone([[-.38,0],[1.38,0]]);
+  for(const stone of [near,far]){
+    const seam=stone.at(.5,0);
+    assert.equal(seam.length,2);
+    close(seam[0],seam[1]);
+    assert.equal(stone.field.footprints[0].count,2);
+  }
+  assert.ok(near.at(.5,0)[0]>.5 && far.at(.5,0)[0]<.1,'coverage should follow the distance between impacts');
 });

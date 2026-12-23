@@ -15,6 +15,48 @@ export function depthCoverage(depth) {
   return Math.round(255 * t * (2 - t));
 }
 
+// A single hit starts round. Add the measured spread to the squared
+// radius, then invert the 2x2 matrix once for the whole footprint. Keep
+// the longest radius within one pitch, the reach of the dirty stencil.
+function landingLobe(cell,di,dj) {
+  const radius2=.14+.14*Math.min(1,cell.thickness/opaqueDepth);
+  const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
+  const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
+  const det=a*c-b*b;
+  return {u:di+.5+.6*cell.offsetU,v:dj+.5+.6*cell.offsetV,
+    xx:c/det,xz:-2*b/det,zz:a/det,depth:cell.thickness};
+}
+
+// Only pool light on contiguous, loaded, intact sheets. Narrow lips
+// and tool cuts already carry an explicit taper in their measured faces.
+export function landingCoverage(surface,cell) {
+  const intact=n=>n?.thickness>0 && !n.mark && n.contour?.fraction>=1-1e-8 &&
+    Math.abs(n.y-cell.y)<=.8*surface.pitch;
+  if(!intact(cell))return null;
+  const lobes=[landingLobe(cell,0,0)];
+  for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+    if(!i && !j)continue;
+    const other=surface.neighbors(cell.i+i,cell.j+j);
+    if(!intact(other))continue;
+    if(i && j && (!intact(surface.neighbors(cell.i+i,cell.j)) ||
+                  !intact(surface.neighbors(cell.i,cell.j+j))))continue;
+    lobes.push(landingLobe(other,i,j));
+  }
+  return (u,v,depth)=>{
+    if(depth>=opaqueDepth)return 255;
+    let dust=0;
+    for(const lobe of lobes){
+      const x=u-lobe.u,z=v-lobe.v;
+      const q=x*x*lobe.xx+x*z*lobe.xz+z*z*lobe.zz;
+      if(q<1)dust+=lobe.depth*(1-q);
+    }
+    // As the loose dust disappears into a continuous bed, let the
+    // actual local depth take over. Keep mass and tool height unchanged.
+    const fill=Math.max(0,(depth/opaqueDepth-.6)/.4);
+    return depthCoverage(dust+(depth-dust)*fill);
+  };
+}
+
 // Smooth a stair-stepped outline over one cell in each axis. At an isolated
 // deposit or a narrow cleared track the actual centre remains an extra sample.
 export function footprintCoverage(raw, stride, index) {
