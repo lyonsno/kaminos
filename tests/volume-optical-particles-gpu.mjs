@@ -1065,7 +1065,56 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
      check(turned[i][1]-moving[i][1],.04+.06*memory);
     }
    }
+   // Zero flow gain scales displacement only. The velocity clock and
+   // last grid sample must keep advancing through a change of direction.
+   for(const velocityExchange of [0,.1]){
+    const carry={...jet,velocityMemory:.5,velocityDecay:Math.log(2),velocityExchange,
+     exchangeEnabled:true,groupingEnabled:true,exchangeStrength:0};
+    owner.reset();gridFlow(.04);await draw(0,carry);
+    const start=cohort(await draw(1,carry));
+    gridFlow(-.02);
+    const parked=cohort(await draw(2,{...carry,flow:0}));
+    const vel=owner.read().velocity;
+    gridFlow(.02);
+    const again=cohort(await draw(3,carry));
+    for(let i=0;i<4;i++){
+     check(parked[i][1],start[i][1]);
+     // (.06 + .5 * .06) / 2 = .045 slip, then .5 * (-.04) from the new grid.
+     check(again[i][1]-parked[i][1],.02+.025*.5/Math.log(2));
+    }
+    assert.equal(vel.advancing,true);
+    assert.equal(vel.sharingFraction>0,velocityExchange>0);
+    // An explicit transport hold freezes both clocks and the last sample.
+    gridFlow(-.04);const held=cohort(await draw(4,{...carry,transportEnabled:false}));
+    assert.equal(owner.read().velocity.advancing,false);
+    assert.equal(owner.read().velocity.sharingFraction,0);
+    gridFlow(.02);const continued=cohort(await draw(5,carry));
+    for(let i=0;i<4;i++){
+     check(held[i][1],again[i][1]);
+     check(continued[i][1]-held[i][1],.02+.0125*.5/Math.log(2));
+    }
+   }
    gridFlow(0);
+   // All four parked births occupy one coarse cell. The resident fine
+   // lattice separates them even while a coarser edit waits for its turn.
+   owner.reset();
+   const bins={debugView:7,exchangeEnabled:true,groupingEnabled:true,exchangeWholeSheet:true,
+    exchangeStrength:1,exchangeSpacing:1,exchangeEvery:2,exchangeEmitterSubdivisions:4};
+   const coarse={...bins,exchangeEmitterSubdivisions:1};
+   await draw(0,bins);
+   const fixed=cohort(await draw(1,bins));
+   assert.ok(new Set(fixed.map(p=>p.slice(0,3).map(v=>Math.floor((v+1)*4)).join())).size>1);
+   const binImage=(step,opts)=>draw(step,opts,null,{},true);
+   const fineImage=await binImage(3,bins);
+   assert.equal(owner.read().exchange.residentGrouping.spacing,.25);
+   assert.ok(fineImage.some(x=>x));
+   assert.deepEqual(await binImage(3,coarse),fineImage,'paused edit retains the last grouping');
+   assert.deepEqual(await binImage(4,coarse),fineImage,'cadence holds the same bin display');
+   const coarseImage=await binImage(5,coarse);
+   assert.equal(owner.read().exchange.residentGrouping.spacing,1);
+   assert.ok(coarseImage.some((v,i)=>v!==fineImage[i]),'actual grouping pitch must change the bin colors');
+   assert.deepEqual(await binImage(7,{...coarse,exchangeSpacing:.25}),fineImage,'same pitch gives same colors');
+   assert.deepEqual(cohort(await draw(7,bins)).map(p=>p.slice(0,3)),fixed.map(p=>p.slice(0,3)));
    // The ray-born comparison can opt in to the same refresh; old presets
    // keep their captured scattering until it is explicitly requested.
    owner.reset();
