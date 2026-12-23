@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createGpuTestContext} from '../tools/shader-herder.mjs';
 import {createPacketNetwork} from '../volume-packet-network.mjs';
 import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
+import {createParticleMaterialHandoff} from '../volume-optical-particles.mjs';
 import {Group} from '../lib/three.core.js';
 import {createPacketBundleTransport,finitePacketBundle} from '../volume-packet-bundle.mjs';
 
@@ -83,4 +84,34 @@ test('history spends once per successful simulation step, independent of compati
   frame.identity.step++;assert.equal(rays(),16);
   const err=await d.popErrorScope();assert.equal(err,null,err?.message);
  }finally{controller.dispose();owned.forEach(b=>b.destroy());await d.queue.onSubmittedWorkDone();ctx.destroy();}
+});
+
+test('only submitted material queries publish history, including cold and warm same-step retries',async()=>{
+ const ctx=await createGpuTestContext({dawnFlags:['backend=null'],requiredVendor:null,allowFallbackAdapter:true});
+ const d=ctx.device,scene=new Group(),handoff=createParticleMaterialHandoff(d);
+ const particles=d.createBuffer({size:576,usage:GPUBufferUsage.STORAGE}),options=d.createBuffer({size:592,usage:GPUBufferUsage.UNIFORM});
+ const birthGenerations=d.createBuffer({size:24,usage:GPUBufferUsage.STORAGE});
+ let installed,step=40,frame=0,prepared;
+ const publish=reject=>{let checks=0;handoff.publish({step,frame:++frame,slots:6,dims:[16,16,16],transform:{scale:1,translate:[0,0,0]},
+  particles,options,birthGenerations,acquisitionMode:2,materialStamp:'held',isCurrent:()=>!reject||++checks===1});};
+ const runtime={submitOpticalParticleMaterial:fn=>handoff.submit(step,fn),setOpticalParticleIncident:v=>{installed=v;}};
+ const controller=createParticlePacketLighting({runtime:()=>runtime,scene:()=>scene,createNetwork(...args){
+  const network=createPacketNetwork(...args);return {...network,prepare:s=>(prepared=network.prepare(s))};
+ }});
+ try{
+  d.pushErrorScope('validation');
+  controller.configure({enabled:true,mode:'oblique-history',sources:3,receivers:2,width:4,sections:2,freshRays:16,rememberedSources:2,freshAudit:false});
+  publish(false);controller.tick();await prepared;await new Promise(setImmediate);
+  for(;step<=41;step++){
+   publish(true);assert.match(controller.tick().receipt.reason,/changed during query/);
+   assert.equal((await controller.inspectReuse()).available,false);
+   publish(false);const retry=controller.tick();
+   assert.equal(retry.receipt?.work?.subrays,16);
+   assert.deepEqual(retry.receipt.identity,handoff.current());
+   assert.deepEqual((await controller.inspectReuse()).identity,handoff.current());
+   assert.deepEqual(installed.identity,handoff.current());
+   controller.configure({gain:step});assert.equal(controller.tick().receipt.work.subrays,0);
+  }
+  const err=await d.popErrorScope();assert.equal(err,null,err?.message);
+ }finally{controller.dispose();await d.queue.onSubmittedWorkDone();particles.destroy();options.destroy();birthGenerations.destroy();ctx.destroy();}
 });

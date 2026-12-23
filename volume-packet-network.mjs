@@ -115,7 +115,7 @@ export function createPacketNetwork(device,historyStep={}){
  let preparing=null,comparison=null,submission=null;
  return {
   prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(isOblique(s.mode)?[(comparison??=createObliqueComparison(device,retire,historyStep)).prepare(s)]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
-  encode(encoder,{material,settings,triangles=null,triangleCount=0}){
+  encode(encoder,{material,settings,triangles=null,triangleCount=0,deferSubmission=null}){
    if(!material.birthGenerations||material.birthGenerations.size<material.slots*4)throw Error('Packet anchors require current primary birth generations');
    const s=packetNetworkSettings(settings),paired=isOblique(s.mode);
    const oblique=paired?(comparison??=createObliqueComparison(device,retire,historyStep)).plan(material,s):null;
@@ -147,15 +147,22 @@ export function createPacketNetwork(device,historyStep={}){
     receipt:{identity:{...material.identity},coverage:{...material.coverage},bytes:0,bundles:0,rays:0,work:{rasterSubmission:'none-history-only',submittedInstances:0,subrays:0,sectionReads:0,solidTriangles:0}}
    };
    const field=paired?comparison.finish(encoder,r,result.buffer,s.receivers):result.buffer;
-   epoch=material.identity.epoch;
    const domain=material.domain,extent=domain.dims.map(n=>n*domain.pitch),pitch=s.receiverRadius;
-   latest={...result.receipt,settings:s,sourcePartition:paired&&s.emitterStride>1?'block-sampled emissive carriers around surviving source anchors':'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
-   submission=result.submission;
+   const receipt={...result.receipt,settings:s,sourcePartition:paired&&s.emitterStride>1?'block-sampled emissive carriers around surviving source anchors':'current disjoint membership around surviving primary anchors; every source member retained',receivers:'primary epoch/slot/birth anchors; reseeded on replacement or loss',near:s.nearDirections===6?'six-axis spherical quadrature inside broad source support':'fixed spherical Fibonacci quadrature inside broad source support',far:'orthographic source footprint; finite rectangular solid angle',sourceCoverage:'current admitted optical particles only',temporalReuse:false,persistentAnchors:true,bytes:result.receipt.bytes+(paired?comparison.bytes:0)+Object.values(r).reduce((sum,b)=>sum+b.size,0)};
    if(paired){
-    Object.assign(latest,{history:oblique.history?'retained receiver and neighborhood observations':'previous neighbor observation',quantity:oblique.history?'sum over distinct measured source groups':'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
-    Object.assign(latest.work,{historySlots:oblique.k,acquisitionBundles:oblique.fresh,auditBundles:oblique.audit});
+    Object.assign(receipt,{history:oblique.history?'retained receiver and neighborhood observations':'previous neighbor observation',quantity:oblique.history?'sum over distinct measured source groups':'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
+    Object.assign(receipt.work,{historySlots:oblique.k,acquisitionBundles:oblique.fresh,auditBundles:oblique.audit});
    }
-   return {identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt:latest};
+   const fieldResult={identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt};
+   // Direct callers own submission. The material handoff can still refuse
+   // its encoder after this function returns, including on a cold start.
+   const settle=accepted=>{
+    if(!accepted){comparison?.discard();latest=null;submission=null;return;}
+    if(paired)comparison.commit();
+    epoch=material.identity.epoch;latest=receipt;submission=result.submission;
+   };
+   if(deferSubmission)deferSubmission(settle);else settle(true);
+   return fieldResult;
    }catch(error){comparison?.discard();throw error;}
   },
   inspectReuse:()=>latest?.temporalReuse&&comparison?comparison.inspect(submission):Promise.resolve({available:false,reason:'No oblique comparison'}),

@@ -19,6 +19,7 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
  }
  function tick(){
   if(disposed||!enabled)return read();
+  let settle=null,encodedKey=null;
   try{
    const next=runtime();if(next!==owner)historyStep={};if(next!==owner||(network&&networkMode!==settings.mode)){clear();network?.dispose();retire(triangles,device);owner=next;network=null;device=null;triangles=null;geometryKey=null;preparedKey=null;preparing=null;revision++;}
    if(!owner?.submitOpticalParticleMaterial)return read();
@@ -29,11 +30,15 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
     const {view,...solveSettings}=settings;
     const identity=JSON.stringify([frame.identity.epoch,frame.identity.step,frame.identity.materialStamp??frame.identity.frame,solveSettings,staticSceneGeometryRevision(scene()),frame.domain.worldFromFine]);
     if(identity===last){receipt=heldReceipt;return;}
-    solids(frame);result=network.encode(encoder,{material:frame,settings,triangles,triangleCount:geometry.triangles.length});last=identity;
+    solids(frame);result=network.encode(encoder,{material:frame,settings,triangles,triangleCount:geometry.triangles.length,deferSubmission:fn=>{settle=fn;}});encodedKey=identity;
    });
-   if(!submitted.available){receipt={...receipt,available:false,reason:submitted.reason};return read();}
-   if(result){owner.setOpticalParticleIncident(result);receipt={available:true,...result.receipt,worldVisibilityRevision:geometry.revision,borrowedMaterial:submitted.identity};heldReceipt=receipt;error=null;onChange(read());}
-  }catch(e){error=e.message;clear();onChange(read());}
+   if(!submitted.available){
+    if(result){settle?.(false);settle=null;clear();}
+    receipt={...receipt,available:false,reason:submitted.reason};return read();}
+   if(result){
+    settle?.(true);settle=null;last=encodedKey;
+    owner.setOpticalParticleIncident(result);receipt={available:true,...result.receipt,worldVisibilityRevision:geometry.revision,borrowedMaterial:submitted.identity};heldReceipt=receipt;error=null;onChange(read());}
+  }catch(e){settle?.(false);error=e.message;clear();onChange(read());}
   return read();
  }
  return {

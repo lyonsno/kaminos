@@ -253,9 +253,9 @@ export function createObliqueComparison(device,retire,historyStep){
     dispatch(encoder,'schedule',[[0,a.params],[1,r.groups],[2,r.centers],[6,r.bundles],[7,a.picks],[10,a.readings],[12,a.queries]],slots);
    }else dispatch(encoder,'choose',[...common,[6,r.bundles],[7,a.picks]],n);
   },
-  get bytes(){return allocated?Object.values(allocated).reduce((n,b)=>n+b.size,0):0;},
+  get bytes(){return Object.values(pending?.buffers??allocated??{}).reduce((n,b)=>n+b.size,0);},
   finish(encoder,r,means,n){
-   const {buffers:a,plan,stamp}=pending;
+   const {buffers:a,plan}=pending;
    if(plan.history){
     if(plan.fresh)dispatch(encoder,'rememberHistory',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[7,a.picks],[8,means],[9,a.next],[12,a.queries]],plan.slots);
     // With no audit the means binding is unused, even on a zero-work hold.
@@ -264,12 +264,13 @@ export function createObliqueComparison(device,retire,historyStep){
     dispatch(encoder,'remember',[[0,a.params],[1,r.groups],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior],[6,r.bundles],[8,means],[9,a.next]],n);
     dispatch(encoder,'compare',[[0,a.params],[1,r.groups],[2,r.centers],[5,a.prior],[6,r.bundles],[7,a.picks],[8,means],[10,a.readings],[11,a.result]],n);
    }
-   // A discarded encoder never ran its clears, promotions or acquisitions.
-   // Publish the transition only after every transport pass encoded.
+   return a.result;
+  },
+  commit(){
+   const {buffers:a,plan,stamp}=pending;
    if(allocated&&a!==allocated)retire(Object.values(allocated));
    allocated=a;cacheKey=plan.key;previousStep=stamp.step;identity=stamp;current=plan;pending=null;
    if(plan.history){historyStep.epoch=stamp.epoch;historyStep.step=stamp.step;}
-   return a.result;
   },
   async inspect(submission){
    if(!allocated||!identity)return {available:false,reason:'No measured connections'};
