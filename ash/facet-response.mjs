@@ -11,7 +11,7 @@ export const facetParameters = Object.freeze({
   packed:    {label:'Packed slope',initial:.14,min:0,max:3,step:.02},
   alignment: {label:'Scrape alignment',initial:.65,min:0,max:1,step:.02},
   coherence: {label:'Shared slope fraction',initial:.9,min:0,max:1,step:.02},
-  spacing:   {label:'Ridge spacing (scene units)',initial:.018,min:.0001,max:1,step:.001},
+  spacing:   {label:'Ridge spacing (scene units)',initial:.012,min:.0001,max:1,step:.001},
   azimuth:   {label:'Ash light azimuth (°)',initial:0,min:-180,max:180,step:2},
   elevation: {label:'Ash light elevation (°)',initial:10,min:0,max:90,step:1},
   fill:      {label:'Ambient fill',initial:.08,min:0,max:1,step:.01},

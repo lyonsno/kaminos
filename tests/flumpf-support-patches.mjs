@@ -349,7 +349,8 @@ test('the floor material carries slide direction through ejection, landing and b
   const f=createFlumpf({rail:null,floorHistory:true});
   f.add('floor',.32,.32,.05*f.tileSize**2,0);
   f.sweep([.12,.034,.30],[.50,.034,.30],.09);
-  while(f.parcels.length) f.advance(1/30);
+  for(let step=0;step<100 && f.parcels.length;step++) f.advance(1/30);
+  assert.equal(f.parcels.length,0,'packets should settle within the sweep fixture');
   const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95});
   const meshes=new Map();
   function moment(x,z) {
