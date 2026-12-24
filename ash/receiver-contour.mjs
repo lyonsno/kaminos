@@ -1,6 +1,6 @@
 // A static metal outline shared by fallout, tool contact and the drawn coat.
 // UVs stay in the bulk cell's coordinates so a scrape survives changes in stock.
-import {clipFace, triangleHeight, coatingFaces} from './coating-contact.mjs';
+import {clipFace, triangleHeight, coatingFaces, imprintSide} from './coating-contact.mjs';
 
 const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
 
@@ -176,21 +176,29 @@ export function separateMetal(mesh) {
     while(parent[i]!==i)i=parent[i];
     return i;
   };
+  // Two banks can meet around the end of a slot outside the sole
+  // sample. Keep connectivity local to the actual area being clipped.
+  const sample=tri=>{
+    const x=tri[0].u+tri[1].u+tri[2].u,z=tri[0].v+tri[1].v+tri[2].v;
+    return Math.floor(x*imprintSide/3)+imprintSide*Math.floor(z*imprintSide/3);
+  };
   mesh.triangles.forEach((tri,i)=>{
-    const keys=tri.map(p=>p.u+','+p.v);
+    const keys=tri.map(p=>sample(tri)+','+p.u+','+p.v);
     for(let j=0;j<3;j++){
       const a=keys[j],b=keys[(j+1)%3],key=a<b ? a+'/'+b : b+'/'+a;
       if(edges.has(key))parent[root(i)]=root(edges.get(key));
       else edges.set(key,i);
     }
   });
-  const parts=new Map();
+  const groups=[];
+  mesh.parts=1;
   mesh.triangles.forEach((tri,i)=>{
+    const parts=groups[sample(tri)]??=new Map();
     const k=root(i);
     if(!parts.has(k))parts.set(k,parts.size);
     tri.part=parts.get(k);
+    mesh.parts=Math.max(mesh.parts,parts.size);
   });
-  mesh.parts=parts.size;
 }
 
 export function coatContour(contour,profile){
@@ -205,7 +213,11 @@ export function coatContour(contour,profile){
     }
     return vertices.get(p);
   };
-  return contour.triangles.map(tri=>tri.map(vertex));
+  return contour.triangles.map((tri,index)=>{
+    const face=tri.map(vertex);
+    face.index=index;
+    return face;
+  });
 }
 
 export function contourAt(triangles,u,v){
@@ -214,7 +226,7 @@ export function contourAt(triangles,u,v){
     const [a,b,c]=tri;
     const area=signedArea(a,b,c), wa=signedArea(b,c,p)/area, wb=signedArea(c,a,p)/area, wc=1-wa-wb;
     if(Math.min(wa,wb,wc)>=-1e-9)
-      return {part:tri.part,base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
+      return {part:tri.part,index:tri.index,u,v,base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
   }
   return null;
 }
@@ -228,7 +240,10 @@ export function contourSubcell(triangles,i,j,n){
       poly=clipFace(poly,distance);
       if(poly.length<3)break;
     }
-    if(poly.length>=3)out.push(poly);
+    if(poly.length>=3){
+      poly.index=tri.index;
+      out.push(poly);
+    }
   }
   return out;
 }

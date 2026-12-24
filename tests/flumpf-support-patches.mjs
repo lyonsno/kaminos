@@ -1574,11 +1574,11 @@ test('lifting both banks clean erases the cut before the next shower',()=>{
   close(f.volume(),8*plateDose);
 });
 
-test('a through-slot inside a single press sample isolates both the ceiling and the refill',()=>{
+test('finite and through-slots isolate the ceiling and refill inside a single tool sample',()=>{
   const p=platePitch,z=4.5*p,wing=8.09*p;
-  for(const u of [8.49,8.51]){
-    const plate=()=>measuredPlate(x=>x>8.32*p && x<8.43*p ? -Infinity : .25);
-    const f=plate(),reference=plate(),draw=createSupportPatchSurface();
+  for(const halfLength of [Infinity,.375*p])for(const u of [8.49,8.51]){
+    const sample=(x,t)=>x>8.32*p && x<8.43*p && Math.abs(t-z)<halfLength ? -Infinity : .25;
+    const f=measuredPlate(sample),reference=measuredPlate(sample),draw=createSupportPatchSurface();
     try{
       for(let i=0;i<4;i++)f.depositColumn(7.97*p,z,plateDose);
       pressPlate(f,7.97*p,.2504,z);
@@ -1590,7 +1590,7 @@ test('a through-slot inside a single press sample isolates both the ceiling and 
       }
       draw.update(f);
       const y=f.column(wing,z).y;
-      assert.ok(Math.abs(y-.2504)<1e-7,JSON.stringify({u,y}));
+      assert.ok(Math.abs(y-.2504)<1e-7,JSON.stringify({halfLength,u,y}));
       close(f.column(u*p,z).y,reference.column(u*p,z).y);
       for(const x of [wing,u*p])assertDrawnHeight(draw,f,x,z);
       close(f.volume(),5*plateDose);
@@ -1674,4 +1674,181 @@ test('one pile remembers two distinct shoulder cuts through local refill in eith
       assert.ok(f.parcels.some(q=>q.x===other && q.z===z));
     }finally{draw.dispose();}
   }
+});
+
+test('a grazing press leaves a continuous seam open to new growth',()=>{
+  const p=platePitch,z=4.5*p,ends=[8*p-1e-7,8*p+1e-7];
+  const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+  try{
+    for(let i=0;i<4;i++)f.depositColumn(7.65*p,z,plateDose);
+    assert.ok(pressPlate(f,7.97*p,.253,z)>0);
+    draw.update(f);
+    for(let i=0;i<3;i++){
+      f.depositColumn(8.09*p,z,plateDose);
+      draw.update(f);
+      const [a,b]=ends.map(x=>f.column(x,z).y);
+      assert.ok(Math.abs(a-b)<1e-6 && b>.253,JSON.stringify({a,b}));
+      for(const x of ends)assertDrawnHeight(draw,f,x,z);
+    }
+    close(f.volume(),7*plateDose);
+    for(const x of ends)f.emit({x,z,y:.2645,vy:-1,volume:plateDose});
+    f.advance(.01);
+    assert.ok(!f.parcels.some(q=>ends.includes(q.x)));
+  }finally{draw.dispose();}
+});
+
+test('contact and refill agree at an exact cell centre on the last quarter of a groove',()=>{
+  const p=platePitch,z=4.5*p,x=13.375*p;
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  for(const u of [13.499999,13.5]){
+    const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+    try{
+      for(let i=0;i<6;i++)f.depositColumn(x,z,plateDose);
+      const from=[x,.31,z],to=[x,.2504,z];
+      f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0));
+      draw.update(f);
+      assertDrawnHeight(draw,f,u*p,z);
+      assert.ok(Math.abs(f.column(u*p,z).y-.2504)<1e-7);
+      f.emit({x:u*p,z,y:.259,vy:-1,volume:plateDose});
+      f.advance(.01);
+      const cell=f.footprints[0].neighbors(13,4);
+      close(cell.banks[0].missing,0);
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+      assert.ok(f.column(x,z).y>.253);
+      close(f.volume(),7*plateDose);
+      f.emit({x,z,y:.263,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(!f.parcels.some(q=>q.x===x && !q.fromScrape));
+    }finally{draw.dispose();}
+  }
+});
+
+test('a partially buried groove keeps its height through fallout on the opposite shoulder',()=>{
+  const p=platePitch,z=4.5*p,left=6.875*p,right=8.125*p;
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  for(const [first,second] of [[left,right],[right,left]]){
+    const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+    try{
+      for(let i=0;i<10;i++)f.depositColumn(7.5*p,z,plateDose);
+      for(const x of [right,left]){
+        const from=[x,.31,z],to=[x,.2504,z];
+        f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0));
+      }
+      f.emit({x:first,z,y:.259,vy:-1,volume:plateDose/4});
+      f.advance(.01);
+      const y=f.column(first,z).y;
+      assert.ok(y>.2504);
+      draw.update(f);
+      f.emit({x:second,z,y:.259,vy:-1,volume:plateDose});
+      f.advance(.01);
+      draw.update(f);
+      close(f.column(first,z).y,y);
+      assertDrawnHeight(draw,f,first,z);
+      close(f.volume(),11.25*plateDose);
+      f.emit({x:first,z,y:y+.01008,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(!f.parcels.some(q=>q.x===first && !q.fromScrape));
+    }finally{draw.dispose();}
+  }
+});
+
+test('fallout at one end of a broad press stays within the deposits it reaches',()=>{
+  const p=platePitch,z=4.5*p;
+  for(const side of [-1,1]){
+    const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+    const near=(8.5+side*3)*p,far=(8.5-side*3)*p;
+    try{
+      for(let j=5;j<=11;j++)for(let i=0;i<6;i++)f.depositColumn((j+.5)*p,z,plateDose);
+      assert.ok(pressPlate(f,8.5*p,.2504,z)>0);
+      const before=f.column(far,z).y;
+      assert.ok(Math.abs(before-.2504)<1e-7);
+      draw.update(f);
+      f.depositColumn(near,z,plateDose);
+      assert.ok(f.column(near,z).y>before);
+      close(f.column(far,z).y,before);
+      close(f.volume(),43*plateDose);
+      draw.update(f);
+      for(const x of [near,far])assertDrawnHeight(draw,f,x,z);
+      for(let i=6;i<=11;i++){
+        const x=i*p;
+        assert.ok(Math.abs(f.column(x-1e-7,z).y-f.column(x+1e-7,z).y)<1e-6);
+      }
+      f.emit({x:far,z,y:.2606,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(f.parcels.some(q=>q.x===far && q.z===z));
+    }finally{draw.dispose();}
+  }
+});
+
+test('refill follows the landing when one long scrape is split into frames',()=>{
+  const p=platePitch,z=4.46*p,bottom=.2504;
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.012).translate(0,.01,0)));
+  function cross(split,u){
+    const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+    try{
+      for(let i=4;i<=11;i++)for(let j=0;j<7;j++)f.depositColumn((i+.5)*p,z,plateDose);
+      function run(a,b){
+        const from=[a*p,bottom,z],to=[b*p,bottom,z];
+        return f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0)).raisedRemoved;
+      }
+      const removed=split ? run(4.25,8)+run(8,11.75) : run(4.25,11.75);
+      const x=u*p,far=11.5*p;
+      assert.ok(removed>0 && Math.abs(f.column(x,z).y-bottom)<1e-7);
+      const before=f.column(far,z).y;
+      f.emit({x,z,y:.259,vy:-1,volume:plateDose});
+      f.advance(.01);
+      draw.update(f);
+      const a=8*p-1e-7,b=8*p+1e-7;
+      const rise=f.column(x,z).y;
+      assert.ok(rise>bottom);
+      assert.ok(Math.abs(f.column(a,z).y-f.column(b,z).y)<1e-6);
+      close(f.column(far,z).y,before);
+      for(const pos of [x,a,b,far])assertDrawnHeight(draw,f,pos,z);
+      close(f.volume(),57*plateDose);
+      f.emit({x:far,z,y:.2606,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(f.parcels.some(q=>q.x===far && q.z===z));
+      return {removed,rise};
+    }finally{draw.dispose();}
+  }
+  for(const u of [4.5,7.97,8.03]){
+    const whole=cross(false,u),split=cross(true,u);
+    close(whole.removed,split.removed);
+    assert.ok(Math.abs(whole.rise-split.rise)<1e-6,JSON.stringify({whole,split}));
+  }
+});
+
+test('a grain outside the grazed peak adds a fresh layer even inside the same tool sample',()=>{
+  const p=platePitch,z=4.5*p,x=7.995*p,f=measuredPlate(()=>.25);
+  for(let i=0;i<4;i++)f.depositColumn(7.65*p,z,plateDose);
+  const before=f.column(x,z).y;
+  pressPlate(f,7.97*p,.253,z);
+  const bank=f.footprints[0].neighbors(7,4).banks[0],missing=bank.missing;
+  close(f.column(x,z).y,before);
+  f.depositColumn(x,z,plateDose/20);
+  close(bank.missing,missing);
+  assert.ok(f.column(x,z).y>before);
+  close(f.volume(),4.05*plateDose);
+});
+
+test('burial returns packed material to the cut and lays the excess where the grain landed',()=>{
+  const p=platePitch,z=4.5*p,x=8.125*p;
+  const f=createFlumpf({rail:null,poreFraction:.25,depth:4,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+    width:17,depth:10,bareMaxY:.25,measuredContour:true,sample:()=>.25}]});
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  const from=[x,.31,z],to=[x,.2504,z];
+  for(let j=0;j<10;j++)f.depositColumn(7.5*p,z,plateDose);
+  f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0));
+  const r=f.footprints[0],owner=r.neighbors(7,4),impact=r.neighbors(8,4);
+  const missing=owner.banks[0].missing*r.cellArea(owner),closed=owner.closed;
+  assert.ok(missing>0 && missing<plateDose);
+  f.emit({x,z,y:.259,vy:-1,volume:plateDose,closed:plateDose*.2});
+  f.advance(.01);
+  close(owner.thickness*r.cellArea(owner),10*plateDose);
+  close(owner.closed,closed+.2*missing);
+  close(impact.thickness*r.cellArea(impact),plateDose-missing);
+  close(impact.closed,.2*(plateDose-missing));
+  close(impact.banks[0].offsetU,-.375);
+  close(f.volume(),11.2*plateDose);
 });
