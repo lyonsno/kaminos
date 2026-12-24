@@ -42,6 +42,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
+  prepend(el){el.remove();el.parentNode=this;this.children.unshift(el);}
   setAttribute(){}
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
   fire(type,init={}){const event=new Event(type,{bubbles:true,cancelable:true});Object.assign(event,init);this.dispatchEvent(event);}
@@ -67,6 +68,28 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  return {owner,document,field,nodes,writes,trace,native,setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+test('oblique receiver controls migrate a saved radius once and persist independent choices',async()=>{
+ const x=await mounted({inputs:{packetLighting:{mode:'oblique-history',receiverRadius:2}}});
+ const field=k=>x.nodes().find(n=>n.dataset.packetSetting===k);
+ const meter=x.nodes().find(n=>n.dataset.packetMeasurements!==undefined);
+ try{
+  assert.equal(field('receiverPlacement')?.value,'moving');
+  assert.equal(Number(field('donorRadius').value),2);
+  assert.equal(meter.hidden,false);
+  assert.match(meter.textContent,/off/i);
+  field('receiverPlacement').value='spatial';field('receiverPlacement').fire('change');
+  await x.owner.operations.setPacketLighting({receiverRadius:.4});
+  assert.equal(Number(field('donorRadius').value),2);
+  await x.owner.operations.setPacketLighting({donorRadius:0,mode:'oblique-reuse'});
+  assert.equal(field('donorRadius').parentNode.hidden,false);
+  const saved=x.writes.at(-1).packetLighting;
+  assert.equal(saved.receiverPlacement,'spatial');assert.equal(saved.receiverRadius,.4);assert.equal(saved.donorRadius,0);
+  await x.owner.operations.setPacketLighting({mode:'fine-reference'});
+  assert.equal(field('receiverPlacement').parentNode.hidden,true);
+  assert.equal(field('donorRadius').parentNode.hidden,true);
+  assert.equal(meter.hidden,true);
+ }finally{await x.dispose();}
+});
 test('reports the rendered particle light independently of packet solver status and scopes inspection actions',async()=>{
  const x=await mounted(),runtime=x.document.defaultView.__kaminosVolumePrototype,original=runtime.opticalParticleState;
  const button=label=>x.nodes().find(el=>el.tagName==='BUTTON'&&el.textContent===label);

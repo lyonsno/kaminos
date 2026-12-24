@@ -48,7 +48,7 @@ export function createParticlePacketLighting({runtime,scene,onChange=()=>{},crea
    settings=next;enabled=nextEnabled;error=null;
    // A previous field may still be drawn, but it is not an observation for these settings.
    if(changed){last=null;receipt=null;heldReceipt=null;}if(!enabled)clear();onChange(read());return read();},
-  inspectReuse:()=>enabled&&isOblique(networkMode)&&receipt?.available?network.inspectReuse():Promise.resolve({available:false,reason:'No current oblique comparison'}),
+  inspectReuse:options=>enabled&&isOblique(networkMode)&&receipt?.available?network.inspectReuse(options):Promise.resolve({available:false,reason:'No current oblique comparison'}),
   inspect:()=>enabled&&networkMode==='material-packets'&&receipt?.available&&network?.inspect?network.inspect():Promise.resolve({available:false,reason:'No current material packet supports'}),
   get buffers(){return network?.buffers;},
   dispose(){disposed=true;revision++;clear();network?.dispose();retire(triangles,device);network=null;triangles=null;},

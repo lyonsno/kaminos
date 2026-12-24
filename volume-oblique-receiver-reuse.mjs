@@ -51,9 +51,9 @@ fn directed(r:u32,s:u32)->Bundle{
   for(var j=0u;j<sources;j++){let s=(r+round+j)%sources;let b=directed(r,s);if(b.weight.x>0){own=s;acquire=b;break;}}
  }
  bundles[r*stride()]=acquire;
- var best=NONE;var closest=centers[r].w*centers[r].w;var audit:Bundle;
+ var best=NONE;var closest=cfg.scale.w*cfg.scale.w;var audit:Bundle;
  for(var i=0u;i<cfg.counts.x;i++){
-  if(i==r){continue;}let o=prior[i];if(!valid(o,i)||o.ids.x==own||centers[i].w<=0){continue;}
+  if(i==r||cfg.scale.w==0){continue;}let o=prior[i];if(!valid(o,i)||o.ids.x==own||centers[i].w<=0){continue;}
   let v=centers[i].xyz-centers[r].xyz;let dist=dot(v,v);
   if(dist>closest){continue;}let b=directed(r,o.ids.x);if(b.weight.x<=0){continue;}
   best=i;closest=dist;audit=b;
@@ -134,7 +134,7 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
    let g=groups[s];row.origin=b.origin;row.endpoint=g.center;
    var best=3.402823e38;var urgency=0.0;var disagreement=0.0;
    for(var i=0u;i<cfg.counts.x;i++){
-    if(centers[i].w<=0 || distance(centers[i].xyz,center.xyz)>center.w){continue;}
+    if(centers[i].w<=0 || (i!=r && (cfg.scale.w==0 || distance(centers[i].xyz,center.xyz)>cfg.scale.w))){continue;}
     for(var t=0u;t<k;t++){
      let o=prior[i*k+t];if(!matches(o,i,s)){continue;}
      let error=uncertainty(o,b,g);
@@ -233,7 +233,7 @@ export function createObliqueComparison(device,retire,historyStep){
    const k=budget?.k??1,slots=s.receivers*k;
    const limit=device.limits;
    if(slots*112>limit.maxStorageBufferBindingSize||slots*116+24>limit.maxBufferSize||Math.ceil(slots/64)>limit.maxComputeWorkgroupsPerDimension)throw Error('Oblique history exceeds effective GPU capacity');
-   const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:s.reuseEvery]);
+   const step=material.identity.step,key=JSON.stringify([s.mode,s.receiverPlacement,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:s.reuseEvery]);
    const reset=key!==cacheKey||step<previousStep,advance=reset||step!==previousStep;
    // Comparison's prior buffer is homogeneous. On a held edit exclude
    // mismatched donors without erasing them; undo can match them again.
@@ -258,7 +258,7 @@ export function createObliqueComparison(device,retire,historyStep){
    if(reset){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);}
    else if(advance)encoder.copyBufferToBuffer(a.next,0,a.prior,0,a.next.size);
    const data=new ArrayBuffer(64),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance),s.emitterStride,s.rayStride,Number(plan.awaitingMatchedStep)],8);
-   new Float32Array(data).set([material.domain.pitch,s.gain,['borrowed','fresh','difference'].indexOf(s.reuseDisplay),0],4);
+   new Float32Array(data).set([material.domain.pitch,s.gain,['borrowed','fresh','difference'].indexOf(s.reuseDisplay),s.donorRadius],4);
    device.queue.writeBuffer(a.params,0,data);
    const common=[[0,a.params],[1,r.groups],[2,r.centers],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior]];
    if(history){
@@ -286,16 +286,28 @@ export function createObliqueComparison(device,retire,historyStep){
    allocated=a;cacheKey=plan.key;previousStep=stamp.step;identity=stamp;current=plan;pending=null;
    if(plan.history){historyStep.epoch=stamp.epoch;historyStep.step=stamp.step;}
   },
-  async inspect(submission){
+  async inspect(submission,{summaryOnly=false}={}){
    if(!allocated||!identity)return {available:false,reason:'No measured connections'};
    const a=allocated,stamp={...identity},{history,k,audit,slots}=current,offset=a.readings.size+a.picks.size;
-   const read=device.createBuffer({size:offset+24,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+   const read=device.createBuffer({size:summaryOnly?a.readings.size:offset+24,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
    try{
     const e=device.createCommandEncoder();e.copyBufferToBuffer(a.readings,0,read,0,a.readings.size);
-    e.copyBufferToBuffer(a.picks,0,read,a.readings.size,a.picks.size);
-    if(submission)e.copyBufferToBuffer(submission,0,read,offset,24);
+    if(!summaryOnly)e.copyBufferToBuffer(a.picks,0,read,a.readings.size,a.picks.size);
+    if(submission&&!summaryOnly)e.copyBufferToBuffer(submission,0,read,offset,24);
     device.queue.submit([e.finish()]);await read.mapAsync(GPUMapMode.READ);
     const data=read.getMappedRange(),u=new Uint32Array(data,0,a.readings.size/4),f=new Float32Array(data);
+    // A valid black path is a measurement too. Count each acquisition
+    // once regardless of how many destination connections used it.
+    const uses=new Map(),measurements={distinct:0,connections:0,slots,maxReuse:0};
+    for(let i=0;i<u.length;i+=28){
+     if(u[i]===0xffffffff||!(f[i+23]>0))continue;
+     const key=u[i]+':'+u[i+1]+':'+u[i+2],count=(uses.get(key)??0)+1;
+     uses.set(key,count);measurements.connections++;
+     measurements.maxReuse=Math.max(measurements.maxReuse,count);
+    }
+    measurements.distinct=uses.size;
+    const summary={available:true,identity:stamp,measurements};
+    if(summaryOnly)return summary;
     const picks=new Uint32Array(data,a.readings.size,slots),rows=[],acquisitions=[],rejected=[];
     for(let i=0;i<u.length;i+=28){
      const xyz=j=>Array.from(f.subarray(i+j,i+j+3)),origin=xyz(4),end=xyz(8),delta=end.map((v,k)=>v-origin[k]);
@@ -306,7 +318,7 @@ export function createObliqueComparison(device,retire,historyStep){
      rows.push({receiver,valid,priorSampling:history&&valid&&f[i+23]===2,donor:valid?u[i]:null,source:valid?u[i+1]:null,age:valid?u[i+2]:null,origin,end,sourceActivity:f[i+11],measuredActivity:f[i+19],disagreement:history?f[i+7]:null,priority:history?f[i+15]:null,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:audit&&f[i+27]>0?xyz(24):null});
     }
     const d=new Uint32Array(data,offset,6);
-    return {available:true,identity:stamp,rows,acquisitions:history?acquisitions:null,rejected:history?rejected:null,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};
+    return {...summary,rows,acquisitions:history?acquisitions:null,rejected:history?rejected:null,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};
    }finally{read.destroy();}
   },dispose:release
  };

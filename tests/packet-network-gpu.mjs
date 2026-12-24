@@ -8,6 +8,12 @@ import {createPacketBundleTransport,finitePacketBundle} from '../volume-packet-b
 test('network settings keep material density, ray coverage and reconstruction support independent',()=>{
  const s=packetNetworkSettings({sources:4,receivers:50,width:12,sections:24,nearDirections:8,receiverRadius:.2});
  assert.equal(s.receivers,50);assert.equal(s.sources,4);assert.equal(s.width,12);assert.equal(s.sections,24);assert.equal(s.nearDirections,8);assert.equal(s.receiverRadius,.2);
+ assert.equal(s.receiverPlacement,'moving');
+ assert.equal(s.donorRadius,.2,'old setups retain the original shared support');
+ assert.equal(packetNetworkSettings({...s,receiverRadius:.7}).donorRadius,.2);
+ assert.equal(packetNetworkSettings({donorRadius:0}).donorRadius,0);
+ for(const donorRadius of [-.1,NaN,Infinity,'2',null])assert.throws(()=>packetNetworkSettings({donorRadius}),/donorRadius/);
+ assert.throws(()=>packetNetworkSettings({receiverPlacement:'unknown'}),/receiverPlacement/);
  assert.throws(()=>packetNetworkSettings({sources:0}),/sources/);assert.throws(()=>packetNetworkSettings({receiverRadius:0}),/receiverRadius/);
  assert.throws(()=>packetNetworkSettings({hiddenCap:4}),/Unknown/);
  for(const key of ['emitterStride','rayStride']){

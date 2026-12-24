@@ -35,6 +35,11 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    assert.equal((await sample(9))[7],1,'comparison works without a fresh audit');
    assert.equal((await network.inspectReuse()).rows[1].fresh,null);
    assert.equal(network.read().bundles,2);
+   settings.donorRadius=.01;
+   assert.equal((await sample(9))[7],0,'comparison cannot borrow beyond its own radius');
+   settings.donorRadius=.6;settings.receiverRadius=.01;
+   assert.equal((await sample(9))[7],1,'comparison does not borrow by reconstruction radius');
+   settings.receiverRadius=.6;
 
    row(2,[.285,.15,.5],0,0);
    Object.assign(settings,{mode:'oblique-history',rememberedSources:2,freshRays:4});
@@ -77,6 +82,19 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    const shared=await network.inspectReuse();
    assert.equal(shared.rows.length,2);
    assert.ok(shared.rows.some(v=>v.valid&&v.receiver!==v.donor),'one nearby measurement can cover another receiver');
+   assert.deepEqual(shared.measurements,{distinct:1,connections:2,slots:2,maxReuse:2});
+   const summary=await network.inspectReuse({summaryOnly:true});
+   assert.deepEqual(summary.measurements,shared.measurements);
+   assert.deepEqual(summary.identity,shared.identity);
+   assert.equal(summary.rows,undefined);
+   settings.donorRadius=0;
+   await sample(18);
+   assert.deepEqual((await network.inspectReuse()).measurements,{distinct:1,connections:1,slots:2,maxReuse:1});
+   settings.receiverRadius=.01;settings.donorRadius=.6;
+   await sample(18);
+   assert.deepEqual((await network.inspectReuse()).measurements,shared.measurements,'reconstruction must not restrict borrowing');
+   assert.equal(network.read().work.subrays,0);
+   settings.receiverRadius=.6;
    settings.freshRays=0;records[1*24+8]=300;
    await sample(19);
    assert.ok((await network.inspectReuse()).rows.every(v=>v.valid&&v.source===1),'a rank swap without a replacement must not evict live measurements');
@@ -244,6 +262,38 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
     settings.emitterStride=1;await sample(5);await sample(106);await sample(107);
     assert.ok((await paths()).some(v=>v.source===2),'advancing on the new sample admits its new anchor');
    }
+
+   material.identity.epoch++;records.fill(0);
+   row(0,[.2,.3,1],4,0);row(1,[0,0,0],0,12,.002);row(7,[.3,0,0],0,12,.002);
+   Object.assign(settings,{mode:'oblique-history',receivers:2,sources:1,rememberedSources:1,
+    receiverPlacement:'spatial',donorRadius:0,receiverRadius:.4,emitterStride:1,freshRays:2});
+   await sample(10);const spatial=await sample(11);
+   assert.ok(spatial[0]>0&&spatial[4]>0);
+   const fixed=await paths();
+   assert.deepEqual(fixed.map(v=>v.origin),[[-1,0,0],[1,0,0]]);
+   row(0,[.5,.3,1],4,0);row(1,[.2,0,0],0,12,.002);generations[7]++;
+   await sample(12);
+   const moved=await paths();
+   assert.deepEqual(moved.map(v=>v.origin),fixed.map(v=>v.origin));
+   assert.ok(moved.every(v=>v.end[0]===.5&&v.oldEnd[0]!==v.end[0]),'the sources still move');
+   assert.deepEqual((await network.inspectReuse()).measurements,{distinct:2,connections:2,slots:2,maxReuse:1});
+   settings.receiverPlacement='moving';await sample(12);
+   assert.equal(network.read().work.subrays,0,'a held switch cannot mint a second budget');
+   assert.equal((await paths()).length,0,'moving receivers cannot inherit spatial observations');
+   await sample(13);await sample(14);
+   const mobile=await paths();
+   assert.equal(mobile.length,2);assert.ok(mobile.every(v=>Math.abs(v.origin[0])<.6));
+   row(7,[.4,0,0],0,12,.002);await sample(15);
+   assert.ok(Math.abs((await paths())[1].origin[0]-.4)<1e-6);
+   settings.receiverPlacement='spatial';await sample(16);
+   assert.equal((await paths()).length,0);
+   material.domain={origin:[1,-2,-3],dims:[8,16,24],pitch:.25};
+   settings.receivers=7;settings.freshRays=7;
+   await sample(17);await sample(18);
+   const sites=await paths();
+   assert.equal(new Set(sites.map(v=>v.origin.join())).size,7,'no dropped or duplicate sites for a non-cube count');
+   for(const {origin:[x,y,z]} of sites)assert.ok(x>1&&x<3&&y>-2&&y<2&&z>-3&&z<3);
+   assert.ok(sites.some(v=>v.origin[2]<-1)&&sites.some(v=>v.origin[2]>1));
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });
