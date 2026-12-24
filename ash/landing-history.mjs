@@ -52,15 +52,11 @@ export function rememberLanding(cell,u,v,layer,measured){
   let bank=banks.find(m=>!edges || (u===m.offsetU && v===m.offsetV) ||
     !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV));
   if(!bank){
-    bank={i:cell.i,j:cell.j,weight:0,missing:0,replaced:0};
+    bank={i:cell.i,j:cell.j,weight:0,missing:0};
     banks.push(bank);
   }
   bank.weight+=layer;
   include(bank,u,v,layer/bank.weight);
-  const filled=Math.min(bank.missing,layer);
-  bank.missing-=filled;
-  bank.replaced+=filled;
-  return bank;
 }
 
 export const opaqueDepth=.003;

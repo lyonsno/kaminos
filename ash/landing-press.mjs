@@ -40,9 +40,11 @@ function triangleShares(cell,neighbors,pitch,repose) {
 // local to cutting strokes. Ordinary fallout needs no attribution maps.
 export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
   const sheets=new Set(),loads=new Map(),edits=new Map();
-  for(const {cell,result} of touched){
+  for(const {cell,part,result} of touched){
     if(!result.cutMask)continue;
-    edits.set(cell,result);
+    if(!edits.has(cell))edits.set(cell,[]);
+    edits.get(cell)[part]=result;
+    result.parts=[];
     for(const {bank,i,j} of cell.sources){
       if(loads.has(bank))continue;
       loads.set(bank,{cell:neighbors(i,j),total:0,cut:0,top:-Infinity});
@@ -56,11 +58,10 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
   for(const cell of sheets){
     const quad=geometry(cell);
     if(!quad.coated)continue;
-    const result=edits.get(cell);
     const shares=triangleShares(cell,neighbors,pitch,repose);
-    const previous=cell.mark;
-    const parts=result ? result.parts=[] : null;
     for(const triangle of quad.faces){
+      const part=triangle.part??0;
+      const result=edits.get(cell)?.[part],previous=cell.marks?.[part];
       if(triangle.every(p=>p.top<=p.base))continue;
       const owners=shares(triangle);
       if(!result && !previous){
@@ -84,7 +85,8 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
             if(cut>0){
               load.cut+=cut*share;
               load.top=Math.max(load.top,result.cutTop);
-              (parts[k]??=new Set()).add(bank);
+              const weights=result.parts[k]??=new Map();
+              weights.set(bank,(weights.get(bank)??0)+cut*share);
             }
           }
         }
@@ -94,6 +96,7 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
   for(const [bank,{cell,total,cut,top}] of loads){
     if(!cut)continue;
     const amount=bank.weight*Math.min(1,cut/total);
+    loads.get(bank).perUnit=amount/cut;
     bank.weight-=amount;
     bank.missing+=amount;
     if(!debits.has(cell))debits.set(cell,{removed:0,cutTop:-Infinity});
@@ -102,18 +105,22 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
     debit.cutTop=Math.max(debit.cutTop,top);
   }
 
-  for(const {cell,result} of touched){
-    const old=cell.mark?.imprint,imprint=result.imprint;
+  const stroke={};
+  for(const {cell,part,result} of touched){
+    const old=cell.marks?.[part]?.imprint,imprint=result.imprint;
     imprint.cuts=[];
     for(let k=0;k<n*n;k++){
       if(result.parts?.[k]){
-        const cut={sources:[],depth:0};
-        for(const bank of result.parts[k]){
-          if(!bank.weight)continue;
-          cut.sources.push({bank,until:bank.replaced+bank.missing});
-          cut.depth+=bank.missing;
+        const paid=new Map(old?.cuts[k]?.paid);
+        for(const [bank,share] of result.parts[k]){
+          if(bank.weight)paid.set(bank,(paid.get(bank)??0)+share*loads.get(bank).perUnit);
         }
-        imprint.cuts[k]=cut;
+        let depth=0;
+        for(const [bank,amount] of paid){
+          if(bank.weight>0)depth+=amount;
+          else paid.delete(bank);
+        }
+        if(depth)imprint.cuts[k]={stroke,paid,depth};
       }else if(old?.cuts[k]){
         // Keep both the original planes and the original refill baseline.
         // pressCell has already interpolated them for the current stroke.
@@ -125,4 +132,52 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
     }
   }
   return debits;
+}
+
+// Find the continuous part of this tool contact. Consecutive sole samples
+// must share a contributing deposit. A different press on the same pile
+// and a cut on disconnected metal have independent refill histories.
+export function refillLandingPress(cell,k,part,volume,neighbors,area,changed) {
+  const cut=cell.marks[part]?.imprint.cuts[k];
+  if(!cut)return;
+  const n=imprintSide;
+  const group=[{cell,k,part,cut}],visited=new Set([cut]);
+  const owners=new Map();
+  let total=0;
+  for(let i=0;i<group.length;i++){
+    const current=group[i];
+    for(const [bank,amount] of current.cut.paid)if(bank.weight>0){
+      const owner=neighbors(bank.i,bank.j);
+      owners.set(bank,owner);
+      total+=amount*area(owner);
+    }
+    const x=current.k%n,z=Math.floor(current.k/n);
+    function visit(u,v){
+      const di=Math.floor(u/n),dj=Math.floor(v/n);
+      const next=neighbors(current.cell.i+di,current.cell.j+dj);
+      if(!next?.marks)return;
+      const index=(v-dj*n)*n+(u-di*n);
+      next.marks.forEach((mark,id)=>{
+        if(next===current.cell && id!==current.part)return;
+        const candidate=mark?.imprint.cuts[index];
+        if(candidate?.stroke!==cut.stroke || visited.has(candidate))return;
+        for(const bank of candidate.paid.keys())if(bank.weight && current.cut.paid.has(bank)){
+          visited.add(candidate);
+          group.push({cell:next,k:index,part:id,cut:candidate});
+          break;
+        }
+      });
+    }
+    visit(x-1,z);visit(x+1,z);visit(x,z-1);visit(x,z+1);
+  }
+  if(!total)return;
+  // The landing has one volume to spend. Share it among the deposits in
+  // proportion to their outstanding cuts, including across chart seams.
+  const fraction=Math.min(1,volume/total);
+  for(const {cut} of group)for(const [bank,amount] of cut.paid)if(bank.weight>0){
+    const filled=amount*fraction;
+    bank.missing=Math.max(0,bank.missing-filled);
+    cut.paid.set(bank,amount-filled);
+  }
+  for(const owner of new Set(owners.values()))changed(owner);
 }

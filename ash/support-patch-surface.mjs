@@ -80,9 +80,12 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
     else intactCorners.set(key,[index]);
   }
   const positions = [], indices = [], colors = [], shear = [], packing = [], coverage = [];
-  function appendCell(cell) {
-    const center = depthCoverage(cell.thickness);
-    const quad = surface.coating(cell), corners = quad.positions;
+  function appendCell(cell,quad=surface.coating(cell),part=0) {
+    if(quad.parts){
+      quad.parts.forEach((piece,i)=>appendCell(cell,piece,i));
+      return;
+    }
+    const center = depthCoverage(cell.thickness), corners = quad.positions;
     // A measured shoulder can span an empty cell. Its vertex coverage
     // already encodes the taper, so no occupancy mask may clip it again.
     if(quad.faces && !quad.coated)return;
@@ -103,7 +106,7 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
     const exposed = quad.faces ? 0 : dry & (15 | (west && south ? 16 : 0) | (east && south ? 32 : 0)
       | (west && north ? 64 : 0) | (east && north ? 128 : 0));
     const degree = surface.poreFraction && cell.thickness ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
-    const mark = surface.exposedMark(cell);
+    const mark = surface.exposedMark(cell,part);
     const imprint = mark?.strength>0 ? mark.imprint : null;
     const physicalCut=unfilledCut(mark?.imprint,cell.thickness)>0;
     const n = imprint || physicalCut ? Math.sqrt(mark.imprint.relief.length) : 1;
