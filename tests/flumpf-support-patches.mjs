@@ -1009,11 +1009,16 @@ function coverageAt(draw,x,z){
   return values;
 }
 
-function boreShower(hits){
+function boredStone(){
   const pitch=.035, sample=(x,z)=>x>8.21*pitch && x<8.29*pitch && Math.abs(z/pitch-4.5)<.09 ?
     -Infinity : .25+.001*Math.sin(112*x+70*z);
   const field=createFlumpf({rail:null,receivers:[{id:'bore',pitch,minX:0,minZ:0,
     width:17,depth:10,measuredContour:true,sample}]});
+  return {field,pitch};
+}
+
+function boreShower(hits){
+  const {field,pitch}=boredStone();
   const draw=createSupportPatchSurface();
   try{
     return hits.map((hit,i)=>{
@@ -1047,4 +1052,80 @@ test('thick dust retains the impact axis beyond the old blanket opacity threshol
   const contrast=s=>s.at(.25,.25)[0]-s.at(.25,-.25)[0];
   assert.ok(contrast(a)>.05 && contrast(b)<-.05,JSON.stringify([contrast(a),contrast(b)]));
   assert.equal(a.at(0,0)[0],1);
+});
+
+test('a packet over the clean bank of a bore reaches bare metal even after repeated nearby hits',()=>{
+  const {field,pitch}=boredStone();
+  const x=8.5*pitch,z=4.5*pitch,u=8.18*pitch,v=4.55*pitch;
+  const base=field.column(x,z).y,near=field.column(u,v).y;
+  for(let i=0;i<4;i++)field.depositColumn(u,v,1.5e-6);
+  const draw=createSupportPatchSurface();
+  try {
+    draw.update(field);
+    assert.deepEqual(coverageAt(draw,x,z),[0]);
+    const p=draw.root.children[0].geometry.attributes.position;
+    const k=Array.from({length:p.count},(_,i)=>i).find(i=>Math.abs(p.getX(i)-x)<1e-6 && Math.abs(p.getZ(i)-z)<1e-6);
+    assert.ok(field.column(u,v).y>near+.0001);
+    field.emit({x,z,y:base+.012,vy:-1,volume:1.5e-6});
+    field.advance(.01);
+    assert.equal(field.parcels.length,1,'the unseen mound caught the packet above clean metal');
+    assert.ok(Math.abs(field.column(x,z).y-base)<1e-6);
+    assert.ok(Math.abs(p.getY(k)-base)<1e-6);
+    field.advance(.01);
+    assert.equal(field.parcels.length,0);
+    assert.ok(field.column(x,z).y>base+.0001);
+    close(field.volume(),7.5e-6);
+  } finally {draw.dispose();}
+});
+
+test('turning the retained axis changes contact as well as coverage',()=>{
+  const pitch=.035,x=7.5*pitch,z=4.5*pitch;
+  for(const sign of [-1,1]){
+    const {field}=dustOnStone([[-.28,-sign*.28],[.28,sign*.28]]);
+    const y=v=>field.column(x+.25*pitch,z+v*pitch).y;
+    assert.ok(y(sign*.25)>y(-sign*.25)+.0001,'shared thickness erased the physical axis');
+  }
+});
+
+test('a flat sheet shares the whole supported edge with clipped or curved metal',()=>{
+  const pitch=.035;
+  function seam(curved,shift){
+    const field=createFlumpf({rail:null,receivers:[{id:'plate',pitch,minX:0,minZ:0,width:17,depth:10,
+      measuredContour:true,sample:x=>curved ? .25+.002*Math.sin(5*Math.max(x/pitch-8,0)) : x<8.9*pitch ? .25 : -Infinity}]});
+    const draw=createSupportPatchSurface();
+    function sample(view){
+      view.update(field);
+      const {position:p,ashCoverage:a}=view.root.children[0].geometry.attributes;
+      const points=new Map();
+      for(let k=0;k<p.count;k++){
+        if(Math.abs(p.getX(k)-8*pitch)>1e-6)continue;
+        const v=Math.round(8*(p.getZ(k)/pitch-4));
+        if(v<0 || v>8)continue;
+        if(!points.has(v))points.set(v,[]);
+        points.get(v).push([Math.round(255*a.getX(k)),p.getY(k)]);
+      }
+      for(const [v,values] of points){
+        assert.ok(values.length===(v===0 || v===8 ? 4 : 2),JSON.stringify({curved,v,values}));
+        for(const [density,y] of values){
+          assert.equal(density,values[0][0],JSON.stringify({curved,v,values}));
+          assert.ok(Math.abs(y-values[0][1])<1e-6);
+        }
+      }
+      assert.ok(points.has(4) && points.has(0) && points.has(8));
+      return points;
+    }
+    try {
+      let mid;
+      for(let pass=1;pass<=4;pass++){
+        for(let j=2;j<=6;j++)for(let i=6;i<=8;i++)
+          field.depositColumn((i+.5+(i===7 ? shift : 0))*pitch,(j+.5)*pitch,1.5e-6);
+        const result=sample(draw), fresh=createSupportPatchSurface();
+        try {assert.deepEqual(result,sample(fresh));}finally{fresh.dispose();}
+        if(pass===2)mid=result.get(4)[0][0];
+        close(field.volume(),pass*15*1.5e-6);
+      }
+      return mid;
+    }finally{draw.dispose();}
+  }
+  for(const curved of [false,true])assert.ok(seam(curved,.38)>seam(curved,-.38)+50);
 });

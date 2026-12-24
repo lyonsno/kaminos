@@ -10,7 +10,7 @@ import {queueUpload,updateCoatingDraw,overwriteCoatingRegion} from './coating-dr
 import {coatingBlockSide} from './support-footprint.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
-import {applyDepositFringe,depthCoverage,landingCoverage,footprintCoverage,FLOOR_COVERAGE_TAG,floorDepthBias} from './deposit-fringe.mjs';
+import {applyDepositFringe,depthCoverage,footprintCoverage,FLOOR_COVERAGE_TAG,floorDepthBias} from './deposit-fringe.mjs';
 
 const cornersUV = [[0,0],[1,0],[0,1],[1,1]];
 function appendQuad(indices,a,b,c,d,center) {
@@ -102,7 +102,6 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
     const exposed = dry & (15 | (west && south ? 16 : 0) | (east && south ? 32 : 0)
       | (west && north ? 64 : 0) | (east && north ? 128 : 0));
     const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
-    const dust=quad.faces && landingCoverage(surface,cell);
     const mark = surface.exposedMark(cell);
     const imprint = mark?.strength>0 ? mark.imprint : null;
     const physicalCut=unfilledCut(mark?.imprint,cell.thickness)>0;
@@ -115,7 +114,7 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         const y=face ? (face.h ?? face.top) : coatingHeight(quad,u,v,ceiling);
         positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
         let density;
-        if (face) density=dust ? dust(u,v,y-face.base) : depthCoverage(y-face.base);
+        if (face) density=face.coverage===undefined ? depthCoverage(y-face.base) : 255*face.coverage;
         else {
           let scale=1;
           if (ceiling!==Infinity) {
@@ -145,7 +144,9 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         // keeps independent vertices and optical history on either side.
         const indicesByPoint=new Map();
         for(const triangle of quad.faces){
-          if(triangle.every(p=>p.top<=p.base))continue;
+          // Keep the slot through changes of spread, including fully dry
+          // triangles. Their coverage and physical elevation are both zero.
+          if(triangle.every(p=>!p.loaded))continue;
           for(const p of triangle){
             let index=indicesByPoint.get(p);
             if(index===undefined){

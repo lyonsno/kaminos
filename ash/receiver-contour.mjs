@@ -117,15 +117,37 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
     const ring=[grid[a],grid[a+stride],grid[a+stride+1],grid[a+1]];
     for(let i=0;i<4;i++)clipTriangle([mid,ring[i],ring[(i+1)%4]]);
   }
-  return {triangles,fraction};
+  return {triangles,fraction,side};
 }
 
-export function coatContour(contour,quad){
+// An ordinary flat cell needs the same impact profile as a curved or
+// clipped neighbour. Split its shared edge at the neighbour's knots, keeping
+// just a centre fan in the interior. Dry metal still uses two triangles.
+export function planarFan(cell,neighbors,bare){
+  const point=(u,v)=>({u,v,base:triangleHeight(bare,u,v)});
+  const ring=[],centre=point(.5,.5);
+  for(const [i,j] of [[-1,0],[0,1],[1,0],[0,-1]]){
+    const other=neighbors(cell.i+i,cell.j+j);
+    const steps=other?.thickness>0 ? other.contour?.side ?? 2 : 2;
+    for(let k=0;k<steps;k++){
+      const t=k/steps-.5;
+      ring.push(point(.5+i*.5+j*t,.5+j*.5-i*t));
+    }
+  }
+  return {triangles:ring.map((p,i)=>[centre,p,ring[(i+1)%ring.length]])};
+}
+
+export function coatContour(contour,quad,profile){
   const vertices=new Map();
   const vertex=p=>{
     if(!vertices.has(p)){
       const depth=p.rim ? 0 : coatingTop(quad,p.u,p.v)-triangleHeight(quad.bare,p.u,p.v);
-      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+Math.max(0,depth)});
+      // Evaluate once per physical vertex. A thin coat may stay visible
+      // where the envelope meets bare metal, but a clean bank cannot
+      // arrest a falling packet. Cuts supply their own contact ceiling.
+      const coverage=profile ? (p.rim ? 0 : profile(p.u,p.v,depth)) : undefined;
+      const rise=Math.max(0,depth)*(coverage ?? 1);
+      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded:depth>0});
     }
     return vertices.get(p);
   };

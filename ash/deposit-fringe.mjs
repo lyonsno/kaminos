@@ -1,6 +1,6 @@
 // Optical coverage of a support-local deposit, sampled by every material that
 // draws it. Keep thickness and the contact solver in their original units.
-import {outline,crosses} from './landing-history.mjs';
+import {coverageFraction} from './landing-history.mjs';
 import {TSL} from '../lib/three.webgpu.js';
 
 // Raised-receiver bits encode exposed sides and missing diagonal neighbors.
@@ -8,92 +8,10 @@ import {TSL} from '../lib/three.webgpu.js';
 // unavailable to a raised cell. Floor vertices use that byte to identify their
 // receiver plane without another vertex attribute or a separate draw.
 export const FLOOR_COVERAGE_TAG=255;
-const opaqueDepth=.003;
 export const floorDepthBias=.00005;
 
 export function depthCoverage(depth) {
-  const t = Math.max(0, Math.min(1, depth / opaqueDepth));
-  return Math.round(255 * t * (2 - t));
-}
-
-// A single hit starts round. Add the measured spread to the squared
-// radius, then invert the 2x2 matrix once for the whole footprint. Keep
-// the longest radius within one pitch, the reach of the dirty stencil.
-function landingLobe(cell,di,dj,depth,edges,corner) {
-  // Continue growing beyond a first opaque centre. The shoulder approaches
-  // one pitch gradually, leaving room for the measured axis of spread.
-  const t=depth/opaqueDepth;
-  const radius2=.14+.14*Math.min(1,t)+.54*Math.max(0,(t-1)/(t+1));
-  const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
-  const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
-  const det=a*c-b*b;
-  return {u:di+.5+.6*cell.offsetU,v:dj+.5+.6*cell.offsetV,
-    hitU:di+.5+cell.offsetU,hitV:dj+.5+cell.offsetV,
-    xx:c/det,xz:-2*b/det,zz:a/det,depth,edges,corner};
-}
-
-// A point on a shared edge has the same line to an impact from either
-// triangle. For diagonal paths check the intermediate cell actually crossed.
-// A corner alone never licenses a jump between disconnected deposits.
-export function landingCoverage(surface,cell) {
-  const loaded=n=>n?.thickness>0 && Math.abs(n.y-cell.y)<=.8*surface.pitch;
-  const supported=n=>loaded(n) && !n.mark && n.contour;
-  if(!supported(cell))return null;
-  const local=outline(cell), lobes=[], cuts=[];
-  for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
-    const other=surface.neighbors(cell.i+i,cell.j+j);
-    if(!loaded(other) || !other.contour)continue;
-    if(other.mark){cuts.push([i,j]);continue;}
-    const edges=other===cell ? null : outline(other);
-    let corner=null;
-    if(i && j){
-      const across=surface.neighbors(cell.i+i,cell.j),along=surface.neighbors(cell.i,cell.j+j);
-      // null is a clear sheet, false a missing or cut one. Skip path
-      // selection entirely in the common case of two clear sheets.
-      const sideX=supported(across) ? outline(across) : false;
-      const sideZ=supported(along) ? outline(along) : false;
-      if(sideX===false && sideZ===false)continue;
-      if(sideX!==null || sideZ!==null)
-        corner={u:i>0 ? 1 : 0,v:j>0 ? 1 : 0,across:sideX,along:sideZ};
-    }
-    if(other.banks){
-      for(const bank of other.banks)
-        lobes.push(landingLobe(bank,i,j,other.thickness*bank.fraction,edges,corner));
-    }else lobes.push(landingLobe(other,i,j,other.thickness,edges,corner));
-  }
-  return (u,v,depth)=>{
-    let dust=0;
-    for(const lobe of lobes){
-      const du=u-lobe.u,dv=v-lobe.v;
-      const q=du*du*lobe.xx+du*dv*lobe.xz+dv*dv*lobe.zz;
-      if(q>=1)continue;
-      // Softening the footprint can put its centre across a bore.
-      // Trace the support path to the retained mean, including at corners.
-      const x=u-lobe.hitU,z=v-lobe.hitV;
-      if(local && crosses(local,cell.i+u,cell.j+v,x,z))continue;
-      if(lobe.edges && crosses(lobe.edges,cell.i+u,cell.j+v,x,z))continue;
-      const corner=lobe.corner;
-      if(corner && (u!==corner.u || v!==corner.v)){
-        // For travel exactly along a seam, start on the landing's
-        // side of that axis. Both copies then trace the same metal.
-        const tx=x===0 ? 0 : (u-corner.u)/x,tz=z===0 ? 0 : (v-corner.v)/z;
-        if(tx===tz && (corner.across===false || corner.along===false))continue;
-        const via=tx<tz ? corner.across : corner.along;
-        if(via===false || (via && crosses(via,cell.i+u,cell.j+v,x,z)))continue;
-      }
-      dust+=lobe.depth*(1-q);
-      if(dust>=opaqueDepth && !cuts.length)return 255;
-    }
-    // A physical tool cut supplies its own measured taper at the seam.
-    // Elsewhere only supported contributions can accumulate to opacity.
-    let fill=0;
-    for(const [i,j] of cuts){
-      const dx=i<0 ? u : i>0 ? 1-u : 0;
-      const dz=j<0 ? v : j>0 ? 1-v : 0;
-      fill=Math.max(fill,1-2*Math.max(dx,dz));
-    }
-    return depthCoverage(dust+(depth-dust)*fill);
-  };
+  return Math.round(255 * coverageFraction(depth));
 }
 
 // Smooth a stair-stepped outline over one cell in each axis. At an isolated

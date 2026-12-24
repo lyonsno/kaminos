@@ -1,9 +1,9 @@
-import {rememberLanding} from './landing-history.mjs';
+import {rememberLanding,landingProfile} from './landing-history.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
 
-import {sampleReceiverContour,coatContour,contourAt} from './receiver-contour.mjs';
+import {sampleReceiverContour,coatContour,planarFan,contourAt} from './receiver-contour.mjs';
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
@@ -192,8 +192,9 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     cell.quad = {positions,bare,top,crown,envelope,highestTop};
     if(measuredContour) {
       if(cell.contour===undefined)cell.contour=sampleReceiverContour(cell,pitch,sample,sampleGrid,bare);
-      if(cell.contour) {
-        cell.quad.faces=coatContour(cell.contour,cell.quad);
+      if(cell.contour || cell.thickness>0) {
+        const contour=cell.contour ?? planarFan(cell,neighbors,bare);
+        cell.quad.faces=coatContour(contour,cell.quad,landingProfile(neighbors,pitch,cell));
         for(const tri of cell.quad.faces) for(const p of tri)
           cell.quad.highestTop=Math.max(cell.quad.highestTop,p.top);
       }
@@ -320,7 +321,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         change(cell,-cutDepth,part.collapsed-part.carried);
         compacted+=part.collapsed;
         if (cell.thickness>0) cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
-        if (!cutDepth && !part.collapsed && !part.carried) invalidateCoating(cell);
+        if (!cutDepth && !part.collapsed && !part.carried) {
+          // A new surface mark changes the profile even without mass loss.
+          for(let v=cell.j-1;v<=cell.j+1;v++)for(let u=cell.i-1;u<=cell.i+1;u++){
+            const n=neighbors(u,v);
+            if(n)n.quad=null;
+          }
+          invalidateCoating(cell);
+        }
         if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
       }
       return compacted;
