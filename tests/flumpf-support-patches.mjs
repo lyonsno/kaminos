@@ -1220,3 +1220,91 @@ test('a grazing press cannot grow a new shelf on the bare bank of a bore',()=>{
   field.advance(.01);
   assert.ok(field.parcels.some(p=>p.x===x && p.z===z));
 });
+
+test('a joined pile carries the next grain even when the grid runs through its centre',()=>{
+  const pitch=.035;
+  function sample(shift,alongZ){
+    const field=createFlumpf({rail:null,receivers:[{id:'plate',pitch,minX:alongZ?0:shift,minZ:alongZ?shift:0,
+      width:17,depth:17,measuredContour:true,sample:()=>.25}]});
+    const x=alongZ ? 4.5*pitch : .28,z=alongZ ? .28 : 4.5*pitch;
+    for(const d of [-.001,.001,-.001,.001])field.depositColumn(alongZ?x:x+d,alongZ?z+d:z,1.5e-6);
+    close(field.volume(),6e-6);
+    const y=field.column(x,z).y;
+    const draw=createSupportPatchSurface();
+    try {
+      draw.update(field);
+      draw.root.updateMatrixWorld(true);
+      const ray=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0));
+      assert.ok(Math.abs(ray.intersectObject(draw.root,true)[0].point.y-y)<1e-6);
+      const coverage=coverageAt(draw,x,z);
+      assert.ok(coverage.length && coverage.every(v=>v===255));
+      field.emit({x,z,y:.262,vy:-1,volume:1.5e-6});
+      field.advance(.01);
+      return {rise:y-.25,flight:field.parcels.length};
+    }finally{draw.dispose();}
+  }
+  for(const alongZ of [false,true]){
+    const centre=sample(pitch/2,alongZ),seam=sample(0,alongZ);
+    assert.ok(centre.rise>.003);
+    assert.ok(Math.abs(centre.rise-seam.rise)<.001,JSON.stringify({centre,seam}));
+    assert.equal(centre.flight,0);
+    assert.equal(seam.flight,0);
+  }
+});
+
+function slotWithStock(press){
+  const pitch=.035;
+  const field=createFlumpf({rail:null,receivers:[{id:'slot',pitch,minX:0,minZ:0,width:17,depth:10,
+    measuredContour:true,sample:x=>x>8.4*pitch && x<8.6*pitch ? -Infinity : .25}]});
+  const x=8.25*pitch,z=4.25*pitch,far=8.75*pitch,dose=1.5e-6;
+  assert.equal(field.column(8.5*pitch,z).support,'floor');
+  for(let i=0;i<4;i++)field.depositColumn(far,z,dose);
+  if(press)assert.ok(pressPlate(field,far,.2501,z)>dose);
+  const drop=()=>field.emit({x,z,y:.262,vy:-1,volume:dose});
+  const airborne=()=>field.parcels.some(p=>p.x===x && p.z===z);
+  assert.ok(Math.abs(field.column(x,z).y-.25)<1e-6);
+  drop();
+  field.advance(.01);
+  assert.ok(airborne());
+  field.advance(.01);
+  assert.ok(!airborne());
+  const y=field.column(x,z).y;
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(field);
+    draw.root.updateMatrixWorld(true);
+    const hit=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(draw.root,true)[0];
+    assert.ok(hit && Math.abs(hit.point.y-y)<1e-6);
+    const coverage=coverageAt(draw,x,z);
+    assert.ok(coverage[0]>0 && y>.2501);
+    drop();
+    field.advance(.01);
+    close(field.volume(),6*dose);
+    return {y,coverage:[...new Set(coverage)],airborne:airborne()};
+  }finally{draw.dispose();}
+}
+
+test('a press across the slot cannot inflate the first new landing or catch its successor',()=>{
+  const initial=slotWithStock(false),pressed=slotWithStock(true);
+  assert.ok(Math.abs(initial.y-pressed.y)<1e-6,JSON.stringify({initial,pressed}));
+  assert.deepEqual(pressed.coverage,initial.coverage);
+  assert.ok(initial.airborne && pressed.airborne);
+});
+
+test('an entire neighbouring column beyond the slot cannot raise the near bank',()=>{
+  const pitch=.035;
+  let baseline;
+  for(const remote of [0,8,18]){
+    const field=createFlumpf({rail:null,receivers:[{id:'slot',pitch,minX:0,minZ:0,width:17,depth:10,
+      measuredContour:true,sample:x=>x>8.4*pitch && x<8.6*pitch ? -Infinity : .25}]});
+    const x=8.25*pitch,z=4.25*pitch;
+    for(let j=3;j<=4;j++)for(let i=0;i<remote;i++)field.depositColumn(9.25*pitch,(j+.25)*pitch,1.5e-6);
+    for(let j=3;j<=4;j++)field.depositColumn(x,(j+.25)*pitch,1.5e-6);
+    const y=field.column(x,z).y;
+    baseline??=y;
+    assert.ok(y>.2501 && Math.abs(baseline-y)<1e-6,JSON.stringify({remote,y,baseline}));
+    field.emit({x,z,y:.262,vy:-1,volume:1.5e-6});
+    field.advance(.01);
+    assert.ok(field.parcels.some(p=>p.x===x && p.z===z));
+  }
+});

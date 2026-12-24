@@ -1,5 +1,6 @@
 // A static metal outline shared by fallout, tool contact and the drawn coat.
 // UVs stay in the bulk cell's coordinates so a scrape survives changes in stock.
+import {coverageFraction} from './landing-history.mjs';
 import {clipFace, coatingTop, triangleHeight, coatingFaces} from './coating-contact.mjs';
 
 const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
@@ -167,20 +168,19 @@ export function matchedContour(cell,neighbors,bare,sampleGrid,pitch){
   return {triangles};
 }
 
-export function coatContour(contour,quad,profile,connected){
+export function coatContour(contour,quad,profile){
   const vertices=new Map();
   const vertex=p=>{
     if(!vertices.has(p)){
-      const bare=triangleHeight(quad.bare,p.u,p.v);
-      // Keep the slot topology fixed as a new bank becomes reachable.
-      const bulk=p.rim ? 0 : coatingTop(quad,p.u,p.v)-bare;
-      const loaded=bulk>0;
-      // Evaluate once per physical vertex. A thin coat may stay visible
-      // where the envelope meets bare metal, but a clean bank cannot
-      // arrest a falling packet. Cuts supply their own contact ceiling.
-      const coverage=profile ? (p.rim ? 0 : profile(p.u,p.v)) : undefined;
-      const depth=connected && loaded && coverage ? coatingTop(connected(p.u,p.v),p.u,p.v)-bare : bulk;
-      const rise=Math.max(0,depth)*(coverage ?? 1);
+      // Keep the supported thickness before the optical response saturates.
+      // The next packet and the drawn triangle share that height. A powder
+      // fringe can remain visible where it reaches the bare perimeter.
+      const depth=p.rim ? 0 : profile ? profile.depthAt(p.u,p.v)
+        : Math.max(0,coatingTop(quad,p.u,p.v)-triangleHeight(quad.bare,p.u,p.v));
+      const loaded=profile ? !p.rim && !profile.margin(p.u,p.v) : depth>0;
+      const coverage=profile ? coverageFraction(depth) : undefined;
+      let rise=loaded ? depth : 0;
+      if(rise && profile?.rimLimit)rise=Math.min(rise,profile.rimLimit(p.u,p.v));
       vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded});
     }
     return vertices.get(p);
