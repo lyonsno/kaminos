@@ -401,11 +401,6 @@ test('studio look library includes opticalFinish, supports ?look= deep link, exp
     /scenePlacementTools\?\.edits\?\.recordApplied\(\s*['"]@studio-look-switch['"]/,
     'applyStudioLookToCurrentScene must record an atomic @studio-look-switch undo/redo entry',
   );
-  assert.match(
-    applyLookBody,
-    /recipes:\s*sceneEnvironment\.read\(\)\.recipes/,
-    'applyStudioLookToCurrentScene must preserve per-environment recipes when restoring look environment',
-  );
   const recordArrivalStart = html.indexOf('function recordAssetArrivalLightingAndGI(');
   const recordArrivalEnd = html.indexOf('function refreshArrivalLightingFromWorkingScene(', recordArrivalStart);
   const recordArrivalBody = html.slice(recordArrivalStart, recordArrivalEnd);

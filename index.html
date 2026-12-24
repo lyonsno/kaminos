@@ -21419,10 +21419,7 @@ function recordAssetArrivalLightingAndGI(object, mode, preparedBounds = null) {
     }
     if (typeof sceneEnvironment !== 'undefined' && activeLook.environment) {
       const prevName = sceneEnvironment.read().name;
-      sceneEnvironment.restoreDocument({
-        ...activeLook.environment,
-        recipes: sceneEnvironment.read().recipes,
-      });
+      sceneEnvironment.applyLook(activeLook.environment);
       if (typeof loadEnvironment === 'function' && prevName !== activeLook.environment.name) {
         void loadEnvironment(activeLook.environment.name, { remember: false });
       }
@@ -21591,7 +21588,7 @@ function captureStudioLookSwitchSnapshot() {
       bounds: structuredClone(arrivalLightingState.bounds),
       materialProfile: structuredClone(arrivalLightingState.materialProfile),
     },
-    environment: typeof sceneEnvironment !== 'undefined' ? structuredClone(sceneEnvironment.read()) : null,
+    environment: typeof sceneEnvironment !== 'undefined' ? sceneEnvironment.document() : null,
     ground: groundPlane
       ? {
           visible: Boolean(groundPlane.visible),
@@ -21740,10 +21737,7 @@ async function applyStudioLookToCurrentScene(
   arrivalLightingState.rigTransformEdited = false;
   const env = look.environment;
   if (typeof sceneEnvironment !== 'undefined') {
-    sceneEnvironment.restoreDocument({
-      ...env,
-      recipes: sceneEnvironment.read().recipes,
-    });
+    sceneEnvironment.applyLook(env);
     await loadEnvironment(env.name, { remember: true });
   }
   if (groundPlane && env.ground) {

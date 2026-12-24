@@ -8,8 +8,69 @@ import {planArrivalStudioLights,resolveStudioLook,inspectArrivalMaterialProfile,
 import {createCoarseRepetition} from '../scene-lod-startup.mjs';
 import {sceneItemVisible,withViewportVisibility} from '../scene-visibility.mjs';
 import {prepareSceneAssetBatch} from '../scene-asset-preparation.mjs';
+import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const section=(start,end)=>{const a=html.indexOf(start),b=html.indexOf(end,a);assert.ok(a>=0&&b>a,start);return html.slice(a,b);};
+
+function studioDuringComparison(hasStudio,lookId='warm-gallery'){
+ const presets={sunset:{intensity:1,exposure:1},studio:{intensity:1,exposure:1}};
+ const state=createSceneEnvironmentState({presets}),loads=[],history=[];
+ if(hasStudio){state.select('studio');state.patch({intensity:2.2,exposure:1.9});}
+ state.select('sunset');state.patch({intensity:1.8,showBackground:false});
+ const before=state.document(),borrowed=state.retain();
+ const selected=resolveStudioLook(lookId).environment;
+ state.select(selected.name==='studio'?'sunset':'studio');
+ state.patch({intensity:.7,exposure:1.1,showBackground:true});
+ const page={
+  THREE,structuredClone,resolveStudioLook,sceneEnvironment:state,groundPlane:null,
+  arrivalLightingState:{lookId,promotedIds:[]},sceneGIManuallyConfigured:false,sceneGIBounceManuallyConfigured:false,
+  sceneGISettings:{},sceneGIAutoCalibrationState:null,document:{getElementById:()=>null},window:{},
+  scenePlacementTools:{edits:{state:()=>({}),recordApplied:(target,before,after)=>history.push({target,before,after})}},
+  loadEnvironment(name){loads.push(name);state.select(name);},extractObjectMaterialSamples:()=>[],
+  syncArrivalStudioLighting(){},refreshArrivalLightingFromWorkingScene(){},autoCalibrateSceneGIFromScene(){},
+  setSceneGIControls(){},renderSceneObjectList(){},updateTransformInspector(){},setInfo(){},
+ };
+ vm.createContext(page);
+ vm.runInContext(section('function recordAssetArrivalLightingAndGI(', 'function refreshArrivalLightingFromWorkingScene(')
+  +section('function captureStudioLookSwitchSnapshot(', 'function readSceneGIControls('),page);
+ const expected=createSceneEnvironmentState({presets});
+ expected.restoreDocument({...selected,recipes:before.recipes});
+ return {page,state,before,expected:expected.document(),loads,history,borrowed};
+}
+
+for(const retained of [true,false]){
+ test(`fresh GLB look inherits editor recipes with Studio ${retained?'saved':'absent'}`,()=>{
+  for(const id of ['warm-gallery','sculptural-studio']){
+   const {page,state,expected,loads,borrowed}=studioDuringComparison(retained,id);
+   page.recordAssetArrivalLightingAndGI(new THREE.Object3D(),'fresh');
+   assert.equal(borrowed.active(),false);
+   assert.deepEqual(loads,[expected.name],'map change compares against the displayed HDR');
+   assert.deepEqual(state.read(),expected);
+  }
+ });
+ test(`Studio look and Undo retain editor lighting with Studio ${retained?'saved':'absent'}`,async()=>{
+  const {page,state,before,expected,history,borrowed}=studioDuringComparison(retained);
+  await page.applyStudioLookToCurrentScene('warm-gallery');
+  assert.equal(borrowed.active(),false);
+  assert.equal(history.length,1);
+  assert.equal(history[0].target,'@studio-look-switch');
+  assert.deepEqual(history[0].before.environment,before);
+  assert.deepEqual(history[0].after.environment,expected);
+  assert.deepEqual(state.read(),expected);
+  await page.restoreStudioLookSwitchSnapshot(history[0].before);
+  assert.deepEqual(state.read(),before);
+  await page.restoreStudioLookSwitchSnapshot(history[0].after);
+  assert.deepEqual(state.read(),expected);
+ });
+}
+
+test('saving a document during comparison keeps the editor room and leaves the preview live',()=>{
+ const {state,before,borrowed}=studioDuringComparison(true);
+ assert.equal(state.read().intensity,.7);
+ assert.deepEqual(state.document(),before);
+ assert.equal(state.read().intensity,.7);
+ assert.equal(borrowed.active(),true);
+});
 
 test('ordinary bounds refresh preserves saved studio lights and rig; explicit look application replaces them',async()=>{
  const records=['@studio-key-light','@studio-rim-light'].map((id,i)=>({id,type:'light',transform:{position:[9+i,4,2],rotation:[.1,.2,.3],scale:[1,1,1]},light:{kind:'spot',enabled:true,color:'#123456',intensity:123+i,angle:27,penumbra:.4,aimDistance:7}}));

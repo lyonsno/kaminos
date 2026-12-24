@@ -47,10 +47,11 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
  }
  const api={
   read:()=>snapshot,recipe,
-  document:()=>structuredClone(snapshot),
-  // Save the editor's complete recipe collection while a comparison borrows
-  // its light. An accepted scene document supersedes the loan outright.
+  // Rendering reads the live comparison. Documents, history and inherited
+  // look recipes belong to the editor even before the first mesh registers.
   readSettings(){return comparison?.before??snapshot;},
+  document:()=>structuredClone(api.readSettings()),
+  applyLook(look){return api.restoreDocument({...look,recipes:api.readSettings().recipes});},
   retain(available=()=>true,returnMap=()=>{}){
    if(comparison)throw Error('Lighting is already in use by a comparison');
    const before=snapshot;
