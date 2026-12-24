@@ -2,7 +2,8 @@
 import {createSceneEdits} from '../scene-edit-session.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
+import {bindSceneExposureControls} from '../scene-emissive-camera.mjs';
+import {createSceneEnvironmentState,experimentEnvironment} from '../scene-environment-state.mjs';
 import {bindSceneEnvironmentControls,ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings} from '../scene-environment-controls.mjs';
 import {buildSceneDocument} from '../scene-persistence-core.js';
 const presets={studio:{exposure:1.1,intensity:.7},neutral:{exposure:1.5,intensity:1}};
@@ -108,4 +109,54 @@ test('an editor gesture begun before borrowing completes in the editor',()=>{
  const borrow=show();assert.equal(edits.state().active,null);
  borrow.release();assert.equal(state.read().intensity,2.1);
  edits.undo();assert.equal(state.read().intensity,1.8);
+});
+
+function cameraRoom() {
+ const control=value=>Object.assign(new EventTarget(),{value:String(value),min:'-8',max:'8',step:'any',ownerDocument:{defaultView:{Event}}});
+ const exposure=control(1.2),flame=control(0),match=control(0);
+ match.checked=true;
+ const edits=createSceneEdits({});
+ const state=createSceneEnvironmentState({presets,exposureControls:()=>controls,retainControls:()=>edits.temporaryHistory(['@exposure'])});
+ const controls=bindSceneExposureControls({exposure,flame,match,label:{},output:{},readIndependent:()=>state.read().exposure,
+  writeIndependent:exposure=>state.patch({exposure}),redraw(){}});
+ edits.register('@exposure',controls);
+ state.select('neutral');state.patch({exposure:1.2});
+ const room=experimentEnvironment(state,presets,async name=>state.select(name));
+ const effective=()=>state.read().exposure*(match.checked?2**controls.read().flameEV:1);
+ return {edits,state,room,match,flame,exposure,controls,effective};
+}
+for(const exit of ['close','look','document']){
+ test('the bench keeps matched exposure and returns the physical camera on '+exit,async()=>{
+  const {edits,state,room,flame,match,controls,effective}=cameraRoom();
+  const close=room.retain();await room.apply({name:'studio',exposure:1.1});
+  edits.apply('@exposure',{value:2});assert.equal(effective(),4.4);
+  edits.undo();assert.equal(effective(),1.1);edits.redo();assert.equal(effective(),4.4);
+  const saved=structuredClone(room.read());
+  if(exit==='look')state.applyLook({name:'neutral',exposure:1.7});
+  if(exit==='document')state.restoreDocument({name:'neutral',exposure:1.4});
+  await close();
+  assert.equal(Number(flame.value),0);
+  assert.equal(match.checked,true);
+  assert.equal(effective(),{close:1.2,look:1.7,document:1.4}[exit]);
+  assert.equal(edits.undo(),false);
+  const next=cameraRoom();next.flame.value='-1';next.match.checked=false;
+  const release=next.room.retain();await next.room.apply(saved);
+  assert.equal(next.effective(),4.4);assert.equal(next.match.checked,true);assert.equal(next.flame.value,'-1');
+  await release();assert.equal(next.match.checked,false);assert.equal(next.flame.value,'-1');
+  assert.equal(controls.read().independent,state.read().exposure);
+ });
+}
+test('the ordinary slider and match toggle can change a draft without retuning the flame camera',async()=>{
+ const {room,edits,controls,match,exposure,flame,effective}=cameraRoom();
+ const close=room.retain();await room.apply({name:'studio',exposure:1.1});
+ edits.begin('@exposure');exposure.value='2';exposure.dispatchEvent(new Event('input'));edits.commit();
+ assert.equal(effective(),4.4);assert.equal(Number(flame.value),0);
+ edits.begin('@exposure');match.checked=false;match.dispatchEvent(new Event('change'));edits.commit();
+ assert.equal(controls.editorMatched(),true);
+ assert.equal(effective(),1.1);edits.undo();assert.equal(effective(),4.4);edits.redo();
+ edits.apply('@exposure',{value:1.9});const saved=structuredClone(room.read());
+ await close();assert.equal(match.checked,true);assert.equal(effective(),1.2);
+ const next=cameraRoom();const release=next.room.retain();await next.room.apply(saved);
+ assert.equal(next.effective(),1.9);assert.equal(next.match.checked,false);
+ await release();assert.equal(next.match.checked,true);
 });

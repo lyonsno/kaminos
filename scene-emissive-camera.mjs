@@ -5,12 +5,21 @@ import {cameraWhiteBalance} from './volume-emissive-transport.mjs';
 export function bindSceneExposureControls({exposure,flame,match,label,output,readIndependent,writeIndependent,redraw}) {
   const bounds=Object.fromEntries(['min','max','step'].map(key=>[key,exposure[key]]));
   const event=type=>new flame.ownerDocument.defaultView.Event(type,{bubbles:true});
+  // A comparison starts with the editor camera but owns its EV adjustments.
+  // Keep the physical flame control untouched, including during Undo and Redo.
+  let comparison=null;
+  const ev=()=>comparison?.flameEV??Number(flame.value);
+  const editorMatched=()=>comparison?.previousMatch??match.checked;
+  function setEV(value){
+    if(comparison)comparison.flameEV=value;
+    else {flame.value=String(value);flame.dispatchEvent(event('input'));}
+  }
   const sync=({force=false}={})=>{
     const independent=readIndependent();
     exposure.min=match.checked?flame.min:String(Math.min(Number(bounds.min),independent));
     exposure.max=match.checked?flame.max:String(Math.max(Number(bounds.max),independent));
     exposure.step=match.checked?flame.step:'any';
-    const value=match.checked?Number(flame.value):independent;
+    const value=match.checked?ev():independent;
     const typing=exposure.type==='number'&&exposure.readOnly===false&&exposure.ownerDocument.activeElement===exposure;
     if(force||!typing)exposure.value=String(value);
     label.textContent=match.checked?'Exposure EV':'Exposure';
@@ -27,7 +36,7 @@ export function bindSceneExposureControls({exposure,flame,match,label,output,rea
   exposure.addEventListener('input',()=>{
     if(exposure.value===''||!Number.isFinite(Number(exposure.value)))return;
     const value=Number(exposure.value);
-    if(match.checked){flame.value=String(value);flame.dispatchEvent(event('input'));}
+    if(match.checked)setEV(value);
     else writeIndependent(value);
     sync();redraw();
   });
@@ -35,9 +44,26 @@ export function bindSceneExposureControls({exposure,flame,match,label,output,rea
   exposure.addEventListener('change',()=>sync({force:true}));
   exposure.addEventListener('blur',()=>sync({force:true}));
   match.addEventListener('change',()=>{sync({force:true});redraw();});
-  return {sync,check,
-    read:()=>({value:match.checked?Number(flame.value):readIndependent(),matched:match.checked,independent:readIndependent(),flameEV:Number(flame.value)}),
-    write(state){state=check(state);writeIndependent(state.independent);match.checked=state.matched;flame.value=String(state.flameEV);flame.dispatchEvent(event('input'));sync({force:true});redraw();},
+  function borrow(){
+    if(comparison)throw Error('Exposure is already in use by a comparison');
+    const camera={previousMatch:match.checked,flameEV:ev()};
+    comparison=camera;
+    return {
+      read:()=>({matched:match.checked,flameEV:camera.flameEV}),
+      apply({matched,flameEV}){
+        if(camera!==comparison)throw Error('The comparison has closed');
+        check({matched,flameEV,independent:readIndependent(),value:matched?flameEV:readIndependent()});
+        camera.flameEV=flameEV;match.checked=matched;sync({force:true});redraw();
+      },
+      release(){
+        if(camera!==comparison)return;
+        comparison=null;match.checked=camera.previousMatch;sync({force:true});
+      },
+    };
+  }
+  return {sync,check,borrow,editorMatched,ev,
+    read:()=>({value:match.checked?ev():readIndependent(),matched:match.checked,independent:readIndependent(),flameEV:ev()}),
+    write(state){state=check(state);writeIndependent(state.independent);match.checked=state.matched;setEV(state.flameEV);sync({force:true});redraw();},
   };
 }
 

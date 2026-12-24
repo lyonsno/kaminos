@@ -21,7 +21,7 @@ export function normalizeEnvironmentRecipes(presets,recipes={}){
 }
 // Accepted authored values are independent of controls, renderer resources and
 // async HDR decoding. The latter consumes this state at actual publication.
-export function createSceneEnvironmentState({presets,defaultName='studio',retainControls}={}){
+export function createSceneEnvironmentState({presets,defaultName='studio',retainControls,exposureControls}={}){
  const catalog=structuredClone(presets),listeners=new Set();
  let snapshot,comparison=null;
  // Hosts without membership notifications must return the borrowed recipes
@@ -49,12 +49,15 @@ export function createSceneEnvironmentState({presets,defaultName='studio',retain
   read:()=>snapshot,recipe,
   // Rendering reads the live comparison. Documents, history and inherited
   // look recipes belong to the editor even before the first mesh registers.
+  comparisonCamera:()=>comparison?.camera,
   readSettings(){return comparison?.before??snapshot;},
   document:()=>structuredClone(api.readSettings()),
   applyLook(look){return api.restoreDocument({...look,recipes:api.readSettings().recipes});},
   retain(available=()=>true,returnMap=()=>{}){
    if(comparison)throw Error('Lighting is already in use by a comparison');
-   const releaseControls=retainControls?.();
+   const releaseHistory=retainControls?.();
+   const camera=exposureControls?.()?.borrow();
+   const releaseControls=()=>{camera?.release();releaseHistory?.();};
    const before=snapshot;
    const active=()=>comparison?.release===release;
    function release(){
@@ -66,7 +69,7 @@ export function createSceneEnvironmentState({presets,defaultName='studio',retain
     for(const listener of listeners)listener(snapshot);
     if(changed)return returnMap(before.name??defaultName);
    }
-   comparison={before,available,release,releaseControls};
+   comparison={before,available,release,releaseControls,camera};
    return {active,release};
   },
   subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
@@ -107,11 +110,19 @@ export function experimentEnvironment(state,presets,load,scene,restoreMap=load){
   if(state.read().name!==name)throw Error('Lighting changed during restore');
  };
  return {
-  read:()=>({name:active(),...state.recipe(),showBackground:state.read().showBackground}),
-  async apply({name,...recipe},available=()=>true){
+  read(){
+   const room={name:active(),...state.recipe(),showBackground:state.read().showBackground};
+   const camera=state.comparisonCamera();
+   if(camera)room.camera=camera.read();
+   return room;
+  },
+  async apply({name,camera,...recipe},available=()=>true){
    state.check(recipe);
    await select(name);
-   if(available())state.patch(recipe);
+   if(available()){
+    state.patch(recipe);
+    if(camera!==undefined)state.comparisonCamera()?.apply(camera);
+   }
   },
   retain(available=()=>true){
    const {active,release}=state.retain(available,name=>restoreMap(name,{remember:false}));

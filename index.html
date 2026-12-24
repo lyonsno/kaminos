@@ -10685,6 +10685,7 @@ let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
 const sceneEnvironment=createSceneEnvironmentState({
   presets:HDR_ENVS,
+  exposureControls:()=>sceneExposureControls,
   retainControls:()=>scenePlacementTools?.edits.temporaryHistory(
     Object.values(ENVIRONMENT_LEGACY_FIELDS).map(id=>`@parameter:${id}`)),
 });
@@ -10692,7 +10693,7 @@ sceneEnvironment.subscribe(applyEnvironmentParameters);
 let neutralEnvironmentMap;
 const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:()=>scene,readRenderer:()=>renderer,readPMREM:()=>pmremGenerator,
   environmentState:sceneEnvironment,readEntries:()=>workingScene.objects,
-  readArrival:()=>({...arrivalLightingState,matchedFlameEv:!window.__kaminosVolumePrototype&&document.getElementById('rendering-match-flame-camera')?.checked?Number(document.getElementById('volume-physical-exposure')?.value):0}),
+  readArrival:()=>({...arrivalLightingState,matchedFlameEv:!window.__kaminosVolumePrototype&&document.getElementById('rendering-match-flame-camera')?.checked?(sceneExposureControls?.ev()??Number(document.getElementById('volume-physical-exposure')?.value)):0}),
   readGround:()=>({distributed:fireLightFieldRouteParams().get('volume_light_field_distributed')==='1'}),
   readStudio:()=>({records:arrivalLightingState.plan?.lights,enabled:arrivalLightingState.studioLightsEnabled}),
   readLighting:()=>{
@@ -21308,7 +21309,7 @@ function syncArrivalStudioLighting({ syncPromoted = false } = {}) {
     const env = sceneEnvironment.read();
     const delta = plan.environmentDelta;
     const matchedFlameEv = (typeof window === 'undefined' || !window.__kaminosVolumePrototype) && document.getElementById('rendering-match-flame-camera')?.checked
-      ? Number(document.getElementById('volume-physical-exposure')?.value)
+      ? sceneExposureControls?.ev()??Number(document.getElementById('volume-physical-exposure')?.value)
       : 0;
     const matchedEvScale = Number.isFinite(matchedFlameEv) && matchedFlameEv !== 0 ? 2 ** matchedFlameEv : 1;
     renderer.toneMappingExposure = env.exposure * delta.exposureScale * matchedEvScale;
@@ -24425,7 +24426,7 @@ function buildSceneData(capture = null) {
     flameDomainTranslation: [...flameDomainTranslation], flameDomainScale, flameDomainFollowSource,flameWorldFrame:volumePrototype?.worldFrame?.()??null,
     postprocessing: {
       reflections:window.kaminosSceneReflections?.read().settings,
-      fireLighting:readFireRendering(document),
+      fireLighting:readFireRendering(document,sceneExposureControls?.editorMatched()),
       bloom: {...sceneBloom.read().settings},
       sceneGI: {...sceneGISettings},
       ao: sceneAO.document(),

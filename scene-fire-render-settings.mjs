@@ -10,7 +10,14 @@ export function checkedFireRendering(value={}){
  if(!['distributed','legacy'].includes(next['rendering-smoke-solver'])||!['fixed','spatial','blue','source','guided','regions','importance'].includes(next['rendering-angular-pattern']))throw Error('Invalid flame rendering mode');
  return next;
 }
-export function readFireRendering(document){return checkedFireRendering(Object.fromEntries(Object.keys(FIRE_RENDER_DEFAULTS).map(id=>{const el=document.getElementById(id);return [id,typeof FIRE_RENDER_DEFAULTS[id]==='boolean'?el.checked:typeof FIRE_RENDER_DEFAULTS[id]==='number'?Number(el.value):el.value];})));}
+export function readFireRendering(document,editorMatched){
+ const values=Object.fromEntries(Object.keys(FIRE_RENDER_DEFAULTS).map(id=>{
+  const el=document.getElementById(id);
+  return [id,typeof FIRE_RENDER_DEFAULTS[id]==='boolean'?el.checked:typeof FIRE_RENDER_DEFAULTS[id]==='number'?Number(el.value):el.value];
+ }));
+ if(editorMatched!==undefined)values['rendering-match-flame-camera']=editorMatched;
+ return checkedFireRendering(values);
+}
 export function restoreFireRendering(document,settings){
  const value=checkedFireRendering(settings);for(const [id,next]of Object.entries(value)){const el=document.getElementById(id);if(!el)continue;if(el.type==='checkbox')el.checked=next;else{if(el.type==='range'){el.min=String(Math.min(Number(el.min),next));el.max=String(Math.max(Number(el.max),next));el.step='any';}el.value=String(next);}el.dispatchEvent(new Event(el.type==='checkbox'||el.type==='select-one'?'change':'input',{bubbles:true}));}
  return value;
