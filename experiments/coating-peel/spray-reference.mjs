@@ -19,10 +19,10 @@ function clip(face,field,above){
 }
 // The tracer intersects explicitly clipped triangles, with one material identity
 // per face. The live pipeline instead classifies interpolated film thickness.
-export function referenceSource(surface,config,materials=defaultMaterials){
+export function referenceSource(surface,config,materials=defaultMaterials,history){
   const identity=config.comparison==='primer'?(config.long?'sprayed-primer-ridge':'smooth-primer'):
     (config.long?'long-leveling':'short-leveling');
-  const drawn=makeCoupon(surface,{lights:null}),layers=[[],[],[]];
+  const drawn=makeCoupon(surface,{lights:null},history),layers=[[],[],[]];
   function emit(poly,layer,translucent=false){
     for(let j=1;j+1<poly.length;j++){
       const corners=[poly[0],poly[j],poly[j+1]],vertices=corners.map(v=>v.p);

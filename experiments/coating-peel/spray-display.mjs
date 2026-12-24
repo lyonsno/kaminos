@@ -3,18 +3,22 @@ import {posedCoatingPoint,peelHistory} from './source.mjs';
 import {recipe,width,length,pointAt} from './spray-cure.mjs';
 
 const {nx,nz,primer}=recipe;
-const state=peelHistory(.78);
 const unit=.22, stock=recipe.stock; // scene units/mm; steel backing in µm
-const support=[],normal=[],border=[];
-const at=(x,z)=>posedCoatingPoint(state,(x/width-.5)*.85-.015,(z-length/2)*.85/width);
-const scenePerBeam=width*unit/.85;
-for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
-  const [x,z]=pointAt(i,j),p=at(x,z),eps=.001;
-  const tangent=(a,b)=>new T.Vector3().fromArray(a).sub(new T.Vector3().fromArray(b));
-  const n=tangent(at(x,z+eps),at(x,z-eps)).cross(tangent(at(x+eps,z),at(x-eps,z))).normalize();
-  support.push(new T.Vector3(...p).multiplyScalar(scenePerBeam));
-  normal.push(n);
+const border=[];
+function makeSupport(state){
+  const support=[],normal=[];
+  const at=(x,z)=>posedCoatingPoint(state,(x/width-.5)*.85-.015,(z-length/2)*.85/width);
+  const scenePerBeam=width*unit/.85;
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
+    const [x,z]=pointAt(i,j),p=at(x,z),eps=.001;
+    const tangent=(a,b)=>new T.Vector3().fromArray(a).sub(new T.Vector3().fromArray(b));
+    const n=tangent(at(x,z+eps),at(x,z-eps)).cross(tangent(at(x+eps,z),at(x-eps,z))).normalize();
+    support.push(new T.Vector3(...p).multiplyScalar(scenePerBeam));
+    normal.push(n);
+  }
+  return {support,normal};
 }
+const original=makeSupport(peelHistory(.78));
 for(let i=0;i<nx;i++)border.push(i);
 for(let j=1;j<nz;j++)border.push(j*nx+nx-1);
 for(let i=nx-2;i>=0;i--)border.push((nz-1)*nx+i);
@@ -44,11 +48,12 @@ export function makeLamp(){
     light.updateMatrixWorld(true);light.target.updateMatrixWorld(true);
   });}};
 }
-function put(attr,i,k,um){
-  const p=support[k],n=normal[k],h=um*.001*unit;
-  attr.setXYZ(i,p.x+n.x*h,p.y+n.y*h,p.z+n.z*h);
-}
-export function makeCoupon(surface,lighting){
+export function makeCoupon(surface,lighting,history){
+  const {support,normal}=history?makeSupport(history):original;
+  function put(attr,i,k,um){
+    const p=support[k],n=normal[k],h=um*.001*unit;
+    attr.setXYZ(i,p.x+n.x*h,p.y+n.y*h,p.z+n.z*h);
+  }
   const meshRoot=new T.Group(),g=new T.BufferGeometry(),count=nx*nz;
   const pos=new T.Float32BufferAttribute(new Float32Array(count*3),3);
   const left=new T.Float32BufferAttribute(new Float32Array(count),1);
