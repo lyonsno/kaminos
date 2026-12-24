@@ -95,6 +95,18 @@ test('reports the rendered particle light independently of packet solver status 
   assert.equal(field('freshRays').parentNode.hidden,false);
   assert.equal(Number(field('freshRays').value),0);
   assert.equal(Number(field('rememberedSources').value),3);
+  const budget=x.nodes().find(n=>n.dataset.packetBudget!==undefined);
+  assert.match(budget?.textContent??'',/refresh held/i);
+  await x.owner.operations.setPacketLighting({width:36,freshRays:64});
+  assert.match(budget.textContent,/0 fresh paths.*1,296 rays/i);
+  await x.owner.operations.setPacketLighting({freshRays:5184});
+  assert.match(budget.textContent,/up to 4 fresh paths/i);
+  await x.owner.operations.setPacketLighting({receivers:1,sources:2});
+  assert.match(budget.textContent,/up to 2 fresh paths/i);
+  await x.owner.operations.setPacketLighting({mode:'oblique-reuse'});
+  assert.equal(budget.hidden,true);
+  await x.owner.operations.setPacketLighting({mode:'oblique-history'});
+  assert.equal(budget.hidden,false);
   await x.owner.operations.setPacketLighting({freshAudit:false});
   assert.equal(field('reuseDisplay').parentNode.hidden,true);
   assert.equal(field('reuseDisplay').value,'borrowed');

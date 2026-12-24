@@ -6,7 +6,7 @@ const shader=/* wgsl */`${PACKET_BUNDLE_STRUCT_WGSL}
 struct Group {center:vec4<f32>,lo:vec4<f32>,hi:vec4<f32>}
 struct Observation {donorKey:vec2<u32>,sourceKey:vec2<u32>,ids:vec4<u32>,origin:vec4<f32>,endpoint:vec4<f32>,value:vec4<f32>}
 struct Reading {ids:vec4<u32>,origin:vec4<f32>,endpoint:vec4<f32>,oldOrigin:vec4<f32>,oldEndpoint:vec4<f32>,borrowed:vec4<f32>,fresh:vec4<f32>}
-struct Setup {counts:vec4<u32>,scale:vec4<f32>,budget:vec4<u32>}
+struct Setup {counts:vec4<u32>,scale:vec4<f32>,budget:vec4<u32>,sampling:vec2<u32>}
 @group(0) @binding(0) var<uniform> cfg:Setup;
 @group(0) @binding(1) var<storage,read> groups:array<Group>;
 @group(0) @binding(2) var<storage,read> centers:array<vec4<f32>>;
@@ -148,7 +148,9 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
      if(cost<best){
       best=cost;row.ids.x=i;row.ids.z=cfg.counts.z-o.ids.y;
       row.oldOrigin=o.origin;row.oldEndpoint=o.endpoint;
-      row.borrowed=vec4<f32>(o.value.xyz*b.weight.x*cfg.scale.y,o.value.w);
+      // Reading validity: 0 missing, 1 current sampling, 2 earlier sampling.
+      // This tag is inspection-only, never an optical weight.
+      row.borrowed=vec4<f32>(o.value.xyz*b.weight.x*cfg.scale.y,select(1.0,2.0,any(o.ids.zw!=cfg.sampling)));
      }
     }
    }
@@ -184,7 +186,7 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
  let i=id.x;if(i>=cfg.counts.x*cfg.budget.x||picks[i]==NONE){return;}
  let b=queries[i];let m=means[picks[i]];if(m.w<=0){picks[i]=REJECTED;return;}
  var o:Observation;o.value=vec4<f32>(m.xyz/b.weight.x,m.w);
- o.ids=vec4<u32>(b.ids.y,cfg.counts.z,0,0);o.donorKey=rk[b.ids.x];o.sourceKey=sk[b.ids.y];
+ o.ids=vec4<u32>(b.ids.y,cfg.counts.z,cfg.sampling);o.donorKey=rk[b.ids.x];o.sourceKey=sk[b.ids.y];
  o.origin=b.origin;o.endpoint=groups[b.ids.y].center;next[i]=o;
 }
 @compute @workgroup_size(64) fn resolveHistory(@builtin(global_invocation_id) id:vec3<u32>){
@@ -201,6 +203,11 @@ fn matches(o:Observation,r:u32,s:u32)->bool{
  if(cfg.scale.z==1){sum=matched;}else if(cfg.scale.z==2){sum=abs(sum-matched);}
  result[r]=vec4<f32>(sum,select(0.0,1.0,found&&(cfg.scale.z==0||complete)));
 }`;
+
+export function obliqueHistoryBudget(s){
+ const k=Math.min(s.rememberedSources,s.sources),raysPerPath=s.width*s.width;
+ return {k,raysPerPath,paths:Math.min(s.receivers*k,Math.floor(s.freshRays/raysPerPath))};
+}
 
 export function createObliqueComparison(device,retire,historyStep){
  const module=device.createShaderModule({label:'oblique receiver light',code:shader});
@@ -221,13 +228,16 @@ export function createObliqueComparison(device,retire,historyStep){
   prepare(s){const entries=s.mode==='oblique-history'?['chooseHistory','schedule','rememberHistory','resolveHistory']:['choose','remember','compare'];
    return Promise.all(entries.map(async entry=>{pipes[entry]=await device.createComputePipelineAsync({layout:'auto',compute:{module,entryPoint:entry}});}));},
   plan(material,s){
-   const history=s.mode==='oblique-history',k=history?Math.min(s.rememberedSources,s.sources):1,slots=s.receivers*k;
+   const history=s.mode==='oblique-history',budget=history?obliqueHistoryBudget(s):null;
+   const k=budget?.k??1,slots=s.receivers*k;
    const limit=device.limits;
    if(slots*112>limit.maxStorageBufferBindingSize||slots*116+24>limit.maxBufferSize||Math.ceil(slots/64)>limit.maxComputeWorkgroupsPerDimension)throw Error('Oblique history exceeds effective GPU capacity');
-   const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:s.reuseEvery,s.emitterStride,s.rayStride]);
+   // Strides change the estimator used on the next paid path, not the
+   // identity of a history path. Keep the matched comparison homogeneous.
+   const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:[s.reuseEvery,s.emitterStride,s.rayStride]]);
    const reset=key!==cacheKey||step<previousStep,advance=reset||step!==previousStep;
    const spent=historyStep.epoch===material.identity.epoch&&historyStep.step===step;
-   const fresh=history?(advance&&!spent?Math.min(slots,Math.floor(s.freshRays/(s.width*s.width))):0):s.receivers;
+   const fresh=history?(advance&&!spent?budget.paths:0):s.receivers;
    const audit=s.freshAudit?slots:0;
    return {history,k,slots,key,reset,advance,fresh,audit,count:fresh+audit};
   },
@@ -236,14 +246,14 @@ export function createObliqueComparison(device,retire,historyStep){
    let a=allocated;
    if(!a||current.slots!==slots||current.history!==history||current.k!==k){
     const storage=size=>device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-    a={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),prior:storage(slots*80),next:storage(slots*80),picks:storage(slots*4),readings:storage(slots*112),result:storage(n*16)};
+    a={params:device.createBuffer({size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),prior:storage(slots*80),next:storage(slots*80),picks:storage(slots*4),readings:storage(slots*112),result:storage(n*16)};
     if(history)a.queries=storage(slots*96);
    }
    const step=material.identity.step;
    pending={buffers:a,plan,stamp:{...material.identity}};
    if(reset){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);}
    else if(advance)encoder.copyBufferToBuffer(a.next,0,a.prior,0,a.next.size);
-   const data=new ArrayBuffer(48),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance)],8);
+   const data=new ArrayBuffer(64),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance),s.emitterStride,s.rayStride],8);
    new Float32Array(data).set([material.domain.pitch,s.gain,['borrowed','fresh','difference'].indexOf(s.reuseDisplay),0],4);
    device.queue.writeBuffer(a.params,0,data);
    const common=[[0,a.params],[1,r.groups],[2,r.centers],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior]];
@@ -289,7 +299,7 @@ export function createObliqueComparison(device,retire,historyStep){
      if(history&&picks[slot]!==0xffffffff){
       (picks[slot]===0xfffffffe?rejected:acquisitions).push({receiver,source:u[i+3]});
      }
-     rows.push({receiver,valid,donor:valid?u[i]:null,source:valid?u[i+1]:null,age:valid?u[i+2]:null,origin,end,sourceActivity:f[i+11],measuredActivity:f[i+19],disagreement:history?f[i+7]:null,priority:history?f[i+15]:null,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:audit&&f[i+27]>0?xyz(24):null});
+     rows.push({receiver,valid,priorSampling:history&&valid&&f[i+23]===2,donor:valid?u[i]:null,source:valid?u[i+1]:null,age:valid?u[i+2]:null,origin,end,sourceActivity:f[i+11],measuredActivity:f[i+19],disagreement:history?f[i+7]:null,priority:history?f[i+15]:null,direction:delta.map(v=>v/(Math.hypot(...delta)||1)),donorOrigin:xyz(12),oldEnd:xyz(16),borrowed:xyz(20),fresh:audit&&f[i+27]>0?xyz(24):null});
     }
     const d=new Uint32Array(data,offset,6);
     return {available:true,identity:stamp,rows,acquisitions:history?acquisitions:null,rejected:history?rejected:null,draw:{submitted:d[1],fallback:d[4]!==0,candidates:d[5]}};

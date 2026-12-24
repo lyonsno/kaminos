@@ -129,6 +129,43 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    assert.equal(after.donor,incumbent.donor);
    assert.equal(after.age,incumbent.age+2);
    assert.deepEqual(after.borrowed,incumbent.borrowed);
+
+   // The 1-in-3 sample keeps slot 5 instead of the stronger colocated
+   // anchor at 4. There is still real support in both source groups.
+   material.identity.epoch++;
+   row(2,[-.21,.25,.65],0,0);row(5,[-.45,.5,1.3],1,0);
+   Object.assign(settings,{freshRays:4,emitterStride:1,rayStride:1});
+   await sample(40);
+   const full=await sample(41);
+   const paths=async()=> (await network.inspectReuse()).rows.filter(v=>v.valid);
+   assert.equal((await paths()).length,4);
+   settings.emitterStride=3;
+   await sample(41);
+   assert.equal(network.read().work.subrays,0,'no extra acquisitions for a held sampling edit');
+   const edited=await paths();
+   assert.equal(edited.length,4,'a sparser estimate of the same live sources must not black out the field');
+   assert.ok(edited.every(v=>v.age===1&&v.priorSampling&&v.borrowed[0]>0));
+   settings.emitterStride=1;
+   assert.deepEqual(await sample(41),full,'restoring the stride on pause must restore the original field');
+   assert.ok((await paths()).every(v=>v.priorSampling===false));
+
+   settings.emitterStride=3;
+   await sample(42);
+   assert.equal((await paths()).length,4,'the moving edit must not introduce an empty frame');
+   assert.equal((await network.inspectReuse()).acquisitions.length,4);
+   await sample(43);
+   const renewed=await paths();
+   assert.equal(renewed.length,4);
+   assert.ok(renewed.every(v=>!v.priorSampling&&v.age===1));
+   const sourceRed=rows=>rows.find(v=>v.receiver===0&&v.source===1).borrowed[0];
+   assert.ok(sourceRed(renewed)<sourceRed(edited),'new samples really use the weaker representative');
+   settings.rayStride=2;
+   await sample(43);
+   assert.equal((await paths()).filter(v=>v.priorSampling).length,4);
+   settings.rayStride=1;
+   generations[4]++;
+   await sample(44);
+   assert.deepEqual((await paths()).map(v=>v.source),[0,0],'a recycled locator still invalidates its group');
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });

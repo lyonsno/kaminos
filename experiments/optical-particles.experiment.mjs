@@ -13,6 +13,7 @@ import {createParticlePacketLighting} from '../particle-packet-lighting.mjs';
 import {createPacketSupportView,summarizePacketInspection} from '../particle-packet-support-view.mjs';
 import {RESIDENT_VOLUME_ROUTE} from '../particle-resident-volume.mjs';
 import {packetNetworkSettings,isOblique} from '../volume-packet-network.mjs';
+import {obliqueHistoryBudget} from '../volume-oblique-receiver-reuse.mjs';
 const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
 const BOUNDARY_FIELDS={ambientWidthWorld:'widthWorld',ambientExchangeTime:'exchangeTime',ambientVelocityDamping:'velocityDamping'};
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
@@ -148,10 +149,20 @@ export default {
   }
   const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend;
+  let controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend,packetBudget,budgetSettings;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    const oblique=isOblique(packetSettings.mode),history=packetSettings.mode==='oblique-history';
+   if(packetBudget&&budgetSettings!==packetSettings){
+    budgetSettings=packetSettings;packetBudget.hidden=!history;
+    if(history){
+     const {paths,raysPerPath}=obliqueHistoryBudget(packetSettings);
+     const cost=raysPerPath.toLocaleString('en-US')+(raysPerPath===1?' ray':' rays');
+     packetBudget.textContent=!packetSettings.freshRays?'Refresh held (zero budget)':paths===0?
+      '0 fresh paths: '+cost+' required for one':'Up to '+paths+' fresh '+(paths===1?'path':'paths')+' per step · '+cost+' per path';
+     packetBudget.style.color=!paths&&packetSettings.freshRays?'#ffc878':'';
+    }
+   }
    if(oblique&&packetStatus){
     const work=packetOwner?.read().receipt?.work;
     if(work?.historySlots){
@@ -169,6 +180,8 @@ export default {
      'Step '+reuseInspection.identity.step+' · '+rows.length+'/'+reuseInspection.rows.length+' measured · '+(sample.fresh?'largest red difference':packetSettings.freshAudit?'audit unavailable':'oldest')+': receiver '+sample.receiver+' ← donor '+sample.donor+' · source '+sample.source+' · age '+sample.age+' steps · direction ('+sample.direction.map(x=>x.toFixed(2)).join(', ')+') · retained'+(sample.fresh?' / fresh':'')+' RGB '+[sample.borrowed,sample.fresh].filter(Boolean).map(v=>v.map(x=>x.toPrecision(3)).join(', ')).join(' / ');
     if(reuseInspection?.acquisitions){
      const accepted=reuseInspection.acquisitions.length,rejected=reuseInspection.rejected.length;
+     const previous=rows.filter(v=>v.priorSampling).length;
+     if(previous)reuseText.textContent+=' · '+previous+' from earlier sampling settings';
      reuseText.textContent+=' · '+(accepted+rejected)+' requested · '+accepted+' accepted · '+rejected+' rejected';
     }
     const draw=reuseInspection?.draw;if(draw)reuseText.textContent+=' · '+draw.submitted.toLocaleString()+' particle–beam instances submitted across all beams ('+(draw.fallback?'capacity fallback':'compacted')+')';
@@ -419,7 +432,10 @@ export default {
     const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.type=step===null?'checkbox':'number';input.setAttribute('aria-label',label);input.dataset.packetSetting=key;row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(7em,10em);gap:12px;align-items:center;margin:8px 0';row.append(grip,input);controlRoot.append(row);packetFields.push({key,input,row,role});
     if(key==='freshAudit')row.title=input.title='Spend a separate path per slot for comparison only. Off keeps retained light without auditing.';
     if(key==='rememberedSources')row.title=input.title='At most the number of source groups. Changing the effective size starts a new history.';
-    if(key==='freshRays')row.title=input.title='Global acquisition budget. Each path takes a whole square of transverse rays. Unused rays do not carry over. Zero holds existing observations.';
+    if(key==='freshRays'){
+     row.title=input.title='Global acquisition budget. Each path takes a whole square of transverse rays. Unused rays do not carry over. Zero holds existing observations.';
+     packetBudget=document.createElement('output');packetBudget.dataset.packetBudget='';controlRoot.append(packetBudget);
+    }
     if(key==='emitterStride')row.title=input.title='Sample source carriers independently of extinction. 1 uses all carriers.';
     if(key==='rayStride')row.title=input.title='Sample particle slots before the beam raster. The transverse rays share this draw. 1 uses all spatial candidates.';
     if(step===null)input.addEventListener('change',()=>void invoke('setPacketLighting',{[key]:input.checked}).catch(e=>{error=e.message;sync(true);}));
