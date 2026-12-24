@@ -67,7 +67,7 @@ export default {
  createWorker:createWorkerParticleExperiment,
 
  id:'optical-particles',title:'A Reactive Lagrangian Optical Integrator for Subgrid Flame Super-Resolution',
- async create({host,inputs={},record,updateInputs}){
+ async create({host,inputs={},record,updateInputs,createPacketLighting=createParticlePacketLighting}){
   let settings=opticalParticleSettings({enabled:true,...inputs.particles});
   // Beaming's worker settings travel with its scene address, but are not a
   // recipe for the shared field. Preserve them for a round trip to that branch.
@@ -203,6 +203,14 @@ export default {
      role==='reuse'&&!oblique||role==='angular'&&oblique||role==='history'&&!history||role==='audit'&&(!oblique||!packetSettings.freshAudit);
     row.style.display=row.hidden?'none':'grid';
     if(key==='receivers')text(row.children[0],oblique?'Receivers':'Material receivers');
+    if(key==='receiverRadius'){
+     const label=oblique?'Reconstruction radius (Fine units)':'Receiver support (Fine units)';
+     if(row.children[0].textContent!==label||!input.title){
+      text(row.children[0],label);input.setAttribute('aria-label',label);
+      row.title=input.title=oblique?'Distance over which the receiver contributes incident light to surrounding smoke.':
+       'Support for reconstruction and the transverse half-size of near-source queries.';
+     }
+    }
     if(key==='reuseEvery')text(row.children[0],history?'Age priority scale (sim steps)':'Donor refresh (sim steps)');
     if(key==='reuseDisplay')text(input.children[0],history?'Retained sum':'Borrowed from neighbor');
     if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;
@@ -252,7 +260,7 @@ export default {
   async function setPacketLighting(patch){
    const {enabled=packetSettings.enabled,...quality}={...packetSettings,...patch};if(typeof enabled!=='boolean')throw Error('Packet lighting enabled must be boolean');
    const next={enabled,...packetNetworkSettings(quality)};
-   if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createParticlePacketLighting({runtime:source,scene:()=>packetHelper.parent,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
+   if(!packetOwner&&enabled){packetHelper=new Group();packetHelper.name='Packet lighting scene connection';packetHelper.userData.kaminosDocumentTransient=true;await session.attach(packetHelper,{owned:true,presentation:true,metadata:{source:'optical-particles:packet-lighting'}});packetOwner=createPacketLighting({runtime:source,scene:()=>packetHelper.parent,onChange:()=>{session.redraw();sync();}});packetSupportView=createPacketSupportView(packetHelper);}
    if(Object.keys(patch).some(k=>k!=='view')){reuseInspection=null;reuseMeasurements=null;lastMeasurementTime=-Infinity;packetInspection=null;packetSupportView?.set(null,'off');}packetSettings=next;if(next.view==='off')packetSupportView?.set(null,'off');packetOwner?.configure(next);persist();record({kind:'particle.packet-lighting',settings:next});session.redraw();sync(true);return read();
   }
   // One asynchronous sample in flight. Never map on the render path or
@@ -469,7 +477,6 @@ export default {
     ['packetWidth','Packets across volume width',1,1,'common'],['materialSubdivisions','Material strata per packet axis',1,1,'common'],['packetSmoothing','Material shape scale',.05,.001,'common'],['receiverBlend','Receiving blend scale',.05,.001,'common'],['receiverPatch','Near receiving patch scale',.05,.001,'common'],['supportSigmas','Material support cutoff (σ)',.1,.001,'common'],['receivers','Material receivers',1,1,'reference'],['donorRadius','Borrow radius (Fine units)',.05,0,'reuse'],['receiverRadius','Reconstruction radius (Fine units)',.05,.001,'reference'],['sources','Source groups',1,1,'reference'],['emitterStride','Emitter carriers (1 in N)',1,1,'reuse'],['rayStride','Particles per beam (1 in N)',1,1,'reuse'],['width','Transverse samples per axis',1,1],['sections','Depth sections',1,1],['reuseEvery','Donor refresh (sim steps)',1,1,'reuse'],['nearDirections','Near directions',1,1,'angular'],['nearRatio','Near angular split threshold',.05,.001,'angular'],['gain','Incident light gain',.05,0]]){
     const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.type=step===null?'checkbox':'number';input.setAttribute('aria-label',label);input.dataset.packetSetting=key;row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(7em,10em);gap:12px;align-items:center;margin:8px 0';row.append(grip,input);controlRoot.append(row);packetFields.push({key,input,row,role});
     if(key==='donorRadius')row.title=input.title='Maximum distance to a neighboring receiver. Zero allows only local history; comparison requires a neighbor.';
-    if(key==='receiverRadius')row.title=input.title='Distance over which the receiver contributes incident light to surrounding smoke.';
     if(key==='freshAudit')row.title=input.title='Spend a separate path per slot for comparison only. Off keeps retained light without auditing.';
     if(key==='rememberedSources')row.title=input.title='At most the number of source groups. Changing the effective size starts a new history.';
     if(key==='freshRays'){

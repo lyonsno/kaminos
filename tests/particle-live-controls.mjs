@@ -37,7 +37,7 @@ test('invalid persistent smoke options reject before changing accepted Workbench
  }finally{x.owner.dispose();}
 });
 
-async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
+async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false,createPacketLighting}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
@@ -61,7 +61,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  }
  document.defaultView={__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
  let frame;
- const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
+ const owner=await definition.create({createPacketLighting,host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({attach:async()=>{},onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
  const all=el=>[el,...el.children.flatMap(all)];const nodes=()=>all(root);const field=key=>all(root).find(el=>el.dataset.particle===key);
  Object.values(trace).forEach(rows=>{rows.length=0;});
@@ -74,6 +74,7 @@ test('oblique receiver controls migrate a saved radius once and persist independ
  const meter=x.nodes().find(n=>n.dataset.packetMeasurements!==undefined);
  try{
   assert.equal(field('receiverPlacement')?.value,'moving');
+  assert.equal(field('receiverRadius').parentNode.children[0].textContent,'Reconstruction radius (Fine units)');
   assert.equal(Number(field('donorRadius').value),2);
   assert.equal(meter.hidden,false);
   assert.match(meter.textContent,/off/i);
@@ -86,8 +87,38 @@ test('oblique receiver controls migrate a saved radius once and persist independ
   assert.equal(saved.receiverPlacement,'spatial');assert.equal(saved.receiverRadius,.4);assert.equal(saved.donorRadius,0);
   await x.owner.operations.setPacketLighting({mode:'fine-reference'});
   assert.equal(field('receiverPlacement').parentNode.hidden,true);
+  assert.equal(field('receiverRadius').parentNode.children[0].textContent,'Receiver support (Fine units)');
+  assert.match(field('receiverRadius').title,/near/i);
   assert.equal(field('donorRadius').parentNode.hidden,true);
   assert.equal(meter.hidden,true);
+ }finally{await x.dispose();}
+});
+test('enabled meter drops a pending measurement when the receiver layout changes',async()=>{
+ const pending=[];
+ let settings,receipt;
+ const x=await mounted({inputs:{packetLighting:{enabled:true,mode:'oblique-history'}},createPacketLighting:()=>({
+  configure(s){settings=s;receipt=null;},
+  tick(){receipt??={available:true,settings,identity:{epoch:1,step:12}};},
+  read:()=>({settings,receipt,phase:'retained-oblique-history'}),
+  inspectReuse({summaryOnly}){assert.equal(summaryOnly,true);return new Promise(resolve=>pending.push(resolve));},
+  dispose(){}
+ })});
+ const meter=x.nodes().find(n=>n.dataset.packetMeasurements!==undefined);
+ const complete=async count=>{
+  assert.equal(pending.length,1);
+  pending.shift()({available:true,identity:{epoch:1,step:12},measurements:{distinct:count,connections:6,slots:8,maxReuse:2}});
+  await new Promise(setImmediate);
+ };
+ try{
+  x.setTiming(null);
+  await x.owner.operations.setPacketLighting({receiverPlacement:'spatial'});
+  await complete(5);
+  assert.doesNotMatch(meter.textContent,/5 distinct paths/);
+  x.setTiming(null);await complete(3);
+  assert.match(meter.textContent,/3 distinct paths/);
+  assert.match(meter.textContent,/6\/8 connections/);
+  assert.match(meter.textContent,/Peak reuse 2/);
+  x.setTiming(null);assert.equal(pending.length,0,'do not reread a held frame');
  }finally{await x.dispose();}
 });
 test('reports the rendered particle light independently of packet solver status and scopes inspection actions',async()=>{
