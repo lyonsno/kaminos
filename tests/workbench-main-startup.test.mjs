@@ -14,7 +14,7 @@ const source=fs.readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX||new URL('..
 const a=source.indexOf('// --- Init ---'),b=source.indexOf('</script>',a);assert.ok(a>=0&&b>a);
 const tail=source.slice(a,b);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({particles=false,ownerGate=null,saved=true,authoring=true,restoreFailure=false,silentFailure=false,defaults=false,agent=false,existing=false,missing=false}={}){
+function fixture({particles=false,ownerGate=null,documentOptions=null,saved=true,authoring=true,restoreFailure=false,silentFailure=false,defaults=false,agent=false,existing=false,missing=false}={}){
  let releaseVolume,releaseRestore,resolveReady,rejectReady,ownerCount=0,fireStarts=0,session;
  const volume=new Promise(resolve=>releaseVolume=resolve),restore=new Promise(resolve=>releaseRestore=resolve),ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
  const scene=new THREE.Scene(),rows=[],frames=createWorkbenchFrameService(),events=[],documents=[];
@@ -31,7 +31,7 @@ function fixture({particles=false,ownerGate=null,saved=true,authoring=true,resto
  const holds=[];
  if(particles){
   const location=new URL('http://localhost/?fire=on#workspace=workbench&scene=saved.json');
-  Object.assign(c,{URL,location,history:{replaceState(_s,_t,url){location.href=url.href;}},readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress,
+  Object.assign(c,{URL,location,history:{replaceState(_s,_t,url){location.href=String(url);}},readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress,
    planSceneRestore:()=>({hasVolumePrimitiveScene:true,opticalParticleSetup:{particles:{enabled:true,showRaymarch:false}}}),
    sceneLightingPreparation:{state:()=>({held:false})},volumePrototype:{setSceneLightingRebuildPending(held){holds.push(held);}},
    initKaminosVolumeRoute(){fireStarts++;c.syncVolumeSceneFrameHold();return volume;},
@@ -40,6 +40,11 @@ function fixture({particles=false,ownerGate=null,saved=true,authoring=true,resto
   c.window.location=location;
  }
  sceneContext(c);
+ if(documentOptions)c.sceneDocument=c.createPageSceneDocumentSession({
+  filename:'saved.kaminos.json',planRestore:()=>({objects:[]}),
+  post:async()=>({ok:true,json:async()=>({saved:'saved.kaminos.json'})}),
+  ...documentOptions,
+ });
  vm.runInContext(tail,c);
  return {c,events,holds,documents,scene,rows,ready,releaseVolume,releaseRestore,ownerCount:()=>ownerCount,fireStarts:()=>fireStarts,frames,dispose:()=>session?.dispose()};
 }
@@ -121,6 +126,56 @@ for(const fails of [true,false])test('a replacement document ignores delayed par
  assert.equal(f.rows.length,0);
  assert.ok(!f.events.includes('Saved particle flame loaded'));
  save.assertCurrent();
+});
+for(const action of ['overwrite','refused read'])for(const fails of [false,true]){
+ test('pending particle '+(fails?'failure':'mount')+' survives '+action+' on the same scene',async t=>{
+  const gate=Promise.withResolvers(),f=fixture({particles:true,ownerGate:gate.promise,documentOptions:{}});t.after(f.dispose);
+  f.releaseVolume();f.releaseRestore();await f.ready;await flush();
+  const doc=f.c.sceneDocument,oldSave=doc.beginSave();oldSave.assertCurrent();
+  if(action==='overwrite'){
+   const result=await doc.save({version:8,objects:[]},oldSave.filename,{result:true});
+   assert.equal(result.ok,true,result.error);
+  }else{
+   const result=await doc.restore({text:async()=>'{bad json'});
+   assert.match(result.error,/Invalid scene file/);
+  }
+  assert.equal(doc.state().filename,'saved.kaminos.json');
+  assert.throws(()=>oldSave.assertCurrent(),/Scene changed during Save/);
+  assert.equal(f.holds.at(-1),true);
+  if(fails)gate.reject(Error('particle module missing'));else gate.resolve();
+  await flush();
+  assert.equal(f.holds.at(-1),false);
+  if(fails){
+   assert.match(f.c.window.kaminosSceneRestoreError??'',/particle module missing/);
+   assert.throws(()=>doc.beginSave().assertCurrent(),/Scene save blocked/);
+  }else{
+   assert.equal(f.rows.length,1);
+   assert.ok(f.events.includes('Saved particle flame loaded'));
+   doc.beginSave().assertCurrent();
+  }
+ });
+}
+test('a rejected read cannot undo a concurrent failure to restore the current particles',async()=>{
+ const gate=Promise.withResolvers(),file=Promise.withResolvers(),f=fixture({particles:true,ownerGate:gate.promise,documentOptions:{}});
+ f.releaseVolume();f.releaseRestore();await f.ready;await flush();
+ const doc=f.c.sceneDocument,read=doc.restore({text:()=>file.promise});
+ assert.equal(doc.state().phase,'reading');
+ gate.reject(Error('failed during read'));await flush();
+ file.resolve('invalid');assert.match((await read).error,/Invalid scene file/);
+ assert.throws(()=>doc.beginSave().assertCurrent(),/Scene save blocked/);
+ assert.match(f.c.window.kaminosSceneRestoreError??'',/failed during read/);
+});
+test('beginning replacement under the same filename cancels the old particle mount',async t=>{
+ const gate=Promise.withResolvers(),apply=Promise.withResolvers();
+ const f=fixture({particles:true,ownerGate:gate.promise,documentOptions:{apply:()=>apply.promise}});t.after(f.dispose);
+ f.releaseVolume();f.releaseRestore();await f.ready;await flush();
+ const doc=f.c.sceneDocument,opening=doc.restore({text:async()=>'{"version":8}'},{mounted:true,sceneFile:doc.state().filename});
+ await flush();assert.equal(doc.state().phase,'applying');
+ gate.resolve();await flush();
+ assert.equal(f.rows.length,0);
+ assert.equal(f.c.window.kaminosSceneRestoreError,undefined);
+ assert.equal(f.holds.at(-1),false);
+ apply.resolve(true);const result=await opening;assert.equal(result.ok,true,result.error);doc.beginSave().assertCurrent();
 });
 test('failed particle document releases the volume before the experiment can attach',async()=>{
  const f=fixture({particles:true,restoreFailure:true});
