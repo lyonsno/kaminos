@@ -227,9 +227,15 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
     if(mode==='oblique-reuse')assert.deepEqual(donors.map(v=>v.donor),[1,0]);
     assert.deepEqual([...new Set(donors.map(v=>v.source))].sort(),[0,1]);
     settings.emitterStride=1;
-    await sample(5);
-    assert.ok((await paths()).every(v=>v.source===1),'the new partition removes group 0 support');
-    if(mode==='oblique-reuse')assert.equal((await paths()).length,0);
+    const preview=await sample(5),survivors=await paths();
+    if(mode==='oblique-reuse'){
+     assert.equal(survivors.length,0);
+    }else{
+     assert.deepEqual(survivors.map(v=>v.source),[1,1],'both receivers keep the supported group during preview');
+     checkField(preview,survivors);
+     assert.ok(preview[0]>0&&preview[4]>0);
+     assert.equal(network.read().work.subrays,0);
+    }
     settings.emitterStride=2;
     assert.deepEqual(await sample(5),before,mode+' undo must also restore a previously empty source partition');
     assert.deepEqual(await paths(),donors);
