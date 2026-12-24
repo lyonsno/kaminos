@@ -65,7 +65,7 @@ export function rememberLanding(cell,u,v,share){
   include(cell,u,v,share);
 }
 
-const opaqueDepth=.003;
+export const opaqueDepth=.003;
 export function coverageFraction(depth) {
   const t=Math.max(0,Math.min(1,depth/opaqueDepth));
   return t*(2-t);
