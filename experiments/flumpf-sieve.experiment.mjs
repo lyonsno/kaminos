@@ -2,6 +2,7 @@ import {
   BoxGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, OctahedronGeometry,
 } from '../lib/three.core.js';
 import {StorageInstancedBufferAttribute} from '../lib/three.webgpu.js';
+import {ashHash} from '../ash/atmosphere-plan.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
@@ -55,16 +56,18 @@ export function createSieve(){
     sample(x,z){return solid(Math.floor((x+width/2)/pitch),Math.floor((z+depth/2)/pitch)) ? height : -Infinity;},
   }]});
   // Stratify a full rectangular shower, independent of the openings.
-  // 3605 is coprime with the 5832 strata. The permutation spreads each
-  // tick across the tray, and each pour jitters the impacts inside them.
+  // Shuffle without replacement so a partial pour has no marching rows.
   const nx=3*columns,nz=3*rows,count=nx*nz;
+  const order=Uint32Array.from({length:count},(_,i)=>i);
   let cursor=0,issued=0,volume=0;
   const active=()=>cursor<issued || field.active();
   function pour(){issued+=count;}
   function step(){
     const stop=Math.min(issued,cursor+36);
     while(cursor<stop){
-      const k=(cursor%count)*3605%count;
+      const i=cursor%count,j=i+Math.floor(ashHash(cursor+1)*(count-i));
+      const k=order[j];
+      order[j]=order[i];order[i]=k;
       const u=(k%nx+.12+.76*((cursor*.754877666)%1))-nx/2;
       const v=(Math.floor(k/nx)+.12+.76*((cursor*.569840291)%1))-nz/2;
       const dose=1.25e-6;
