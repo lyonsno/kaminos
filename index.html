@@ -13268,7 +13268,9 @@ async function installOwnerWorkbenchEntry() {
     onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
-  const {id,inputsText}=readOwnerExperimentAddress(location);if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  const {id,inputsText}=readOwnerExperimentAddress(location);
+  if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+  return id;
 }
 function openFlameWorkbench() {
   const listeners=new Set();
@@ -26595,9 +26597,20 @@ async function initSceneWorkerPage(admission) {
   return sceneWorkerPresentation.start();
 }
 let startupSceneAdmitted = false;
+let releaseParticleStartup = null;
 const sceneInitialization = startupSceneAdmission.then(admission => {
   if (admission === startupSceneRedirect) return startupSceneRedirect;
   startupSceneAdmitted = true;
+  // The volume has its own frame loop. Keep it parked across both document
+  // application and the later Workbench mount that supplies the particle tune.
+  if (!sceneWorkerRequested && admission.plan?.opticalParticleSetup && readOwnerExperimentAddress(location).id === 'optical-particles') {
+    sceneDocumentFrameHolds++;
+    releaseParticleStartup = () => {
+      releaseParticleStartup = null;
+      sceneDocumentFrameHolds--;
+      syncVolumeSceneFrameHold();
+    };
+  }
   return sceneWorkerRequested ? initSceneWorkerPage(admission) : initScene();
 });
 settleStartupVeil(document, sceneInitialization).catch(() => {});
@@ -26772,13 +26785,29 @@ sceneInitialization.then(async () => {
   // Let the restored scene paint before the full HDR fetch and PMREM work.
   const releaseEnvironmentDetail = () => requestAnimationFrame(() => setTimeout(() => environmentLoader.releaseFull(), 0));
   ownerSceneReady.then(releaseEnvironmentDetail, releaseEnvironmentDetail);
-  ownerSceneReady.then(result => {
+  ownerSceneReady.then(async result => {
     if(result===startupSceneRedirect){rejectWorkbenchViewerReady(new Error('Saved scene recovery is navigating'));return;}
     resolveWorkbenchViewerReady();
-    void installOwnerWorkbenchEntry().catch(error => {
-      window.kaminosWorkbenchExperimentError=error.message;setInfo('Experiments unavailable: '+error.message);
-    });
+    if (releaseParticleStartup) setInfo('Loading saved particle flame…');
+    try {
+      const opened = await installOwnerWorkbenchEntry();
+      if (releaseParticleStartup) {
+        if (opened !== 'optical-particles') throw Error('Saved particle experiment missing during startup');
+        setInfo('Saved particle flame loaded');
+      }
+    } catch (error) {
+      window.kaminosWorkbenchExperimentError=error.message;
+      if (releaseParticleStartup) {
+        window.kaminosSceneRestoreError=error.message;
+        sceneDocument.holdRestore();
+        compositionStatus('Particle restore failed: '+error.message,true);
+        setInfo('Particle restore failed: '+error.message);
+      } else setInfo('Experiments unavailable: '+error.message);
+    } finally {
+      releaseParticleStartup?.();
+    }
   }, error => {
+    releaseParticleStartup?.();
     rejectWorkbenchViewerReady(error);
     if (startupRestoreRequested) {
       window.kaminosSceneRestoreError=error.message;
@@ -26796,6 +26825,7 @@ sceneInitialization.then(async () => {
   rejectWorkbenchViewerReady(err);
   console.error('initScene failed:', err);
   if (sceneWorkerRequested) { setInfo(`Scene worker startup failed: ${err.message || err}`); return; }
+  releaseParticleStartup?.();
   if (!startupSceneAdmitted) {
     sceneDocument.holdRestore();
     compositionStatus(`Restore failed: ${err.message || err}`, true);
