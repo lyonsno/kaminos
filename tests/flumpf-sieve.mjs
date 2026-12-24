@@ -92,3 +92,22 @@ test('cutaway and pause preserve ash on the stencil, then reset starts a clean p
   }finally{await app.dispose();}
   assert.ok(closed);
 });
+
+test('a partial shower has no repeating diagonal rows before touching the stencil',async()=>{
+  const {createSieve}=await experiment();
+  const sieve=createSieve(),{field}=sieve;
+  try {
+    sieve.pour();
+    for(let i=0;i<6;i++)sieve.step();
+    const nx=sieve.columns*3,nz=sieve.rows*3;
+    const points=field.parcels.map(p=>[Math.floor(p.x/field.pitch),Math.floor(p.z/field.pitch)]);
+    assert.equal(points.length,216);
+    // A repeated step in the release order creates almost perfect copies
+    // shifted across the sheet. Compare all translations, even across a wrap.
+    const count=new Uint16Array(nx*nz);
+    for(const [x,z] of points)for(const [a,b] of points){
+      if(x!==a || z!==b)count[(x-a+nx)%nx+nx*((z-b+nz)%nz)]++;
+    }
+    assert.ok(Math.max(...count)<points.length/2,'most of the shower repeats at one offset');
+  }finally{sieve.dispose();}
+});
