@@ -58,9 +58,9 @@ fn packetPower(p:Particle)->f32{
 }
 @compute @workgroup_size(64) fn sourceSeeds(@builtin(workgroup_id) id:vec3<u32>,@builtin(local_invocation_index) tid:u32){
  let group=id.x;let first=group*net.counts.x/net.counts.z;let end=(group+1u)*net.counts.x/net.counts.z;var chosen=vec4<f32>(0);var slot=0u;
- // In history mode a surviving seed locates the partition. It need not be
+ // A surviving seed locates the partition. It need not be
  // in this draw's sample: assignSources still gates every contributor.
- let old=sourceKeys[group];let keep=packetKeyLive(old)&&(net.sampling.y!=0u||sourceMember(old.x));
+ let old=sourceKeys[group];let keep=packetKeyLive(old);
  if(!keep){for(var i=first+tid;i<end;i+=64u){if(!sourceMember(i)){continue;}let p=particles[i];let w=packetPower(p);let generation=birthGenerations[i];if(w>chosen.w&&generation>0u&&generation<0xffffffffu){chosen=vec4<f32>(p.anchor.xyz,w);slot=i;}}}
  sums[tid]=chosen;selected[tid]=slot;workgroupBarrier();for(var stride=32u;stride>0u;stride/=2u){if(tid<stride&&sums[tid+stride].w>sums[tid].w){sums[tid]=sums[tid+stride];selected[tid]=selected[tid+stride];}workgroupBarrier();}
  if(tid==0u){if(keep){seeds[group]=vec4<f32>(particles[old.x].anchor.xyz,1);}else{var key=vec2<u32>(0);if(sums[0].w>0){key=vec2<u32>(selected[0],birthGenerations[selected[0]]);}sourceKeys[group]=key;seeds[group]=vec4<f32>(sums[0].xyz,select(0.0,1.0,key.y>0u));}}
@@ -132,7 +132,7 @@ export function createPacketNetwork(device,historyStep={}){
    const r=resources,data=new ArrayBuffer(48);
    new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);
    new Float32Array(data).set([s.receiverRadius,s.nearRatio,material.domain.pitch,s.gain],4);
-   new Uint32Array(data).set([paired?s.emitterStride:1,Number(!!oblique?.history)],8);
+   new Uint32Array(data)[8]=paired?s.emitterStride:1;
    device.queue.writeBuffer(r.params,0,data);
    try{
    for(const [entry,entries,groups] of [
@@ -158,6 +158,7 @@ export function createPacketNetwork(device,historyStep={}){
    if(paired){
     Object.assign(receipt,{history:oblique.history?'retained receiver and neighborhood observations':'previous neighbor observation',quantity:oblique.history?'sum over distinct measured source groups':'one matched source group contribution',near:'same directed footprint approximation, including broad groups',far:'current receiver to current group center',temporalReuse:true,display:s.reuseDisplay});
     Object.assign(receipt.work,{historySlots:oblique.k,acquisitionBundles:oblique.fresh,auditBundles:oblique.audit});
+    if(!oblique.history)receipt.work.awaitingMatchedStep=oblique.awaitingMatchedStep;
    }
    const fieldResult={identity:result.identity,centers:r.centers,radiance:field,receiverCount:s.receivers,grid:{origin:[...domain.origin],dims:extent.map(n=>Math.ceil(n/pitch)),pitch},maxAgeSteps:1,receipt};
    // Direct callers own submission. The material handoff can still refuse

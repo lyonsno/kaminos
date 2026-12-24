@@ -138,26 +138,47 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    await sample(40);
    const full=await sample(41);
    const paths=async()=> (await network.inspectReuse()).rows.filter(v=>v.valid);
+   function checkField(field,observations){
+    for(const r of [0,1]){
+     const entries=observations.filter(v=>v.receiver===r);
+     assert.ok(entries.length>0);
+     assert.equal(field[r*4+3],1);
+     for(let c=0;c<3;c++){
+      const total=entries.reduce((sum,v)=>sum+v.borrowed[c],0);
+      assert.ok(Math.abs(field[r*4+c]-total)<1e-6);
+     }
+    }
+   }
    assert.equal((await paths()).length,4);
    settings.emitterStride=3;
-   await sample(41);
+   const heldEdit=await sample(41);
    assert.equal(network.read().work.subrays,0,'no extra acquisitions for a held sampling edit');
    const edited=await paths();
+   checkField(heldEdit,edited);
    assert.equal(edited.length,4,'a sparser estimate of the same live sources must not black out the field');
    assert.ok(edited.every(v=>v.age===1&&v.priorSampling&&v.borrowed[0]>0));
+   row(5,[-.45,.5,1.3],0,0);
+   const lost=await sample(41),remaining=await paths();
+   assert.deepEqual(remaining.map(v=>v.source),[0,0],'a live locator cannot light an unsupported group');
+   checkField(lost,remaining);
+   assert.ok(lost[0]>0&&lost[0]<heldEdit[0]);
+   row(5,[-.45,.5,1.3],1,0);
    settings.emitterStride=1;
    assert.deepEqual(await sample(41),full,'restoring the stride on pause must restore the original field');
+   assert.equal(network.read().work.subrays,0);
    assert.ok((await paths()).every(v=>v.priorSampling===false));
 
    settings.emitterStride=3;
-   await sample(42);
+   checkField(await sample(42),await paths());
    assert.equal((await paths()).length,4,'the moving edit must not introduce an empty frame');
    assert.equal((await network.inspectReuse()).acquisitions.length,4);
-   await sample(43);
+   const renewedField=await sample(43);
    const renewed=await paths();
+   checkField(renewedField,renewed);
    assert.equal(renewed.length,4);
    assert.ok(renewed.every(v=>!v.priorSampling&&v.age===1));
    const sourceRed=rows=>rows.find(v=>v.receiver===0&&v.source===1).borrowed[0];
+   assert.ok(sourceRed(renewed)>0);
    assert.ok(sourceRed(renewed)<sourceRed(edited),'new samples really use the weaker representative');
    settings.rayStride=2;
    await sample(43);
@@ -166,6 +187,30 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    generations[4]++;
    await sample(44);
    assert.deepEqual((await paths()).map(v=>v.source),[0,0],'a recycled locator still invalidates its group');
+
+   // The original save uses matched comparison. Unlike history, it must
+   // never measure a difference between two different sampling policies.
+   material.identity.epoch++;
+   Object.assign(settings,{mode:'oblique-reuse',emitterStride:1,rayStride:1});
+   await sample(60);
+   const reference=await sample(61);
+   assert.ok(reference[4]>0);
+   for(const key of ['emitterStride','rayStride']){
+    settings[key]=3;
+    await sample(61);
+    assert.equal((await paths()).length,0,'no donor at the new sampling settings yet');
+    settings[key]=1;
+    assert.deepEqual(await sample(61),reference,'undo on pause must restore the matching previous step');
+   }
+   settings.emitterStride=3;
+   await sample(61);
+   assert.equal(network.read().work.awaitingMatchedStep,true);
+   await sample(62);
+   assert.equal(network.read().work.awaitingMatchedStep,false);
+   assert.ok((await paths()).length>0,'matching previous step acquired');
+   settings.emitterStride=1;
+   await sample(62);
+   assert.equal((await paths()).length,0,'a prior step with different sampling is not a match');
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });

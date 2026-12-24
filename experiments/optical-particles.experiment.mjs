@@ -169,6 +169,7 @@ export default {
      const rays=packetSettings.width**2;
      packetStatus.textContent+=' · '+work.acquisitionBundles+' acquisition slots ('+work.acquisitionBundles*rays+' rays) · '+work.auditBundles*rays+' extra audit rays';
      if(history)packetStatus.textContent+=' · '+work.historySlots+' source slots per receiver';
+     else if(work.awaitingMatchedStep)packetStatus.textContent+=' · Waiting for a previous simulation step with matching sampling';
     }
    }
    if(reuseText){

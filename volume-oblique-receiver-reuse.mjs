@@ -6,7 +6,7 @@ const shader=/* wgsl */`${PACKET_BUNDLE_STRUCT_WGSL}
 struct Group {center:vec4<f32>,lo:vec4<f32>,hi:vec4<f32>}
 struct Observation {donorKey:vec2<u32>,sourceKey:vec2<u32>,ids:vec4<u32>,origin:vec4<f32>,endpoint:vec4<f32>,value:vec4<f32>}
 struct Reading {ids:vec4<u32>,origin:vec4<f32>,endpoint:vec4<f32>,oldOrigin:vec4<f32>,oldEndpoint:vec4<f32>,borrowed:vec4<f32>,fresh:vec4<f32>}
-struct Setup {counts:vec4<u32>,scale:vec4<f32>,budget:vec4<u32>,sampling:vec2<u32>}
+struct Setup {counts:vec4<u32>,scale:vec4<f32>,budget:vec4<u32>,sampling:vec2<u32>,awaitingMatchedStep:u32}
 @group(0) @binding(0) var<uniform> cfg:Setup;
 @group(0) @binding(1) var<storage,read> groups:array<Group>;
 @group(0) @binding(2) var<storage,read> centers:array<vec4<f32>>;
@@ -25,6 +25,7 @@ const REJECTED=0xfffffffeu;
 fn audited()->bool{return cfg.budget.z>0u;}
 fn stride()->u32{return select(1u,2u,audited());}
 fn valid(o:Observation,i:u32)->bool{
+ if(cfg.awaitingMatchedStep!=0u){return false;}
  if(o.value.w==0 || o.ids.x>=cfg.counts.y || o.ids.y>=cfg.counts.z||cfg.counts.z-o.ids.y>cfg.counts.w){return false;}
  return all(o.donorKey==rk[i]) && all(o.sourceKey==sk[o.ids.x]) && groups[o.ids.x].center.w>0;
 }
@@ -232,14 +233,17 @@ export function createObliqueComparison(device,retire,historyStep){
    const k=budget?.k??1,slots=s.receivers*k;
    const limit=device.limits;
    if(slots*112>limit.maxStorageBufferBindingSize||slots*116+24>limit.maxBufferSize||Math.ceil(slots/64)>limit.maxComputeWorkgroupsPerDimension)throw Error('Oblique history exceeds effective GPU capacity');
-   // Strides change the estimator used on the next paid path, not the
-   // identity of a history path. Keep the matched comparison homogeneous.
-   const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:[s.reuseEvery,s.emitterStride,s.rayStride]]);
+   const step=material.identity.step,key=JSON.stringify([s.mode,k,s.receivers,material.identity.epoch,material.slots,material.domain,s.sources,s.width,s.sections,history?null:s.reuseEvery]);
    const reset=key!==cacheKey||step<previousStep,advance=reset||step!==previousStep;
+   // Comparison's prior buffer is homogeneous. On a held edit exclude
+   // mismatched donors without erasing them; undo can match them again.
+   const sampling=history?null:[s.emitterStride,s.rayStride].join(':');
+   const priorSampling=reset?null:advance?current.sampling:current.priorSampling;
+   const awaitingMatchedStep=!history&&sampling!==priorSampling;
    const spent=historyStep.epoch===material.identity.epoch&&historyStep.step===step;
    const fresh=history?(advance&&!spent?budget.paths:0):s.receivers;
    const audit=s.freshAudit?slots:0;
-   return {history,k,slots,key,reset,advance,fresh,audit,count:fresh+audit};
+   return {history,k,slots,key,reset,advance,fresh,audit,count:fresh+audit,sampling,priorSampling,awaitingMatchedStep};
   },
   begin(encoder,material,s,r,plan){
    const n=s.receivers,{history,k,slots,reset,advance,fresh,audit}=plan;
@@ -253,7 +257,7 @@ export function createObliqueComparison(device,retire,historyStep){
    pending={buffers:a,plan,stamp:{...material.identity}};
    if(reset){encoder.clearBuffer(a.prior);encoder.clearBuffer(a.next);}
    else if(advance)encoder.copyBufferToBuffer(a.next,0,a.prior,0,a.next.size);
-   const data=new ArrayBuffer(64),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance),s.emitterStride,s.rayStride],8);
+   const data=new ArrayBuffer(64),u=new Uint32Array(data);u.set([n,s.sources,step,s.reuseEvery]);u.set([k,fresh,audit,Number(advance),s.emitterStride,s.rayStride,Number(plan.awaitingMatchedStep)],8);
    new Float32Array(data).set([material.domain.pitch,s.gain,['borrowed','fresh','difference'].indexOf(s.reuseDisplay),0],4);
    device.queue.writeBuffer(a.params,0,data);
    const common=[[0,a.params],[1,r.groups],[2,r.centers],[3,r.receiverKeys],[4,r.sourceKeys],[5,a.prior]];
