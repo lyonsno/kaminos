@@ -176,11 +176,12 @@ export default {
    }
    if(measurementText){
     measurementText.hidden=!oblique;
+    measurementText.style.display=oblique?'block':'none';
     const active=packetOwner?.read().receipt,stamp=reuseMeasurements?.identity;
     const sample=active?.available&&stamp?.epoch===active.identity.epoch?reuseMeasurements?.measurements:null;
-    const waiting=history&&sample?.connections===0&&playback().paused?' · Paused, no measured paths':'';
+    const waiting=history&&sample?.connections===0&&playback().paused?' · Paused':'';
     text(measurementText,!packetSettings.enabled?'Packet lighting off':!sample?(reuseMeasurements?.reason??'Awaiting measurements'):
-     'Step '+stamp.step+' · '+sample.distinct+' distinct paths · '+sample.connections+'/'+sample.slots+' connections · Peak reuse '+sample.maxReuse+waiting);
+     'Step '+stamp.step+' · '+sample.distinct+' distinct paths\n'+sample.connections+'/'+sample.slots+' connections\nPeak reuse '+sample.maxReuse+(waiting||' · Borrowed field'));
    }
    if(reuseText){
     reuseButton.hidden=!oblique;reuseText.hidden=!oblique;
@@ -456,7 +457,7 @@ export default {
    section('Packet illumination');
    if(isOblique(packetSettings.mode))root.prepend(controlRoot);
    measurementText=document.createElement('output');measurementText.dataset.packetMeasurements='';
-   measurementText.style.cssText='font:12px/1.5 monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere';
+   measurementText.style.cssText='font:12px/1.5 monospace;font-variant-numeric:tabular-nums;white-space:pre-line;min-height:4.5em;overflow-wrap:anywhere';
    measurementText.title='Distinct measurements used by the borrowed field, including black paths. Peak reuse counts connections using the same measurement. Fresh audits are separate.';
    controlRoot.append(measurementText);
    for(const [key,label,choices] of [['mode','Lighting representation',[['material-packets','Current material packets'],['fine-reference','Fine material reference'],['oblique-reuse','Oblique neighbor comparison'],['oblique-history','Oblique source history']]],['receiverPlacement','Receiver placement',[['moving','Moving particles'],['spatial','Spatial (fixed)']]],['reuseDisplay','Light on smoke',[['borrowed','Borrowed from neighbor'],['fresh','Fresh on the same connection'],['difference','Absolute difference']]],['view','Packet support view',[['off','Off'],['packets','Packet bounds'],['emission','Emission shapes'],['extinction','Extinction shapes']]]]){
