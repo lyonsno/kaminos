@@ -1,6 +1,6 @@
 import {Group,MeshStandardMaterial,MeshBasicMaterial,Mesh,SphereGeometry,Vector3,Box3,Quaternion} from '../lib/three.core.js';
 import {shapeHierarchyView} from '../fracture-shape-partition.mjs';
-import {collectFractureSurface} from '../fracture-coarse-surface.mjs';
+import {collectFractureSurface,wholeFractureFloorY} from '../fracture-coarse-surface.mjs';
 import {createResidentFractureSurface} from '../fracture-resident-surface.mjs';
 import {createFractureHandCommands} from '../fracture-hand-commands.mjs';
 import {createCoarseFractureDynamics} from '../fracture-coarse-dynamics.mjs';
@@ -49,13 +49,40 @@ export default {
   let objectCenter;
   try{
    asset=await session.loadAsset({url:inputs.source,normalize:false,metadata:{label:'Fracturable object',source:inputs.source}});surface=collectFractureSurface(asset.root);asset.root.add(owned);
+   // Use only rendered vertices. A shared position buffer can contain distant unused points.
+   const bounds=new Box3(),vertex=new Vector3();
+   for(const index of surface.arrays.indices)bounds.expandByPoint(vertex.fromArray(surface.arrays.positions,3*index));
+   objectCenter=bounds.getCenter(new Vector3());
+   const span=bounds.getSize(new Vector3()),size=span.length();
+   const floorY=wholeFractureFloorY(bounds.min.y,Math.max(span.x,span.y,span.z));
+   asset.root.position.y+=(host.scene.ground?.().height??0)-floorY;
+   function frameBox(box){
+    asset.root.updateWorldMatrix(true,false);
+    const world=box.applyMatrix4(asset.root.matrixWorld),center=world.getCenter(new Vector3()),radius=world.getSize(new Vector3()).length()/2;
+    // Fit the whole silhouette between the panels, including in portrait viewports.
+    const {fov,zoom,near,far}=session.readView(),canvas=host.scene.renderer().domElement;
+    const aspect=canvas.clientWidth&&canvas.clientHeight?canvas.clientWidth/canvas.clientHeight:1;
+    const halfAngle=Math.atan(Math.tan(fov*Math.PI/360)*Math.min(1,aspect)/zoom);
+    const distance=1.12*radius/Math.sin(halfAngle);
+    const position=center.clone().addScaledVector(new Vector3(1,.65,1.4).normalize(),distance);
+    return session.setView({position:position.toArray(),target:center.toArray(),
+     near:Math.min(near,(distance-radius)/10),far:Math.max(far,distance+3*radius)});
+   }
+   // Frame once before preparation so the door stays put, even if the user orbits during setup.
+   frameBox(bounds);
    const result=await callWorker('../fracture-shape-partition.worker.mjs',{geometry:{positions:surface.arrays.positions,indices:surface.arrays.indices},settings:{method:'geodesic-neck',minReachFraction:inputs.minReachFraction??.001,minAreaFraction:inputs.minAreaFraction??.0001,cleanupAreaFraction:inputs.cleanupAreaFraction??.0001,maxCutRatio:4,fixedCuts:inputs.fixedCuts??[]}});
    view=shapeHierarchyView(result.result,inputs.detailLevel??1,inputs.localDetail??{});
    prepared=(await callWorker('../fracture-whole.worker.mjs',{arrays:surface.arrays,view,options:{strength,cellExtent:inputs.cellExtent,gravity:inputs.gravity??9.81,elasticModulus:inputs.elasticModulus}})).prepared;
-   surface.meshes.forEach(m=>{m.visible=false;});const bounds=new Box3().setFromArray(surface.arrays.positions);objectCenter=bounds.getCenter(new Vector3());const size=bounds.getSize(new Vector3()).length();
    marker=new Mesh(new SphereGeometry(size*.006,12,8),new MeshBasicMaterial({color:0xe59b3a,depthTest:false}));marker.name='Hand target';marker.renderOrder=10;marker.visible=false;owned.add(marker);
-   asset.root.position.y+=(host.scene.ground?.().height??0)-prepared.floorY;await reset();
-   const frame=async()=>{const current=residentSurface,values=await current.bounds();if(disposed||current!==residentSurface)return;owned.updateWorldMatrix(true,true);const b=new Box3(new Vector3(...values.slice(0,3)),new Vector3(...values.slice(3))).applyMatrix4(asset.root.matrixWorld),c=b.getCenter(new Vector3()),r=b.getSize(new Vector3()).length();return session.setView({position:c.clone().add(new Vector3(1,.65,1.4).normalize().multiplyScalar(r*1.5)).toArray(),target:c.toArray()});};await frame();
+   // Keep the original visible until the resident meshes have been attached.
+   await reset();
+   surface.hideSource();
+   session.redraw();
+   const frame=async()=>{
+    const current=residentSurface,values=await current.bounds();
+    if(disposed||current!==residentSurface)return;
+    return frameBox(new Box3(new Vector3(...values.slice(0,3)),new Vector3(...values.slice(3))));
+   };
    const localRay=value=>{asset.root.updateWorldMatrix(true,false);const inverse=asset.root.matrixWorld.clone().invert(),start=new Vector3(...value.origin).applyMatrix4(inverse),end=new Vector3(...value.origin).add(new Vector3(...value.direction)).applyMatrix4(inverse),scale=end.distanceTo(start);return{origin:start.toArray(),direction:end.sub(start).normalize().toArray(),normal:new Vector3(...value.normal).transformDirection(asset.root.matrixWorld.clone().transpose()).toArray(),maxDistance:value.maxDistance*scale};};
    undrag=session.onSurfaceDrag(hit=>{
     if(disposed)return false;

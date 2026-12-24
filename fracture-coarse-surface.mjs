@@ -1,4 +1,6 @@
 import {Vector3,Matrix3,Matrix4,BufferGeometry,Float32BufferAttribute,Mesh} from './lib/three.core.js';
+// Both the first visible pose and the simulation must use the same rest clearance.
+export function wholeFractureFloorY(minY,extent){return minY-extent*.02;}
 export function collectFractureSurface(root){
  root.updateWorldMatrix(true,true);const inverse=root.matrixWorld.clone().invert(),positions=[],normals=[],uvs=[],indices=[],faceMaterial=[],materials=[],meshes=[];
  const materialId=m=>{let id=materials.indexOf(m);if(id<0){id=materials.length;materials.push(m);}if(id>254)throw Error('Surface cutter material storage supports at most 255 source materials');return id;};
@@ -10,7 +12,14 @@ export function collectFractureSurface(root){
   for(let f=0;f<count/3;f++){for(let c=0;c<3;c++)indices.push(base+(ix?ix.getX(f*3+c):f*3+c));const group=g.groups.find(x=>f*3>=x.start&&f*3<x.start+x.count);const m=Array.isArray(mesh.material)?mesh.material[group?.materialIndex??0]:mesh.material;faceMaterial.push(materialId(m));}
  });
  if(!indices.length)throw Error('No static triangle surface');
- return {arrays:{positions:Float32Array.from(positions),normals:Float32Array.from(normals),uvs:Float32Array.from(uvs),indices:Uint32Array.from(indices),faceMaterial:Uint8Array.from(faceMaterial)},materials,meshes};
+ function hideSource(){
+  for(const mesh of meshes){
+   // Hiding the registered root would also hide its newly attached fracture meshes.
+   if(mesh===root)mesh.layers.disableAll();
+   else mesh.visible=false;
+  }
+ }
+ return {arrays:{positions:Float32Array.from(positions),normals:Float32Array.from(normals),uvs:Float32Array.from(uvs),indices:Uint32Array.from(indices),faceMaterial:Uint8Array.from(faceMaterial)},materials,meshes,hideSource};
 }
 export function createCoarseSurfaceMesh(arrays,materials,center=[0,0,0]){
  const g=new BufferGeometry(),p=arrays.positions.slice();for(let i=0;i<p.length;i++)p[i]-=center[i%3];

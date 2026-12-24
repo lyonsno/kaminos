@@ -1,3 +1,4 @@
+import {wholeFractureFloorY} from './fracture-coarse-surface.mjs';
 import {materialContactShape} from './fracture-contact-shape.mjs';
 import {bisectFaces,extractFaces,capPlanarOpenings,sectionSegments,sectionLoops,sectionCap} from './poly-mesh-edit.mjs';
 import {ShapeUtils,Vector2} from './lib/three.core.js';
@@ -178,7 +179,7 @@ export function prepareWholeFracture(source,view,{cellExtent,strength=3000000,gr
  for(const bond of bonds){const length=Math.max(Math.hypot(...sub(cells[bond.a].position,cells[bond.b].position)),extent*Number.EPSILON);bond.materialLength=length;bond.linearStiffness=elasticModulus*bond.area/length;bond.rotationalStiffness=elasticModulus*bond.area*bond.area/(4*Math.PI*length);}
  const exteriorAreaAfter=leaves.reduce((sum,l)=>sum+materialMeasure(l.arrays,f=>l.faceInterfaces[f]===0).area,0);
  if(Math.abs(exteriorAreaAfter-total.area)>total.area*1e-5)throw Error('Whole-object partition lost original exterior area');
- return {route:WHOLE_FRACTURE_ROUTE,pieces:leaves,bonds,cells,capMaterial,dimensions:{dx:cellExtent,dy:cellExtent,dz:cellExtent},floorY:total.min[1]-extent*.02,
+ return {route:WHOLE_FRACTURE_ROUTE,pieces:leaves,bonds,cells,capMaterial,dimensions:{dx:cellExtent,dy:cellExtent,dz:cellExtent},floorY:wholeFractureFloorY(total.min[1],extent),
   config:{elasticModulus,gravity,timeStep:1/60,substeps:2,solverIterations:20,stiffness:10000,strength,friction:.5,gripStiffness:100000,gripRadius:0,initialJointPenalty:10000,gravityRampSeconds:0,preventPenetratingNormalDropout:true,collisions:'all'},
   receipt:{sourceTriangles:faceCount,sourceParts:sourceLabels.length,sourceCoverage:sourceLabels.map(part=>({part,triangles:Array.from(view.labels).filter(x=>x===part).length,cells:leaves.filter(l=>l.part===part).length})),exteriorAreaBefore:total.area,exteriorAreaAfter,cellExtent,supportCell:support.index,massModel:'local-origin-surface-integral-with-area-thickness-floor',sectionMatching:'shared-cap-lineage-polygon-intersection',diagnostics,claim:'All detected surface parts have live coarse material; clipped textured exterior, approximate box inertia and inferred near-component attachments; piece and floor collisions'}};
 }
