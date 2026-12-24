@@ -193,7 +193,7 @@ export default {
     try{
       reset();
       asset=await session.attach(root,{owned:true,presentation:true,metadata:{label:root.name,source:'flumpf:sieve',type:'experiment'}});
-      session.setView({position:[0,base+2.25,1.65],target:[0,base+.12,0]});
+      session.setView({position:[0,base+4.15,2.8],target:[0,base+.12,0]});
       session.onFrame(({deltaSeconds})=>{
         if(paused || !sieve.active())return;
         elapsed+=Math.min(deltaSeconds,.1);

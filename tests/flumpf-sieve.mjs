@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
-import {Raycaster,Vector3} from '../lib/three.core.js';
+import {PerspectiveCamera,Raycaster,Vector3} from '../lib/three.core.js';
 
 const path=new URL('../experiments/flumpf-sieve.experiment.json',import.meta.url);
 async function experiment(){
@@ -56,11 +56,20 @@ test('the metal stops the shower and the slots alone leave six letters on the tr
 
 test('cutaway and pause preserve ash on the stencil, then reset starts a clean pour',async()=>{
   const {default:definition}=await experiment();
-  let frame,fixture,closed=false;
-  const session={async attach(object){fixture=object;return {id:'sieve'};},setView(){},readView(){},redraw(){},
+  let frame,fixture,view,closed=false;
+  const session={async attach(object){fixture=object;return {id:'sieve'};},setView(v){view=v;},readView(){return view;},redraw(){},
     onFrame(fn){frame=fn;},async dispose(){closed=true;}};
   const app=await definition.create({host:{scene:{open:async()=>session,ground:()=>({height:0})}},inputs:{},record(){}});
   try {
+    // Fit both Fs and all four corners in a square Workbench viewport.
+    const camera=new PerspectiveCamera(40,1,.01,100);
+    camera.position.fromArray(view.position);
+    camera.lookAt(...view.target);
+    camera.updateMatrixWorld();
+    for (const x of [-1.52,1.52])for(const y of [0,.42])for(const z of [-.47,.47]){
+      const corner=new Vector3(x,y,z).project(camera);
+      assert.ok(Math.max(Math.abs(corner.x),Math.abs(corner.y))<1,'cropped tray or plate');
+    }
     const tick=()=>frame({deltaSeconds:.1});
     tick();
     app.operations.setPaused(true);
