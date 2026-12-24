@@ -18492,8 +18492,11 @@ export function createKaminosVolumePrototype({
       if('sootYield' in patch)next.reactantSootYield=patch.sootYield;
       if('heatRelease' in patch||'smokeLife' in patch)next.reactantModelOverrides={...controlsSnapshot.reactantModelOverrides,...('heatRelease' in patch?{heatOfCombustion:patch.heatRelease}:{}),...('smokeLife' in patch?{sootRetirementSteps:patch.smokeLife}:{})};
       this.setControls(next);
-      // Refresh the same source/transport admission used by the actual draw,
-      // without advancing simulation time, before returning immediate UI state.
+      return this.prepareParticleSimulationReaction();
+    },
+    prepareParticleSimulationReaction(){
+      // Resolve source and transport as a draw would, including before the
+      // first frame of a saved scene. This does not step the simulation.
       updateUniforms(performance.now());
       return particleReactionFromSimulation(state.reactantCombustion);
     },

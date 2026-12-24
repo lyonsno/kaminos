@@ -26,7 +26,7 @@ function fixture({particles=false,ownerGate=null,saved=true,authoring=true,resto
   fireAtBoot,initKaminosVolumeRoute:()=>{fireStarts++;return volume;},reportKaminosVolumeRouteInitFailure(){},initKaminosMotionAgencyRoute(){},initWorldChambersRoute(){},initKaminosFingerFluidBenchRoute(){},initKaminosFingerJuiceHostRoute(){},initKaminosFingerJuiceTabRoute(){},setActiveTab(){},compositionStatus(){},setInfo(){},planSceneRestore:()=>({}),fetch:async()=>({ok:!missing,json:async()=>({}),text:async()=>'{"version":8}'}),
   async loadSceneFile(file){if(agent)documents.push(JSON.parse(await file.text()));events.push('restore started');await restore;if(restoreFailure)throw Error('saved restoration rejected');if(silentFailure){events.push('restore refused');return;}for(const row of rows){scene.remove(row.object);row.object.geometry?.dispose();}rows.length=0;c.sceneDocument.authoringChanged();events.push('restore completed');},
   resolveWorkbenchViewerReady(){events.push('viewer ready');resolveReady();},rejectWorkbenchViewerReady(error){events.push('viewer failed');rejectReady(error);},
-  async installOwnerWorkbenchEntry(){await ready;ownerCount++;if(ownerGate)await ownerGate;session=host.open();const root=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());await session.attach(root,{owned:true});session.onFrame(()=>{});events.push('owner attached');return readOwnerExperimentAddress(c.location).id;},
+  async installOwnerWorkbenchEntry(isCurrent=()=>true){await ready;ownerCount++;if(ownerGate)await ownerGate;if(!isCurrent())return;session=host.open();const root=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());await session.attach(root,{owned:true});session.onFrame(()=>{});events.push('owner attached');return readOwnerExperimentAddress(c.location).id;},
  };
  const holds=[];
  if(particles){
@@ -101,11 +101,27 @@ test('a failed particle mount reports the incomplete restore and releases only i
  f.c.sceneLightingPreparation.state=()=>({held:true});
  gate.reject(Error('missing particle module'));await flush();
  assert.match(f.c.window.kaminosSceneRestoreError??'',/missing particle module/);
+ assert.throws(()=>f.c.sceneDocument.beginSave().assertCurrent(),/Scene save blocked/);
  assert.ok(f.holds.at(-1),'independent lighting change is still pending');
  f.c.syncVolumeSceneFrameHold(false);
  assert.equal(f.holds.at(-1),false);
 });
 
+for(const fails of [true,false])test('a replacement document ignores delayed particle discovery '+(fails?'failure':'success'),async t=>{
+ const gate=Promise.withResolvers(),f=fixture({particles:true,ownerGate:gate.promise});t.after(f.dispose);
+ f.releaseVolume();f.releaseRestore();await f.ready;await flush();
+ assert.equal(f.ownerCount(),1);
+ f.c.sceneDocument.sceneCleared();f.c.sceneDocument.authoringChanged();
+ const save=f.c.sceneDocument.beginSave();save.assertCurrent();
+ if(fails)gate.reject(Error('departed experiment'));else gate.resolve();
+ await flush();
+ assert.equal(f.holds.at(-1),false);
+ assert.equal(f.c.window.kaminosSceneRestoreError,undefined);
+ assert.equal(f.c.window.kaminosWorkbenchExperimentError,undefined);
+ assert.equal(f.rows.length,0);
+ assert.ok(!f.events.includes('Saved particle flame loaded'));
+ save.assertCurrent();
+});
 test('failed particle document releases the volume before the experiment can attach',async()=>{
  const f=fixture({particles:true,restoreFailure:true});
  f.releaseVolume();f.releaseRestore();await assert.rejects(f.ready,/saved restoration rejected/);await flush();
