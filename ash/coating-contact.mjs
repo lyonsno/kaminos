@@ -13,8 +13,31 @@ export function coatingTop(quad,u,v) {
   return top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5)));
 }
 
-function filledHeight(top,base,{cap,remaining}) {
-  return top-remaining*Math.max(0,top-Math.max(base,cap));
+// A sole only removes ash which existed above it at contact time.
+// Sample the same pre-press plane inside the static receiver triangle for
+// both point contact and clipping. Later growth can cover a grazed edge.
+export function pressPlanes(faces) {
+  const planes=new Float64Array(3*faces.length);
+  for(const face of faces){
+    const [a,b,c]=face;
+    const x=b.u-a.u,y=b.v-a.v,u=c.u-a.u,v=c.v-a.v;
+    const det=x*v-y*u,db=b.top-a.top,dc=c.top-a.top;
+    const du=(v*db-y*dc)/det,dv=(x*dc-u*db)/det;
+    const k=3*face.index;
+    planes[k]=a.top-du*a.u-dv*a.v;
+    planes[k+1]=du;
+    planes[k+2]=dv;
+  }
+  return planes;
+}
+
+function priorTop(planes,k,p){
+  return planes[k]+planes[k+1]*p.u+planes[k+2]*p.v;
+}
+
+function filledHeight(top,base,{cap,remaining,planes},point) {
+  const prior=planes ? Math.min(top,priorTop(planes,3*point.index,point)) : top;
+  return top-remaining*Math.max(0,prior-Math.max(base,cap));
 }
 
 export function coatingHeight(quad,u,v,ceiling) {
@@ -22,10 +45,10 @@ export function coatingHeight(quad,u,v,ceiling) {
   return cutHeight(top,triangleHeight(quad.bare,u,v),ceiling);
 }
 
-export function cutHeight(top,base,ceiling) {
+export function cutHeight(top,base,ceiling,point) {
   if (Array.isArray(ceiling)) {
     let height=top;
-    for (const cut of ceiling) height=Math.min(height,filledHeight(top,base,cut));
+    for (const cut of ceiling) height=Math.min(height,filledHeight(top,base,cut,point));
     return height;
   }
   return top<=ceiling ? top : Math.max(base,ceiling);
@@ -67,7 +90,7 @@ export function remainingCeiling(mark,thickness,k) {
     if(!left)return Infinity;
     if(left>=cut.depth)return saved;
     const fraction=left/cut.depth;
-    return Array.isArray(saved) ? saved.map(c=>({cap:c.cap,remaining:c.remaining*fraction}))
+    return Array.isArray(saved) ? saved.map(c=>({...c,remaining:c.remaining*fraction}))
       : [{cap:saved,remaining:fraction}];
   }
   const added=thickness-imprint.referenceThickness;
@@ -165,11 +188,17 @@ function splitAt(polygon,distance) {
 // refilling surface is a plane, including where a later press crosses it.
 export function coatingFaces(triangle,cuts) {
   let polygons=[triangle.map(p=>({...p,h:p.top}))];
-  for (const {cap,remaining} of cuts) {
-    const limit=p=>p.top+remaining*(Math.max(p.base,cap)-p.top);
+  for (const {cap,remaining,planes} of cuts) {
+    const k=3*triangle.index;
+    const limit=p=>p.top+remaining*(Math.max(p.base,cap)-(planes ? Math.min(p.top,priorTop(planes,k,p)) : p.top));
     const next=[];
     for (const polygon of polygons) for (const half of splitAt(polygon,p=>p.base-cap)) {
-      for (const face of splitAt(half,p=>p.h-limit(p)))
+      // Ignore roundoff on an unchanged plane when deciding to subdivide.
+      const pieces=planes ? splitAt(half,p=>{
+        const gap=p.top-priorTop(planes,k,p);
+        return Math.abs(gap)<1e-13 ? 0 : gap;
+      }) : [half];
+      for(const piece of pieces)for (const face of splitAt(piece,p=>p.h-limit(p)))
         next.push(face.map(p=>({...p,h:Math.min(p.h,limit(p))})));
     }
     polygons=next;

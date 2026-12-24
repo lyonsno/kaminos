@@ -293,7 +293,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const k=imprintIndex(dx,dz);
         const mark=exposedMark(candidate,face?.part);
         const ceilingY=remainingCeiling(mark,candidate.thickness,k);
-        ashY=face ? cutHeight(face.top,baseY,ceilingY) : coatingHeight(quad,dx,dz,ceilingY);
+        ashY=face ? cutHeight(face.top,baseY,ceilingY,face) : coatingHeight(quad,dx,dz,ceilingY);
       }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
@@ -305,9 +305,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if(measuredContour)probe(cell);
     return area*(cell.contour?.fraction??1);
   }
-  function land(cell, volume, closed=0, x=cell.x, z=cell.z) {
-    const area=cellArea(cell);
-    if(!area)return 0;
+  function room(cell) {
     let limit = ashRepose * cell.distance;
     if (cell.next.i !== undefined && !cell.drop) {
       const neighborTop = cell.next.y + cell.next.thickness;
@@ -315,21 +313,36 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       limit = Math.min(limit, Math.max(0, neighborTop + ashRepose * stride - cell.y));
     }
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
-    const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
-    if (retained>0) {
-      const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
-      rememberLanding(cell,u,v,retained/area,measuredContour);
-      if(cell.marks){
-        const part=cell.mesh.parts>1 ? contourAt(cell.mesh.triangles,.5+u,.5+v)?.part : 0;
-        const k=imprintIndex(.5+u,.5+v);
-        refillLandingPress(cell,k,part,retained,neighbors,cellArea,source=>{
-          invalidateSamples(source);
-          invalidateCoating(source);
-        });
+    return Math.max(0,limit-cell.thickness)*cellArea(cell);
+  }
+
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z) {
+    const area=cellArea(cell);
+    if(!area || !volume)return 0;
+    let restored=0;
+    if(cell.marks){
+      // Reuse the displayed Float32 chart boundaries from contact. Keep
+      // the original world-space hit for the landing moments below.
+      const quad=geometry(cell),p=quad.positions;
+      const dx=(x-p[0])/(p[3]-p[0]),dz=(z-p[2])/(p[8]-p[2]);
+      const face=quad.coated && contourAt(quad.faces,dx,dz);
+      if(face){
+        const k=imprintIndex(dx,dz),part=face.part??0;
+        const ceiling=remainingCeiling(cell.marks[part],cell.thickness,k);
+        if(cutHeight(face.top,face.base,ceiling,face)<face.top){
+          restored=refillLandingPress(cell,k,part,volume,neighbors,cellArea,room,(owner,amount)=>{
+            change(owner,amount/cellArea(owner),closed*(amount/volume));
+          });
+        }
       }
     }
-    change(cell,retained / area,closed*(retained/volume));
-    return retained;
+    const retained=Math.min(volume-restored,room(cell));
+    if(retained>0){
+      const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
+      rememberLanding(cell,u,v,retained/area,measuredContour);
+      change(cell,retained/area,closed*(retained/volume));
+    }
+    return retained+restored;
   }
 
   function relax(spill) {

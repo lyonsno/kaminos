@@ -1,4 +1,4 @@
-import {imprintSide,remainingCeiling,savedCeiling} from './coating-contact.mjs';
+import {imprintSide,remainingCeiling,savedCeiling,pressPlanes} from './coating-contact.mjs';
 import {contourSubcell,contourVolume} from './receiver-contour.mjs';
 import {landingProfile} from './landing-history.mjs';
 
@@ -105,7 +105,7 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
     debit.cutTop=Math.max(debit.cutTop,top);
   }
 
-  const stroke={};
+  const references=new Map();
   for(const {cell,part,result} of touched){
     const old=cell.marks?.[part]?.imprint,imprint=result.imprint;
     imprint.cuts=[];
@@ -120,7 +120,14 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
           if(bank.weight>0)depth+=amount;
           else paid.delete(bank);
         }
-        if(depth)imprint.cuts[k]={stroke,paid,depth};
+        if(depth){
+          imprint.cuts[k]={paid,depth};
+          if(!references.has(cell))references.set(cell,pressPlanes(geometry(cell).faces));
+          const planes=references.get(cell);
+          const saved=savedCeiling(imprint,k);
+          const cuts=Array.isArray(saved) ? saved : [{cap:saved,remaining:1}];
+          (imprint.refilledCuts??=[])[k]=cuts.map(c=>c.planes ? c : {...c,planes});
+        }
       }else if(old?.cuts[k]){
         // Keep both the original planes and the original refill baseline.
         // pressCell has already interpolated them for the current stroke.
@@ -134,22 +141,23 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
   return debits;
 }
 
-// Find the continuous part of this tool contact. Consecutive sole samples
-// must share a contributing deposit. A different press on the same pile
-// and a cut on disconnected metal have independent refill histories.
-export function refillLandingPress(cell,k,part,volume,neighbors,area,changed) {
+// Follow each deposit actually under the landing through its contiguous
+// cut. Never relay the grain to a new donor down a chain of overlapping
+// deposits. This also makes the footprint independent of frame boundaries.
+export function refillLandingPress(cell,k,part,volume,neighbors,area,room,restore) {
   const cut=cell.marks[part]?.imprint.cuts[k];
-  if(!cut)return;
+  if(!cut)return 0;
   const n=imprintSide;
-  const group=[{cell,k,part,cut}],visited=new Set([cut]);
+  const group=[{cell,k,cut}],visited=new Set([cut]);
   const owners=new Map();
   let total=0;
   for(let i=0;i<group.length;i++){
     const current=group[i];
     for(const [bank,amount] of current.cut.paid)if(bank.weight>0){
       const owner=neighbors(bank.i,bank.j);
-      owners.set(bank,owner);
-      total+=amount*area(owner);
+      const requested=amount*area(owner);
+      owners.set(owner,(owners.get(owner)??0)+requested);
+      total+=requested;
     }
     const x=current.k%n,z=Math.floor(current.k/n);
     function visit(u,v){
@@ -157,27 +165,33 @@ export function refillLandingPress(cell,k,part,volume,neighbors,area,changed) {
       const next=neighbors(current.cell.i+di,current.cell.j+dj);
       if(!next?.marks)return;
       const index=(v-dj*n)*n+(u-di*n);
-      next.marks.forEach((mark,id)=>{
-        if(next===current.cell && id!==current.part)return;
+      next.marks.forEach(mark=>{
         const candidate=mark?.imprint.cuts[index];
-        if(candidate?.stroke!==cut.stroke || visited.has(candidate))return;
-        for(const bank of candidate.paid.keys())if(bank.weight && current.cut.paid.has(bank)){
+        if(!candidate || visited.has(candidate))return;
+        for(const bank of candidate.paid.keys())if(bank.weight && cut.paid.has(bank) && current.cut.paid.has(bank)){
           visited.add(candidate);
-          group.push({cell:next,k:index,part:id,cut:candidate});
+          group.push({cell:next,k:index,cut:candidate});
           break;
         }
       });
     }
     visit(x-1,z);visit(x+1,z);visit(x,z-1);visit(x,z+1);
   }
-  if(!total)return;
-  // The landing has one volume to spend. Share it among the deposits in
-  // proportion to their outstanding cuts, including across chart seams.
-  const fraction=Math.min(1,volume/total);
+  if(!total)return 0;
+  // Replacing a missing part of the old profile restores its original
+  // stock, including when the cut lies over a projected shoulder. The
+  // uncut envelope stays fixed so another groove cannot sink. Excess ash
+  // goes into the new impact distribution at the actual landing site.
+  let fraction=Math.min(1,volume/total);
+  for(const [owner,amount] of owners)if(amount)fraction=Math.min(fraction,room(owner)/amount);
+  if(!fraction)return 0;
   for(const {cut} of group)for(const [bank,amount] of cut.paid)if(bank.weight>0){
     const filled=amount*fraction;
+    bank.weight+=filled;
     bank.missing=Math.max(0,bank.missing-filled);
-    cut.paid.set(bank,amount-filled);
+    if(filled<amount)cut.paid.set(bank,amount-filled);
+    else cut.paid.delete(bank);
   }
-  for(const owner of new Set(owners.values()))changed(owner);
+  for(const [owner,amount] of owners)restore(owner,amount*fraction);
+  return Math.min(volume,fraction*total);
 }
