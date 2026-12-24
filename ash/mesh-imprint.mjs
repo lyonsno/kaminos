@@ -12,7 +12,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   const low=quad?.faces ? Math.min(...quad.faces.flat().map(p=>p.base)) : quad ? Math.min(...quad.bare) : base;
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let contact=false, removed=0, cutTop=-Infinity, shear=null;
+  let contact=false, cutMask=0, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
   const exposure=previous?.strength ?? 0;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
@@ -70,7 +70,10 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
         shear[2*k]=a;shear[2*k+1]=b;
       }
     }
-    if (cut>0) cutTop=Math.max(cutTop,top);
+    if (cut>0) {
+      cutTop=Math.max(cutTop,top);
+      cutMask|=1<<k;
+    }
     removed+=cut;
     depths[k]=depth-cut;
     worked[k]=touches ? 255 : old ? Math.round(old.worked[k]*exposure) : 0;
@@ -99,5 +102,5 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  return {mean,removed:removed/count,cutTop,imprint};
+  return {mean,removed:removed/count,cutTop,imprint,cutMask};
 }
