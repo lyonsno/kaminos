@@ -30,7 +30,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     if (quad) {
       const prior=remainingCeiling(previous,thickness,k);
       let ceiling=prior;
-      const points=coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
+      const points=quad.faces ? null : coatingCorners(quad,i,j), triangles=coatingTriangles(i,j);
       const extent=Array.isArray(prior) ? {peak:-Infinity} : null;
       const facets=quad.faces && contourSubcell(quad.faces,i,j,n);
       const stock=facets && contourVolume(facets,prior,n);

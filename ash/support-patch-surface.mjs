@@ -83,8 +83,9 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
   function appendCell(cell) {
     const center = depthCoverage(cell.thickness);
     const quad = surface.coating(cell), corners = quad.positions;
-    // Measured triangles already taper at the metal boundary. Only feather
-    // into dry space on the same sheet, never again across a physical rim.
+    // A measured shoulder can span an empty cell. Its vertex coverage
+    // already encodes the taper, so no occupancy mask may clip it again.
+    if(quad.faces && !quad.coated)return;
     let dry=0;
     const sameLevel = (di,dj,bit) => {
       const n = surface.neighbors(cell.i+di,cell.j+dj);
@@ -99,9 +100,9 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
     const rim = [(center+west+south+sw)/4, (center+east+south+se)/4,
       (center+west+north+nw)/4, (center+east+north+ne)/4];
     const solid = rim.every(value => value === 255);
-    const exposed = dry & (15 | (west && south ? 16 : 0) | (east && south ? 32 : 0)
+    const exposed = quad.faces ? 0 : dry & (15 | (west && south ? 16 : 0) | (east && south ? 32 : 0)
       | (west && north ? 64 : 0) | (east && north ? 128 : 0));
-    const degree = surface.poreFraction ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
+    const degree = surface.poreFraction && cell.thickness ? cell.closed/(cell.thickness*surface.cellArea(cell))*(1-surface.poreFraction)/surface.poreFraction : 0;
     const mark = surface.exposedMark(cell);
     const imprint = mark?.strength>0 ? mark.imprint : null;
     const physicalCut=unfilledCut(mark?.imprint,cell.thickness)>0;
@@ -133,7 +134,7 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         // vanishes on all four seams, including an edge opened by a new
         // neighbor. Preserve the measured cut and the actual metal outline.
         const shift=exposed ? .4*16*u*(1-u)*v*(1-v) : 0;
-        const s=u-shift*cell.offsetU, t=v-shift*cell.offsetV;
+        const s=shift ? u-shift*cell.offsetU : u, t=shift ? v-shift*cell.offsetV : v;
         coverage.push(Math.round(Math.max(0,Math.min(255,density))),Math.round(255*s),Math.round(255*t),exposed);
         if (surface.poreFraction) packing.push(degree);
         if (showHistory) {
@@ -149,7 +150,7 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         for(const triangle of quad.faces){
           // Keep the slot through changes of spread, including fully dry
           // triangles. Their coverage and physical elevation are both zero.
-          if(triangle.every(p=>!p.loaded))continue;
+          if(cell.thickness ? triangle.every(p=>!p.loaded) : triangle.every(p=>!p.coverage))continue;
           for(const p of triangle){
             let index=indicesByPoint.get(p);
             if(index===undefined){
@@ -205,10 +206,10 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
   const cells=new Map();
   function appendAt(x,z,owned=false) {
     const cell=surface.neighbors(x,z);
-    if(!(cell?.thickness>0))return;
+    if(!cell || !surface.hasCoating(cell))return;
     const vertex=positions.length/3,index=indices.length;
     appendCell(cell);
-    if(owned)cells.set(cell,{vertex,index,vertexCount:positions.length/3-vertex,indexCount:indices.length-index});
+    if(owned && indices.length>index)cells.set(cell,{vertex,index,vertexCount:positions.length/3-vertex,indexCount:indices.length-index});
   }
   for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++)appendAt(x,z,true);
   if (!indices.length) return null;
@@ -462,7 +463,7 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false}=
           const span=mesh?.geometry.userData.coatingSpans.get(block);
           if(bounds && span && !refreshCoating) {
             const patch=makeFootprintSurface(surface,showHistory,block,bounds);
-            const updated=patch && overwriteCoatingRegion(mesh.geometry,span,patch);
+            const updated=patch && overwriteCoatingRegion(mesh.geometry,span,patch,bounds);
             patch?.dispose();
             if(updated){rebuilds++;continue;}
           }

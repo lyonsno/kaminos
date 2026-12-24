@@ -283,3 +283,27 @@ test('yard batches retain the actual lit triangles through sleep, new landings, 
     assert.equal(draw.root.children.length,0);
   }finally{draw.dispose();}
 });
+
+test('a sparse shoulder enters and leaves the next draw block without owning any bulk',()=>{
+  const pitch=.035;
+  const field=createFlumpf({rail:null,poreFraction:.25,receivers:[{
+    id:'plate',pitch,minX:0,minZ:0,width:17,depth:10,measuredContour:true,sample:()=>.25,
+  }]});
+  const roof=field.footprints[0],draw=createSupportPatchSurface();
+  const dose=1.5e-6;
+  try{
+    // Keep an unrelated deposit in the same destination block during removal.
+    field.depositColumn(9.5*pitch,5.5*pitch,dose);
+    draw.update(field);
+    for(const [offset,volume] of [[7.98,.02*dose],[7.05,dose],[7.98,5*dose]]){
+      field.depositColumn(offset*pitch,4.5*pitch,volume);
+      draw.update(field);
+      const mesh=draw.root.children[0],span=mesh.geometry.userData.coatingSpans.get(1);
+      const shoulder=roof.neighbors(8,4);
+      assert.equal(shoulder.thickness,0);
+      assert.equal(span.cells.has(shoulder),offset>7.9,'only the part of the pile crossing the block belongs in it');
+      assert.ok(mesh.geometry.attributes.ashPacking.array.every(Number.isFinite));
+      compareReconstruction(draw,field);
+    }
+  }finally{draw.dispose();}
+});
