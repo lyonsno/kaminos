@@ -167,6 +167,32 @@ export function matchedContour(cell,neighbors,bare,sampleGrid){
   return {triangles};
 }
 
+// A sole sample can straddle a narrow slot. Split the static receiver
+// along actual triangle edges once, when the first tool touches it.
+export function separateMetal(mesh) {
+  if(mesh.parts)return;
+  const edges=new Map(),parent=mesh.triangles.map((_,i)=>i);
+  const root=i=>{
+    while(parent[i]!==i)i=parent[i];
+    return i;
+  };
+  mesh.triangles.forEach((tri,i)=>{
+    const keys=tri.map(p=>p.u+','+p.v);
+    for(let j=0;j<3;j++){
+      const a=keys[j],b=keys[(j+1)%3],key=a<b ? a+'/'+b : b+'/'+a;
+      if(edges.has(key))parent[root(i)]=root(edges.get(key));
+      else edges.set(key,i);
+    }
+  });
+  const parts=new Map();
+  mesh.triangles.forEach((tri,i)=>{
+    const k=root(i);
+    if(!parts.has(k))parts.set(k,parts.size);
+    tri.part=parts.get(k);
+  });
+  mesh.parts=parts.size;
+}
+
 export function coatContour(contour,profile){
   const vertices=new Map();
   const vertex=p=>{
@@ -184,10 +210,11 @@ export function coatContour(contour,profile){
 
 export function contourAt(triangles,u,v){
   const p={u,v};
-  for(const [a,b,c] of triangles){
+  for(const tri of triangles){
+    const [a,b,c]=tri;
     const area=signedArea(a,b,c), wa=signedArea(b,c,p)/area, wb=signedArea(c,a,p)/area, wc=1-wa-wb;
     if(Math.min(wa,wb,wc)>=-1e-9)
-      return {base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
+      return {part:tri.part,base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
   }
   return null;
 }

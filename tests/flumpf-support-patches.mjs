@@ -1573,3 +1573,105 @@ test('lifting both banks clean erases the cut before the next shower',()=>{
   close(f.column(x,z).y,fresh.column(x,z).y);
   close(f.volume(),8*plateDose);
 });
+
+test('a through-slot inside a single press sample isolates both the ceiling and the refill',()=>{
+  const p=platePitch,z=4.5*p,wing=8.09*p;
+  for(const u of [8.49,8.51]){
+    const plate=()=>measuredPlate(x=>x>8.32*p && x<8.43*p ? -Infinity : .25);
+    const f=plate(),reference=plate(),draw=createSupportPatchSurface();
+    try{
+      for(let i=0;i<4;i++)f.depositColumn(7.97*p,z,plateDose);
+      pressPlate(f,7.97*p,.2504,z);
+      assert.equal(f.column(8.375*p,z).support,'floor');
+      draw.update(f);
+      for(const field of [f,reference]){
+        field.emit({x:u*p,z,y:.259,vy:-1,volume:plateDose});
+        field.advance(.01);
+      }
+      draw.update(f);
+      const y=f.column(wing,z).y;
+      assert.ok(Math.abs(y-.2504)<1e-7,JSON.stringify({u,y}));
+      close(f.column(u*p,z).y,reference.column(u*p,z).y);
+      for(const x of [wing,u*p])assertDrawnHeight(draw,f,x,z);
+      close(f.volume(),5*plateDose);
+      f.emit({x:wing,z,y:.261,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(f.parcels.some(q=>q.x===wing && q.z===z));
+    }finally{draw.dispose();}
+  }
+});
+
+test('a common press over two deposits refills continuously at their shared edge',()=>{
+  const p=platePitch,z=4.5*p,f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+  const ends=[8*p-1e-7,8*p+1e-7];
+  try{
+    for(let i=0;i<4;i++)f.depositColumn(7.97*p,z,plateDose);
+    for(let i=0;i<2;i++)f.depositColumn(8.75*p,z,plateDose);
+    pressPlate(f,7.97*p,.2504,z);
+    let y=.2503999;
+    for(let i=0;i<3;i++){
+      f.depositColumn(7.97*p,z,plateDose);
+      draw.update(f);
+      const [a,b]=ends.map(x=>f.column(x,z).y);
+      assert.ok(Math.abs(a-b)<1e-6 && a>y,JSON.stringify({a,b,y}));
+      y=a;
+      for(const x of ends)assertDrawnHeight(draw,f,x,z);
+    }
+    for(const x of ends)f.emit({x,z,y:.2638,vy:-1,volume:plateDose});
+    f.advance(.01);
+    assert.notEqual(f.parcels.filter(q=>ends.includes(q.x)).length,1);
+    close(f.volume(),11*plateDose);
+  }finally{draw.dispose();}
+});
+
+test('one grain has one refill budget when it lands on another cell’s projection',()=>{
+  const p=platePitch,z=4.5*p,f=measuredPlate(()=>.25),r=f.footprints[0];
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  function press(u){
+    const from=[u*p,.31,z],to=[u*p,.2504,z];
+    assert.ok(f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0)).raisedRemoved>0);
+  }
+  const missing=i=>r.neighbors(i,4).banks[0].missing*r.cellArea(r.neighbors(i,4));
+  for(let i=0;i<4;i++)f.depositColumn(7.97*p,z,plateDose);
+  press(8.125);
+  for(let i=0;i<4;i++)f.depositColumn(8.8*p,z,plateDose);
+  press(8.875);
+  const from=missing(7),local=missing(8);
+  f.emit({x:8.125*p,z:4.49*p,y:.259,vy:-1,volume:plateDose/10});
+  f.advance(.01);
+  close(from+local-missing(7)-missing(8),plateDose/10);
+  close(local,missing(8));
+  close(f.volume(),8.1*plateDose);
+  assert.ok(f.column(8.125*p,z).y>.2504);
+  assert.ok(Math.abs(f.column(8.875*p,z).y-.2504)<1e-7);
+});
+
+test('one pile remembers two distinct shoulder cuts through local refill in either order',()=>{
+  const p=platePitch,z=4.5*p,left=6.875*p,right=8.125*p,bottom=.2504;
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  for(const order of [[left,right],[right,left]])for(const poured of [left,right]){
+    const f=measuredPlate(()=>.25),draw=createSupportPatchSurface();
+    const other=poured===left?right:left;
+    try{
+      for(let i=0;i<10;i++)f.depositColumn(7.5*p,z,plateDose);
+      for(const x of order){
+        const from=[x,.31,z],to=[x,bottom,z];
+        assert.ok(f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0)).raisedRemoved>0);
+      }
+      for(const x of [left,right])assert.ok(Math.abs(f.column(x,z).y-bottom)<1e-7);
+      draw.update(f);
+      f.emit({x:poured,z,y:.262,vy:-1,volume:plateDose});
+      f.advance(.01);f.advance(.01);
+      close(f.volume(),11*plateDose);
+      draw.update(f);
+      assert.ok(f.column(poured,z).y>bottom);
+      const y=f.column(other,z).y;
+      assert.ok(Math.abs(y-bottom)<1e-7,JSON.stringify({order,poured,y}));
+      assertDrawnHeight(draw,f,poured,z);
+      assertDrawnHeight(draw,f,other,z);
+      f.emit({x:other,z,y:.262,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(f.parcels.some(q=>q.x===other && q.z===z));
+    }finally{draw.dispose();}
+  }
+});

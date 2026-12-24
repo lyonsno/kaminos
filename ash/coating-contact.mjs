@@ -31,14 +31,11 @@ export function cutHeight(top,base,ceiling) {
   return top<=ceiling ? top : Math.max(base,ceiling);
 }
 
-// A press on a measured sheet can cut several deposits in one sample.
-// Follow the material that paid for this cut through later touches. A new
-// cut must never undo a partial refill of an older, untouched sample.
+// Each pressed sample remembers only its own share of displaced material.
 function deficit(cut) {
   if(!cut)return 0;
   let missing=0;
-  for(const {bank,until} of cut.sources)
-    if(bank.weight>0)missing+=Math.max(0,until-bank.replaced);
+  for(const [bank,amount] of cut.paid)if(bank.weight>0)missing+=amount;
   return missing;
 }
 
