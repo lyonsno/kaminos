@@ -114,7 +114,10 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         const y=face ? (face.h ?? face.top) : coatingHeight(quad,u,v,ceiling);
         positions.push(corners[0]+u*(corners[3]-corners[0]),y,corners[2]+v*(corners[8]-corners[2]));
         let density;
-        if (face) density=face.coverage===undefined ? depthCoverage(y-face.base) : 255*face.coverage;
+        if (face) {
+          density=face.coverage===undefined ? depthCoverage(y-face.base) : 255*face.coverage;
+          if(y<face.top && face.top>face.base)density*=Math.max(0,(y-face.base)/(face.top-face.base));
+        }
         else {
           let scale=1;
           if (ceiling!==Infinity) {

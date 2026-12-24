@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
+import {BoxGeometry,Mesh,Raycaster,Vector3} from '../lib/three.core.js';
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
 
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} differs from ${b}`);
@@ -823,9 +825,9 @@ test('a bare mesh defers contour probes until the particle can reach its bounds'
   assert.equal(f.parcels.length,0);
 });
 
-function dustOnStone(hits) {
+function dustOnStone(hits,flat=false) {
   const pitch=.035, x=7.5*pitch, z=4.5*pitch;
-  const sample=(u,v)=>.2+.0005*Math.cos(2*Math.PI*(u-x)/pitch);
+  const sample=(u,v)=>flat ? .2 : .2+.0005*Math.cos(2*Math.PI*(u-x)/pitch);
   const field=createFlumpf({rail:null,receivers:[{id:'stone',pitch,minX:0,minZ:0,
     width:16,depth:10,measuredContour:true,sample}]});
   for(const [u,v,amount=1] of hits)field.depositColumn(x+u*pitch,z+v*pitch,amount*1.5e-6);
@@ -1080,8 +1082,8 @@ test('a packet over the clean bank of a bore reaches bare metal even after repea
 
 test('turning the retained axis changes contact as well as coverage',()=>{
   const pitch=.035,x=7.5*pitch,z=4.5*pitch;
-  for(const sign of [-1,1]){
-    const {field}=dustOnStone([[-.28,-sign*.28],[.28,sign*.28]]);
+  for(const flat of [true,false])for(const sign of [-1,1]){
+    const {field}=dustOnStone([[-.28,-sign*.28],[.28,sign*.28]],flat);
     const y=v=>field.column(x+.25*pitch,z+v*pitch).y;
     assert.ok(y(sign*.25)>y(-sign*.25)+.0001,'shared thickness erased the physical axis');
   }
@@ -1128,4 +1130,93 @@ test('a flat sheet shares the whole supported edge with clipped or curved metal'
     }finally{draw.dispose();}
   }
   for(const curved of [false,true])assert.ok(seam(curved,.38)>seam(curved,-.38)+50);
+});
+
+test('a first landing on either side of a through-slot is independent of the opposite pile',()=>{
+  const pitch=.035,z=4.25*pitch;
+  function deposit(x,other,preload){
+    const field=createFlumpf({rail:null,receivers:[{id:'slot',pitch,minX:0,minZ:0,width:17,depth:10,
+      measuredContour:true,sample:u=>u>8.4*pitch && u<8.6*pitch ? -Infinity : .25}]});
+    assert.equal(field.column(8.5*pitch,z).support,'floor');
+    for(let i=0;i<preload;i++)field.depositColumn(other,z,1.5e-6);
+    field.depositColumn(x,z,1.5e-6);
+    const y=field.column(x,z).y;
+    close(field.volume(),(preload+1)*1.5e-6);
+    assert.ok(y>.2501);
+    const draw=createSupportPatchSurface();
+    try {
+      draw.update(field);
+      const coverage=coverageAt(draw,x,z);
+      assert.ok(coverage[0]>0);
+      field.emit({x,z,y:.262,vy:-1,volume:1.5e-6});
+      field.advance(.01);
+      return {y,coverage,inFlight:field.parcels.length};
+    }finally{draw.dispose();}
+  }
+  for(const side of [1,-1]){
+    const x=(8.5+side*.25)*pitch,other=(8.5-side*.25)*pitch;
+    const alone=deposit(x,other,0),paired=deposit(x,other,4);
+    assert.deepEqual(paired.coverage,alone.coverage);
+    assert.ok(Math.abs(alone.y-paired.y)<1e-6,JSON.stringify({alone,paired}));
+    assert.equal(alone.inFlight,1);
+    assert.equal(paired.inFlight,1);
+  }
+});
+
+test('a curved sheet meeting a coarser clipped sheet has no step between shared knots',()=>{
+  const pitch=.035;
+  const field=createFlumpf({rail:null,receivers:[{id:'lip',pitch,minX:0,minZ:0,width:17,depth:10,
+    measuredContour:true,sample:x=>x>=8.9*pitch ? -Infinity : .25+.002*Math.sin(5*Math.min(0,x/pitch-8))}]});
+  for(let pass=1;pass<=4;pass++){
+    for(let j=2;j<=6;j++)for(let i=6;i<=8;i++)field.depositColumn((i+.5)*pitch,(j+.5)*pitch,1.5e-6);
+    for(let k=1;k<8;k++){
+      const z=(4+k/8)*pitch;
+      const a=field.column(8*pitch-1e-7,z).y,b=field.column(8*pitch+1e-7,z).y;
+      assert.ok(Math.abs(a-b)<1e-6,JSON.stringify({pass,k,a,b}));
+    }
+  }
+});
+
+function pressPlate(field,x,y,z){
+  const sole=bakeUnderside(new Mesh(new BoxGeometry(.24,.02,.24).translate(0,.01,0)));
+  const from=[x,.31,z],to=[x,y,z];
+  return field.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0)).raisedRemoved;
+}
+
+test('a shallow press leaves the deposit under the sole and an immediate repeat takes nothing',()=>{
+  const pitch=.035,x=7.5*pitch,z=4.5*pitch;
+  const field=createFlumpf({rail:null,receivers:[{id:'plate',pitch,minX:0,minZ:0,width:17,depth:10,
+    measuredContour:true,sample:()=>.25}]});
+  field.depositColumn(x+.4*pitch,z+.4*pitch,1.5e-6);
+  const height=()=>field.column(x+.30*pitch,z).y;
+  const before=height(),bottom=.25032;
+  assert.ok(pressPlate(field,x,bottom,z)>0);
+  assert.ok(height()<=Math.min(before,bottom)+1e-7,JSON.stringify({before,after:height()}));
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(field);
+    draw.root.updateMatrixWorld(true);
+    const hit=new Raycaster(new Vector3(x+.30*pitch,1,z),new Vector3(0,-1,0)).intersectObject(draw.root,true)[0];
+    assert.ok(hit && Math.abs(hit.point.y-height())<1e-6);
+  }finally{draw.dispose();}
+  close(pressPlate(field,x,bottom,z),0);
+  close(field.volume(),1.5e-6);
+});
+
+test('a grazing press cannot grow a new shelf on the bare bank of a bore',()=>{
+  const {field,pitch}=boredStone();
+  const x=8.5*pitch,z=4.5*pitch,base=field.column(x,z).y;
+  for(let i=0;i<4;i++)field.depositColumn(8.18*pitch,4.55*pitch,1.5e-6);
+  const plate=field.footprints[0],faces=plate.coating(plate.neighbors(8,4)).faces;
+  const peak=Math.max(...faces.flat().filter(p=>p.top>p.base).map(p=>p.top));
+  assert.ok(pressPlate(field,x,peak-1e-5,z)>0);
+  assert.ok(Math.abs(field.column(x,z).y-base)<1e-6,'clean bank rose through empty space');
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(field);
+    assert.ok(coverageAt(draw,x,z).every(v=>v===0));
+  }finally{draw.dispose();}
+  field.emit({x,z,y:base+.012,vy:-1,volume:1.5e-6});
+  field.advance(.01);
+  assert.ok(field.parcels.some(p=>p.x===x && p.z===z));
 });
