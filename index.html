@@ -26793,8 +26793,8 @@ sceneInitialization.then(async () => {
   ownerSceneReady.then(releaseEnvironmentDetail, releaseEnvironmentDetail);
   ownerSceneReady.then(async result => {
     if(result===startupSceneRedirect){rejectWorkbenchViewerReady(new Error('Saved scene recovery is navigating'));return;}
-    const revision=releaseParticleStartup ? sceneDocument.snapshot().revision : null;
-    const isCurrent=()=>revision===null || sceneDocument.snapshot().revision===revision;
+    const generation=releaseParticleStartup ? sceneDocument.sceneGeneration() : null;
+    const isCurrent=()=>generation===null || sceneDocument.sceneGeneration()===generation;
     resolveWorkbenchViewerReady();
     if (releaseParticleStartup) setInfo('Loading saved particle flame…');
     try {

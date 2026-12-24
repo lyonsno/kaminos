@@ -8,6 +8,9 @@ export function createSceneDocumentSession({
 }) {
   let filename = initialFilename, blocked = initialBlocked, phase = 'idle';
   let revision = 0, restoring = null;
+  // Saves and attempted reads invalidate save tokens. Only replacement of
+  // the mounted scene invalidates a pending owner of that scene.
+  let sceneGeneration = 0;
   const saveScope = globalThis.crypto.randomUUID();
   const state = () => Object.freeze({filename, blocked: blocked || phase !== 'idle', phase});
   const current = id => restoring?.id === id && requests.isCurrent(id);
@@ -86,7 +89,7 @@ export function createSceneDocumentSession({
         navigate(restoreUrl(data, sceneFile, address));
         return {ok:true, navigating:true, filename:sceneFile};
       }
-      phase = 'applying';
+      phase = 'applying'; sceneGeneration++;
       const applied = await apply(data, plan, {requestId:id, sceneFile,...(applyContext===undefined?{}:{context:applyContext})});
       if (!current(id)) return {ok:false, stale:true};
       if (applied === false) throw Error('Scene restoration did not complete');
@@ -107,7 +110,7 @@ export function createSceneDocumentSession({
   function authoringChanged() { if (!restoring) blocked = false; }
   function sceneCleared() {
     if (restoring && requests.isCurrent(restoring.id)) return;
-    restoring = null; phase = 'idle'; blocked = false; revision++;
+    restoring = null; phase = 'idle'; blocked = false; revision++; sceneGeneration++;
   }
   function beginSave(existingToken = null) {
     // Plain identity crosses the worker boundary; the session retains the
@@ -130,6 +133,12 @@ export function createSceneDocumentSession({
   }
   return Object.freeze({state, save, capture:(document,target,options)=>save(document,target,options,true), restore,
     authoringChanged, sceneCleared, snapshot, resume, beginSave,
-    holdRestore() { blocked = true; revision++; },
+    sceneGeneration:()=>sceneGeneration,
+    holdRestore() {
+      blocked = true; revision++;
+      // A read that fails before application restores the existing scene,
+      // including any restore failure reported while that read was pending.
+      if (phase === 'reading') restoring.previous.blocked = true;
+    },
   });
 }
