@@ -1,4 +1,5 @@
 import {rememberLanding,landingProfile,landingSources} from './landing-history.mjs';
+import {measureLandingPress} from './landing-press.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
@@ -117,14 +118,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     }
   }
 
-  function change(cell, delta, closed=0) {
+  function change(cell, delta, closed=0, pressed=false) {
     if (!delta && !closed) return;
     cell.closed=Math.max(0,cell.closed+closed);
     const wasWet=cell.thickness>0;
     // Bulk outflow takes a well-mixed share of the surviving material.
-    if(delta<0 && cell.banks)for(const b of cell.banks)b.weight*=1+delta/cell.thickness;
+    if(delta<0 && cell.banks && !pressed)for(const b of cell.banks)b.weight*=1+delta/cell.thickness;
     cell.thickness += delta;
-    if (cell.mark && cell.thickness < cell.mark.elevation) {
+    if (!measuredContour && cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
       else {
         cell.mark.strength *= (cell.thickness-cell.mark.bottom)/(cell.mark.elevation-cell.mark.bottom);
@@ -163,6 +164,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   // A local cut changes the remaining stock. Preserve the height envelope
   // outside the cut rather than shrinking the entire cell and its neighbors.
   function envelopeDepth(cell) {
+    if(measuredContour)return cell.thickness+(cell.banks?.reduce((sum,b)=>sum+b.missing,0)??0);
     return cell.thickness+unfilledCut(cell.mark?.imprint,cell.thickness);
   }
   // The sampled metal and its subdivisions are independent of which
@@ -178,7 +180,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   function hasCoating(cell) {
     if(cell.thickness>0)return true;
     if(!measuredContour || !cell.nearby)return false;
-    cell.sources??=landingSources(neighbors,cell,envelopeDepth);
+    cell.sources??=landingSources(neighbors,cell);
     return cell.sources.length>0;
   }
   function measuredGeometry(cell) {
@@ -192,14 +194,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         for(const [i,j] of directions)probe(neighbors(cell.i+i,cell.j+j));
         cell.mesh=matchedContour(cell,neighbors,bare,sampleGrid);
       }
-      const sources=cell.sources??=landingSources(neighbors,cell,envelopeDepth);
+      const sources=cell.sources??=landingSources(neighbors,cell);
       quad.faces=coatContour(cell.mesh,landingProfile(neighbors,pitch,cell,sources,ashRepose));
       quad.coated=false;
       for(const tri of quad.faces)for(const p of tri){
         if(p.coverage>0)quad.coated=true;
         quad.highestTop=Math.max(quad.highestTop,p.top);
       }
-    }else if(cell.contour)quad.faces=cell.contour.triangles;
+    }else if(cell.contour){
+      quad.faces=cell.contour.triangles;
+      for(const tri of quad.faces)for(const p of tri)quad.highestTop=Math.max(quad.highestTop,p.base);
+    }
     return quad;
   }
   function geometry(cell) {
@@ -291,6 +296,27 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if(measuredContour)probe(cell);
     return area*(cell.contour?.fraction??1);
   }
+  // New stock on a projecting shoulder belongs to its landing cell. Retire
+  // the corresponding part of the old envelope at the supplying deposits,
+  // so the credit reaches every copy of the same press across the seam.
+  function refillProjection(imprint,k,bank,volume) {
+    const cut=imprint?.cuts?.[k];
+    if(!cut || cut.sources.some(s=>s.bank===bank))return;
+    let total=0;
+    for(const {bank:b,until} of cut.sources)if(b.weight>0)
+      total+=Math.max(0,until-b.replaced)*cellArea(neighbors(b.i,b.j));
+    if(!total)return;
+    const fraction=Math.min(1,volume/total);
+    for(const {bank:b,until} of cut.sources)if(b.weight>0 && until>b.replaced){
+      const filled=Math.min(b.missing,(until-b.replaced)*fraction);
+      b.missing-=filled;
+      b.replaced+=filled;
+      const source=neighbors(b.i,b.j);
+      invalidateSamples(source);
+      invalidateCoating(source);
+    }
+  }
+
   function land(cell, volume, closed=0, x=cell.x, z=cell.z) {
     const area=cellArea(cell);
     if(!area)return 0;
@@ -303,15 +329,9 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     limit = Math.max(limit, (cell.spillY ?? cell.y) - cell.y);
     const retained = Math.min(volume, Math.max(0, (limit - cell.thickness) * area));
     if (retained>0) {
-      // Weighted central moments in cell widths. Only stock that stays
-      // here counts. A partial cut removes a mixed share of that stock.
       const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
-      rememberLanding(cell,u,v,retained/area,unfilledCut(cell.mark?.imprint,cell.thickness));
-      if(cell.wing){
-        const k=imprintIndex(.5+u,.5+v);
-        const imprint=cell.wing.imprint;
-        if(imprint.ceilings[k]!==Infinity || imprint.refilledCuts?.[k])cell.wing.refill+=retained/area;
-      }
+      const bank=rememberLanding(cell,u,v,retained/area,measuredContour);
+      if(measuredContour && cell.mark)refillProjection(cell.mark.imprint,imprintIndex(.5+u,.5+v),bank,retained);
     }
     change(cell,retained / area,closed*(retained/volume));
     return retained;
@@ -342,20 +362,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   function exposedMark(cell) {
-    if(cell.mark)return {...cell.mark,strength:exposure(cell)};
-    // A sole can flatten a projecting shoulder in the same stroke that
-    // displaced its source. Keep the local ceiling only while the source
-    // retains that cut. The projection has no stock or cavity of its own.
-    const wing=cell.wing;
-    if(!wing)return null;
-    const {source,mark,imprint}=wing;
-    if(source.mark!==mark)return null;
-    // Only new ash in the cut or on its source can fill the projection.
-    const cut=unfilledCut(mark.imprint,source.thickness)-wing.refill;
-    if(cut<=0)return null;
-    const added=mark.imprint.envelopeOffset-cut;
-    return {strength:exposure(source),imprint:{...imprint,
-      referenceThickness:cell.thickness-added,envelopeOffset:mark.imprint.envelopeOffset}};
+    if(!cell.mark)return null;
+    return {...cell.mark,strength:exposure(cell)};
   }
 
   return {
@@ -365,7 +373,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));
       const x0=lo(from[0],to[0],minX),x1=hi(from[0],to[0],minX,width);
       const z0=lo(from[2],to[2],minZ),z1=hi(from[2],to[2],minZ,depth);
-      const touched=[],wings=[];
+      const touched=[];
       let compacted=0;
       for (let j=z0;j<=z1;j++) for (let i=x0;i<=x1;i++) {
         const cell=neighbors(i,j);
@@ -374,32 +382,29 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         if(measuredContour && !quad.coated)continue;
         const result=pressCell(sweep,cell.x,cell.z,pitch,cell.y,cell.thickness,this.exposedMark(cell),quad);
         if(!result)continue;
-        if(cell.thickness)touched.push({cell,result});
-        else wings.push({cell,result,sources:cell.sources});
+        touched.push({cell,result});
       }
       // Every collision in the stroke samples the same pre-contact surface.
-      const pressed=new Set();
-      for (const {cell,result} of touched) {
+      const debits=measuredContour ? measureLandingPress(touched,neighbors,geometry,pitch,ashRepose)
+        : new Map(touched.map(({cell,result})=>[cell,result]));
+      for (const [cell,result] of debits) {
         const area=cellArea(cell), cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
         const part=packingRate ? partitionCut(cell.thickness*area,volume,cell.closed/(cell.thickness*area),poreFraction,
           packingRate(cell.x,cell.z,cell.y,pitch)) : {collapsed:0,carried:0};
-        change(cell,-cutDepth,part.collapsed-part.carried);
+        change(cell,-cutDepth,part.collapsed-part.carried,true);
+        if(cell.banks)cell.banks=cell.banks.filter(bank=>bank.weight>0);
         compacted+=part.collapsed;
-        delete cell.wing;
-        if (cell.thickness>0){
+        if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
+      }
+      for(const {cell,result} of touched){
+        if(cell.thickness || (measuredContour && unfilledCut(result.imprint,cell.thickness)>0)){
           cell.mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
-          pressed.add(cell);
-        }
-        if (!cutDepth && !part.collapsed && !part.carried) {
-          // A new surface mark changes the profile even without mass loss.
+        }else delete cell.mark;
+        if(!debits.get(cell)?.removed){
+          // A new surface mark changes the profile even without local mass loss.
           invalidateSamples(cell);
           invalidateCoating(cell);
         }
-        if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
-      }
-      for(const {cell,result,sources} of wings){
-        const source=sources.map(l=>neighbors(l.i,l.j)).find(n=>pressed.has(n) && unfilledCut(n.mark.imprint,n.thickness)>0);
-        if(source)cell.wing={source,mark:source.mark,imprint:result.imprint,refill:0};
       }
       return compacted;
     },

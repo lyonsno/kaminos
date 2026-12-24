@@ -1436,3 +1436,140 @@ test('a sole cuts the shoulder over an empty neighbour along with the stocked si
   assert.ok(f.column(wing,z).y>bottom,'landing inside the cut should fill it');
   close(f.volume(),6*plateDose);
 });
+
+test('the first grain strikes the interior crest of bare metal above its corner bound',()=>{
+  const p=platePitch,x=7.5*p,z=4.5*p;
+  for(const [y,dt] of [[.263,.01],[.287,1/30]]){
+    const f=measuredPlate(u=>.25+.005*Math.max(0,1-4*(u/p-7.5)**2),.255);
+    f.emit({x,z,y,vy:-1,volume:plateDose});
+    f.advance(dt);
+    assert.equal(f.parcels.length,0);
+    assert.equal(f.footprints[0].count,1);
+    assert.equal(f.patchCount('floor'),0);
+    close(f.volume(),plateDose);
+  }
+});
+
+function pressedShoulder(remote=0,sample){
+  const p=platePitch,x=7.97*p,z=4.5*p,wing=8.09*p,far=8.75*p,bottom=.2504;
+  const f=measuredPlate(sample);
+  for(let i=0;i<4;i++)f.depositColumn(x,z,plateDose);
+  if(remote)f.depositColumn(far,z,remote);
+  const cut=pressPlate(f,x,bottom,z);
+  assert.ok(cut>0);
+  assert.ok(Math.abs(f.column(wing,z).y-bottom)<1e-7);
+  const draw=createSupportPatchSurface();
+  draw.update(f);
+  function check(volume){
+    const rebuilt=createSupportPatchSurface();
+    try{
+      close(f.volume(),volume);
+      draw.update(f);rebuilt.update(f);
+      for(const u of [8*p-1e-7,8*p+1e-7,wing]){
+        assert.ok(Math.abs(f.column(u,z).y-bottom)<1e-7,JSON.stringify({remote,u,y:f.column(u,z).y}));
+        for(const mesh of [draw,rebuilt])assertDrawnHeight(mesh,f,u,z);
+      }
+      f.emit({x:wing,z,y:.262,vy:-1,volume:plateDose});
+      f.advance(.01);
+      assert.ok(f.parcels.some(q=>q.x===wing && q.z===z));
+    }finally{draw.dispose();rebuilt.dispose();}
+  }
+  return {f,z,wing,far,bottom,check,cut};
+}
+
+test('a second touch inside the source cannot restore its pressed shoulder',()=>{
+  for(const sample of [undefined,()=>.25]){
+    const {f,z,bottom,check}=pressedShoulder(0,sample);
+    const sole=bakeUnderside(new Mesh(new BoxGeometry(.012,.02,.012).translate(0,.01,0)));
+    const from=[7.5*platePitch,.31,z],to=[from[0],bottom,z];
+    close(f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0)).raisedRemoved,0);
+    check(4*plateDose);
+  }
+});
+
+test('neither existing nor incoming stock across a slot can refill a pressed shoulder',()=>{
+  for(const dose of [plateDose/1000,plateDose]){
+    const {f,far,z,check}=pressedShoulder(dose);
+    f.depositColumn(far,z,dose);
+    check(4*plateDose+2*dose);
+  }
+});
+
+test('pressing one bank between equal hits on the other preserves the untouched moments',()=>{
+  const p=platePitch,x=8.25*p,z=4.25*p,far=8.75*p;
+  const f=measuredPlate(),r=f.footprints[0];
+  const control=measuredPlate();
+  for(let i=0;i<4;i++)f.depositColumn(x,z,plateDose);
+  for(const field of [f,control])field.depositColumn(far,z,plateDose);
+  const sole={minY:.2501,maxY:.3,radius:.04,height:u=>u<8.5*p?.2501:Infinity};
+  const from=[x,.31,z],to=[x,.2501,z];
+  assert.ok(f.sweep(from,to,sole.radius,sole).raisedRemoved>0);
+  for(const field of [f,control])field.depositColumn(far,4.75*p,plateDose);
+  const bank=r.neighbors(8,4).banks.find(b=>b.offsetU>0);
+  close(bank.offsetV,0);
+  close(bank.covVV,.0625);
+  close(f.column(far,z).y,control.column(far,z).y);
+  close(f.volume(),6*plateDose);
+});
+
+test('a narrow sole over only the projecting shoulder debits the pile that supplies it',()=>{
+  const p=platePitch,x=7.97*p,z=4.5*p,wing=8.125*p,far=8.75*p;
+  let first;
+  for(const remote of [0,plateDose/1000,plateDose]){
+    const f=measuredPlate();
+    for(let i=0;i<4;i++)f.depositColumn(x,z,plateDose);
+    if(remote)f.depositColumn(far,z,remote);
+    const r=f.footprints[0],stock=u=>r.locate(u,z).thickness*r.cellArea(r.locate(u,z));
+    const before=f.column(far,z).y;
+    const sole=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+    const from=[wing,.31,z],to=[wing,.2504,z];
+    const press=()=>f.sweep(from,to,sole.radius,shoeSweep(sole,from,to,0)).raisedRemoved;
+    const cut=press();
+    assert.ok(cut>0 && cut<4*plateDose);
+    first??=cut;
+    close(cut,first);
+    close(stock(x),4*plateDose-cut);
+    close(stock(far),remote);
+    close(f.column(far,z).y,before);
+    assert.ok(Math.abs(f.column(wing,z-.01*p).y-to[1])<1e-7);
+    close(press(),0);
+    close(f.volume(),4*plateDose+remote);
+  }
+});
+
+test('fallout refilling a supported cut from either side keeps the seam joined',()=>{
+  const p=platePitch,z=4.5*p;
+  for(const u of [7.97,8.09]){
+    const f=measuredPlate(),draw=createSupportPatchSurface();
+    try{
+      for(let i=0;i<4;i++)f.depositColumn(7.97*p,z,plateDose);
+      pressPlate(f,7.97*p,.2504,z);
+      let y=f.column(u*p,z).y;
+      for(let t=1;t<=4;t++){
+        f.depositColumn(u*p,z,plateDose);
+        draw.update(f);
+        const next=f.column(u*p,z).y;
+        assert.ok(next>y,JSON.stringify({t,u,y,next}));
+        y=next;
+        const left=8*p-1e-7,right=8*p+1e-7;
+        const a=f.column(left,z).y,b=f.column(right,z).y;
+        assert.ok(Math.abs(a-b)<1e-6,JSON.stringify({t,u,a,b}));
+        for(const x of [left,right])assertDrawnHeight(draw,f,x,z);
+        close(f.volume(),(4+t)*plateDose);
+      }
+    }finally{draw.dispose();}
+  }
+});
+
+test('lifting both banks clean erases the cut before the next shower',()=>{
+  const p=platePitch,z=4.5*p,x=8.25*p,far=8.75*p;
+  const f=measuredPlate(),r=f.footprints[0];
+  for(const u of [x,far,x,x,far,x,far])f.depositColumn(u,z,plateDose);
+  close(pressPlate(f,x,.25,z),7*plateDose);
+  assert.equal(r.count,0);
+  for(const u of [x,far])close(f.column(u,z).y,.25);
+  const fresh=measuredPlate();
+  for(const field of [f,fresh])field.depositColumn(x,z,plateDose);
+  close(f.column(x,z).y,fresh.column(x,z).y);
+  close(f.volume(),8*plateDose);
+});

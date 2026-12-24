@@ -41,45 +41,26 @@ function include(m,u,v,share){
   m.covVV=(1-share)*((m.covVV??0)+share*dv*dv);
 }
 
-// Keep the ordinary cell summary for the silhouette. Only split landing
-// history when averaging a hit with the old centre would cross missing
-// metal. The fraction partitions the uncut envelope. Weight measures
-// the stock that survived the press, in layer depths on this cell.
-export function rememberLanding(cell,u,v,layer,cut){
-  const share=layer/(cell.thickness+layer);
-  const edges=cell.thickness>0 && cell.contour && outline(cell);
-  if(edges){
-    const x=cell.i+.5+u,z=cell.j+.5+v;
-    const reachable=m=>(u===m.offsetU && v===m.offsetV) ||
-      !crosses(edges,x,z,u-m.offsetU,v-m.offsetV);
-    if(!cell.banks && !reachable(cell)){
-      const {offsetU,offsetV,covUU,covUV,covVV}=cell;
-      cell.banks=[{offsetU,offsetV,covUU,covUV,covVV,fraction:1,weight:cell.thickness}];
-    }
-    if(cell.banks){
-      let target=cell.banks.find(reachable);
-      if(!target){
-        target={fraction:0,weight:0};cell.banks.push(target);
-        if(cut>0)(cell.mark.newBanks??=new Set()).add(target);
-      }
-      // Fractions partition the pre-cut surface. A bank first occupied
-      // after the press can neither inherit nor refill that old cavity.
-      let growth=layer;
-      if(cut>0){
-        if(cell.mark.newBanks?.has(target)){
-          cell.mark.imprint.referenceThickness+=layer;
-          cell.mark.elevation+=layer;
-          cell.mark.bottom+=layer;
-        }else growth=Math.max(0,layer-cut);
-      }
-      target.weight+=layer;
-      include(target,u,v,layer/target.weight);
-      const added=growth/(cell.thickness+cut+growth);
-      for(const bank of cell.banks)bank.fraction*=1-added;
-      target.fraction+=added;
-    }
+// The chart retains one bulk thickness. Separate the moments and missing
+// material on opposite sides of a cut. Cutting a bank preserves the old
+// envelope until the deficit on that bank has been replaced.
+export function rememberLanding(cell,u,v,layer,measured){
+  include(cell,u,v,layer/(cell.thickness+layer));
+  if(!measured)return;
+  const edges=outline(cell);
+  const banks=cell.banks??=[];
+  let bank=banks.find(m=>!edges || (u===m.offsetU && v===m.offsetV) ||
+    !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV));
+  if(!bank){
+    bank={i:cell.i,j:cell.j,weight:0,missing:0,replaced:0};
+    banks.push(bank);
   }
-  include(cell,u,v,share);
+  bank.weight+=layer;
+  include(bank,u,v,layer/bank.weight);
+  const filled=Math.min(bank.missing,layer);
+  bank.missing-=filled;
+  bank.replaced+=filled;
+  return bank;
 }
 
 export const opaqueDepth=.003;
@@ -99,7 +80,7 @@ function landingLobe(cell,i,j,depth) {
   const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
   const det=a*c-b*b;
-  return {i,j,u:i+.5+.6*cell.offsetU,v:j+.5+.6*cell.offsetV,
+  return {i,j,bank:cell,u:i+.5+.6*cell.offsetU,v:j+.5+.6*cell.offsetV,
     hitU:i+.5+cell.offsetU,hitV:j+.5+cell.offsetV,
     radius2,xx:c/det,xz:-2*b/det,zz:a/det,depth,
     extentU:Math.sqrt(a),extentV:Math.sqrt(c)};
@@ -107,16 +88,12 @@ function landingLobe(cell,i,j,depth) {
 
 // Cache the ellipses at the cells that own stock. A receiver cell can
 // carry the shoulder of an adjacent landing without acquiring any mass.
-export function landingSources(neighbors,cell,envelopeDepth){
+export function landingSources(neighbors,cell){
   const sources=[];
   for(let j=cell.j-1;j<=cell.j+1;j++)for(let i=cell.i-1;i<=cell.i+1;i++){
     const donor=neighbors(i,j);
     if(!donor?.thickness)continue;
-    if(!donor.lobes){
-      const depth=envelopeDepth(donor);
-      donor.lobes=donor.banks ? donor.banks.map(b=>landingLobe(b,i,j,depth*b.fraction))
-        : [landingLobe(donor,i,j,depth)];
-    }
+    donor.lobes??=donor.banks.map(b=>landingLobe(b,i,j,b.weight+b.missing));
     for(const l of donor.lobes){
       if(l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
          l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1)continue;
@@ -175,7 +152,7 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
     if(i && j)visit(outline(neighbors(cell.i+i,cell.j+j)));
     return Math.sqrt(best)*repose*pitch;
   }
-  function depthAt(u,v){
+  function depthAt(u,v,shares){
     let dust=0,overlap=0;
     const U=cell.i+u,V=cell.j+v;
     for(const {lobe,edges,corner} of lobes){
@@ -197,7 +174,9 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       }
       // Divide out the overlap of a uniform bed with centred landings.
       // Actual off-centre hits can still build a ridge along the seam.
-      dust+=lobe.depth*(1-q);
+      const amount=lobe.depth*(1-q);
+      dust+=amount;
+      if(shares)shares.set(lobe.bank,amount);
       const a=U-lobe.i-.5,b=V-lobe.j-.5;
       overlap+=Math.max(0,1-Math.max(q,(a*a+b*b)/lobe.radius2));
     }
@@ -206,7 +185,7 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
   // Each intact boundary knot has one owner in receiver coordinates.
   // Only incident cells can reach it, so a donor's one-ring invalidation
   // also releases all the shared samples to which it could contribute.
-  return function sample(u,v){
+  function sample(u,v){
     const edge=u===0 || u===1 || v===0 || v===1;
     const loaded=!edge || !margin(u,v);
     let cache,key;
@@ -221,5 +200,13 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
     const result={rise,coverage:coverageFraction(depth),loaded};
     if(cache)cache.set(key,result);
     return result;
+  }
+  // Presses need the relative contribution at a knot. Reuse the same
+  // support tracing only on demand, without storing per-vertex lists.
+  sample.shares=(u,v)=>{
+    const weights=new Map();
+    depthAt(u,v,weights);
+    return weights;
   };
+  return sample;
 }

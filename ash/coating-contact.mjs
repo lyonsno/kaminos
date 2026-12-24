@@ -31,9 +31,29 @@ export function cutHeight(top,base,ceiling) {
   return top<=ceiling ? top : Math.max(base,ceiling);
 }
 
+// A press on a measured sheet can cut several deposits in one sample.
+// Follow the material that paid for this cut through later touches. A new
+// cut must never undo a partial refill of an older, untouched sample.
+function deficit(cut) {
+  if(!cut)return 0;
+  let missing=0;
+  for(const {bank,until} of cut.sources)
+    if(bank.weight>0)missing+=Math.max(0,until-bank.replaced);
+  return missing;
+}
+
+export function savedCeiling(imprint,k) {
+  return imprint?.refilledCuts?.[k] ?? imprint?.ceilings?.[k] ?? Infinity;
+}
+
 // Fresh bulk first replaces the missing part of the old envelope. The
 // scrape's optical memory can disappear sooner than a deep cut fills.
 export function unfilledCut(imprint,thickness) {
+  if(imprint?.cuts){
+    let deepest=0;
+    for(const cut of imprint.cuts)deepest=Math.max(deepest,deficit(cut));
+    return deepest;
+  }
   if (!imprint?.envelopeOffset) return 0;
   const added=Math.max(0,thickness-imprint.referenceThickness);
   return Math.max(0,imprint.envelopeOffset-added);
@@ -43,8 +63,16 @@ export function unfilledCut(imprint,thickness) {
 // interpolate from the surviving coating (or metal) toward the uncut shell.
 export function remainingCeiling(mark,thickness,k) {
   const imprint=mark?.imprint;
-  const saved=imprint?.refilledCuts?.[k] ?? imprint?.ceilings?.[k] ?? Infinity;
+  const saved=savedCeiling(imprint,k);
   if (saved===Infinity) return Infinity;
+  if(imprint.cuts){
+    const cut=imprint.cuts[k],left=deficit(cut);
+    if(!left)return Infinity;
+    if(left>=cut.depth)return saved;
+    const fraction=left/cut.depth;
+    return Array.isArray(saved) ? saved.map(c=>({cap:c.cap,remaining:c.remaining*fraction}))
+      : [{cap:saved,remaining:fraction}];
+  }
   const added=thickness-imprint.referenceThickness;
   if (added===0) return saved;
   if (added<0 && !Array.isArray(saved)) return saved+added;
