@@ -75,7 +75,19 @@ export default {
    if(owner)owner.runtime.setOpticalParticleResidentVolume(owner.previous);
   }
   function source(){const next=win.__kaminosVolumePrototype;if(!next?.opticalParticleState)throw Error('This revision does not supply the particle controls');
-   if(next!==current){if(current)try{releaseResidentVolume();current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}catch{}current=next;previous={particles:next.opticalParticleSettings(),split:next.splitIntegralSettings(),integralView:next.opticalParticleView?.()??null};next.setOpticalParticles(settings);if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);if(Object.keys(reactionOverrides).length&&next.opticalParticleState().simulationReaction)next.setParticleSimulationReaction(reactionOverrides);const shared=next.opticalParticleState().simulationReaction;if(shared){settings=opticalParticleSettings({...settings,...shared});next.setOpticalParticles(settings);}projectReaction(shared);if(Object.keys(boundaryOverrides).length)applyBoundary(next,boundaryOverrides);}return current;
+   if(next!==current){if(current)try{releaseResidentVolume();current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}catch{}current=next;previous={particles:next.opticalParticleSettings(),split:next.splitIntegralSettings(),integralView:next.opticalParticleView?.()??null};next.setOpticalParticles(settings);if(Object.keys(sourceSettings).length)applySource(next,sourceSettings);
+    // A saved scene holds the volume at step zero until this experiment mounts.
+    // Resolve the law before testing whether it accepts shared overrides.
+    if(Object.keys(reactionOverrides).length){
+     next.prepareParticleSimulationReaction?.();
+     if(next.opticalParticleState().simulationReaction)next.setParticleSimulationReaction(reactionOverrides);
+    }
+    const shared=next.opticalParticleState().simulationReaction;
+    if(shared){settings=opticalParticleSettings({...settings,...shared});next.setOpticalParticles(settings);}
+    projectReaction(shared);
+    if(Object.keys(boundaryOverrides).length)applyBoundary(next,boundaryOverrides);
+   }
+   return current;
   }
   function projectReaction(reaction){
    if(!reaction)return;const document=host.controls.document;

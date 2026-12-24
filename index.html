@@ -13225,8 +13225,11 @@ function installSharedWorkbench() {
   window.kaminosWorkbenchSetInvestigation=sharedWorkbench.setInvestigation;
   sharedWorkbench.setTool(window.__kaminosActiveTab());sharedWorkbench.setActive(authoringWorkspace.state().mode==='workbench');
 }
-async function installOwnerWorkbenchEntry() {
+async function installOwnerWorkbenchEntry(isCurrent=()=>true) {
   if(ownerExperimentEntry)return;
+  // Only the initial automatic open belongs to the restored document.
+  let opening=true;
+  const admitted=()=>!opening||isCurrent();
   sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   const host={controls:{document,installNumberDrag:installRelativeNumberDrag,mountObject:sceneOwnerControls.mount,transformSettings:()=>({...transformPreferences}),components:{register:(id,adapter)=>sceneComponents.register(id,adapter)}},fluid:{
     async open(setup){
@@ -13235,7 +13238,7 @@ async function installOwnerWorkbenchEntry() {
       setActiveTab('finger-fluid-bench');return capability;
     },
   },scene:{
-    async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
+    async open(){await workbenchViewerReady;if(!admitted())throw Error('Starting scene was replaced');if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
     rendering:()=>workbenchSceneHost.rendering(),
     isVisible:id=>isSceneItemVisible(id),
@@ -13265,12 +13268,15 @@ async function installOwnerWorkbenchEntry() {
   flame:{async open(){await workbenchViewerReady;return openFlameWorkbench();}}};
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
-    onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),
+    onChange:({id,inputs})=>{if(admitted())history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs}));},
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
-  const {id,inputsText}=readOwnerExperimentAddress(location);
-  if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
-  return id;
+  try {
+    if(!isCurrent())return;
+    const {id,inputsText}=readOwnerExperimentAddress(location);
+    if(id)await ownerExperimentEntry.open(id,JSON.parse(inputsText));
+    return id;
+  } finally { opening=false; }
 }
 function openFlameWorkbench() {
   const listeners=new Set();
@@ -26787,15 +26793,19 @@ sceneInitialization.then(async () => {
   ownerSceneReady.then(releaseEnvironmentDetail, releaseEnvironmentDetail);
   ownerSceneReady.then(async result => {
     if(result===startupSceneRedirect){rejectWorkbenchViewerReady(new Error('Saved scene recovery is navigating'));return;}
+    const revision=releaseParticleStartup ? sceneDocument.snapshot().revision : null;
+    const isCurrent=()=>revision===null || sceneDocument.snapshot().revision===revision;
     resolveWorkbenchViewerReady();
     if (releaseParticleStartup) setInfo('Loading saved particle flame…');
     try {
-      const opened = await installOwnerWorkbenchEntry();
+      const opened = await installOwnerWorkbenchEntry(isCurrent);
+      if (!isCurrent()) return;
       if (releaseParticleStartup) {
         if (opened !== 'optical-particles') throw Error('Saved particle experiment missing during startup');
         setInfo('Saved particle flame loaded');
       }
     } catch (error) {
+      if (!isCurrent()) return;
       window.kaminosWorkbenchExperimentError=error.message;
       if (releaseParticleStartup) {
         window.kaminosSceneRestoreError=error.message;

@@ -13,7 +13,7 @@ import {resolveStartupSceneDefaults} from '../user-preferences.mjs';
 const html=fs.readFileSync(process.env.KAMINOS_RECOVERY_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('// --- Init ---'),end=html.indexOf('</script>',start);assert.ok(start>=0&&end>start);
 const tail=html.slice(start,end);
-const entryStart=html.indexOf('async function installOwnerWorkbenchEntry()'),entryEnd=html.indexOf('\n}',entryStart);assert.ok(entryStart>=0&&entryEnd>entryStart);
+const entryStart=html.indexOf('async function installOwnerWorkbenchEntry('),entryEnd=html.indexOf('\n}',entryStart);assert.ok(entryStart>=0&&entryEnd>entryStart);
 const entry=html.slice(entryStart,entryEnd+2);
 const wrapper=fs.readFileSync(new URL('../volume-settings-preset.html',import.meta.url),'utf8');
 const forwardedExpression=wrapper.match(/location.replace\((forwardCompositionHash\(target, location.hash[^;]+)\);/)[1];
@@ -34,13 +34,20 @@ async function startup(url,{matching=false,restoreError=null,documentData=null}=
  sceneContext(c);vm.runInContext(tail,c);for(let i=0;i<5;i++)await flush();return {redirects,loads,admissions,owners,rejection,info,location,experimentError:c.window.kaminosWorkbenchExperimentError,sceneError:c.window.kaminosSceneRestoreError,blocked:c.sceneDocument.state().blocked};
 }
 function destination(recovery){const url=new URL(recovery),target='http://localhost/index.html?settings_preset='+preset;return new URL(vm.runInNewContext(forwardedExpression,{forwardCompositionHash,target,location:{hash:url.hash,search:url.search}}));}
-async function openActualEntry(url){
+async function openActualEntry(url,isCurrent){
  let opened=null,onChange;
  const location={href:url.href,search:url.search,hash:url.hash};
  const c={readFineCoverageState:()=>({}),setFineCoverageSettings(){},readAdaptiveMaterialSettings:()=>({enabled:false,options:{}}),setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},URL,URLSearchParams,JSON,...ownerAddress,createSceneOwnerControls,sceneOwnerControls:null,selectedPlacementEntry:()=>null,ownerExperimentEntry:null,document:{getElementById:()=>({})},installRelativeNumberDrag(){},workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open(){}},setActiveTab(){},refreshWorkbenchAssetPresentation(){},location,history:{state:null,replaceState(_state,_title,value){const u=new URL(String(value));Object.assign(location,{href:u.href,search:u.search,hash:u.hash});}},window:{},
  setActiveSceneObject(){},async installOwnerExperimentEntry(options){onChange=options.onChange;return {async open(id,inputs){opened={id,inputs};}};}};
- vm.createContext(c);vm.runInContext(entry,c);await c.installOwnerWorkbenchEntry();return {opened,close:()=>onChange({id:null,inputs:null}),location};
+ vm.createContext(c);vm.runInContext(entry,c);await c.installOwnerWorkbenchEntry(isCurrent);return {opened,close:()=>onChange({id:null,inputs:null}),location};
 }
+test('discovery cannot attach the departing particle experiment after scene replacement',async()=>{
+ const url=new URL('http://localhost/#experiment=optical-particles');
+ let current=true;
+ const opening=openActualEntry(url,()=>current);
+ current=false;
+ assert.equal((await opening).opened,null);
+});
 test('mismatched and absent presets retain full owner setup through actual wrapper and destination installer',async()=>{
  for(const missing of [false,true]){const url=new URL(incoming);if(missing)url.searchParams.delete('settings_preset');const result=await startup(url);assert.equal(result.redirects.length,1);
   const recovery=new URL(result.redirects[0]);assert.deepEqual([...recovery.searchParams.keys()],['preset'],'frontend owner inputs stay outside canonical recipe parameters');
