@@ -1,4 +1,4 @@
-import {rememberLanding,landingProfile,blockedShare} from './landing-history.mjs';
+import {rememberLanding,landingProfile} from './landing-history.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
@@ -154,7 +154,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   function geometry(cell) {
     if (cell.quad) return cell.quad;
     const positions = [], bare = [];
-    let atMargin=false, clipped;
+    let atMargin=false;
     for (const [du,dv] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
       let base = 0, thickness = 0, samples = 0, wet = 0, sloped = false;
       for (const dx of [0,du]) for (const dz of [0,dv]) {
@@ -163,13 +163,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
           base += neighbor.y;
           thickness += envelopeDepth(neighbor);
           samples++;
-          if (neighbor.thickness>0) {
-            wet++;
-            if(neighbor.contour?.fraction<1-1e-8){
-              clipped??=new Map();
-              clipped.set(neighbor,(clipped.get(neighbor)??0)|(1<<bare.length));
-            }
-          }
+          if (neighbor.thickness>0) wet++;
           if (neighbor.y!==cell.y) sloped=true;
         }
       }
@@ -200,24 +194,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       if(cell.contour===undefined)cell.contour=sampleReceiverContour(cell,pitch,sample,sampleGrid,bare);
       if(cell.contour || cell.thickness>0) {
         const contour=matchedContour(cell,neighbors,bare,sampleGrid,pitch);
-        const profile=landingProfile(neighbors,pitch,cell,envelopeDepth);
-        // Only the cells next to a cut-out can have disconnected bulk.
-        // A wet corner averages exactly four contributions. Adjusting the
-        // same four on each copy keeps contact continuous across the seam.
-        const connected=clipped && profile && ((u,v)=>{
-          let local=envelope, heights;
-          for(const [n,mask] of clipped){
-            const loss=blockedShare(n,cell.i+u,cell.j+v)*envelopeDepth(n);
-            if(!loss)continue;
-            if(n===cell)local-=loss;
-            heights??=top.slice();
-            for(let k=0;k<4;k++)if(mask&(1<<k))heights[k]=Math.max(bare[k],heights[k]-loss/4);
-          }
-          if(!heights)return cell.quad;
-          const centre=(heights[1]-bare[1]+heights[2]-bare[2])*.5;
-          return {top:heights,crown:atMargin ? Math.max(0,local-centre) : 0};
-        });
-        cell.quad.faces=coatContour(contour,cell.quad,profile,connected);
+        const profile=landingProfile(neighbors,pitch,cell,envelopeDepth,ashRepose);
+        cell.quad.faces=coatContour(contour,cell.quad,profile);
         for(const tri of cell.quad.faces) for(const p of tri)
           cell.quad.highestTop=Math.max(cell.quad.highestTop,p.top);
       }
@@ -286,8 +264,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if (retained>0) {
       // Weighted central moments in cell widths. Only stock that stays
       // here counts. A partial cut removes a mixed share of that stock.
-      const share=retained/(retained+cell.thickness*area);
-      rememberLanding(cell,(x-cell.x)/pitch,(z-cell.z)/pitch,share);
+      rememberLanding(cell,(x-cell.x)/pitch,(z-cell.z)/pitch,retained/area,
+        unfilledCut(cell.mark?.imprint,cell.thickness));
     }
     change(cell,retained / area,closed*(retained/volume));
     return retained;
