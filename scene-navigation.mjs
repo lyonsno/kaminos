@@ -280,12 +280,17 @@ export function panCamera(camera, target, dx, dy, height) {
   camera.updateMatrixWorld(true);
 }
 
+// A saved shot and a live dolly must allow the same approach to the pivot.
+export function minimumOrbitDistance(camera) {
+  return camera.near * 2;
+}
+
 export function zoomCamera(camera, target, factor) {
   if (!Number.isFinite(factor) || factor <= 0) return;
   const offset = camera.position.clone().sub(target);
   const distance = offset.length();
   // Camera clipping, not an arbitrary scene-size wall, bounds approach.
-  const next = Math.max(camera.near * 2, distance * factor);
+  const next = Math.max(minimumOrbitDistance(camera), distance * factor);
   if (!Number.isFinite(next) || distance === 0) return;
   // Retain the current scene's clipping headroom as the eye moves farther
   // from its working pivot. This keeps a saved dolly view from discarding
@@ -323,7 +328,7 @@ export function installSceneNavigation({canvas, viewport, camera, controls, root
   };
   const disposers = [];
   const permitted = () => controls.enabled && !blocked();
-  const changed = () => { controls.minDistance = camera.near * 2; controls.update(); camera.updateMatrixWorld(true); workingTarget.copy(controls.target); };
+  const changed = () => { controls.minDistance = minimumOrbitDistance(camera); controls.update(); camera.updateMatrixWorld(true); workingTarget.copy(controls.target); };
   const sample = e => {
     if (!controls.target.equals(workingTarget)) workingPivot = null;
     const rect = canvas.getBoundingClientRect();

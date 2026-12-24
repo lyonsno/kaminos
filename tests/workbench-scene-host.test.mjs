@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {orbitCamera,zoomCamera} from '../scene-navigation.mjs';
 const unavailable=()=>{throw Error('Shared scene host adapter is unavailable on baseline');};
 const {createWorkbenchFrameService=unavailable,createWorkbenchSceneHost=unavailable,disposeOwnedSceneTree=unavailable}=await import('../workbench-scene-host.mjs').catch(error=>{
  if(error.code==='ERR_MODULE_NOT_FOUND'&&error.url?.endsWith('/workbench-scene-host.mjs'))return {};
@@ -59,6 +61,47 @@ test('shared camera rejects an invalid view before mutation and round trips the 
  assert.deepEqual(upright.up,[0,1,0],'setView without explicit up must reset tilted orbit camera.up to upright');
  const right=new THREE.Vector3(1,0,0).applyQuaternion(h.camera.quaternion);
  assert.ok(Math.abs(right.y)<1e-9,`setView must keep horizon level, got right.y=${right.y}`);
+});
+test('fresh controls restore a navigated close-up without changing the first frame or later frames',()=>{
+ const camera=new THREE.PerspectiveCamera(43,1.5,.01,80);
+ camera.position.set(.2,.9,2.8);
+ const controls=new OrbitControls(camera);
+ controls.target.set(.01,.02,-.05);
+ controls.update();
+ orbitCamera(camera,controls.target,controls.target.clone(),.05,.10);
+ zoomCamera(camera,controls.target,Math.exp(-.15*15));
+ controls.update();
+ camera.updateMatrixWorld(true);
+ const shot=harness({camera,controls}).host.open().readView();
+ const distance=camera.position.distanceTo(controls.target);
+ assert.ok(distance>.02&&distance<.5,'the saved shot must be closer than the startup limit');
+ const fresh=new THREE.PerspectiveCamera(50,camera.aspect,.2,1000);
+ fresh.position.z=5;
+ const orbit=new OrbitControls(fresh);
+ orbit.enableDamping=true;
+ orbit.minDistance=.5;
+ const {host}=harness({camera:fresh,controls:orbit});
+ const session=host.open();
+ function check(view){
+  assert.ok(fresh.position.distanceTo(camera.position)<1e-12,
+   'restored eye distance '+fresh.position.distanceTo(orbit.target)+' should be '+distance);
+  assert.deepEqual(view.target,shot.target);
+  assert.deepEqual(view.up,shot.up);
+  assert.deepEqual(fresh.projectionMatrix.elements,camera.projectionMatrix.elements);
+  for(const [i,x] of fresh.matrixWorldInverse.elements.entries())
+   assert.ok(Math.abs(x-camera.matrixWorldInverse.elements[i])<1e-12,'changed view matrix at '+i);
+ }
+ check(session.setView(shot));
+ assert.equal(orbit.enableDamping,true);
+ for(let i=0;i<5;i++){orbit.update();fresh.updateMatrixWorld(true);}
+ check(session.readView());
+ // A later lens can also raise the approach limit. Use the new near plane
+ // even if the previous lens allowed a closer look.
+ session.setView({...shot,near:.25,position:[.01,.02,.65]});
+ zoomCamera(fresh,orbit.target,.1);orbit.update();
+ assert.ok(Math.abs(fresh.position.distanceTo(orbit.target)-.5)<1e-12);
+ assert.equal(orbit.minDistance,.5);
+ check(session.setView(shot));
 });
 test('owned tree cleanup preserves shared geometry, materials and textures',()=>{
  const geometry=new THREE.BoxGeometry(),material=new THREE.MeshStandardMaterial(),texture=new THREE.Texture();material.map=texture;

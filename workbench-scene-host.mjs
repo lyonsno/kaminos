@@ -1,4 +1,5 @@
 import {createOwnerSceneSession} from './owner-scene-session.mjs';
+import {minimumOrbitDistance} from './scene-navigation.mjs';
 
 // This clock is driven by the application's existing frame loop. Each new
 // subscription starts at zero elapsed time, including a producer's resume.
@@ -63,6 +64,8 @@ export function createWorkbenchSceneHost({scene,camera,controls,loadAsset,regist
   try{
    controls.update();camera.position.fromArray(next.position);controls.target.fromArray(next.target);camera.up.fromArray(next.up);
    for(const name of ['fov','zoom','near','far'])camera[name]=next[name];
+   // Apply the restored lens before OrbitControls can clamp the saved eye.
+   controls.minDistance=minimumOrbitDistance(camera);
    camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld(true);redraw();
   }finally{controls.enableDamping=damping;}
   return readView();
