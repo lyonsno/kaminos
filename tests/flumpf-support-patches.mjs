@@ -749,8 +749,10 @@ test('light fallout biases the optical footprint toward the impact on a measured
   }
   try {
     const first=land(.35,-.35);
-    assert.equal(first.exposed,15,'an isolated hit must feather on every side of the measured face');
-    assert.ok(first.u<.45 && first.v>.55,'the dusting should shift toward the landing');
+    assert.equal(first.exposed,0,'the shader must leave the shoulder open across intact metal');
+    const near=coverageAt(draw,x+.5*pitch,z-.25*pitch), far=coverageAt(draw,x-.5*pitch,z+.25*pitch);
+    assert.equal(near.length,2);
+    assert.ok(near[0]>0 && near[0]===near[1] && far.every(v=>v===0),'the dusting shifts toward the landing');
     assert.ok(first.density>0 && first.density<.8);
     const twice=land(-.35,.35);
     assert.ok(Math.abs(twice.u-.5)<.005 && Math.abs(twice.v-.5)<.005,'equal opposite hits recenter the footprint');
@@ -767,7 +769,7 @@ test('light fallout biases the optical footprint toward the impact on a measured
       edges.add(Math.round(255*ashCoverage.getW(k)));
       assert.ok([0,1].includes(ashCoverage.getY(k)),'the shared edge stays fixed');
     }
-    assert.deepEqual(edges,new Set([13,14]),'the two deposits open toward one another');
+    assert.deepEqual(edges,new Set([0]),'both deposits remain open along the shared seam');
   } finally {draw.dispose();}
 });
 
@@ -785,7 +787,11 @@ test('a measured 12 mm rib feathers along dry metal, never across its cut edges'
     const {ashCoverage}=draw.root.children[0].geometry.attributes;
     const masks=new Set();
     for(let k=0;k<ashCoverage.count;k++)masks.add(Math.round(255*ashCoverage.getW(k)));
-    assert.deepEqual(masks,new Set([4|8]),'only the two dry ends of the rib need optical feathering');
+    assert.deepEqual(masks,new Set([0]),'no second feather at cell borders on the rib');
+    assert.ok(f.column(.079,3*pitch).y>.3);
+    assert.ok(Math.abs(f.column(.079,3.5*pitch).y-.3)<1e-6);
+    assert.equal(f.column(.083,2.5*pitch).support,'floor');
+    assert.ok(Math.abs(f.column(.069,2.5*pitch).y-.1)<1e-6);
   }finally{draw.dispose();}
 });
 
@@ -1307,4 +1313,126 @@ test('an entire neighbouring column beyond the slot cannot raise the near bank',
     field.advance(.01);
     assert.ok(field.parcels.some(p=>p.x===x && p.z===z));
   }
+});
+
+const platePitch=.035, plateDose=1.5e-6;
+function measuredPlate(sample=u=>u>8.4*platePitch && u<8.6*platePitch ? -Infinity : .25,bareMaxY=.25){
+  return createFlumpf({rail:null,receivers:[{id:'plate',pitch:platePitch,minX:0,minZ:0,
+    width:17,depth:10,bareMaxY,measuredContour:true,sample}]});
+}
+
+function assertDrawnHeight(draw,field,x,z){
+  draw.root.updateMatrixWorld(true);
+  const ray=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0));
+  const hit=ray.intersectObject(draw.root,true)[0];
+  assert.ok(hit && Math.abs(hit.point.y-field.column(x,z).y)<1e-6);
+}
+
+test('a one-sided landing crosses intact metal without waiting for stock beyond a slot',()=>{
+  const p=platePitch,x=7.97*p,z=4.5*p;
+  let first;
+  for(const remote of [0,plateDose/1000,plateDose]){
+    const f=measuredPlate();
+    for(let i=0;i<4;i++)f.depositColumn(x,z,plateDose);
+    if(remote)f.depositColumn(8.75*p,z,remote);
+    const y=f.column(x,z).y,shoulder=f.column(8.09*p,z).y;
+    first??=y;
+    assert.ok(y>.253 && Math.abs(y-first)<1e-7,JSON.stringify({remote,y,first}));
+    assert.ok(shoulder>.252 && shoulder<y);
+    assert.equal(f.column(8.5*p,z).support,'floor');
+    if(!remote)close(f.column(8.75*p,z).y,.25);
+    assert.equal(f.footprints[0].count,remote?2:1);
+    close(f.volume(),4*plateDose+remote);
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+      assertDrawnHeight(draw,f,8.09*p,z);
+      const seam=coverageAt(draw,8*p,z);
+      assert.deepEqual(seam,[255,255]);
+    }finally{draw.dispose();}
+    f.emit({x:8.09*p,z,y:.262,vy:-1,volume:plateDose});
+    f.advance(.01);
+    assert.equal(f.parcels.length,0);
+  }
+});
+
+test('two equal impacts on a new bank keep their weight after a press beyond the slot',()=>{
+  const p=platePitch,left=8.25*p,right=8.75*p,z=4.25*p;
+  function shower(pressed){
+    const f=measuredPlate();
+    for(let i=0;i<4;i++)f.depositColumn(left,z,plateDose);
+    if(pressed)assert.ok(pressPlate(f,left,.2501,z)>0);
+    for(const v of [z,4.75*p]){
+      f.emit({x:right,z:v,y:.262,vy:-1,volume:plateDose});
+      f.advance(.01);f.advance(.01);
+    }
+    const bank=f.footprints[0].neighbors(8,4).banks.find(b=>b.offsetU>0);
+    close(bank.offsetV,0);
+    close(bank.covVV,.0625);
+    const y=f.column(right,z).y;
+    assert.ok(Math.abs(y-f.column(right,4.75*p).y)<1e-6);
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,right,z);
+      const coverage=coverageAt(draw,right,z);
+      assert.ok(coverage[0]>0);
+      f.emit({x:right,z,y:.2624,vy:-1,volume:plateDose});
+      f.advance(.01);
+      return {y,coverage:[...new Set(coverage)],airborne:f.parcels.some(q=>q.x===right && q.z===z)};
+    }finally{draw.dispose();}
+  }
+  const a=shower(false),b=shower(true);
+  assert.ok(Math.abs(a.y-b.y)<1e-7);
+  assert.deepEqual(a.coverage,b.coverage);
+  assert.equal(a.airborne,b.airborne);
+});
+
+test('both sides of a sloping seam see the same diagonal deposit and catch the same flight',()=>{
+  const p=platePitch;
+  for(const slope of [.45,.35])for(const transpose of [false,true]){
+    const point=(x,z)=>transpose?[z,x]:[x,z];
+    const sample=(x,z)=>.25+slope*(x+z-12*p)+.001*Math.sin(2*Math.PI*(transpose?z:x)/p);
+    const f=measuredPlate(sample,Infinity);
+    for(const [u,v,n] of [[7.5,4.5,1],[8.5,4.5,1],[8.05,5.05,5]])
+      for(let i=0;i<n;i++)f.depositColumn(...point(u*p,v*p),plateDose);
+    const seam=point(8*p,4.75*p),base=sample(...seam);
+    const ends=[-1e-7,1e-7].map(d=>point(8*p+d,4.75*p));
+    const [a,b]=ends.map(pos=>f.column(...pos).y);
+    assert.ok(Math.abs(a-b)<1e-6 && a>base+.002,JSON.stringify({a,b,base,slope,transpose}));
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      for(const pos of ends)assertDrawnHeight(draw,f,...pos);
+      const values=coverageAt(draw,...seam);
+      assert.equal(values.length,2);
+      assert.ok(values[0]>0 && values[0]===values[1]);
+    }finally{draw.dispose();}
+    for(const [x,z] of ends)f.emit({x,z,y:base+.012,vy:-1,volume:plateDose});
+    f.advance(.01);
+    assert.equal(f.parcels.length,0);
+  }
+});
+
+test('a sole cuts the shoulder over an empty neighbour along with the stocked side',()=>{
+  const p=platePitch,x=7.97*p,z=4.5*p,wing=8.09*p,bottom=.2504;
+  const f=measuredPlate();
+  for(let i=0;i<4;i++)f.depositColumn(x,z,plateDose);
+  assert.ok(f.column(wing,z).y>.252);
+  const cut=pressPlate(f,x,bottom,z);
+  assert.ok(cut>0 && cut<4*plateDose);
+  for(const u of [x,wing])assert.ok(Math.abs(f.column(u,z).y-bottom)<1e-6);
+  const draw=createSupportPatchSurface();
+  try{
+    draw.update(f);
+    assertDrawnHeight(draw,f,wing,z);
+  }finally{draw.dispose();}
+  close(pressPlate(f,x,bottom,z),0);
+  close(f.volume(),4*plateDose);
+  f.depositColumn(8.75*p,z,plateDose);
+  assert.ok(Math.abs(f.column(wing,z).y-bottom)<1e-6,'a landing beyond the slot filled the cut');
+  f.depositColumn(wing,z,plateDose);
+  assert.ok(f.column(wing,z).y>bottom,'landing inside the cut should fill it');
+  close(f.volume(),6*plateDose);
 });

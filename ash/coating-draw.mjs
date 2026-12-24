@@ -85,8 +85,14 @@ function overwriteBlock(target,span,block) {
 // A landing on a settled sheet usually changes only heights, normals and
 // coverage. Prove the local triangles stayed put before touching the draw.
 // A cut or a changed fan can have the same vertex count but different indices.
-export function overwriteCoatingRegion(target,span,patch) {
+export function overwriteCoatingRegion(target,span,patch,bounds) {
   const cells=patch.userData.cells;
+  // A shoulder can recede from an otherwise occupied block. A patch
+  // containing only surviving cells cannot overwrite the old triangles.
+  for(const cell of span.cells.keys()){
+    if(cell.i>=bounds.x0 && cell.i<bounds.x1 && cell.j>=bounds.z0 && cell.j<bounds.z1 &&
+       !cells.has(cell))return false;
+  }
   for(const [cell,source] of cells){
     const dest=span.cells.get(cell);
     if(!dest || dest.vertexCount!==source.vertexCount || dest.indexCount!==source.indexCount)return false;

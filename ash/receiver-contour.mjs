@@ -1,7 +1,6 @@
 // A static metal outline shared by fallout, tool contact and the drawn coat.
 // UVs stay in the bulk cell's coordinates so a scrape survives changes in stock.
-import {coverageFraction} from './landing-history.mjs';
-import {clipFace, coatingTop, triangleHeight, coatingFaces} from './coating-contact.mjs';
+import {clipFace, triangleHeight, coatingFaces} from './coating-contact.mjs';
 
 const signedArea=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u);
 
@@ -139,13 +138,13 @@ function flatContour(bare){
 // A coarse face sharing intact metal with a finer face needs the same
 // physical edge samples. Split just the incident triangle, leaving the
 // cached metal outline, integration area and interior probes unchanged.
-export function matchedContour(cell,neighbors,bare,sampleGrid,pitch){
+export function matchedContour(cell,neighbors,bare,sampleGrid){
   const contour=cell.contour ?? flatContour(bare);
   let triangles=contour.triangles;
   for(const [i,j] of [[-1,0],[0,1],[1,0],[0,-1]]){
     const other=neighbors(cell.i+i,cell.j+j);
-    const steps=other?.thickness>0 && other.contour?.side;
-    if(!steps || steps<=contour.side || Math.abs(other.y-cell.y)>.8*pitch)continue;
+    const steps=other?.contour?.side;
+    if(!steps || steps<=contour.side)continue;
     const next=[],axis=i ? 'u' : 'v',along=i ? 'v' : 'u',edge=(1+i+j)/2;
     for(const tri of triangles){
       const k=tri.findIndex((p,k)=>p[axis]===edge && tri[(k+1)%3][axis]===edge);
@@ -168,19 +167,14 @@ export function matchedContour(cell,neighbors,bare,sampleGrid,pitch){
   return {triangles};
 }
 
-export function coatContour(contour,quad,profile){
+export function coatContour(contour,profile){
   const vertices=new Map();
   const vertex=p=>{
     if(!vertices.has(p)){
       // Keep the supported thickness before the optical response saturates.
       // The next packet and the drawn triangle share that height. A powder
       // fringe can remain visible where it reaches the bare perimeter.
-      const depth=p.rim ? 0 : profile ? profile.depthAt(p.u,p.v)
-        : Math.max(0,coatingTop(quad,p.u,p.v)-triangleHeight(quad.bare,p.u,p.v));
-      const loaded=profile ? !p.rim && !profile.margin(p.u,p.v) : depth>0;
-      const coverage=profile ? coverageFraction(depth) : undefined;
-      let rise=loaded ? depth : 0;
-      if(rise && profile?.rimLimit)rise=Math.min(rise,profile.rimLimit(p.u,p.v));
+      const {rise,coverage,loaded}=p.rim ? {rise:0,coverage:0,loaded:false} : profile(p.u,p.v);
       vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded});
     }
     return vertices.get(p);
