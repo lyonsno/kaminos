@@ -121,6 +121,7 @@ export function clipFace(points,distance) {
     if ((da>0 && db<0)||(da<0 && db>0)) {
       const t=da/(da-db);
       out.push({u:a.u+t*(b.u-a.u),v:a.v+t*(b.v-a.v),
+        coverage:a.coverage===undefined ? undefined : a.coverage+t*(b.coverage-a.coverage),
         base:a.base+t*(b.base-a.base),top:a.top+t*(b.top-a.top),h:a.h===undefined ? undefined : a.h+t*(b.h-a.h)});
     }
     if (db>=0) out.push(b);

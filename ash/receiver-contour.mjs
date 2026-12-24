@@ -120,34 +120,68 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
   return {triangles,fraction,side};
 }
 
-// An ordinary flat cell needs the same impact profile as a curved or
-// clipped neighbour. Split its shared edge at the neighbour's knots, keeping
-// just a centre fan in the interior. Dry metal still uses two triangles.
-export function planarFan(cell,neighbors,bare){
+// Quarter centres let a flat isolated deposit express either diagonal
+// even when its entire boundary tapers to zero. Match the subdivisions
+// already used by the coarsest measured contour.
+function flatContour(bare){
   const point=(u,v)=>({u,v,base:triangleHeight(bare,u,v)});
-  const ring=[],centre=point(.5,.5);
-  for(const [i,j] of [[-1,0],[0,1],[1,0],[0,-1]]){
-    const other=neighbors(cell.i+i,cell.j+j);
-    const steps=other?.thickness>0 ? other.contour?.side ?? 2 : 2;
-    for(let k=0;k<steps;k++){
-      const t=k/steps-.5;
-      ring.push(point(.5+i*.5+j*t,.5+j*.5-i*t));
-    }
+  const grid=Array.from({length:9},(_,i)=>point((i%3)/2,Math.floor(i/3)/2));
+  const triangles=[];
+  for(const k of [0,1,3,4]){
+    const mid=point(grid[k].u+.25,grid[k].v+.25);
+    const ring=[grid[k],grid[k+3],grid[k+4],grid[k+1]];
+    for(let i=0;i<4;i++)triangles.push([mid,ring[i],ring[(i+1)%4]]);
   }
-  return {triangles:ring.map((p,i)=>[centre,p,ring[(i+1)%ring.length]])};
+  return {side:2,triangles};
 }
 
-export function coatContour(contour,quad,profile){
+// A coarse face sharing intact metal with a finer face needs the same
+// physical edge samples. Split just the incident triangle, leaving the
+// cached metal outline, integration area and interior probes unchanged.
+export function matchedContour(cell,neighbors,bare,sampleGrid,pitch){
+  const contour=cell.contour ?? flatContour(bare);
+  let triangles=contour.triangles;
+  for(const [i,j] of [[-1,0],[0,1],[1,0],[0,-1]]){
+    const other=neighbors(cell.i+i,cell.j+j);
+    const steps=other?.thickness>0 && other.contour?.side;
+    if(!steps || steps<=contour.side || Math.abs(other.y-cell.y)>.8*pitch)continue;
+    const next=[],axis=i ? 'u' : 'v',along=i ? 'v' : 'u',edge=(1+i+j)/2;
+    for(const tri of triangles){
+      const k=tri.findIndex((p,k)=>p[axis]===edge && tri[(k+1)%3][axis]===edge);
+      if(k<0){next.push(tri);continue;}
+      const a=tri[k],b=tri[(k+1)%3],c=tri[(k+2)%3],sign=Math.sign(b[along]-a[along]);
+      let start=a;
+      for(let n=1;n<steps;n++){
+        const t=sign>0 ? n/steps : 1-n/steps;
+        if((t-a[along])*sign<=0 || (b[along]-t)*sign<=0)continue;
+        const u=i ? edge : t,v=i ? t : edge;
+        const base=sampleGrid(8*(cell.i+u),8*(cell.j+v));
+        if(!Number.isFinite(base))continue;
+        const p={u,v,base};
+        next.push([start,p,c]);start=p;
+      }
+      next.push([start,b,c]);
+    }
+    triangles=next;
+  }
+  return {triangles};
+}
+
+export function coatContour(contour,quad,profile,connected){
   const vertices=new Map();
   const vertex=p=>{
     if(!vertices.has(p)){
-      const depth=p.rim ? 0 : coatingTop(quad,p.u,p.v)-triangleHeight(quad.bare,p.u,p.v);
+      const bare=triangleHeight(quad.bare,p.u,p.v);
+      // Keep the slot topology fixed as a new bank becomes reachable.
+      const bulk=p.rim ? 0 : coatingTop(quad,p.u,p.v)-bare;
+      const loaded=bulk>0;
       // Evaluate once per physical vertex. A thin coat may stay visible
       // where the envelope meets bare metal, but a clean bank cannot
       // arrest a falling packet. Cuts supply their own contact ceiling.
-      const coverage=profile ? (p.rim ? 0 : profile(p.u,p.v,depth)) : undefined;
+      const coverage=profile ? (p.rim ? 0 : profile(p.u,p.v)) : undefined;
+      const depth=connected && loaded && coverage ? coatingTop(connected(p.u,p.v),p.u,p.v)-bare : bulk;
       const rise=Math.max(0,depth)*(coverage ?? 1);
-      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded:depth>0});
+      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded});
     }
     return vertices.get(p);
   };

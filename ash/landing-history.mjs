@@ -90,15 +90,17 @@ function landingLobe(cell,di,dj,depth,edges,corner) {
 // A point on a shared edge has the same line to an impact from either
 // triangle. For diagonal paths check the intermediate cell actually crossed.
 // A corner alone never licenses a jump between disconnected deposits.
-export function landingProfile(neighbors,pitch,cell) {
+export function landingProfile(neighbors,pitch,cell,envelopeDepth) {
   const loaded=n=>n?.thickness>0 && Math.abs(n.y-cell.y)<=.8*pitch;
-  const supported=n=>loaded(n) && !n.mark && n.contour!==undefined;
+  const supported=n=>loaded(n) && n.contour!==undefined;
   if(!supported(cell))return null;
-  const local=outline(cell), lobes=[], cuts=[];
+  const local=outline(cell), lobes=[];
   for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
     const other=neighbors(cell.i+i,cell.j+j);
     if(!loaded(other) || other.contour===undefined)continue;
-    if(other.mark){cuts.push([i,j]);continue;}
+    // A cut clips the reconstructed surface. Its untouched samples must
+    // retain the same pre-cut lobes, even on a grazing press.
+    const depth=envelopeDepth(other);
     const edges=other===cell ? null : outline(other);
     let corner=null;
     if(i && j){
@@ -113,10 +115,10 @@ export function landingProfile(neighbors,pitch,cell) {
     }
     if(other.banks){
       for(const bank of other.banks)
-        lobes.push(landingLobe(bank,i,j,other.thickness*bank.fraction,edges,corner));
-    }else lobes.push(landingLobe(other,i,j,other.thickness,edges,corner));
+        lobes.push(landingLobe(bank,i,j,depth*bank.fraction,edges,corner));
+    }else lobes.push(landingLobe(other,i,j,depth,edges,corner));
   }
-  return (u,v,depth)=>{
+  return (u,v)=>{
     let dust=0;
     for(const lobe of lobes){
       const du=u-lobe.u,dv=v-lobe.v;
@@ -137,16 +139,21 @@ export function landingProfile(neighbors,pitch,cell) {
         if(via===false || (via && crosses(via,cell.i+u,cell.j+v,x,z)))continue;
       }
       dust+=lobe.depth*(1-q);
-      if(dust>=opaqueDepth && !cuts.length)return 1;
+      if(dust>=opaqueDepth)return 1;
     }
-    // A physical tool cut supplies its own measured taper at the seam.
-    // Elsewhere only supported contributions can accumulate to opacity.
-    let fill=0;
-    for(const [i,j] of cuts){
-      const dx=i<0 ? u : i>0 ? 1-u : 0;
-      const dz=j<0 ? v : j>0 ? 1-v : 0;
-      fill=Math.max(fill,1-2*Math.max(dx,dz));
-    }
-    return coverageFraction(dust+(depth-dust)*fill);
+    return coverageFraction(dust);
   };
+}
+
+// The uncut crown and its shared corners carry bulk thickness. Subtract
+// the share on the far side of an opening before interpolating those
+// heights. Outside a clipped chart the whole stock stays connected.
+export function blockedShare(cell,x,z){
+  const edges=outline(cell);
+  if(!edges)return 0;
+  const u=x-cell.i-.5,v=z-cell.j-.5;
+  if(!cell.banks)return crosses(edges,x,z,u-cell.offsetU,v-cell.offsetV) ? 1 : 0;
+  let blocked=0;
+  for(const b of cell.banks)if(crosses(edges,x,z,u-b.offsetU,v-b.offsetV))blocked+=b.fraction;
+  return blocked;
 }

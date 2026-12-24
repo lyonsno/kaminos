@@ -206,11 +206,11 @@ test('recoating a measured block junction only visits the changed surface and it
   } finally {draw.dispose();}
 });
 
-test('offscreen measured hits upload the changed rows without bridging untouched blocks',t=>{
+for(const flat of [false,true])test(`offscreen ${flat ? 'flat' : 'curved'} hits upload the changed rows without bridging untouched blocks`,t=>{
   const pitch=.035;
   const field=createFlumpf({rail:null,poreFraction:.25,receivers:[{
     id:'stone',pitch,minX:0,minZ:0,width:32,depth:16,measuredContour:true,
-    sample:(x,z)=>.25+.001*Math.sin(x*112+z*70),
+    sample:(x,z)=>flat ? .25 : .25+.001*Math.sin(x*112+z*70),
   }]});
   const land=(i,j)=>field.depositColumn((i+.8)*pitch,(j+.35)*pitch,1.5e-6);
   for(let j=0;j<16;j++)for(let i=0;i<32;i++)land(i,j);
