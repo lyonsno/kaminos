@@ -1,6 +1,6 @@
 // Optical coverage of a support-local deposit, sampled by every material that
 // draws it. Keep thickness and the contact solver in their original units.
-import {coverageFraction} from './landing-history.mjs';
+import {coverageFraction,opaqueDepth} from './landing-history.mjs';
 import {TSL} from '../lib/three.webgpu.js';
 
 // Raised-receiver bits encode exposed sides and missing diagonal neighbors.
