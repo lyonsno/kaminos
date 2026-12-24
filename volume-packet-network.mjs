@@ -113,7 +113,7 @@ fn packetPower(p:Particle)->f32{
 
 export function createPacketNetwork(device,historyStep={}){
  const module=device.createShaderModule({label:'current material packet network',code:PACKET_NETWORK_WGSL}),transport=createPacketBundleTransport(device),pipelines={};
- let resources=null,key=null,latest=null,epoch=null;const retire=items=>queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>items.forEach(b=>b.destroy())));
+ let resources=null,key=null,latest=null,epoch=null,sourceStep=null;const retire=items=>queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>items.forEach(b=>b.destroy())));
  let preparing=null,comparison=null,submission=null;
  return {
   prepare(s={}){return preparing??=Promise.all([transport.prepare(),...(isOblique(s.mode)?[(comparison??=createObliqueComparison(device,retire,historyStep)).prepare(s)]:[]),...['sourceSeeds','assignSources','refitSources','receiverSeeds','buildBundles'].map(async entry=>{pipelines[entry]=await device.createComputePipelineAsync({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});})]);},
@@ -128,6 +128,12 @@ export function createPacketNetwork(device,historyStep={}){
    if(next!==key){if(resources)retire(Object.values(resources));const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC;
     resources={params:device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),seeds:device.createBuffer({size:s.sources*16,usage:storage}),membership:device.createBuffer({size:material.slots*4,usage:storage}),groups:device.createBuffer({size:s.sources*48,usage:storage}),centers:device.createBuffer({size:s.receivers*16,usage:storage}),bundles:device.createBuffer({size:capacity*96,usage:storage}),sourceKeys:device.createBuffer({size:s.sources*8,usage:storage}),receiverKeys:device.createBuffer({size:s.receivers*8,usage:storage})};key=next;epoch=null;}
    if(epoch!==material.identity.epoch){encoder.clearBuffer(resources.sourceKeys);encoder.clearBuffer(resources.receiverKeys);}
+   // Snapshot the first submitted source partition of a step, including
+   // empty groups. Preview edits must not seed one another. sourceSeeds
+   // rechecks all generations, and the last live edit carries into motion.
+   const held=paired&&epoch===material.identity.epoch&&sourceStep===material.identity.step;
+   if(paired&&!resources.heldKeys)resources.heldKeys=device.createBuffer({size:resources.sourceKeys.size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+   if(held)encoder.copyBufferToBuffer(resources.heldKeys,0,resources.sourceKeys,0,resources.sourceKeys.size);
    if(resources.bundles.size!==capacity*96){retire([resources.bundles]);resources.bundles=device.createBuffer({size:capacity*96,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC});}
    const r=resources,data=new ArrayBuffer(48);
    new Uint32Array(data).set([material.slots,s.receivers,s.sources,s.nearDirections]);
@@ -145,6 +151,7 @@ export function createPacketNetwork(device,historyStep={}){
     const p=pipelines[entry]??=device.createComputePipeline({label:'packet network '+entry,layout:'auto',compute:{module,entryPoint:entry}});
     const bind=device.createBindGroup({layout:p.getBindGroupLayout(0),entries:entries.map(([binding,buffer])=>({binding,resource:{buffer}}))});
     const pass=encoder.beginComputePass({label:'packet network '+entry});pass.setPipeline(p);pass.setBindGroup(0,bind);pass.dispatchWorkgroups(groups);pass.end();
+    if(paired&&!held&&entry==='sourceSeeds')encoder.copyBufferToBuffer(r.sourceKeys,0,r.heldKeys,0,r.sourceKeys.size);
    }
    // The 40k-slot, 24-beam cockpit fits even its worst case in 3.84 MB.
    // Its old 320 kB resident-column list overflowed at 157343 actual hits.
@@ -166,6 +173,7 @@ export function createPacketNetwork(device,historyStep={}){
    const settle=accepted=>{
     if(!accepted){comparison?.discard();latest=null;submission=null;return;}
     if(paired)comparison.commit();
+    sourceStep=paired?result.identity.step:null;
     epoch=material.identity.epoch;latest=receipt;submission=result.submission;
    };
    if(deferSubmission)deferSubmission(settle);else settle(true);

@@ -8,8 +8,8 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
  await withKaminosGpu(async({device:d})=>{
   const own=[],make=(size,usage)=>{const b=d.createBuffer({size,usage});own.push(b);return b;};
   const storage=GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST;
-  const particles=make(6*96,storage),options=make(592,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST),birthGenerations=make(24,storage);
-  const generations=new Uint32Array(6).fill(1),records=new Float32Array(6*24),f=new Float32Array(148);
+  const particles=make(12*96,storage),options=make(592,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST),birthGenerations=make(48,storage);
+  const generations=new Uint32Array(12).fill(1),records=new Float32Array(12*24),f=new Float32Array(148);
   f.set([1,1],44);f.set([1,1],56);f.set([1,1,1,1],88);f.set([1,0,1,0],104);f.set([1,0,1,0],108);d.queue.writeBuffer(options,0,f);
   const row=(i,xyz,red,soot,rad=.12)=>{const a=i*24;records.set([...xyz,1],a);records.set([red,0,0],a+8);records.set([rad,0,0,.2],a+16);records[a+22]=soot;};
   row(0,[0,0,0],0,12,.002);row(1,[.5,.3,1],4,0);row(3,[.06,0,0],0,12,.002);row(4,[-.45,.5,1.3],3,0);
@@ -211,6 +211,33 @@ test('a moving receiver borrows a previous neighbor observation and audits its o
    settings.emitterStride=1;
    await sample(62);
    assert.equal((await paths()).length,0,'a prior step with different sampling is not a match');
+
+   // At stride 2 the last four slots have no sampled emitter. Going
+   // dense creates a third anchor at 8, closer to 3 than the dimmed 0.
+   material.slots=12;
+   for(const mode of ['oblique-reuse','oblique-history']){
+    material.identity.epoch++;records.fill(0);
+    row(1,[0,0,0],0,12,.002);row(7,[.06,0,0],0,12,.002);
+    row(0,[0,0,1],4,0);row(3,[0,0,1.1],1,0);
+    row(4,[-.45,.5,1.3],3,0);row(8,[0,0,1.11],1,0);
+    Object.assign(settings,{mode,sources:3,rememberedSources:3,emitterStride:2,freshRays:6});
+    await sample(4);row(0,[0,0,1],0,0);
+    const before=await sample(5),donors=await paths();
+    assert.ok(before[0]>0&&before[4]>0);
+    if(mode==='oblique-reuse')assert.deepEqual(donors.map(v=>v.donor),[1,0]);
+    assert.deepEqual([...new Set(donors.map(v=>v.source))].sort(),[0,1]);
+    settings.emitterStride=1;
+    await sample(5);
+    assert.ok((await paths()).every(v=>v.source===1),'the new partition removes group 0 support');
+    if(mode==='oblique-reuse')assert.equal((await paths()).length,0);
+    settings.emitterStride=2;
+    assert.deepEqual(await sample(5),before,mode+' undo must also restore a previously empty source partition');
+    assert.deepEqual(await paths(),donors);
+    if(mode==='oblique-history')assert.equal(network.read().work.subrays,0);
+    // In comparison, group 2 is not scheduled until the next rotation.
+    settings.emitterStride=1;await sample(5);await sample(106);await sample(107);
+    assert.ok((await paths()).some(v=>v.source===2),'advancing on the new sample admits its new anchor');
+   }
   }finally{network.dispose();own.forEach(b=>b.destroy());}
  });
 });
