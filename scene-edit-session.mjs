@@ -60,6 +60,42 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   };
   const subscribe = listener => { listeners.add(listener); return () => listeners.delete(listener); };
 
+  // A comparison can borrow some controls without replacing the editor.
+  // Keep one chronology while it is visible. Older edits to the borrowed
+  // controls must wait for their own values to become live again.
+  let temporary = null;
+  function temporaryHistory(ids) {
+    assertAvailable();
+    if (temporary) throw new Error('A temporary history is already active');
+    const scope = { ids: new Set(ids), entries: new WeakSet() };
+    if (active && scope.ids.has(active.id)) commit();
+    temporary = scope;
+    return () => {
+      if (temporary !== scope) return;
+      temporary = null;
+      // The owner restores its snapshot. Cancelling a gesture here would
+      // write its preview value into the incoming document.
+      if (active && scope.ids.has(active.id)) active = null;
+      // A look or membership replay may hold these arrays across an await.
+      for (const stack of [past, future]) {
+        for (let i = stack.length - 1; i >= 0; --i) {
+          if (scope.entries.has(stack[i])) stack.splice(i, 1);
+        }
+      }
+      notify();
+    };
+  }
+
+  function remember(entry) {
+    past.push(entry);
+    if (temporary?.ids.has(entry.id)) {
+      temporary.entries.add(entry);
+      future = future.filter(item => !temporary.entries.has(item));
+    } else {
+      future = [];
+    }
+  }
+
   function begin(id, label = 'Transform') {
     admit();
     assertAvailable();
@@ -91,8 +127,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       settled({ operation: 'commit', id: entry.id, before: clone(entry.before), after: clone(after),
         beforeContext: clone(entry.beforeContext) });
       entry.afterContext = clone(captureContext(entry.id));
-      past.push(entry);
-      future = [];
+      remember(entry);
     }
     active = null;
     notify();
@@ -151,6 +186,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (active) throw new Error('Finish the active scene edit first');
     const entry = from.at(-1);
     if (!entry) return false;
+    if (temporary?.ids.has(entry.id) && !temporary.entries.has(entry)) return false;
     const previous = get(entry.id,entry[key]);
     const next=restoreHistory(entry.id,entry[key==='before'?'historyBefore':'historyAfter']??entry[key]);
     const result = put(entry.id, next);
@@ -200,9 +236,8 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       throw new Error(`Applied scene edit "${label}" does not match target "${id}"`);
     }
     if (JSON.stringify(checkedBefore) === JSON.stringify(checkedAfter)) return false;
-    past.push({ id, label, before: checkedBefore, after: checkedAfter,historyBefore:captureHistory(id,checkedBefore),historyAfter:captureHistory(id,checkedAfter),
+    remember({ id, label, before: checkedBefore, after: checkedAfter,historyBefore:captureHistory(id,checkedBefore),historyAfter:captureHistory(id,checkedAfter),
       beforeContext: null, afterContext: clone(captureContext(id)) });
-    future = [];
     notify();
     return true;
   }
@@ -238,7 +273,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   return {
-    begin, preview, commit, cancel, apply, applySettled, state, isSettling:()=>Boolean(settling), waitForReplay, hasHistoryEntry, subscribe,
+    begin, preview, commit, cancel, apply, applySettled, temporaryHistory, state, isSettling:()=>Boolean(settling), waitForReplay, hasHistoryEntry, subscribe,
     register(id, target) {
       if (!id.startsWith('@') || targets.has(id)) throw new Error('Duplicate or invalid edit target');
       if (!target || typeof target.read !== 'function' || typeof target.write !== 'function') {

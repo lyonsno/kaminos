@@ -3423,7 +3423,7 @@ import {installNotes} from './notes-panel.mjs';
 import {installViewPie} from './view-navigation-pie.mjs';
 import {installExperimentWorkspace} from './experiment-workspace.mjs';
 import {createSceneEnvironmentState,experimentEnvironment} from './scene-environment-state.mjs';
-import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
+import {ENVIRONMENT_CONTROL_FIELDS,ENVIRONMENT_LEGACY_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './workbench-scene-host.mjs';
@@ -10683,7 +10683,11 @@ const HDR_ENVS = SCENE_HDR_PRESETS;
 const sceneAO=createSceneAOState();
 let sceneAOControls=null;
 sceneAO.subscribe(applySceneAOParameters);
-const sceneEnvironment=createSceneEnvironmentState({presets:HDR_ENVS});
+const sceneEnvironment=createSceneEnvironmentState({
+  presets:HDR_ENVS,
+  retainControls:()=>scenePlacementTools?.edits.temporaryHistory(
+    Object.values(ENVIRONMENT_LEGACY_FIELDS).map(id=>`@parameter:${id}`)),
+});
 sceneEnvironment.subscribe(applyEnvironmentParameters);
 let neutralEnvironmentMap;
 const sceneAppearanceResources=createSceneAppearanceResources({THREE,readScene:()=>scene,readRenderer:()=>renderer,readPMREM:()=>pmremGenerator,

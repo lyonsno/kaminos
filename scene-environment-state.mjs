@@ -21,7 +21,7 @@ export function normalizeEnvironmentRecipes(presets,recipes={}){
 }
 // Accepted authored values are independent of controls, renderer resources and
 // async HDR decoding. The latter consumes this state at actual publication.
-export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
+export function createSceneEnvironmentState({presets,defaultName='studio',retainControls}={}){
  const catalog=structuredClone(presets),listeners=new Set();
  let snapshot,comparison=null;
  // Hosts without membership notifications must return the borrowed recipes
@@ -54,6 +54,7 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
   applyLook(look){return api.restoreDocument({...look,recipes:api.readSettings().recipes});},
   retain(available=()=>true,returnMap=()=>{}){
    if(comparison)throw Error('Lighting is already in use by a comparison');
+   const releaseControls=retainControls?.();
    const before=snapshot;
    const active=()=>comparison?.release===release;
    function release(){
@@ -61,10 +62,11 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
     comparison=null;
     const changed=snapshot.name!==before.name;
     snapshot=before;
+    releaseControls?.();
     for(const listener of listeners)listener(snapshot);
     if(changed)return returnMap(before.name??defaultName);
    }
-   comparison={before,available,release};
+   comparison={before,available,release,releaseControls};
    return {active,release};
   },
   subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
@@ -87,7 +89,9 @@ export function createSceneEnvironmentState({presets,defaultName='studio'}={}){
    const name=value.name||defaultName,recipes=normalizeEnvironmentRecipes(catalog,value.recipes);
    const next=normalizeEnvironmentRecipe(catalog,name,{...value,exposure:value.exposure??1.5,intensity:value.intensity??1,rotation:value.rotation??0});
    const showBackground=value.showBackground??false;if(typeof showBackground!=='boolean')throw Error('Invalid environment background visibility');
+   const borrowed=comparison;
    comparison=null;
+   borrowed?.releaseControls?.();
    return publish(name,next,showBackground,{...recipes,[name]:next});
   },
  };

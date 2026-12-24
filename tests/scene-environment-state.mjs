@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {createSceneEdits} from '../scene-edit-session.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createSceneEnvironmentState} from '../scene-environment-state.mjs';
@@ -36,4 +37,75 @@ test('UI admits edits to the same owner; drafts and invalid text never become sa
  document.activeElement=null;state.patch({intensity:7.345678});assert.equal(input.value,'7.345678');assert.ok(Number(input.max)>=7.345678);
  const show=document.getElementById(ENVIRONMENT_CONTROL_FIELDS.showBackground);show.checked=false;show.fire('change');assert.equal(state.read().showBackground,false);assert.equal(document.getElementById('blur-row').style.display,'none');
  const before=state.read();ui.dispose();input.value='3';input.fire('input');assert.equal(state.read(),before);
+});
+
+// Exercise both lifetimes through the same edit targets as the authoring panel.
+function rooms(hasStudio){
+ const edits=createSceneEdits({});
+ const state=createSceneEnvironmentState({presets,retainControls:()=>edits.temporaryHistory(['@intensity','@exposure'])});
+ for(const key of ['intensity','exposure'])edits.register('@'+key,{
+  read:()=>({value:state.read()[key]}),write:({value})=>state.patch({[key]:value}),check:value=>value,
+ });
+ let ao=true;
+ edits.register('@ao',{read:()=>({value:ao}),write:({value})=>{ao=value;},check:value=>value});
+ if(hasStudio){state.select('studio');state.patch({intensity:2.2});}
+ state.select('neutral');state.patch({intensity:1.6});
+ edits.apply('@intensity',{value:1.8});
+ const show=()=>{
+  const handle=state.retain();state.select('studio');state.patch({intensity:.7});return handle;
+ };
+ return {state,edits,show,ao:()=>ao};
+}
+
+for(const hasStudio of [false,true]){
+ test('comparison Undo stays with its own room, prior Studio '+hasStudio,()=>{
+  const {edits,state,show}=rooms(hasStudio);
+  const original=state.document(),borrow=show();
+  assert.equal(edits.undo(),false);
+  assert.equal(state.read().intensity,.7);
+  edits.apply('@intensity',{value:1.3});
+  assert.equal(edits.undo(),true);assert.equal(state.read().intensity,.7);
+  assert.equal(edits.redo(),true);assert.equal(state.read().intensity,1.3);
+  borrow.release();
+  assert.deepEqual(state.document(),original);
+  assert.equal(edits.undo(),true);assert.equal(state.read().intensity,1.6);
+  assert.equal(edits.redo(),true);assert.deepEqual(state.document(),original);
+  assert.equal(edits.redo(),false);
+ });
+
+ test('retiring a comparison for a look keeps unrelated edits and drops borrowed redo, prior Studio '+hasStudio,()=>{
+  const {edits,state,show,ao}=rooms(hasStudio);
+  const original=state.document(),borrow=show();
+  edits.apply('@intensity',{value:1.3});
+  edits.apply('@ao',{value:false});
+  edits.apply('@exposure',{value:2.6});
+  edits.undo();
+  state.applyLook({name:'neutral',intensity:1.08,exposure:1.1});
+  borrow.release();
+  assert.equal(state.read().intensity,1.08);
+  assert.equal(edits.redo(),false);
+  state.restoreDocument(original);
+  assert.equal(ao(),false);edits.undo();assert.equal(ao(),true);
+  edits.undo();assert.equal(state.read().intensity,1.6);
+  edits.redo();assert.deepEqual(state.document(),original);
+ });
+}
+
+test('borrowed controls preserve existing editor redo and cannot commit a gesture into the next room',()=>{
+ const {edits,state,show}=rooms(true);
+ edits.undo();
+ const borrow=show();edits.apply('@intensity',{value:1.3});
+ assert.equal(edits.redo(),false);
+ edits.begin('@exposure');edits.preview({value:2.3});borrow.release();
+ assert.equal(edits.state().active,null);assert.equal(edits.commit(),false);
+ assert.equal(edits.redo(),true);assert.equal(state.read().intensity,1.8);
+ assert.equal(state.read().exposure,1.5);
+});
+
+test('an editor gesture begun before borrowing completes in the editor',()=>{
+ const {edits,state,show}=rooms(false);
+ edits.begin('@intensity');edits.preview({value:2.1});
+ const borrow=show();assert.equal(edits.state().active,null);
+ borrow.release();assert.equal(state.read().intensity,2.1);
+ edits.undo();assert.equal(state.read().intensity,1.8);
 });
