@@ -41,7 +41,7 @@ function buildNavigationIndex(geometry) {
     jobs.set(id, {resolve, reject});
     const positionCopy = position.array.slice(), indexCopy = index?.array.slice() || null;
     try {
-      builder.postMessage({id, position: positionCopy, index: indexCopy,
+      builder.postMessage({id, position: positionCopy, normalized: position.normalized, index: indexCopy,
         groups: geometry.groups.map(({start, count, materialIndex}) => ({start, count, materialIndex}))},
       [positionCopy.buffer, indexCopy?.buffer].filter(Boolean));
     } catch (error) {

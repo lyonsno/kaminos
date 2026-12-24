@@ -36,6 +36,32 @@ async function exercise(indexed){
 }
 test('fallback index preserves grouped-material picking for indexed and nonindexed source triangles',async()=>{await exercise(true);await exercise(false);});
 
+async function exerciseNormalizedPositions(){
+ // Two objects under the same pixel. Integer coordinates are stored in
+ // normalized units, so indexing raw shorts would miss the whole front mesh.
+ const positions=[];
+ for(let i=0;i<32;i++){
+  const x=8192+i*512;
+  positions.push(x,8192,0, x+512,8192,0, x+256,24576,0);
+ }
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.BufferAttribute(new Int16Array(positions),3,true));
+ const front=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial());
+ const back=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());
+ const target=new THREE.Vector3(.5078125,.5,0);
+ const camera=new THREE.PerspectiveCamera(50,1,.1,100);
+ camera.position.copy(target);camera.position.z=5;camera.updateMatrixWorld(true);
+ back.position.copy(target);back.position.z=-3;back.updateMatrixWorld(true);
+ const ordinary={camera,workingScene:{objects:[{id:'front',object:front},{id:'back',object:back}],selection:{ids:[]}},visible:()=>true};
+ const input={ndc:{x:0,y:0},viewport:{width:100,height:100},camera:captureSceneWorkerCamera(camera,target)};
+ const pick=()=>pickSceneWorkerObject({THREE,ordinary,input});
+ try{
+  assert.equal(pick(),'front','unindexed selection');
+  await Promise.all([front,back].map(async mesh=>assert.deepEqual(await prepareNavigationGeometry(mesh),[true])));
+  assert.equal(pick(),'front','indexed selection must use normalized position coordinates');
+ }finally{for(const mesh of [front,back]){mesh.geometry.dispose();mesh.material.dispose();}}
+}
+
 test('actual committed navigation worker serialization preserves material groups and triangle identity',async()=>{
  const owned=new Set(),previous=globalThis.Worker;let rejectBuild=false;
  class BrowserWorker{
@@ -48,6 +74,6 @@ test('actual committed navigation worker serialization preserves material groups
   terminate(){return this.worker.terminate();}
  }
  globalThis.Worker=BrowserWorker;
- try{await exercise(true);await exercise(false);rejectBuild=true;await assert.rejects(()=>exercise(true),/navigation index preparation must succeed/);}
+ try{await exercise(true);await exercise(false);await exerciseNormalizedPositions();rejectBuild=true;await assert.rejects(()=>exercise(true),/navigation index preparation must succeed/);}
  finally{globalThis.Worker=previous;await Promise.all([...owned].map(w=>w.terminate()));}
 });
