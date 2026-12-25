@@ -20,3 +20,14 @@ checkComplete(good,'test');
 for(const change of [{evidence:{route:'fallback'}},{job:'old'},{sourceChanged:false},{trainingRows:2048},{mipWidths:[64]},{peak:0}]){
  assert.throws(()=>checkComplete({...good,...change},'test'));
 }
+const {directions}=await import('../tools/wet-grist.mjs');
+const guidePairs=mode=>directions(7531,192,mode);
+const fixed=guidePairs('front'),side=guidePairs('side');
+assert.equal(fixed.length,192*4);
+for(let i=0;i<fixed.length;i+=4){
+ assert.equal(fixed[i],0);assert.equal(fixed[i+1],0);
+ assert.ok(side[i]>.3&&side[i]<.4);assert.equal(side[i+1],0);
+ assert.equal(fixed[i+2],side[i+2]);assert.equal(fixed[i+3],side[i+3]);
+ assert.ok(Math.hypot(fixed[i+2],fixed[i+3])<1);
+}
+assert.throws(()=>guidePairs('typo'));
