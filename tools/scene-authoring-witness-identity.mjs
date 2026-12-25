@@ -14,11 +14,13 @@ export async function verifyAuthoringServer({ origin, repoRoot, fetch = globalTh
     throw new Error('Witness origin does not serve the requested checkout');
   }
   const hashes = {};
-  for (const name of ['index.html', 'serve.py', 'src/scene-persistence-core.js', 'src/scene-authoring.mjs', 'pages/volume-settings-preset.html']) {
+  for (const name of ['index.html', 'serve.py', 'src/scene-persistence-core.js', 'src/scene-authoring.mjs', 'volume-settings-preset.html']) {
+    // Saved scenes navigate to the flat URL even though the loader lives in pages/.
+    const localPath = name === 'volume-settings-preset.html' ? 'pages/' + name : name;
     const response = await fetch(new URL(`/${name}`, origin), { cache: 'no-store' });
     if (!response.ok) throw new Error(`Served source unavailable: ${name}`);
     const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-    const local = sha(await readFile(path.join(root, name)));
+    const local = sha(await readFile(path.join(root, localPath)));
     const served = sha(Buffer.from(await response.arrayBuffer()));
     if (local !== served) throw new Error(`Served source differs from reviewed checkout: ${name}`);
     hashes[name] = served;

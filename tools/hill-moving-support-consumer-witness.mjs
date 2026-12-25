@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,11 +23,15 @@ const WITNESS_SCHEMA =
   'kaminos.hill-moving-support-consumer-witness.v1';
 const PACKAGE_REPORT_SCHEMA =
   'lerms.hill-of-hills.analytic-impact-package-witness.v1';
-const HANDOFF_SOURCE_PATH = 'src/finger-fluid-analytic-impact-handoff.js';
-const BIG_PAPA_CORE_SOURCE_PATH = 'src/finger-fluid-webgpu-core.js';
+// The pinned revision predates src/. Keep its tree paths separate from
+// the current checkout paths used for the consumer digest.
+const PINNED_HANDOFF = 'finger-fluid-analytic-impact-handoff.js';
+const PINNED_CORE = 'finger-fluid-webgpu-core.js';
+const HANDOFF_SOURCE_PATH = 'src/' + PINNED_HANDOFF;
+const CORE_SOURCE_PATH = 'src/' + PINNED_CORE;
 const CONSUMER_SOURCE_PATHS = Object.freeze([
-  'src/finger-fluid-analytic-impact-handoff.js',
-  'src/finger-fluid-webgpu-core.js',
+  HANDOFF_SOURCE_PATH,
+  CORE_SOURCE_PATH,
   'tools/hill-moving-support-consumer-witness.mjs',
   'src/hill-moving-support-consumer.mjs',
 ]);
@@ -161,12 +166,31 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+export function movingSupportSourceIdentity() {
+  const revision = BIG_PAPA_MOVING_SUPPORT_REVISION;
+  run('git', ['merge-base', '--is-ancestor', revision, 'HEAD']);
+  const expectedHandoffBlobSha = run('git', ['rev-parse', revision + ':' + PINNED_HANDOFF]);
+  const effectiveHandoffBlobSha = run('git', ['hash-object', HANDOFF_SOURCE_PATH]);
+  if (effectiveHandoffBlobSha !== expectedHandoffBlobSha) {
+    throw new Error('effective Big Papa handoff source differs from the requested revision');
+  }
+  return {
+    consumerHead: run('git', ['rev-parse', 'HEAD']),
+    effectiveHandoffBlobSha,
+    baseBigPapaCoreBlobSha: run('git', ['rev-parse', revision + ':' + PINNED_CORE]),
+    composedConsumerCoreBlobSha: run('git', ['hash-object', CORE_SOURCE_PATH]),
+  };
+}
+
 let config;
-try {
-  config = parseArgs(process.argv.slice(2));
-} catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 2;
+if (process.argv[1] && existsSync(process.argv[1])
+    && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    config = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 2;
+  }
 }
 
 if (config) {
@@ -318,43 +342,9 @@ if (config) {
     };
 
     report.failurePhase = 'verify-big-papa-source';
-    run(
-      'git',
-      [
-        'merge-base',
-        '--is-ancestor',
-        config.expectedBigPapaRevision,
-        'HEAD',
-      ],
-    );
-    const consumerHead = run('git', ['rev-parse', 'HEAD']);
-    const expectedHandoffBlobSha = run(
-      'git',
-      [
-        'rev-parse',
-        `${config.expectedBigPapaRevision}:${HANDOFF_SOURCE_PATH}`,
-      ],
-    );
-    const effectiveHandoffBlobSha = run(
-      'git',
-      ['hash-object', HANDOFF_SOURCE_PATH],
-    );
-    if (effectiveHandoffBlobSha !== expectedHandoffBlobSha) {
-      throw new Error(
-        'effective Big Papa handoff source differs from the requested revision',
-      );
-    }
-    const baseBigPapaCoreBlobSha = run(
-      'git',
-      [
-        'rev-parse',
-        `${config.expectedBigPapaRevision}:${BIG_PAPA_CORE_SOURCE_PATH}`,
-      ],
-    );
-    const composedConsumerCoreBlobSha = run(
-      'git',
-      ['hash-object', BIG_PAPA_CORE_SOURCE_PATH],
-    );
+    const {
+      consumerHead, effectiveHandoffBlobSha, baseBigPapaCoreBlobSha, composedConsumerCoreBlobSha,
+    } = movingSupportSourceIdentity();
 
     report.effective = {
       hillPackageCoordinate: HILL_SUPPORT_PACKAGE_COORDINATE,
