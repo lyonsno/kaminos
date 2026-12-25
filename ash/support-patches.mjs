@@ -1,3 +1,4 @@
+import {planLandingBanks} from './landing-history.mjs';
 import {partitionCut,strokePackingRate} from './packing.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
@@ -423,9 +424,9 @@ export function createFlumpf({
     };
   }
 
-  function landOnFootprint(hit, parcel, capacity) {
+  function landOnFootprint(hit, parcel, capacity, target) {
     const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity);
+    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity,target);
     const ratio=(parcel.closed??0)/parcel.volume;
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
@@ -526,9 +527,6 @@ export function createFlumpf({
         group={room:hit.surface.landingRoom(hit.cell),volume:0,first:landing};
         groups.set(hit.cell,group);
       }else if(hit.cell.contour?.fraction<1){
-        // Visibility around a slot tip is not transitive. Only when
-        // several grains hit one clipped cell do we need a spatial
-        // order to resolve competing groups on its intact metal.
         (group.hits??=[group.first]).push(landing);
       }
       group.volume+=parcel.volume;
@@ -536,17 +534,14 @@ export function createFlumpf({
     const firstSpill=airborne.length;
     for (const landing of landings) {
       const group=groups?.get(landing.hit.cell);
-      if(group?.hits && group.first===landing){
-        group.hits.sort((a,b)=>a.hit.x-b.hit.x || a.hit.z-b.hit.z);
-        group.index=0;
-      }
-      const {hit,parcel}=group?.hits ? group.hits[group.index++] : landing;
+      if(group?.hits && group.room>0 && group.first===landing)planLandingBanks(group.hits);
+      const {hit,parcel}=landing;
       if (hit.support === 'rail') {
         landed += landOnRail(hit, parcel);
       } else if (hit.support === 'footprint') {
         const capacity=group && group.volume>group.room ? parcel.volume*(group.room/group.volume)
           : group ? parcel.volume : undefined;
-        landed += landOnFootprint(hit, parcel, capacity);
+        landed += landOnFootprint(hit, parcel, capacity, landing.target);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
         if (history && parcel.fromScrape) markLip(hit,parcel);

@@ -119,23 +119,36 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
         for(let i=Math.floor(Math.min(...u));i<Math.max(...u);i++)account(i,j);
     }
   }
-  const debits=new Map(),pressed=new Set();
+  const debits=new Map(),pressed=new Set(),retired=new Set();
   const fraction=layer=>layer.total ? Math.min(1,layer.cut/layer.total) : 0;
   for(const [bank,{cell,live,bed,top}] of loads){
-    const fixed=Math.max(0,bank.weight-bank.live);
+    const fixed=bank.fixed;
     const oldCut=fixed*fraction(bed),freshCut=bank.live*fraction(live);
     if(!oldCut && !freshCut)continue;
     // Closed pore volume follows the layer supplying the cut. A remote
     // loose trace cannot absorb the load on an already compacted bed.
     const old=pack(cell,fixed,oldCut,bank.bedClosed);
     const fresh=pack(cell,bank.live,freshCut,bank.liveClosed);
-    bank.bedClosed=Math.max(0,bank.bedClosed+old.collapsed-old.carried);
-    bank.weight=(fixed-oldCut)+(bank.live-freshCut);
-    if(freshCut && bank.weight>0){
-      bank.bedClosed+=Math.max(0,bank.liveClosed+fresh.collapsed-fresh.carried);
+    bank.fixed=fixed-oldCut;
+    if(fixed && !bank.fixed){
+      // A distant fresh deposit may still be growing in this bank.
+      // Retire the old shape independently, including its press history.
+      retired.add(bank);
+      delete bank.bed;
+      bank.bedClosed=0;
+    }else bank.bedClosed=Math.max(0,bank.bedClosed+old.collapsed-old.carried);
+    if(freshCut){
+      const left=bank.live-freshCut;
+      if(left){
+        bank.fixed+=left;
+        bank.bedClosed+=Math.max(0,bank.liveClosed+fresh.collapsed-fresh.carried);
+        pressed.add(bank);
+      }
+      if(!left)delete bank.gain;
       bank.liveClosed=0;
-      pressed.add(bank);
+      bank.live=0;
     }
+    bank.weight=bank.fixed+bank.live;
     if(!debits.has(cell))debits.set(cell,{removed:0,cutTop:-Infinity,collapsed:0,carried:0});
     const debit=debits.get(cell);
     debit.removed+=oldCut+freshCut;
@@ -156,7 +169,7 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
       profile.fix(p,pressed);
     }
   }
-  for(const bank of pressed){bank.live=0;delete bank.gain;}
+  for(const bank of pressed)delete bank.gain;
 
   // Hold the removal at its actual coordinates. The upper bound on a
   // surviving fragment is the sole height plus any new local thickness.
@@ -178,5 +191,31 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose,pack
       (imprint.refilledCuts??=[])[k]=cuts.map(c=>c.planes ? c : {...c,planes});
     }
   }
+  // A shoulder can be cut on a different sheet from its source. Drop
+  // the optical trace along with the physical ceiling wherever the last
+  // owner ran out. Do this before a later press can reuse its storage.
+  function retireSamples(imprint,cutMask){
+    let changed=false;
+    for(const [k,owners] of imprint.support.entries()){
+      if(!owners)continue;
+      for(const bank of owners){
+        if(!bank.fixed || (retired.has(bank) && !(cutMask & (1<<k))))owners.delete(bank);
+      }
+      if(owners.size)continue;
+      changed=true;
+      delete imprint.support[k];
+      delete imprint.refilledCuts?.[k];
+      imprint.ceilings[k]=Infinity;
+      imprint.worked[k]=imprint.relief[k]=0;
+      if(imprint.shear)imprint.shear[2*k]=imprint.shear[2*k+1]=0;
+    }
+    return changed && !imprint.support.some(Boolean) && !imprint.worked.some(Boolean);
+  }
+  for(const cell of sheets){
+    cell.marks?.forEach((mark,part)=>{
+      if(mark && !edits.get(cell)?.[part] && retireSamples(mark.imprint,0))cell.marks[part]=null;
+    });
+  }
+  for(const {result} of touched)result.expired=retireSamples(result.imprint,result.cutMask);
   return debits;
 }
