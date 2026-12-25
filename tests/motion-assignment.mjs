@@ -20,7 +20,7 @@ const document = controlDocument();
 document.createElement = () => new AssignmentElement(document);
 const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I,tail:[0,1,0]}];
 const base={status:'completed',route:'unimate.text-to-motion.webgpu-local.v0',textEncoder:'browser T5',cooperative:true,controllerNorm:'valid-joints',assetCondSha256:'d'.repeat(64),frames:3,joints:1,skeleton:{fps:30,jointNames:['pelvis'],parents:[-1]},positions:[0,.2,0,0,.2,1,0,.2,2],localRotations:[1,0,0,0,1,0,0,0,1,0,0,0]};
-async function fixture({samePrompt=false,plain=false}={}){
+async function fixture({samePrompt=false,plain=false,inspector=false}={}){
  const rows=await Promise.all(['initial','A','B'].map((prompt,i)=>sessionMotions.add({...base,prompt:samePrompt?'A cat walks forward.':prompt,seed:12+i})));
  const choices=rows.map(r=>({id:r.id,label:r.motion.prompt,motion:r.motion.prompt+'.json',motion_sha256:r.id,motion_data:r.text}));
  // Loading pretty-printed JSON pins the file bytes. The workspace computes a
@@ -39,9 +39,11 @@ async function fixture({samePrompt=false,plain=false}={}){
    ??(request.motion_sha256===choices[0].motion_sha256?rows[0]:sessionMotions.get(request.motion_sha256));if(held!==null&&row.motion.prompt===held)await new Promise(resolve=>{release=resolve;});
   return {manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:row.motion,source:{motionSha256:request.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}};
  };
- const entry=await createWalkingCreature({host:{controls:{document},scene:{open:async()=>session}},inputs:{motion_generation:plain?undefined:{},motion:choices[0].motion,motion_data:choices[0].motion_data,motion_sha256:choices[0].motion_sha256,motions:samePrompt?[]:choices,blend_frames:0}},{publishInspector:false,mountProperties:options=>{save=options.save;return {properties:document.createElement(),update(){},dispose(){}};},loadSources});
- entry.mount({root:document.createElement(),invoke:(name,input)=>entry.operations[name](input)});
- return {entry,rows,loadSources,hold(prompt){held=prompt;},release(){release();},async saved(){let blob;const original=URL.createObjectURL;URL.createObjectURL=value=>{blob=value;return 'blob:test';};try{save(entry.read().recipe);return JSON.parse(await blob.text());}finally{URL.createObjectURL=original;}}};
+ const entry=await createWalkingCreature({host:{controls:{document},scene:{open:async()=>session}},inputs:{motion_generation:plain?undefined:{},motion:choices[0].motion,motion_data:choices[0].motion_data,motion_sha256:choices[0].motion_sha256,motions:samePrompt?[]:choices,blend_frames:0}},{publishInspector:false,mountProperties:inspector?undefined:options=>{save=options.save;return {properties:document.createElement(),update(){},dispose(){}};},loadSources});
+ const root=document.createElement();
+ entry.mount({root,invoke:(name,input)=>entry.operations[name](input)});
+ const open=inputs=>createWalkingCreature({host:{controls:{document},scene:{open:async()=>session}},inputs},{publishInspector:false,loadSources});
+ return {entry,rows,loadSources,root,open,hold(prompt){held=prompt;},release(){release();},async saved(){let blob;const original=URL.createObjectURL;URL.createObjectURL=value=>{blob=value;return 'blob:test';};try{save(entry.read().recipe);return JSON.parse(await blob.text());}finally{URL.createObjectURL=original;}}};
 }
 test('superseded assignment cannot change winner, playback or saved clip',async()=>{
  const f=await fixture();try{f.hold('A');const older=f.entry.operations.assignMotion({id:f.rows[1].id});await f.entry.operations.assignMotion({id:f.rows[2].id});f.entry.operations.seek({frame:1});f.release();const result=await older;
@@ -102,6 +104,85 @@ test('preview does not overwrite the assigned walk or its ongoing or held journe
   assert.equal(f.entry.read().source.motionSha256,f.rows[2].id);
   const invalid=structuredClone(held);invalid.held_wander.sourceKey='another walk';
   await assert.rejects(prepareWalkingSetup(invalid,{loadSources:f.loadSources}),/source identity/);
+ }finally{await f.entry.dispose();}
+});
+
+for(const pauseFirst of [false,true])test('Standalone audition keeps the assigned step through Restore and reopen, paused first = '+pauseFirst,async()=>{
+ const f=await fixture(),op=f.entry.operations;
+ let opened;
+ try{
+  await op.assignMotion({id:f.rows[1].id});
+  await op.action({kind:'wander'});op.pause();op.advance({seconds:.055});
+  const {motion,area}=op.saveSetup().wander;
+  assert.ok(motion.elapsed>0);
+  if(pauseFirst)await op.action({kind:'preview'});
+  await op.previewMotion({id:f.rows[2].id});op.pause();
+  const held=await f.saved();
+  assert.deepEqual(held.held_wander,motion);
+  assert.deepEqual(held.held_wander_area,area);
+  assert.equal(held.motion_sha256,f.rows[1].id);
+  await op.restoreMotion();await op.restoreMotion();
+  assert.deepEqual(op.saveSetup().held_wander,motion);
+  opened=await f.open(held);
+  await opened.operations.action({kind:'wander'});opened.operations.pause();
+  assert.deepEqual(opened.operations.saveSetup().wander.motion,motion);
+  opened.operations.advance({seconds:.01});
+  assert.ok(opened.operations.saveSetup().wander.motion.elapsed>motion.elapsed);
+ }finally{await opened?.dispose();await f.entry.dispose();}
+});
+
+for(const action of ['preview','wander'])test('A broken held area cannot replace the current '+action+' setup',async()=>{
+ const f=await fixture(),op=f.entry.operations;
+ try{
+  await op.action({kind:'wander'});await op.action({kind:'preview'});
+  const bad=await f.saved();bad.action=action;bad.held_wander_area.scale[0]=-1;
+  await assert.rejects(prepareWalkingSetup(bad,{loadSources:f.loadSources}),/transform or scale/);
+ }finally{await f.entry.dispose();}
+});
+
+test('Reimport after reopening with a new assignment reuses the original file, even with a different file digest',async()=>{
+ const f=await fixture({samePrompt:true});
+ let opened;
+ try{
+  await f.entry.operations.assignMotion({id:f.rows[1].id});
+  const saved=await f.saved(),file=saved.motions[0];
+  assert.notEqual(file.motion_sha256,f.rows[0].id);
+  opened=await f.open(saved);
+  await opened.operations.previewMotion({id:f.rows[0].id});opened.operations.pause();
+  assert.equal(opened.read().motion.id,file.id);
+  assert.equal(opened.operations.saveSetup().motion_sha256,f.rows[1].id);
+  await opened.operations.assignMotion({id:f.rows[0].id});opened.operations.pause();
+  const second=opened.operations.saveSetup();
+  assert.equal(second.motion_sha256,file.motion_sha256);
+  assert.equal(second.motion_data,file.motion_data);
+  assert.equal(second.motions.length,2);
+ }finally{await opened?.dispose();await f.entry.dispose();}
+});
+
+test('Preview and saved motion remain distinguishable in the mounted inspector',async()=>{
+ const f=await fixture({samePrompt:true,inspector:true}),op=f.entry.operations;
+ try{
+  await op.assignMotion({id:f.rows[1].id});
+  await op.previewMotion({id:f.rows[0].id});op.pause();
+  const nodes=n=>[n,...n.children.flatMap(nodes)];
+  const note=nodes(f.root).find(n=>n['aria-label']==='Motion assignment');
+  assert.ok(note&&!note.hidden);
+  assert.match(note.textContent,/Preview.*seed 12.*[Ss]av.*seed 13/s);
+  await op.restoreMotion();
+  assert.ok(note.hidden);
+ }finally{await f.entry.dispose();}
+});
+
+test('A conflicting assigned choice cannot poison the next save in either editor',async()=>{
+ const f=await fixture();
+ try{
+  const source=await f.saved();
+  for(const change of [{motion_data:'{}'},{seed:111},{prompt:'wrong prompt'},{prefix:'bad.json',prefix_sha256:'c'.repeat(64)}]){
+   const creature=structuredClone(source);Object.assign(creature.motions[0],change);
+   const deps={loadSources:f.loadSources};
+   await assert.rejects(prepareWalkingSetup(creature,deps),/assigned motion/i);
+   await assert.rejects(openLivingSetup({...deps,inputs:{actors:[{id:'a',label:'Cat',creature}]},entry:{open(){assert.fail('The room must survive a bad setup');}}}),/assigned motion/i);
+  }
  }finally{await f.entry.dispose();}
 });
 

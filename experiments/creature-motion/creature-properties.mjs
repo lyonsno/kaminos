@@ -17,6 +17,8 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  const casts=[...new Map(skins.map(c=>[c.cast,c])).values()];
  const cast=select('Cast',casts.map(c=>[c.cast,c.label]));cast.hidden=!casts.length;
  const motion=select('Motion',initial.motions.map(c=>[c.id,c.label]));motion.hidden=!initial.motions.length;
+ const assignment=el('p');assignment.setAttribute('role','status');assignment.setAttribute('aria-label','Motion assignment');
+ assignment.style.cssText='margin:0;white-space:pre-line;overflow-wrap:anywhere;color:#ffd58a';properties.append(assignment);
  const mode=select('Playback',[['source','One pass'],['cycle','Repeat · straight travel'],['path','Follow curved path']]);
  const travel=el('p');travel.style.cssText='margin:0;color:#a5b7bd;font-size:11px';properties.append(travel);
  // Attention: what the creature is looking at and why, plus recent looks.
@@ -83,6 +85,10 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
    if(key!==lastVariants){for(const child of [...attachment.children])child.remove();for(const c of variants){const o=el('option',c.attachmentLabel??c.attachment);o.value=c.attachment;attachment.append(o);}lastVariants=key;}attachment.value=s.current.attachment;
   }
   const nextKey=JSON.stringify(r.motions.map(c=>[c.id,c.label]));if(nextKey!==motionKey){motionKey=nextKey;for(const child of [...motion.children])child.remove();for(const c of r.motions){const o=el('option',c.label);o.value=c.id;motion.append(o);}motion.hidden=!r.motions.length;}motion.value=r.motion?.id??'';mode.value=r.mode;
+  const saved=r.assignedMotion&&r.motions.find(c=>c.id===r.assignedMotion.id);
+  assignment.hidden=!saved||saved.id===r.motion?.id;
+  const message=assignment.hidden?'':'Previewing '+r.motion.label+'\nSave keeps '+saved.label;
+  if(assignment.textContent!==message)assignment.textContent=message;
   travel.hidden=r.mode!=='path';travel.textContent=r.pathGuide?`Radius ${r.pathGuide.radius} · ${r.pathGuide.sourceDistance.toFixed(3)} scene units per cycle · source-paced travel`:'';
   const a=r.attention;attentionBox.hidden=!a;
   if(a){
