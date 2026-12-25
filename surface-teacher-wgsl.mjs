@@ -173,4 +173,3 @@ export const SURFACE_TEACHER_FILTER_WGSL=/* wgsl */`
  textureStore(output,pixel,vec4<f32>(sum/max(weights,1e-12),c.a));
 }
 `;
-

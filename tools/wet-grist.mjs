@@ -6,8 +6,6 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {SurfaceMaterialTeacher} from '../surface-material-teacher.mjs';
-import {withKaminosGpu,withGpuErrorScopes} from './shader-herder.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const files={
@@ -47,10 +45,15 @@ export function directions(seed,n,mode='mixed'){
  }
  return new Float32Array(data);
 }
-async function trace(root,option,dest){
- const fixed=option==='--fixed-views',out=fixed?dest:option;
+async function trace(args){
+ const fixed=args.length===3&&args[1]==='--fixed-views';
+ const root=args[0],out=args.at(-1);
+ if((args.length!==2&&!fixed)||!root||!out||root.startsWith('-')||out.startsWith('-'))throw Error('Expected source [--fixed-views] destination');
+ if(path.resolve(root)===path.resolve(out))throw Error('Source and destination coincide');
  const r={job:process.env.GREENROOM_JOB_ID,status:'running',phase:'admission',root:process.cwd(),input:root,files,outputs:{},peak:0,mipWidths:[]};
  await fs.mkdir(out,{recursive:true});
+ if(await fs.realpath(out)===await fs.realpath(root).catch(()=>null)||(await fs.readdir(out)).length)throw Error('A fresh output directory is required');
+ await fs.writeFile(path.join(out,'report.json'),JSON.stringify(r),{flag:'wx'});
  const publish=async()=>{await fs.writeFile(path.join(out,'report.part'),JSON.stringify(r,null,2));await fs.rename(path.join(out,'report.part'),path.join(out,'report.json'));};
  await publish();
  const save=async(name,bytes)=>{
@@ -59,6 +62,9 @@ async function trace(root,option,dest){
  };
  try{
   if(!r.job)throw Error('Greenroom admission required');
+  r.phase='dependencies';await publish();
+  const {withKaminosGpu,withGpuErrorScopes}=await import('./shader-herder.mjs');
+  const {SurfaceMaterialTeacher}=await import('../surface-material-teacher.mjs');
   r.phase='source';r.commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   const read=async name=>{const b=await fs.readFile(path.join(root,name));if(sha(b)!==files[name])throw Error('Wrong captured '+name);return b;};
   const src=JSON.parse(await read('source.json'));
@@ -139,4 +145,4 @@ async function trace(root,option,dest){
   r.phase='complete';r.status='completed';
  }catch(e){r.error=e.stack;r.status='failed';throw e;}finally{await publish();}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await trace(...process.argv.slice(2));
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await trace(process.argv.slice(2));

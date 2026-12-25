@@ -1,13 +1,13 @@
 from pathlib import Path
 import hashlib
 import json
-import numpy as np
 
 SOURCE_JOB='96f1adc0c368'
 SOURCE_SHA='c2ea7725cb60eb2448ec02d4ff486591f0f20b55b2d960ee6610738e49ab7424'
-WIDTHS=np.array([64,32,16,8,4,2])
-OFFSETS=np.array([0,64,96,112,120,124])
+WIDTHS=[64,32,16,8,4,2]
+OFFSETS=[0,64,96,112,120,124]
 def convert(raw,label):
+    import numpy as np
     if raw.shape!=(len(label),8) or label.shape[1]!=3 or (label<0).any():
         raise ValueError('Invalid training rows')
     radii=np.stack([np.sum(raw[:,start:start+2]**2,axis=1) for start in (2,4)],axis=1)
@@ -15,10 +15,10 @@ def convert(raw,label):
         raise ValueError('Outside captured ray or footprint domain')
     z=np.sqrt(1-radii)
     levels=np.floor(raw[:,6]+.5).astype(int)
-    w=WIDTHS[levels]
+    w=np.asarray(WIDTHS)[levels]
     # The captured float32 stream includes 1.0. The live decoder samples fract(uv).
     xy=np.floor(np.remainder(raw[:,:2],1)*w[:,None])
-    xy[:,0]+=OFFSETS[levels]
+    xy[:,0]+=np.asarray(OFFSETS)[levels]
     result=np.empty_like(raw)
     result[:,:2]=(xy+.5)/128
     result[:,2:4]=-raw[:,2:4]
@@ -32,13 +32,24 @@ def json_out(path,data):
     temp.write_text(json.dumps(data,indent=2)+'\n')
     temp.replace(path)
 
-def check(r,job):
-    e=r.get('evidence',{})
-    if (not job or r.get('job')!=job or r.get('status')!='completed' or r.get('phase')!='complete' or
-        r.get('files',{}).get('source.json')!=SOURCE_SHA or r.get('mipWidths')!=WIDTHS.tolist() or
-        r.get('trainingRows')!=2048000 or not r.get('sourceChanged') or r.get('bounces')!=3 or
-        r.get('guide')!=dict(train=128,test=64,samples=16,bounces=1) or e.get('route')!='hardware' or
-        e['adapterInfo']['isFallbackAdapter'] or e['adapterInfo']['vendor']!='apple'):
+def check(r,job,*,fixed=False):
+    def obj(v):return v if isinstance(v,dict) else {}
+    def matches(raw,expected):
+        return all(type(obj(raw).get(k)) is type(v) and raw[k]==v for k,v in expected.items())
+    r=obj(r)
+    e=obj(r.get('evidence'))
+    guide=dict(train=128,test=64,samples=16,bounces=1)
+    cap=dict(tileSize=1,referenceHeight=.32033283551458913,resolution=64)
+    if (not job or not matches(r,dict(job=job,status='completed',phase='complete')) or
+        obj(r.get('files')).get('source.json')!=SOURCE_SHA or r.get('mipWidths')!=WIDTHS or
+        not all(type(n) is int for n in r['mipWidths']) or not matches(r.get('cap'),cap) or
+        not matches(r.get('guide'),guide) or e.get('route')!='hardware' or
+        not matches(e.get('adapterInfo'),dict(vendor='apple',isFallbackAdapter=False))):
+        raise ValueError('Wrong or incomplete wet Grist capture, hardware or sampling settings')
+    if fixed:
+        if r.get('viewModes')!=['front','side']:raise ValueError('Missing fixed capture views')
+    elif (r.get('viewModes',['mixed'])!=['mixed'] or
+          not matches(r,dict(bounces=3,sourceChanged=True,trainingRows=2048000,trainingSamples=8,heldoutSamples=32))):
         raise ValueError('Wrong or incomplete wet Grist transport')
     return r
 
@@ -76,6 +87,7 @@ def fit_guide(y,v,l,steps,flat=False):
     return p*scale
 
 def check_views(front,side):
+    import numpy as np
     if (front.shape!=(192,4) or side.shape!=front.shape or np.any(front[:,:2]) or
         np.any(side[:,1]) or not np.allclose(side[:,0],.3420201433) or
         not np.array_equal(front[:,2:],side[:,2:]) or (np.sum(front[:,2:]**2,axis=1)>=1).any()):
@@ -83,17 +95,11 @@ def check_views(front,side):
 
 def fit(capture,job,out,report,publish,*,fixed=False):
     import os,subprocess
+    import numpy as np
     if not os.getenv('GREENROOM_JOB_ID'):raise RuntimeError('Greenroom admission required')
     report.update(commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),capture=str(capture))
     r=json.loads((capture/'report.json').read_bytes())
-    if fixed:
-        if (not job or r.get('job')!=job or r.get('status')!='completed' or r.get('phase')!='complete' or
-            r.get('files',{}).get('source.json')!=SOURCE_SHA or r.get('mipWidths')!=WIDTHS.tolist() or
-            r.get('viewModes')!=['front','side'] or r.get('guide')!=dict(train=128,test=64,samples=16,bounces=1)
-            or r['evidence']['route']!='hardware' or r['evidence']['adapterInfo']['vendor']!='apple'
-            or r['evidence']['adapterInfo']['isFallbackAdapter'] is not False):
-            raise ValueError('Wrong or incomplete fixed view capture')
-    else:check(r,job)
+    check(r,job,fixed=fixed)
     dry=Path(r['input'])
     def sha(b):return hashlib.sha256(b).hexdigest()
     def data(name,n,*,original=False):
@@ -106,7 +112,6 @@ def fit(capture,job,out,report,publish,*,fixed=False):
     wet=sha((capture/'wet.json').read_bytes())
     if wet!=r['outputs']['wet.json']['sha256'] or wet==SOURCE_SHA:raise ValueError('Expected wet specimen')
     import mlx.core as mx
-    import mlx.nn as nn
     import mlx.optimizers as optim
     from neural_appearance_mlx import Appearance,appearance_response_loss,appearance_learning_rate
     from fitted_reflectance import response
@@ -204,13 +209,24 @@ def fit(capture,job,out,report,publish,*,fixed=False):
 
 if __name__=='__main__':
     import sys,os,traceback
-    out=Path(sys.argv[-1]);out.mkdir(exist_ok=True,parents=True)
+    args=sys.argv[1:]
+    fixed=len(args)==4 and args[2]=='--fixed-views'
+    if (len(args)!=3 and not fixed) or any(not a or a.startswith('-') for a in (args[0],args[1],args[-1])):
+        raise SystemExit('Expected capture job [--fixed-views] destination')
+    source=Path(args[0])
+    out=Path(args[-1])
+    if out.resolve()==source.resolve():raise SystemExit('Source and destination coincide')
+    out.mkdir(exist_ok=True,parents=True)
+    if any(out.iterdir()):raise SystemExit('A fresh output directory is required')
     report=dict(phase='admission',status='running',job=os.getenv('GREENROOM_JOB_ID'))
     def publish():json_out(out/'report.json',report)
-    publish()
+    with (out/'report.json').open('x') as f:json.dump(report,f)
     try:
-        if len(sys.argv)!=4 and not (len(sys.argv)==5 and sys.argv[3]=='--fixed-views'):raise ValueError('Expected capture, job, optional --fixed-views and destination')
-        fit(Path(sys.argv[1]),sys.argv[2],out,report,publish,fixed=len(sys.argv)==5)
+        if not report['job']:raise RuntimeError('Greenroom admission required')
+        report['phase']='dependencies'
+        import numpy
+        report['phase']='source'
+        fit(source,args[1],out,report,publish,fixed=fixed)
     except BaseException:
         report.update(status='failed',error=traceback.format_exc())
         raise
