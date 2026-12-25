@@ -137,6 +137,74 @@ test('uniform spark capsules have finite nonnegative unit optical weight at zero
   }
  });
 });
+test('slice visibility reproduces the cumulative draw and switches safely on a held flame',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw})=>{
+  seed([ ...makeBirthRow({pos:[0,0,.35],pitch:.35,emission:[0,0,0]}),
+   ...makeBirthRow({pos:[0,0,-.35],pitch:.3}),...makeBirthRow({pos:[.1,0,0],pitch:.3}) ]);
+  const cfg={depthMode:1,depthSlices:7,depthScale:.5,shutterSteps:2,reactionEnabled:false};
+  await draw(0,cfg);await draw(1,cfg);
+  for(const change of [{},{shutterStyle:1},{shutterSteps:0,depthSlices:1},{shutterSteps:0,depthScale:1}]){
+   const s={...cfg,...change};
+   const reference=await draw(1,{...s,precomputeVisibility:false});
+   assert.ok(reference.some((v,i)=>i%4!==3&&v>0));
+   assert.equal(owner.read().depthField.precomputed,false);
+   const fast=await draw(1,s);
+   assert.equal(owner.read().depthField.precomputed,true);
+   assert.deepEqual(fast,reference);
+   assert.deepEqual(await draw(1,{...s,precomputeVisibility:false}),reference);
+  }
+  for(const change of [{depthMode:2},{detailStrength:.4}]){
+   await draw(1,{...cfg,...change});assert.equal(owner.read().depthField.precomputed,false);
+  }
+  await draw(1,{...cfg,debugView:1});assert.equal(owner.read().depthField,null);
+ },{velocity:[.07,0,0],transparent:true}));
+});
+
+test('shutter with tight support and thinning disabled draws both with and without travel',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw})=>{
+  seed(Array.from({length:16},()=>makeBirthRow({pitch:.15})).flat());
+  for(const shutterSteps of [2,0]){
+   const pixels=await withGpuErrorScopes(device,'tight support on the smoke pass only',()=>draw(0,{
+    depthMode:1,shutterSteps,shutterFraction:.5,tightSupportCutoff:.1,overdrawTargetPx:10,overdrawThinStrength:0,
+   }));
+   assert.ok(pixels.some((x,i)=>i%4!==3&&x>0));
+  }
+ }));
+});
+
+test('dim trail suppression fades intrinsic emission while leaving the current smoke image and history intact',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw})=>{
+  seed(makeBirthRow({pos:[-.35,0,0],pitch:.12,emission:[0,.5,0],scattered:[.2,0,0]}));
+  const cfg={shutterSteps:2,shutterWidths:4,flow:1,gain:1,scatteredGain:1,reactionEnabled:false,depthMode:1};
+  await draw(0,cfg);await draw(1,cfg);const light=await draw(2,cfg);
+  const before=(await owner.sample()).records;
+  const suppressed=await draw(2,{...cfg,shutterCutoffMicro:600000});
+  const faded=await draw(2,{...cfg,shutterCutoffMicro:250000,shutterFadeMicro:500000});
+  const green=p=>p.reduce((sum,x,i)=>i%4===1?sum+x:sum,0);
+  assert.ok(green(light)>green(faded)&&green(faded)>green(suppressed),'adjustable rolloff changes the moving green trail');
+  assert.deepEqual(suppressed,await draw(2,{...cfg,gain:0}),'smoke and scattered light remain');
+  assert.ok(suppressed.some((x,i)=>i%4===3&&x>0));
+  assert.deepEqual(await draw(2,{...cfg,shutterCutoffMicro:1}),light);
+  assert.deepEqual(await draw(2,cfg),light);
+  assert.deepEqual((await owner.sample()).records,before);
+  const sampled={...cfg,shutterSteps:0,shutterFraction:.5};
+  assert.deepEqual(await draw(2,sampled),await draw(2,{...sampled,shutterCutoffMicro:600000}));
+ },{width:64,velocity:[.16,0,0],transparent:true}));
+});
+
+test('dim trail cutoff protects a hot tail after the carrier goes dark',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw})=>{
+  seed(makeBirthRow({pitch:.18,emission:[1,0,0]}));
+  const cfg={shutterSteps:2,gain:1,shutterWidths:4,reactionEnabled:true};
+  await draw(0,cfg);await draw(1,cfg);const tail=await draw(2,cfg);
+  assert.equal((await owner.sample()).records[8],0);
+  assert.ok(tail.some((x,i)=>i%4===0&&x>0),'the oldest observation still shines');
+  assert.deepEqual(await draw(2,{...cfg,shutterCutoffMicro:500000}),tail);
+  const dark=await draw(2,{...cfg,shutterCutoffMicro:1500000});
+  assert.ok(!dark.some((x,i)=>i%4===0&&x>0));
+ },{state:[0,0,0,3],velocity:[.1,0,0],transparent:true}));
+});
+
 test('spark shutter changes the emission footprint without changing held material or smoke',async()=>{
  await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner})=>{
   seed(makeBirthRow({pos:[-.35,0,0],pitch:.12}));
@@ -434,6 +502,7 @@ test('Play-2 volumetric detail composes cleanly with grid extinction assist (fil
   try{
    seed(makeBirthRow({pos:[0,0,0],emission:[2.0,.8,.2],interval:1.0}));
    const smooth=await withGpuErrorScopes(device,'grid assist smooth',()=>draw(0,{depthMode:1,depthSlices:8,depthScale:1,fillExtinction:.8,detailStrength:0},{gridExtinction:field}));
+    assert.equal(owner.read().depthField.precomputed,false,'grid extinction needs raw foreground depth');
    const detailed=await withGpuErrorScopes(device,'grid assist + detail',()=>draw(0,{depthMode:1,depthSlices:8,depthScale:1,fillExtinction:.8,detailStrength:1,detailTaps:2,detailBurialFade:.5},{gridExtinction:field}));
    assert.equal(owner.read().gridAssist.effective,'current-single-grid-extinction');
    assert.equal(owner.read().detail.effective,'active');

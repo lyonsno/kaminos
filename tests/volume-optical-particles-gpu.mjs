@@ -568,7 +568,11 @@ test('spent soot transfers once into a persistent grid instead of vanishing with
   assert.equal(records[3],0,'eligible spent soot must release the original carrier slot');
   const transferred=await owner.smokeSnapshot();
   assert.ok(transferred.soot>0,'retiring the carrier must leave actual soot in the grid');
+  assert.equal(owner.read().depthField.precomputed,false,'a transferring grid needs raw depth');
   await draw(1,settings);
+  assert.equal((await owner.smokeSnapshot()).soot,transferred.soot,'holding active transfer preserves the soot');
+  await draw(1,{...settings,smokeHandoff:0});
+  assert.equal(owner.read().depthField.precomputed,false,'the retained grid still reads cumulative depth after transfer stops');
   const held=await owner.smokeSnapshot();assert.equal(held.soot,transferred.soot,'paused redraws neither redeposit nor decay smoke');
   await draw(2,settings);
   const evolved=await owner.smokeSnapshot();assert.ok(evolved.soot>0&&evolved.soot<held.soot,'the persistent grid continues after the originating particle is gone');
@@ -859,7 +863,10 @@ test('Fill toggles do not reallocate the ordinary particle depth textures',async
    await draw(0,cfg);assert.equal(owner.read().depthField.bytes,off.bytes);
    assert.ok(on.bytes>off.bytes,'active grid memory still appears in the budget');
    assert.equal(allocations.filter(label=>label==='particle per-slice optical depth').length,1);
-   assert.equal(allocations.filter(label=>label==='particle cumulative optical depth').length,1);
+   assert.equal(allocations.filter(label=>label==='particle slice depth or visibility').length,1);
+   assert.equal(off.precomputed,true);
+   assert.equal(on.precomputed,false);
+   assert.equal(owner.read().depthField.precomputed,true);
   });
  });
 });

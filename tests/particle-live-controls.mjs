@@ -6,6 +6,34 @@ import {bindParticleNumber} from "../particle-number-control.mjs";
 import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-particles.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
+test('slice visibility and dim trail controls are live, reversible and persist with the flame',async()=>{
+ const x=await mounted({inputs:{particles:{depthMode:1,shutterSteps:2}}});
+ try{
+  const toggle=x.field('precomputeVisibility'),cut=x.field('shutterCutoffMicro'),fade=x.field('shutterFadeMicro');
+  assert.ok(toggle&&cut&&fade,'missing optical controls');
+  assert.equal(toggle.checked,true);
+  assert.equal(Number(cut.value),0);
+  assert.equal(fade.disabled,true);
+  toggle.checked=false;toggle.fire('change');await Promise.resolve();
+  cut.value='0.25';cut.fire('input');cut.fire('change');await Promise.resolve();
+  assert.equal(fade.disabled,false);
+  fade.value='0.125';fade.fire('input');fade.fire('change');await Promise.resolve();
+  const saved=x.owner.snapshotInputs().particles;
+  assert.equal(saved.precomputeVisibility,false);
+  assert.equal(saved.shutterCutoffMicro,.25);
+  assert.equal(saved.shutterFadeMicro,.125);
+  assert.deepEqual(opticalParticleSettings(saved),saved);
+  x.owner.operations.setOptions({depthMode:2});
+  assert.ok(toggle.disabled&&cut.disabled&&fade.disabled);
+  x.owner.operations.setOptions({depthMode:1,shutterSteps:0,shutterFraction:.5});
+  assert.equal(toggle.disabled,false);assert.equal(cut.disabled,true);
+  assert.equal(x.trace.reset.length,0);
+  for(const invalid of [{precomputeVisibility:1},{shutterCutoffMicro:-1},{shutterFadeMicro:Infinity}]){
+   assert.throws(()=>opticalParticleSettings(invalid));
+  }
+ }finally{x.dispose();}
+});
+
 test('spent-smoke tuning leads the cockpit and does not veto small carriers by default',async()=>{
  assert.equal(opticalParticleSettings().smokeHandoffSupport,0);
  const x=await mounted();

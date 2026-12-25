@@ -56,9 +56,11 @@ fn shutterHistoryPeak(pair:ExposurePair,generation:u32,age:f32)->vec3<f32>{
 }
 `;
 export const SHUTTER_FIELDS=', @location(6) @interpolate(flat) sweep:vec2<f32>, @location(7) @interpolate(flat) oldLight:vec3<f32>, @location(8) @interpolate(flat) exposurePhase:vec2<f32>';
-// Work in the ellipse's unit coordinates. Bound only this segment, oriented
-// along travel, and integrate translates of the original finite footprint.
-export const SHUTTER_GEOMETRY=`
+// Check both legs together, before projection. Reuse exactly the ordered,
+// generation-valid samples that determine the geometry and the emitted RGB.
+export const SHUTTER_SAMPLES=`
+ var trailWeight=1.0;
+ let cutoff=shutter[2].y;
  var pair=history[i];pair.recent.light*=u.gain.x;pair.older.light*=u.gain.x;
  let now=ExposureSample(p.anchor.xyz,displayKeys[i],particleMaterialIntrinsic(p,u),p.anchor.w);
  var a=now;var b=now;var c=now;
@@ -67,6 +69,17 @@ export const SHUTTER_GEOMETRY=`
   if(shutterValidSample(pair.older,now.generation,b.age)){c=pair.older;}
  }
  let recent=b;let older=c;
+ if(cutoff>0.0){
+  let rgb=max(now.light,max(recent.light,older.light));
+  let peak=max(rgb.r,max(rgb.g,rgb.b));
+  if(peak<cutoff){out.clip=vec4<f32>(2,2,2,1);return out;}
+  let width=shutter[2].z;
+  if(width>0.0){trailWeight=smoothstep(0.0,1.0,(peak-cutoff)/width);}
+ }
+`;
+// Work in the ellipse's unit coordinates. Bound only this segment, oriented
+// along travel, and integrate translates of the original finite footprint.
+export const SHUTTER_GEOMETRY=`
  let window=min(shutter[0].x,now.age-c.age);
  if((instance&1u)!=0u){a=b;b=c;}
  let t0=now.age-a.age;let span=min(max(window-t0,0.0),a.age-b.age);
@@ -108,7 +121,7 @@ export const SHUTTER_GEOMETRY=`
  out.sweep=sweep;out.local=coord;
  out.exposurePhase=vec2<f32>(0,1);if(window>1e-5){out.exposurePhase=vec2<f32>(t0,span)/window;}
  if(all(a.light==vec3<f32>(0))&&all(b.light==vec3<f32>(0))){out.clip=vec4<f32>(2,2,2,1);return out;}
- let g=share*f32(members)*shutterGain;
+ let g=share*f32(members)*shutterGain*trailWeight;
  out.light=a.light*g;out.oldLight=mix(a.light,b.light,t)*g;
  out.tau=0;out.scatter=vec3<f32>(0);
 `;
