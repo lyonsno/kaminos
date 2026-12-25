@@ -24,6 +24,12 @@ for(const name of ['Preview','Use on creature','Restore assigned motion'])for(co
  const workspace=mountMotionWorkspace({document,reference:motion,spec:{bundle:'test'},options:{},onPreview:action,onApply:action,onRestore:action,onFrame:()=>()=>{}});
  const pending=workspace.generate({prompt:'new attempt',seed:1});const nodes=()=>all(workspace.node),button=()=>nodes().find(n=>n.tagName==='button'&&n.textContent===name),status=()=>nodes().find(n=>n.role==='status').textContent;
  await partial({...motion,status:'partial',refinement:{t:.2,index:1,evaluations:8}});assert(nodes().some(n=>n.className==='motion-active'));assert(nodes().some(n=>n.tagName==='canvas'));
+ const stage=nodes().find(n=>n['aria-label']==='Generation refinement stage');
+ stage.value='0';stage.oninput();
+ for(const value of ['', '1.5','1','-1']){
+  stage.value=value;assert.doesNotThrow(()=>stage.oninput());
+  stage.fire('change');assert.equal(stage.value,'0');
+ }
  let clicked;if(beginsBeforeStop)clicked=button().onclick();workspace.stop();if(!beginsBeforeStop)clicked=button().onclick();releaseAction({});await clicked;
  progress({phase:'running',stage:'solve',progress:{evaluations:50,acceptedT:.2,acceptedSteps:2,rejectedSteps:6}});
  assert.match(status(),/Stopping/,`${name} must preserve outstanding cancellation (beganBeforeStop=${beginsBeforeStop})`);assert(workspace.read().pending);assert(nodes().find(n=>n.tagName==='button'&&n.textContent==='Make motion').disabled);await assert.rejects(workspace.generate({prompt:'overlap',seed:2}),/already running/);

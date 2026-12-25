@@ -360,7 +360,16 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const failed=error=>{record({kind:`walking.${name}`,phase:'failed',error:error.message,motionSha256:source.motionSha256});throw error;};
    try{const result=action(input);return result?.then?result.then(applied,failed):applied(result);}catch(error){return failed(error);}
   };
+  // Only serialize session clip bytes when the author actually saves a setup.
+  function saveSetup(){
+   active();
+   const recipe=read().recipe;
+   if(!assigned)return recipe;
+   return {...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,
+    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,motions:structuredClone(choices),sample:0,play:false};
+  }
   const operations={
+   saveSetup,
    attachmentHeatmap:operation('attachmentHeatmap',input=>{reachEdit.heatmap(input?.visible);return read();}),
    limbAttachmentReach:operation('limbAttachmentReach',async input=>{await reachEdit.set(input?.value);return read();}),
    action:operation('action',async input=>{
@@ -423,7 +432,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    floor:operation('floor',input=>{if(!floor)throw Error('No walking reference floor is mounted');if(typeof input?.visible!=='boolean')throw Error('Reference floor visibility must be boolean');floor.visible=input.visible;session.redraw();return read();}),
   };
   if(inputs.motion_generation){
-   const initialChoice=chosen??{id:'initial',label:data.motion.prompt??'Initial motion',motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data};
+   const initialChoice=chosen??{id:'initial',label:data.motion.prompt??'Initial motion',motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
    if(!chosen){choices.push(initialChoice);chosen=initialChoice;}assigned=initialChoice;
    await sessionMotions.add(data.motion);
    const applyRow=async(row,preview)=>{
@@ -451,7 +460,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   }}){
    seating?.dispose();presentation?.dispose();
    presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,
-    save(recipe){if(assigned)recipe={...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,motions:choices,sample:0,play:false};const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
+    save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
     async open(recipe){
      await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
      active();await reopen(recipe);

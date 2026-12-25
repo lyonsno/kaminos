@@ -67,5 +67,5 @@ export function registerLimbAttachmentReach({edits,runtime,changed=()=>{}}){
  const check=state=>{const value=checkLimbAttachmentReach(state.value);if(value!==0&&!runtime.read().binding.supported)throw Error('Limb attachment reach requires mapped limb and body bones');return {value};};
  const write=state=>{runtime.setLimbAttachmentReach(state.value);changed();};
  edits?.register(id,{read:()=>({value:runtime.read().binding.limbAttachmentReach}),check,write});
- return {id,edits,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose(){edits?.discard(e=>e.id===id);edits?.unregister(id);}};
+ return {id,edits,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose(){edits?.discard(e=>e.id===id,{preserveUnrelatedActive:true});edits?.unregister(id);}};
 }

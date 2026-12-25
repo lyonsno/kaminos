@@ -7120,7 +7120,9 @@ function pickVisibleFlameFromViewportPointer(hits) {
 }
 
 function viewportEventHitsInteractiveOverlay(event) {
-  return !!event.target.closest?.('#authoring-viewport-tools, #experiment-toolbar, #transform-bar, #greenroom-preview-controls, #info-bar, #hybrid-splat-viewport-controls, #scene-add-menu, #view-navigation-pie, #volume-viewer-play, .playback-controls, .scene-owner-playback, .living-scene-run');
+  const overlays = '#authoring-viewport-tools, #experiment-toolbar, #transform-bar, #greenroom-preview-controls, #info-bar, #hybrid-splat-viewport-controls, #scene-add-menu, #view-navigation-pie, #volume-viewer-play, .playback-controls, .scene-owner-playback, .living-scene-run';
+  // A control may replace itself during the click, before the viewport sees it.
+  return !!event.target.closest?.(overlays) || !!event.composedPath?.().some(node => node.matches?.(overlays));
 }
 
 function viewportEventIsInsideCanvas(event) {

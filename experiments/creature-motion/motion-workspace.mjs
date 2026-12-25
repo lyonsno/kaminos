@@ -43,8 +43,18 @@ export function mountMotionWorkspace({document,reference,spec,options,onPreview,
   const describe=()=>{info.textContent=m?.refinement?`${h.status} · refinement ${(m.refinement.t*100).toFixed(0)}% · ${m.refinement.evaluations} evaluations`:m?`${(m.frames/m.skeleton.fps).toFixed(1)} s · completed`:h.status;};describe();article.append(info);
   if(completed){const tryIt=el('button','Preview'),use=el('button','Use on creature');tryIt.onclick=()=>run(async()=>{const result=await onPreview(row);if(result?.status==='superseded')return;preview=row.id;browsingStatus('Previewing this take. Your assigned motion is preserved.');render();});use.onclick=()=>run(async()=>{const result=await onApply(row);if(result?.status==='superseded')return;preview=row.id;browsingStatus('Assigned to this creature. Other takes remain available.');render();});actions.append(tryIt,use);}
   if(h?.samples.length){const details=el('details'),summary=el('summary',active?'Live refinement':`Refinement history · ${h.samples.length} stages`),stage=el('input'),follow=el('button','Follow latest');details.open=active||expanded.has(h.id);details.append(summary);stage.type='number';stage.style.width='65px';stage.min='0';stage.max=String(h.samples.length-1);stage.value=String(selectedStages.get(h.id)??h.samples.length-1);stage.setAttribute('aria-label','Generation refinement stage');
-   const update=()=>{m=h.samples[Number(stage.value)];Object.assign(thumbs.find(x=>x.canvas===canvas),thumbnail(canvas,m));describe();};
-   stage.oninput=()=>{selectedStages.set(h.id,Number(stage.value));expanded.add(h.id);update();};follow.onclick=()=>{selectedStages.delete(h.id);stage.value=stage.max;update();};details.ontoggle=()=>{if(!canvas.isConnected)return;if(details.open){expanded.add(h.id);update();}else{expanded.delete(h.id);if(row.motion){m=row.motion;Object.assign(thumbs.find(x=>x.canvas===canvas),thumbnail(canvas,m));describe();}}};details.append(stage,follow);article.append(details);stageScrubs.push(installRelativeNumberDrag({input:stage,step:1}));
+   const update=()=>{
+    const index=selectedStages.get(h.id)??h.samples.length-1;
+    m=h.samples[index];Object.assign(thumbs.find(x=>x.canvas===canvas),thumbnail(canvas,m));describe();
+   };
+   const validStage=()=>stage.value!==''&&Number.isInteger(Number(stage.value))&&Number(stage.value)>=0&&Number(stage.value)<h.samples.length;
+   stage.oninput=()=>{
+    if(!validStage())return;
+    selectedStages.set(h.id,Number(stage.value));expanded.add(h.id);update();
+   };
+   stage.addEventListener('change',()=>{if(!validStage())stage.value=String(selectedStages.get(h.id)??h.samples.length-1);});
+   follow.onclick=()=>{selectedStages.delete(h.id);stage.value=stage.max;update();};
+   details.ontoggle=()=>{if(!canvas.isConnected)return;if(details.open){expanded.add(h.id);update();}else{expanded.delete(h.id);if(row.motion){m=row.motion;Object.assign(thumbs.find(x=>x.canvas===canvas),thumbnail(canvas,m));describe();}}};details.append(stage,follow);article.append(details);stageScrubs.push(installRelativeNumberDrag({input:stage,step:1}));
   }
   const solver=row.motion?.consumerReport?.solver??h?.solver;if(solver)article.title=`rtol ${solver.rtol} · atol ${solver.atol} · guidance ${solver.cfgScale}`;article.append(actions);
  }

@@ -29,7 +29,6 @@ export async function createPosedSkeleton({host,inputs,record=()=>{}},{loadSourc
   if(!runtime.bones.has(selected))selected=[...runtime.bones.keys()][0];
   for(const [name,bone]of runtime.bones)markers.set(name,bone.children.find(c=>c.userData.kaminosHelperKind==='bones'));
   model=createCreatureArticulation({THREE,group:runtime.group,bones:runtime.bones,caseSha256:data.source.caseSha256,update});
-  const motion=data.motion?createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame}):null;
   const points=new Float32Array((runtime.bones.size-1)*6),geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(points,3));
   const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0x43d8e9,depthTest:false,transparent:true,opacity:.8}));lines.renderOrder=99;Object.assign(lines.userData,{kaminosEditorHelper:true,kaminosEditorOnly:true});runtime.group.add(lines);
   const drawLines=()=>{let i=0;const inv=runtime.group.matrixWorld.clone().invert();for(const bone of runtime.bones.values()){if(!bone.parent?.isBone)continue;for(const node of [bone.parent,bone]){points.set(node.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv).toArray(),i);i+=3;}}geometry.attributes.position.needsUpdate=true;geometry.computeBoundingSphere();lines.visible=editing;};
@@ -37,10 +36,20 @@ export async function createPosedSkeleton({host,inputs,record=()=>{}},{loadSourc
   const ground=document.getElementById('composition-ground-visible');if(ground){const previous=ground.checked;ground.checked=false;ground.dispatchEvent(new Event('change'));restoreGround=()=>{if(!ground.checked){ground.checked=previous;ground.dispatchEvent(new Event('change'));}};}
   asset=await session.attach(root,{owned:true,metadata:{label:root.name,type:'experiment',source:inputs.case}});root.parent.add(proxy);floorAsset=await session.attach(floor,{owned:true,metadata:{label:floor.name,type:'experiment',source:'pose-reference-floor'}});
   if(data.motionReference||data.motion?.assetCondSha256)motionOwner=await createPosedMotion({THREE,data,model,session,changed,canAdvance:()=>!edits.state().active});
+  const staticMotion=data.motion&&!motionOwner?createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame}):null;
   const snapshot=()=>({...model.snapshot(),limbAttachmentReach:runtime.read().binding.limbAttachmentReach,...(motionOwner?{motionState:motionOwner.snapshot()}:{} )});
   const read=()=>({objectId:asset.id,status:editing?'posing-joints':'object',joint:selected,source:structuredClone(data.source),base:{...base},playback:motionOwner?.read()??null,motionWorkspace:workspace?.read()??null,joints:[...runtime.bones].map(([name,b])=>({name,parent:b.parent?.isBone?b.parent.name:null,world:boneWorldPose(b)})),deformation:runtime.read().deformation,binding:runtime.read().binding,view:session.readView(),pose:snapshot()});
   function changed(){poseRevision++;runtime.group.updateMatrixWorld(true);drawLines();update();}
-  const checkSaved=value=>{const checked=model.check(value);motionOwner?.check(value.motionState);checked.limbAttachmentReach=checkLimbAttachmentReach(value.limbAttachmentReach);if(checked.limbAttachmentReach!==0&&!runtime.read().binding.supported)throw Error('Limb attachment reach requires mapped limb and body bones');return checked;};
+  const checkSaved=value=>{
+   const checked=model.check(value);
+   if(!motionOwner&&value.motionState!==undefined)throw Error('This pose contains motion but the current binding has no motion source');
+   motionOwner?.check(value.motionState);
+   // Scene history merges patches. A legacy static pose explicitly clears the current take.
+   if(motionOwner)checked.motionState=value.motionState;
+   checked.limbAttachmentReach=checkLimbAttachmentReach(value.limbAttachmentReach);
+   if(checked.limbAttachmentReach!==0&&!runtime.read().binding.supported)throw Error('Limb attachment reach requires mapped limb and body bones');
+   return checked;
+  };
   const applySaved=value=>{const checked=checkSaved(value);motionOwner?.restore(value.motionState);runtime.setLimbAttachmentReach(checked.limbAttachmentReach);model.restore(checked);changed();};
   edits.register(whole,{read:snapshot,check:checkSaved,write:applySaved});
   reachEdit=registerLimbAttachmentReach({edits,runtime,changed});
@@ -63,7 +72,22 @@ export async function createPosedSkeleton({host,inputs,record=()=>{}},{loadSourc
    // Agent comparison operations use the same live Bones; viewport transforms remain native.
    rotate({joint=selected,degrees}){active();motionOwner?.pause();model.rotate(joint,degrees);selected=joint;changed();return read();},
    axis({joint=selected,axis,degrees}){if(!Array.isArray(axis)||axis.length!==3||!axis.every(Number.isFinite)||!Number.isFinite(degrees)||Math.hypot(...axis)<1e-8)throw Error('Explicit rotation axis and angle required');const e=new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...axis).normalize(),degrees*Math.PI/180));return operations.rotate({joint,degrees:[e.x,e.y,e.z].map(v=>v*180/Math.PI)});},
-   base({kind,frame=20}){active();motionOwner?.pause();if(kind==='motion'&&!motion)throw Error('No retained motion supplied for this binding');const before=snapshot();let pose;if(kind==='rest'){model.neutral();base.kind='rest';}else if(kind==='motion'){const p=motion.frame(frame);pose={actor:p.actorMatrix,bones:p.bones.map(b=>({name:b.name,matrix:b.localMatrix}))};model.setBase(pose,'Animation frame '+(frame+1));base.kind='motion';base.frame=frame;}else throw Error('Unknown pose base');const after=snapshot();model.restore(before);edits.apply(whole,after,'Set creature pose');changed();return read();},
+   base({kind,frame=20}){
+    active();
+    const before=snapshot();
+    if(kind==='rest'){
+     motionOwner?.pause();model.neutral();base.kind='rest';
+    }else if(kind==='motion'){
+     if(motionOwner)motionOwner.operations.seek({frame});
+     else{
+      if(!staticMotion)throw Error('No retained motion supplied for this binding');
+      const p=staticMotion.frame(frame);
+      model.setBase({actor:p.actorMatrix,bones:p.bones.map(b=>({name:b.name,matrix:b.localMatrix}))},'Animation frame '+(frame+1));
+     }
+     base.kind='motion';base.frame=frame;
+    }else throw Error('Unknown pose base');
+    const after=snapshot();applySaved(before);edits.apply(whole,after,'Set creature pose');changed();return read();
+   },
    reset(){active();motionOwner?.pause();const before=snapshot();model.neutral();const after=snapshot();model.restore(before);edits.apply(whole,after,'Reset creature pose');return read();},
    resetJoint(){active();motionOwner?.pause();const before=snapshot(),rest=data.manifest.bones.find(b=>b.name===selected),parent=rest.parent&&data.manifest.bones.find(b=>b.name===rest.parent),m=new THREE.Matrix4().set(...rest.restMatrix.flat());if(parent)m.premultiply(new THREE.Matrix4().set(...parent.restMatrix.flat()).invert());const b=runtime.bones.get(selected);m.decompose(b.position,b.quaternion,b.scale);model.captureBase('Authored pose');const after=snapshot();model.restore(before);edits.apply(whole,after,'Reset joint pose');return read();},
    restore(value){active();if(edits.state().active)throw Error('Finish or cancel the native joint edit before opening a pose');const checked=checkSaved(value),revision=poseRevision;return Promise.resolve(motionOwner?.retain(checked.motionState)).then(()=>{active();if(edits.state().active)throw Error('Finish or cancel the native joint edit before opening a pose');if(revision!==poseRevision)return {status:'superseded'};edits.apply(whole,checked,'Open creature pose');return read();});},snapshot(){active();return {...snapshot(),view:session.readView(),joint:selected};},
@@ -80,12 +104,12 @@ export async function createPosedSkeleton({host,inputs,record=()=>{}},{loadSourc
    reachProperty=mountLimbAttachmentReach({document,edit:reachEdit,read:()=>runtime.read().binding,invoke:input=>invoke('limbAttachmentReach',input)});properties.append(reachProperty.node);
    const error=document.createElement('p');error.setAttribute('role','alert');
    const button=(text,work)=>{const b=document.createElement('button');b.type='button';b.style.cssText='padding:7px 9px;margin:3px 5px 3px 0;background:#303b41;color:#d9e2e5;border:1px solid #56666d;border-radius:4px;cursor:pointer';b.textContent=text;b.onclick=()=>Promise.resolve().then(work).catch(e=>error.textContent=e.message);properties.append(b);};
-   button('Reset joint',()=>invoke('resetJoint'));button('Rest pose',()=>invoke('reset'));if(motion)button('Held motion pose',()=>invoke('base',{kind:'motion',frame:20}));
+   button('Reset joint',()=>invoke('resetJoint'));button('Rest pose',()=>invoke('reset'));if(data.motion)button('Held motion pose',()=>invoke('base',{kind:'motion',frame:20}));
    button('Save pose…',async()=>{const value=await invoke('snapshot'),url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+'\n'],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='creature-pose.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);});
    const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.hidden=true;file.setAttribute('aria-label','Open creature pose');file.onchange=async()=>{try{if(file.files?.[0])await invoke('restore',JSON.parse(await file.files[0].text()));}catch(e){error.textContent=e.message;}finally{file.value='';}};button('Open pose…',()=>file.click());properties.append(file,error);
    let dock;if(motionOwner){dock=document.createElement('div');dock.style.cssText='position:absolute;bottom:0;left:0;right:0;z-index:35';workspace=mountMotionWorkspace({document,reference:motionOwner.reference,spec:inputs.motion_generation,options:inputs.motion_generation?.options??{},onFrame:fn=>session.onFrame(fn),onPreview:row=>invoke('previewMotion',{id:row.id}),onApply:row=>invoke('assignMotion',{id:row.id}),onRestore:()=>invoke('restoreMotion')});dock.append(workspace.node);playback=mountPlaybackControls({document,root:dock,read:()=>motionOwner.read(),invoke,label:'Creature motion playback'});button('Make motion…',()=>workspace.open());}
    refresh=()=>{reachProperty.update();playback?.update();status.textContent=editing?selected.replaceAll('-',' ')+' · native Move / Rotate · Undo / Redo':'Tab enters Pose Mode. Pose edits preserve the binding and rest skeleton.';};controls=host.controls.mountObject({asset,properties,playback:dock});refresh();
-  },async dispose(){if(disposed)return;motionOwner?.dispose();workspace?.dispose();playback?.dispose();seat?.dispose();unsubscribe?.();reachProperty?.dispose();reachEdit?.dispose();edits.discard(e=>[target,whole,asset.id,floorAsset?.id].includes(e.id));edits.unregister(target);edits.unregister(whole);controls?.dispose();proxy.removeFromParent();restoreGround();disposed=true;await session.dispose();runtime.dispose();floor.geometry.dispose();floor.material.dispose();}};
- }catch(error){motionOwner?.dispose();workspace?.dispose();playback?.dispose();seat?.dispose();unsubscribe?.();reachProperty?.dispose();reachEdit?.dispose();edits.discard(e=>[target,whole,asset?.id].includes(e.id));edits.unregister(target);edits.unregister(whole);proxy.removeFromParent();restoreGround();disposed=true;await session.dispose();runtime?.dispose();floor?.geometry.dispose();floor?.material.dispose();throw error;}
+  },async dispose(){if(disposed)return;motionOwner?.dispose();workspace?.dispose();playback?.dispose();seat?.dispose();unsubscribe?.();reachProperty?.dispose();reachEdit?.dispose();edits.discard(e=>[target,whole,asset.id,floorAsset?.id].includes(e.id),{preserveUnrelatedActive:true});edits.unregister(target);edits.unregister(whole);controls?.dispose();proxy.removeFromParent();restoreGround();disposed=true;await session.dispose();runtime.dispose();floor.geometry.dispose();floor.material.dispose();}};
+ }catch(error){motionOwner?.dispose();workspace?.dispose();playback?.dispose();seat?.dispose();unsubscribe?.();reachProperty?.dispose();reachEdit?.dispose();edits.discard(e=>[target,whole,asset?.id].includes(e.id),{preserveUnrelatedActive:true});edits.unregister(target);edits.unregister(whole);proxy.removeFromParent();restoreGround();disposed=true;await session.dispose();runtime?.dispose();floor?.geometry.dispose();floor?.material.dispose();throw error;}
 }
 export default {id:'marionette/posed-skeleton',title:'Creature · pose skeleton',create:createPosedSkeleton};

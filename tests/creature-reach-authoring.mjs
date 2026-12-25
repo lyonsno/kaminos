@@ -38,10 +38,23 @@ try{
  const bad={...saved,caseSha256:'f'.repeat(64),limbAttachmentReach:1};await assert.rejects(async()=>entry.operations.restore(bad));assert.equal(entry.read().binding.limbAttachmentReach,2);
  const legacy={...saved};delete legacy.limbAttachmentReach;await entry.operations.restore(legacy);assert.equal(entry.read().binding.limbAttachmentReach,0,'legacy pose means original binding, not stale current reach');
  await entry.operations.limbAttachmentReach({value:2});await entry.operations.reset();assert.equal(entry.read().binding.limbAttachmentReach,2,'rest pose preserves authored binding');
+ const embedded={...saved,motionState:{schema:'kaminos.posed-motion.v1'}},original=entry.operations.snapshot();
+ await assert.rejects(async()=>entry.operations.restore(embedded),/motion.*binding/i);
+ assert.deepEqual(entry.operations.snapshot(),original);
 }finally{await entry.dispose();}
 const motionData={...data,frame:{canonicalWorldToSourceNormalized:I,bones},motion:{frames:3,joints:2,skeleton:{fps:30,jointNames:bones.map(b=>b.name),parents:[-1,0]},positions:[0,.2,0,0,.2,0,0,.2,1,0,.2,1,0,.2,2,0,.2,2],localRotations:Array.from({length:6},()=>[1,0,0,0]).flat()}};
 const g=fixture(),walking=await createWalkingCreature({host:g.host,inputs:{blend_frames:0,limb_attachment_reach:1}},{loadSources:async()=>motionData});
 try{assert.equal(walking.read().skin.binding.limbAttachmentReach,1);await walking.operations.limbAttachmentReach({value:2});assert.equal(walking.read().recipe.limb_attachment_reach,2);await g.edits.undo();assert.equal(walking.read().recipe.limb_attachment_reach,1);const h=fixture(),reopened=await createWalkingCreature({host:h.host,inputs:walking.read().recipe},{loadSources:async()=>motionData});try{assert.equal(reopened.read().skin.binding.limbAttachmentReach,1);}finally{await reopened.dispose();}}finally{await walking.dispose();}
+for(const create of [createPosedSkeleton,createWalkingCreature]){
+ const {host,edits}=fixture();
+ const item=await create({host,inputs:{blend_frames:0}},{loadSources:async()=>motionData});
+ let value=1;
+ edits.register('@neighbor',{read:()=>({value}),check:s=>s,write:s=>{value=s.value;}});
+ await item.operations.limbAttachmentReach({value:2});
+ edits.begin('@neighbor','Other animal');edits.preview({value:3});
+ await item.dispose();assert.equal(value,3,'Keep unrelated active preview');
+ edits.commit();await edits.undo();assert.equal(value,1);assert.equal(edits.state().undoCount,0);
+}
 // A motion request holds old inputs while the author continues editing reach.
 // Serialization must always describe the effective binding, including undo.
 for(const duringLoad of ['edit','undo']){

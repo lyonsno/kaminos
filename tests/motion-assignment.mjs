@@ -37,6 +37,11 @@ test('superseded assignment cannot change winner, playback or saved clip',async(
  }finally{await f.entry.dispose();}
 });
 test('ordinary motion selector assigns; workspace preview preserves that saved choice',async()=>{
- const f=await fixture();try{await f.entry.operations.motion({id:f.rows[1].id});assert.equal((await f.saved()).motion_sha256,f.rows[1].id);await f.entry.operations.previewMotion({id:f.rows[2].id});assert.equal(f.entry.read().source.motionSha256,f.rows[2].id);assert.equal((await f.saved()).motion_sha256,f.rows[1].id);await f.entry.operations.restoreMotion();assert.equal(f.entry.read().source.motionSha256,f.rows[1].id);
+ const f=await fixture();try{await f.entry.operations.motion({id:f.rows[1].id});assert.equal((await f.saved()).motion_sha256,f.rows[1].id);await f.entry.operations.previewMotion({id:f.rows[2].id});assert.equal(f.entry.read().source.motionSha256,f.rows[2].id);const durable=f.entry.operations.saveSetup();
+ assert.deepEqual(JSON.parse(JSON.stringify(durable)),await f.saved());
+ assert.equal(durable.motion_sha256,f.rows[1].id);
+ assert.equal(durable.motion_data,f.rows[1].text);
+ assert.equal(durable.motions.find(c=>c.id===f.rows[2].id).motion_data,f.rows[2].text);
+ await f.entry.operations.restoreMotion();assert.equal(f.entry.read().source.motionSha256,f.rows[1].id);
  }finally{await f.entry.dispose();}
 });

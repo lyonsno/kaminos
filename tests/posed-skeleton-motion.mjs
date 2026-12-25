@@ -44,5 +44,35 @@ try{
  }
  unsubscribe();
  entry.operations.replay();for(const fn of [...callbacks])fn({deltaSeconds:1});assert.equal(entry.read().playback.frame,2);assert.equal(callbacks.size,0,'Source endpoint holds and releases clock');
+ const take=await sessionMotions.add({...motion,seed:13,positions:[0,0,0,0,0,7,0,0,8]});
+ entry.operations.assignMotion({id:take.id});
+ entry.operations.base({kind:'motion',frame:1});
+ assert.equal(entry.read().pose.pose.actor[14],7,'Holding a frame uses the displayed take');
+ const takePose=entry.operations.snapshot();
+ assert.equal(entry.read().playback.frame,1);
+ await edits.undo();
+ assert.equal(entry.read().playback.frame,0);
+ assert.equal(entry.read().pose.pose.actor[14],0);
+ await edits.redo();
+ assert.equal(entry.read().pose.pose.actor[14],7);
+ assert.equal(entry.read().playback.frame,1);
+ entry.operations.previewMotion({id:beforeEdit.motionState.displayed.id});
+ entry.operations.base({kind:'motion',frame:1});
+ assert.equal(entry.read().pose.pose.actor[14],1);
+ assert.equal(entry.read().playback.assigned,take.id);
+ assert.equal(entry.read().playback.displayed,beforeEdit.motionState.displayed.id);
+ await entry.operations.restore(takePose);
+ assert.deepEqual(entry.operations.snapshot(),takePose);
+ const legacy=entry.operations.snapshot();delete legacy.motionState;
+ await entry.operations.restore(legacy);
+ assert.equal(entry.read().playback.assigned,null,'A static pose cannot inherit the preceding assignment');
+ assert.equal(entry.read().playback.displayed,null);
+ const restData={...data};delete restData.motion;delete restData.frame;
+ const rest=await createPosedSkeleton({host,inputs:{rest_only:true}},{loadSources:async()=>restData});
+ try{
+  const original=rest.operations.snapshot();
+  await assert.rejects(async()=>rest.operations.restore(held),/motion.*binding/i);
+  assert.deepEqual(rest.operations.snapshot(),original);
+ }finally{await rest.dispose();}
 }finally{await entry.dispose();}assert.equal(callbacks.size,0);assert.equal(scene.children.length,0);
 console.log('Native posed creature plays, pauses into editing, saves and restores actual motion, rejects wrong sources and releases its clock');
