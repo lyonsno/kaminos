@@ -120,7 +120,9 @@ function makeFootprintSurface(surface,showHistory,block,bounds=null) {
         let density;
         if (face) {
           density=face.coverage===undefined ? depthCoverage(y-face.base) : 255*face.coverage;
-          if(y<face.top && face.top>face.base)density*=Math.max(0,(y-face.base)/(face.top-face.base));
+          // A clipped layer has the opacity of what remains, independent
+          // of the discarded mound which once stood above the sole.
+          if(y<face.top)density=depthCoverage(y-face.base);
         }
         else {
           let scale=1;

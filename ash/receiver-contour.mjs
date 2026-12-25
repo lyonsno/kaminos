@@ -208,8 +208,8 @@ export function coatContour(contour,profile){
       // Keep the supported thickness before the optical response saturates.
       // The next packet and the drawn triangle share that height. A powder
       // fringe can remain visible where it reaches the bare perimeter.
-      const {rise,coverage,loaded}=p.rim ? {rise:0,coverage:0,loaded:false} : profile(p.u,p.v);
-      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,coverage,loaded});
+      const {rise,fill=rise,coverage,loaded}=p.rim ? {rise:0,coverage:0,loaded:false} : profile(p);
+      vertices.set(p,{u:p.u,v:p.v,base:p.base,top:p.base+rise,fill:p.base+fill,coverage,loaded});
     }
     return vertices.get(p);
   };
@@ -226,7 +226,8 @@ export function contourAt(triangles,u,v){
     const [a,b,c]=tri;
     const area=signedArea(a,b,c), wa=signedArea(b,c,p)/area, wb=signedArea(c,a,p)/area, wc=1-wa-wb;
     if(Math.min(wa,wb,wc)>=-1e-9)
-      return {part:tri.part,index:tri.index,u,v,base:a.base*wa+b.base*wb+c.base*wc,top:a.top*wa+b.top*wb+c.top*wc};
+      return {part:tri.part,index:tri.index,u,v,base:a.base*wa+b.base*wb+c.base*wc,
+        top:a.top*wa+b.top*wb+c.top*wc,fill:a.fill*wa+b.fill*wb+c.fill*wc};
   }
   return null;
 }

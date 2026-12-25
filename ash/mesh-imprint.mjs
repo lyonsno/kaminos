@@ -40,7 +40,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       const bottom=sweep.maxY<(stock ? stock.low : Math.min(...points.map(p=>p.base))) ? Infinity : sweep.height(sx,sz,slip,top);
       touches=depth>0 && bottom<=top+1e-8;
       if (touches && (Array.isArray(prior) || bottom<prior)) {
-        const clipped=cutAtHeight(prior,bottom);
+        const clipped=cutAtHeight(prior,bottom,facets);
         const left=facets ? contourVolume(facets,clipped,n).depth : meanCoating(points,triangles,clipped);
         cut=Math.max(0,depth-left);
         if (cut>1e-15) ceiling=clipped;

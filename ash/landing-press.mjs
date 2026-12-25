@@ -15,11 +15,11 @@ function triangleShares(cell,neighbors,pitch,repose) {
   return triangle=>{
     const shares=new Map();
     let total=0;
-    for(const p of triangle){
+    for(const [i,p] of triangle.entries()){
       const rise=p.top-p.base;
       if(!(rise>0))continue;
       if(!cache.has(p)){
-        const weights=profile.shares(p.u,p.v);
+        const weights=profile.shares(cell.mesh.triangles[triangle.index][i]);
         let sum=0;
         for(const amount of weights.values())sum+=amount;
         for(const [bank,amount] of weights)weights.set(bank,rise*amount/sum);
@@ -44,7 +44,6 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
     if(!result.cutMask)continue;
     if(!edits.has(cell))edits.set(cell,[]);
     edits.get(cell)[part]=result;
-    result.parts=[];
     for(const {bank,i,j} of cell.sources){
       if(loads.has(bank))continue;
       loads.set(bank,{cell:neighbors(i,j),total:0,cut:0,top:-Infinity});
@@ -85,113 +84,58 @@ export function measureLandingPress(touched,neighbors,geometry,pitch,repose) {
             if(cut>0){
               load.cut+=cut*share;
               load.top=Math.max(load.top,result.cutTop);
-              const weights=result.parts[k]??=new Map();
-              weights.set(bank,(weights.get(bank)??0)+cut*share);
+              const sources=(result.imprint.support??=[])[k]??=new Set();
+              sources.add(bank);
             }
           }
         }
     }
   }
-  const debits=new Map();
+  const debits=new Map(),pressed=new Set();
   for(const [bank,{cell,total,cut,top}] of loads){
     if(!cut)continue;
     const amount=bank.weight*Math.min(1,cut/total);
-    loads.get(bank).perUnit=amount/cut;
     bank.weight-=amount;
-    bank.missing+=amount;
+    if(bank.live && bank.weight>0)pressed.add(bank);
     if(!debits.has(cell))debits.set(cell,{removed:0,cutTop:-Infinity});
     const debit=debits.get(cell);
     debit.removed+=amount;
     debit.cutTop=Math.max(debit.cutTop,top);
   }
 
+  // Freeze the old distribution once, over exactly the same receiver
+  // knots used to draw it. Subsequent presses add into those same knots.
+  // A partial press needs the uncut shoulders outside the sole too.
+  if(pressed.size)for(const cell of sheets){
+    if(!cell.mesh || !cell.sources?.some(l=>pressed.has(l.bank)))continue;
+    const profile=landingProfile(neighbors,pitch,cell,cell.sources,repose);
+    const seen=new Set();
+    for(const tri of cell.mesh.triangles)for(const p of tri)if(!seen.has(p)){
+      seen.add(p);
+      profile.fix(p,pressed);
+    }
+  }
+  for(const bank of pressed){bank.live=0;delete bank.gain;}
+
+  // Hold the removal at its actual coordinates. The upper bound on a
+  // surviving fragment is the sole height plus any new local thickness.
+  // A new landing never walks to, or restores, another owner's stock.
   const references=new Map();
   for(const {cell,part,result} of touched){
     const old=cell.marks?.[part]?.imprint,imprint=result.imprint;
-    imprint.cuts=[];
+    imprint.support??=[];
     for(let k=0;k<n*n;k++){
-      if(result.parts?.[k]){
-        const paid=new Map(old?.cuts[k]?.paid);
-        for(const [bank,share] of result.parts[k]){
-          if(bank.weight)paid.set(bank,(paid.get(bank)??0)+share*loads.get(bank).perUnit);
-        }
-        let depth=0;
-        for(const [bank,amount] of paid){
-          if(bank.weight>0)depth+=amount;
-          else paid.delete(bank);
-        }
-        if(depth){
-          imprint.cuts[k]={paid,depth};
-          if(!references.has(cell))references.set(cell,pressPlanes(geometry(cell).faces));
-          const planes=references.get(cell);
-          const saved=savedCeiling(imprint,k);
-          const cuts=Array.isArray(saved) ? saved : [{cap:saved,remaining:1}];
-          (imprint.refilledCuts??=[])[k]=cuts.map(c=>c.planes ? c : {...c,planes});
-        }
-      }else if(old?.cuts[k]){
-        // Keep both the original planes and the original refill baseline.
-        // pressCell has already interpolated them for the current stroke.
-        imprint.cuts[k]=old.cuts[k];
-        imprint.ceilings[k]=old.ceilings[k];
-        if(imprint.refilledCuts || old.refilledCuts)
-          (imprint.refilledCuts??=[])[k]=old.refilledCuts?.[k];
+      const owners=imprint.support[k];
+      if(!owners){
+        imprint.support[k]=old?.support?.[k];
+        continue;
       }
+      if(!references.has(cell))references.set(cell,pressPlanes(geometry(cell).faces));
+      const planes=references.get(cell);
+      const saved=savedCeiling(imprint,k);
+      const cuts=Array.isArray(saved) ? saved : [{cap:saved,remaining:1}];
+      (imprint.refilledCuts??=[])[k]=cuts.map(c=>c.planes ? c : {...c,planes});
     }
   }
   return debits;
-}
-
-// Follow each deposit actually under the landing through its contiguous
-// cut. Never relay the grain to a new donor down a chain of overlapping
-// deposits. This also makes the footprint independent of frame boundaries.
-export function refillLandingPress(cell,k,part,volume,neighbors,area,room,restore) {
-  const cut=cell.marks[part]?.imprint.cuts[k];
-  if(!cut)return 0;
-  const n=imprintSide;
-  const group=[{cell,k,cut}],visited=new Set([cut]);
-  const owners=new Map();
-  let total=0;
-  for(let i=0;i<group.length;i++){
-    const current=group[i];
-    for(const [bank,amount] of current.cut.paid)if(bank.weight>0){
-      const owner=neighbors(bank.i,bank.j);
-      const requested=amount*area(owner);
-      owners.set(owner,(owners.get(owner)??0)+requested);
-      total+=requested;
-    }
-    const x=current.k%n,z=Math.floor(current.k/n);
-    function visit(u,v){
-      const di=Math.floor(u/n),dj=Math.floor(v/n);
-      const next=neighbors(current.cell.i+di,current.cell.j+dj);
-      if(!next?.marks)return;
-      const index=(v-dj*n)*n+(u-di*n);
-      next.marks.forEach(mark=>{
-        const candidate=mark?.imprint.cuts[index];
-        if(!candidate || visited.has(candidate))return;
-        for(const bank of candidate.paid.keys())if(bank.weight && cut.paid.has(bank) && current.cut.paid.has(bank)){
-          visited.add(candidate);
-          group.push({cell:next,k:index,cut:candidate});
-          break;
-        }
-      });
-    }
-    visit(x-1,z);visit(x+1,z);visit(x,z-1);visit(x,z+1);
-  }
-  if(!total)return 0;
-  // Replacing a missing part of the old profile restores its original
-  // stock, including when the cut lies over a projected shoulder. The
-  // uncut envelope stays fixed so another groove cannot sink. Excess ash
-  // goes into the new impact distribution at the actual landing site.
-  let fraction=Math.min(1,volume/total);
-  for(const [owner,amount] of owners)if(amount)fraction=Math.min(fraction,room(owner)/amount);
-  if(!fraction)return 0;
-  for(const {cut} of group)for(const [bank,amount] of cut.paid)if(bank.weight>0){
-    const filled=amount*fraction;
-    bank.weight+=filled;
-    bank.missing=Math.max(0,bank.missing-filled);
-    if(filled<amount)cut.paid.set(bank,amount-filled);
-    else cut.paid.delete(bank);
-  }
-  for(const [owner,amount] of owners)restore(owner,amount*fraction);
-  return Math.min(volume,fraction*total);
 }
