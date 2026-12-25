@@ -70,7 +70,20 @@ try{
  const restData={...data};delete restData.motion;delete restData.frame;
  const rest=await createPosedSkeleton({host,inputs:{rest_only:true}},{loadSources:async()=>restData});
  try{
+  rest.operations.rotate({joint:'pelvis',degrees:[15,0,0]});
   const original=rest.operations.snapshot();
+  await entry.operations.restore(takePose);
+  await entry.operations.restore(original);
+  entry.operations.restoreMotion();
+  const restoredStatic=entry.operations.snapshot();
+  assert.equal(restoredStatic.motionState,undefined);
+  assert.deepEqual(restoredStatic.rotations,original.rotations);
+  assert.deepEqual(restoredStatic.pose,original.pose);
+  await edits.undo();assert.equal(entry.read().playback.displayed,take.id);
+  await edits.redo();assert.deepEqual(entry.operations.snapshot(),restoredStatic);
+  entry.operations.previewMotion({id:take.id});entry.operations.restoreMotion();
+  assert.deepEqual(entry.operations.snapshot(),restoredStatic);
+  await rest.operations.restore(entry.operations.snapshot());
   await assert.rejects(async()=>rest.operations.restore(held),/motion.*binding/i);
   assert.deepEqual(rest.operations.snapshot(),original);
  }finally{await rest.dispose();}

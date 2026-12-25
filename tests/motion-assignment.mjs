@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
+import {createWalkingCreature,prepareWalkingSetup} from '../experiments/creature-motion/walking.experiment.mjs';
 import {createLivingScene,openLivingSetup} from '../experiments/creature-motion/living-scene.experiment.mjs';
-import {sessionMotions} from '../experiments/creature-motion/motion-collection.mjs';
+import {sessionMotions,motionDigest} from '../experiments/creature-motion/motion-collection.mjs';
 import {Element, controlDocument} from './helpers/control-document.mjs';
 
 class AssignmentElement extends Element {
@@ -20,17 +20,28 @@ const document = controlDocument();
 document.createElement = () => new AssignmentElement(document);
 const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I,tail:[0,1,0]}];
 const base={status:'completed',route:'unimate.text-to-motion.webgpu-local.v0',textEncoder:'browser T5',cooperative:true,controllerNorm:'valid-joints',assetCondSha256:'d'.repeat(64),frames:3,joints:1,skeleton:{fps:30,jointNames:['pelvis'],parents:[-1]},positions:[0,.2,0,0,.2,1,0,.2,2],localRotations:[1,0,0,0,1,0,0,0,1,0,0,0]};
-async function fixture(){
- const rows=await Promise.all(['initial','A','B'].map(prompt=>sessionMotions.add({...base,prompt})));
+async function fixture({samePrompt=false,plain=false}={}){
+ const rows=await Promise.all(['initial','A','B'].map((prompt,i)=>sessionMotions.add({...base,prompt:samePrompt?'A cat walks forward.':prompt,seed:12+i})));
  const choices=rows.map(r=>({id:r.id,label:r.motion.prompt,motion:r.motion.prompt+'.json',motion_sha256:r.id,motion_data:r.text}));
+ // Loading pretty-printed JSON pins the file bytes. The workspace computes a
+ // separate content ID from the decoded motion.
+ if(samePrompt){
+  choices[0].motion_data=JSON.stringify(rows[0].motion,null,2);
+  choices[0].motion_sha256=await motionDigest(choices[0].motion_data);
+  choices[0].id='initial';
+  choices[0].seed=12;
+  choices.splice(1);
+ }
  const scene=new THREE.Scene(),session={attach:async root=>{scene.add(root);return {id:'creature',root};},onFrame:()=>()=>{},redraw(){},setView(){},readView:()=>({}),dispose(){scene.clear();}};
  let held=null,release=null,save;
- const entry=await createWalkingCreature({host:{controls:{document},scene:{open:async()=>session}},inputs:{motion_generation:{},motion:choices[0].motion,motion_sha256:rows[0].id,motions:choices,blend_frames:0}},{publishInspector:false,mountProperties:options=>{save=options.save;return {properties:document.createElement(),update(){},dispose(){}};},loadSources:async request=>{
-  const row=rows.find(r=>r.id===request.motion_sha256);if(row.motion.prompt===held)await new Promise(resolve=>{release=resolve;});
-  return {manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:row.motion,source:{motionSha256:row.id,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}};
- }});
+ const loadSources=async request=>{
+  const row=rows.find(r=>r.id===request.motion_sha256)
+   ??(request.motion_sha256===choices[0].motion_sha256?rows[0]:sessionMotions.get(request.motion_sha256));if(held!==null&&row.motion.prompt===held)await new Promise(resolve=>{release=resolve;});
+  return {manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:row.motion,source:{motionSha256:request.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}};
+ };
+ const entry=await createWalkingCreature({host:{controls:{document},scene:{open:async()=>session}},inputs:{motion_generation:plain?undefined:{},motion:choices[0].motion,motion_data:choices[0].motion_data,motion_sha256:choices[0].motion_sha256,motions:samePrompt?[]:choices,blend_frames:0}},{publishInspector:false,mountProperties:options=>{save=options.save;return {properties:document.createElement(),update(){},dispose(){}};},loadSources});
  entry.mount({root:document.createElement(),invoke:(name,input)=>entry.operations[name](input)});
- return {entry,rows,hold(prompt){held=prompt;},release(){release();},async saved(){let blob;const original=URL.createObjectURL;URL.createObjectURL=value=>{blob=value;return 'blob:test';};try{save(entry.read().recipe);return JSON.parse(await blob.text());}finally{URL.createObjectURL=original;}}};
+ return {entry,rows,loadSources,hold(prompt){held=prompt;},release(){release();},async saved(){let blob;const original=URL.createObjectURL;URL.createObjectURL=value=>{blob=value;return 'blob:test';};try{save(entry.read().recipe);return JSON.parse(await blob.text());}finally{URL.createObjectURL=original;}}};
 }
 test('superseded assignment cannot change winner, playback or saved clip',async()=>{
  const f=await fixture();try{f.hold('A');const older=f.entry.operations.assignMotion({id:f.rows[1].id});await f.entry.operations.assignMotion({id:f.rows[2].id});f.entry.operations.seek({frame:1});f.release();const result=await older;
@@ -47,7 +58,69 @@ test('ordinary motion selector assigns; workspace preview preserves that saved c
  }finally{await f.entry.dispose();}
 });
 
-test('shared Save creatures keeps the assigned session clip while a different clip is previewed',async()=>{
+test('a returned opening take uses its retained source and remains distinguishable from a second seed',async()=>{
+ const f=await fixture({samePrompt:true});
+ try{
+  await f.entry.operations.assignMotion({id:f.rows[1].id});
+  await f.entry.operations.previewMotion({id:f.rows[0].id});
+  const setup=f.entry.operations.saveSetup();
+  assert.equal(setup.motions.length,2,'One original clip must not appear twice under different file encodings');
+  assert.equal(f.entry.read().motion.id,'initial');
+  assert.equal(setup.motion_sha256,f.rows[1].id);
+  assert.match(setup.motions[0].label,/seed 12/);
+  assert.match(setup.motions[1].label,/seed 13/);
+ }finally{await f.entry.dispose();}
+});
+
+test('embedded walks retain the active sample and every session choice without generation controls',async()=>{
+ const f=await fixture({plain:true});
+ try{
+  f.entry.operations.seek({frame:1});
+  const recipe=f.entry.operations.saveSetup();
+  assert.equal(recipe.sample,1);
+  assert.equal(recipe.motion_data,f.rows[0].text);
+  assert.deepEqual(recipe.motions.map(c=>c.motion_data),f.rows.map(r=>r.text));
+ }finally{await f.entry.dispose();}
+});
+
+test('preview does not overwrite the assigned walk or its ongoing or held journey',async()=>{
+ const f=await fixture();
+ try{
+  await f.entry.operations.assignMotion({id:f.rows[1].id});
+  await f.entry.operations.action({kind:'wander'});
+  f.entry.operations.pause();f.entry.operations.advance({seconds:.015});
+  const original=f.entry.read().recipe.wander.motion;
+  f.entry.operations.action({kind:'preview'});
+  await f.entry.operations.previewMotion({id:f.rows[2].id});
+  f.entry.operations.pause();
+  const held=f.entry.operations.saveSetup();
+  assert.deepEqual(held.held_wander,original);
+  await f.entry.operations.action({kind:'wander'});f.entry.operations.pause();
+  const active=f.entry.operations.saveSetup();
+  assert.deepEqual(active.wander.motion,original);
+  assert.equal(active.motion_sha256,f.rows[1].id);
+  assert.equal(f.entry.read().source.motionSha256,f.rows[2].id);
+  const invalid=structuredClone(held);invalid.held_wander.sourceKey='another walk';
+  await assert.rejects(prepareWalkingSetup(invalid,{loadSources:f.loadSources}),/source identity/);
+ }finally{await f.entry.dispose();}
+});
+
+test('a session take without prompt text always yields an openable choice',async()=>{
+ const f=await fixture();
+ try{
+  for(const prompt of [null,undefined,'','   ']){
+   const clip=await sessionMotions.add({...base,prompt});
+   await f.entry.operations.previewMotion({id:clip.id});
+   const recipe=await f.saved();
+   const choice=recipe.motions.find(c=>c.id===clip.id);
+   assert(choice.label.trim());
+   assert.equal(JSON.parse(choice.motion_data).prompt,prompt);
+   await prepareWalkingSetup(recipe,{loadSources:f.loadSources});
+  }
+ }finally{await f.entry.dispose();}
+});
+
+for(const journey of ['none','held','active','retained'])test(`shared Save creatures keeps the assigned session clip during preview (${journey} journey)`,async()=>{
  const [initial,take,preview]=await Promise.all(['room','take','preview'].map(prompt=>sessionMotions.add({...base,prompt})));
  let panel,blob;
  const scene=new THREE.Scene();
@@ -59,28 +132,107 @@ test('shared Save creatures keeps the assigned session clip while a different cl
   frame:{canonicalWorldToSourceNormalized:I,bones},motion:JSON.parse(input.motion_data),source:{motionSha256:input.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}
  });
  const inputs={actors:[{id:'a',label:'A',creature:{motion_generation:{},motion:'session:'+initial.id,motion_sha256:initial.id,motion_data:initial.text,blend_frames:0}}]};
+ if(journey!=='none'){
+  if(journey==='retained')inputs.actors[0].creature.motions=[{id:preview.id,label:'Other take',motion:'session:'+preview.id,motion_sha256:preview.id,motion_data:preview.text}];
+  inputs.zones=[{id:'field',label:'Field',transform:{position:[0,0,0],quaternion:[0,0,0,1],scale:[10,1,10]}}];
+  inputs.actors[0].places=[{zoneId:'field',enabled:true,preference:1}];
+ }
  const deps={loadSources,mountProperties:()=>({properties:document.createElement(),update(){},dispose(){}})};
  const room=await createLivingScene({host,inputs},deps),original=URL.createObjectURL;
  let saved;
  try{
-  room.mount({root:document.createElement()});
+  if(journey==='none')room.mount({root:document.createElement()});
   await room.invoke('a','assignMotion',{id:take.id});
-  await room.invoke('a','previewMotion',{id:preview.id});
+  if(journey!=='none'){
+   await room.operations.setPreview({id:'a',preview:false});
+   await room.operations.advance({seconds:1/30});
+   if(journey==='held')await room.operations.setPreview({id:'a',preview:true});
+  }
+  if(journey==='active'){
+   await room.operations.advance({seconds:.2});
+   const prior=room.read().recipe.actors[0].creature.wander.motion;
+   const frame=room.read().actors[0].state.playback.frame;
+   assert.ok(frame>0,'Exercise a later step');
+   await room.operations.setRunning({running:true});
+   await room.invoke('a','previewMotion',{id:preview.id});
+   const actor=room.read().actors[0];
+   assert.equal(actor.behavior.status,'Wandering');
+   assert.equal(actor.state.action.kind,'wander');
+   await room.invoke('a','restoreMotion');
+   assert.equal(room.read().actors[0].state.action.kind,'wander');
+   assert.equal(room.read().actors[0].state.playback.frame,frame,'Restore should present the same step');
+   await room.operations.setRunning({running:false});
+   assert.deepEqual(room.operations.saveSetup().actors[0].creature.wander.motion,prior,'Undisturbed restore must preserve the original step');
+  }
+  const beforeSave=room.read().recipe.actors[0].creature;
+  if(journey==='retained')await room.invoke('a','motion',{id:preview.id,preview:true});
+  else await room.invoke('a','previewMotion',{id:preview.id});
   assert.equal(room.read().actors[0].state.source.motionSha256,preview.id);
   assert.equal(room.read().recipe.actors[0].creature.motion_data,undefined);
-  URL.createObjectURL=value=>{blob=value;return 'blob:test';};
-  const button=panel.children.flatMap(n=>n.children??[]).find(n=>n.textContent==='Save creatures');
-  await button.onclick();
-  saved=JSON.parse(await blob.text());
+  if(journey==='active')assert.equal(room.read().actors[0].state.playback.status,'paused');
+  if(journey==='none'){
+   URL.createObjectURL=value=>{blob=value;return 'blob:test';};
+   const button=panel.children.flatMap(n=>n.children??[]).find(n=>n.textContent==='Save creatures');
+   await button.onclick();
+   saved=JSON.parse(await blob.text());
+  }else saved=JSON.parse(JSON.stringify(room.operations.saveSetup()));
   const actor=saved.actors[0].creature;
+  assert.equal(room.read().actors[0].state.source.motionSha256,preview.id);
   assert.equal(actor.motion_sha256,take.id);
+  if(journey!=='none'){
+   const travel=journey==='held'?actor.held_wander:actor.wander?.motion;
+   assert.equal(travel?.sourceKey,take.id+':'+'b'.repeat(64),'Travel must belong to the assigned source');
+   assert.deepEqual(travel,journey==='held'?beforeSave.held_wander:beforeSave.wander.motion);
+  }
   assert.equal(actor.motion_data,take.text);
   assert.equal(actor.motions.find(c=>c.id===preview.id).motion_data,preview.text);
+  if(journey==='active'){
+   await room.operations.advance({seconds:.1});
+   const path=room.read().recipe.actors[0].creature.wander.motion.path;
+   assert.notDeepEqual(path.position,actor.wander.motion.path.position);
+   const after=room.operations.saveSetup().actors[0].creature.wander.motion;
+   assert.deepEqual(after.path.position,path.position,'Saving a moving preview must not rewind the physical path');
+   assert.deepEqual(after.path.goal,path.goal);
+   assert.equal(after.path.rng,path.rng);
+  }
+  const original=room.operations.saveSetup().actors[0].creature;
+  await room.operations.duplicate({id:'a'});
+  const copy=room.operations.saveSetup().actors.find(row=>row.id!=='a').creature;
+  assert.equal(copy.motion_sha256,take.id,'Duplicate must retain the assigned take');
+  assert.equal(copy.motion_data,take.text);
+  assert.deepEqual(copy.held_wander,actor.held_wander);
+  // A clone spawns three units away and may need another goal in the meadow.
+  assert.equal(copy.transform.position[0],actor.transform.position[0]+3);
+  assert.equal(copy.wander?.motion.sourceKey,actor.wander?.motion.sourceKey);
+  assert.equal(copy.wander?.motion.elapsed,original.wander?.motion.elapsed);
+  assert.equal(copy.wander?.motion.path.zoneId,actor.wander?.motion.path.zoneId);
  }finally{URL.createObjectURL=original;await room.dispose();}
+ if(journey==='held'){
+  const invalid=structuredClone(saved);
+  invalid.actors[0].creature.held_wander.sourceKey='mismatched clip';
+  await assert.rejects(openLivingSetup({inputs:invalid,loadSources,entry:{open(){assert.fail('Preflight must preserve the room');}}}),/source identity/);
+ }
+ if(journey==='retained')delete saved.actors[0].creature.motion_generation;
  const reopened=await openLivingSetup({inputs:saved,loadSources,entry:{open:(_,inputs)=>createLivingScene({host,inputs},deps)}});
  try{
   assert.equal(reopened.read().actors[0].state.source.motionSha256,take.id);
+  if(journey!=='none'){
+   if(journey==='held')await reopened.operations.setPreview({id:'a',preview:false});
+   const motion=reopened.read().actors[0].state.action.motion;
+   assert.equal(motion.sourceKey,take.id+':'+'b'.repeat(64));
+   await reopened.operations.advance({seconds:1/30});
+   assert.ok(reopened.read().actors[0].state.action.motion.elapsed>motion.elapsed);
+  }
   await reopened.invoke('a','motion',{id:preview.id});
   assert.equal(reopened.read().actors[0].state.source.motionSha256,preview.id);
+  if(journey==='retained'){
+   const embedded=JSON.parse(JSON.stringify(reopened.operations.saveSetup()));
+   assert.equal(embedded.actors[0].creature.motion_data,preview.text);
+   const plain=await openLivingSetup({inputs:embedded,loadSources,entry:{open:(_,inputs)=>createLivingScene({host,inputs},deps)}});
+   try{
+    await plain.invoke('a','motion',{id:take.id});
+    assert.equal(plain.read().actors[0].state.source.motionSha256,take.id);
+   }finally{await plain.dispose();}
+  }
  }finally{await reopened.dispose();}
 });

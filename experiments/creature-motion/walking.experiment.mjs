@@ -71,16 +71,18 @@ export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySource
  const loaded=await loadCreatureFlesh(recipe.flesh,await loadSources(recipe)),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  const walking=createWalkingPoseAdapter({THREE,adapter:check,radius:recipe.radius??10,blendFrames:recipe.blend_frames??6});if(recipe.sample!==undefined)check.frame(recipe.sample);
- const wander=recipe.wander?createWanderMotion({THREE,adapter:check,walking,grounded:recipe.grounded_walk===true?{groundHeight:groundHeightInPlacement(recipe.grounded_ground_height,recipe.transform)}:false,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot:recipe.wander.motion}):null;
+ const prepareJourney=snapshot=>createWanderMotion({THREE,adapter:check,walking,grounded:recipe.grounded_walk===true?{groundHeight:groundHeightInPlacement(recipe.grounded_ground_height,recipe.transform)}:false,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot});
+ const wander=recipe.wander?prepareJourney(recipe.wander.motion):null;
+ if(recipe.held_wander)prepareJourney(recipe.held_wander);
  validateCreatureFleshPoses(loaded,[check.frame(0),wander?wander.frame(wander.read().frame):walking.frame(recipe.sample??0,{mode:recipe.action==='wander'?'cycle':recipe.mode??'source',cycle:recipe.cycle??0})]);
  return loaded;
 }
 
-export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
+export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
  const choices=[...checkRecipeInputs(inputs)];
  const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs)),document=host.controls.document;
- let workspace=null,assigned=null;const sessionChoices=new Map();
+ let workspace=null,assigned=null,previewOrigin=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
  let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
@@ -382,13 +384,32 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const failed=error=>{record({kind:`walking.${name}`,phase:'failed',error:error.message,motionSha256:source.motionSha256});throw error;};
    try{const result=action(input);return result?.then?result.then(applied,failed):applied(result);}catch(error){return failed(error);}
   };
-  // Only serialize session clip bytes when the author actually saves a setup.
+  // Reuse the original foot phase while the path stands still. If the preview
+  // walked on, bind the assigned gait to the current path, including its goal
+  // and random state. Reference speed belongs to each clip, not the path.
+  function assignedJourney(snapshot){
+   const route=({referenceSpeed,...path})=>JSON.stringify(path);
+   const origin=previewOrigin.journey;
+   if(origin&&route(origin.path)===route(snapshot.path))return structuredClone(origin);
+   return makeWander({
+    adapter:previewOrigin.adapter,walking:previewOrigin.walking,
+    sourceKey:assigned.motion_sha256+':'+source.frameSha256,pathSnapshot:snapshot.path
+   }).snapshot();
+  }
+  // Only serialize session clip bytes on an explicit save or duplication.
   function saveSetup(){
    active();
    const recipe=read().recipe;
-   if(!assigned)return recipe;
+   recipe.motions=structuredClone(choices);
+   if(!assigned)return {...recipe,motion_data:chosenInputs.motion_data};
+   // Keep the assigned take and its journey together while auditioning a clip.
+   // A new path drawn under preview starts the assigned gait at its first frame.
+   if(previewOrigin){
+    if(recipe.wander)recipe.wander.motion=assignedJourney(recipe.wander.motion);
+    if(recipe.held_wander)recipe.held_wander=assignedJourney(recipe.held_wander);
+   }
    return {...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,
-    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,motions:structuredClone(choices),sample:0,play:false};
+    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,sample:recipe.wander?.motion.heldFrame??0,play:false};
   }
   const operations={
    saveSetup,
@@ -429,17 +450,33 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
     if(next.prompt!==undefined&&next.prompt!==loaded.motion.prompt||next.seed!==undefined&&next.seed!==loaded.motion.seed)throw Error('Motion choice prompt or seed differs from retained source');
     const nextAdapter=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:data.frame}),nextWalking=createWalkingPoseAdapter({THREE,adapter:nextAdapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
-    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,cycle,frame:player.read().frame,status:player.read().status};
+    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,previewOrigin,cycle,frame:player.read().frame,status:player.read().status};
     const replaceSource=value=>{for(const key of Object.keys(source))delete source[key];Object.assign(source,value);};
     try{
      unsubscribe();player.dispose();adapter=nextAdapter;walking=nextWalking;cycle=0;
      replaceSource({...loaded.source,prompt:loaded.motion.prompt??null,seed:loaded.motion.seed??null,groundReference:prior.source.groundReference,presentation:{mode,cycle,...walking.identity}});
-     if(wander)wander=makeWander({pathSnapshot:prior.wander.snapshot().path});
-     if(heldWander)heldWander=makeWander({pathSnapshot:prior.heldWander.snapshot().path});
-     player=makePlayer();chosen=next;chosenInputs=request;refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);if(assigned&&!input.preview)assigned=next;return read();
+     const rebind=snapshot=>previewOrigin&&next===assigned
+      ?makeWander({snapshot:assignedJourney(snapshot)})
+      :makeWander({pathSnapshot:snapshot.path});
+     if(wander)wander=rebind(prior.wander.snapshot());
+     if(heldWander)heldWander=rebind(prior.heldWander.snapshot());
+     player=makePlayer();
+     if(wander){
+      const step=wander.read();cycle=step.cycle;source.presentation.cycle=cycle;
+      source.presentation.action='wander';player.seek(step.frame);
+     }
+     chosen=next;chosenInputs=request;refreshGuide();
+     if(prior.status==='playing'){player.play();startClock();}
+     host.scene.refreshPresentation?.(asset);
+     if(assigned){
+      if(!input.preview)assigned=next;
+      if(assigned===next)previewOrigin=null;
+      else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:(prior.wander??prior.heldWander)?.snapshot()};
+     }
+     return read();
     }
     catch(error){
-     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
+     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;previewOrigin=prior.previewOrigin;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
      catch(rollback){throw new AggregateError([error,rollback],'Motion switch and prior-state restoration failed');}
      throw error;
     }
@@ -454,16 +491,25 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    floor:operation('floor',input=>{if(!floor)throw Error('No walking reference floor is mounted');if(typeof input?.visible!=='boolean')throw Error('Reference floor visibility must be boolean');floor.visible=input.visible;session.redraw();return read();}),
   };
   if(inputs.motion_generation){
-   const initialChoice=chosen??{id:'initial',label:data.motion.prompt??'Initial motion',motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
+   const takeLabel=row=>{
+    const {prompt,seed}=row.motion;
+    return [prompt?.trim()||'Retained motion',seed!=null?'seed '+seed:null,row.id.slice(0,8)].filter(Boolean).join(' · ');
+   };
+   const openingRow=await sessionMotions.add(data.motion);
+   const initialChoice=chosen??{id:'initial',label:takeLabel(openingRow),seed:data.motion.seed,motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
    if(!chosen){choices.push(initialChoice);chosen=initialChoice;}assigned=initialChoice;
-   await sessionMotions.add(data.motion);
    const applyRow=async(row,preview)=>{
     if(row.skeletonKey!==skeletonMotionKey(data.motion))throw Error('Motion belongs to another skeleton');
-    let choice=choices.find(c=>c.motion_sha256===row.id);
-    if(!choice){choice={id:row.id,label:row.motion.prompt??'Session motion',motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};choices.push(choice);sessionChoices.set(row.id,choice);}
+    // The file digest includes JSON whitespace. Reuse its verified source
+    // when the shelf returns the same decoded motion under its content ID.
+    let choice=row.id===openingRow.id?initialChoice:choices.find(c=>c.motion_sha256===row.id);
+    if(!choice){choice={id:row.id,label:takeLabel(row),motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};choices.push(choice);}
     const requestId=motionRequest+1,result=await operations.motion({id:choice.id,preview});
     if(result.status==='superseded'||requestId!==motionRequest)return {status:'superseded',effective:read()};
-    operations.mode({mode:'source'});operations.replay();return read();
+    // Only explicit clip preview owns a private replay in an authored room.
+    // Otherwise keep the scene clock and the path carried by operations.motion.
+    if(allowClipReplay()){operations.mode({mode:'source'});operations.replay();}
+    return read();
    };
    operations.previewMotion=operation('previewMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,true);});
    operations.assignMotion=operation('assignMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,false);});

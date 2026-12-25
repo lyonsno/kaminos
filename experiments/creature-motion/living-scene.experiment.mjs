@@ -107,7 +107,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };
-  const extra=authored?{zoneProvider:{roots:()=>liveZones(row)},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
+  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row)},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
   const safe=authored?{play:false,...(!creature.wander&&!row.places.some(p=>p.enabled&&p.preference>0)?{action:'preview'}:{})}:{};
   try{row.entry=await createWalkingCreature({host:scopedHost,inputs:{...creature,...safe,label:spec.label,actor_root:'live'},record:event=>record({...event,actor:spec.id})},{...deps,...extra,encounterContext:encounters?.actor(spec.id)});active();return row;}
   catch(error){await row.entry?.dispose();throw error;}finally{pending.delete(spec.id);}
@@ -157,7 +157,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    await old.entry.dispose();actors.set(id,next);if(authored)await applyGate(next);refreshAll();return read();
   }),
   duplicate:({id}={})=>serialEdit(async()=>{
-   const old=get(id),creature=structuredClone(old.entry.read().recipe);creature.transform.position[0]+=3*creature.transform.scale[0];
+   const old=get(id),creature=structuredClone(old.entry.operations.saveSetup());creature.transform.position[0]+=3*creature.transform.scale[0];
    let next;do{next=`creature-${++serial}`;}while(actors.has(next));
    return add({id:next,label:`${old.label} copy`,active:old.active,preview:old.preview,places:old.places,creature});
   }),
