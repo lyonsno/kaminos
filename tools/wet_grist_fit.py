@@ -112,6 +112,7 @@ def fit(capture,job,out,report,publish,*,fixed=False):
     wet=sha((capture/'wet.json').read_bytes())
     if wet!=r['outputs']['wet.json']['sha256'] or wet==SOURCE_SHA:raise ValueError('Expected wet specimen')
     import mlx.core as mx
+    import mlx.nn as nn
     import mlx.optimizers as optim
     from neural_appearance_mlx import Appearance,appearance_response_loss,appearance_learning_rate
     from fitted_reflectance import response
