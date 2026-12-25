@@ -378,3 +378,91 @@ try{
  assert.equal(hostFrame.appearanceEdit,restoredEdit,'ordinary strict solves do not force refresh on every draw');
 
 }finally{failPass=null;delete device.queue.onSubmittedWorkDone;paced.dispose();}
+// Particle Kiln loads with smoke enabled and surface lighting disabled. Its
+// saved override arrives after the proxy adapter, before the first field.
+{
+ const {default:SceneSurfaceLighting}=await import('../src/scene-surface-lighting.mjs');
+ const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+ const source=THREE.TSL.pass(scene,camera,{samples:0});
+ source.setMRT(THREE.TSL.mrt({output:THREE.TSL.output}));
+ const receivers=new SceneSurfaceLighting(source,camera);
+ const makeMesh=()=>new THREE.Mesh(geometry,new THREE.MeshStandardMaterial());
+ const wall=makeMesh(),proxy=makeMesh(),late=makeMesh(),wallMaterial=wall.material,proxyMaterial=proxy.material;
+ scene.add(wall);
+ const unregister=receivers.registerProxyRoot(proxy);
+ const lamp=mountDistributedSceneRadiance({renderer,scene,prototype,device:{...device,queue:{...device.queue,async onSubmittedWorkDone(){}}},volumeGrid:2,smokeRefinement:1,
+  surfaceLighting:receivers,createShadow:()=>({visibility:THREE.TSL.float(1),render(){},debugState:()=>({}),dispose(){}})});
+ lamp.configureLiveLighting({enabled:true,intervalMs:1,lightSurfaces:false,sourceGrid:4});
+ consume(field);
+ assert.ok(hostFrame,'the smoke solve must still run');
+ assert.equal(receivers.state().mounted,false,'smoke alone must leave the GI attachment layout untouched');
+ assert.ok(wall.material===wallMaterial&&proxy.material===proxyMaterial,'unlit scene and proxy keep authored materials');
+ const releaseLate=receivers.registerProxyRoot(late);
+ assert.equal(receivers.state().materials,0);
+ lamp.configureLiveLighting(null);
+ consume(field);
+ assert.equal(receivers.state().materials,3,'first native lit solve binds both existing and newly registered receivers');
+ assert.ok(wall.material!==wallMaterial&&proxy.material!==proxyMaterial);
+ const lit=wall.material,key=lit.customProgramCacheKey();
+ lamp.setSurfaceEnabled(false);consume(field);
+ assert.equal(lamp.debugState().frame.pointRegions,null);
+ lamp.setSurfaceEnabled(true);consume(field);
+ assert.ok(wall.material===lit);
+ assert.equal(lit.customProgramCacheKey(),key,'cycling lighting keeps the prepared graph');
+ unregister();releaseLate();assert.ok(proxy.material===proxyMaterial);
+ lamp.dispose();assert.equal(receivers.state().materials,0);source.dispose();
+}
+
+// The worker can stage a first lit draw without replacing the already owned
+// shadow resources. Recheck the final live settings once the hold drains.
+{
+ const scene=new THREE.Scene(),wall=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial());
+ const authored=wall.material;scene.add(wall);
+ let staged,compileCount=0,shadows=0,holding=false;
+ const lamp=mountDistributedSceneRadiance({renderer,scene,prototype,device,volumeGrid:2,smokeRefinement:1,
+  rebuild:{hold(value){holding=value;},prepare(change){compileCount++;return new Promise(done=>{staged=()=>{change();done();};});}},
+  createShadow(){shadows++;return {visibility:THREE.TSL.float(1),render(){},debugState:()=>({}),dispose(){}};}});
+ const count=shadows;
+ assert.equal(typeof lamp.prepareSurfaceMaterials,'function','worker must be able to stage the actual receiving materials');
+ lamp.configureLiveLighting({enabled:true,lightSurfaces:false});lamp.prepareSurfaceMaterials();
+ lamp.configureLiveLighting({enabled:false,lightSurfaces:true});lamp.prepareSurfaceMaterials();
+ assert.equal(holding,false);
+ lamp.configureLiveLighting(null);lamp.prepareSurfaceMaterials();
+ assert.equal(holding,true);
+ lamp.prepareSurfaceMaterials();
+ await Promise.resolve();await Promise.resolve();
+ assert.ok(wall.material===authored);
+ staged();const prepared=wall.material;
+ assert.ok(prepared.sceneRadianceNode);
+ await lamp.whenRebuilt();assert.equal(holding,false);
+ consume(field);assert.ok(wall.material===prepared);
+ lamp.prepareSurfaceMaterials();
+ assert.equal(compileCount,1);assert.equal(shadows,count);
+ lamp.dispose();
+}
+
+// Surface demand can return after a queued graph change ran unlit but
+// before its pipelines settled. Do not hand that debt to a live draw.
+{
+ const scene=new THREE.Scene(),wall=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial());
+ const authored=wall.material;scene.add(wall);
+ let apply,finish,notify,held=false,shadowCount=0;
+ const lamp=mountDistributedSceneRadiance({renderer,scene,prototype,device,volumeGrid:2,smokeRefinement:1,
+  rebuild:{hold(value){held=value;},prepare(change){apply=change;return new Promise(resolve=>{finish=resolve;notify('queued');});}},
+  createShadow(){shadowCount++;return {visibility:THREE.TSL.float(1),render(){},debugState:()=>({}),dispose(){}};}});
+ const demand=lightSurfaces=>{lamp.configureLiveLighting({enabled:true,lightSurfaces});lamp.prepareSurfaceMaterials();};
+ const queued=()=>new Promise(resolve=>{notify=resolve;});
+ const first=queued();demand(true);
+ lamp.setPointCount(2);
+ await first;demand(false);apply();
+ assert.ok(wall.material===authored);
+ assert.equal(lamp.debugState().shadows.length,2);
+ const count=shadowCount,second=queued();
+ demand(true);finish();
+ assert.equal(await Promise.race([second,lamp.whenRebuilt().then(()=>'released')]),'queued','returning demand needs preparation before release');
+ assert.equal(held,true);apply();finish();await lamp.whenRebuilt();
+ assert.ok(wall.material.sceneRadianceNode);
+ assert.equal(shadowCount,count,'catching up on demand must preserve the latest layout');
+ assert.equal(held,false);
+ await lamp.dispose();
+}

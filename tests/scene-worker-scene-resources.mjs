@@ -17,7 +17,7 @@ const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{p
 function fixture({proxyOptions,createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
- const renderer={toneMappingExposure:1,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
+ const renderer={toneMappingExposure:1,samples:4,getOutputBufferType:()=>THREE.HalfFloatType,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
  const pmremGenerator={fromEquirectangular:target,fromScene:target};const retained=[];
  function target(){const t={texture:new THREE.Texture(),releases:0,dispose(){this.releases++;events.push('map.dispose');}};targets.push(t);return t;}
  const renderResources={renderer,pmremGenerator,lighting:null,async initializeRenderer(){events.push('renderer.initialize');},resize(){},

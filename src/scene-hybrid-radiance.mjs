@@ -180,8 +180,14 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     releasePoints();buildPoints(pointCount);installAllMaterials();
     for(const row of originals.values())for(const material of row.owned){material.sceneRadianceNode=irradiance;surfaceLighting?.bind(material,irradiance,prepareSurfaceSampling);material.needsUpdate=true;}
   }
-  function requestRebuild(){
-    rebuildRevision++;
+  const wantsSurfaces=()=>lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled;
+  function prepareSurfaceMaterials(){
+    if(disposed||!rebuild?.prepare||rebuildTask)return;
+    if(status.status==='lighting-compile-failed')requestRebuild();
+    else if(!surfacesInstalled&&wantsSurfaces())requestRebuild({firstUse:true});
+  }
+  function requestRebuild({firstUse=false}={}){
+    const revision=++rebuildRevision;
     if(!rebuild){valid=false;replaceLighting();status.status='awaiting-source';return;}
     status.status='compiling-lighting';delete status.error;onStatus({...status});
     if(rebuildTask)return;
@@ -189,13 +195,23 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     rebuildTask=Promise.resolve().then(async()=>{
       await quiescent;
       rebuilding=true;valid=false;
-      let compiled;
+      // Only a layout edit retires the current shadow resources. An edit
+      // overtaking first use is folded into the same held preparation.
+      let compiled=firstUse?revision:0;
       do {
         if(disposed)return;
+        const layoutChanged=compiled!==rebuildRevision;
         compiled=rebuildRevision;
-        if(rebuild.prepare)await rebuild.prepare(()=>{if(!disposed)replaceLighting();});
-        else {replaceLighting();await rebuild.compile();}
-      } while(!disposed&&compiled!==rebuildRevision);
+        const apply=()=>{
+          if(disposed)return;
+          if(wantsSurfaces())surfacesInstalled=true;
+          if(layoutChanged)replaceLighting();
+          else installAllMaterials();
+        };
+        if(rebuild.prepare)await rebuild.prepare(apply);
+        else {apply();await rebuild.compile();}
+        // Surfaces may have been re-enabled after apply ran unlit.
+      } while(!disposed&&(compiled!==rebuildRevision||(!surfacesInstalled&&wantsSurfaces())));
       if(!disposed){rebuilding=false;status.status='awaiting-source';rebuild.hold(false);onStatus({...status});}
     }).catch(error=>{
       if(!disposed){status.status='lighting-compile-failed';status.error=String(error.message);onStatus({...status});}
@@ -205,7 +221,12 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     // unhandled rejection from synchronous UI setters. whenRebuilt rejects.
     rebuildTask.catch(()=>{});
   }
+  // Saved lighting can override the native switch after mount. Wait for
+  // actual demand before changing materials or the GI MRT.
+  // Keep the installed graph through later toggles via the surfaceOn uniform.
+  let surfacesInstalled=false;
   function installMaterials(root=scene){
+    if(!surfacesInstalled)return;
     root.traverseVisible(mesh=>{
       if(!mesh.isMesh)return;
       const prior=originals.get(mesh);if(prior&&mesh.material===prior.installed)return;
@@ -255,7 +276,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       const domainKey=JSON.stringify([sourceDomain.hi,volumeGrid]);
       sourceRadius=Math.hypot(...sourceDomain.hi.map((x,a)=>Math.max(Math.abs(x),Math.abs(sourceDomain.lo[a]))));
       translation.value.set(...sourceTransform.translate);scale.value=sourceTransform.scale;
-      installAllMaterials();
+      if(lightSurfaces)surfacesInstalled=true;
+      if(surfacesInstalled)installAllMaterials();
       casterScene.setEnabled(lightSurfaces);
       const flameBox={min:sourceDomain.lo.map((v,a)=>v*sourceTransform.scale+sourceTransform.translate[a]),max:sourceDomain.hi.map((v,a)=>v*sourceTransform.scale+sourceTransform.translate[a])};
       const started=performance.now(),snapshot=casterScene.withCapture(()=>localVisibility.snapshot(scene),{smokeVisibility:true,flameBox}),{revision,geometry:packed}=snapshot;
@@ -324,7 +346,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     }
   }
   return {
-    configureLiveLighting:lightingSettings,liveLightingState:lightingState,
+    configureLiveLighting:lightingSettings,liveLightingState:lightingState,prepareSurfaceMaterials,
     setLightGrid(value){
       if(!Number.isSafeInteger(value)||value<1)throw Error('positive integer light grid required');
       volumeGatherPlan({volumeGrid:value,sourceDimensions:sourceDomain.dimensions,directions,smokeRefinement,
@@ -402,7 +424,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       }
       originals.clear();releasePoints();gather?.destroy();exteriorLight.destroy();casterScene.dispose();smokeEnvironment.dispose();
       };
-      if(rebuildTask)rebuildTask.then(cleanup,cleanup);else {cleanup();rebuild?.hold(false);}
+      if(rebuildTask)return rebuildTask.then(cleanup,cleanup);
+      cleanup();rebuild?.hold(false);
     },
   };
 }

@@ -157,3 +157,28 @@ renderer.compileAsync=async(s,c,target,options)=>{if(++passes===1)await options.
 await compileSceneLighting(renderer,[pass,pass],{live:true,isCurrent:()=>current});
 assert.equal(committed,committedBefore,'superseded topology cannot be promoted');
 assert.equal(discarded,discardedBefore+1,'retire only the superseded candidate');
+
+// Compare preparation with the native PassNode setup and update used below
+// the RenderPipeline fullscreen draw. No GI producer should execute here.
+{
+  const {Scene,PerspectiveCamera,FloatType}=await import('../lib/three.webgpu.js');
+  const prepared=[],drawn=[];
+  const host={...renderer,samples:4,getOutputBufferType:()=>FloatType,
+    getOutputRenderTarget:()=>null,getDrawingBufferSize:size=>size.set(80,60),
+    async compileAsync(s,c,target,options){prepared.push(signature(options.callDepth));},
+    render(){drawn.push(signature(this._callDepth+1));}};
+  const signature=depth=>[depth,host.target.samples,host.target.texture.type,host.mrt?.id,host.contextNode.id];
+  const s=new Scene(),c=new PerspectiveCamera();
+  const pair=[TSL.pass(s,c,{samples:0}),TSL.pass(s,c)];
+  for(const p of pair){
+    p.contextNode=TSL.context({});p.setMRT(TSL.mrt({output:TSL.output}));
+  }
+  const setup=pair[1].setup;
+  pair[1].setup=()=>assert.fail('preparation must not build receiving-pass dependencies');
+  await compileSceneLighting(host,pair);
+  pair[1].setup=setup;
+  host._callDepth=0;
+  for(const p of pair){p.setup({renderer:host});p.updateBefore({renderer:host});}
+  assert.deepEqual(prepared,drawn,'cold preparation must address the first scene draw in both passes');
+  for(const p of pair)p.dispose();
+}

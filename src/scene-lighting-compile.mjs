@@ -1,4 +1,4 @@
-import {TSL} from '../lib/three.webgpu.js';
+import {PassNode,TSL} from '../lib/three.webgpu.js';
 import {yieldToMain} from '../lib/three.core.js';
 
 // Match this bundled Three version's PassNode.updateBefore context. Its
@@ -13,6 +13,13 @@ export async function compileSceneLighting(renderer, passes, {live=false,visibil
   try {
     for (const pass of passes) {
       const {scene,camera}=pass;
+      // These passes render inside RenderPipeline's fullscreen draw. Prefer
+      // the observed depth for this renderer once the pass has actually run.
+      const callDepth=pass._renderCallDepths?.get(renderer)??1;
+      // RenderContexts keys on attachment types and MSAA as well as depth.
+      // Run only the native target setup. The beauty override also builds
+      // GI producers, which belong to the output graph, not preparation.
+      if(pass.isPassNode)PassNode.prototype.setup.call(pass,{renderer});
       let prior,restoreVisibility=()=>{};
       const enter=()=>{
       restoreVisibility=visibility();
@@ -60,7 +67,7 @@ export async function compileSceneLighting(renderer, passes, {live=false,visibil
       enter();
       try {
         const cooperativeYield=async(wait=yieldToMain)=>{leave();try{await wait();}finally{enter();}};
-        await renderer.compileAsync(scene,camera,null,{callDepth:pass._renderCallDepths?.get(renderer)??0,pipelineWork,
+        await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,
           ...(live?{lightsNode:generations.get(scene).node,yieldToMain:cooperativeYield}:{})});
       } finally {leave();}
     }

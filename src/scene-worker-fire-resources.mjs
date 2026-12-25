@@ -297,6 +297,9 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const wanted=Boolean(water||standalone);
   if(wanted!==transport){volume.setSceneTransportConsumer(wanted?frame=>ordinary.frames.consumeTransport(frame):null);transport=wanted;}
  }
+ function prepareSurfaceMaterials(){
+  if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareSurfaceMaterials?.();
+ }
  async function releaseRadiance(){
   lightingStatus=null;
   if(volume&&transport){volume.setSceneTransportConsumer(null);transport=false;}
@@ -550,6 +553,9 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      startupPhase?.('Restoring water setup');
      await waterOperation(ctx,()=>waterFeature.restore());
     }
+    // The saved particle override can disable surfaces on an otherwise lit
+    // route. Stage the final receiver graph before admitting the first frame.
+    prepareSurfaceMaterials();
    },
   },
   membership:{domains:{[LOCAL_LIQUID_EMITTER_TYPE]:{removed(entry){
@@ -576,7 +582,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   foregroundCommands:{
    'fire.configureLighting'(patch,ctx){
     check(ctx);if(!radiance?.configureLiveLighting)throw Error('Distributed flame lighting is unavailable in this scene');
-    radiance.configureLiveLighting(scenePatch(patch));return radiance.liveLightingState();
+    radiance.configureLiveLighting(scenePatch(patch));prepareSurfaceMaterials();return radiance.liveLightingState();
    },
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');
