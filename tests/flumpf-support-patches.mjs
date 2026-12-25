@@ -2156,14 +2156,122 @@ test('a rounded tooth boundary uses the connected metal in the displayed subdivi
     draw.update(f);
     rebuilt.update(f);
     const probe=1.377e-8;
-    for(const delta of [-1e-7,0,1e-7]){
-      const t=4.25*p+delta;
+    const far=.25*Math.fround(4*p)+.75*Math.fround(5*p);
+    const samples=[4.25*p-1e-7,4.25*p,4.25*p+1e-7,far-1e-9,far,far+1e-12,far+1e-9];
+    for(const t of samples){
       assertDrawnHeight(draw,f,x,t);
       assertDrawnHeight(rebuilt,f,x,t);
       assert.ok(Math.abs(f.column(x,t).y-.2504)<1e-7);
       f.emit({x,z:t,y:.261,vy:-1,volume:probe});
     }
     f.advance(.01);
-    assert.equal(f.parcels.filter(q=>q.volume===probe).length,3);
+    assert.equal(f.parcels.filter(q=>q.volume===probe).length,samples.length);
   }finally{draw.dispose();rebuilt.dispose();}
+});
+
+test('old deposition order cannot steer a new shower past a slot tip',()=>{
+  const p=platePitch,x=8.75*p,z=4.25*p,d=plateDose,probe=1.377e-8;
+  const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
+  function replay(reverse,tip){
+    const f=createFlumpf({rail:null,poreFraction:.25,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+      width:17,depth:10,bareMaxY:.25,measuredContour:true,sample}]});
+    for(const v of reverse ? [4.78,4.22] : [4.22,4.78]){
+      for(let i=0;i<2;i++)f.depositColumn(8.5*p,v*p,d);
+    }
+    assert.ok(pressPlate(f,8.5*p,.2504,4.5*p)>0);
+    const before=f.column(x,z).y;
+    for(const [u,v] of [[8.5,4.22],[8.5,4.78],[8.96,tip]]){
+      f.emit({x:u*p,z:v*p,y:.259,vy:-1,volume:d});
+    }
+    close(f.advance(.01),3*d);
+    const live=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
+    assert.equal(live.length,2);
+    const joined=live.find(b=>b.covUU>0);
+    if(tip!==4.5)close(joined.offsetV,((tip<4.5?4.22:4.78)+tip)/2-4.5);
+    const after=f.column(x,z).y,draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+    }finally{draw.dispose();}
+    f.emit({x,z,y:.2629,vy:-1,volume:probe});
+    f.advance(.01);
+    close(f.volume(),7*d+probe);
+    return {before,after,falling:f.parcels.some(q=>q.volume===probe)};
+  }
+  for(const tip of [4.5,4.48,4.52]){
+    const a=replay(false,tip),b=replay(true,tip);
+    close(a.before,b.before);
+    assert.ok(a.after>a.before);
+    assert.ok(Math.abs(a.after-b.after)<1e-7,JSON.stringify({tip,a,b}));
+    assert.equal(a.falling,b.falling);
+  }
+});
+
+test('a slot tip chooses the same visible deposit after either earlier scrape order',()=>{
+  const p=platePitch,z=4.5*p,d=plateDose,probe=1.377e-8;
+  const sample=(u,t)=>u>8.32*p && u<8.43*p && Math.abs(t-z)<.25*p ? -Infinity : .25;
+  function trial(order){
+    const f=createFlumpf({rail:null,poreFraction:.25,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+      width:17,depth:10,bareMaxY:.25,measuredContour:true,sample}]});
+    for(const u of order)for(let i=0;i<4;i++)f.depositColumn(u*p,z,d);
+    pressPlate(f,8.5*p,.2504,z);
+    for(const [u,v] of [[8.30,4.74],[8.51,4.5],[8.56,4.99]])
+      f.emit({x:u*p,z:v*p,y:.259,vy:-1,volume:d});
+    close(f.advance(.01),3*d);
+    const x=8.25*p,t=4.625*p,y=f.column(x,t).y;
+    f.emit({x,z:t,y:.2614,vy:-1,volume:probe});
+    f.advance(.01);
+    close(f.volume(),11*d+probe);
+    return {y,falling:f.parcels.some(q=>q.volume===probe)};
+  }
+  const a=trial([8.17,8.75]),b=trial([8.75,8.17]);
+  close(a.y,b.y);
+  assert.equal(a.falling,b.falling);
+});
+
+test('adjacent clearing passes retire a pressed bed without losing a real thin layer',()=>{
+  const p=platePitch,d=plateDose,x=7.5*p,z=4.5*p,probe=1.377e-8;
+  const half=bakeUnderside(new Mesh(new BoxGeometry(.14,.02,.24).translate(0,.01,0)));
+  function clear(poreFraction,passes,refill){
+    const f=createFlumpf({rail:null,poreFraction,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+      width:17,depth:10,bareMaxY:.25,measuredContour:true,sample:()=>.25}]});
+    const r=f.footprints[0],cell=r.neighbors(7,4),draw=createSupportPatchSurface();
+    try{
+      for(let i=0;i<10;i++)f.depositColumn(x,z,d);
+      pressPlate(f,x,.2504,z);
+      if(refill){
+        f.depositColumn(7.31*p,z,d);
+        f.depositColumn(7.59*p,z,d);
+      }
+      draw.update(f);
+      if(passes)for(const u of passes){
+        const from=[u*p,.31,z],to=[u*p,.25,z];
+        f.sweep(from,to,half.radius,shoeSweep(half,from,to,0));
+        draw.update(f);
+      }else pressPlate(f,x,.25,z);
+      assert.equal(cell.thickness,0);
+      assert.equal(cell.closed,0);
+      assert.equal(r.count,0);
+      assert.equal(cell.banks,undefined);
+      f.depositColumn(7.03*p,z,d);
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+      const h=f.column(x,z).y;
+      f.emit({x,z,y:.2606,vy:-1,volume:probe});
+      f.advance(.01);
+      assert.ok(!f.parcels.some(q=>q.volume===probe));
+      close(f.volume(),(refill?13:11)*d+probe);
+      return h;
+    }finally{draw.dispose();}
+  }
+  for(const pores of [0,.25])for(const refill of [false,true]){
+    const whole=clear(pores,null,refill);
+    for(const passes of [[9.5,5.5],[5.5,9.5]])close(clear(pores,passes,refill),whole);
+  }
+  const f=measuredPlate(()=>.25),tiny=p*p*5e-18;
+  f.depositColumn(x,z,tiny);
+  assert.ok(f.footprints[0].count && f.footprints[0].neighbors(7,4).thickness>0);
+  f.depositColumn(x+3*p,z,d);
+  pressPlate(f,x+3*p,.25,z);
+  assert.ok(f.footprints[0].neighbors(7,4).thickness>0);
 });

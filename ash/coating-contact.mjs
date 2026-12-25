@@ -31,7 +31,13 @@ export function pressPlanes(faces) {
 }
 
 function growth(planes,k,p){
-  return p.fill-(planes[k]+planes[k+1]*p.u+planes[k+2]*p.v);
+  const a=planes[k],b=planes[k+1]*p.u,c=planes[k+2]*p.v;
+  const gap=p.fill-(a+b+c);
+  // Interpolating the same facet through vertices and through its stored
+  // plane can differ by a few ulps. Counting this as growth keeps a
+  // cleared bed alive. Bound only the subtraction error at this point.
+  const error=8*Number.EPSILON*(Math.abs(p.fill)+Math.abs(a)+Math.abs(b)+Math.abs(c));
+  return Math.abs(gap)<=error ? 0 : gap;
 }
 
 function filledHeight(top,base,{cap,remaining,planes},point) {
@@ -182,11 +188,7 @@ export function coatingFaces(triangle,cuts) {
       : p=>p.top+remaining*(Math.max(p.base,cap)-p.top);
     const next=[];
     for (const polygon of polygons) for (const half of splitAt(polygon,p=>p.base-cap)) {
-      // Ignore roundoff on an unchanged plane when deciding to subdivide.
-      const pieces=planes ? splitAt(half,p=>{
-        const gap=growth(planes,k,p);
-        return Math.abs(gap)<1e-13 ? 0 : gap;
-      }) : [half];
+      const pieces=planes ? splitAt(half,p=>growth(planes,k,p)) : [half];
       for(const piece of pieces)for (const face of splitAt(piece,p=>p.h-limit(p)))
         next.push(face.map(p=>({...p,h:Math.min(p.h,limit(p))})));
     }
