@@ -65,7 +65,9 @@ export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySource
  const loaded=await loadCreatureFlesh(recipe.flesh,await loadSources(recipe)),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  const walking=createWalkingPoseAdapter({THREE,adapter:check,radius:recipe.radius??10,blendFrames:recipe.blend_frames??6});if(recipe.sample!==undefined)check.frame(recipe.sample);
- const wander=recipe.wander?createWanderMotion({THREE,adapter:check,walking,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot:recipe.wander.motion}):null;
+ const prepareJourney=snapshot=>createWanderMotion({THREE,adapter:check,walking,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot});
+ const wander=recipe.wander?prepareJourney(recipe.wander.motion):null;
+ if(recipe.held_wander)prepareJourney(recipe.held_wander);
  validateCreatureFleshPoses(loaded,[check.frame(0),wander?wander.frame(wander.read().frame):walking.frame(recipe.sample??0,{mode:recipe.action==='wander'?'cycle':recipe.mode??'source',cycle:recipe.cycle??0})]);
  return loaded;
 }
@@ -74,7 +76,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
  const choices=[...checkRecipeInputs(inputs)];
  const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs)),document=host.controls.document;
- let workspace=null,assigned=null;
+ let workspace=null,assigned=null,previewOrigin=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
  let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
@@ -364,9 +366,20 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   function saveSetup(){
    active();
    const recipe=read().recipe;
-   if(!assigned)return recipe;
+   recipe.motions=structuredClone(choices);
+   if(!assigned)return {...recipe,motion_data:chosenInputs.motion_data};
+   // Keep the assigned take and its journey together while auditioning a clip.
+   // A new path drawn under preview starts the assigned gait at its first frame.
+   if(previewOrigin){
+    const journeyForSave=snapshot=>previewOrigin.journey??createWanderMotion({
+     THREE,adapter:previewOrigin.adapter,walking:previewOrigin.walking,travel:recipe.wander_travel??'source',
+     sourceKey:assigned.motion_sha256+':'+source.frameSha256,pathSnapshot:snapshot.path
+    }).snapshot();
+    if(recipe.wander)recipe.wander.motion=journeyForSave(recipe.wander.motion);
+    if(recipe.held_wander)recipe.held_wander=journeyForSave(recipe.held_wander);
+   }
    return {...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,
-    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,motions:structuredClone(choices),sample:0,play:false};
+    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,sample:recipe.wander?.motion.heldFrame??0,play:false};
   }
   const operations={
    saveSetup,
@@ -407,17 +420,22 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
     if(next.prompt!==undefined&&next.prompt!==loaded.motion.prompt||next.seed!==undefined&&next.seed!==loaded.motion.seed)throw Error('Motion choice prompt or seed differs from retained source');
     const nextAdapter=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:data.frame}),nextWalking=createWalkingPoseAdapter({THREE,adapter:nextAdapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
-    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,cycle,frame:player.read().frame,status:player.read().status};
+    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,previewOrigin,cycle,frame:player.read().frame,status:player.read().status};
     const replaceSource=value=>{for(const key of Object.keys(source))delete source[key];Object.assign(source,value);};
     try{
      unsubscribe();player.dispose();adapter=nextAdapter;walking=nextWalking;cycle=0;
      replaceSource({...loaded.source,prompt:loaded.motion.prompt??null,seed:loaded.motion.seed??null,groundReference:prior.source.groundReference,presentation:{mode,cycle,...walking.identity}});
      if(wander)wander=makeWander({pathSnapshot:prior.wander.snapshot().path});
      if(heldWander)heldWander=makeWander({pathSnapshot:prior.heldWander.snapshot().path});
-     player=makePlayer();chosen=next;chosenInputs=request;refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);if(assigned&&!input.preview)assigned=next;return read();
+     player=makePlayer();chosen=next;chosenInputs=request;refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);if(assigned){
+      if(!input.preview)assigned=next;
+      if(assigned===next)previewOrigin=null;
+      else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:(prior.wander??prior.heldWander)?.snapshot()};
+     }
+     return read();
     }
     catch(error){
-     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
+     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;previewOrigin=prior.previewOrigin;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
      catch(rollback){throw new AggregateError([error,rollback],'Motion switch and prior-state restoration failed');}
      throw error;
     }
