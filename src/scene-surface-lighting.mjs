@@ -43,6 +43,22 @@ export default class SceneSurfaceLighting {
     return value;
   }
   unbind(material){this.bindings.delete(material);this.materials.delete(material);}
+  // A failed first use may have rejected the extra MRT attachment itself.
+  // Drop it only after all receivers have retired and the renderer is held.
+  discardUnusedCapture(){
+    if(!this.capture||this.materials.size)return;
+    const source=this.source,target=source.renderTarget,texture=this.capture.value;
+    const outputs={...source.getMRT().outputNodes};
+    delete outputs.surfaceIrradiance;
+    target.dispose();
+    const index=target.textures.indexOf(texture);
+    if(index!==-1)target.textures.splice(index,1);
+    // PassNode caches both the attachment and its sampling node by name.
+    delete source._textures.surfaceIrradiance;
+    delete source._textureNodes.surfaceIrradiance;
+    source.setMRT(mrt(outputs));source.needsUpdate=true;
+    this.capture=null;
+  }
   forMaterial(builder,material,raw){
     const entry=this.bindings.get(material),node=entry?.value??raw;
     if(builder.context.sceneSurfaceLighting!==this||builder.camera!==this.camera||

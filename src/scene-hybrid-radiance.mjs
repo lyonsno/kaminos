@@ -183,7 +183,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   const wantsSurfaces=()=>lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled;
   function prepareSurfaceMaterials(){
     if(disposed||!rebuild?.prepare||rebuildTask)return;
-    if(status.status==='lighting-compile-failed')requestRebuild();
+    if(status.status==='lighting-compile-failed')requestRebuild({firstUse:!wantsSurfaces()});
     else if(!surfacesInstalled&&wantsSurfaces())requestRebuild({firstUse:true});
   }
   function requestRebuild({firstUse=false}={}){
@@ -201,17 +201,28 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       do {
         if(disposed)return;
         const layoutChanged=compiled!==rebuildRevision;
+        let preparingReceivers=false;
         compiled=rebuildRevision;
         const apply=()=>{
           if(disposed)return;
+          if(rejectedSurfaces&&!wantsSurfaces())restoreMaterials();
           if(wantsSurfaces())surfacesInstalled=true;
+          preparingReceivers=surfacesInstalled;
           if(layoutChanged)replaceLighting();
           else installAllMaterials();
         };
-        if(rebuild.prepare)await rebuild.prepare(apply);
-        else {apply();await rebuild.compile();}
-        // Surfaces may have been re-enabled after apply ran unlit.
-      } while(!disposed&&(compiled!==rebuildRevision||(!surfacesInstalled&&wantsSurfaces())));
+        try{
+          if(rebuild.prepare)await rebuild.prepare(apply);
+          else {apply();await rebuild.compile();}
+          rejectedSurfaces=false;
+        }catch(error){
+          // If the operator switched off during the failing compile, prepare
+          // the ordinary graph under this same hold. Propagate its own errors.
+          rejectedSurfaces=surfacesInstalled;
+          if(disposed||!preparingReceivers||wantsSurfaces())throw error;
+        }
+        // Surfaces may also have been re-enabled after apply ran unlit.
+      } while(!disposed&&(rejectedSurfaces||compiled!==rebuildRevision||(!surfacesInstalled&&wantsSurfaces())));
       if(!disposed){rebuilding=false;status.status='awaiting-source';rebuild.hold(false);onStatus({...status});}
     }).catch(error=>{
       if(!disposed){status.status='lighting-compile-failed';status.error=String(error.message);onStatus({...status});}
@@ -224,7 +235,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   // Saved lighting can override the native switch after mount. Wait for
   // actual demand before changing materials or the GI MRT.
   // Keep the installed graph through later toggles via the surfaceOn uniform.
-  let surfacesInstalled=false;
+  let surfacesInstalled=false,rejectedSurfaces=false;
   function installMaterials(root=scene){
     if(!surfacesInstalled)return;
     root.traverseVisible(mesh=>{
@@ -257,6 +268,23 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       for(const material of row.owned){surfaceLighting?.unbind(material);material.dispose();}
       originals.delete(mesh);
     });
+  }
+  function restoreMaterials(){
+    for(const root of surfaceLighting?.proxyRoots??[])releaseProxyMaterials(root);
+    for(const [mesh,row] of originals){
+      if(mesh.material===row.installed){
+        // Preserve edits to the installed material without contaminating an
+        // authored material shared by a separately edited mesh.
+        const restored=(Array.isArray(row.source)?row.source:[row.source]).map((m,i)=>{
+          const copy=m.clone(),type=m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial?THREE.MeshPhysicalMaterial:THREE.MeshStandardMaterial;
+          type.prototype.copy.call(copy,row.owned[i]);return copy;
+        });mesh.material=Array.isArray(row.source)?restored:restored[0];
+      }
+      for(const material of row.owned){surfaceLighting?.unbind(material);material.dispose();}
+    }
+    originals.clear();
+    surfacesInstalled=false;
+    if(rejectedSurfaces)surfaceLighting?.discardUnusedCapture();
   }
   function installAllMaterials(){
     installMaterials();
@@ -410,19 +438,9 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     dispose(){
       valid=false;disposed=true;prototype.setSceneSourceFrameConsumer(null);prototype.setSceneDistributedLightFrame(null);
       const cleanup=()=>{
-      releaseProxyAdapter?.();
-      for(const [mesh,row] of originals){
-        if(mesh.material===row.installed){
-          // Preserve edits to the installed material without contaminating an
-          // authored material shared by a separately edited mesh.
-          const restored=(Array.isArray(row.source)?row.source:[row.source]).map((m,i)=>{
-            const copy=m.clone(),type=m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial?THREE.MeshPhysicalMaterial:THREE.MeshStandardMaterial;
-            type.prototype.copy.call(copy,row.owned[i]);return copy;
-          });mesh.material=Array.isArray(row.source)?restored:restored[0];
-        }
-        for(const material of row.owned){surfaceLighting?.unbind(material);material.dispose();}
-      }
-      originals.clear();releasePoints();gather?.destroy();exteriorLight.destroy();casterScene.dispose();smokeEnvironment.dispose();
+        releaseProxyAdapter?.();
+        restoreMaterials();
+        releasePoints();gather?.destroy();exteriorLight.destroy();casterScene.dispose();smokeEnvironment.dispose();
       };
       if(rebuildTask)return rebuildTask.then(cleanup,cleanup);
       cleanup();rebuild?.hold(false);

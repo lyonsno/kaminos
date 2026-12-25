@@ -300,11 +300,19 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
  function prepareSurfaceMaterials(){
   if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareSurfaceMaterials?.();
  }
+ let receiverPreparation=null;
+ function prepareReceivers(change){
+  const owner=ordinary.lightingPreparation,task=owner.request(change);
+  receiverPreparation={owner,revision:owner.state().revision};
+  return task;
+ }
  async function releaseRadiance(){
   lightingStatus=null;
   if(volume&&transport){volume.setSceneTransportConsumer(null);transport=false;}
   if(radiance){await radiance.dispose();radiance=null;}
   if(hdr){await hdr.dispose();hdr=null;}
+  const outgoing=receiverPreparation;receiverPreparation=null;
+  return outgoing;
  }
  async function mount(ctx,startupPhase){
   check(ctx);await releaseRadiance();check(ctx);
@@ -312,7 +320,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   startupPhase?.('Preparing flame lighting');
   radiance=await mountRadiance({params,readResources:()=>({renderer:renderResources.renderer,scene,prototype:volume,device:readGpu().device,
    surfaceLighting:ordinary.surfaceLighting,giProxies:ordinary.giProxies,shadowSettings:params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):undefined,
-   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:change=>ordinary.lightingPreparation.request(change)},
+   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:prepareReceivers},
    readSourceRecords:sourceRecords,readControls:readFlameControls,
    getSourceGuide:()=>{const c=readFlameControls();return {position:sourceRecords()[0]?.transform.position??[0,0,0],radius:c.inputRadius,height:c.plumeHeight,depth:c.emitterSourceDepth};},
    onStatus:state=>{lightingStatus=structuredClone(state);}})});
@@ -403,7 +411,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const dormant=priorFire??{plan:null,prepared:null,documentData:null,rendering:checkedFireRendering()};
   releaseParticles();
   await volume.setActive(false);
-  await releaseRadiance();
+  const outgoing=await releaseRadiance();
   colliders.clear();
   for(const row of ordinary.workingScene.objects)if(row.collision)row.collision=null;
   volume.setSceneCompositionPresentation(false);
@@ -411,6 +419,13 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(dormant.controls)applyFlameControls(dormant.controls,ctx);
   priorFire=null;configured=null;sourceSignature=null;
   setSources([]);configure();refreshOrdinaryLighting();syncTransport();
+  // Deletion and undo retire a field in place, without document replacement.
+  // A failed retry stays visible on the owner. Finish removing the source
+  // even then, so history and the field cannot disagree about its lifetime.
+  if(outgoing&&outgoing.owner===ordinary.lightingPreparation){
+   const {revision,held,error}=outgoing.owner.state();
+   if(held&&error&&revision===outgoing.revision)await outgoing.owner.retry().catch(()=>{});
+  }
  }
  const sources={
   capture(type){
