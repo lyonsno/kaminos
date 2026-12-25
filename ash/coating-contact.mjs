@@ -13,31 +13,30 @@ export function coatingTop(quad,u,v) {
   return top+quad.crown*(1-2*Math.max(Math.abs(u-.5),Math.abs(v-.5)));
 }
 
-// A sole only removes ash which existed above it at contact time.
-// Sample the same pre-press plane inside the static receiver triangle for
-// both point contact and clipping. Later growth can cover a grazed edge.
+// Record the unbounded fill before a press. A rim limits the final top,
+// not the increment over a groove that has reopened room below that rim.
 export function pressPlanes(faces) {
   const planes=new Float64Array(3*faces.length);
   for(const face of faces){
     const [a,b,c]=face;
     const x=b.u-a.u,y=b.v-a.v,u=c.u-a.u,v=c.v-a.v;
-    const det=x*v-y*u,db=b.top-a.top,dc=c.top-a.top;
+    const det=x*v-y*u,db=b.fill-a.fill,dc=c.fill-a.fill;
     const du=(v*db-y*dc)/det,dv=(x*dc-u*db)/det;
     const k=3*face.index;
-    planes[k]=a.top-du*a.u-dv*a.v;
+    planes[k]=a.fill-du*a.u-dv*a.v;
     planes[k+1]=du;
     planes[k+2]=dv;
   }
   return planes;
 }
 
-function priorTop(planes,k,p){
-  return planes[k]+planes[k+1]*p.u+planes[k+2]*p.v;
+function growth(planes,k,p){
+  return p.fill-(planes[k]+planes[k+1]*p.u+planes[k+2]*p.v);
 }
 
 function filledHeight(top,base,{cap,remaining,planes},point) {
-  const prior=planes ? Math.min(top,priorTop(planes,3*point.index,point)) : top;
-  return top-remaining*Math.max(0,prior-Math.max(base,cap));
+  if(planes)return Math.max(base,cap)+Math.max(0,growth(planes,3*point.index,point));
+  return top-remaining*Math.max(0,top-Math.max(base,cap));
 }
 
 export function coatingHeight(quad,u,v,ceiling) {
@@ -54,26 +53,19 @@ export function cutHeight(top,base,ceiling,point) {
   return top<=ceiling ? top : Math.max(base,ceiling);
 }
 
-// Each pressed sample remembers only its own share of displaced material.
-function deficit(cut) {
-  if(!cut)return 0;
-  let missing=0;
-  for(const [bank,amount] of cut.paid)if(bank.weight>0)missing+=amount;
-  return missing;
+function hasStock(owners){
+  if(owners)for(const bank of owners)if(bank.weight>0)return true;
+  return false;
 }
 
 export function savedCeiling(imprint,k) {
   return imprint?.refilledCuts?.[k] ?? imprint?.ceilings?.[k] ?? Infinity;
 }
 
-// Fresh bulk first replaces the missing part of the old envelope. The
-// scrape's optical memory can disappear sooner than a deep cut fills.
+// On a measured receiver the cut stays at its local depth even when
+// the visible scrape is buried. Analytic receivers use bulk refill.
 export function unfilledCut(imprint,thickness) {
-  if(imprint?.cuts){
-    let deepest=0;
-    for(const cut of imprint.cuts)deepest=Math.max(deepest,deficit(cut));
-    return deepest;
-  }
+  if(imprint?.support)return imprint.support.some(hasStock) ? 1 : 0;
   if (!imprint?.envelopeOffset) return 0;
   const added=Math.max(0,thickness-imprint.referenceThickness);
   return Math.max(0,imprint.envelopeOffset-added);
@@ -85,14 +77,7 @@ export function remainingCeiling(mark,thickness,k) {
   const imprint=mark?.imprint;
   const saved=savedCeiling(imprint,k);
   if (saved===Infinity) return Infinity;
-  if(imprint.cuts){
-    const cut=imprint.cuts[k],left=deficit(cut);
-    if(!left)return Infinity;
-    if(left>=cut.depth)return saved;
-    const fraction=left/cut.depth;
-    return Array.isArray(saved) ? saved.map(c=>({...c,remaining:c.remaining*fraction}))
-      : [{cap:saved,remaining:fraction}];
-  }
+  if(imprint.support)return hasStock(imprint.support[k]) ? saved : Infinity;
   const added=thickness-imprint.referenceThickness;
   if (added===0) return saved;
   if (added<0 && !Array.isArray(saved)) return saved+added;
@@ -102,10 +87,12 @@ export function remainingCeiling(mark,thickness,k) {
   return cuts.map(cut=>({cap:cut.cap+Math.min(0,added),remaining:remaining*cut.remaining}));
 }
 
-export function cutAtHeight(prior,bottom) {
+export function cutAtHeight(prior,bottom,facets) {
   if (!Array.isArray(prior)) return Math.min(prior,bottom);
-  // A deeper fresh press subsumes higher cuts, however far they have refilled.
-  const retained=prior.filter(cut=>cut.cap<bottom);
+  // On each clipped polygon growth is affine. If even the least fill
+  // covers the rise of the sole, the old plane can no longer bind here.
+  const retained=prior.filter(cut=>cut.cap<bottom && (!cut.planes ||
+    facets.some(face=>face.some(p=>growth(cut.planes,3*face.index,p)<bottom-cut.cap))));
   return retained.length ? [...retained,{cap:bottom,remaining:1}] : bottom;
 }
 
@@ -169,6 +156,7 @@ export function clipFace(points,distance) {
     if ((da>0 && db<0)||(da<0 && db>0)) {
       const t=da/(da-db);
       out.push({u:a.u+t*(b.u-a.u),v:a.v+t*(b.v-a.v),
+        fill:a.fill===undefined ? undefined : a.fill+t*(b.fill-a.fill),
         coverage:a.coverage===undefined ? undefined : a.coverage+t*(b.coverage-a.coverage),
         base:a.base+t*(b.base-a.base),top:a.top+t*(b.top-a.top),h:a.h===undefined ? undefined : a.h+t*(b.h-a.h)});
     }
@@ -190,12 +178,13 @@ export function coatingFaces(triangle,cuts) {
   let polygons=[triangle.map(p=>({...p,h:p.top}))];
   for (const {cap,remaining,planes} of cuts) {
     const k=3*triangle.index;
-    const limit=p=>p.top+remaining*(Math.max(p.base,cap)-(planes ? Math.min(p.top,priorTop(planes,k,p)) : p.top));
+    const limit=planes ? p=>Math.max(p.base,cap)+Math.max(0,growth(planes,k,p))
+      : p=>p.top+remaining*(Math.max(p.base,cap)-p.top);
     const next=[];
     for (const polygon of polygons) for (const half of splitAt(polygon,p=>p.base-cap)) {
       // Ignore roundoff on an unchanged plane when deciding to subdivide.
       const pieces=planes ? splitAt(half,p=>{
-        const gap=p.top-priorTop(planes,k,p);
+        const gap=growth(planes,k,p);
         return Math.abs(gap)<1e-13 ? 0 : gap;
       }) : [half];
       for(const piece of pieces)for (const face of splitAt(piece,p=>p.h-limit(p)))

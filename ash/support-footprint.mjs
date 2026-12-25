@@ -1,5 +1,5 @@
 import {rememberLanding,landingProfile,landingSources} from './landing-history.mjs';
-import {measureLandingPress,refillLandingPress} from './landing-press.mjs';
+import {measureLandingPress} from './landing-press.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {coatingHeight,cutHeight,imprintSide,remainingCeiling,triangleHeight,unfilledCut} from './coating-contact.mjs';
@@ -8,7 +8,16 @@ import {sampleReceiverContour,coatContour,matchedContour,contourAt,separateMetal
 
 const cardinal = [[-1,0],[1,0],[0,-1],[0,1]];
 const sub=f=>Math.max(0,Math.min(imprintSide-1,Math.floor(f*imprintSide)));
-const imprintIndex=(u,v)=>sub(v)*imprintSide+sub(u);
+// The final positions are Float32, including inside the cell. Comparing
+// analytic UVs at a vertical tooth can pick the other wall of the cut.
+function samplesAt(x,lo,hi){
+  for(let k=1;k<imprintSide;k++){
+    const edge=Math.fround(lo+(k/imprintSide)*(hi-lo));
+    if(x<edge)return [k-1];
+    if(x===edge)return [k-1,k];
+  }
+  return [imprintSide-1];
+}
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 export const ashRepose = .85;
 export const coatingBlockSide = 8;
@@ -123,7 +132,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     cell.closed=Math.max(0,cell.closed+closed);
     const wasWet=cell.thickness>0;
     // Bulk outflow takes a well-mixed share of the surviving material.
-    if(delta<0 && cell.banks && !pressed)for(const b of cell.banks)b.weight*=1+delta/cell.thickness;
+    if(delta<0 && cell.banks && !pressed){
+      const keep=1+delta/cell.thickness;
+      for(const bank of cell.banks){
+        bank.weight*=keep;
+        bank.live*=keep;
+        if(bank.bed)for(const [p,amount] of bank.bed)bank.bed.set(p,amount*keep);
+      }
+    }
     cell.thickness += delta;
     if (!measuredContour && cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
@@ -164,7 +180,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   // A local cut changes the remaining stock. Preserve the height envelope
   // outside the cut rather than shrinking the entire cell and its neighbors.
   function envelopeDepth(cell) {
-    if(measuredContour)return cell.thickness+(cell.banks?.reduce((sum,b)=>sum+b.missing,0)??0);
+    if(measuredContour)return cell.thickness;
     return cell.thickness+unfilledCut(cell.mark?.imprint,cell.thickness);
   }
   // The sampled metal and its subdivisions are independent of which
@@ -290,10 +306,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const baseY = face ? face.base : triangleHeight(bare,dx,dz);
       let ashY=baseY;
       if (candidate.thickness || quad.coated) {
-        const k=imprintIndex(dx,dz);
         const mark=exposedMark(candidate,face?.part);
-        const ceilingY=remainingCeiling(mark,candidate.thickness,k);
-        ashY=face ? cutHeight(face.top,baseY,ceilingY,face) : coatingHeight(quad,dx,dz,ceilingY);
+        if(face && mark){
+          const xs=samplesAt(x,p[0],p[3]),zs=samplesAt(z,p[2],p[8]);
+          for(const j of zs)for(const i of xs){
+            const limit=remainingCeiling(mark,candidate.thickness,i+j*imprintSide);
+            ashY=Math.max(ashY,cutHeight(face.top,baseY,limit,face));
+          }
+        }else{
+          ashY=face ? face.top : coatingHeight(quad,dx,dz,
+            remainingCeiling(mark,candidate.thickness,sub(dx)+sub(dz)*imprintSide));
+        }
       }
       const y = ashY <= ceiling ? ashY : baseY;
       if (y <= ceiling && (!hit || y >= hit.y)) hit = {cell:candidate,y};
@@ -316,33 +339,16 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return Math.max(0,limit-cell.thickness)*cellArea(cell);
   }
 
-  function land(cell, volume, closed=0, x=cell.x, z=cell.z) {
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell)) {
     const area=cellArea(cell);
     if(!area || !volume)return 0;
-    let restored=0;
-    if(cell.marks){
-      // Reuse the displayed Float32 chart boundaries from contact. Keep
-      // the original world-space hit for the landing moments below.
-      const quad=geometry(cell),p=quad.positions;
-      const dx=(x-p[0])/(p[3]-p[0]),dz=(z-p[2])/(p[8]-p[2]);
-      const face=quad.coated && contourAt(quad.faces,dx,dz);
-      if(face){
-        const k=imprintIndex(dx,dz),part=face.part??0;
-        const ceiling=remainingCeiling(cell.marks[part],cell.thickness,k);
-        if(cutHeight(face.top,face.base,ceiling,face)<face.top){
-          restored=refillLandingPress(cell,k,part,volume,neighbors,cellArea,room,(owner,amount)=>{
-            change(owner,amount/cellArea(owner),closed*(amount/volume));
-          });
-        }
-      }
-    }
-    const retained=Math.min(volume-restored,room(cell));
+    const retained=Math.min(volume,capacity);
     if(retained>0){
       const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
       rememberLanding(cell,u,v,retained/area,measuredContour);
       change(cell,retained/area,closed*(retained/volume));
     }
-    return retained+restored;
+    return retained;
   }
 
   function relax(spill) {
@@ -372,6 +378,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   return {
     id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax,
+    landingRoom:measuredContour ? room : null,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));
       const hi=(a,b,origin,count)=>Math.min(count-1,Math.floor((Math.max(a,b)+sweep.radius-origin)/pitch));

@@ -423,9 +423,9 @@ export function createFlumpf({
     };
   }
 
-  function landOnFootprint(hit, parcel) {
+  function landOnFootprint(hit, parcel, capacity) {
     const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z);
+    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity);
     const ratio=(parcel.closed??0)/parcel.volume;
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
@@ -514,11 +514,26 @@ export function createFlumpf({
       }
     }
     airborne = pending;
+    // Every hit saw the same surface. Reserve its share of that clearance
+    // before any landing can change the stock here or at the outlet.
+    let groups;
+    for(const {hit,parcel} of landings)if(hit.surface?.landingRoom){
+      groups??=new Map();
+      let group=groups.get(hit.cell);
+      if(!group){
+        group={room:hit.surface.landingRoom(hit.cell),volume:0};
+        groups.set(hit.cell,group);
+      }
+      group.volume+=parcel.volume;
+    }
     for (const {hit, parcel} of landings) {
       if (hit.support === 'rail') {
         landed += landOnRail(hit, parcel);
       } else if (hit.support === 'footprint') {
-        landed += landOnFootprint(hit, parcel);
+        const group=groups?.get(hit.cell);
+        const capacity=group && group.volume>group.room ? parcel.volume*(group.room/group.volume)
+          : group ? parcel.volume : undefined;
+        landed += landOnFootprint(hit, parcel, capacity);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
         if (history && parcel.fromScrape) markLip(hit,parcel);

@@ -41,9 +41,9 @@ function include(m,u,v,share){
   m.covVV=(1-share)*((m.covVV??0)+share*dv*dv);
 }
 
-// The chart retains one bulk thickness. Separate the moments and missing
-// material on opposite sides of a cut. Cutting a bank preserves the old
-// envelope until the deficit on that bank has been replaced.
+// Weight is the bank's share of the cell stock. Only the live fraction
+// has a moving mean. A cut fixes its surviving shape on the receiver,
+// so even the smallest subsequent dose starts its own distribution.
 export function rememberLanding(cell,u,v,layer,measured){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
@@ -52,11 +52,12 @@ export function rememberLanding(cell,u,v,layer,measured){
   let bank=banks.find(m=>!edges || (u===m.offsetU && v===m.offsetV) ||
     !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV));
   if(!bank){
-    bank={i:cell.i,j:cell.j,weight:0,missing:0};
+    bank={i:cell.i,j:cell.j,weight:0,live:0};
     banks.push(bank);
   }
   bank.weight+=layer;
-  include(bank,u,v,layer/bank.weight);
+  bank.live+=layer;
+  include(bank,u,v,layer/bank.live);
 }
 
 export const opaqueDepth=.003;
@@ -72,11 +73,15 @@ function landingLobe(cell,i,j,depth) {
   // Continue growing beyond a first opaque centre. The shoulder approaches
   // one pitch gradually, leaving room for the measured axis of spread.
   const t=depth/opaqueDepth;
-  const radius2=.14+.14*Math.min(1,t)+.54*Math.max(0,(t-1)/(t+1));
+  // A trace on a worked bed is centred at impact. Start with the
+  // half-diagonal of a chart quadrant. Blend back to the ordinary
+  // shoulder by the time the powder becomes opaque.
+  const trace=cell.bed ? Math.max(0,1-t) : 0;
+  const radius2=.14+trace*(.125-.14)+.14*Math.min(1,t)+.54*Math.max(0,(t-1)/(t+1));
   const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
   const det=a*c-b*b;
-  return {i,j,bank:cell,u:i+.5+.6*cell.offsetU,v:j+.5+.6*cell.offsetV,
+  return {i,j,bank:cell,u:i+.5+(.6+.4*trace)*cell.offsetU,v:j+.5+(.6+.4*trace)*cell.offsetV,
     hitU:i+.5+cell.offsetU,hitV:j+.5+cell.offsetV,
     radius2,xx:c/det,xz:-2*b/det,zz:a/det,depth,
     extentU:Math.sqrt(a),extentV:Math.sqrt(c)};
@@ -89,10 +94,10 @@ export function landingSources(neighbors,cell){
   for(let j=cell.j-1;j<=cell.j+1;j++)for(let i=cell.i-1;i<=cell.i+1;i++){
     const donor=neighbors(i,j);
     if(!donor?.thickness)continue;
-    donor.lobes??=donor.banks.map(b=>landingLobe(b,i,j,b.weight+b.missing));
+    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live) : {bank:b,i,j});
     for(const l of donor.lobes){
-      if(l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
-         l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1)continue;
+      if(!l.bank.bed && (l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
+         l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1))continue;
       sources.push(l);
     }
   }
@@ -100,12 +105,14 @@ export function landingSources(neighbors,cell){
 }
 
 export function landingProfile(neighbors,pitch,cell,sources,repose) {
-  const local=outline(cell), lobes=[];
+  const local=outline(cell), lobes=[],beds=[];
   let nearCut=Boolean(local);
   const sheet=(i,j)=>neighbors(cell.i+i,cell.j+j);
   // Trace each path across the actual metal. A continuous slope can
   // change height by more than a pitch over a diagonal.
   for(const lobe of sources){
+    if(lobe.bank.bed)beds.push(lobe.bank);
+    if(!lobe.depth)continue;
     const i=lobe.i-cell.i,j=lobe.j-cell.j;
     const edges=i || j ? outline(sheet(i,j)) : null;
     let corner=null;
@@ -148,10 +155,12 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
     if(i && j)visit(outline(neighbors(cell.i+i,cell.j+j)));
     return Math.sqrt(best)*repose*pitch;
   }
-  function depthAt(u,v,shares){
+  function depthAt(p,shares,exclude){
+    const {u,v}=p;
     let dust=0,overlap=0;
     const U=cell.i+u,V=cell.j+v;
     for(const {lobe,edges,corner} of lobes){
+      if(exclude?.has(lobe.bank))continue;
       const du=U-lobe.u,dv=V-lobe.v;
       const q=du*du*lobe.xx+du*dv*lobe.xz+dv*dv*lobe.zz;
       if(q>=1)continue;
@@ -170,18 +179,21 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       }
       // Divide out the overlap of a uniform bed with centred landings.
       // Actual off-centre hits can still build a ridge along the seam.
-      const amount=lobe.depth*(1-q);
+      const amount=lobe.depth*(1-q)*(lobe.bank.gain?.get(p)??1);
       dust+=amount;
       if(shares)shares.set(lobe.bank,amount);
       const a=U-lobe.i-.5,b=V-lobe.j-.5;
       overlap+=Math.max(0,1-Math.max(q,(a*a+b*b)/lobe.radius2));
     }
-    return dust/Math.max(1,overlap);
+    const scale=1/Math.max(1,overlap);
+    if(shares)for(const [bank,h] of shares)shares.set(bank,h*scale);
+    return shares ? scale : dust*scale;
   }
   // Each intact boundary knot has one owner in receiver coordinates.
   // Only incident cells can reach it, so a donor's one-ring invalidation
   // also releases all the shared samples to which it could contribute.
-  function sample(u,v){
+  function sample(p){
+    const {u,v}=p;
     const edge=u===0 || u===1 || v===0 || v===1;
     const loaded=!edge || !margin(u,v);
     let cache,key;
@@ -191,18 +203,42 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       key=(u%1)*8+(v%1)*64;
       if(cache.has(key))return cache.get(key);
     }
-    const depth=depthAt(u,v);
+    let depth=depthAt(p);
+    for(const bank of beds)depth+=bank.bed.get(p)??0;
     const rise=!loaded ? 0 : nearCut && depth ? Math.min(depth,rimLimit(u,v)) : depth;
-    const result={rise,coverage:coverageFraction(depth),loaded};
+    const result={rise,fill:loaded ? depth : 0,coverage:coverageFraction(depth),loaded};
     if(cache)cache.set(key,result);
     return result;
   }
   // Presses need the relative contribution at a knot. Reuse the same
   // support tracing only on demand, without storing per-vertex lists.
-  sample.shares=(u,v)=>{
+  sample.shares=p=>{
     const weights=new Map();
-    depthAt(u,v,weights);
+    depthAt(p,weights);
+    for(const bank of beds){
+      const h=bank.bed.get(p);
+      if(h)weights.set(bank,h+(weights.get(bank)??0));
+    }
     return weights;
+  };
+  // Project only the lobes involved in the cut. The other lobes keep
+  // growing. Account for their overlap before removing these sources
+  // from the live interpolation, including on both copies of a seam.
+  sample.fix=(p,pressed)=>{
+    if(p.rim)return;
+    const weights=new Map();
+    const scale=depthAt(p,weights);
+    if(![...weights.keys()].some(bank=>pressed.has(bank)))return;
+    const next=scale===1 ? 1 : depthAt(p,new Map(),pressed);
+    for(const [bank,h] of weights)if(pressed.has(bank)){
+      const bed=bank.bed??=new Map();
+      bed.set(p,(bed.get(p)??0)+h);
+    }else if(scale!==next){
+      // Retain the other donor's share of this knot too. Otherwise a
+      // stroke split here changes attribution on its very next step.
+      const gain=bank.gain??=new Map();
+      gain.set(p,(gain.get(p)??1)*scale/next);
+    }
   };
   return sample;
 }
