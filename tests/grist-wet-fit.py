@@ -30,4 +30,13 @@ class Wet(unittest.TestCase):
         self.assertLess(np.abs(x-pred).mean(),np.abs(x).mean()*.25)
         self.assertGreater(float(fit[0,0,0]),.08)
         self.assertLess(float(fit[0,0,1]),-.02)
+    def test_fixed_views_require_matched_lights(self):
+        from wet_grist_fit import check_views
+        import numpy as np
+        a=np.zeros((192,4),'f')
+        b=a.copy();b[:,0]=.3420201433
+        check_views(a,b)
+        with self.assertRaises(ValueError):check_views(a,a)
+        b[-1,3]=.1
+        with self.assertRaises(ValueError):check_views(a,b)
 if __name__=='__main__':unittest.main()

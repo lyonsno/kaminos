@@ -75,11 +75,25 @@ def fit_guide(y,v,l,steps,flat=False):
         mx.eval(p,m,r)
     return p*scale
 
-def fit(capture,job,out,report,publish):
+def check_views(front,side):
+    if (front.shape!=(192,4) or side.shape!=front.shape or np.any(front[:,:2]) or
+        np.any(side[:,1]) or not np.allclose(side[:,0],.3420201433) or
+        not np.array_equal(front[:,2:],side[:,2:]) or (np.sum(front[:,2:]**2,axis=1)>=1).any()):
+        raise ValueError('Require fixed front and 20 degree views with identical lights')
+
+def fit(capture,job,out,report,publish,*,fixed=False):
     import os,subprocess
     if not os.getenv('GREENROOM_JOB_ID'):raise RuntimeError('Greenroom admission required')
     report.update(commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),capture=str(capture))
-    r=check(json.loads((capture/'report.json').read_bytes()),job)
+    r=json.loads((capture/'report.json').read_bytes())
+    if fixed:
+        if (not job or r.get('job')!=job or r.get('status')!='completed' or r.get('phase')!='complete' or
+            r.get('files',{}).get('source.json')!=SOURCE_SHA or r.get('mipWidths')!=WIDTHS.tolist() or
+            r.get('viewModes')!=['front','side'] or r.get('guide')!=dict(train=128,test=64,samples=16,bounces=1)
+            or r['evidence']['route']!='hardware' or r['evidence']['adapterInfo']['vendor']!='apple'
+            or r['evidence']['adapterInfo']['isFallbackAdapter'] is not False):
+            raise ValueError('Wrong or incomplete fixed view capture')
+    else:check(r,job)
     dry=Path(r['input'])
     def sha(b):return hashlib.sha256(b).hexdigest()
     def data(name,n,*,original=False):
@@ -102,7 +116,12 @@ def fit(capture,job,out,report,publish):
               material='Wet Grist · conformal water film',roughness=.26,ior=1.333)
     report.update(phase='guide',device=str(mx.default_device()),source=meta,levels=[],steps=1000,batch=2048)
     publish()
-    angles=data('pairs.f32',4)
+    prefix='front-' if fixed else ''
+    angles=data(prefix+'pairs.f32',4)
+    if fixed:
+        report.update(steps=None,batch=None,fitViewDegrees=0,transferDegrees=20)
+        side=data('side-pairs.f32',4)
+        check_views(angles,side)
     def direction(xy):
         return np.column_stack((-xy,np.sqrt(1-(xy**2).sum(axis=1))))
     view=mx.array(direction(angles[:,:2]))
@@ -114,11 +133,11 @@ def fit(capture,job,out,report,publish):
     guides=[];smooth=[]
     for i,w in enumerate(WIDTHS):
         w=int(w)
-        y=mx.array(data('spec-%d.f32'%i,len(angles)))*light[:,2]
+        y=mx.array(data(prefix+'spec-%d.f32'%i,len(angles)))*light[:,2]
         if y.shape!=(w*w,192):raise ValueError('Wrong guide capture')
         def train(flat):return fit_guide(y[:,:128],view[:128],light[:128],steps=140,flat=flat)
         p=train(False);constant=train(True)
-        def error(p):
+        def error(p,view=view,y=y):
             a=np.asarray(response(params(p),view[128:],light[128:])[...,0]);t=np.asarray(y[:,128:])
             if not np.isfinite(a).all() or not t.max()>0:raise ValueError('Empty guide validation')
             return dict(mae=float(np.abs(a-t).mean()),rms=float(np.sqrt(np.mean((a-t)**2))),
@@ -130,7 +149,15 @@ def fit(capture,job,out,report,publish):
         guides.append(guide)
         report['levels'].append(dict(width=w,guide=guide,flat=flat.tolist(),fittedError=error(p),flatError=error(constant),
             quantiles=np.percentile(grid,[10,50,90],axis=(0,1)).tolist()))
+        if fixed:
+            other=mx.array(data('side-spec-%d.f32'%i,len(side)))*light[:,2]
+            if other.shape!=y.shape:raise ValueError('Missing transfer data')
+            sv=mx.array(direction(side[:,:2]))
+            report['levels'][-1].update(transferFitted=error(p,sv,other),transferFlat=error(constant,sv,other))
         publish()
+    if fixed:
+        report.update(status='completed',phase='complete')
+        return
     report.update(phase='neural',checkpoints=[])
     q=data('fresh-training-queries.f32',8,original=True);t=data('training.f32',3)
     hq,ht,level=convert(data('heldout-queries.f32',8,original=True),data('heldout.f32',3))
@@ -181,7 +208,9 @@ if __name__=='__main__':
     report=dict(phase='admission',status='running',job=os.getenv('GREENROOM_JOB_ID'))
     def publish():json_out(out/'report.json',report)
     publish()
-    try:fit(Path(sys.argv[1]),sys.argv[2],out,report,publish)
+    try:
+        if len(sys.argv)!=4 and not (len(sys.argv)==5 and sys.argv[3]=='--fixed-views'):raise ValueError('Expected capture, job, optional --fixed-views and destination')
+        fit(Path(sys.argv[1]),sys.argv[2],out,report,publish,fixed=len(sys.argv)==5)
     except BaseException:
         report.update(status='failed',error=traceback.format_exc())
         raise
