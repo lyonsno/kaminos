@@ -7,6 +7,6 @@ export function checkedNeuralAppearanceParameters(raw={}){
  return {...raw,source:structuredClone(raw.source),uvScale,gain,reflectionColor,reflectionRoughness};
 }
 export const neuralAppearanceDefinition={id:'neural-appearance',version:1,title:'NVIDIA neural appearance',supportsBurning:false,check:checkedNeuralAppearanceParameters,
- description:'Learned response for direct lights. Environment and scene reflections use the editable GGX approximation and mesh normals.',
+ description:'Learned response for direct lights. Reflections use GGX. For fitted checkpoints, white and 0.50 preserve the fitted color and roughness. Other checkpoints use mesh normals and the values below.',
  fields:[{key:'uvScale',label:'UV scale',type:'number',min:Number.MIN_VALUE,step:.05,default:1},{key:'gain',label:'Material gain',type:'number',min:Number.MIN_VALUE,step:.05,default:1},{key:'reflectionColor',label:'Reflection color',type:'color',default:'#777777'},{key:'reflectionRoughness',label:'Reflection roughness',type:'number',min:0,max:1,step:.01,default:.24}],
  describe:p=>`Checkpoint: ${p.source.url}\nSHA256: ${p.source.sha256}`};

@@ -24,3 +24,27 @@ await assert.rejects(loadNeuralAppearanceBundle('http://localhost/models/model.j
 console.log('Neural appearance: exact spatial bytes, digest failures and relative payload loading passed');
 requests=[];await loadNeuralAppearanceBundle('http://localhost/api/read?root=image-inbox&path=family%2Fmodel.json',{sha256,fetcher:async url=>{requests.push(String(url));return new Response(String(url).includes('model.json')?bytes:payload);}});
 assert.equal(requests[1],'http://localhost/api/read?root=image-inbox&path=family%2Flatents.f32','companion payload must retain the observed mounted-root read route');
+const wet=structuredClone(valid),guide=new Float32Array(16).fill(.05);
+for(let i=2;i<guide.length;i+=4)guide[i]=.3;
+wet.kaminos.specularGuide={schema:'kaminos.specular-guide.v1',levels:[{url:'guide.f32',sha256:await hash(guide)}],flat:[[0,0,1,.005]]};
+async function loadWet(g=guide){
+ const json=new TextEncoder().encode(JSON.stringify(wet));
+ return loadNeuralAppearanceBundle('/api/read?root=image-inbox&path=wet%2Fmodel.json',{sha256:await hash(json),fetcher:async url=>new Response(String(url).endsWith('model.json')?json:String(url).endsWith('wet%2Fguide.f32')?g:payload)});
+}
+assert.equal(loaded.specularGuide,undefined);
+await assert.rejects(loadWet(new Float32Array(15)),/byte count/);
+await assert.rejects(loadWet(new Float32Array(16)),/digest/);
+const fitted=await loadWet();
+assert.deepEqual(fitted.specularGuide.levels[0].data,guide);
+for(const change of [{schema:'unknown'},{levels:[]},{levels:[{url:'a'}]},{flat:[[1,0,1,.02]]},{flat:[[0,0,1.3,.02]]},{flat:[]}])
+ assert.throws(()=>readNeuralAppearanceBundle({...wet,kaminos:{...wet.kaminos,specularGuide:{...wet.kaminos.specularGuide,...change}}}),/guide/i);
+for(const v of [NaN,-1,.25]){
+ guide[3]=v;wet.kaminos.specularGuide.levels[0].sha256=await hash(guide);
+ await assert.rejects(loadWet(),/guide/i);
+}
+const {createNeuralAppearanceMaterial}=await import('../neural-appearance-material.mjs');
+const a=createNeuralAppearanceMaterial(fitted),b=createNeuralAppearanceMaterial(loaded);
+assert.ok(a.material.normalNode,'fitted guide must supply a reflection normal');
+assert.equal(b.material.normalNode,null);
+assert.equal(a.material.userData.neuralAppearance.specularGuide,'fitted');
+a.dispose();b.dispose();

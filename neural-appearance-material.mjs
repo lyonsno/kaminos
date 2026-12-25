@@ -8,7 +8,13 @@ function acquireAtlas(bundle){
  if(resident){resident.users++;return resident;}
  const model=bundle.decoder,blocks=Math.ceil(model.numLatents/4),width=Math.max(...bundle.levels.map(l=>l.width));
  let height=0;const levels=bundle.levels.map(l=>{const result={...l,y:height};height+=l.height*blocks;return result;});
+ const guide=bundle.specularGuide;
+ if(guide)for(const level of levels){level.guideY=height;height+=level.height;}
  const packed=new Float32Array(width*height*4);
+ if(guide)levels.forEach(({guideY,width:w,height:h},i)=>{
+  const data=guide.levels[i].data;
+  for(let y=0;y<h;y++)packed.set(data.subarray(y*w*4,(y+1)*w*4),(guideY+y)*width*4);
+ });
  for(const level of levels)for(let y=0;y<level.height;y++)for(let x=0;x<level.width;x++)for(let c=0;c<model.numLatents;c++)packed[((level.y+Math.floor(c/4)*level.height+y)*width+x)*4+c%4]=level.data[(y*level.width+x)*model.numLatents+c];
  const atlas=new DataTexture(packed,width,height,RGBAFormat,FloatType);atlas.colorSpace=NoColorSpace;atlas.minFilter=atlas.magFilter=NearestFilter;atlas.generateMipmaps=false;atlas.needsUpdate=true;
  const residentAtlas={atlas,levels,users:1};atlases.set(bundle,residentAtlas);return residentAtlas;
@@ -32,7 +38,11 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  // Custom struct arguments use their own WGSL type; FunctionCallNode builds
  // their input without a scalar/vector conversion.
  const evaluate=wgslFn('fn appearanceEvaluateEntry(prepared:NeuralAppearancePrepared,wi:vec3<f32>,wo:vec3<f32>)->vec3<f32>{return neuralAppearanceEvaluatePrepared(prepared,wi,wo);}',[decoderCode]);
- const scale=uniform(uvScale),brightness=uniform(gain),coords=uv().mul(scale),view=positionViewDirection.mul(TBNViewMatrix).normalize();
+ // Both the neural decoder and the fitted slopes are expressed in the
+ // original surface frame. Never feed the perturbed normal back to the MLP.
+ const guide=bundle.specularGuide;
+ const frame=guide?TSL.subBuild(TBNViewMatrix,'NORMAL','mat3'):TBNViewMatrix;
+ const scale=uniform(uvScale),brightness=uniform(gain),coords=uv().mul(scale),view=positionViewDirection.mul(frame).normalize();
  const gradX=dFdx(coords).toVar('appearanceFullRateDx'),gradY=dFdy(coords).toVar('appearanceFullRateDy');
  const glossColor=uniform(new Color(reflectionColor)),glossRoughness=uniform(reflectionRoughness);
  const lod=Fn(([],builder)=>{
@@ -63,7 +73,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
    lighting.direct=({lightDirection,lightColor,reflectedLight})=>{
     if(mode==='diagnostic-source')return;
     const run=()=>{
-     const incoming=lightDirection.mul(TBNViewMatrix).normalize();
+     const incoming=lightDirection.mul(frame).normalize();
      If(incoming.z.greaterThan(0).and(view.z.greaterThan(0)),()=>{
       // The trained response already includes the macro light cosine.
       reflectedLight.directDiffuse.addAssign(evaluate(prepared,view,incoming).mul(lightColor).mul(brightness));
@@ -83,7 +93,24 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  }
  const material=new NeuralAppearanceMaterial();material.side=DoubleSide;material.name='NVIDIA compact neural appearance';material.isMeshStandardNodeMaterial=false;material.isNeuralAppearanceMaterial=true;
  material.colorNode=glossColor;material.roughnessNode=glossRoughness;material.metalness=1;
- material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',indirect:'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
+ if(guide){
+  const read=wgslFn(`fn appearanceGuide(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32)->vec4<f32>{
+   let mip=u32(clamp(floor(level+.5),0.,${levels.length-1}.));
+   ${guide.mode==='flat'?
+    `let flat=array<vec4<f32>,${levels.length}>(${guide.flat.map(a=>'vec4<f32>('+a.join(',')+')').join(',')});
+     return flat[mip];`:
+    `let offsets=array<i32,${levels.length}>(${levels.map(l=>l.guideY).join(',')});
+     let sizes=array<vec2<i32>,${levels.length}>(${levels.map(l=>'vec2<i32>('+l.width+','+l.height+')').join(',')});
+     let extent=sizes[mip];
+     let p=min(vec2<i32>(fract(coords)*vec2<f32>(extent)),extent-1);
+     return textureLoad(atlas,p+vec2<i32>(0,offsets[mip]),0);`}
+  }`);
+  const g=read(texture(atlas),coords,lod).toVar();
+  material.normalNode=frame.mul(vec3(g.xy,1)).normalize();
+  material.colorNode=glossColor.mul(g.w);
+  material.roughnessNode=g.z.add(glossRoughness.sub(.5)).clamp(0,1);
+ }
+ material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',specularGuide:guide?.mode,indirect:guide?'Fitted GGX '+guide.mode+' with editable tint and roughness bias': 'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
  let disposed=false;material.addEventListener('dispose',()=>{
   if(disposed)return;disposed=true;
   if(--resident.users===0){atlases.delete(bundle);atlas.dispose();}

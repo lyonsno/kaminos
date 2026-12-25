@@ -2,6 +2,9 @@ import {readNeuralAppearanceDecoder} from './neural-appearance.mjs';
 
 // The decoder retains the author's model.json layout. This small extension
 // transports linear latent texels without a browser multi-channel EXR decoder.
+function checkGuideValue(x,y,r,f){
+ if(![x,y,r,f].every(Number.isFinite)||Math.abs(x)>1.5||Math.abs(y)>1.5||r<.14||r>1||f<0||f>Math.fround(.1))throw Error('Invalid specular guide value');
+}
 export function readNeuralAppearanceBundle(raw){
  if(typeof raw==='string')raw=JSON.parse(raw);
  const decoder=readNeuralAppearanceDecoder(raw),meta=raw?.kaminos;
@@ -17,7 +20,21 @@ export function readNeuralAppearanceBundle(raw){
   if(!Number.isSafeInteger(byteLength))throw Error('Latent level dimension exceeds addressable payload');
   return {...level,byteLength};
  });
- return {decoder,levels,response:meta.response,filtering:meta.filtering,provenance:structuredClone(meta.provenance??null)};
+ let specularGuide;
+ const guide=meta.specularGuide;
+ if(guide!==undefined){
+  if(guide?.schema!=='kaminos.specular-guide.v1'||!Array.isArray(guide.levels)||!Array.isArray(guide.flat)||
+    guide.levels.length!==levels.length||guide.flat.length!==levels.length||
+    (guide.mode!==undefined&&!['fitted','flat'].includes(guide.mode)))throw Error('Invalid specular guide layout');
+  specularGuide={mode:guide.mode??'fitted',flat:structuredClone(guide.flat),levels:guide.levels.map((g,i)=>{
+   const {width,height}=levels[i],v=guide.flat[i];
+   if(!Array.isArray(v)||v.length!==4||v[0]!==0||v[1]!==0)throw Error('Invalid flat guide');
+   checkGuideValue(...v);
+   if(typeof g?.url!=='string'||!g.url||typeof g.sha256!=='string'||! /^[a-f0-9]{64}$/.test(g.sha256))throw Error('Invalid guide payload reference');
+   return {url:g.url,sha256:g.sha256,width,height,byteLength:width*height*16};
+  })};
+ }
+ return {decoder,levels,specularGuide,response:meta.response,filtering:meta.filtering,provenance:structuredClone(meta.provenance??null)};
 }
 const digest=async bytes=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
 export async function loadNeuralAppearanceBundle(url,{sha256,fetcher=fetch}={}){
@@ -33,13 +50,16 @@ export async function loadNeuralAppearanceBundle(url,{sha256,fetcher=fetch}={}){
   }
   return new URL(relative,base).href;
  };
- const levels=await Promise.all(bundle.levels.map(async level=>{
-  const response=await fetcher(companionURL(level.url));if(!response.ok)throw Error(`Latent payload HTTP ${response.status}`);
-  const bytes=await response.arrayBuffer();if(bytes.byteLength!==level.byteLength)throw Error('Latent payload byte count mismatch');
-  if(await digest(bytes)!==level.sha256)throw Error('Latent payload digest mismatch');
+ const load=async(level,label)=>{
+  const response=await fetcher(companionURL(level.url));if(!response.ok)throw Error(`${label} payload HTTP ${response.status}`);
+  const bytes=await response.arrayBuffer();if(bytes.byteLength!==level.byteLength)throw Error(label+' payload byte count mismatch');
+  if(await digest(bytes)!==level.sha256)throw Error(label+' payload digest mismatch');
   const view=new DataView(bytes),data=new Float32Array(bytes.byteLength/4);
-  for(let i=0;i<data.length;i++){data[i]=view.getFloat32(i*4,true);if(!Number.isFinite(data[i]))throw Error('Nonfinite latent payload');}
+  for(let i=0;i<data.length;i++){data[i]=view.getFloat32(i*4,true);if(!Number.isFinite(data[i]))throw Error('Nonfinite '+label+' payload');}
+  if(label==='guide')for(let i=0;i<data.length;i+=4)checkGuideValue(data[i],data[i+1],data[i+2],data[i+3]);
   return {...level,data};
- }));
- return {...bundle,levels,source:{url,sha256},checkpoint:raw};
+ };
+ const g=bundle.specularGuide;
+ const [levels,guideLevels]=await Promise.all([Promise.all(bundle.levels.map(l=>load(l,'latent'))),g&&Promise.all(g.levels.map(l=>load(l,'guide')))]);
+ return {...bundle,levels,specularGuide:g&&{...g,levels:guideLevels},source:{url,sha256},checkpoint:raw};
 }
