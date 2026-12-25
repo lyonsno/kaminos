@@ -79,7 +79,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    duplicate.onclick=()=>call(()=>operations.duplicate({id:spec.id}));remove.onclick=()=>call(()=>operations.remove({id:spec.id}));
    bar.style.cssText='display:grid;gap:6px';bar.append(title,duplicate,remove,error);options.properties.prepend(bar);
    const setup=document.createElement('details'),summary=document.createElement('summary'),save=document.createElement('button'),open=document.createElement('input');summary.textContent='Save / open creatures';save.textContent='Save creatures';open.type='file';open.accept='.json,application/json';open.setAttribute('aria-label','Open creatures setup');
-   save.onclick=()=>call(async()=>{const recipe=read().recipe;if(authored){const ids=new Set(recipe.zones.map(z=>z.id));for(const actor of recipe.actors)checkPlaces(actor.places,ids);}const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
+   save.onclick=()=>call(async()=>{const recipe=operations.saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
    open.onchange=()=>call(async()=>{const file=open.files?.[0];if(!file)return;const entry=globalThis.window?.kaminosWorkbenchExperiments;if(!entry?.open)throw Error('Shared creature entry is unavailable');await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources});});
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
@@ -99,6 +99,14 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  async function add(spec){checkActor(spec);if(actors.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);const row=await construct(spec);try{actors.set(row.id,row);seat(row);if(authored)await applyGate(row);refreshAll();return read();}catch(error){actors.delete(row.id);await row.entry.dispose();throw error;}}
  async function remove(id){const row=get(id);await row.entry.dispose();actors.delete(id);return read();}
  const operations={
+  saveSetup(){
+   // Keep clip bytes out of frequent scene reads. Only the walking owner
+   // knows which take is assigned when the editor displays a preview.
+   const recipe=read().recipe;
+   for(const actor of recipe.actors)actor.creature=get(actor.id).entry.operations.saveSetup();
+   validateLivingSetup(recipe);
+   return recipe;
+  },
   contactBodies:async({visible}={})=>{if(!encounters||typeof visible!=='boolean')throw Error('Encounter bodies require boolean visibility');if(!bodyGuide){bodyGuide=new THREE.Group();bodyGuide.name='Physical contact bodies';bodyGuide.userData.kaminosEditorOnly=true;await frameSession.attach(bodyGuide,{owned:true,metadata:{fileName:bodyGuide.name}});}bodyGuide.visible=visible;refreshBodyGuide();frameSession.redraw();return read();},
   avoidance:({enabled}={})=>{if(!encounters)throw Error('This room has no encounter settings');encounters.setAvoidance(enabled);sceneControls?.avoidance&&(sceneControls.avoidance.checked=enabled);return read();},
   advance:async({seconds}={})=>{if(running)throw Error('Pause scene before exact encounter advance');if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');const observation=encounters?.beginStep();for(const row of actors.values())if(row.active&&!row.preview&&row.entry.read().action.kind==='wander')await row.entry.operations.advance({seconds,observation});encounters?.finishStep();refreshBodyGuide();return read();},

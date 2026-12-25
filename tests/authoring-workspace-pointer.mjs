@@ -21,3 +21,9 @@ const canvasEvent = { ...event, target: { closest: () => null } };
 context.handleViewportPointerDown(canvasEvent);
 context.handleViewportSelectionClick(canvasEvent);
 assert.equal(context.clears, 1, 'Empty canvas clicks still clear scene selection');
+
+// Preview rebuilds the take card in its click handler. The clicked button
+// has detached by the time the event reaches the viewport.
+const dock = { matches: selector => selector.includes('.scene-owner-playback') };
+const preview = { ...canvasEvent, type: 'click', composedPath: () => [canvasEvent.target, dock] };
+assert.equal(context.viewportEventHitsInteractiveOverlay(preview), true, 'A replaced take button still belongs to the playback dock');
