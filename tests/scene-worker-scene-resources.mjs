@@ -851,3 +851,73 @@ test('saved meshes can draw and pick the nearest object before indexing complete
   await load;await f.shell.retire(f.ctx);
  }
 });
+
+
+for(const next of ['ordinary','smoke-only','pending','retry'])test('receiving compile failure then '+next+' returns to a drawing worker',async()=>{
+ const {mountDistributedSceneRadiance}=await import('../src/scene-hybrid-radiance.mjs');
+ globalThis.self=globalThis;
+ const f=fixture({document:saved()}),entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const device={...f.device,queue:{...f.device.queue,writeBuffer(){}},limits:{maxStorageBufferBindingSize:1e9,maxTextureDimension2D:1024,maxTextureDimension3D:256,maxComputeWorkgroupsPerDimension:65535},
+  createBuffer:()=>({destroy(){}}),createTexture:()=>({createView:()=>({}),destroy(){}}),
+  createShaderModule:()=>({}),createComputePipeline:()=>({getBindGroupLayout:()=>({})})};
+ const savedUsage=globalThis.GPUBufferUsage,savedTexture=globalThis.GPUTextureUsage;
+ globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};
+ globalThis.GPUTextureUsage={STORAGE_BINDING:1,TEXTURE_BINDING:2,COPY_SRC:4};
+ let fail=true,lamp,retried=false;
+ Object.assign(f.renderer,{library:new THREE.StandardNodeLibrary(),contextNode:THREE.TSL.context({}),
+  getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},
+  async compileAsync(scene,camera,unused,options){
+   if(!scene.name.includes('receiving'))return;
+   if(fail){entered.resolve();await release.promise;throw Error('receiving pipeline failed');}
+   retried=!!options.retryPipelines;
+  }});
+ try{
+  await f.shell.initialize(f.ctx);
+  await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+  f.shell.frames.setForegroundServiceActive(true);
+  const draw=()=>f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn;
+  assert.equal(draw(),true);
+  const owner=f.shell.ordinary.lightingPreparation;
+  function mount(){
+   return mountDistributedSceneRadiance({renderer:f.renderer,scene:f.scene,device,volumeGrid:2,smokeRefinement:1,pointCount:1,
+    prototype:{setSceneMediumSource(){},setSceneSourceFrameConsumer(){},setSceneDistributedLightFrame(){}},
+    surfaceLighting:f.shell.ordinary.surfaceLighting,
+    rebuild:{hold:value=>owner.setExternalHold(value),prepare:change=>owner.request(change)},
+    createShadow:()=>({visibility:THREE.TSL.float(1),debugState:()=>({}),dispose(){}})});
+  }
+  lamp=mount();
+  const configure=lightSurfaces=>{lamp.configureLiveLighting({enabled:true,lightSurfaces});lamp.prepareSurfaceMaterials();};
+  configure(true);
+  const failure=assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
+  await Promise.race([entered.promise,failure.then(()=>assert.fail('compile was skipped'))]);
+  assert.equal(draw(),false);
+  const disposing=Promise.withResolvers();
+  f.domain.document.beforeReplace=async()=>{const pending=lamp.dispose();disposing.resolve();await pending;lamp=null;};
+  f.domain.document.afterReplace=()=>{if(next==='smoke-only'){lamp=mount();configure(false);}};
+  let applying;
+  const replace=()=>f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);
+  if(next==='pending'){
+   applying=replace();
+   await Promise.race([disposing.promise,applying.then(()=>assert.fail('replacement skipped disposal'))]);
+   assert.equal(draw(),false);
+  }
+  fail=false;release.resolve();await failure;
+  if(next==='retry'){
+   assert.match(lamp.liveLightingState().error??'',/receiving pipeline failed/);
+   assert.equal(draw(),false);
+   configure(true);await lamp.whenRebuilt();
+   assert.equal(lamp.liveLightingState().error,null);
+   assert.equal(retried,true);
+  }else{
+   await (applying??replace());
+   assert.ok(f.shell.ordinary.workingScene.find('replacement'));
+  }
+  assert.equal(draw(),true,'a retired receiver must not keep the worker held');
+  assert.equal(owner.state().error,null);
+ }finally{
+  release.resolve();await lamp?.dispose();await f.shell.retire(f.ctx);
+  delete globalThis.self;
+  if(savedUsage===undefined)delete globalThis.GPUBufferUsage;else globalThis.GPUBufferUsage=savedUsage;
+  if(savedTexture===undefined)delete globalThis.GPUTextureUsage;else globalThis.GPUTextureUsage=savedTexture;
+ }
+});

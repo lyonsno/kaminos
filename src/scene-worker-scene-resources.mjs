@@ -148,8 +148,8 @@ export function createSceneWorkerSceneResources(context){
     const frameOptions=()=>({viewportHeight:viewport().height*viewport().pixelRatio,pinnedObjects:new Set(workingScene.selection.ids)});
     const preparation=createLightingPreparation({
      hold(value){lightingHeld=value;return syncVolumeHold();},
-     compile:()=>withViewportVisibilityAsync(workingScene.objects,visible,async()=>{await beautyLods.whenIdle();return compileSceneLighting(renderer(),preparePasses(),{visibility:()=>beautyLods.borrowFrame(camera,frameOptions())});}),
-     liveCompile:({isCurrent})=>compileSceneLighting(renderer(),preparePasses(),{live:true,isCurrent,visibility:()=>{const restoreVisibility=borrowViewportVisibility(workingScene.objects,visible),restoreBeauty=beautyLods.borrowFrame(camera,frameOptions());return()=>{restoreBeauty();restoreVisibility();};}}),
+     compile:({retryFailed})=>withViewportVisibilityAsync(workingScene.objects,visible,async()=>{await beautyLods.whenIdle();return compileSceneLighting(renderer(),preparePasses(),{retryFailed,visibility:()=>beautyLods.borrowFrame(camera,frameOptions())});}),
+     liveCompile:({isCurrent,retryFailed})=>compileSceneLighting(renderer(),preparePasses(),{live:true,isCurrent,retryFailed,visibility:()=>{const restoreVisibility=borrowViewportVisibility(workingScene.objects,visible),restoreBeauty=beautyLods.borrowFrame(camera,frameOptions());return()=>{restoreBeauty();restoreVisibility();};}}),
      onStatus:value=>report(activeContext,{lightingPreparation:value})});
     function admitPreparation(cleanup=false){
      if(lightingPreparation!==owner||(!cleanup&&(retiring||(presentationHeld&&!presentationRestored))))throw Error('Ordinary scene presentation is held');
@@ -280,9 +280,17 @@ export function createSceneWorkerSceneResources(context){
       };
       return {...domains.loaders,procedural:loadObject,light:loadObject,camera:loadObject,glb:(record,options)=>show(record.source,{...options,clear:false,normalize:false,metadata:record})};
      }});
+    let outgoingLightingFailure;
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
-     async beforeReplace(data,plan,meta){startupPhase?.('Loading scene objects');authoring?.clear();applySettings(data,meta.context);return domains.document.beforeReplace(data,plan,meta);},
+     async beforeReplace(data,plan,meta){
+      startupPhase?.('Loading scene objects');authoring?.clear();applySettings(data,meta.context);
+      await domains.document.beforeReplace(data,plan,meta);
+      // Domain disposal waits for the old receiver's work to settle. A
+      // failed exclusive preparation still owns a hold independently of it.
+      const state=lightingPreparation.state();
+      outgoingLightingFailure=state.held&&state.error?state.revision:null;
+     },
      async afterReplace(data,plan,meta){
       materials.write(plan.materialLibrary??{recipes:[],bindings:[]});
       startupPhase?.('Preparing lighting meshes');
@@ -296,7 +304,13 @@ export function createSceneWorkerSceneResources(context){
       startupPhase?.('Applying simulation settings');
       await domains.document.afterReplace(data,plan,meta,startupPhase);
       startupPhase?.('Applying scene appearance');
-      appearance.applyEnvironment();documentTemplate=structuredClone(data);
+      appearance.applyEnvironment();
+      // Only supersede that exact failure. New receiver requests, independent
+      // holds and errors raised by the incoming graph keep their own lifetime.
+      if(outgoingLightingFailure===lightingPreparation.state().revision){
+       await lightingPreparation.retry();current(meta.context);
+      }
+      documentTemplate=structuredClone(data);
      },
      documentServices:{post:services.postSceneDocument??(body=>fetch('/api/save-scene',{method:'POST',headers:{'Content-Type':'application/json'},body})),restoreUrl:(_data,filename,address)=>savedSceneLocation(address.href,filename),readAddress:()=>{const url=new URL(payload.location?.href??payload.location);return {href:url.href,origin:url.origin,search:url.search,hash:url.hash};},...domains.documentServices}});
     authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true,domainPlacement:domains.authoring?.domainPlacement,fireInspector:domains.authoring?.fireInspector,materialDefinitions:sceneMaterialPrograms,fields:()=>domains.authoring?.fields?.()??[],domainGuide:()=>domains.authoring?.domainGuide?.(),transformed(row){

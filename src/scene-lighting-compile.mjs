@@ -4,11 +4,11 @@ import {yieldToMain} from '../lib/three.core.js';
 // Match this bundled Three version's PassNode.updateBefore context. Its
 // compileAsync alone carries target/MRT, but omits AO/GI context and draw flags.
 // Held preparation owns submission; live preparation restores draw state at every yield.
-export async function compileSceneLighting(renderer, passes, {live=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
+export async function compileSceneLighting(renderer, passes, {live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
   const generations=new Map();
   if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene));
   if(!live)for(const {scene} of passes)renderer.releaseRetainedLighting?.(scene);
-  const pipelineWork=[];
+  const pipelineWork=[],retryPipelines=retryFailed?new Set():null;
   try {
   try {
     for (const pass of passes) {
@@ -67,7 +67,7 @@ export async function compileSceneLighting(renderer, passes, {live=false,visibil
       enter();
       try {
         const cooperativeYield=async(wait=yieldToMain)=>{leave();try{await wait();}finally{enter();}};
-        await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,
+        await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
           ...(live?{lightsNode:generations.get(scene).node,yieldToMain:cooperativeYield}:{})});
       } finally {leave();}
     }
@@ -102,6 +102,7 @@ export function createLightingPreparation({compile,liveCompile,hold,recover,onSt
   };
   function request(change) {
     if(change){changes.push(change);exclusive=true;}
+    const retryFailed=error!==null;
     revision++;error=null;
     const quiescent=syncHold();publish();
     if(task)return task;
@@ -113,7 +114,7 @@ export function createLightingPreparation({compile,liveCompile,hold,recover,onSt
         const current=revision;
         await withRenderer(async()=>{
           for(const apply of changes.splice(0))await apply();
-          await (exclusive||external?compile:liveCompile)({isCurrent:()=>revision===current});
+          await (exclusive||external?compile:liveCompile)({retryFailed,isCurrent:()=>revision===current});
         });
         completed=current;
       }

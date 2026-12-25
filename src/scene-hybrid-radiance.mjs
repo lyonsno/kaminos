@@ -139,7 +139,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     return requested;
   }
   function lightingState(){
-    return {requested:cadence.read(),applied:lightingApplied,completedSolves,error:lightingError,
+    return {requested:cadence.read(),applied:lightingApplied,completedSolves,error:status.status==='lighting-compile-failed'?status.error:lightingError,
       source:frame?{frame:frame.frame,generation:frame.generation}:null,
       native:sceneValues(),widthStep:prototype.sceneLightGridWidthStep?.()??sceneLightGridWidthStep(...sourceDomain.dimensions)};
   }
