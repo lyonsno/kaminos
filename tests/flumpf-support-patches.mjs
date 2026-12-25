@@ -1949,6 +1949,7 @@ test('fresh fallout earns its own covariance immediately over a pressed bed and 
 
 test('simultaneous packed and loose grains share the pre-step clearance at a spill edge',()=>{
   const p=platePitch,z=4.5*p,x=.5*p,volume=10*plateDose;
+  let reference;
   for(const first of [-1,1]){
     const f=createFlumpf({rail:null,poreFraction:.25,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
       width:17,depth:10,bareMaxY:.25,measuredContour:true,sample:()=>.25}]});
@@ -1966,7 +1967,13 @@ test('simultaneous packed and loose grains share the pre-step clearance at a spi
     for(const q of f.parcels){
       close(q.volume,volume-kept/2);
       close(q.closed,q.x<x ? 0 : .2*q.volume);
+      close(q.y,cell.y+cell.thickness);
     }
+    f.advance(.01);
+    const positions=f.parcels.map(q=>[q.x,q.y,q.z]).sort((a,b)=>a[0]-b[0]);
+    reference??=positions;
+    assert.equal(positions.length,2);
+    assert.deepEqual(positions,reference);
     close(f.volume(),2.2*volume);
   }
 });
@@ -2032,4 +2039,131 @@ test('a new sole replaces fully buried planes and restarts the next shallow trac
   const cuts=cell.marks[0].imprint.refilledCuts;
   assert.equal(cuts[5].length,1);
   assert.equal(cuts[6].length,1);
+});
+
+test('fallout around a slot tip groups by the new landings in either order after a press',()=>{
+  const p=platePitch,z=4.5*p,x=8.75*p;
+  function trial(pressed,reverse,long){
+    const far=(long?8.25:8.17)*p,t=long?4.9*p:z;
+    const sample=(u,v)=>u>8.32*p && u<8.43*p && Math.abs(v-z)<(long ? .375 : .25)*p ? -Infinity : .25;
+    const f=createFlumpf({rail:null,poreFraction:.25,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+      width:17,depth:10,bareMaxY:.25,measuredContour:true,sample}]});
+    if(pressed){
+      for(let i=0;i<4;i++)f.depositColumn(far,z,plateDose);
+      assert.ok(pressPlate(f,far,.2504,z)>0);
+    }
+    const hits=long ? [[8.18*p,4.96*p],[8.8*p,4.96*p]] : [[x,z],[8.22*p,4.96*p]];
+    for(const [x,z] of reverse ? hits.reverse() : hits)f.emit({x,z,y:.259,vy:-1,volume:plateDose});
+    close(f.advance(.01),2*plateDose);
+    const banks=f.footprints[0].locate(x,t).banks.filter(b=>b.live);
+    assert.equal(banks.length,1);
+    close(banks[0].covUU,((hits[0][0]-hits[1][0])/(2*p))**2);
+    const y=f.column(x,t).y, draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,t);
+    }finally{draw.dispose();}
+    const probe=1.377e-8;
+    f.emit({x,z:t,y:.2618,vy:-1,volume:probe});
+    f.advance(.01);
+    close(f.volume(),(pressed?6:2)*plateDose+probe);
+    return {y,falling:f.parcels.some(q=>q.volume===probe)};
+  }
+  for(const long of [true,false]){
+    const bare=trial(false,false,long);
+    assert.equal(bare.falling,false);
+    for(const reverse of [false,true]){
+      const result=trial(true,reverse,long);
+      assert.ok(Math.abs(result.y-bare.y)<1e-7,JSON.stringify({long,reverse,bare,result}));
+      assert.equal(result.falling,bare.falling);
+    }
+  }
+});
+
+test('a simultaneous shower spanning both sides and the tip of a slot has a stable footprint',()=>{
+  const p=platePitch,z=4.5*p,hits=[[8.17*p,z],[8.75*p,z],[8.22*p,4.96*p]];
+  const sample=(x,t)=>x>8.32*p && x<8.43*p && Math.abs(t-z)<.25*p ? -Infinity : .25;
+  let reference;
+  for(const order of [[0,1,2],[1,0,2],[2,1,0],[2,0,1],[1,2,0],[0,2,1]]){
+    const f=measuredPlate(sample);
+    for(const i of order){
+      const [x,z]=hits[i];
+      f.emit({x,z,y:.259,vy:-1,volume:plateDose});
+    }
+    close(f.advance(.01),3*plateDose);
+    const heights=hits.map(([x,z])=>f.column(x,z).y);
+    reference??=heights;
+    for(const [i,y] of heights.entries()){
+      assert.ok(y>.25);
+      close(y,reference[i]);
+    }
+  }
+});
+
+test('cutting an old shoulder outside a fresh layer preserves both doses and their next catch',()=>{
+  const p=platePitch,x=7.5*p,z=4.5*p,d=plateDose,probe=1.377e-8;
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.008,.02,.026).translate(0,.01,0)));
+  const from=[8.125*p,.31,z], to=[8.125*p,.2503,z];
+  function narrow(f){
+    const {raisedRemoved,compacted}=f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0));
+    return raisedRemoved+compacted;
+  }
+  function press(after,poreFraction){
+    const f=createFlumpf({rail:null,poreFraction,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
+      width:17,depth:10,bareMaxY:.25,measuredContour:true,sample:()=>.25}]});
+    const r=f.footprints[0],cell=r.neighbors(7,4);
+    for(let i=0;i<10;i++)f.depositColumn(x,z,d);
+    pressPlate(f,x,.2508,z);
+    let cut;
+    if(!after)cut=narrow(f);
+    const fill=()=>r.coating(r.neighbors(8,4)).faces.flat().map(p=>p.fill);
+    const before=fill();
+    f.depositColumn(7.03*p,z,d);
+    assert.deepEqual(fill(),before);
+    if(after)cut=narrow(f);
+    assert.ok(cut>0);
+    f.depositColumn(7.38*p,z,d);
+    const bank=cell.banks[0],top=f.column(x,z).y;
+    close(bank.offsetU,-.295);
+    close(bank.covUU,.030625);
+    close(bank.bedClosed+bank.liveClosed,cell.closed);
+    const response=[cut,cell.thickness,cell.closed,bank.live,bank.offsetU,bank.covUU,top];
+    const draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+    }finally{draw.dispose();}
+    f.emit({x,z,y:.2627,vy:-1,volume:probe});
+    f.advance(.01);
+    close(f.volume(),12*d+probe);
+    assert.ok(!f.parcels.some(q=>q.volume===probe),JSON.stringify({after,top}));
+    return response;
+  }
+  for(const pores of [0,.25]){
+    const a=press(false,pores),b=press(true,pores);
+    a.forEach((v,i)=>close(v,b[i]));
+  }
+});
+
+test('a rounded tooth boundary uses the connected metal in the displayed subdivision',()=>{
+  const p=platePitch,z=4.5*p,x=8.475*p;
+  const f=measuredPlate((u,t)=>u>8.32*p && u<8.43*p && Math.abs(t-z)<.375*p ? -Infinity : .25);
+  const draw=createSupportPatchSurface(),rebuilt=createSupportPatchSurface();
+  try{
+    for(const u of [8.24,8.51])for(let i=0;i<5;i++)f.depositColumn(u*p,z,plateDose);
+    draw.update(f);
+    pressPlate(f,8.5*p,.2504,z);
+    draw.update(f);
+    rebuilt.update(f);
+    const probe=1.377e-8;
+    for(const delta of [-1e-7,0,1e-7]){
+      const t=4.25*p+delta;
+      assertDrawnHeight(draw,f,x,t);
+      assertDrawnHeight(rebuilt,f,x,t);
+      assert.ok(Math.abs(f.column(x,t).y-.2504)<1e-7);
+      f.emit({x,z:t,y:.261,vy:-1,volume:probe});
+    }
+    f.advance(.01);
+    assert.equal(f.parcels.filter(q=>q.volume===probe).length,3);
+  }finally{draw.dispose();rebuilt.dispose();}
 });

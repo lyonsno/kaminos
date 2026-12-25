@@ -517,20 +517,33 @@ export function createFlumpf({
     // Every hit saw the same surface. Reserve its share of that clearance
     // before any landing can change the stock here or at the outlet.
     let groups;
-    for(const {hit,parcel} of landings)if(hit.surface?.landingRoom){
+    for(const landing of landings){
+      const {hit,parcel}=landing;
+      if(!hit.surface?.landingRoom)continue;
       groups??=new Map();
       let group=groups.get(hit.cell);
       if(!group){
-        group={room:hit.surface.landingRoom(hit.cell),volume:0};
+        group={room:hit.surface.landingRoom(hit.cell),volume:0,first:landing};
         groups.set(hit.cell,group);
+      }else if(hit.cell.contour?.fraction<1){
+        // Visibility around a slot tip is not transitive. Only when
+        // several grains hit one clipped cell do we need a spatial
+        // order to resolve competing groups on its intact metal.
+        (group.hits??=[group.first]).push(landing);
       }
       group.volume+=parcel.volume;
     }
-    for (const {hit, parcel} of landings) {
+    const firstSpill=airborne.length;
+    for (const landing of landings) {
+      const group=groups?.get(landing.hit.cell);
+      if(group?.hits && group.first===landing){
+        group.hits.sort((a,b)=>a.hit.x-b.hit.x || a.hit.z-b.hit.z);
+        group.index=0;
+      }
+      const {hit,parcel}=group?.hits ? group.hits[group.index++] : landing;
       if (hit.support === 'rail') {
         landed += landOnRail(hit, parcel);
       } else if (hit.support === 'footprint') {
-        const group=groups?.get(hit.cell);
         const capacity=group && group.volume>group.room ? parcel.volume*(group.room/group.volume)
           : group ? parcel.volume : undefined;
         landed += landOnFootprint(hit, parcel, capacity);
@@ -540,6 +553,12 @@ export function createFlumpf({
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
         landed += parcel.volume;
       }
+    }
+    // All simultaneous overflow leaves the resolved pile, including
+    // the first packet emitted while filling the available clearance.
+    for(let i=firstSpill;i<airborne.length;i++){
+      const q=airborne[i],cell=q.glide?.cell;
+      if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
     }
     for (const surface of footprints) surface.relax((cell,volume,closed)=>{
       settledVolume -= volume+closed;

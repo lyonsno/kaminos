@@ -44,19 +44,26 @@ function include(m,u,v,share){
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured){
+export function rememberLanding(cell,u,v,layer,measured,closed){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
   const edges=outline(cell);
   const banks=cell.banks??=[];
-  let bank=banks.find(m=>!edges || (u===m.offsetU && v===m.offsetV) ||
-    !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV));
+  // A pressed centroid can identify storage to reuse, never split
+  // connected hits in a new layer. Try the growing lobes first.
+  let bank=banks[0];
+  if(edges){
+    const visible=m=>(u===m.offsetU && v===m.offsetV) ||
+      !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV);
+    bank=banks.find(m=>m.live && visible(m)) ?? banks.find(m=>!m.live && visible(m));
+  }
   if(!bank){
-    bank={i:cell.i,j:cell.j,weight:0,live:0};
+    bank={i:cell.i,j:cell.j,weight:0,live:0,liveClosed:0,bedClosed:0};
     banks.push(bank);
   }
   bank.weight+=layer;
   bank.live+=layer;
+  bank.liveClosed+=closed;
   include(bank,u,v,layer/bank.live);
 }
 
@@ -69,14 +76,14 @@ export function coverageFraction(depth) {
 // A single hit starts round. Add the measured spread to the squared
 // radius, then invert the 2x2 matrix once for the whole footprint. Keep
 // the longest radius within one pitch, the reach of the dirty stencil.
-function landingLobe(cell,i,j,depth) {
+function landingLobe(cell,i,j,depth,clipped) {
   // Continue growing beyond a first opaque centre. The shoulder approaches
   // one pitch gradually, leaving room for the measured axis of spread.
   const t=depth/opaqueDepth;
-  // A trace on a worked bed is centred at impact. Start with the
-  // half-diagonal of a chart quadrant. Blend back to the ordinary
-  // shoulder by the time the powder becomes opaque.
-  const trace=cell.bed ? Math.max(0,1-t) : 0;
+  // On a pressed intact sheet start with the half-diagonal of a chart
+  // quadrant. Clipped sheets have finer samples along the actual rim.
+  // Their trace must be independent of which old bank holds its stock.
+  const trace=cell.bed && !clipped ? Math.max(0,1-t) : 0;
   const radius2=.14+trace*(.125-.14)+.14*Math.min(1,t)+.54*Math.max(0,(t-1)/(t+1));
   const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
@@ -94,7 +101,7 @@ export function landingSources(neighbors,cell){
   for(let j=cell.j-1;j<=cell.j+1;j++)for(let i=cell.i-1;i<=cell.i+1;i++){
     const donor=neighbors(i,j);
     if(!donor?.thickness)continue;
-    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live) : {bank:b,i,j});
+    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live,outline(donor)) : {bank:b,i,j});
     for(const l of donor.lobes){
       if(!l.bank.bed && (l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
          l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1))continue;
@@ -212,13 +219,9 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
   }
   // Presses need the relative contribution at a knot. Reuse the same
   // support tracing only on demand, without storing per-vertex lists.
-  sample.shares=p=>{
+  sample.liveShares=p=>{
     const weights=new Map();
-    depthAt(p,weights);
-    for(const bank of beds){
-      const h=bank.bed.get(p);
-      if(h)weights.set(bank,h+(weights.get(bank)??0));
-    }
+    if(!p.rim)depthAt(p,weights);
     return weights;
   };
   // Project only the lobes involved in the cut. The other lobes keep
