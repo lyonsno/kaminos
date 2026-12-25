@@ -118,7 +118,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   // Authored regions can change while all domain clocks are held. Resolve that
   // edit before publishing a state/recipe, never on a later preview or reopen.
   // syncArea refreshes presentation, so guard its nested state reads.
-  if(zoneProvider&&wander&&!readingZoneState){readingZoneState=true;try{syncArea();}finally{readingZoneState=false;}}
+  if(zoneProvider&&(wander||heldWander)&&!readingZoneState){readingZoneState=true;try{syncArea();}finally{readingZoneState=false;}}
   const playback=player.read();return {mode,cycle,rate,currentSkin:skinSelection?.read()??null,source:structuredClone(source),host:{id:playback.status==='removed'?null:asset.id,route:'shared-owner-scene',scene:globalThis.window?.kaminosWorkbenchSceneState?.()??null},
   motionWorkspace:workspace?.read()??null,assignedMotion:assigned?{id:assigned.id,sha256:assigned.motion_sha256}:null,skin:runtime.read(),deformation:{requested:deformation,effective:runtime.read().deformation.backend},playback,view:session.readView(),motion:chosen?Object.fromEntries(Object.entries(chosen).filter(([k])=>k!=='motion_data')):null,motions:choices.map(({motion_data,...c})=>c),
   transform:transformOf(placement),actorRoot:{requested:inputs.actor_root??'spawn',effective:liveRoot?'live-pelvis':'authored-spawn',authoredTransform:authoredTransform()},
@@ -170,8 +170,14 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   areaAsset=await session.attach(areaRoot,{owned:true,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
  }
  function syncArea(){
+  if(chosenInputs.grounded_walk===true&&(wander||heldWander)){
+   try{
+    const height=groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform());
+    wander?.setGroundHeight(height);
+    heldWander?.setGroundHeight(height);
+   }catch(error){actionError=error.message;unsubscribe();player.pause();return false;}
+  }
   if(!wander)return true;
-  if(chosenInputs.grounded_walk===true){try{wander.setGroundHeight(groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform()));}catch(error){actionError=error.message;unsubscribe();player.pause();return false;}}
   if(zoneProvider){try{
    const frame=authoredPlacement(),rows=zoneProvider.roots();if(!rows.length){actionError=null;unsubscribe();player.pause();return false;}
    const areas=rows.map(row=>({id:row.id,preference:row.preference,area:wanderAreaInPlacement({THREE,areaRoot:row.root,placement:frame})})),key=JSON.stringify(areas);
@@ -389,8 +395,12 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   // and random state. Reference speed belongs to each clip, not the path.
   function assignedJourney(snapshot){
    const route=({referenceSpeed,...path})=>JSON.stringify(path);
+   // A vertical placement edit leaves the horizontal route unchanged. Move
+   // the suspended take's foot anchors and swing endpoints with its ground.
    const origin=previewOrigin.journey;
-   if(origin&&route(origin.path)===route(snapshot.path))return structuredClone(origin);
+   if(zoneProvider&&chosenInputs.grounded_walk===true)origin?.setGroundHeight(groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform()));
+   const original=origin?.snapshot();
+   if(original&&route(original.path)===route(snapshot.path))return original;
    return makeWander({
     adapter:previewOrigin.adapter,walking:previewOrigin.walking,
     sourceKey:assigned.motion_sha256+':'+source.frameSha256,pathSnapshot:snapshot.path
@@ -449,6 +459,12 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
     if(next.prompt!==undefined&&next.prompt!==loaded.motion.prompt||next.seed!==undefined&&next.seed!==loaded.motion.seed)throw Error('Motion choice prompt or seed differs from retained source');
+    // In a shared room the same take can be assigned without rebuilding
+    // its clock or its feet. The request still supersedes older async loads.
+    if(zoneProvider&&next===chosen){
+     if(assigned&&!input.preview){assigned=next;previewOrigin=null;}
+     return read();
+    }
     const nextAdapter=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:data.frame}),nextWalking=createWalkingPoseAdapter({THREE,adapter:nextAdapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
     const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,previewOrigin,cycle,frame:player.read().frame,status:player.read().status};
     const replaceSource=value=>{for(const key of Object.keys(source))delete source[key];Object.assign(source,value);};
@@ -471,7 +487,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
      if(assigned){
       if(!input.preview)assigned=next;
       if(assigned===next)previewOrigin=null;
-      else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:(prior.wander??prior.heldWander)?.snapshot()};
+      else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:prior.wander??prior.heldWander};
      }
      return read();
     }

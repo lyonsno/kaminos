@@ -62,8 +62,14 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  let disposed=false,mountRoot=null,serial=0,tail=Promise.resolve();
  const cache=(store,load)=>input=>{
   const key=JSON.stringify(['case','case_sha256','motion','motion_sha256','frame','frame_sha256','prefix','prefix_sha256'].map(name=>input[name]??null));
-  if(!store.has(key)){const promise=Promise.resolve().then(()=>load(input));store.set(key,promise);promise.catch(()=>{if(store.get(key)===promise)store.delete(key);});}
-  return store.get(key);
+  // A reopened file may claim the same digest for different embedded bytes.
+  // Let the loader verify those bytes before Open can dispose the live room.
+  const cached=store.get(key);
+  if(cached&&cached.bytes===input.motion_data)return cached.promise;
+  const promise=Promise.resolve().then(()=>load(input));
+  store.set(key,{bytes:input.motion_data,promise});
+  promise.catch(()=>{if(store.get(key)?.promise===promise)store.delete(key);});
+  return promise;
  };
  const deps={...dependencies,publishInspector:false,loadSources:cache(sourceCache,dependencies.loadSources??loadFullBodySources),loadSkin:cache(skinCache,dependencies.loadSkin??loadFullBodySkin)};
  const active=()=>{if(disposed)throw Error('Living scene is disposed');};

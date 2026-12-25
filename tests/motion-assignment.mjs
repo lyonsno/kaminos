@@ -131,13 +131,17 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
   manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),
   frame:{canonicalWorldToSourceNormalized:I,bones},motion:JSON.parse(input.motion_data),source:{motionSha256:input.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}
  });
+ const checkedSources=async input=>{
+  if(await motionDigest(input.motion_data)!==input.motion_sha256)throw Error('Embedded motion digest mismatch');
+  return loadSources(input);
+ };
  const inputs={actors:[{id:'a',label:'A',creature:{motion_generation:{},motion:'session:'+initial.id,motion_sha256:initial.id,motion_data:initial.text,blend_frames:0}}]};
  if(journey!=='none'){
   if(journey==='retained')inputs.actors[0].creature.motions=[{id:preview.id,label:'Other take',motion:'session:'+preview.id,motion_sha256:preview.id,motion_data:preview.text}];
   inputs.zones=[{id:'field',label:'Field',transform:{position:[0,0,0],quaternion:[0,0,0,1],scale:[10,1,10]}}];
   inputs.actors[0].places=[{zoneId:'field',enabled:true,preference:1}];
  }
- const deps={loadSources,mountProperties:()=>({properties:document.createElement(),update(){},dispose(){}})};
+ const deps={loadSources:checkedSources,mountProperties:()=>({properties:document.createElement(),update(){},dispose(){}})};
  const room=await createLivingScene({host,inputs},deps),original=URL.createObjectURL;
  let saved;
  try{
@@ -146,7 +150,12 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
   if(journey!=='none'){
    await room.operations.setPreview({id:'a',preview:false});
    await room.operations.advance({seconds:1/30});
-   if(journey==='held')await room.operations.setPreview({id:'a',preview:true});
+   if(journey==='held'){
+    await room.operations.setPreview({id:'a',preview:true});
+    const held=room.operations.saveSetup().actors[0].creature.held_wander;
+    await room.invoke('a','restoreMotion');
+    assert.deepEqual(room.operations.saveSetup().actors[0].creature.held_wander,held,'A redundant restore must keep the held step');
+   }
   }
   if(journey==='active'){
    await room.operations.advance({seconds:.2});
@@ -154,6 +163,11 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
    const frame=room.read().actors[0].state.playback.frame;
    assert.ok(frame>0,'Exercise a later step');
    await room.operations.setRunning({running:true});
+   for(const op of ['previewMotion','restoreMotion']){
+    await room.invoke('a',op,{id:take.id});
+    assert.equal(room.read().actors[0].state.playback.status,'playing');
+    assert.deepEqual(room.operations.saveSetup().actors[0].creature.wander.motion,prior);
+   }
    await room.invoke('a','previewMotion',{id:preview.id});
    const actor=room.read().actors[0];
    assert.equal(actor.behavior.status,'Wandering');
@@ -163,6 +177,14 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
    assert.equal(room.read().actors[0].state.playback.frame,frame,'Restore should present the same step');
    await room.operations.setRunning({running:false});
    assert.deepEqual(room.operations.saveSetup().actors[0].creature.wander.motion,prior,'Undisturbed restore must preserve the original step');
+   for(const operation of ['restoreMotion','previewMotion','assignMotion','motion']){
+    await room.invoke('a',operation,{id:take.id});
+    const state=room.read().actors[0].state;
+    assert.deepEqual(state.recipe.wander.motion,prior,operation+' must not restart the same step');
+    assert.equal(state.playback.frame,frame);
+    assert.equal(state.playback.status,'paused');
+    assert.equal(state.assignedMotion.sha256,take.id);
+   }
   }
   const beforeSave=room.read().recipe.actors[0].creature;
   if(journey==='retained')await room.invoke('a','motion',{id:preview.id,preview:true});
@@ -175,6 +197,16 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
    const button=panel.children.flatMap(n=>n.children??[]).find(n=>n.textContent==='Save creatures');
    await button.onclick();
    saved=JSON.parse(await blob.text());
+   const file=panel.children.flatMap(n=>n.children??[]).find(n=>n['aria-label']==='Open creatures setup');
+   const bad=structuredClone(saved);
+   bad.actors[0].creature.motion_data='{}';
+   file.files=[{text:async()=>JSON.stringify(bad)}];
+   const priorWindow=globalThis.window;
+   let opened=false;
+   globalThis.window={kaminosWorkbenchExperiments:{open(){opened=true;}}};
+   try{await file.onchange();}finally{if(priorWindow===undefined)delete globalThis.window;else globalThis.window=priorWindow;}
+   assert.equal(opened,false,'A cached source must not admit a corrupted embedded take');
+   assert.match(panel.children.flatMap(n=>n.children??[]).find(n=>n.role==='alert').textContent,/digest mismatch/);
   }else saved=JSON.parse(JSON.stringify(room.operations.saveSetup()));
   const actor=saved.actors[0].creature;
   assert.equal(room.read().actors[0].state.source.motionSha256,preview.id);
@@ -235,4 +267,81 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
    }finally{await plain.dispose();}
   }
  }finally{await reopened.dispose();}
+});
+
+// A moving four-foot rig with alternating support and swing samples.
+async function groundedRoom(){
+ const joints=[['pelvis',null,0,2,0],['spine-chest','pelvis',0,2,2]];
+ for(const front of [true,false])for(const side of ['left','right']){
+  const prefix=(front?'forelimb':'hindlimb')+'-'+side+'-',x=side==='left'?.3:-.3,z=front?2:0;
+  const parts=front?['shoulder','elbow','wrist','toe']:['hip','stifle','hock','toe'];
+  parts.forEach((part,i)=>joints.push([prefix+part,i?prefix+parts[i-1]:front?'spine-chest':'pelvis',x+(i===1?.15:0),[2,1.1,.2,.2][i],z+(i===3?.2:0)]));
+ }
+ const jointNames=joints.map(([name])=>name),parents=joints.map(([,parent])=>jointNames.indexOf(parent));
+ const bones=joints.map(([name,parent,x,y,z])=>({name,parent,restMatrix:[[1,0,0,x],[0,1,0,y],[0,0,1,z],I[3]],tail:[x,y+.1,z]}));
+ const positions=[],localRotations=[];
+ for(let i=0;i<=12;i++)for(const [name,,x,y,z] of joints){
+  const swing=(name.includes('left')?1:-1)*Math.sin(i*Math.PI/6);
+  positions.push(x,y+(name.endsWith('toe')?.2*Math.max(0,swing):0),z+i*.04);
+  localRotations.push(1,0,0,0);
+ }
+ const motion={...base,frames:13,joints:joints.length,skeleton:{fps:30,jointNames,parents},positions,localRotations};
+ const [take,other]=await Promise.all([7,4].map(seed=>sessionMotions.add({...motion,seed})));
+ const channels=['fixed',...jointNames],weights=new Float32Array(3*channels.length);
+ for(let i=0;i<3;i++)weights[i*channels.length+1]=1;
+ const scene=new THREE.Scene(),host={controls:{document},scene:{open:async()=>({
+  attach:async root=>{scene.add(root);return {id:'owned',root};},onFrame:()=>()=>{},redraw(){},readView:()=>({}),setView(){},dispose(){scene.clear();}
+ })}};
+ const loadSources=async input=>({
+  manifest:{bones,channels,vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights,
+  frame:{canonicalWorldToSourceNormalized:I,bones},motion:JSON.parse(input.motion_data),source:{motionSha256:input.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}
+ });
+ const transform={position:[0,1.2,0],quaternion:[0,0,0,1],scale:[.5,.5,.5]};
+ const creature={motion_generation:{},motion:'session:'+take.id,motion_sha256:take.id,motion_data:take.text,blend_frames:0,grounded_walk:true,grounded_ground_height:0,transform};
+ const inputs={actors:[{id:'a',label:'A',places:[{zoneId:'field',enabled:true,preference:1}],creature}],zones:[{id:'field',label:'Field',transform:{...transform,position:[0,0,0],scale:[10,1,10]}}]};
+ const open=(_,inputs)=>createLivingScene({host,inputs},{loadSources});
+ return {room:await open(null,inputs),other,take,scene,reopen:inputs=>openLivingSetup({inputs,entry:{open},loadSources})};
+}
+
+for(const held of [false,true])test('Raising the mounted actor keeps the assigned '+(held?'held':'active')+' step on its new support plane',async()=>{
+ const {room,other,take,scene,reopen}=await groundedRoom();
+ const step=creature=>held?creature.held_wander:creature.wander.motion;
+ const saved=()=>step(room.operations.saveSetup().actors[0].creature);
+ let setup;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  if(held)await room.operations.setPreview({id:'a',preview:true});
+  const prior=saved();assert.ok(prior.elapsed>0);
+  await room.invoke('a','previewMotion',{id:take.id});
+  assert.deepEqual(saved(),prior);
+  await room.invoke('a','previewMotion',{id:other.id});
+  scene.getObjectByName('A').position.y+=.25;
+  setup=room.operations.saveSetup();
+  const edited=step(setup.actors[0].creature);
+  const expected=structuredClone(prior),floor=-setup.actors[0].creature.transform.position[1]/.5;
+  assert.ok(Math.abs(floor+2.9)<1e-10);
+  const shift=floor-prior.grounding.groundHeight;
+  expected.grounding.groundHeight=floor;
+  for(const foot of Object.values(expected.grounding.feet))for(const p of [foot.target,foot.anchor,foot.step?.start,foot.step?.landing])if(p)p[1]+=shift;
+  assert.equal(edited.grounding.groundHeight,floor);
+  assert.deepEqual(edited,expected);
+  assert.equal(step(room.read().recipe.actors[0].creature).grounding.groundHeight,floor);
+  await room.operations.duplicate({id:'a'});
+  const copy=step(room.operations.saveSetup().actors[1].creature);
+  assert.deepEqual(copy.grounding,expected.grounding);
+  await room.invoke('a','restoreMotion');
+  assert.deepEqual(saved(),expected);
+  if(held)await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.1});
+  assert.ok(room.read().actors[0].state.action.motion.elapsed>prior.elapsed);
+ }finally{await room.dispose();}
+ const opened=await reopen(setup);
+ try{
+  const before=step(setup.actors[0].creature);
+  assert.deepEqual(step(opened.operations.saveSetup().actors[0].creature),before);
+  if(held)await opened.operations.setPreview({id:'a',preview:false});
+  await opened.operations.advance({seconds:.1});
+  assert.ok(opened.read().actors[0].state.action.motion.elapsed>before.elapsed);
+ }finally{await opened.dispose();}
 });
