@@ -315,12 +315,11 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         if(face && (mark || quad.parts && candidate.marks)){
           const xs=samplesAt(x,p[0],p[3]),zs=samplesAt(z,p[2],p[8]);
           for(const j of zs)for(const i of xs){
-            // Component numbers are local to one tooth sample. If its
-            // rounded boundary moved, look up the incident piece there.
-            const edge=quad.parts && (xs.length>1 || zs.length>1 || i!==sub(dx) || j!==sub(dz));
-            const piece=edge ? contourAt(quad.faces,sampleUV(dx,i),sampleUV(dz,j),i,j) : face;
+            // Component numbers are local to a tooth. An unrestricted
+            // triangle lookup can choose the other side even at a UV tie.
+            const piece=quad.parts ? contourAt(quad.faces,sampleUV(dx,i),sampleUV(dz,j),i,j) : face;
             if(!piece)continue;
-            const cut=edge ? candidate.marks[piece.part] : mark;
+            const cut=quad.parts ? candidate.marks[piece.part] : mark;
             const limit=remainingCeiling(cut,candidate.thickness,i+j*imprintSide);
             ashY=Math.max(ashY,limit===Infinity ? face.top : cutHeight(piece.top,piece.base,limit,piece));
           }
@@ -423,9 +422,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const debits=measuredContour ? measureLandingPress(touched,neighbors,geometry,pitch,ashRepose,pack)
         : new Map(touched.map(({cell,result})=>[cell,result]));
       for (const [cell,result] of debits) {
-        const area=cellArea(cell), cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
+        // When every contributor was cleared, transfer the exact remaining
+        // stock. Summing the layer debits can strand a rounding residue.
+        const cleared=measuredContour && cell.banks.every(bank=>bank.weight===0);
+        const cutDepth=cleared ? cell.thickness : Math.min(cell.thickness,result.removed);
+        const volume=cutDepth*cellArea(cell);
         const part=measuredContour ? result : pack(cell,cell.thickness,cutDepth,cell.closed);
-        change(cell,-cutDepth,part.collapsed-part.carried,true);
+        if(cleared)part.carried=cell.closed+part.collapsed;
+        change(cell,-cutDepth,cleared ? -cell.closed : part.collapsed-part.carried,true);
         if(cell.banks)cell.banks=cell.banks.filter(bank=>bank.weight>0);
         compacted+=part.collapsed;
         if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);

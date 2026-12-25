@@ -55,7 +55,23 @@ export function rememberLanding(cell,u,v,layer,measured,closed){
   if(edges){
     const visible=m=>(u===m.offsetU && v===m.offsetV) ||
       !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV);
-    bank=banks.find(m=>m.live && visible(m)) ?? banks.find(m=>!m.live && visible(m));
+    // A grain beyond a slot tip may see both sides. Grow the nearest
+    // visible deposit. Break exact ties in receiver coordinates so
+    // reusing storage from an earlier press cannot steer the shower.
+    bank=undefined;
+    let best=Infinity;
+    for(const m of banks){
+      if(bank?.live && !m.live)continue;
+      const du=u-m.offsetU,dv=v-m.offsetV,distance=du*du+dv*dv;
+      if(bank && Boolean(m.live)===Boolean(bank.live)){
+        if(distance>best)continue;
+        if(distance===best && (m.offsetU>bank.offsetU ||
+          (m.offsetU===bank.offsetU && m.offsetV>=bank.offsetV)))continue;
+      }
+      if(!visible(m))continue;
+      best=distance;
+      bank=m;
+    }
   }
   if(!bank){
     bank={i:cell.i,j:cell.j,weight:0,live:0,liveClosed:0,bedClosed:0};
@@ -64,7 +80,13 @@ export function rememberLanding(cell,u,v,layer,measured,closed){
   bank.weight+=layer;
   bank.live+=layer;
   bank.liveClosed+=closed;
-  include(bank,u,v,layer/bank.live);
+  if(bank.live===layer){
+    // Start exactly at the impact. Even roundoff from the previous
+    // centroid can break a tie on opposite sides of a slot.
+    bank.offsetU=u;
+    bank.offsetV=v;
+    bank.covUU=bank.covUV=bank.covVV=0;
+  }else include(bank,u,v,layer/bank.live);
 }
 
 export const opaqueDepth=.003;
