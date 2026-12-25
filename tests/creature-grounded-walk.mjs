@@ -1,0 +1,184 @@
+// kaminos-test: node
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+let feature={};try{feature=await import('../experiments/creature-motion/grounded-walk.mjs');}catch(e){if(e.code!=='ERR_MODULE_NOT_FOUND')throw e;}
+assert.equal(typeof feature.solveLegTarget,'function','Grounded gait needs length-preserving foot placement');
+const group=new THREE.Group(),a=new THREE.Bone(),b=new THREE.Bone(),c=new THREE.Bone(),toe=new THREE.Bone();group.add(a);a.add(b);b.add(c);c.add(toe);b.position.set(.4,-.8,0);c.position.set(-.4,-.8,0);toe.position.set(0,0,.2);group.updateMatrixWorld(true);
+const at=o=>o.getWorldPosition(new THREE.Vector3()),lengths=[at(a).distanceTo(at(b)),at(b).distanceTo(at(c)),at(c).distanceTo(at(toe))];
+const target=new THREE.Vector3(.3,-1.3,.4),result=feature.solveLegTarget({THREE,chain:[a,b,c,toe],target});
+assert.ok(at(toe).distanceTo(target)<1e-7,'Reachable planted toe must meet its world target');
+assert.ok(result.residual<1e-7);assert.deepEqual(b.position.toArray(),[.4,-.8,0]);assert.deepEqual(c.position.toArray(),[-.4,-.8,0]);
+const residual=feature.solveLegTarget({THREE,chain:[a,b,c,toe],target:new THREE.Vector3(10,-10,0)});
+assert.ok(residual.residual>1,'Unreachable contacts must report error, never stretch');
+for(const [i,nodes] of [[a,b],[b,c],[c,toe]].entries())assert.ok(Math.abs(at(nodes[0]).distanceTo(at(nodes[1]))-lengths[i])<1e-8);
+assert.equal(typeof feature.sampleLegGroups,'function');
+const matrix=x=>new THREE.Matrix4().makeTranslation(x,0,0).toArray();
+const source={frames:5,fps:4,frame(i){return {actorMatrix:matrix(100+i),bones:['pelvis','spine-chest','forelimb-left-shoulder','forelimb-right-toe','hindlimb-left-hip','hindlimb-right-toe'].map(name=>({name,parent:null,localMatrix:matrix(i)}))};}};
+const base=source.frame(1),mixed=feature.sampleLegGroups({THREE,walking:source,base,front:.625,rear:.125});
+assert.deepEqual(mixed.actorMatrix,base.actorMatrix);assert.deepEqual(mixed.bones[0],base.bones[0]);assert.deepEqual(mixed.bones[1],base.bones[1]);
+assert.equal(mixed.bones[2].localMatrix[12],2.5);assert.equal(mixed.bones[4].localMatrix[12],.5);
+assert.deepEqual(source.frame(1),base,'Sampling must not mutate the retained source');
+console.log('Separate limb sampling and nonstretching world-foot IK pass');
+assert.equal(typeof feature.createGroundedWalk,'function','Grounded gait must retain per-foot targets across accepted root turns');
+const rows=[{name:'pelvis',parent:null,p:[0,2,0]},{name:'spine-chest',parent:'pelvis',p:[0,0,2]}];
+for(const kind of ['forelimb','hindlimb'])for(const side of ['left','right']){
+ const prefix=`${kind}-${side}`,parts=kind==='forelimb'?['shoulder','elbow','wrist','toe']:['hip','stifle','hock','toe'];
+ parts.forEach((part,i)=>rows.push({name:`${prefix}-${part}`,parent:i?`${prefix}-${parts[i-1]}`:kind==='forelimb'?'spine-chest':'pelvis',p:i===0?[side==='left'?.3:-.3,0,0]:i===3?[0,0,.2]:[i===1?.15:-.15,-.9,0]}));
+}
+const cycle={frames:61,fps:30,frame(i){return {actorMatrix:new THREE.Matrix4().toArray(),bones:rows.map(r=>({name:r.name,parent:r.parent,localMatrix:new THREE.Matrix4().makeTranslation(...r.p).multiply(new THREE.Matrix4().makeRotationX(r.name.endsWith('shoulder')||r.name.endsWith('hip')?.2*Math.sin(i/60*Math.PI*2+(r.name.includes('right')?Math.PI:0)):0)).toArray()}))};}};
+const baseFrame=(time,path)=>{const p=cycle.frame(Math.floor(time*30)%60);p.actorMatrix=new THREE.Matrix4().makeTranslation(path.position[0],0,path.position[1]).multiply(new THREE.Matrix4().makeRotationY(Math.atan2(path.direction[0],path.direction[1]))).toArray();return p;};
+const initial={position:[0,0],direction:[0,1]},turn={position:[0,0],direction:[Math.sin(.2),Math.cos(.2)]};
+const grounded=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial});
+grounded.advance(initial,turn);
+assert.ok(grounded.read().frontTime>grounded.read().rearTime*3,'Chest turning around pelvis must advance front steps more than rear steps');
+const snapshot=grounded.snapshot(),copy=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial:turn,snapshot});
+assert.deepEqual(copy.read(),grounded.read(),'Restoration must retain limb timing, contacts and release transitions');
+const first=grounded.frame(baseFrame(0,turn));assert.deepEqual(first,grounded.frame(baseFrame(0,turn)),'Pose reads may not advance contact state');
+assert.deepEqual(snapshot,grounded.snapshot());
+const stationary=grounded.snapshot();grounded.advance(turn,turn);assert.deepEqual(grounded.snapshot(),stationary,'A held accepted body must not march in place');
+console.log('Accepted turning drives distinct group timing; held state and restoration remain exact');
+const next={position:[.02,.03],direction:[Math.sin(.25),Math.cos(.25)]};
+grounded.advance(turn,next,.1);copy.advance(turn,next,.1);assert.deepEqual(copy.snapshot(),grounded.snapshot(),'Restored live continuation must preserve all clocks and contact memory');
+const pose=grounded.frame(baseFrame(.1,next));
+for(const name of ['pelvis','spine-chest'])assert.deepEqual(pose.bones.find(b=>b.name===name).localMatrix,baseFrame(.1,next).bones.find(b=>b.name===name).localMatrix,'Grounding may not move the physical torso');
+for(const [name,foot] of Object.entries(grounded.read().feet))if(foot.stance){assert.deepEqual(foot.target,foot.anchor);assert.ok(pose.grounding.feet[name].residual<.01,'Fixture planted contact should be reachable');}
+assert.throws(()=>feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial:next,snapshot:{...grounded.snapshot(),frontTime:NaN}}),/snapshot/);
+const common=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial});
+assert.ok(common.read().ground.every(g=>g.height===0),'All foot contacts must use one explicit support plane');
+const {createWanderMotion}=await import('../experiments/creature-motion/wander-motion.mjs');
+const {createWalkingPoseAdapter}=await import('../experiments/creature-motion/walking-pose.mjs');
+const moving={...cycle,frame(i){const pose=cycle.frame(i);pose.actorMatrix=new THREE.Matrix4().makeTranslation(0,0,i*.04).toArray();const byName=new Map(pose.bones.map(b=>[b.name,b]));function world(b){return b.worldMatrix??(b.worldMatrix=new THREE.Matrix4().fromArray(b.parent?world(byName.get(b.parent)):pose.actorMatrix).multiply(new THREE.Matrix4().fromArray(b.localMatrix)).toArray());}pose.bones.forEach(world);return pose;}};
+const walk=createWalkingPoseAdapter({THREE,adapter:moving});
+const make=()=>createWanderMotion({THREE,adapter:moving,walking:walk,sourceKey:'curved-step-fixture',travel:'source',locomotion:{bodyLength:2},grounded:{groundHeight:0},area:{center:[0,0],radii:[9,6],yaw:0},position:[0,0],direction:[0,-1]});
+const delayed=make(),split=make();delayed.advance(2);for(let i=0;i<60;i++)split.advance(1/30);
+const da=delayed.read(),db=split.read();assert.ok(Math.hypot(...da.path.position.map((v,i)=>v-db.path.position[i]))<1e-8,'Compare the same actual body journey');
+for(const key of ['frontTime','rearTime'])assert.ok(Math.abs(da.grounding[key]-db.grounding[key])<1e-5,'Delayed ticks must retain the curved attachment journey');
+for(const name of Object.keys(da.grounding.feet)){assert.equal(da.grounding.feet[name].stance,db.grounding.feet[name].stance);assert.ok(Math.hypot(...da.grounding.feet[name].target.map((v,i)=>v-db.grounding.feet[name].target[i]))<1e-5);}
+const identity=make(),ib=identity.snapshot();identity.advance(.1);const integrated=identity.snapshot().grounding,ip=identity.read().path;identity.contact(ib,{position:ip.position,direction:ip.direction});assert.deepEqual(identity.snapshot().grounding,integrated,'Identity physical feedback must preserve the curved integration');
+const physical=make(),pb=physical.snapshot();physical.advance(.1);const finish={position:[.02,0],direction:[.1,-Math.sqrt(.99)]};
+physical.contact(pb,{...finish,journey:[{position:[.01,0],direction:[0,-1],seconds:.05},{...finish,seconds:.1}]});assert.ok(physical.read().grounding.frontTime>0);
+const lifted=grounded.snapshot(),oldOffset=grounded.read().bodySeatingOffset;assert.equal(typeof grounded.setGroundHeight,'function');grounded.setGroundHeight(.5);
+assert.equal(grounded.read().groundHeight,.5);assert.equal(grounded.read().bodySeatingOffset,oldOffset+.5);for(const name of Object.keys(lifted.feet))assert.ok(Math.abs(grounded.read().feet[name].target[1]-lifted.feet[name].target[1]-.5)<1e-12);
+const roundoffBefore=grounded.snapshot();grounded.advance(next,{position:[next.position[0]+Number.EPSILON,next.position[1]],direction:next.direction},roundoffBefore.baseTime+Number.EPSILON);assert.deepEqual(grounded.snapshot(),roundoffBefore,'Roundoff-only remainder must not advance phases or trigger contact transitions');
+
+// Whole cycles are irrelevant to a cyclic limb's release trajectory. Replaying
+// identical contact state later must not turn a swing into a one-frame jump.
+const releasing=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial});
+let priorPath=initial,releaseChecks=0;
+for(let i=1;i<=180;i++){
+ const path={position:[0,i/30],direction:[0,1]};releasing.advance(priorPath,path,i/30);
+ const snap=releasing.snapshot();
+ if(Object.values(snap.feet).some(f=>!f.stance&&f.release)){
+  const later=structuredClone(snap),shift=14;later.frontTime+=shift;later.rearTime+=shift;
+  for(const name of Object.keys(later.feet)){later.legTimes[name]+=shift;later.feet[name].releaseTime+=shift;}
+  const makeCopy=snapshot=>feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial:path,snapshot});
+  const normal=makeCopy(snap),translated=makeCopy(later),end={position:[0,path.position[1]+.01],direction:[0,1]};
+  normal.advance(path,end,snap.baseTime+.01);translated.advance(path,end,snap.baseTime+.01);
+  for(const name of Object.keys(snap.feet)){
+   const a=normal.read().feet[name],b=translated.read().feet[name];
+   assert.equal(a.stance,b.stance,`Whole-cycle clock shift changed stance for ${name} at ${i}`);
+   assert.ok(Math.hypot(...a.target.map((v,k)=>v-b.target[k]))<1e-8,`Whole-cycle clock shift changed release target for ${name} at ${i}`);
+  }
+  releaseChecks++;
+ }
+ priorPath=path;
+}
+assert.ok(releaseChecks>20,'Exercise multiple real release transitions');
+// A nearly stationary attachment can reverse velocity during a turn. That is
+// not permission to rotate an already airborne foot across the whole body.
+const swingSnapshot=releasing.snapshot(),swingPath=priorPath;
+assert.ok(Object.values(swingSnapshot.feet).some(f=>!f.stance),'Exercise an airborne foot');
+const reverseCopies=[-1,1].map(sign=>{
+ const g=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial:swingPath,snapshot:swingSnapshot});
+ g.advance(swingPath,{position:[sign*1e-6,swingPath.position[1]],direction:swingPath.direction},swingSnapshot.baseTime+1e-6);return g.read();
+});
+for(const name of Object.keys(swingSnapshot.feet))assert.ok(Math.hypot(...reverseCopies[0].feet[name].target.map((v,i)=>v-reverseCopies[1].feet[name].target[i]))<1e-4,`Infinitesimal velocity reversal jumped ${name}'s target`);
+let touchdowns=0;
+for(let index=1;index<60;index++){
+ const time=index/30-1e-6;
+ const g=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial,time});
+ const before=g.read();g.advance(initial,{position:[0,4e-6],direction:[0,1]},time+4e-6);const after=g.read();
+ for(const name of Object.keys(before.feet))if(!before.feet[name].stance&&after.feet[name].stance){
+  touchdowns++;
+  assert.ok(Math.hypot(...before.feet[name].target.map((v,k)=>v-after.feet[name].target[k]))<1e-3,`Touchdown must approach the support plane continuously: ${name}, source frame ${index}`);
+ }
+}
+assert.ok(touchdowns>=4,'Exercise each leg landing');
+
+// A turning body must choose landing points on the leg's own side. Exercise
+// full left/right pivots, rather than accepting a short near-straight capture.
+let crossedLandings=0,landings=0,maxLateralReach=0,maxSwingSplay=0;
+for(const sign of [-1,1]){
+ const g=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial});let from=initial,old=g.read();
+ for(let i=1;i<=600;i++){
+  const yaw=sign*i*.01,to={position:[0,i*.002],direction:[Math.sin(yaw),Math.cos(yaw)]};
+  g.advance(from,to,i/60);const current=g.read();
+  for(const [name,foot] of Object.entries(current.feet))if(foot.stance&&!old.feet[name].stance){
+   const x=foot.target[0]-to.position[0],z=foot.target[2]-to.position[1],lateral=x*Math.cos(yaw)-z*Math.sin(yaw),side=name.endsWith('left')?1:-1;
+   if(lateral*side<.15-1e-8)crossedLandings++;landings++;maxLateralReach=Math.max(maxLateralReach,Math.abs(lateral-side*.3));
+  }
+  for(const [name,foot] of Object.entries(current.feet))if(!foot.stance){const x=foot.target[0]-to.position[0],z=foot.target[2]-to.position[1],lateral=x*Math.cos(yaw)-z*Math.sin(yaw),side=name.endsWith("left")?1:-1;maxSwingSplay=Math.max(maxSwingSplay,Math.abs(lateral-side*.3));}
+  from=to;old=current;
+ }
+}
+assert.ok(landings>20,'Exercise repeated full turning steps');
+assert.equal(crossedLandings,0,'A pivot must not place a foot across the body midline');
+
+assert.ok(maxLateralReach<=.2,`A sagittal source gait must not turn into sideways landing reaches: ${maxLateralReach}`);
+
+assert.ok(maxSwingSplay<=.25,`Swing must not swing wide sideways to reproduce a sagittal step: ${maxSwingSplay}`);
+
+assert.equal(typeof grounded.turnScale,'function','Planted support must constrain requested body rotation');
+const supportBefore=grounded.snapshot();
+const supportScale=grounded.turnScale(next);assert.ok(supportScale>0&&supportScale<=1);
+assert.deepEqual(grounded.snapshot(),supportBefore,'Reading support constraints must not advance the gait');
+const {createWanderLocomotion}=await import('../experiments/creature-motion/wander-locomotion.mjs');
+const navOptions={area:{center:[0,0],radii:[20,20],yaw:0},position:[0,0],direction:[0,1],bodyLength:2,referenceSpeed:1};
+const freeTurn=createWanderLocomotion(navOptions),supportedTurn=createWanderLocomotion(navOptions);
+for(const nav of [freeTurn,supportedTurn])nav.setDestination([10,0]);
+freeTurn.advance(0,{seconds:.001});supportedTurn.advance(0,{seconds:.001,turnScale:()=>.5});
+const yaw=p=>Math.atan2(p.direction[0],p.direction[1]);
+assert.ok(Math.abs(yaw(supportedTurn.read())-.5*yaw(freeTurn.read()))<1e-10,'Support must actually reduce the motor turn, before contact resolution');
+
+// A turning torso and independently sampled legs do not reproduce the same
+// source offset. The approached endpoint must survive that change at landing.
+const twistedBase=(time,path)=>{const pose=baseFrame(time,path),chest=pose.bones.find(b=>b.name==='spine-chest');chest.localMatrix=new THREE.Matrix4().fromArray(chest.localMatrix).multiply(new THREE.Matrix4().makeRotationY(.6)).toArray();return pose;};
+let twistedLandings=0;
+for(let index=1;index<60;index++){
+ const time=index/30-1e-6,g=feature.createGroundedWalk({THREE,walking:cycle,baseFrame:twistedBase,forward:[0,1],speed:1,groundHeight:0,initial,time});
+ const before=g.frame(twistedBase(time,initial)),state=g.read(),to={position:[0,4e-6],direction:[0,1]};
+ g.advance(initial,to,time+4e-6);const after=g.frame(twistedBase(time+4e-6,to)),nextState=g.read();
+ for(const name of Object.keys(state.feet))if(!state.feet[name].stance&&nextState.feet[name].stance){
+  twistedLandings++;
+  for(const key of ['target','reached'])assert.ok(Math.hypot(...before.grounding.feet[name][key].map((v,i)=>v-after.grounding.feet[name][key][i]))<1e-3,`Turning torso touchdown must preserve ${key}: ${name} at ${index}`);
+ }
+}
+assert.ok(twistedLandings>=4);
+// Support strain limits a requested turn; it must not throttle straight travel.
+const straightFree=createWanderLocomotion(navOptions),straightSupported=createWanderLocomotion(navOptions);
+for(const nav of [straightFree,straightSupported])nav.setDestination([0,10]);
+straightFree.advance(1,{seconds:1});straightSupported.advance(1,{seconds:1,turnScale:()=>.5});
+assert.ok(Math.abs(straightFree.read().distance-straightSupported.read().distance)<1e-10,'Straight travel must retain the source pace');
+
+// A support-limited body must let already airborne feet finish landing.
+// Body travel can clock stance, but cannot be the sole clock of its release.
+const settling=feature.createGroundedWalk({THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial});
+const airborne=Object.entries(settling.read().feet).filter(([,f])=>!f.stance).map(([name])=>name);
+assert.ok(airborne.length>0,'Exercise a pending support handoff');
+for(let i=0;i<60;i++)settling.advance(initial,initial,0,1/30);
+for(const name of airborne)assert.equal(settling.read().feet[name].stance,true,`An airborne foot must finish its step while the body waits: ${name}`);
+const settled=settling.snapshot();
+for(let i=0;i<60;i++)settling.advance(initial,initial,0,1/30);
+assert.deepEqual(settling.snapshot(),settled,'Settled support must not cycle or march when the body stays still');
+// Admission rollback must still consume active swing time on the accepted hold.
+const blocked=make(),blockedBefore=blocked.snapshot();
+const blockedSwing=Object.entries(blocked.read().grounding.feet).filter(([,f])=>!f.stance).map(([name])=>name);
+assert.ok(blockedSwing.length);
+for(let i=0;i<60;i++)blocked.advance(1/30,{admit:()=>0});
+assert.deepEqual(blocked.snapshot().path,blockedBefore.path,'Blocked travel must not change the accepted root');
+for(const name of blockedSwing)assert.equal(blocked.read().grounding.feet[name].stance,true,`Admission hold must finish a pending swing: ${name}`);
+// Delayed callbacks must settle the same pending handoff without releasing it again.
+const blockedDelayed=make();blockedDelayed.advance(2,{admit:()=>0});
+assert.deepEqual(blockedDelayed.snapshot(),blocked.snapshot(),'A delayed blocked interval must match its subdivided support handoff');
+const blockedSettled=blockedDelayed.snapshot();blockedDelayed.advance(2,{admit:()=>0});
+assert.deepEqual(blockedDelayed.snapshot(),blockedSettled,'Further blocked active time must leave settled feet planted');
