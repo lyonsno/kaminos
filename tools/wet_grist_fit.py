@@ -43,7 +43,8 @@ def check(r,job,*,fixed=False):
     if (not job or not matches(r,dict(job=job,status='completed',phase='complete')) or
         obj(r.get('files')).get('source.json')!=SOURCE_SHA or r.get('mipWidths')!=WIDTHS or
         not all(type(n) is int for n in r['mipWidths']) or not matches(r.get('cap'),cap) or
-        not matches(r.get('guide'),guide) or e.get('route')!='hardware' or
+        not matches(r.get('guide'),guide) or
+        not matches(e,dict(route='hardware',authority='hardware-execution')) or
         not matches(e.get('adapterInfo'),dict(vendor='apple',isFallbackAdapter=False))):
         raise ValueError('Wrong or incomplete wet Grist capture, hardware or sampling settings')
     if fixed:
