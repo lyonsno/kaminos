@@ -7,7 +7,7 @@ import {
   deriveForgeStationAttention,
   routeForgeHostSmokeOfferToChamber,
   validateForgeHostStationManifest,
-} from '../forge-host-core.js';
+} from '../src/forge-host-core.js';
 
 const manifest = buildForgeHostFixture();
 

@@ -3,8 +3,8 @@
 # and the SF3D producer library's large assets linked in from an SF3D checkout
 # (the library build vendors only code; weights.bin 2.13 GB and the tet grid
 # ~50 MB are served from the checkout, never committed here).
-# Usage: SF3D_WEBGPU_CHECKOUT=/path/to/sf3d-webgpu ./serve-sf3d-elfinblue.sh [port]   (default 8095)
-cd "$(dirname "$0")"
+# Usage: SF3D_WEBGPU_CHECKOUT=/path/to/sf3d-webgpu ./scripts/serve-sf3d-elfinblue.sh [port]   (default 8095)
+cd "$(dirname "$0")/.." || exit 1
 PORT="${1:-8095}"
 for asset in weights.bin tets; do
   # A missing or dangling link needs a real SF3D checkout; working links do not.

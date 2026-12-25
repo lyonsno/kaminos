@@ -50,6 +50,35 @@ class ModuleConnections(unittest.TestCase):
         self.assertEqual(second.status, 200)
         self.assertIs(self.conn.sock, sock)
 
+    def test_saved_urls_and_current_static_paths_serve_the_same_resources(self):
+        for directory, name, dest in [
+            ('pages', 'volume-settings-preset.html', 'document'),
+            ('schemas', 'volume-settings-preset-schema-v2.json', 'empty'),
+            ('src', 'startup-veil.css', 'style'),
+            ('src', 'startup-veil-guard.js', 'script'),
+        ]:
+            with self.subTest(name=name):
+                bodies = []
+                for path in [f'/{directory}/{name}', f'/{name}']:
+                    self.conn.request('GET', path + '?saved=1', headers={'Sec-Fetch-Dest': dest})
+                    response = self.conn.getresponse()
+                    bodies.append(response.read())
+                    self.assertEqual(response.status, 200, path)
+                self.assertTrue(bodies[0])
+                self.assertEqual(bodies[0], bodies[1])
+
+    def test_old_js_module_import_forwards_bindings_and_source_keeps_query(self):
+        url = '/motion-core.js?rev=42'
+        self.conn.request('GET', url, headers={'Sec-Fetch-Dest': 'script'})
+        script = self.conn.getresponse()
+        self.assertEqual(script.read().strip(), b'export * from "/src/motion-core.js?rev=42";')
+        self.assertEqual(script.getheader('Vary'), 'Sec-Fetch-Dest')
+        self.conn.request('HEAD', url)
+        source = self.conn.getresponse()
+        self.assertEqual(source.read(), b'')
+        self.assertEqual(source.status, 307)
+        self.assertEqual(source.getheader('Location'), '/src' + url)
+
     def test_api_without_length_still_ends_at_eof_after_static_request(self):
         self.conn.request('GET', '/src/scene-selection-feedback.mjs')
         self.conn.getresponse().read()

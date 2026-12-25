@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getSceneGroupRecords} from '../scene-persistence-core.js';
+import {getSceneGroupRecords} from '../src/scene-persistence-core.js';
 import {checkedAssembly,assemblySelection,createAssemblyEditing} from '../src/scene-assembly.mjs';
 import {createSceneComponentEdit} from '../src/scene-component-edit.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';

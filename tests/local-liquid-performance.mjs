@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import {readFileSync} from 'node:fs';
 import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
-import {buildSceneDocument, planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument, planSceneRestore} from '../src/scene-persistence-core.js';
 import {loadFingerFluidRuntime} from '../src/finger-fluid-feature.mjs';
 import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 

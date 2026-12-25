@@ -33,7 +33,7 @@ test('old and ordinary light identities independently retain properties and upda
  assert.deepEqual(rows.find(row=>row.id==='@rim-light').position,[4,5,6]);assert.equal(c.workingScene.find('@rim-light').label,'Key');
 });
 
-import {getSceneObjectRecords,buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {getSceneObjectRecords,buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 test('legacy spherical light converts once to ordinary pose and survives modern save/reopen',()=>{
  const recipe={enabled:true,color:'#abcdef',intensity:123.456,distance:6.125,azimuth:135,elevation:30,target:[1,2,3],angle:45.67,penumbra:.1234};
  const [light]=getSceneObjectRecords({version:6,objects:[],environment:{rimLight:recipe}});

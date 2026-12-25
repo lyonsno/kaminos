@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" href="data:,">
 <title>Kaminos</title>
-<link rel="stylesheet" href="./sam-image-tools.css">
+<link rel="stylesheet" href="./src/sam-image-tools.css">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 /* Horizontal trackpad gestures belong to the editor, never browser history. */
@@ -564,15 +564,15 @@ body.composition-authoring #transform-bar { max-width: calc(100% - 24px); width:
 #grid-tuning-status[data-state="invalid"] { color: #ffb584; }
 #grid-tuning-status[data-state="draft"] { color: #f0d486; }
 </style>
-<link rel="stylesheet" href="./authoring-workspace.css">
-<link rel="stylesheet" href="./volume-grid-tuning.css">
-<link rel="stylesheet" href="./startup-veil.css">
+<link rel="stylesheet" href="./src/authoring-workspace.css">
+<link rel="stylesheet" href="./src/volume-grid-tuning.css">
+<link rel="stylesheet" href="./src/startup-veil.css">
 <!-- Begin the shared renderer dependencies before parsing the large page module. -->
 <link rel="modulepreload" href="./lib/three.core.js">
 <link rel="modulepreload" href="./lib/three.webgpu.js">
-<script src="./startup-veil-guard.js"></script>
+<script src="./src/startup-veil-guard.js"></script>
 <noscript><style>body.kaminos-starting > * { visibility: visible; } #kaminos-startup-veil { display: none; }</style></noscript>
-<link rel="stylesheet" href="./experiment-workspace.css">
+<link rel="stylesheet" href="./src/experiment-workspace.css">
 </head>
 <body class="kaminos-starting">
 <div id="kaminos-startup-veil" role="status">
@@ -2885,7 +2885,7 @@ import {loadEnvironmentTexture} from './src/scene-environment-texture.mjs';
 import {createDeviceRecovery} from './src/scene-device-recovery.mjs';
 import {createSceneRecoveryResourceCallbacks} from './src/scene-recovery-resources.mjs';
 window.kaminosStartup?.phase('Preparing application');
-// Adopt the <head> guard's early runtime-config request (startup-veil-guard.js).
+// Adopt the <head> guard's early runtime-config request (src/startup-veil-guard.js).
 loadStartupRuntimeConfig().catch(() => {});
 import {inspectAuthoredWaterCompatibility,planAuthoredWaterBounds,planAuthoredWaterMatch,resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from './src/authored-water-drop.mjs';
 import * as THREE from 'three';
@@ -2954,7 +2954,7 @@ import {createPreparedAssetPool,disposePreparedAsset,releasePreparedRoot,prepare
 import {lodPreparationContext,captureLodPreparation,cachedLodPreparation,createCoarseRepetition} from './src/scene-lod-startup.mjs';
 import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from './src/scene-object-publication.mjs';
 import {createReconstructionControlLock,syncReconstructionFilterAvailability} from './src/volume-reconstruction-pause.mjs';
-import { createKaminosVolumePrototype, requestKaminosSharedWebGpuDevice, resolvePressureSolverConfig, resolveTransportConfig, resolveConfinementConfig, resolveTimeStepConfig, emitterCompilerControls } from './volume-core.js';
+import { createKaminosVolumePrototype, requestKaminosSharedWebGpuDevice, resolvePressureSolverConfig, resolveTransportConfig, resolveConfinementConfig, resolveTimeStepConfig, emitterCompilerControls } from './src/volume-core.js';
 import { pressureResolutionPlan } from './src/volume-pressure-resolution.mjs';
 import { fineGridPlan } from './src/volume-fine-grid.mjs';
 import { resolveGridHeight } from './src/volume-grid-shape.mjs';
@@ -3252,12 +3252,12 @@ import {
   sampleMotionClip,
   sampleMotionPlan,
   sampleMotionTrack,
-} from './motion-core.js';
+} from './src/motion-core.js';
 import {
   buildSceneDocument,
   isReloadableSceneObjectRecord,
   planSceneRestore,
-} from './scene-persistence-core.js';
+} from './src/scene-persistence-core.js';
 import {createPromptLettering} from './src/prompt-lettering.mjs';
 import {PROMPT_RELIEF_SOURCE,promptReliefRecord,restorePromptRelief,checkedPromptRelief} from './src/inference-kiln-record.mjs';
 import { COMPOSITION_SCHEMA, resolveFlameLightingRoute, compositionRestoreUrl, savedSceneLocation, captureComposedCanvases } from './src/scene-authoring.mjs';
@@ -3277,7 +3277,7 @@ import {
   deriveForgeStationAttention,
   routeForgeHostSmokeOfferToChamber,
   validateForgeHostStationManifest,
-} from './forge-host-core.js';
+} from './src/forge-host-core.js';
 import {
   KAMINOS_PREVIEW_BENCH_PAYLOAD_STATE_SCHEMA,
   LERMS_UNDERHILL_CHAMBER_ID,
@@ -3285,28 +3285,28 @@ import {
   createDefaultWorldChambersRegistry,
   selectLermsPreviewTimelineFrame,
   worldChamberDebugState,
-} from './world-chambers-core.js';
+} from './src/world-chambers-core.js';
 import {
   KAMINOS_HOST_SURFACE_ROUTE,
   KAMINOS_HOST_SURFACE_STATE_SCHEMA,
-} from './host-surface-core.js';
+} from './src/host-surface-core.js';
 import {
   KAMINOS_LERMS_MOVING_TIMELINE_HOST_ROUTE,
   KAMINOS_LERMS_MOVING_TIMELINE_HOST_STATE_SCHEMA,
   createLermsMovingTimelineHostState,
-} from './lerms-timeline-host-core.js';
+} from './src/lerms-timeline-host-core.js';
 import {
   BIG_PAPA_FINGER_JUICE_HOST_PACKET_SCHEMA,
   BIG_PAPA_FINGER_JUICE_HOST_PACKET_ROUTE,
   KAMINOS_FINGER_JUICE_HOST_ROUTE,
   KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA,
   createFingerJuiceHostState,
-} from './finger-juice-host-core.js';
+} from './src/finger-juice-host-core.js';
 import {
   BIG_PAPA_FLUID_SOURCE_SCHEMA,
   KAMINOS_FINGER_FLUID_BENCH_ROUTE,
   createFingerFluidBenchState,
-} from './finger-fluid-bench-core.js';
+} from './src/finger-fluid-bench-core.js';
 
 import {
   FINGER_FLUID_ORACLE_COCKPIT_ADAPTER,
@@ -3316,7 +3316,7 @@ import {
   fingerFluidOracleRequestedConfigFromParams,
   isFingerFluidOracleCockpitRoute,
   updateFingerFluidOracleCockpitUrl,
-} from './finger-fluid-oracle-cockpit.js';
+} from './src/finger-fluid-oracle-cockpit.js';
 import {loadFingerFluidBenchFeature,loadFingerFluidRuntime} from './src/finger-fluid-feature.mjs';
 import {fingerFluidAnalyticalSupportGeometry} from './src/finger-fluid-support-geometry.mjs';
 const {
@@ -10792,7 +10792,7 @@ async function ensureSamImageTools() {
   if (samImageToolsPromise) return samImageToolsPromise;
   samImageToolsPromise = (async () => {
     await sceneInitialization;
-    const { createSamImageTools } = await import('./sam-image-tools.js');
+    const { createSamImageTools } = await import('./src/sam-image-tools.js');
     // SAM borrows the app GPU host (src/app-gpu-host.mjs): its session, and the host itself as
     // the foreground service, so SAM's detector runs on the page's one service. A host that
     // fails is reported as itself; the legacy session serves only a page with no app host.
@@ -17264,7 +17264,7 @@ async function applyDefaultVolumeSmokeBasin(routeParams, url = DEFAULT_VOLUME_SM
     || !savedPreset?.domControls) {
     throw new Error('default volume basin artifact identity is invalid');
   }
-  const schemaResponse = await fetch('/volume-settings-preset-schema-v2.json', { cache: 'no-store' });
+  const schemaResponse = await fetch('/schemas/volume-settings-preset-schema-v2.json', { cache: 'no-store' });
   if (!schemaResponse.ok) throw new Error(`default volume basin schema unavailable: ${schemaResponse.status}`);
   const schema = await schemaResponse.json();
   const preset = migrateRetiredVolumeSettingsPresetDocument(artifact, schema).document.preset;
@@ -18155,7 +18155,7 @@ async function startVolumeBasinDriveSession() {
     await volumeCockpitLayoutReady;
     const [runtimeResponse, schemaResponse] = await Promise.all([
       fetch('/api/runtime-config', { cache: 'no-store' }),
-      fetch('/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
+      fetch('/schemas/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
     ]);
     const runtimeConfig = await runtimeResponse.json();
     const schemaText = await schemaResponse.text();
@@ -19332,7 +19332,7 @@ async function admitVolumeSettingsPresetRoute(params) {
   }
   const [artifactResponse, schemaResponse] = await Promise.all([
     fetch(`/api/volume-settings-preset?runtime=1&id=${encodeURIComponent(requestedPresetId)}`, { cache: 'no-store' }),
-    fetch('/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
+    fetch('/schemas/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
   ]);
   const [artifact, schema] = await Promise.all([artifactResponse.json(), schemaResponse.json()]);
   if (!artifactResponse.ok) throw new Error(artifact.error || `settings preset lookup failed: ${artifactResponse.status}`);
@@ -20825,7 +20825,7 @@ function installFlameAuthoring() {
 }
 
 async function loadAuthoredFlameBasin(id,options={}) {
-  loadAuthoredFlameBasin.schemaPromise ||= fetch('/volume-settings-preset-schema-v2.json',{cache:'no-store'}).then(async r=>{const s=await r.json();if(!r.ok)throw Error(s.error||'Basin lookup failed');return s;}).catch(e=>{loadAuthoredFlameBasin.schemaPromise=null;throw e;});
+  loadAuthoredFlameBasin.schemaPromise ||= fetch('/schemas/volume-settings-preset-schema-v2.json',{cache:'no-store'}).then(async r=>{const s=await r.json();if(!r.ok)throw Error(s.error||'Basin lookup failed');return s;}).catch(e=>{loadAuthoredFlameBasin.schemaPromise=null;throw e;});
   const [artifactResponse,schema]=await Promise.all([fetch(`/api/volume-settings-preset?runtime=1&id=${encodeURIComponent(id)}`,{cache:'no-store'}),loadAuthoredFlameBasin.schemaPromise]);
   const artifact=await artifactResponse.json();
   if(!artifactResponse.ok)throw Error(artifact.error||'Basin lookup failed');
@@ -25131,7 +25131,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
     compile:(copy,settings)=>readVolumeControls({quality:'full',document:copy,routeParams:new URLSearchParams(new URL(settings.route,location.href).search)}),
     seedControls(copy,values){for(const key of Object.keys(values)){const node=copy.getElementById(volumeSceneControlId(key));if(node&&values[key]!==undefined){if(node.type==='checkbox')node.checked=Boolean(values[key]);else{node.min=String(Math.min(Number(node.min)||0,Number(values[key])||0));node.max=String(Math.max(Number(node.max)||0,Number(values[key])||0));node.step='any';setFireUnitControlValue(node,values[key]);}}}for(const [key,id]of GRID_TUNING_FIELDS){const node=copy.getElementById(id);if(node&&values[key]!==undefined)setFireUnitControlValue(node,values[key]);}},
     listBasins:async()=>{const response=await fetch('/api/volume-settings-presets',{cache:'no-store'});if(!response.ok)throw Error('Basin library unavailable');const index=await response.json();validateVolumeSettingsPresetIndex(index);return index;},
-    loadBasin:async id=>{const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./volume-settings-preset-schema-v2.json')]);if(!artifactResponse.ok||!schemaResponse.ok)throw Error('Basin unavailable');const schema=await schemaResponse.json(),receipt=validateVolumeSettingsPresetDocument(await artifactResponse.json(),id,schema);return {...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset,owner.capture().emitter.scale[0]/owner.root.scale.x),schema),source:{presetId:id,label:receipt.label}};},
+    loadBasin:async id=>{const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./schemas/volume-settings-preset-schema-v2.json')]);if(!artifactResponse.ok||!schemaResponse.ok)throw Error('Basin unavailable');const schema=await schemaResponse.json(),receipt=validateVolumeSettingsPresetDocument(await artifactResponse.json(),id,schema);return {...projectFireSettingsToSchema(flamePresetForLocalControls(receipt.preset,owner.capture().emitter.scale[0]/owner.root.scale.x),schema),source:{presetId:id,label:receipt.label}};},
     saveBasin:(snapshot,label)=>{const {source,...preset}=snapshot;for(const axis of ['domControls','rendererControls','presentationControls'])preset[axis]=structuredClone(snapshot[axis]);preset.route=buildVolumeAgentCaptureRoute(preset.domControls,preset.rendererControls,preset.presentationControls);preset.savedAt=new Date().toISOString();return saveVolumeSettingsPreset({preset:portableFlamePreset(preset,owner.capture().emitter.scale[0]/owner.root.scale.x),label});},onError:error=>setInfo(error.message)}),});
   unit={owner,controls:panel};authoredFireUnits.set(record.id,unit);
   await owner.initialize();syncVolumeViewerPlay();
@@ -25142,7 +25142,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
 function currentFireUnitTemplate(){const selected=authoredFireUnits.get(workingScene.activeObjectId)?.owner;if(selected?.root.parent)return selected;return [...authoredFireUnits.values()].map(u=>u.owner).findLast(owner=>owner.root.parent)??null;}
 async function addFireUnitFromBasin(id,{signal,...options}={}) {
  signal?.throwIfAborted();
- const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./volume-settings-preset-schema-v2.json')]);
+ const [artifactResponse,schemaResponse]=await Promise.all([fetch('/api/volume-settings-preset?id='+encodeURIComponent(id),{cache:'no-store'}),fetch('./schemas/volume-settings-preset-schema-v2.json')]);
  if(!artifactResponse.ok||!schemaResponse.ok)throw Error('Basin unavailable');
  const schema=await schemaResponse.json(),receipt=validateVolumeSettingsPresetDocument(await artifactResponse.json(),id,schema);
  const template=currentFireUnitTemplate(),localScale=options.emitter?options.emitter.scale[0]/(options.scale??template?.root.scale.x??(activeSceneComposition?flameDomainScale:1)):template?template.capture().emitter.scale[0]/template.root.scale.x:flameEmitterPose.scale[0]/flameDomainScale;
@@ -26312,7 +26312,7 @@ async function applySceneDocument(data, restorePlan, {requestId:loadRequestId, s
     // The basin is a boot/migration dependency. Authored records own the saved
     // coefficients; a changed page default or basin cannot replace them.
     const schemaStage=await sceneLoadRequests.awaitStage(loadRequestId,(async()=>{
-      const response=await fetch('/volume-settings-preset-schema-v2.json',{cache:'no-store'});
+      const response=await fetch('/schemas/volume-settings-preset-schema-v2.json',{cache:'no-store'});
       if(!response.ok)throw Error('Fire settings schema lookup failed');
       return response.json();
     })());
@@ -27129,7 +27129,7 @@ function setupAuthoringAssets(){
       await kilnRecipes.chooseScene(choice.name);return true;
     },
   },createFlame:async (viewport,{signal,prompt,request})=>{
-    const schemaResponse=await fetch('./volume-settings-preset-schema-v2.json');if(!schemaResponse.ok)throw Error('Fire settings schema unavailable');const schema=await schemaResponse.json();
+    const schemaResponse=await fetch('./schemas/volume-settings-preset-schema-v2.json');if(!schemaResponse.ok)throw Error('Fire settings schema unavailable');const schema=await schemaResponse.json();
     let recipe=await kilnRecipes.load();signal.throwIfAborted();
     if(!recipe){const response=await fetch('./artifacts/generation-flame/basin.json');if(!response.ok)throw Error('Starter kiln unavailable');const reference=await response.json(),basinResponse=await fetch(`/api/volume-settings-preset?id=${encodeURIComponent(reference.presetId)}`,{cache:'no-store'});if(!basinResponse.ok)throw Error('Starter kiln basin unavailable');const artifact=await basinResponse.json();const receipt=validateVolumeSettingsPresetDocument(artifact,reference.presetId,schema);const starter=structuredClone(receipt.preset),studyResponse=await fetch('./artifacts/inference-kiln/study.json');if(!studyResponse.ok)throw Error('Kiln study settings unavailable');const study=await studyResponse.json();
       for(const axis of ['domControls','rendererControls','presentationControls'])for(const descriptor of Object.values(starter[axis]))if(Object.hasOwn(study.query,descriptor.param)){const raw=study.query[descriptor.param];delete descriptor.rawValue;descriptor.value=descriptor.type==='checkbox'?['1','true'].includes(raw):['range','number'].includes(descriptor.type)?Number(raw):raw;}

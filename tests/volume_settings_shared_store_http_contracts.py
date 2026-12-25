@@ -100,7 +100,7 @@ def main():
             env = {key: value for key, value in __import__("os").environ.items() if key != "KAMINOS_SHARED_BASIN_STORE"}
             if env_value is not None:
                 env["KAMINOS_SHARED_BASIN_STORE"] = env_value
-            result = subprocess.run([sys.executable, str(ROOT / "import-basin-stores.py"), *args],
+            result = subprocess.run([sys.executable, str(ROOT / "tools/import-basin-stores.py"), *args],
                                     cwd=temporary, env=env, capture_output=True, text=True)
             assert result.returncode == 2 and expected in result.stderr, (args, result.returncode, result.stderr)
             assert not (Path(temporary) / "relative-library").exists(), "nothing is created at a relative path"

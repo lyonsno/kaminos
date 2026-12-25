@@ -20,7 +20,7 @@ assert.equal(lips.length,2);
 for(const lip of lips)assert.ok(sceneLiquidDistance(lip,[0,.1115,0]).distance>.0089,'slot must not become a bounding-box solid');
 for(let i=0;i<2;i++)assert.ok(sceneLiquidDistance(lips[i],[0,.1115,[-.0315,.0315][i]]).distance<0);
 const packed=packSceneLiquidColliders([c,transformed]);assert.equal(packed.length,40);assert.equal(packed[0],3);near(packed[15],2);
-const {buildSceneDocument,planSceneRestore}=await import('../scene-persistence-core.js');
+const {buildSceneDocument,planSceneRestore}=await import('../src/scene-persistence-core.js');
 const record={id:'rail-lip',type:'procedural-mesh',source:'kaminos:geometry',geometry:{kind:'box',parameters:{width:.58,height:.025,depth:.045}},transform:pose};
 const restored=planSceneRestore(buildSceneDocument({objects:[record]})).objects[0];
 assert.ok(sceneLiquidCollider(restored));assert.equal(sceneLiquidCollider({...restored,waterCollision:false}),null);

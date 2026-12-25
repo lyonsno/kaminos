@@ -12,7 +12,7 @@ import {
   measureFingerFluidWaterfallImageContinuity,
   resolveFingerFluidParticleCount,
   validateFingerFluidAdaptiveDensityLedger,
-} from '../finger-fluid-webgpu-core.js';
+} from '../src/finger-fluid-webgpu-core.js';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i], process.argv[i + 1]);

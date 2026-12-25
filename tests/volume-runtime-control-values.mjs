@@ -47,7 +47,7 @@ test('actual adaptive coefficients pass through; live pressure and route quality
 test('saved scene and basin descriptors use the same actual mapper without control elements',async()=>{
  assert.equal(typeof api.readAuthoredVolumeRuntimeControls,'function','saved settings need the actual shared value consumer');
  const {ADAPTIVE_MATERIAL_FIELDS}=await import('../src/volume-adaptive-material-controls.mjs');
- const schema=JSON.parse(fs.readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url),'utf8'));
+ const schema=JSON.parse(fs.readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url),'utf8'));
  const types=new Map([...schema.controls,...schema.rendererControls].map(entry=>[entry.key,entry.type]));
  const f=fixtures[0],domControls={},rendererControls={};
  for(const [id,control]of Object.entries(f.controls)){

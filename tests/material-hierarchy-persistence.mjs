@@ -5,11 +5,11 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {projectFireSettingsToSchema} from '../src/scene-fire-domain.mjs';
 import experiment from '../experiments/material-hierarchy.experiment.mjs';
 import {readAdaptiveMaterialControls,patchAdaptiveMaterialControls,hasAuthoredAdaptiveMaterial} from '../src/volume-adaptive-material-controls.mjs';
-const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const values={'volume-adaptive-material':true,'volume-adaptive-budget':.75,'volume-adaptive-spread':.5,'volume-adaptive-max-detail':4,'volume-adaptive-persistence':2,'volume-adaptive-lookahead':1.25,'volume-adaptive-reaction-weight':0,'volume-adaptive-mixing-weight':1,'volume-adaptive-thermal-weight':.3,'volume-adaptive-smoke-weight':.1};
 const descriptor=(id,value)=>({id,param:id.replaceAll('-','_'),tagName:'INPUT',type:typeof value==='boolean'?'checkbox':'number',value});
 test('allocation policy is in the basin schema and the shared scene fire domain',()=>{

@@ -43,7 +43,7 @@ test('shared editing, make unique, undo, replacement roots and source textures r
  assert.deepEqual(materials.read(),before);
  materials.write({recipes:[],bindings:[]});assert.equal(entries[1].object.material.roughness,base.roughness);assert.equal(texture.source.data,null);
 });
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 const meshRecord={id:'part',type:'procedural-mesh',source:'kaminos:geometry',geometry:{kind:'box',parameters:{}},transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}};
 const materialLibrary={recipes:[recipe],bindings:[{objectId:'part',slot:'.:0',recipeId:'copper'}]};
 test('saved scene retains recipes and assignments and rejects unsupported material data before loading',()=>{

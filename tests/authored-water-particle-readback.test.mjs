@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {captureFingerFluidParticleWordsForWitness,KAMINOS_FINGER_FLUID_BOUNDARY_PRESSURE_CONTRACT} from '../finger-fluid-webgpu-core.js';
-const source=readFileSync(process.env.WATER_READBACK_SOURCE??new URL('../finger-fluid-webgpu-core.js',import.meta.url),'utf8');
+import {captureFingerFluidParticleWordsForWitness,KAMINOS_FINGER_FLUID_BOUNDARY_PRESSURE_CONTRACT} from '../src/finger-fluid-webgpu-core.js';
+const source=readFileSync(process.env.WATER_READBACK_SOURCE??new URL('../src/finger-fluid-webgpu-core.js',import.meta.url),'utf8');
 const begin=source.indexOf('  async function requestParticleState() {');
 assert.ok(begin>=0,'Particle inspection must exist at tick zero without general fire-contact diagnostics');
 const end=source.indexOf('  async function requestDiagnostics(',begin);

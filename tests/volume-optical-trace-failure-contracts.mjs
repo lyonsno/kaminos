@@ -6,7 +6,7 @@ import {volumeSubmissionContext} from './helpers/volume-submission.mjs';
 import {OPTICAL_TRACE_IDENTITY,traceChunkPlan,validateTraceRows} from '../src/volume-optical-trace.mjs';
 
 // Exercise the actual API body with a synthetic GPU readback, not GPU conformance.
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const body=core.match(/async function sampleOpticalTraceChunkOwned\(options = \{\}\) \{([\s\S]*?)\n  \}\n\n  async function sampleEmissiveRaymarchProfile/)[1];
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 const raw=new Float32Array(64);

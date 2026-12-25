@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createSceneFrameRuntime} from '../src/scene-frame-runtime.mjs';
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 // Fail first on the pre-fix ordinary fragment, which always marches to infinity.
 const fragment=core.match(/fn fs\(in: VSOut\)[\s\S]*?\n}/)[0];
 assert.match(fragment,/ordinarySceneDepthEndT\(in\)/,'ordinary emissive raymarch must clip to scene depth without switching to fsProduct');

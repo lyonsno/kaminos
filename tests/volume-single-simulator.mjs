@@ -19,7 +19,7 @@ assert.equal(volumeSceneReceipt('flame').migrated, false);
 assert.equal(normalizeVolumeScene(undefined), 'flame');
 assert.equal(normalizeVolumeScene('unknown-old-scene'), 'flame');
 
-const schema = JSON.parse(await readFile(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(await readFile(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 for (const id of ['volume-scene', 'volume-canonical-spread', 'volume-canonical-centerline', 'volume-canonical-body-balance']) {
   assert.ok(!schema.controls.some(c => c.key === id), `${id} is not saved as a live control`);
   assert.ok(schema.retiredControls.some(c => c.key === id), `${id} retains the basin migration bridge`);
@@ -53,7 +53,7 @@ vm.runInContext(setter, context);
 context.setVolumeControlValue('volume-scene', 'bonfire_plume');
 assert.equal(select.value, 'flame', 'legacy programmatic assignment retains the effective simulator');
 assert.equal(select.dataset.volumeSceneRequest, 'bonfire_plume', 'legacy assignment preserves its requested identity');
-const core = await readFile(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = await readFile(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const controlsStart = html.indexOf('function readVolumeControls(');
 assert.ok(controlsStart > 0, 'production controls reader must exist');
 const definitions=JSON.parse((await import('node:child_process')).execFileSync('python3',[new URL('../tools/scene-worker-control-definitions.py',import.meta.url).pathname,'--page',new URL('../index.html',import.meta.url).pathname])).controls;

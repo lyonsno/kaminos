@@ -1,12 +1,12 @@
-import {fingerFluidAnalyticalSupportGeometry} from '../finger-fluid-webgpu-core.js';
+import {fingerFluidAnalyticalSupportGeometry} from '../src/finger-fluid-webgpu-core.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const benchCorePath = join(root, 'finger-fluid-bench-core.js');
-const webgpuCorePath = join(root, 'finger-fluid-webgpu-core.js');
+const benchCorePath = join(root, 'src/finger-fluid-bench-core.js');
+const webgpuCorePath = join(root, 'src/finger-fluid-webgpu-core.js');
 const benchWitnessPath = join(root, 'tools/finger-fluid-bench-witness.mjs');
 const truthWitnessPath = join(root, 'tools/finger-fluid-truth-witness.mjs');
 const indexPath = join(root, 'index.html');

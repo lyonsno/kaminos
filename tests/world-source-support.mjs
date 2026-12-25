@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveImmersedSourceConfig,immersedSourceWeights} from '../volume-core.js';
+import {resolveImmersedSourceConfig,immersedSourceWeights} from '../src/volume-core.js';
 import {flameSourceInputs} from '../src/scene-fire-domain.mjs';
 import {checkedImmersedSources} from '../src/volume-immersed-source-collection.mjs';
 const controls={emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedRadius:.2,immersedSpeed:.1,immersedCentreX:2,immersedCentreY:0,immersedCentreZ:0};

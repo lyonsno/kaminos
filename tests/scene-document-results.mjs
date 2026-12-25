@@ -1,4 +1,4 @@
-import {assertSceneSourcesReloadable} from '../scene-persistence-core.js';
+import {assertSceneSourcesReloadable} from '../src/scene-persistence-core.js';
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 import assert from 'node:assert/strict';

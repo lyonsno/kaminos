@@ -20,7 +20,7 @@ import {
   resolveFingerFluidMaxSpeed,
   validateFingerFluidFiniteDiagnosticPayload,
   validateFingerFluidWaterfallWitnessRenderIdentity,
-} from '../finger-fluid-webgpu-core.js';
+} from '../src/finger-fluid-webgpu-core.js';
 
 const args = new Map();
 for (let index = 2; index < process.argv.length; index += 2) args.set(process.argv[index], process.argv[index + 1]);

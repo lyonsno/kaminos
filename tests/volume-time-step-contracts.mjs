@@ -19,11 +19,11 @@ import { test } from 'node:test';
 // differed at Speed 1), the second called the inlet a boundary velocity and
 // left the additive increment unscaled; both are contracts below.
 
-const core = await import('../volume-core.js');
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = await import('../src/volume-core.js');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {
   const start = source.indexOf(`\nfn ${name}(`);

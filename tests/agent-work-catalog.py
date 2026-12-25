@@ -3,8 +3,8 @@ import json,sys,tempfile,unittest,hashlib
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import authoring_asset_catalog as catalog
-from authoring_asset_catalog import read_catalog
+from server import authoring_asset_catalog as catalog
+from server.authoring_asset_catalog import read_catalog
 
 class AgentWork(unittest.TestCase):
  def fixture(self,queue,*,manifest=True):

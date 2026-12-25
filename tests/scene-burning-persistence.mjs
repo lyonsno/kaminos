@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 
 const wood={id:'wood',type:'glb',source:'/api/read?root=assets&path=wood.glb',burnable:{enabled:true,material:'wood'}};
 const document=buildSceneDocument({objects:[wood,{...wood,id:'second'}]});

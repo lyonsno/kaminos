@@ -6,7 +6,7 @@ import { evalWgslBatch, extractWgslBlock, extractWgslFunction, withKaminosGpu } 
 
 // Only the inputs are fixtures. The struct and four functions under test come
 // from the renderer, so changing their math changes these GPU results.
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const sampleStruct = extractWgslBlock(core, 'struct FlowReconstructionSample');
 const mixFunction = extractWgslFunction(core, 'mixFlowReconstructionSample');
 const normalFunction = extractWgslFunction(core, 'flowReconstructionNormal');

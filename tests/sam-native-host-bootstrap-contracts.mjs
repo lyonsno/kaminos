@@ -8,7 +8,7 @@ const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = html.indexOf('async function ensureSamImageTools()');
 const end = html.indexOf('async function samHostDeviceRequirements(', start);
 assert.ok(start >= 0 && end > start, 'actual SAM bootstrap must be present');
-const source = html.slice(start, end).replace("await import('./sam-image-tools.js')", 'samModule');
+const source = html.slice(start, end).replace("await import('./src/sam-image-tools.js')", 'samModule');
 function fixture(acquireHost) {
   const elements = new Map();
   const element = id => {

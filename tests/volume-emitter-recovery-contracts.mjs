@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { compileVolumeEmitterFamily } from '../src/volume-emitter-basis.mjs';
 import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 const heldControls = Object.freeze({

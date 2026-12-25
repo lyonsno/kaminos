@@ -12,7 +12,7 @@ import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foregro
 
 // Execute the production renderer lifecycle against the exact kit service used
 // by Generate. GPU encoding is replaced; admission and callback ordering are real.
-const source=readFileSync(process.env.KAMINOS_LIFECYCLE_SOURCE || new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(process.env.KAMINOS_LIFECYCLE_SOURCE || new URL('../src/volume-core.js',import.meta.url),'utf8');
 const scheduling=source.slice(source.indexOf('  let foregroundRequester = null;'),source.indexOf('  function invalidateRaymarchReadouts('));
 const activation=source.slice(source.indexOf('    async setActive(active) {'),source.indexOf('    setForegroundOpportunityRequester,'));
 const disposal=source.slice(source.lastIndexOf('\n    async dispose() {')>=0 ? source.lastIndexOf('\n    async dispose() {') : source.lastIndexOf('\n    dispose() {'),source.lastIndexOf('\n  };'));

@@ -2,11 +2,11 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const wgslFunction = name => { const start = source.indexOf(`fn ${name}(`); return source.slice(start, source.indexOf('\n}\n', start)); };
 
 test('heat release resolves from the controls and is admitted only under a dispatched converged open-top solve', () => {

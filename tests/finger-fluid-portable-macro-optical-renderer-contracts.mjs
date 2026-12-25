@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import * as renderer from '../finger-fluid-portable-macro-optical-renderer.js';
+import * as renderer from '../src/finger-fluid-portable-macro-optical-renderer.js';
 
 const snapshot = {
   schema: 'kaminos.finger-fluid.portable-macro-upload-snapshot.v1',

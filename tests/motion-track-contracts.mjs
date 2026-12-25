@@ -7,7 +7,7 @@ import {
   normalizeMotionTrack,
   sampleMotionTrack,
   simulateMotionTrack,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 assert.equal(MOTION_TRACK_SCHEMA, 'kaminos.motion-track.v0');
 

@@ -49,7 +49,7 @@ try {
   assert.equal(report.source.source.commit,manifest.sourceCommit,'source revision changed');
   assert.equal(report.source.source.dirty,false,'witness needs a frozen source');
   assert.equal(report.source.sceneStore,manifest.sceneStore,'wrong saved-state namespace');
-  for(const file of ['src/scene-flame-emitter.mjs','src/volume-emitter-runtime.mjs','volume-core.js','src/scene-edit-session.mjs','src/scene-placement-tools.mjs','src/annular-burner.mjs']) {
+  for(const file of ['src/scene-flame-emitter.mjs','src/volume-emitter-runtime.mjs','src/volume-core.js','src/scene-edit-session.mjs','src/scene-placement-tools.mjs','src/annular-burner.mjs']) {
     const response=await fetch(new URL(file,manifest.origin));assert.ok(response.ok);
     const raw=Buffer.from(await response.arrayBuffer());assert.deepEqual(raw,await fs.readFile(file),`wrong source ${file}`);
     report.source.hashes[file]=createHash('sha256').update(raw).digest('hex');

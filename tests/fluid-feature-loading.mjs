@@ -30,12 +30,12 @@ function staticDependencies(source){
 }
 test('ordinary host dependency graph excludes the fluid solver and analytic bench implementation',()=>{
  const graph=staticDependencies(source);
- for(const name of ['finger-fluid-webgpu-core.js','finger-fluid-analytic-impact-handoff.js']){
+ for(const name of ['src/finger-fluid-webgpu-core.js','src/finger-fluid-analytic-impact-handoff.js']){
   assert.ok(!graph.local.includes(new URL('../'+name,import.meta.url).href),`${name} is an eager ordinary-opening dependency`);
  }
  // A regression through an indirect import must be visible to this check.
- const poisoned=staticDependencies(source+"\nimport './finger-fluid-analytic-impact-handoff.js';");
- assert.ok(poisoned.local.includes(new URL('../finger-fluid-webgpu-core.js',import.meta.url).href));
+ const poisoned=staticDependencies(source+"\nimport './src/finger-fluid-analytic-impact-handoff.js';");
+ assert.ok(poisoned.local.includes(new URL('../src/finger-fluid-webgpu-core.js',import.meta.url).href));
 });
 
 test('the explicit bench route alone imports its runtime; load failures propagate',()=>{
@@ -54,7 +54,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
  }
  assert.deepEqual(requested,[]);
  const feature=await module.namespace.loadFingerFluidBenchFeature(new URLSearchParams('kaminos_finger_fluid_bench=1'));
- assert.deepEqual(requested.sort(),['../finger-fluid-analytic-impact-handoff.js','../finger-fluid-webgpu-core.js']);
+ assert.deepEqual(requested.sort(),['./finger-fluid-analytic-impact-handoff.js','./finger-fluid-webgpu-core.js']);
  const runtime=await module.namespace.loadFingerFluidRuntime();
  assert.equal(feature.createWebGPUFingerFluidSolver,runtime.createWebGPUFingerFluidSolver);
  assert.equal(typeof feature.createFingerFluidAnalyticJetDescriptor,'function');
@@ -65,7 +65,7 @@ test('the explicit bench route alone imports its runtime; load failures propagat
 
 test('editor and solver share one geometry function without sharing mutable snapshots',async()=>{
  const editor=await import('../src/finger-fluid-support-geometry.mjs');
- const solver=await import('../finger-fluid-webgpu-core.js');
+ const solver=await import('../src/finger-fluid-webgpu-core.js');
  assert.strictEqual(editor.fingerFluidAnalyticalSupportGeometry,solver.fingerFluidAnalyticalSupportGeometry);
  const original={boundsMin:[-3.4,-1.2,-3.4],boundsMax:[3.4,3,3.4],obstacle:{center:[.85,-.43,.02],radius:.52}};
  assert.deepEqual(editor.fingerFluidAnalyticalSupportGeometry(),original);

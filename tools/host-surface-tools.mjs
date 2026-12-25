@@ -4,11 +4,11 @@ import { resolve } from 'node:path';
 import {
   FINGER_JUICE_HOST_ADAPTER,
   createFingerJuiceHostState,
-} from '../finger-juice-host-core.js';
+} from '../src/finger-juice-host-core.js';
 import {
   LERMS_MOVING_TIMELINE_HOST_ADAPTER,
   createLermsMovingTimelineHostState,
-} from '../lerms-timeline-host-core.js';
+} from '../src/lerms-timeline-host-core.js';
 
 export const KAMINOS_HOST_SURFACE_TOOLS_REPORT_SCHEMA = 'kaminos.host-surface.tools-report.v0';
 

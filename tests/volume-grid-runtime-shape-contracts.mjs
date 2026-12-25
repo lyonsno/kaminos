@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const sceneSource = readFileSync(new URL('../src/scene-volume-source.mjs', import.meta.url), 'utf8');
 
 // Grid dimensions as runtime values (Noah 2026-10-12: "That's a good change.

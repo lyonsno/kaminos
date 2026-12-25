@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { reconcileVolumeCockpitLayoutDocument, VOLUME_COCKPIT_LAYOUT_IDENTITY } from '../src/volume-cockpit-layout.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const statusStatement = html.match(/document\.getElementById\('volume-ray-start-noise-val'\)\.textContent[^;]*;/)?.[0];
 assert.ok(statusStatement, 'ray-start status must be synchronized from the live controls');
@@ -30,7 +30,7 @@ for(const [sceneDepthStartT,expected] of [[0,.5],[.25,.5],[2,2]]) {
   'segmented optical stepping starts inside both the volume and its owned depth interval');
 }
 
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 assert.deepEqual(schema.rendererControls.find(c => c.key === 'volume-ray-start-noise'),
   {key:'volume-ray-start-noise',param:'volume_ray_start_noise',tagName:'INPUT',type:'checkbox',additiveDefault:true});
 const layout = {identity:VOLUME_COCKPIT_LAYOUT_IDENTITY,layoutId:'ray',label:'Ray',groups:[

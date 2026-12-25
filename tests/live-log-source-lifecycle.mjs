@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
-import {getSceneObjectRecords} from '../scene-persistence-core.js';
+import {getSceneObjectRecords} from '../src/scene-persistence-core.js';
 import {FLAME_EMITTER_ID,FLAME_EMITTER_TYPE,FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
 
 test('canonical scene normalization preserves disabled source state and refuses retyped state',()=>{

@@ -29,7 +29,7 @@ test('one native scene transform drives all optical receivers independently from
  h.disable();assert.equal(calls.at(-1),null);assert.equal(h.view(),null);h.root.rotation.y=0;h.sync();assert.equal(calls.at(-1),null);h.enable();assert.ok(h.view());
 });
 
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from '../src/scene-persistence-core.js';
 import {defaultSceneRecordOperations} from '../src/scene-record-operations.mjs';
 test('native optical handles stay selectable but their pose is saved only in the experiment setup',()=>{
  const helper={id:'arrow',type:'experiment',source:'optical-particles:integral-direction',fileName:'Integral direction'};

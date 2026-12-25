@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { decodeRadianceHdrRgbe } from '../../finger-fluid-webgpu-core.js';
+import { decodeRadianceHdrRgbe } from '../../src/finger-fluid-webgpu-core.js';
 
 export const ENVIRONMENTS = {
   studio: {label:'Studio',file:'studio_small_09_1k.hdr'},

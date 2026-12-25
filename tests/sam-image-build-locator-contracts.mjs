@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const source = fs.readFileSync(new URL('../sam-image-tools.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../src/sam-image-tools.js', import.meta.url), 'utf8');
 const start = source.indexOf('  function createRuntime() {');
 const end = source.indexOf('  async function run()', start);
 assert.ok(start >= 0 && end > start, 'runtime construction boundary must exist');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {
   createFingerFluidTruthScenePopulation,
   measureFingerFluidRepresentedVolume,
-} from '../finger-fluid-webgpu-core.js';
+} from '../src/finger-fluid-webgpu-core.js';
 
 const coarse = createFingerFluidTruthScenePopulation(24_576, 'multi_regime_playground', {
   referenceParticleCount: 36_864,
@@ -54,7 +54,7 @@ assert.throws(
 
 const root = new URL('..', import.meta.url).pathname;
 const indexSource = readFileSync(join(root, 'index.html'), 'utf8');
-const solverSource = readFileSync(join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
+const solverSource = readFileSync(join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 assert.match(indexSource, /finger_fluid_fixed_volume_reference_count/,
   'the live bench route exposes the fixed-volume comparison reference');
 assert.match(indexSource,

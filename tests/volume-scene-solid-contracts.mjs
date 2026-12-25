@@ -67,7 +67,7 @@ assert.throws(() => trianglesFromSceneObject(object), /no visible mesh triangles
 delete mesh.parent;
 assert.throws(() => trianglesFromSceneObject({ updateWorldMatrix() {}, traverse: callback => callback({isMesh: true, geometry: {getAttribute: () => null}}) }), /position/i);
 
-const shader = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const shader = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 function shaderFunction(name) {
   const start = shader.indexOf(`fn ${name}(`);
   assert.ok(start >= 0, `${name} must exist`);
@@ -135,7 +135,7 @@ console.log('volume scene solid contracts: PASS');
   assert.equal(packed.rowsPerImage, h);
   assert.equal(packed.data.length, packed.bytesPerRow * h * g);
   assert.throws(() => packSolidTextureRows(field.cells, g), /dimensions mismatch/, 'the default height still refuses a tall field');
-  const coreSource = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+  const coreSource = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
   const cache=createSceneSolidGeometryCache();const cached=cache.update([{id:'box',object}],{translate:[0,0,0],scale:1},{grid:g,gridHeight:h});assert.equal(cached.field.cells.length,g*h*g);assert.equal(cached.builds,1);
   assert.equal(cache.update([{id:'box',object}],{translate:[0,0,0],scale:1},{grid:g,gridHeight:h}).builds,0);
   assert.ok(coreSource.includes('countEmitterChemicalSupport(analyticEmitterDescriptor, sourceBounds, field.cells, gridSize, gridHeight)'),'support counting receives the seated height');

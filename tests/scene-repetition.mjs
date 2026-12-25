@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../lib/three.core.js';
 import {checkedRepetition,repetitionMatrices,createRepetitionView,withoutRepetitionCopies} from '../src/scene-repetition.mjs';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {createSceneColliderCollection} from '../src/scene-collider.mjs';
 import {collectStaticSceneGeometry} from '../src/scene-light-geometry.mjs';
 const pose=(position=[0,0,0],rotation=[0,0,0],scale=[1,1,1])=>({position,rotation,scale});

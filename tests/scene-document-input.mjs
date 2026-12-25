@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import {createSceneDocumentSession} from '../src/scene-document-session.mjs';
 import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from '../src/scene-persistence-core.js';
 const document=()=>({version:8,objects:[{id:'mesh',type:'pbr',source:'demos/cube.glb',transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}}]});
 function fixture(){
  const applied=[],requests=createSceneLoadRequests();let plans=0;

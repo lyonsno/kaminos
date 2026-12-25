@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import {createSplitIntegral} from '../src/volume-split-integral.mjs';
 import { createDistributedSmokeBindings } from '../src/scene-smoke-reconstruction.mjs';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const ensureGpuStart = source.indexOf('async function ensureGpu()');
 assert.ok(ensureGpuStart >= 0, 'exercise the production device initialization');
 const section = (startText, endText) => {

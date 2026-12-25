@@ -3,8 +3,8 @@ import test from 'node:test';import assert from 'node:assert/strict';import vm f
 import * as fire from '../src/scene-fire-domain.mjs';
 import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
 import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
-import {resolveTransportConfig,resolveImmersedSourceConfig,resolveInflowBoundaryConfig} from '../volume-core.js';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+import {resolveTransportConfig,resolveImmersedSourceConfig,resolveInflowBoundaryConfig} from '../src/volume-core.js';
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const start=html.indexOf('  if(restorePlan.fireSettings) {'),end=html.indexOf('  if (legacyBurner',start);assert.ok(start>=0&&end>start);
 const additions=['volume-reaction-law','volume-reactant-mixing-time','volume-reactant-cooling-time','volume-physical-kelvin-per-heat','volume-physical-soot-burnout-rate','volume-physical-soot-burnout-kelvin','volume-appearance-model','volume-wavelet-turbulence','volume-wavelet-octaves','volume-wavelet-strength','volume-wavelet-octave1-weight','volume-wavelet-octave2-weight','volume-pressure-resolution','volume-reactant-soot-yield'];
 test('observed pre-composition scene migrates independent soot history without altering authored values',()=>{

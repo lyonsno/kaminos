@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const NEW = ['volume-emitter-line-weight', 'volume-emitter-jet-jitter', 'volume-emitter-inlet-turbulence', 'volume-emitter-inlet-turbulence-scale', 'volume-emitter-puff', 'volume-emitter-puff-period'];
 const SNAPSHOT = { 'volume-emitter-line-weight': 'emitterLineWeight', 'volume-emitter-jet-jitter': 'emitterJetJitter', 'volume-emitter-inlet-turbulence': 'emitterInletTurbulence', 'volume-emitter-inlet-turbulence-scale': 'emitterInletTurbulenceScale', 'volume-emitter-puff': 'emitterPuff', 'volume-emitter-puff-period': 'emitterPuffPeriod' };
 

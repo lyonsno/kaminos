@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { persistSamEvidenceArtifact, writeSamTerminalFailure } = await import('../tools/sam-image-witness-report.mjs');
-const { createSamImageTools } = await import('../sam-image-tools.js');
+const { createSamImageTools } = await import('../src/sam-image-tools.js');
 const elements = new Map();
 globalThis.document = {
   getElementById(id) {

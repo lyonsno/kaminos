@@ -2,7 +2,7 @@
 
 ## Repository layout
 
-Workbench ES modules and worker entries live in `src/`. Node command-line tools and witnesses live in `tools/`. Run a witness from the checkout root with `node tools/<name>.mjs`. Use this form when replaying a command recorded before the move. Experiments live in `experiments/` and tests in `tests/`.
+Workbench modules, styles and worker entries live in `src/`. Standalone pages live in `pages/` and preset schemas in `schemas/`. Start the server with `python3 serve.py` at the root. Its helpers live in `server/`. Shell launchers live in `scripts/`. Node and Python command-line tools and witnesses live in `tools/`. Run a witness from the checkout root with `node tools/<name>.mjs`. Use this form when replaying a command recorded before the move. Experiments live in `experiments/` and tests in `tests/`.
 
 ## Start Visual Work In The Shared Workbench
 
@@ -94,8 +94,8 @@ unintegrated.
 Ordinary `python3 serve.py` resolves shared installations from
 `~/.config/kaminos/models.json`; do not copy weight-path environment lists into
 new worktree launchers. Register existing local packages with
-`python3 model_installations.py register <model> --root <package>`. Inspect
-`model_installations.py status` or `/api/runtime-config` for actual resolution
+`python3 server/model_installations.py register <model> --root <package>`. Inspect
+`server/model_installations.py status` or `/api/runtime-config` for actual resolution
 and availability. Explicit per-run model environment overrides still apply.
 See [local model installations](docs/local-model-installations.md).
 

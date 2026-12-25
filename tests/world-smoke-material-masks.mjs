@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const start=source.indexOf('  function encodeWorldSmoke(');
 const body=source.slice(start,source.indexOf('\n  }',start)+4);
 test('world collision receives current remaining-material masks, including their removal',()=>{

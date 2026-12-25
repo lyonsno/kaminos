@@ -8,7 +8,7 @@ import {
 } from '@kaminos/fluid-webgpu';
 
 const root = new URL('..', import.meta.url).pathname;
-const webgpuCore = await import(`${root}/finger-fluid-webgpu-core.js`);
+const webgpuCore = await import(`${root}/src/finger-fluid-webgpu-core.js`);
 
 assert.equal(
   typeof webgpuCore.validateFingerFluidOpticalRepresentationTransition,

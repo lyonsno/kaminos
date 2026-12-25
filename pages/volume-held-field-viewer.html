@@ -216,7 +216,7 @@
       failurePhase = 'manifest-request';
       if (!manifestRequested) throw new Error('manifest-required');
       if (!/^[a-f0-9]{64}$/.test(manifestSha256Requested)) throw new Error('manifest-sha256-required');
-      manifestEffectiveUrl = new URL(manifestRequested, location.href).href;
+      manifestEffectiveUrl = new URL(manifestRequested, location.origin + '/').href;
       const response = await fetch(manifestEffectiveUrl, { cache: 'no-store' });
       if (!response.ok) throw new Error(`manifest-http-${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());

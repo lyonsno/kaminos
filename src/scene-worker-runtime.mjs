@@ -129,7 +129,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid saved scene '+sceneFile);
      payload={...payload,admission:{sceneFile,data}};
     }
-    const api=services.requestDevice&&services.createVolume?null:await import('../volume-core.js');
+    const api=services.requestDevice&&services.createVolume?null:await import('./volume-core.js');
     const kit=services.kit??{createWebGpuForegroundService,
      createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};
     acquireDevice=()=> (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});

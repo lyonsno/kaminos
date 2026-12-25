@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 const view={position:[2,3,5],target:[0,1,0],up:[0,1,0],near:.01,far:1000,fov:45};
 const views={schema:'kaminos.camera-views.v1',selectedId:'front',items:[{id:'front',label:'Kiln front',view}]};
 const objects=[{id:'kiln',type:'glb',source:'/api/read?root=generated-meshes&path=kiln.glb'}];

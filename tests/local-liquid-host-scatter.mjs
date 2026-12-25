@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 // Evaluate the production WGSL component by component: all operations in this
 // finite block are componentwise. This checks the shipped expression, not a
 // parallel reference implementation of it.
-const source=readFileSync(new URL('../finger-fluid-webgpu-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/finger-fluid-webgpu-core.js',import.meta.url),'utf8');
 const start=source.indexOf('  let absorptionLoss ='),end=source.indexOf('  let directRoughness =',start);
 assert.ok(start>0&&end>start);
 const block=source.slice(start,end);

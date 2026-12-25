@@ -17,7 +17,7 @@ test('the contextual inspector includes current appearance, structure, motion an
     assert.equal(ids.filter(value=>value===id).length,1,`active control ${id} has one contextual alias`);
   }
   assert.equal(new Set(ids).size,ids.length);
-  const schema=JSON.parse(fs.readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+  const schema=JSON.parse(fs.readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
   const supported=new Set([...schema.controls,...schema.rendererControls].map(entry=>entry.key));
   const transientPresentation=new Set(['integral-guide-view','integral-guide-gain']);
   for(const id of transientPresentation){assert.ok(ids.includes(id),`transient inspection control ${id}`);assert.equal(supported.has(id),false,'guide inspection does not enter scene persistence');}

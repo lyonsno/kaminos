@@ -10,7 +10,7 @@ import {FIRE_RENDER_DEFAULTS} from '../../src/scene-fire-render-settings.mjs';
 import {createSceneBloom,checkedSceneBloom} from '../../src/scene-bloom.mjs';
 import {checkedBurnAppearance} from '../../src/scene-burning-settings.mjs';
 import {promptReliefRecord,PROMPT_RELIEF_SOURCE} from '../../src/inference-kiln-record.mjs';
-import {assertSceneSourcesReloadable} from '../../scene-persistence-core.js';
+import {assertSceneSourcesReloadable} from '../../src/scene-persistence-core.js';
 import vm from 'node:vm';
 import {FIRE_UNIT_TYPE,checkedFireUnitPose} from '../../src/fire-unit-record.mjs';
 import {checkedAssembly,assemblySelection} from '../../src/scene-assembly.mjs';
@@ -19,7 +19,7 @@ import {createSceneRecordOperations} from '../../src/scene-record-operations.mjs
 import {registerAuthoredSceneObject,restoreAuthoredSceneRecord} from '../../src/scene-authored-runtime.mjs';
 import {createSceneDocumentSession} from '../../src/scene-document-session.mjs';
 import {createSceneLoadRequests} from '../../src/scene-load-generation.mjs';
-import {planSceneRestore} from '../../scene-persistence-core.js';
+import {planSceneRestore} from '../../src/scene-persistence-core.js';
 import {compositionRestoreUrl,savedSceneLocation} from '../../src/scene-authoring.mjs';
 import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../src/owner-experiment-entry.mjs';
 import {readFileSync} from 'node:fs';

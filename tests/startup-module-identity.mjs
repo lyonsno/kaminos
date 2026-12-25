@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
 
 const host=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-for(const name of ['volume-core.js','src/volume-emitter-runtime.mjs','src/volume-emitter-basis.mjs']){
+for(const name of ['src/volume-core.js','src/volume-emitter-runtime.mjs','src/volume-emitter-basis.mjs']){
  test(`host and feature imports share the ${name} module instance`,async()=>{
   // Resolve the real host specifier, then let the module loader determine
   // identity. Comparing text alone would not expose duplicate module instances.

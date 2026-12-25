@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as history from '../src/volume-history-allocation.mjs';
 import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 import {readFileSync} from 'node:fs';
-import {createKaminosVolumePrototype} from '../volume-core.js';
+import {createKaminosVolumePrototype} from '../src/volume-core.js';
 
 function makePrototype(initial){
  const stub=()=>new Proxy(function(){},{get(t,p){if(p===Symbol.toPrimitive)return()=>0;if(p==='then')return undefined;return t[p]??(t[p]=stub());},set(t,p,v){t[p]=v;return true;},apply(){return stub();},construct(){return stub();}});
@@ -22,7 +22,7 @@ test('history settings preserve the accepted defaults and validate GPU-represent
 });
 test('both knobs belong to the contextual ray marcher and additive saved renderer state',()=>{
  const fields=FLAME_PROPERTY_GROUPS.find(g=>g.name==='Ray marching').fields.map(([id])=>id);
- const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+ const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
  for(const key of ['volume-history-influence','volume-history-window']){
   assert.equal(fields.filter(id=>id===key).length,1,key);
   assert.equal(schema.rendererControls.find(c=>c.key===key)?.additiveDefault,1,key+' default');

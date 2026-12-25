@@ -22,11 +22,11 @@ const WITNESS_SCHEMA =
   'kaminos.hill-moving-support-consumer-witness.v1';
 const PACKAGE_REPORT_SCHEMA =
   'lerms.hill-of-hills.analytic-impact-package-witness.v1';
-const HANDOFF_SOURCE_PATH = 'finger-fluid-analytic-impact-handoff.js';
-const BIG_PAPA_CORE_SOURCE_PATH = 'finger-fluid-webgpu-core.js';
+const HANDOFF_SOURCE_PATH = 'src/finger-fluid-analytic-impact-handoff.js';
+const BIG_PAPA_CORE_SOURCE_PATH = 'src/finger-fluid-webgpu-core.js';
 const CONSUMER_SOURCE_PATHS = Object.freeze([
-  'finger-fluid-analytic-impact-handoff.js',
-  'finger-fluid-webgpu-core.js',
+  'src/finger-fluid-analytic-impact-handoff.js',
+  'src/finger-fluid-webgpu-core.js',
   'tools/hill-moving-support-consumer-witness.mjs',
   'src/hill-moving-support-consumer.mjs',
 ]);

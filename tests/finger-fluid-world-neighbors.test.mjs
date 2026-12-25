@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {createFingerFluidDiagnosticShaderFixture} from '../finger-fluid-webgpu-core.js';
+import {createFingerFluidDiagnosticShaderFixture} from '../src/finger-fluid-webgpu-core.js';
 import {applyWorldSpaceNeighbors,worldNeighborFunctions} from '../src/finger-fluid-world-neighbors.mjs';
 const original=createFingerFluidDiagnosticShaderFixture();
 const transformed=applyWorldSpaceNeighbors(original,{cellWidth:.185});

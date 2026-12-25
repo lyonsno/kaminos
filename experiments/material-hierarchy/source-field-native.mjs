@@ -1,5 +1,5 @@
 import {IMMERSED_COLLECTION_WGSL} from '../../src/volume-immersed-source-collection-wgsl.mjs';
-import {immersedSourceWeights,immersedSlabLookup} from '../../volume-core.js';
+import {immersedSourceWeights,immersedSlabLookup} from '../../src/volume-core.js';
 import {createGPUImmersedCollection} from '../../src/volume-immersed-source-gpu.mjs';
 import {createRuntimeImmersedSourceCache,compileImmersedSourceCollection} from '../../src/volume-immersed-source-collection.mjs';
 import {StochasticSignalSet,InletPerturbationField,inletDynamicsTauSteps,resolveInletDynamicsConfig,INLET_TURBULENCE_CORRELATION_SECONDS} from '../../src/volume-inlet-perturbation.mjs';

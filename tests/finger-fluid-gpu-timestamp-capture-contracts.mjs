@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as fingerFluidCore from '../finger-fluid-webgpu-core.js';
+import * as fingerFluidCore from '../src/finger-fluid-webgpu-core.js';
 
 const { createFingerFluidSolverGpuTimingStagePlan, createFingerFluidSolverTimestampWrites } = fingerFluidCore;
 assert.equal(typeof createFingerFluidSolverGpuTimingStagePlan, 'function',
@@ -31,7 +31,7 @@ assert.throws(() => createFingerFluidSolverTimestampWrites(null, 0), /query set/
 assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, -1), /nonnegative/);
 assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, 1.5), /nonnegative/);
 assert.throws(() => createFingerFluidSolverTimestampWrites(querySet, 7), /exceeds query set count/);
-const coreSource = readFileSync(new URL('../finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
+const coreSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const benchSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.match(coreSource, /timestampWrites:\s*createFingerFluidSolverTimestampWrites\(/,
   'timestamp writes are attached to the solver compute pass itself');

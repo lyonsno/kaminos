@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {test} from 'node:test';
 import * as THREE from '../../lib/three.webgpu.js';
-import {decodeRadianceHdrRgbe} from '../../finger-fluid-webgpu-core.js';
+import {decodeRadianceHdrRgbe} from '../../src/finger-fluid-webgpu-core.js';
 
 async function environmentModule(){
   const context=vm.createContext({URL,Uint8Array,Uint16Array,Math,Number,Error,fetch:async url=>{

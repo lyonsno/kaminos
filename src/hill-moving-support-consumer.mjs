@@ -1,13 +1,13 @@
 import {
   measureFingerFluidLiveInletReleasePlan,
   planFingerFluidLiveInletEconomics,
-} from '../finger-fluid-webgpu-core.js';
+} from './finger-fluid-webgpu-core.js';
 import {
   createFingerFluidAnalyticImpactHandoffReceipt,
   createFingerFluidAnalyticJetDescriptor,
   measureFingerFluidAnalyticJetFirstImpact,
   validateFingerFluidAnalyticImpactHandoffReceipt,
-} from '../finger-fluid-analytic-impact-handoff.js';
+} from './finger-fluid-analytic-impact-handoff.js';
 
 export const HILL_MOVING_SUPPORT_CONSUMER_SCHEMA =
   'kaminos.hill-moving-support-consumer-exercise.v1';

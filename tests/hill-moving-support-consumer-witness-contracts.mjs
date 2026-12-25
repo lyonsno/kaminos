@@ -181,8 +181,8 @@ try {
   assert.deepEqual(
     report.effective.consumerSourcePaths,
     [
-      'finger-fluid-analytic-impact-handoff.js',
-      'finger-fluid-webgpu-core.js',
+      'src/finger-fluid-analytic-impact-handoff.js',
+      'src/finger-fluid-webgpu-core.js',
       'tools/hill-moving-support-consumer-witness.mjs',
       'src/hill-moving-support-consumer.mjs',
     ],

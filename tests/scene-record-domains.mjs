@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../lib/three.core.js';
 import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
-import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {sceneRecordDomains} from '../src/scene-record-domains.mjs';
 import {restorePromptRelief} from '../src/inference-kiln-record.mjs';

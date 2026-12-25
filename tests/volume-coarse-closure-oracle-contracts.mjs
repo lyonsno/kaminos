@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const scriptUrl = new URL('../volume-coarse-closure-oracle.py', import.meta.url);
+const scriptUrl = new URL('../tools/volume-coarse-closure-oracle.py', import.meta.url);
 assert.ok(existsSync(scriptUrl), 'coarse closure oracle harness exists');
 const script = await readFile(scriptUrl, 'utf8');
 

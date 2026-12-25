@@ -20,12 +20,12 @@
     <div id="status">Validating exact controls...</div>
   </main>
   <script type="module">
-    import { forwardCompositionHash } from './src/scene-authoring.mjs';
+    import { forwardCompositionHash } from '../src/scene-authoring.mjs';
     import {
       buildVolumeSettingsPresetTarget,
       buildVolumeSettingsPresetVisualTarget,
       validateVolumeSettingsPresetDocument,
-    } from './src/volume-settings-preset-contract.mjs';
+    } from '../src/volume-settings-preset-contract.mjs';
 
     const status = document.getElementById('status');
     const presetTitle = document.getElementById('preset-title');
@@ -41,7 +41,7 @@
       }
       const [response, schemaResponse] = await Promise.all([
         fetch(`/api/volume-settings-preset?runtime=1&id=${encodeURIComponent(presetId)}`, { cache: 'no-store' }),
-        fetch('/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
+        fetch('/schemas/volume-settings-preset-schema-v2.json', { cache: 'no-store' }),
       ]);
       const [artifact, schema] = await Promise.all([response.json(), schemaResponse.json()]);
       if (!response.ok) throw new Error(artifact.error || `settings preset lookup failed: ${response.status}`);

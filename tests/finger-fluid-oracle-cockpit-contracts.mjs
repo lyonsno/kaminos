@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const root = new URL('..', import.meta.url);
-const moduleUrl = new URL('../finger-fluid-oracle-cockpit.js', import.meta.url);
+const moduleUrl = new URL('../src/finger-fluid-oracle-cockpit.js', import.meta.url);
 const indexUrl = new URL('../index.html', import.meta.url);
 
 assert.ok(existsSync(moduleUrl), 'waterfall oracle cockpit module exists');

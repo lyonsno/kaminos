@@ -6,7 +6,7 @@ import {
   createWorldFingerJuiceTransportPrototype,
   normalizeHillTerrainSamplePacket,
   normalizeWorldFingerJuiceEmitterPacket,
-} from '../lerms-finger-juice-core.js';
+} from '../src/lerms-finger-juice-core.js';
 
 function usage() {
   return [

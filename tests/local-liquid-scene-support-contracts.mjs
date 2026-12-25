@@ -25,7 +25,7 @@ assert.equal(sceneLiquidCollider({id:'off',type:'procedural-mesh',waterCollision
 assert.equal(packSceneLiquidColliders([sphere,bowl,plane]).length,3*20);
 assert.ok(SCENE_LIQUID_SUPPORT_WGSL.includes('analyticObstacleSupportEnabled: bool = false'),'authored collision route cannot retain hidden analytic sphere');
 console.log('authored sphere, finite plane and open bowl collision contracts passed');
-const {buildSceneDocument,planSceneRestore}=await import('../scene-persistence-core.js');
+const {buildSceneDocument,planSceneRestore}=await import('../src/scene-persistence-core.js');
 const saved=buildSceneDocument({objects:[{id:'bowl',type:'procedural-mesh',source:'kaminos:geometry',geometry:{kind:'bowl',parameters:{radius:.8,thickness:.1}},transform:pose,waterCollision:false}],localLiquid:defaultLocalLiquidSetup()});
 const restored=planSceneRestore(saved);
 assert.equal(restored.localLiquid.support,'scene_primitives');assert.equal(restored.objects[0].waterCollision,false);assert.equal(restored.objects[0].geometry.kind,'bowl');

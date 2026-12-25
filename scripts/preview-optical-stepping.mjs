@@ -16,7 +16,7 @@ try {
   if (raySteps !== undefined) assert.ok(Number.isInteger(raySteps) && raySteps >= 1 && raySteps <= 160, 'invalid requested ray steps');
   report.requestedRaySteps = raySteps;
   report.source={head:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()};
-  const files=['volume-core.js','src/volume-optical-native.mjs','index.html','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
+  const files=['src/volume-core.js','src/volume-optical-native.mjs','index.html','scripts/preview-optical-stepping.mjs','scripts/check-optical-step-gpu.mjs'];
   report.source.files=[];
   for (const file of files) {
     const bytes=await fs.readFile(root+'/'+file);
@@ -45,7 +45,7 @@ try {
   await page.waitForFunction(()=>window.kaminosSceneAuthoring?.read().objects.length>=3||/load failed/i.test(document.getElementById('info-bar')?.textContent||''));
   report.loadedObjects=await page.evaluate(()=>window.kaminosSceneAuthoring.read().objects.map(({id,type,source})=>({id,type,source})));
   const {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE}=await import(pathToFileURL(root+'/src/scene-fire-domain.mjs'));
-  const {getSceneObjectRecords}=await import(pathToFileURL(root+'/scene-persistence-core.js'));
+  const {getSceneObjectRecords}=await import(pathToFileURL(root+'/src/scene-persistence-core.js'));
   const savedObjects=getSceneObjectRecords(scene);
   const savedIds=new Set(savedObjects.map(o=>o.id));
   const migratedDomain=report.loadedObjects.filter(o=>!savedIds.has(o.id));

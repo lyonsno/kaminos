@@ -10,8 +10,8 @@ normalization; the Trellis crop/premultiply recipe is not applied to SF3D.
 Register the existing preparation environment once for every worktree and revision server:
 
 ```sh
-python3 image_preparation_installation.py register --python /installed/venv/bin/python3 --model /installed/u2net.onnx
-python3 image_preparation_installation.py status
+python3 server/image_preparation_installation.py register --python /installed/venv/bin/python3 --model /installed/u2net.onnx
+python3 server/image_preparation_installation.py status
 ```
 
 The shared `~/.config/kaminos/models.json` stores `imagePreparation.python` and
@@ -57,7 +57,7 @@ bytes and `source`, `name`, `sha256` query parameters. The response schema is
 operations compose it with scene generation. For file-based preparation:
 
 ```sh
-"$KAMINOS_IMAGE_PREPARATION_PYTHON" authoring_image_preparation.py \
+"$KAMINOS_IMAGE_PREPARATION_PYTHON" server/authoring_image_preparation.py \
   --store /caller/chosen/preparations --model /existing/u2net.onnx < input.png
 ```
 

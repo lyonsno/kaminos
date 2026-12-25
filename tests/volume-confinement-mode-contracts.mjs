@@ -9,11 +9,11 @@ import { test } from 'node:test';
 // enstrophy readout to the residual probe so a confinement level can be
 // calibrated against a measured quantity instead of a look.
 
-const core = await import('../volume-core.js');
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = await import('../src/volume-core.js');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function mainKernel() {
   const start = source.indexOf('\nfn cs(@builtin(global_invocation_id) gid: vec3<u32>) {');

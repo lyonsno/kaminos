@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const receiver = readFileSync(new URL('../src/scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
 const producer = core.slice(core.indexOf('// Fire irradiance light field:'), core.indexOf('fn csTransportPredict'));
 const resources = core.slice(core.indexOf('function ensureFireIrradianceResources'), core.indexOf('function encodeFireIrradianceLightField'));

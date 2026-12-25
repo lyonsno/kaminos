@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {VOLUME_UNIFORM_FLOATS} from '../volume-core.js';
-import {getSceneObjectRecords} from '../scene-persistence-core.js';
+import {VOLUME_UNIFORM_FLOATS} from '../src/volume-core.js';
+import {getSceneObjectRecords} from '../src/scene-persistence-core.js';
 import {FIRE_DOMAIN_ID,FIRE_DOMAIN_TYPE,FIRE_DOMAIN_SOURCE} from '../src/scene-fire-domain.mjs';
 import {OPTICAL_TRACE_IDENTITY,traceChunkPlan,validateTraceSpecialization,compareOpticalTraces} from '../src/volume-optical-trace.mjs';
 

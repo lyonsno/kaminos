@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 
 import {
   validateFingerFluidAnalyticCarrierWitnessReport,
-} from '../finger-fluid-analytic-carrier-witness-contract.js';
+} from '../src/finger-fluid-analytic-carrier-witness-contract.js';
 
 const args = new Map();
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -128,9 +128,9 @@ async function bindServedSourceIdentity() {
   const sources = [
     ['index.html', new URL('./index.html', requestedUrlObject), new URL('../index.html', import.meta.url)],
     [
-      'finger-fluid-webgpu-core.js',
-      new URL('./finger-fluid-webgpu-core.js', requestedUrlObject),
-      new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+      'src/finger-fluid-webgpu-core.js',
+      new URL('./src/finger-fluid-webgpu-core.js', requestedUrlObject),
+      new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
     ],
   ];
   const identity = {};

@@ -9,7 +9,7 @@ import {
   interpolateGeneratedPoseTemporalSample,
   sampleGeneratedPoseTemporalMotion,
   sampleMotionTrack,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const extractorPath = join(root, 'tools/generated-pose-features.mjs');

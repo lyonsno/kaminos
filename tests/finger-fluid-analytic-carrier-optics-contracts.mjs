@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-import * as optics from '../finger-fluid-webgpu-core.js';
+import * as optics from '../src/finger-fluid-webgpu-core.js';
 import {
   createFingerFluidAnalyticImpactHandoffReceipt,
   createFingerFluidAnalyticJetDescriptor,
   measureFingerFluidAnalyticJetFirstImpact,
-} from '../finger-fluid-analytic-impact-handoff.js';
+} from '../src/finger-fluid-analytic-impact-handoff.js';
 
 function assertVectorClose(actual, expected, message) {
   assert.equal(actual.length, expected.length, message);
@@ -402,7 +402,7 @@ assert.throws(
 );
 
 const rendererSource = await readFile(
-  new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+  new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
 const browserSource = await readFile(

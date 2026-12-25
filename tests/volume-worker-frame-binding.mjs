@@ -86,7 +86,7 @@ test('explicit dormant volume can draw an empty ordinary scene and validates its
 
 test('binding accepts the actual current dormant volume constructor without a retired renderer marker',async()=>{
  const THREE=await import('three');
- const {createKaminosVolumePrototype}=await import('../volume-core.js');
+ const {createKaminosVolumePrototype}=await import('../src/volume-core.js');
  const {createOffscreenVolumeSurface}=await import('../src/volume-runtime-surface.mjs');
  const f=fixture();let runtime;
  try{

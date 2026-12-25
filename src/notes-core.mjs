@@ -1,6 +1,6 @@
 // Shared rules for Kaminos notes. The page, tools/notes.mjs and the tests use
 // this one module; serve.py stores the log and stamps what a client may not
-// claim (kaminos_notes.py). See docs/notes.md.
+// claim (server/kaminos_notes.py). See docs/notes.md.
 export const NOTES_SCHEMA = 'kaminos.notes.v1';
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const NOTE_ID_PATTERN = /^kn-[0-9a-z]{8,32}$/;

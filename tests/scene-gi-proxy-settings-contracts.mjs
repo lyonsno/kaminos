@@ -3,7 +3,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../lib/three.core.js';
 import {checkedGiProxySetting,giProxySettingFor,DEFAULT_GI_PROXY_SETTING} from '../src/scene-gi-proxy-settings.mjs';
-import {getSceneObjectRecords} from '../scene-persistence-core.js';
+import {getSceneObjectRecords} from '../src/scene-persistence-core.js';
 const normalizeSceneObjectRecord=record=>getSceneObjectRecords({version:10,objects:[record]})[0];
 import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
 

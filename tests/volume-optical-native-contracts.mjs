@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import * as opticalNative from '../src/volume-optical-native.mjs';
 import {opticalSteppingConfig,resolveOpticalStepping,validateOpticalPreviewArm,installOpticalSteppingPreview} from '../src/volume-optical-native.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 test('main composition retains fresh burn and separates ray-noise binding from reactants', () => {
   const sampling = readFileSync(new URL('../src/volume-raymarch-sampling.mjs', import.meta.url), 'utf8');
   const noise = readFileSync(new URL('../src/volume-ray-start.mjs', import.meta.url), 'utf8');

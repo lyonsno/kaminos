@@ -11,12 +11,12 @@ import { test } from 'node:test';
 // inlet temperature) from a ghost cell instead of the floor cell. No per-step
 // velocity increment, no clamp, no max() floors. Opt-in; saved basins unchanged.
 
-const core = await import('../volume-core.js');
+const core = await import('../src/volume-core.js');
 const basis = await import('../src/volume-emitter-basis.mjs');
 const runtime = await import('../src/volume-emitter-runtime.mjs');
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {
   const start = source.indexOf(`\nfn ${name}(`);

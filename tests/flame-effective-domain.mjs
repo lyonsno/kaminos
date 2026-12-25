@@ -6,11 +6,11 @@ import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {resolveAmbientBoundary} from '../src/volume-ambient-boundary.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 import{flamePoseInDomain,flamePoseToDomain,normalizeFlameEmitterPose,immersedControlsForFlamePose,flameDomainTranslationForAcceptedPose,effectiveFlameDomainControls}from'../src/scene-flame-emitter.mjs';
-import{buildSceneDocument,planSceneRestore}from'../scene-persistence-core.js';
+import{buildSceneDocument,planSceneRestore}from'../src/scene-persistence-core.js';
 import{applyVolumeEmitterFamilyRuntime}from'../src/volume-emitter-runtime.mjs';
 import{gridTuningPlan}from'../src/volume-grid-tuning.mjs';
 import{resolveWorldCalibration}from'../src/volume-world-calibration.mjs';
-import{resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveGridHeight,gridShapeAdmission,resolveImmersedSourceConfig,resolveDisplayReconstruction}from'../volume-core.js';
+import{resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveGridHeight,gridShapeAdmission,resolveImmersedSourceConfig,resolveDisplayReconstruction}from'../src/volume-core.js';
 const html=readFileSync(process.env.KAMINOS_HEIGHT_PAGE_SOURCE||new URL('../index.html',import.meta.url),'utf8'),grab=name=>{const at=html.indexOf(`function ${name}(`);return html.slice(at,html.indexOf('\n}',at)+2);};
 const primary=html.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0];
 const pose=y=>({position:[0,y,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -47,7 +47,7 @@ test('confirmed shape updates reevaluate an immersed source instead of retaining
 test('the actual cockpit and core admission prefix keep a source suspended after a refused grid request',()=>{
  const requested={resolution:96,gridHeightRatio:4,emitterSourceLaw:'immersed-source',immersedRadius:.2,immersedSpeed:.1,immersedFuel:.7,immersedTemperature:1,pressureSolver:'converged-open-top',projection:1,advectionScheme:'maccormack',commonGasTransport:true};
  const limits={maxStorageBufferBindingSize:128*1024*1024,maxBufferSize:256*1024*1024,maxTextureDimension3D:2048};
- const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8'),at=core.indexOf('    setControls(next) {'),end=core.indexOf('      const sourceStateResetNeeded',at),prefix=core.slice(at+'    setControls(next) {'.length,end);
+ const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8'),at=core.indexOf('    setControls(next) {'),end=core.indexOf('      const sourceStateResetNeeded',at),prefix=core.slice(at+'    setControls(next) {'.length,end);
  const backend={resolveAmbientBoundary,productTransform:{scale:1},gridSize:96,gridHeight:192,gridShape:resolveGridHeight({gridHeightRatio:2},96),controlsSnapshot:{...requested,gridHeightRatio:2},state:{},device:{limits},resolveGridHeight,gridShapeAdmission,normalizeGridSize:Number,boundarySplatTelemetryControlSignature:()=>'',canonicalSourceControlSignature:()=>'',stripRetiredRaymarchControls:controls=>({controls}),applyRuntimeQualityControls:x=>x,updateRetiredRaymarchControlReceipt:()=>null};
  const acceptedControls=structuredClone(backend.controlsSnapshot);
  backend.resolveDisplayReconstruction=resolveDisplayReconstruction;

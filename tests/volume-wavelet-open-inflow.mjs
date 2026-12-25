@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const start=source.indexOf('fn waveletLowPassSample(');
 const body=source.slice(start,source.indexOf('\n}\n',start));
 // Execute the actual component-wise return path with a uniform L1 field.

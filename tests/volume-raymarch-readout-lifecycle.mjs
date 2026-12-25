@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {volumeSubmissionContext} from './helpers/volume-submission.mjs';
-const source=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const frame=source.slice(source.indexOf('  function renderOrdinaryFrame('),source.indexOf('  function pumpLookLabFrozenFrame('));
 const invalidate=source.match(/  function invalidateRaymarchReadouts\([^]*?\n  \}/)?.[0]||'function invalidateRaymarchReadouts() {}';
 const prepare=source.match(/  function prepareRayStepCounters\([^]*?\n  \}/)?.[0];

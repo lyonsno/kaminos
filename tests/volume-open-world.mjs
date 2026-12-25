@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const transfer=readFileSync(new URL('../src/volume-pressure-resolution.mjs',import.meta.url),'utf8');
 test('full projection timestamps finish on the lower-face correction',()=>{
   assert.match(core,/open \? \{ querySet: options.timestampWrites.querySet, beginningOfPassWriteIndex: options.timestampWrites.beginningOfPassWriteIndex \}/);

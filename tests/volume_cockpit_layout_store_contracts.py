@@ -12,7 +12,7 @@ import serve
 
 
 def sample_layout():
-    schema = json.loads((ROOT / "volume-settings-preset-schema-v2.json").read_text())
+    schema = json.loads((ROOT / "schemas/volume-settings-preset-schema-v2.json").read_text())
     control_ids = [entry["key"] for entry in [*schema["controls"], *schema["rendererControls"]]]
     return {
         "identity": "kaminos.volume.cockpit-layout.v1",

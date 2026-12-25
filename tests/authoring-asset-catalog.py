@@ -5,7 +5,7 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import serve
-import authoring_asset_catalog as catalog
+from server import authoring_asset_catalog as catalog
 
 class VisibilityHolds(unittest.TestCase):
  def test_source_and_identical_content_aliases_stay_listed_but_held(self):
@@ -65,7 +65,7 @@ class MalformedRecords(unittest.TestCase):
 
 class SurfaceAssets(unittest.TestCase):
  def test_native_bundle_is_visible_with_name_and_preview(self):
-  from authoring_asset_catalog import read_catalog
+  from server.authoring_asset_catalog import read_catalog
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary);bundle=root/'room';bundle.mkdir()
    (bundle/'room.surface.json').write_text(json.dumps({'schema':'kaminos.surface-fields-asset.v1','name':'Two-brazier corridor','base':'factor-2/','preview':'preview.png'}))

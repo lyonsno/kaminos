@@ -19,7 +19,7 @@ import {
 // silently: the page keeps the server's projection on its receipt and says
 // what was carried, defaulted, or stripped when the basin is admitted.
 const root = join(import.meta.dirname, '..');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const hash = '5'.repeat(64);
 

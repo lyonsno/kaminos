@@ -9,7 +9,7 @@
  * shown as such — the HUD never upgrades evidence.
  */
 import * as THREE from 'three';
-import { createKaminosVolumePrototype } from '../volume-core.js';
+import { createKaminosVolumePrototype } from './volume-core.js';
 import { INFERENCE_LIMIT_KEYS, borrowedDeviceBackendIdentity } from '../lib/moge-inference.js';
 
 import {

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as volume from '../volume-core.js';
+import * as volume from '../src/volume-core.js';
 
 test('retired flame boundary-splat renderer has no executable public API',()=>{
  const retired=['resolveBoundarySplatExecutionPlan','boundarySplatCapacityLimitReceipt','boundarySplatAllocateInstanceTiers','auditBoundarySplatNestedResidency','classifyBoundarySplatUnionCell','composeBoundarySplatOpticalLayers'];
@@ -20,7 +20,7 @@ test('retired renderer options are removed before they can influence current sim
 });
 
 import {readFileSync} from 'node:fs';
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 test('ordinary volume uniform packing survives removal of the selective composition owner',()=>{
  const start=core.indexOf('    uniforms[312] ='),end=core.indexOf('    const scalarActivityReceiver =',start);
  const uniforms=new Float32Array(400);

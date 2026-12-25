@@ -1,5 +1,5 @@
 // kaminos-test: node
-import {resolveBoundaryFieldExecutionPlan} from '../volume-core.js';
+import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {normalizePressureIterationCount} from '../src/volume-pressure-solver-config.mjs';
 import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs';
 import {balancedWgslBlock} from './helpers/wgsl-guard-ownership.mjs';
@@ -19,11 +19,11 @@ const reactionFrontAtlasWitnessPath = join(root, 'tools/volume-reaction-front-at
 assert.ok(existsSync(reactionFrontAtlasWitnessPath), 'reaction-front atlas witness exists');
 const reactionFrontAtlasWitness = readFileSync(reactionFrontAtlasWitnessPath, 'utf8');
 const sceneOntologyPath = join(root, 'src/volume-scene-ontology.mjs');
-const basinSmokePagePath = join(root, 'volume-basin-smoke.html');
-const settingsPresetPagePath = join(root, 'volume-settings-preset.html');
+const basinSmokePagePath = join(root, 'pages/volume-basin-smoke.html');
+const settingsPresetPagePath = join(root, 'pages/volume-settings-preset.html');
 const settingsPresetWitnessPath = join(root, 'tools/volume-settings-preset-witness.mjs');
 const settingsPresetContractPath = join(root, 'src/volume-settings-preset-contract.mjs');
-const settingsPresetSchemaPath = join(root, 'volume-settings-preset-schema-v2.json');
+const settingsPresetSchemaPath = join(root, 'schemas/volume-settings-preset-schema-v2.json');
 assert.ok(existsSync(sceneOntologyPath), 'Volume scene authority lives in one shared ontology module');
 assert.ok(existsSync(basinSmokePagePath), 'Legacy basin smoke links have a compatibility redirect');
 assert.ok(existsSync(settingsPresetPagePath), 'Volume cockpit has a capture-backed settings-preset loader');
@@ -36,8 +36,8 @@ const settingsPresetPage = readFileSync(settingsPresetPagePath, 'utf8');
 const settingsPresetWitness = readFileSync(settingsPresetWitnessPath, 'utf8');
 const settingsPresetContract = readFileSync(settingsPresetContractPath, 'utf8');
 const settingsPresetSchema = JSON.parse(readFileSync(settingsPresetSchemaPath, 'utf8'));
-const corePath = join(root, 'volume-core.js');
-assert.ok(existsSync(corePath), 'volume-core.js exists');
+const corePath = join(root, 'src/volume-core.js');
+assert.ok(existsSync(corePath), 'src/volume-core.js exists');
 const core = readFileSync(corePath, 'utf8');
 const activeProductionCore = core.replace(
   /const RETIRED_RAYMARCH_CONTROL_KEYS[\s\S]*?^}\n/m,

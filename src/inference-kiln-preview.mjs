@@ -1,7 +1,7 @@
 import * as THREE from '../lib/three.webgpu.js';
 import {RGBELoader} from 'three/addons/loaders/RGBELoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {createKaminosVolumePrototype} from '../volume-core.js';
+import {createKaminosVolumePrototype} from './volume-core.js';
 import {sceneItemVisible,withViewportVisibility} from './scene-visibility.mjs';
 import {applySceneEnvironmentBackground} from './scene-environment-background.mjs';
 import {createSceneRecordOperations} from './scene-record-operations.mjs';

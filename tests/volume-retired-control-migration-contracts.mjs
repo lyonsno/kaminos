@@ -8,7 +8,7 @@ import {
 } from '../src/volume-cockpit-layout.mjs';
 
 const root = join(import.meta.dirname, '..');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const retired = schema.retiredControls.find(control => control.key === 'volume-procedural-transport-slip');
 assert.deepEqual(retired, {
   axis: 'domControls',

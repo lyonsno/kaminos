@@ -16,7 +16,7 @@ assert.ok(Math.abs(linearLuminance(thermalRadianceRGB(1900)) - 1) < 1e-6);
 assert.ok(linearLuminance(thermalRadianceRGB(2400)) > 10);
 assert.ok(linearLuminance(thermalRadianceRGB(800)) < 1e-7);
 const matrix = cameraWhiteBalance(4000);
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 // The material law select is retired (2026-10-18): Physics (soot x blackbody) is the material law; the selector lives on in retiredControls so older basins strip it on load.
 assert.ok((schema.retiredControls || []).some(c => c.key === 'volume-physical-material-law'), 'the retired material law select is declared for migration');
 assert.ok(!schema.controls.some(c => c.key === 'volume-physical-material-law'));

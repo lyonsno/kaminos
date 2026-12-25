@@ -1,7 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 assert.match(source,/fn materialTransportVelocity\(/,'Material transport must resolve turbulence independently of the velocity lattice');
 const { materialTurbulenceScale }=await import('../src/volume-wavelet-turbulence.mjs');
 for(const ratio of [1,2,3,4,8]){

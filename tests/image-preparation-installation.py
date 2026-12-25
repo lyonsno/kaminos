@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert preparation[-1]==str(model),'normal startup ignored registered weights'
 print('Shared preparation installation is consumed by ordinary serving')
 
-from image_preparation_installation import ImagePreparationInstallation,register
+from server.image_preparation_installation import ImagePreparationInstallation,register
 with tempfile.TemporaryDirectory() as directory:
     root=Path(directory).resolve();config=root/'models.json';weights=root/'u2net.onnx';weights.write_bytes(b'fixture')
     catalog={'schema':'kaminos.model-installations.v1','models':{'unrelated':{'root':'retained'}},'extra':{'retained':True},'imagePreparation':{'python':'venv/bin/python3','model':'u2net.onnx'}}
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as directory:
     calls=[]
     def probe(command,**kwargs):
         calls.append(command);return SimpleNamespace(returncode=0,stdout=json.dumps(metadata).encode(),stderr=b'')
-    with patch('image_preparation_installation.subprocess.run',side_effect=probe):
+    with patch('server.image_preparation_installation.subprocess.run',side_effect=probe):
         installed=ImagePreparationInstallation(environ={},config_path=config)
         assert installed.command()==(str(root/'venv/bin/python3'),str(weights))
         assert installed.availability()['status']=='available'
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert stored['imagePreparation']['python']==str(link)
         assert stored['models']==catalog['models'] and stored['extra']==catalog['extra']
     metadata['packages']['rembg']=None
-    with patch('image_preparation_installation.subprocess.run',side_effect=probe):
+    with patch('server.image_preparation_installation.subprocess.run',side_effect=probe):
         partial=ImagePreparationInstallation(environ={},config_path=config).availability()
         assert partial['status']=='partial' and 'rembg' in partial['routes']['rembg-u2net-cpu']['reason']
     config.write_text('{broken')

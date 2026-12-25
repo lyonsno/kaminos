@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 // This tiny shader expression is scalar/component-wise JS-compatible. Execute
 // each velocity component's actual expression; this is not GPU conformance.
 const start=source.indexOf('fn openWorldAmbient('),bodyStart=source.indexOf('{',start);

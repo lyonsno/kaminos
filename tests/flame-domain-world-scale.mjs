@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { flamePoseToDomain, flamePoseInDomain, flamePoseFromImmersedControls,
   immersedControlsForFlamePose, defaultFlameEmitterPose } from '../src/scene-flame-emitter.mjs';
-import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
 const source={...defaultFlameEmitterPose(),position:[3,2,0],scale:[1.5,1.5,1.5]};
 const translation=[1,0,0],scale=2;
 const local=flamePoseToDomain(source,translation,scale);

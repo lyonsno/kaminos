@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
-import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SOURCE} from '../src/local-liquid-setup.mjs';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const lighting = readFileSync(new URL('../src/scene-lighting-graph.mjs', import.meta.url), 'utf8');
 const editTools = readFileSync(new URL('../src/scene-placement-tools.mjs', import.meta.url), 'utf8');
-const persistence = readFileSync(new URL('../scene-persistence-core.js', import.meta.url), 'utf8');
+const persistence = readFileSync(new URL('../src/scene-persistence-core.js', import.meta.url), 'utf8');
 
 test('viewport modal edits read and write the same scene-object pose that save serializes', () => {
   assert.match(html, /import \{ installScenePlacementTools \} from '\.\/src\/scene-placement-tools\.mjs'/);

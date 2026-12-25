@@ -2,7 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {registerHooks} from 'node:module';
 import * as THREE from '../lib/three.webgpu.js';
 import {createSceneLightingGraph} from '../src/scene-lighting-graph.mjs';
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from '../src/scene-persistence-core.js';
 import {defaultLocalLiquidSetup,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
 import {createLocalLiquidEmitterSceneRecord} from '../src/local-liquid-scene-object.mjs';
 import {resolveAuthoredWaterSampling,describeAuthoredWaterDrop} from '../src/authored-water-drop.mjs';

@@ -29,7 +29,7 @@ from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode
 
 PORT = 8090
 ROOT = Path(__file__).parent.resolve()
-_scene_catalogue_spec = importlib.util.spec_from_file_location("kaminos_scene_catalogue", ROOT / "scene_catalogue.py")
+_scene_catalogue_spec = importlib.util.spec_from_file_location("kaminos_scene_catalogue", ROOT / "server/scene_catalogue.py")
 _scene_catalogue_module = importlib.util.module_from_spec(_scene_catalogue_spec)
 _scene_catalogue_spec.loader.exec_module(_scene_catalogue_module)
 SceneCatalogue = _scene_catalogue_module.SceneCatalogue
@@ -39,11 +39,11 @@ _VANTAGE_LOCK = threading.Lock()
 
 def vantage_bridge():
     """The agent vantage relay module and its one broker, loaded on first use
-    from beside this file so importing serve.py by path needs no sys.path."""
+    from the server directory so importing serve.py by path needs no sys.path."""
     global _VANTAGE
     with _VANTAGE_LOCK:
         if _VANTAGE is None:
-            spec = importlib.util.spec_from_file_location("kaminos_agent_vantage_bridge", ROOT / "agent_vantage_bridge.py")
+            spec = importlib.util.spec_from_file_location("kaminos_agent_vantage_bridge", ROOT / "server/agent_vantage_bridge.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             _VANTAGE = (module, module.VantageBroker())
@@ -55,12 +55,12 @@ _NOTES_LOCK = threading.Lock()
 
 
 def notes_http():
-    """Kaminos notes (kaminos_notes.py, docs/notes.md), loaded from beside this
-    file on first use. Every server on the machine shares one notes log."""
+    """Kaminos notes (server/kaminos_notes.py, docs/notes.md), loaded on first
+    use. Every server on the machine shares one notes log."""
     global _NOTES
     with _NOTES_LOCK:
         if _NOTES is None:
-            spec = importlib.util.spec_from_file_location("kaminos_notes", ROOT / "kaminos_notes.py")
+            spec = importlib.util.spec_from_file_location("kaminos_notes", ROOT / "server/kaminos_notes.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             log = module.NotesLog(module.default_root(), page_author=module.default_page_author())
@@ -142,7 +142,7 @@ def sf3d_source_admission():
 
 
 VOLUME_CAPTURE_DIR = ROOT / "artifacts" / "volume-captures"
-VOLUME_SETTINGS_PRESET_SCHEMA_PATH = ROOT / "volume-settings-preset-schema-v2.json"
+VOLUME_SETTINGS_PRESET_SCHEMA_PATH = ROOT / "schemas/volume-settings-preset-schema-v2.json"
 VOLUME_SETTINGS_STORE_DEFAULT = Path(os.environ.get(
     "KAMINOS_VOLUME_SETTINGS_STORE",
     os.path.expanduser("~/.local/share/kaminos/volume-settings-presets"),
@@ -2656,11 +2656,11 @@ KAMINOS_IMAGE_PREPARATION_DIR = Path(os.environ.get('KAMINOS_IMAGE_PREPARATION_D
     str(KAMINOS_ASSETS_DIR / 'images' / 'prepared'))).expanduser().resolve()
 # The server owns model resolution. Installed packages live outside checkouts;
 # explicit invocation overrides remain scoped to this process.
-_model_spec = importlib.util.spec_from_file_location('kaminos_model_installations', ROOT / 'model_installations.py')
+_model_spec = importlib.util.spec_from_file_location('kaminos_model_installations', ROOT / 'server/model_installations.py')
 _model_installations = importlib.util.module_from_spec(_model_spec)
 _model_spec.loader.exec_module(_model_installations)
 MODEL_INSTALLATIONS = _model_installations.ModelInstallations()
-_preparation_spec = importlib.util.spec_from_file_location('kaminos_image_preparation_installation', ROOT / 'image_preparation_installation.py')
+_preparation_spec = importlib.util.spec_from_file_location('kaminos_image_preparation_installation', ROOT / 'server/image_preparation_installation.py')
 _preparation_module = importlib.util.module_from_spec(_preparation_spec)
 _preparation_spec.loader.exec_module(_preparation_module)
 IMAGE_PREPARATION_INSTALLATION = _preparation_module.ImagePreparationInstallation()
@@ -3022,7 +3022,7 @@ def read_mesh_lod_set(source):
 
 
 def _validate_mesh_beauty_catalog(data, name):
-    from mesh_lod_textures import validate_beauty_catalog
+    from server.mesh_lod_textures import validate_beauty_catalog
     try:
         validate_beauty_catalog(data)
     except ValueError as error:
@@ -3076,7 +3076,7 @@ def save_mesh_lod_level(payload):
     if level['sha256'] == source:
         raise ValueError('A mesh cannot be its own level')
     if 'error' in level:
-        from mesh_lod_textures import valid_relative_error
+        from server.mesh_lod_textures import valid_relative_error
         if not valid_relative_error(level['error']):
             raise ValueError('Level error needs finite non-negative relative max, p95 and mean')
     root = Path(BROWSE_ROOTS['generated-meshes']).resolve()
@@ -3181,7 +3181,7 @@ def mesh_lod_targets_missing(sha):
 
 
 def mesh_lod_preparation_status(source, glb_bytes=None):
-    from mesh_lod_preparation import source_description, preparation_status
+    from server.mesh_lod_preparation import source_description, preparation_status
     record = read_mesh_lod_set(source)
     if glb_bytes is None:
         glb_bytes = _generated_mesh_path_for_sha(Path(BROWSE_ROOTS['generated-meshes']).resolve(), record['source'])
@@ -3315,7 +3315,7 @@ def mesh_lod_prepare_persisted_state(sha):
 
 def submit_mesh_lod_prepare(sha, server_port=None, *, server_url=None, retry=False):
     """Shared queued intake for mesh arrival and offline library upgrades."""
-    from mesh_lod_preparation import PROFILE
+    from server.mesh_lod_preparation import PROFILE
     root = Path(BROWSE_ROOTS['generated-meshes']).resolve()
     sha = _resolve_generated_mesh_source(sha)
     directory = root / '.lod-prepare-reports' / sha
@@ -4464,7 +4464,7 @@ def prepare_authoring_image(content, *, source, name, expected_sha256):
         raise ValueError('Original image digest does not match the requested input')
     original=ingest_image_asset(name,content)
     executable,model=IMAGE_PREPARATION_INSTALLATION.command()
-    completed=subprocess.run([executable,str(ROOT/'authoring_image_preparation.py'),'--store',str(KAMINOS_IMAGE_PREPARATION_DIR),'--model',str(model)],input=content,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    completed=subprocess.run([executable,str(ROOT/'server/authoring_image_preparation.py'),'--store',str(KAMINOS_IMAGE_PREPARATION_DIR),'--model',str(model)],input=content,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     try: value=json.loads(completed.stdout)
     except (ValueError,UnicodeDecodeError) as error:
         raise RuntimeError('Image preparation runtime did not return a report: '+completed.stderr.decode(errors='replace')) from error
@@ -4479,7 +4479,7 @@ def prepare_authoring_image(content, *, source, name, expected_sha256):
 
 
 def authoring_asset_catalog(collection):
-    from authoring_asset_catalog import read_catalog
+    from server.authoring_asset_catalog import read_catalog
     return read_catalog(collection, roots=BROWSE_ROOTS,
         image_entries=lambda: list_asset_entries(kind='image'),
         origins=read_mesh_generation_origins, levels=mesh_lod_level_index,
@@ -4563,6 +4563,15 @@ _FLAT_MODULE_DEFAULT_EXPORTS = {
     "scene-reflections.mjs", "scene-surface-lighting.mjs",
 }
 
+# Keep saved page URLs and the synchronous startup guard usable in older
+# Workbench pages. The guard is a classic script and cannot use ESM forwarding.
+_FLAT_STATIC_FILES = {
+    "startup-veil-guard.js": "src",
+    "asset-visibility-holds.json": "server",
+    "volume-settings-preset-schema-v1.json": "schemas",
+    "volume-settings-preset-schema-v2.json": "schemas",
+}
+
 
 class KaminosHandler(http.server.SimpleHTTPRequestHandler):
     def handle_one_request(self):
@@ -4617,8 +4626,8 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         if self.refuse_sf3d_source(self.translate_path(self.path)):
             return None
         request = urlparse(self.path)
-        flat_module = re.fullmatch(r"/([\w.-]+\.mjs)", request.path)
-        if flat_module:
+        flat_module = re.fullmatch(r"/([\w.-]+\.m?js)", request.path)
+        if flat_module and flat_module[1] not in _FLAT_STATIC_FILES:
             name = flat_module[1]
             if not (ROOT / name).exists() and (ROOT / "src" / name).is_file():
                 target = "/src/" + name + ("?" + request.query if request.query else "")
@@ -4633,6 +4642,12 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         parsed = urlparse(path)
+        flat = re.fullmatch(r"/([\w.-]+)", parsed.path)
+        if flat:
+            name = flat[1]
+            directory = _FLAT_STATIC_FILES.get(name) or {".html": "pages", ".css": "src"}.get(Path(name).suffix)
+            if directory and not (ROOT / name).exists():
+                return str(ROOT / directory / name)
         packet_root = MODEL_INSTALLATIONS.root('sam3')
         if parsed.path.startswith('/sam3-packet/') and packet_root:
             from urllib.parse import unquote
@@ -4712,7 +4727,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
         if self.mounted_package(parsed.path):
             return self.send_klein_weight(parsed.path)
         if parsed.path == "/api/workbench-experiments":
-            from workbench_experiments import discover_experiments, experiment_catalogue
+            from server.workbench_experiments import discover_experiments, experiment_catalogue
             try:
                 modules = discover_experiments(ROOT, os.environ.get("KAMINOS_EXPERIMENTS_DIR", "experiments"))
                 self.send_json({"modules": modules, "experiments": experiment_catalogue(ROOT, modules), "source": volume_settings_server_source()})
@@ -4902,7 +4917,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
     def handle_preferences(self, write=False):
         if write and not self._vantage_allowed():
             return self.send_json({"error": "Preferences writes require this server’s local origin"}, 403)
-        from user_preferences import read_preferences, write_preferences, PreferencesConflict
+        from server.user_preferences import read_preferences, write_preferences, PreferencesConflict
         try:
             if write:
                 if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
@@ -5692,7 +5707,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
 
     def handle_mesh_lod_textures_register(self):
         import struct
-        from mesh_lod_textures import save_texture_set
+        from server.mesh_lod_textures import save_texture_set
         try:
             length = int(self.headers.get('Content-Length', 0))
             payload = json.loads(self.rfile.read(length))
@@ -5719,7 +5734,7 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({'error': str(error), 'phase': 'mesh-lods'}, 500)
 
     def handle_trellis_history(self, params=None, write=False):
-        import trellis_history
+        from server import trellis_history
         try:
             if write:
                 length = int(self.headers.get('Content-Length', 0))

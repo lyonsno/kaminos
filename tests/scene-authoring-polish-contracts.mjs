@@ -3,7 +3,7 @@ import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { BURNER_DEFAULTS, normalizeBurner } from '../src/annular-burner.mjs';
-import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
 
 const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const lightingSource = readFileSync(new URL('../src/scene-lighting-graph.mjs', import.meta.url), 'utf8');

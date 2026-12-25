@@ -1,4 +1,4 @@
-import {createKaminosVolumePrototype} from '../volume-core.js';
+import {createKaminosVolumePrototype} from './volume-core.js';
 import {checkedFireUnitRecord,checkedFireUnitPose,fireUnitFrame,fireUnitFineFrame,moveLinkedFireEmitter} from './fire-unit-record.mjs';
 import {resolveWorldRegions} from './volume-region-controls.mjs';
 import {FineCoverageController,checkedFineCoverageOptions} from './volume-fine-coverage.mjs';

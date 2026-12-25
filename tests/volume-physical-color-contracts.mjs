@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as color from '../volume-core.js';
+import * as color from '../src/volume-core.js';
 
 assert.equal(typeof color.blackbodyXYZ, 'function', 'Boundary Fire exposes the Planck/CIE reference');
 // CIE standard illuminant A chromaticity (2856 K Planckian source).
@@ -35,7 +35,7 @@ const input = [0.1, 0.02, 0.005];
 const decoded = color.displayPhysicalRGB(input, 0, 0.6).map(color.srgbToLinear);
 input.forEach((v, i) => assert.ok(Math.abs(v - decoded[i]) < 1e-7, 'sub-knee in-gamut radiance is unchanged'));
 console.log('physical color reference, LUT accuracy, and display contracts passed');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url)));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url)));
 // mode, temperature and spread were retired with the legacy material laws (2026-10-18).
 for (const key of ['thermal', 'clean', 'exposure', 'knee', 'white', 'smoke-extinction', 'smoke-albedo', 'ambient']) {
   const descriptor = schema.controls.find(c => c.key === `volume-physical-${key}`);

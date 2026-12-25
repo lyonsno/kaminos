@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {resolveImmersedSourceConfig, immersedSourceUniformValues, immersedSourceWeights} from '../volume-core.js';
+import {resolveImmersedSourceConfig, immersedSourceUniformValues, immersedSourceWeights} from '../src/volume-core.js';
 const config=resolveImmersedSourceConfig({emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureSolverIterations:12,projection:1,immersedCentreX:.5,immersedCentreY:-.5,immersedCentreZ:0,immersedRadius:.2},{grid:64,gridHeight:128});
 assert.equal(config.effective.admitted,true);
 const original=immersedSourceUniformValues(config);

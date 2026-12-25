@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /function setForegroundOpportunityRequester\(/, 'ordinary renderer must expose its own frame-service connection');
 const wrapper = core.slice(core.indexOf('  function setSceneLightingRebuildPending('), core.indexOf('  function renderOrdinaryFrame('));
 let scheduled = [], submitted = [], executions = 0;

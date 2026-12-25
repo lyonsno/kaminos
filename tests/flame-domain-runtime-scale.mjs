@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const method=source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/,'');
 const transform={translate:[0,0,0],scale:1};let rebuilds=0;
 const context={pendingDomainRemap:null,structuredClone,updateAnalyticEmitterDebug(){},assertIntegralSourceEditable(){},invalidateIntegralReconstruction(){},followingDomain:null,productFrameOwner:'prototype',productTransform:transform,volumePrimitives:[],normalizePrimitiveRecord:x=>x,publishVolumePrimitiveState(){},getPrimitiveSource(){},device:{},gridSize:32,rebuildFluidState(){rebuilds++;},writeLiquidFireContactParams(){}};

@@ -12,7 +12,7 @@ test('Quality exposes the marcher, continuous tolerance and optional GPU telemet
     assert.equal(fields.filter(([field])=>field===id).length,1,id+' has a contextual control');
 });
 test('marcher settings persist as additive renderer controls, preserving the numerical default',()=>{
-  const schema=JSON.parse(fs.readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+  const schema=JSON.parse(fs.readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
   const controls=new Map(schema.rendererControls.map(control=>[control.key,control]));
   const allowed=controls.get('volume-raymarch-mode').allowedValues;
   for(const mode of ['numerical','fixed','budgeted','joins','history'])assert.ok(allowed.includes(mode),mode);

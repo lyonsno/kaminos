@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 // Execute the production allocation block. This recording device proves which
 // factories run, independently of the native shader/output witness.
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const start=source.indexOf('    const renderPipelineConstants =');
 const end=source.indexOf('    ensureOpticalTraceBuffers();',start);
 assert.ok(start>=0&&end>start);

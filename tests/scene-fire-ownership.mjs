@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:`vsp-${'a'.repeat(64)}`,stationary:true},lightGainStops:0,route:{volume_light_field:'1'}};
 const source={id:'flame-emitter',type:'flame-emitter',source:'kaminos:analytic-flame',transform:{position:[0,-.76,0],rotation:[0,0,0],scale:[1,1,1]}};
 const descriptor=value=>({value,rawValue:String(value)});

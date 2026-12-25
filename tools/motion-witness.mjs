@@ -17,7 +17,7 @@ import {
   buildMotionTrackHarness,
   buildMotionWitnessTimeline,
   generatedPoseTemporalClipById,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
 
 const leveling = { storedQuaternion: [0.0858, 0, 0, 0.9963], leveledQuaternion: [0, 0, 0, 1], tiltDeg: 9.85 };
 const glb = (extra = {}) => ({

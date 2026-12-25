@@ -10,7 +10,7 @@ import {
   planSceneRestore,
   sceneDocumentIsLoadable,
   sceneObjectToLegacyModel,
-} from '../scene-persistence-core.js';
+} from '../src/scene-persistence-core.js';
 
 const volumePrimitives = {
   schema: 'kaminos.volume-primitives.v0',

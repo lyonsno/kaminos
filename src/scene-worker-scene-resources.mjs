@@ -16,7 +16,7 @@ import {createSimFrameCoordinator} from './mls-juice-contract.mjs';
 import {createWorkingScene} from './working-scene.mjs';
 import {createAuthoredSceneRuntime,restoreAuthoredSceneRecord} from './scene-authored-runtime.mjs';
 import {createSceneWorkerAuthoring} from './scene-worker-authoring.mjs';
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from './scene-persistence-core.js';
 import {savedSceneLocation} from './scene-authoring.mjs';
 import {createSceneDocumentApplication} from './scene-document-application.mjs';
 import {createSceneGltfLoaderClass} from './scene-gltf-loader.mjs';

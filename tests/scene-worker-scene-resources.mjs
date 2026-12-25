@@ -723,7 +723,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
   const inlet=await add('water-emitter');assert.equal(water[0].id,inlet.objectId);
   await call('undo');assert.equal(disposed,1);assert.equal(active,true);await call('redo');
   const save=await call('save',{camera:view,saveAs:true,name:'authored'});
-  const {planSceneRestore}=await import('../scene-persistence-core.js');
+  const {planSceneRestore}=await import('../src/scene-persistence-core.js');
   const plan=planSceneRestore(save.document);
   savedDocument=save.document;
   assert.equal(plan.composition.flame.presetId,presetId);
@@ -754,7 +754,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
   assert.deepEqual(scene.objects.map(o=>o.id),[cube,inlet]);
   const dry=await run('remove',{id:inlet});assert.equal(dry.ui.fields.length,0);
   const cleared=await run('save',{camera:view,saveAs:true,name:'cleared'});
-  const {planSceneRestore}=await import('../scene-persistence-core.js');
+  const {planSceneRestore}=await import('../src/scene-persistence-core.js');
   const empty=planSceneRestore(cleared.document);
   assert.ok(!empty.composition&&!empty.localLiquid);assert.deepEqual(empty.objects.map(o=>o.id),[cube]);
   await run('undo');assert.equal(water[0].id,inlet);

@@ -10,7 +10,7 @@ import {
 } from '../node_modules/@kaminos/fluid-webgpu/node_modules/@kaminos/fluid-contracts/index.js';
 
 const root = new URL('..', import.meta.url).pathname;
-const webgpuCore = await import(`${root}/finger-fluid-webgpu-core.js`);
+const webgpuCore = await import(`${root}/src/finger-fluid-webgpu-core.js`);
 
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {

@@ -5,7 +5,7 @@ import {
   KAMINOS_FINGER_FLUID_ANALYTIC_SUPPORT_CONTACT_ROUTE as SUPPORT,
   KAMINOS_FINGER_FLUID_LOCAL_HOST_FRAME_ROUTE as ROUTE,
   KAMINOS_FINGER_FLUID_LOCAL_HOST_FRAME_SCHEMA as FRAME_SCHEMA,
-} from '../finger-fluid-webgpu-core.js';
+} from './finger-fluid-webgpu-core.js';
 import {createLocalLiquidScenePasses} from './local-liquid-scene-passes.mjs';
 
 function cameraFrame(camera, width, height, generation) {

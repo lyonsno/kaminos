@@ -3,7 +3,7 @@ import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const core=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8'),html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const core=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8'),html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const method=core.match(/    async sampleSceneCollisionMask\([\s\S]*?\n    },/)[0].replace(/,$/,'');
 const state={sceneCollision:{requested:true,effective:'mesh-voxel-solid',backend:'gpu',reason:null,validation:'gpu-resident-unread',members:[]}};
 const context={state,emitStatus(){},sceneSolidRevisionKey:'initial',sceneSolidGpu:{snapshot:async()=>({valid:false,cells:new Uint8Array(1),counts:[0],members:[]})},gridSize:1,gridHeight:1,structuredClone,analyticEmitterDescriptor:null,analyticEmitterDispatch:{},countEmitterChemicalSupport:()=>({})};

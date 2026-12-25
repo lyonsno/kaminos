@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildSceneDocument, planSceneRestore, sceneDocumentIsLoadable } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore, sceneDocumentIsLoadable } from '../src/scene-persistence-core.js';
 
 const composition = {
   schema: 'kaminos.stationary-flame-composition.v1',

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 function fixture({ active = false, initialized = false } = {}) {
-  const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
   const start = source.indexOf('    setSceneCompositionPresentation(value) {');
   assert.ok(start >= 0, 'the ordinary volume must support adopting scene alpha without replacing the scene');
   const end = source.indexOf('    async setActive(', start);

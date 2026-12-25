@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import serve
 
-schema = json.loads((ROOT / "volume-settings-preset-schema-v2.json").read_text())
+schema = json.loads((ROOT / "schemas/volume-settings-preset-schema-v2.json").read_text())
 retired = {descriptor["key"]: descriptor for descriptor in schema["retiredControls"]}
 
 

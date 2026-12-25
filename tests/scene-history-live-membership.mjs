@@ -8,7 +8,7 @@ import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits,checkedPose} from '../src/scene-edit-session.mjs';
 import {checkedSelection} from '../src/scene-selection.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
-import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){
  const workingScene=createWorkingScene(),scene=new THREE.Scene(),disposed=[],loaded=[];

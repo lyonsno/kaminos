@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import {
   validateFingerFluidAnalyticCarrierWitnessReport,
-} from '../finger-fluid-analytic-carrier-witness-contract.js';
+} from '../src/finger-fluid-analytic-carrier-witness-contract.js';
 
 const witnessSource = await readFile(
   new URL('../tools/finger-fluid-analytic-carrier-witness.mjs', import.meta.url),
@@ -63,7 +63,7 @@ const baseReport = {
   effectiveUrl: 'http://127.0.0.1:48220/index.html?kaminos_finger_fluid_bench=1',
   servedSourceIdentity: {
     'index.html': { exactLocalMatch: true },
-    'finger-fluid-webgpu-core.js': { exactLocalMatch: true },
+    'src/finger-fluid-webgpu-core.js': { exactLocalMatch: true },
   },
   backend: {
     solver: 'webgpu_compute',

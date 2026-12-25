@@ -64,7 +64,7 @@ export function prepareSceneWorkerFireSettings(saved,{schema,definitions,mapping
 export function createSceneWorkerFireSettingsLoader({definitions,mappingOptions,fetch:request=globalThis.fetch}={}){
  let canonicalSchema=null,schemaPromise=null;const receipts=new Map();
  const schema=()=>schemaPromise??=(async()=>{
-  const response=await request('/volume-settings-preset-schema-v2.json',{cache:'no-store'});
+  const response=await request('/schemas/volume-settings-preset-schema-v2.json',{cache:'no-store'});
   if(!response.ok)throw Error('Fire settings schema lookup failed');return canonicalSchema=await response.json();
  })().catch(error=>{schemaPromise=null;throw error;});
  async function readReceipt(presetRef,canonical,context){

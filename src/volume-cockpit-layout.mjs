@@ -1111,7 +1111,7 @@ class VolumeCockpitLayoutEditor {
 export async function initializeVolumeCockpitLayout({
   documentRef = document,
   fetchImpl = fetch,
-  schemaUrl = '/volume-settings-preset-schema-v2.json',
+  schemaUrl = '/schemas/volume-settings-preset-schema-v2.json',
   onPhase = () => {},
 } = {}) {
   onPhase('schema-fetch');

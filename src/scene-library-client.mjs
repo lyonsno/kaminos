@@ -1,4 +1,4 @@
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from './scene-persistence-core.js';
 
 async function responseJSON(request,url,options){
  const response=await request(url,options),value=await response.json();

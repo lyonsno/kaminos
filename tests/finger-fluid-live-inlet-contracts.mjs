@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const fluid = await import('../finger-fluid-webgpu-core.js');
+const fluid = await import('../src/finger-fluid-webgpu-core.js');
 const {
   KAMINOS_FINGER_FLUID_LIVE_INLET_CONTRACT,
   KAMINOS_FINGER_FLUID_LIVE_INLET_AGE_CONTRACT,
@@ -23,7 +23,7 @@ const {
   validateFingerFluidLiveInletRuntimeReceipt,
 } = fluid;
 
-const source = readFileSync(new URL('../finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const benchSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const witnessSource = readFileSync(new URL('../tools/finger-fluid-truth-witness.mjs', import.meta.url), 'utf8');
 
