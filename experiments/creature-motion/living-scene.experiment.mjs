@@ -26,7 +26,30 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  const actors=new Map(),pending=new Set(),sourceCache=new Map(),skinCache=new Map(),zones=new Map();
  const encounters=inputs.encounters?createEncounterWorld(inputs.encounters):null;
  const frameCallbacks=new Set();let frameSession=null,stopFrame=null,bodyGuide=null;
- const onCreatureFrame=fn=>{frameCallbacks.add(fn);if(!stopFrame)stopFrame=frameSession.onFrame(frame=>{try{const observation=encounters.beginStep();for(const callback of [...frameCallbacks])callback({...frame,observation});encounters.finishStep();refreshBodyGuide();}catch(error){for(const row of actors.values())row.entry.operations.pause();throw error;}});return()=>{frameCallbacks.delete(fn);if(!frameCallbacks.size){stopFrame?.();stopFrame=null;}};};
+ // A physical step can only hand off a goal after the coupled solve. Give
+ // delayed frames another steering opportunity each motor response interval.
+ function physicalParts(seconds){
+  if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');
+  const parts=inputs.encounters?.response==='physical'?Math.max(1,Math.ceil(seconds/.08)):1;
+  if(!Number.isSafeInteger(parts))throw Error('Encounter interval exceeds clock resolution');
+  return parts;
+ }
+ const onCreatureFrame=fn=>{
+  frameCallbacks.add(fn);
+  if(!stopFrame)stopFrame=frameSession.onFrame(frame=>{
+   try{
+    const parts=physicalParts(frame.deltaSeconds),deltaSeconds=frame.deltaSeconds/parts;
+    for(let i=0;i<parts;i++){
+     const observation=encounters.beginStep();
+     const timestampMs=frame.timestampMs==null?frame.timestampMs:frame.timestampMs-(parts-1-i)*deltaSeconds*1000;
+     for(const callback of [...frameCallbacks])callback({...frame,deltaSeconds,timestampMs,observation});
+     encounters.finishStep(i>0);
+    }
+    refreshBodyGuide();
+   }catch(error){for(const row of actors.values())row.entry.operations.pause();throw error;}
+  });
+  return ()=>{frameCallbacks.delete(fn);if(!frameCallbacks.size){stopFrame?.();stopFrame=null;}};
+ };
  if(encounters)frameSession=await host.scene.open();
  function refreshBodyGuide(){
   if(!bodyGuide?.visible)return;const shapes=encounters.read().physics?.shapes??[];
@@ -109,7 +132,16 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   },
   contactBodies:async({visible}={})=>{if(!encounters||typeof visible!=='boolean')throw Error('Encounter bodies require boolean visibility');if(!bodyGuide){bodyGuide=new THREE.Group();bodyGuide.name='Physical contact bodies';bodyGuide.userData.kaminosEditorOnly=true;await frameSession.attach(bodyGuide,{owned:true,metadata:{fileName:bodyGuide.name}});}bodyGuide.visible=visible;refreshBodyGuide();frameSession.redraw();return read();},
   avoidance:({enabled}={})=>{if(!encounters)throw Error('This room has no encounter settings');encounters.setAvoidance(enabled);sceneControls?.avoidance&&(sceneControls.avoidance.checked=enabled);return read();},
-  advance:async({seconds}={})=>{if(running)throw Error('Pause scene before exact encounter advance');if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');const observation=encounters?.beginStep();for(const row of actors.values())if(row.active&&!row.preview&&row.entry.read().action.kind==='wander')await row.entry.operations.advance({seconds,observation});encounters?.finishStep();refreshBodyGuide();return read();},
+  advance:async({seconds}={})=>{
+   if(running)throw Error('Pause scene before exact encounter advance');
+   const parts=physicalParts(seconds);
+   for(let i=0;i<parts;i++){
+    const observation=encounters?.beginStep();
+    for(const row of actors.values())if(row.active&&!row.preview&&row.entry.read().action.kind==='wander')await row.entry.operations.advance({seconds:seconds/parts,observation});
+    encounters?.finishStep(i>0);
+   }
+   refreshBodyGuide();return read();
+  },
   actor:async({id,operation,input}={})=>{const row=get(id);if(!Object.hasOwn(row.entry.operations,operation))throw Error(`Unknown actor operation: ${operation}`);if(authored&&operation==='action'){if(!['preview','wander'].includes(input?.kind))throw Error('Unknown creature action');return operations.setPreview({id,preview:input.kind==='preview'});}if(authored&&!row.preview){if(operation==='play'||operation==='pause')return operations.setActive({id,active:operation==='play'});if(['replay','seek','mode'].includes(operation))throw Error('Enter explicit motion preview before clip playback');}return row.entry.operations[operation](input);},
   setRunning:({running:value}={})=>serialEdit(async()=>{if(!authored||typeof value!=='boolean')throw Error('Scene behavior requires an explicit running flag');running=value;for(const row of actors.values()){if(!running)row.entry.operations.pause();else await applyGate(row);}refreshAll();record({kind:'living.run',running});return read();}),
   setActive:({id,active:value}={})=>serialEdit(async()=>{if(typeof value!=='boolean')throw Error('Behavior active must be boolean');const row=get(id);row.active=value;await applyGate(row);refreshAll();record({kind:'living.active',id,active:value});return read();}),

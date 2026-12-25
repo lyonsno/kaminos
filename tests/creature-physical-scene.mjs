@@ -107,3 +107,51 @@ for(const blocked of [true,false]){
   assert.equal(room.read().actors[0].state.action.motion.path.segments,blocked?0:1);
  }finally{await room.dispose();}
 }
+
+// Repositioning a stationary neighbor into overlap must separate the bodies
+// without converting the correction into a launch out of the scene.
+for(const parts of [1,10,40]){
+ const inputs=structuredClone(blockedRoomInputs);
+ inputs.actors[1].creature.transform.position[2]=.13;
+ const path=inputs.actors[0].creature.wander.motion.path;
+ path.goal=path.destination=[0,0];
+ const room=await createLivingScene({host,inputs},{loadSources:async()=>data,loadGpuDeformer:async()=>supportFactory});
+ try{
+  let contacts=0;
+  for(let i=0;i<parts;i++){
+   await room.operations.advance({seconds:1/(120*parts)});
+   contacts+=room.read().encounters.physics.contacts.length;
+  }
+  const [x,z]=room.read().actors[0].state.action.motion.path.position;
+  assert.ok(contacts>0&&z<0);
+  assert.ok(Math.hypot(x,z)<=.07,`Overlap ejected a resting animal to ${x},${z}`);
+ }finally{await room.dispose();}
+}
+
+// The rest of a delayed update belongs to the next approach after arrival.
+async function depart(parts,live){
+ const inputs=structuredClone(blockedRoomInputs);
+ inputs.actors.pop();
+ const path=inputs.actors[0].creature.wander.motion.path;
+ path.goal=[0,.052];path.destination=null;
+ const room=await createLivingScene({host,inputs},{loadSources:async()=>data,loadGpuDeformer:async()=>supportFactory});
+ try{
+  if(live)await room.operations.actor({id:'a',operation:'play'});
+  for(let i=0;i<parts;i++){
+   if(live){
+    assert.equal(callbacks.size,1);
+    for(const cb of [...callbacks])cb({deltaSeconds:4/parts,timestampMs:(i+1)*4000/parts});
+   }else await room.operations.advance({seconds:4/parts});
+  }
+  const state=room.read();
+  assert.ok(state.encounters.physics.steps>=4/parts*120-1e-8,'Physical readback must include the whole host interval');
+  return state.actors[0].state.action.motion;
+ }finally{await room.dispose();}
+}
+for(const live of [false,true]){
+ const split=await depart(120,live),delayed=await depart(1,live);
+ assert.equal(delayed.path.segments,1);
+ assert.deepEqual(delayed.path.target,split.path.target);
+ assert.ok(split.elapsed>2&&delayed.elapsed>2,'Arrival swallowed the remainder of the physical clock');
+ assert.ok(Math.hypot(...delayed.path.position.map((x,i)=>x-split.path.position[i]))<.05,'Delay lost more than the arrival radius of travel');
+}

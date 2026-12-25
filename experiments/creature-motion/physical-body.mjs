@@ -1,5 +1,6 @@
 import * as CANNON from '../../node_modules/cannon-es/dist/cannon-es.js';
 
+const motorStep=1/120;
 const v=p=>new CANNON.Vec3(...p),sub=(a,b)=>a.map((x,i)=>x-b[i]);
 const rotate=(p,a)=>[Math.cos(a)*p[0]+Math.sin(a)*p[2],p[1],-Math.sin(a)*p[0]+Math.cos(a)*p[2]];
 function updateCompoundInertia(body){
@@ -18,7 +19,16 @@ export function createPhysicalEncounterWorld(){
  // equation so a moving chest support pushes back before deep penetration.
  const shapeVelocity=new Map(),solveContacts=world.solver.solve;
  world.solver.solve=function(dt,space){
-  for(const c of space.contacts)c.computeB=function(h){
+  for(const c of space.contacts){
+   // Keep the penetration recovery time fixed when refining a step. Cannon
+   // scales its position term as 1/dt, which can launch overlapping bodies
+   // on a short remainder or retry. Keep the actual dt for forces and compliance.
+   c.a*=dt/motorStep;
+   c.computeB=contactRhs;
+  }
+  return solveContacts.call(this,dt,space);
+ };
+ function contactRhs(h){
    // 0.20's equal-shape resolver reverses the bodies while retaining the
    // original si/sj order. Resolve ownership, not positional correspondence.
    const sa=this.si.body===this.bi?this.si:this.sj,sb=this.sj.body===this.bj?this.sj:this.si;
@@ -26,9 +36,7 @@ export function createPhysicalEncounterWorld(){
    const a=this.bi.quaternion.vmult(shapeVelocity.get(sa)??new CANNON.Vec3());
    const b=this.bj.quaternion.vmult(shapeVelocity.get(sb)??new CANNON.Vec3());
    return CANNON.ContactEquation.prototype.computeB.call(this,h)-(1+this.restitution)*this.b*this.ni.dot(b.vsub(a));
-  };
-  return solveContacts.call(this,dt,space);
- };
+ }
  let last={contacts:[],steps:0},disposed=false;
  function acceptedPose(p){const q=p.body.quaternion,yaw=2*Math.atan2(q.y,q.w),r=rotate(sub(p.motion.pivot,p.center),yaw),root=p.body.position.toArray().map((x,i)=>x+r[i]);return {pivot:[...p.motion.pivot],translation:sub(root,p.motion.pivot),angle:-yaw,axis:[0,-1,0]};}
  function solve(rows,commands,seconds){
@@ -64,7 +72,10 @@ export function createPhysicalEncounterWorld(){
    prepared.push({journey:[],row,body,motion,center,velocity,omega,arm,turn,radius,minimum,articulation,offsets,starts:body.shapeOffsets.map(o=>o.clone()),active:Boolean(cmd)});
   }
   world.broadphase.dirty=true;
-  let remaining=seconds,steps=0,interval=1/120;const contacts=[];
+  let remaining=seconds,steps=0,interval=motorStep;const contacts=[];
+  // A moving tip can strike a much smaller stationary neighbor. Resolve
+  // onset at the receiver's scale as well as the moving body's own scale.
+  const spacing=prepared.reduce((r,p)=>Math.min(r,p.minimum),Infinity)*.2;
   while(remaining>1e-12){
    // Resolve angular travel too: no endpoint-only rotation or fixed catch-up
    // cap. Each substep moves the fastest body tip less than 1/5 of a sphere.
@@ -74,7 +85,7 @@ export function createPhysicalEncounterWorld(){
     const linear=Math.max(Math.hypot(v.x-turn.x,v.z-turn.z),Math.hypot(...p.velocity));
     const orbital=Math.max(Math.abs(turn.rate),Math.abs(omega))*Math.hypot(arm[0],arm[2]);
     const speed=linear+orbital+Math.max(Math.abs(body.angularVelocity.y),Math.abs(omega))*p.radius+p.articulation;
-    if(speed>0)h=Math.min(h,p.minimum*.2/speed);
+    if(speed>0)h=Math.min(h,spacing/speed);
    }
    if(!(remaining-h<remaining))throw Error('Physical substep is below clock resolution');
    for(const p of prepared)if(p.active){
@@ -104,8 +115,8 @@ export function createPhysicalEncounterWorld(){
    world.step(h);
    // Contact can accelerate a stationary receiver beyond its pre-solve
    // speed bound. Retry the coupled interval before publishing any of it.
-   if(world.contacts.length&&prepared.some(({body,radius,minimum,articulation})=>
-    h*(body.velocity.length()+Math.abs(body.angularVelocity.y)*radius+articulation)>minimum*.2)){
+   if(world.contacts.length&&prepared.some(({body,radius,articulation})=>
+    h*(body.velocity.length()+Math.abs(body.angularVelocity.y)*radius+articulation)>spacing)){
     for(const p of prepared)if(p.active){
      const b=p.body;
      b.position.copy(b.previousPosition);b.quaternion.copy(b.previousQuaternion);
@@ -114,7 +125,7 @@ export function createPhysicalEncounterWorld(){
     world.time=time;world.stepnumber--;interval=h/2;continue;
    }
    for(const p of prepared)if(p.active)Object.assign(p.turn,p.nextTurn);
-   interval=1/120;remaining=Math.max(0,remaining-h);steps++;
+   interval=motorStep;remaining=Math.max(0,remaining-h);steps++;
    for(const p of prepared)p.journey.push({...acceptedPose(p),seconds:seconds-remaining});
    for(const c of world.contacts){const a=prepared.find(p=>p.body===c.bi),b=prepared.find(p=>p.body===c.bj);contacts.push({a:a.row.id,b:b.row.id,point:c.bi.position.vadd(c.ri).toArray(),normal:c.ni.toArray(),force:c.multiplier});}
   }

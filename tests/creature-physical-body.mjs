@@ -79,7 +79,7 @@ assert.ok(Math.hypot(...passive.map((x,i)=>x-offset[i]))<1e-6,'An idle pivot mus
 function transfer(radius,duration,parts){
  const world=api.createPhysicalEncounterWorld(),small=radius===.004;
  const at=(id,x,z,r)=>({...body(id,x,z),movementCores:[sphere(x,z,r)]});
- let rows=[{...body('walker',0),movementCores:[sphere(1.4,0,.4)]},at('b',1.4,small ? .526 : .65,radius)];
+ let rows=[{...body('walker',0),movementCores:[sphere(1.4,0,.4)]},at('b',1.4,radius<=.02 ? .526 : .65,radius)];
  if(small)rows.push(at('c',1.4,.548,radius));
  let hit=false,secondary=false,maxStep=0;
  for(let i=0;i<parts;i++){
@@ -94,8 +94,13 @@ function transfer(radius,duration,parts){
    hit ||= pair==='b/walker';secondary ||= pair==='b/c';
   }
   const {journey}=out.motions.get('b');
-  let prior=[0,0,0];
-  for(const {translation} of journey){
+  let prior=[0,0,0],time=0;
+  for(const {translation,seconds:elapsed} of journey){
+   // The driven tip travels at most 9 units/s. Allow even a fully elastic
+   // reversal plus separation, while rejecting energy from timestep retries.
+   const speed=Math.hypot(...translation.map((x,j)=>x-prior[j]))/(elapsed-time);
+   assert.ok(speed<27,`Transferred hit ejected the idle body at ${speed} for ${radius} in ${parts} calls`);
+   time=elapsed;
    maxStep=Math.max(maxStep,Math.hypot(...translation.map((x,j)=>x-prior[j])));
    prior=translation;
   }
@@ -107,4 +112,5 @@ function transfer(radius,duration,parts){
  assert.ok(maxStep<=radius*.2+1e-10,`Transferred support moved ${maxStep} in one accepted step, limit ${radius*.2}`);
 }
 transfer(.15,.2,1);
+for(const parts of [1,10,40])transfer(.02,.0584,parts);
 for(const parts of [1,10,40])transfer(.004,.079,parts);
