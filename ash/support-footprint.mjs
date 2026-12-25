@@ -132,20 +132,32 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   function change(cell, delta, closed=0, pressed=false) {
     if (!delta && !closed) return;
-    cell.closed=Math.max(0,cell.closed+closed);
     const wasWet=cell.thickness>0;
     // Bulk outflow takes a well-mixed share of the surviving material.
     if(delta<0 && cell.banks && !pressed){
       const keep=1+delta/cell.thickness;
       for(const bank of cell.banks){
-        bank.weight*=keep;
+        bank.fixed*=keep;
         bank.live*=keep;
+        bank.weight=bank.fixed+bank.live;
         bank.liveClosed*=keep;
         bank.bedClosed*=keep;
         if(bank.bed)for(const [p,amount] of bank.bed)bank.bed.set(p,amount*keep);
       }
     }
-    cell.thickness += delta;
+    if(pressed && cell.banks){
+      // Sum surviving layers directly. Subtracting the large swept bank
+      // from the whole can erase a small deposit across a slot.
+      cell.banks=cell.banks.filter(bank=>bank.weight>0);
+      cell.thickness=cell.closed=0;
+      for(const bank of cell.banks){
+        cell.thickness+=bank.weight;
+        cell.closed+=bank.bedClosed+bank.liveClosed;
+      }
+    }else{
+      cell.thickness+=delta;
+      cell.closed=Math.max(0,cell.closed+closed);
+    }
     if (!measuredContour && cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
       else {
@@ -349,14 +361,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return Math.max(0,limit-cell.thickness)*cellArea(cell);
   }
 
-  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell)) {
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell), target) {
     const area=cellArea(cell);
     if(!area || !volume)return 0;
     const retained=Math.min(volume,capacity);
     if(retained>0){
       const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
       const packed=closed*(retained/volume);
-      rememberLanding(cell,u,v,retained/area,measuredContour,packed);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed,target);
       change(cell,retained/area,packed);
     }
     return retained;
@@ -430,14 +442,14 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const part=measuredContour ? result : pack(cell,cell.thickness,cutDepth,cell.closed);
         if(cleared)part.carried=cell.closed+part.collapsed;
         change(cell,-cutDepth,cleared ? -cell.closed : part.collapsed-part.carried,true);
-        if(cell.banks)cell.banks=cell.banks.filter(bank=>bank.weight>0);
         compacted+=part.collapsed;
         if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
       }
       for(const {cell,part,result} of touched){
         const mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         if(measuredContour){
-          (cell.marks??=[])[part]=cell.thickness || unfilledCut(result.imprint,cell.thickness)>0 ? mark : null;
+          (cell.marks??=[])[part]=!result.expired &&
+            (cell.thickness || unfilledCut(result.imprint,cell.thickness)>0) ? mark : null;
         }else if(cell.thickness)cell.mark=mark;
         else delete cell.mark;
         if(!debits.get(cell)?.removed){

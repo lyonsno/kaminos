@@ -41,44 +41,76 @@ function include(m,u,v,share){
   m.covVV=(1-share)*((m.covVV??0)+share*dv*dv);
 }
 
+function visible(edges,cell,u,v,x,z){
+  return (u===x && v===z) || !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-x,v-z);
+}
+
+function nearest(edges,cell,u,v,sites,live){
+  let best=Infinity,choice;
+  for(const m of sites){
+    if(live!==undefined && Boolean(m.live)!==live)continue;
+    const du=u-m.offsetU,dv=v-m.offsetV,distance=du*du+dv*dv;
+    if(distance>best)continue;
+    if(distance===best && (m.offsetU>choice.offsetU ||
+      (m.offsetU===choice.offsetU && m.offsetV>=choice.offsetV)))continue;
+    if(!visible(edges,cell,u,v,m.offsetU,m.offsetV))continue;
+    best=distance;
+    choice=m;
+  }
+  return choice;
+}
+
+// Only a batch hitting one clipped cell needs to decide which side of a
+// gap owns a grain. Finish that decision before moving any live centroid.
+export function planLandingBanks(hits){
+  const {cell,surface}=hits[0].hit,edges=outline(cell);
+  if(!edges)return;
+  const sites=[];
+  for(const bank of cell.banks??[])if(bank.live){
+    sites.push({offsetU:bank.offsetU,offsetV:bank.offsetV,bank});
+  }
+  const impacts=hits.map(landing=>({
+    offsetU:(landing.hit.x-cell.x)/surface.pitch,offsetV:(landing.hit.z-cell.z)/surface.pitch,
+    landing,blocked:0,
+  }));
+  const fresh=impacts.filter(p=>!nearest(edges,cell,p.offsetU,p.offsetV,sites));
+  // Start with the most separated sites. A tip seeing both banks
+  // must not seed a single lobe across the opening. Only unresolved
+  // impacts need pairwise rays, and the scratch space is linear.
+  for(let i=0;i<fresh.length;i++)for(let j=0;j<i;j++){
+    const a=fresh[i],b=fresh[j];
+    if(!visible(edges,cell,a.offsetU,a.offsetV,b.offsetU,b.offsetV)){
+      a.blocked++;
+      b.blocked++;
+    }
+  }
+  fresh.sort((a,b)=>b.blocked-a.blocked || a.offsetU-b.offsetU || a.offsetV-b.offsetV);
+  for(const {offsetU,offsetV} of fresh){
+    if(!nearest(edges,cell,offsetU,offsetV,sites))sites.push({offsetU,offsetV});
+  }
+  // A new bank behind the gap can be nearer to the tip than an
+  // existing bank. Both compete using their unmodified positions.
+  for(const p of impacts)p.landing.target=nearest(edges,cell,p.offsetU,p.offsetV,sites);
+}
+
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured,closed){
+export function rememberLanding(cell,u,v,layer,measured,closed,target){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
   const edges=outline(cell);
   const banks=cell.banks??=[];
-  // A pressed centroid can identify storage to reuse, never split
-  // connected hits in a new layer. Try the growing lobes first.
-  let bank=banks[0];
-  if(edges){
-    const visible=m=>(u===m.offsetU && v===m.offsetV) ||
-      !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-m.offsetU,v-m.offsetV);
-    // A grain beyond a slot tip may see both sides. Grow the nearest
-    // visible deposit. Break exact ties in receiver coordinates so
-    // reusing storage from an earlier press cannot steer the shower.
-    bank=undefined;
-    let best=Infinity;
-    for(const m of banks){
-      if(bank?.live && !m.live)continue;
-      const du=u-m.offsetU,dv=v-m.offsetV,distance=du*du+dv*dv;
-      if(bank && Boolean(m.live)===Boolean(bank.live)){
-        if(distance>best)continue;
-        if(distance===best && (m.offsetU>bank.offsetU ||
-          (m.offsetU===bank.offsetU && m.offsetV>=bank.offsetV)))continue;
-      }
-      if(!visible(m))continue;
-      best=distance;
-      bank=m;
-    }
-  }
+  // Reuse dormant storage only after choosing the growing footprint.
+  let bank=target ? target.bank : edges ? nearest(edges,cell,u,v,banks,true) : banks[0];
+  if(!bank && edges)bank=nearest(edges,cell,target?.offsetU??u,target?.offsetV??v,banks,false);
   if(!bank){
-    bank={i:cell.i,j:cell.j,weight:0,live:0,liveClosed:0,bedClosed:0};
+    bank={i:cell.i,j:cell.j,weight:0,fixed:0,live:0,liveClosed:0,bedClosed:0};
     banks.push(bank);
   }
-  bank.weight+=layer;
+  if(target)target.bank=bank;
   bank.live+=layer;
+  bank.weight=bank.fixed+bank.live;
   bank.liveClosed+=closed;
   if(bank.live===layer){
     // Start exactly at the impact. Even roundoff from the previous

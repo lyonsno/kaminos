@@ -2170,9 +2170,10 @@ test('a rounded tooth boundary uses the connected metal in the displayed subdivi
 });
 
 test('old deposition order cannot steer a new shower past a slot tip',()=>{
-  const p=platePitch,x=8.75*p,z=4.25*p,d=plateDose,probe=1.377e-8;
+  const p=platePitch,z=4.25*p,d=plateDose,probe=1.377e-8;
   const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
-  function replay(reverse,tip){
+  function replay(reverse,tip,tipX=8.96,delta=0){
+    const x=(tipX<8.5?8.25:8.75)*p;
     const f=createFlumpf({rail:null,poreFraction:.25,receivers:[{id:'plate',pitch:p,minX:0,minZ:0,
       width:17,depth:10,bareMaxY:.25,measuredContour:true,sample}]});
     for(const v of reverse ? [4.78,4.22] : [4.22,4.78]){
@@ -2180,7 +2181,7 @@ test('old deposition order cannot steer a new shower past a slot tip',()=>{
     }
     assert.ok(pressPlate(f,8.5*p,.2504,4.5*p)>0);
     const before=f.column(x,z).y;
-    for(const [u,v] of [[8.5,4.22],[8.5,4.78],[8.96,tip]]){
+    for(const [u,v] of [[8.5+delta,4.22],[8.5,4.78],[tipX,tip]]){
       f.emit({x:u*p,z:v*p,y:.259,vy:-1,volume:d});
     }
     close(f.advance(.01),3*d);
@@ -2203,6 +2204,12 @@ test('old deposition order cannot steer a new shower past a slot tip',()=>{
     close(a.before,b.before);
     assert.ok(a.after>a.before);
     assert.ok(Math.abs(a.after-b.after)<1e-7,JSON.stringify({tip,a,b}));
+    assert.equal(a.falling,b.falling);
+  }
+  for(const u of [8.04,8.96])for(const v of [4.48,4.52]){
+    const a=replay(false,v,u,-1e-6),b=replay(false,v,u,1e-6);
+    assert.ok(a.after>a.before);
+    assert.ok(Math.abs(a.after-b.after)<1e-7,JSON.stringify({u,v,a,b}));
     assert.equal(a.falling,b.falling);
   }
 });
@@ -2274,4 +2281,139 @@ test('adjacent clearing passes retire a pressed bed without losing a real thin l
   f.depositColumn(x+3*p,z,d);
   pressPlate(f,x+3*p,.25,z);
   assert.ok(f.footprints[0].neighbors(7,4).thickness>0);
+});
+
+test('a pair of grains at a slot tip each choose from the same pre-impact centres',()=>{
+  const p=platePitch,d=plateDose;
+  const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
+  for(const tip of [8.04,8.96]){
+    const f=measuredPlate(sample);
+    for(const v of [4.22,4.78])f.depositColumn(8.5*p,v*p,d);
+    for(const v of [4.48,4.52])f.emit({x:tip*p,z:v*p,y:.259,vy:-1,volume:d});
+    close(f.advance(.01),2*d);
+    const banks=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
+    assert.equal(banks.length,2);
+    for(const bank of banks){
+      close(Math.abs(bank.offsetV),.15);
+      close(bank.offsetU,(tip-8.5)/2);
+      close(bank.covVV,.13**2);
+    }
+    close(f.volume(),4*d);
+  }
+});
+
+function workedPlate(sample=()=>.25,poreFraction=.25){
+  return createFlumpf({rail:null,depth:4,poreFraction,floorHistory:true,receivers:[{id:'plate',
+    pitch:platePitch,minX:0,minZ:0,width:17,depth:10,bareMaxY:.25,measuredContour:true,sample}]});
+}
+
+function clearHalf(f,u,v,alongZ=false){
+  const [w,h]=alongZ ? [.24,.14] : [.14,.24];
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(w,.02,h).translate(0,.01,0)));
+  const from=[u*platePitch,.31,v*platePitch],to=[from[0],.25,from[2]];
+  f.sweep(from,to,shoe.radius,shoeSweep(shoe,from,to,0));
+}
+
+test('clearing one corner retires the old bed even when fresh ash survives in the other',()=>{
+  const p=platePitch,d=plateDose,x=7.25*p,z=4.25*p,probe=1.377e-8;
+  function trial(when,pores){
+    const f=workedPlate(undefined,pores),r=f.footprints[0];
+    const fresh=()=>f.depositColumn(7.01*p,4.01*p,d/10);
+    f.depositColumn(7.99*p,4.99*p,d/2);
+    pressPlate(f,7.5*p,.2501,4.5*p);
+    if(when===0)fresh();
+    clearHalf(f,9.5,4.5);
+    if(when===1)fresh();
+    clearHalf(f,7.5,6.5,true);
+    if(when===2)fresh();
+    const cell=r.neighbors(7,4),bank=cell.banks[0];
+    close(bank.live,d/10/(p*p));
+    close(bank.offsetU,-.49);
+    close(bank.offsetV,-.49);
+    close(cell.closed,0);
+    assert.equal(bank.weight,bank.live);
+    f.depositColumn(7.01*p,4.01*p,d);
+    const h=f.column(x,z).y,draw=createSupportPatchSurface();
+    try{
+      draw.update(f);
+      assertDrawnHeight(draw,f,x,z);
+    }finally{draw.dispose();}
+    f.emit({x,z,y:.2612,vy:-1,volume:probe});
+    f.advance(.01);
+    close(f.volume(),1.6*d+probe);
+    assert.ok(!f.parcels.some(q=>q.volume===probe),'exhausted bed changed the next catch');
+    assert.ok(!bank.bed?.size);
+    return h;
+  }
+  for(const pores of [0,.25]){
+    const after=trial(2,pores);
+    close(trial(0,pores),after);
+    close(trial(1,pores),after);
+  }
+});
+
+test('a cleared projecting shoulder cannot tint the next unworked dusting',()=>{
+  const p=platePitch,d=plateDose,z=4.5*p;
+  for(const side of [-1,1]){
+    const f=workedPlate(),r=f.footprints[0],draw=createSupportPatchSurface(),rebuild=createSupportPatchSurface();
+    try{
+      for(let i=0;i<10;i++)f.depositColumn(7.5*p,z,d);
+      pressPlate(f,7.5*p,.2504,z);
+      draw.update(f);
+      for(const dir of [side,-side]){
+        clearHalf(f,7.5+2*dir,4.5);
+        draw.update(f);
+      }
+      assert.equal(r.count,0);
+      f.depositColumn((7.5+side*.75)*p,z,d);
+      const x=(7.5+side*.76)*p,t=4.49*p;
+      for(const renderer of [draw,rebuild]){
+        renderer.update(f);
+        assertDrawnHeight(renderer,f,x,t);
+        const ray=new Raycaster(new Vector3(x,1,t),new Vector3(0,-1,0));
+        const {object,face}=ray.intersectObject(renderer.root,true)[0];
+        const {color,ashCoverage}=object.geometry.attributes;
+        for(const i of [face.a,face.b,face.c]){
+          assert.ok(ashCoverage.getX(i)>0);
+          close(color.getX(i),1);
+        }
+      }
+      assert.equal(r.exposedMark(r.neighbors(7+side,4)),null);
+    }finally{draw.dispose();rebuild.dispose();}
+  }
+});
+
+test('clearing a packed bank preserves independent thin loose stock across a slot',()=>{
+  const p=platePitch,z=4.5*p;
+  for(const depth of [1e-18,5e-18,1e-6]){
+    const f=workedPlate(x=>Math.abs(x/p-8.5)<.1 ? -Infinity : .25);
+    const r=f.footprints[0],cell=r.neighbors(8,4);
+    for(let i=0;i<16;i++)f.depositColumn(8.25*p,z,plateDose);
+    f.depositColumn(8.75*p,z,depth*r.cellArea(cell));
+    const right=cell.banks.find(b=>b.offsetU>0),before=right.weight;
+    clearHalf(f,6.5,4.5);
+    assert.ok(before>0);
+    assert.equal(cell.thickness,before);
+    assert.equal(cell.closed,0);
+    assert.equal(cell.banks.length,1);
+    assert.equal(cell.banks[0],right);
+    assert.equal(r.count,1);
+  }
+});
+
+test('a new bank and a live bank both compete for the simultaneous tip hit',()=>{
+  const p=platePitch,d=plateDose;
+  const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
+  for(const tip of [8.04,8.96])for(const v of [4.22,4.78]){
+    const f=measuredPlate(sample);
+    f.depositColumn(8.5*p,v*p,d);
+    const t=v<4.5?4.52:4.48;
+    for(const [u,z] of [[tip,t],[8.5,9-v]])f.emit({x:u*p,z:z*p,y:.259,vy:-1,volume:d});
+    close(f.advance(.01),2*d);
+    const banks=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
+    assert.equal(banks.length,2);
+    const joined=banks.find(b=>b.covUU>0);
+    close(joined.offsetV,(t+9-v)/2-4.5);
+    close(f.volume(),3*d);
+  }
 });
