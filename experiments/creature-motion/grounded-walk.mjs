@@ -239,8 +239,9 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  }
  function setGroundHeight(next){
   if(!Number.isFinite(next))throw Error('Grounded walk requires an explicit flat support height');
-  const delta=next-groundHeight;if(delta===0)return;groundHeight=next;state.groundHeight=next;
+  const delta=next-groundHeight;if(delta===0)return false;groundHeight=next;state.groundHeight=next;
   for(const leg of legs){leg.ground=next;const foot=state.feet[leg.name];foot.target[1]+=delta;if(foot.anchor)foot.anchor[1]+=delta;if(foot.step){foot.step.start[1]+=delta;foot.step.landing[1]+=delta;}}
+  return true;
  }
  return {advance,frame,restore,setGroundHeight,turnScale,snapshot:()=>structuredClone(state),read:()=>({...structuredClone(state),space:'authored-placement',support:'explicit flat-ground foot targets',bodySeatingOffset:groundHeight-sourceFloor,ground:legs.map(l=>({name:l.name,height:l.ground}))})};
 }

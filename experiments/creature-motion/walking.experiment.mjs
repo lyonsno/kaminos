@@ -171,11 +171,16 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  }
  function syncArea(){
   if(chosenInputs.grounded_walk===true&&(wander||heldWander)){
-   try{
-    const height=groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform());
-    wander?.setGroundHeight(height);
-    heldWander?.setGroundHeight(height);
-   }catch(error){actionError=error.message;unsubscribe();player.pause();return false;}
+   let height;
+   try{height=groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform());}
+   catch(error){actionError=error.message;unsubscribe();player.pause();return false;}
+   heldWander?.setGroundHeight(height);
+   // A paused room has no future tick to apply the translated foot targets.
+   // Present exactly this step, without seeking or taking over the room clock.
+   if(wander?.setGroundHeight(height)&&zoneProvider&&placement.parent&&!disposed){
+    player.represent();
+    refreshGuide();
+   }
   }
   if(!wander)return true;
   if(zoneProvider){try{

@@ -345,3 +345,33 @@ for(const held of [false,true])test('Raising the mounted actor keeps the assigne
   assert.ok(opened.read().actors[0].state.action.motion.elapsed>before.elapsed);
  }finally{await opened.dispose();}
 });
+
+test('A paused vertical edit presents the same planted toes before and after Restore and reopen',async()=>{
+ const {room,scene,reopen}=await groundedRoom();
+ const toes=(r,names)=>r.pose('a',{bones:names}).bones.map(b=>b.matrix.slice(12,15));
+ let saved,names,displayed;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  const initial=room.operations.saveSetup().actors[0].creature.wander.motion;
+  names=Object.entries(initial.grounding.feet).filter(([,f])=>f.stance).map(([name])=>name+'-toe');
+  assert.ok(names.length>0);
+  const before=toes(room,names);
+  scene.getObjectByName('A').position.y+=.25;
+  saved=room.operations.saveSetup();
+  displayed=toes(room,names);
+  await room.invoke('a','restoreMotion');
+  assert.deepEqual(toes(room,names),displayed);
+  assert.equal(saved.actors[0].creature.wander.motion.elapsed,initial.elapsed);
+  assert.equal(room.read().actors[0].state.playback.status,'paused');
+  for(const [i,p] of displayed.entries()){
+   assert.ok(Math.abs(before[i][1])<1e-8,'The fixture must start on the ground');
+   assert.ok(Math.abs(p[1])<1e-8,names[i]+' remained above the floor at '+p[1]);
+  }
+ }finally{await room.dispose();}
+ const opened=await reopen(saved);
+ try{
+  const after=toes(opened,names);
+  for(const [i,p] of after.entries())assert.ok(p.every((x,j)=>Math.abs(x-displayed[i][j])<1e-8));
+ }finally{await opened.dispose();}
+});
