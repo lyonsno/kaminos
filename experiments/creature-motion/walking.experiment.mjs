@@ -74,7 +74,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
  const choices=[...checkRecipeInputs(inputs)];
  const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs)),document=host.controls.document;
- let workspace=null,assigned=null;const sessionChoices=new Map();
+ let workspace=null,assigned=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
  let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
@@ -432,13 +432,19 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    floor:operation('floor',input=>{if(!floor)throw Error('No walking reference floor is mounted');if(typeof input?.visible!=='boolean')throw Error('Reference floor visibility must be boolean');floor.visible=input.visible;session.redraw();return read();}),
   };
   if(inputs.motion_generation){
-   const initialChoice=chosen??{id:'initial',label:data.motion.prompt??'Initial motion',motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
+   const takeLabel=row=>{
+    const {prompt,seed}=row.motion;
+    return [prompt?.trim()||'Retained motion',seed!=null?'seed '+seed:null,row.id.slice(0,8)].filter(Boolean).join(' · ');
+   };
+   const openingRow=await sessionMotions.add(data.motion);
+   const initialChoice=chosen??{id:'initial',label:takeLabel(openingRow),seed:data.motion.seed,motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
    if(!chosen){choices.push(initialChoice);chosen=initialChoice;}assigned=initialChoice;
-   await sessionMotions.add(data.motion);
    const applyRow=async(row,preview)=>{
     if(row.skeletonKey!==skeletonMotionKey(data.motion))throw Error('Motion belongs to another skeleton');
-    let choice=choices.find(c=>c.motion_sha256===row.id);
-    if(!choice){choice={id:row.id,label:row.motion.prompt??'Session motion',motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};choices.push(choice);sessionChoices.set(row.id,choice);}
+    // The file digest includes JSON whitespace. Reuse its verified source
+    // when the shelf returns the same decoded motion under its content ID.
+    let choice=row.id===openingRow.id?initialChoice:choices.find(c=>c.motion_sha256===row.id);
+    if(!choice){choice={id:row.id,label:takeLabel(row),motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};choices.push(choice);}
     const requestId=motionRequest+1,result=await operations.motion({id:choice.id,preview});
     if(result.status==='superseded'||requestId!==motionRequest)return {status:'superseded',effective:read()};
     operations.mode({mode:'source'});operations.replay();return read();
