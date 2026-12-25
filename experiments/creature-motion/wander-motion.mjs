@@ -61,7 +61,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  let feet=null;
  if(grounded||snapshot?.grounding)feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}
- function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1}={}) {
+ function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1,awaitContact=false}={}) {
   if(!Number.isFinite(delta)||delta<0)throw Error('Wander time delta must be finite and nonnegative');
   if(!Number.isFinite(distanceScale)||distanceScale<0||distanceScale>1)throw Error('Travel scale must be in [0,1]');
   if(!Number.isFinite(gaitScale)||gaitScale<0||gaitScale>1)throw Error('Gait scale must be in [0,1]');
@@ -70,7 +70,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   if(direction)path.redirect(direction);
   heldFrame=null;
   if(navigation){
-   path.advance(0,{seconds:delta,maxStepSeconds:1/adapter.fps/4,turnScale:feet?state=>feet.turnScale(state):null,onStep:feet?({from,to,seconds})=>feet.advance(from,to,elapsed,seconds):null,drive:({seconds,walkingFraction})=>{
+   path.advance(0,{seconds:delta,awaitContact,maxStepSeconds:1/adapter.fps/4,turnScale:feet?state=>feet.turnScale(state):null,onStep:feet?({from,to,seconds})=>feet.advance(from,to,elapsed,seconds):null,drive:({seconds,walkingFraction})=>{
     const from=elapsed,to=from+seconds*walkingFraction*distanceScale,before=timing(from).distance;
     const distance=Math.max(0,timing(to).distance-before);
     return {distance,accept(consumed){
@@ -125,7 +125,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   // Never change the pose after contacts have been solved against it. A shove
   // does not accelerate the gait; lost progress slows the following step.
   contactRate=fraction;
-  path.contact(position,direction,start.distance+(proposed.distance-start.distance)*fraction);
+  path.contact(position,direction,start.distance+(proposed.distance-start.distance)*fraction,journey);
   if(feet){
    const changed=Math.hypot(...position.map((x,i)=>x-proposed.position[i]),...direction.map((x,i)=>x-proposed.direction[i]))>64*Number.EPSILON*Math.max(1,...position.map(Math.abs));
    if(journey!==undefined){

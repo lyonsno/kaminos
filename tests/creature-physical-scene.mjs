@@ -68,13 +68,42 @@ try{
  assert.ok(plateauRoom.read().actors[0].state.action.motion.elapsed>3/30,'PHYSICAL-03: unobstructed motion must advance beyond its stationary source interval');
 }finally{await plateauRoom.dispose();}
 
-const blockedRoom=await createLivingScene({host,inputs:{encounters:recipe.encounters,actors:[
+const blockedRoomInputs={encounters:recipe.encounters,actors:[
  {id:'a',label:'A',creature:{...recipe.actors[0].creature,...straightJourney,deformation:'gpu'}},
  {id:'b',label:'B',creature:{...recipe.actors[0].creature,action:'preview',deformation:'gpu',transform:{position:[0,0,.2],quaternion:[0,0,0,1],scale:[1,1,1]}}}
-]}},{loadSources:async()=>data,loadGpuDeformer:async()=>supportFactory});
+]};
+const blockedRoom=await createLivingScene({host,inputs:blockedRoomInputs},{loadSources:async()=>data,loadGpuDeformer:async()=>supportFactory});
 try{
  let contacts=0;
  for(let i=0;i<3;i++){await blockedRoom.operations.advance({seconds:1/30});contacts+=blockedRoom.read().encounters.physics.contacts.length;}
  assert.ok(contacts>0,'Blocked control must actually encounter a physical obstacle');
  assert.ok(blockedRoom.read().actors[0].state.action.motion.elapsed<1/30,'Actual obstruction must slow the gait during contact');
 }finally{await blockedRoom.dispose();}
+
+// The requested stride enters a nearby goal before the physical body can.
+// Do not spend the next destination or its random draw until the body arrives.
+for(const blocked of [true,false]){
+ const inputs=structuredClone(blockedRoomInputs);
+ if(!blocked)inputs.actors.pop();
+ const path=inputs.actors[0].creature.wander.motion.path;
+ path.goal=[0,.052];path.destination=null;
+ const room=await createLivingScene({host,inputs},{loadSources:async()=>data,loadGpuDeformer:async()=>supportFactory});
+ try{
+  let reached=false,contacts=0;
+  for(let i=0;i<8;i++){
+   await room.operations.advance({seconds:1/30});
+   const state=room.read(),pose=state.actors[0].state.action.motion.path;
+   contacts+=state.encounters.physics.contacts.length;
+   reached ||= Math.hypot(pose.position[0],pose.position[1]-path.goal[1])<=pose.navigation.arrivalRadius;
+   if(!i)assert.ok(!reached,'The first accepted stride must fall short');
+   if(!reached){
+    assert.equal(pose.segments,0,'A proposed arrival alone cannot choose a new goal');
+    assert.deepEqual(pose.target,path.goal);
+    assert.equal(state.recipe.actors[0].creature.wander.motion.path.rng,path.rng);
+   }
+  }
+  assert.equal(contacts>0,blocked);
+  assert.equal(reached,!blocked);
+  assert.equal(room.read().actors[0].state.action.motion.path.segments,blocked?0:1);
+ }finally{await room.dispose();}
+}

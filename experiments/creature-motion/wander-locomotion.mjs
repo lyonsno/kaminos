@@ -64,15 +64,19 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
   const delta=goal.map((x,i)=>x-position[i]),error=Math.hypot(...delta)?angle(direction,heading(delta)):0;
   return {position:[...position],direction:[...direction],area:clone(area),...(areas?{zoneId}:{}),target:[...goal],distance:total,segments,status:destination&&arrived()?'arrived':inside(position,area)?'wandering':'returning-to-area',navigation:{kind:'goal-steering',bodyLength,referenceSpeed,maxYawRate,arrivalRadius:arrivalRadius(),phase:destination&&arrived()?'arrived':Math.cos(error)<=0?'turning':'walking'}};
  }
- function advance(distance,{seconds=distance/referenceSpeed,drive=null,onStep=null,turnScale=null,maxStepSeconds=stepSeconds}={}){
+ let pendingArrival=null;
+ function advance(distance,{seconds=distance/referenceSpeed,drive=null,onStep=null,turnScale=null,maxStepSeconds=stepSeconds,awaitContact=false}={}){
   if(!Number.isFinite(distance)||distance<0||!Number.isFinite(seconds)||seconds<0)throw Error('Locomotion needs finite nonnegative distance and time');
   if(!(maxStepSeconds>0)||!Number.isFinite(maxStepSeconds)||drive!==null&&typeof drive!=='function')throw Error('Invalid locomotion integration drive');
+  pendingArrival=awaitContact&&seconds>0&&!destination?{startedInside:arrived()}:null;
   if(!seconds){if(distance)throw Error('Positive locomotion distance requires elapsed time');intent=null;return read();}
   const speed=distance/seconds;let remaining=seconds;
   while(remaining>0){
    const h=Math.min(remaining,stepSeconds,maxStepSeconds);remaining=Math.max(0,remaining-h);
    if(arrived()){
-    if(destination)break;
+    // A physical proposal may brake at this goal but cannot spend a new
+    // selection or turn away before the body has actually reached it.
+    if(destination||pendingArrival)break;
     chooseGoal();segments++;
     // A tiny zone can legitimately offer only already-reached places. Consume
     // this integration interval without inventing travel or retrying forever.
@@ -107,9 +111,16 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
   }
   intent=null;return read();
  }
- function contact(p,d,distance){
+ function contact(p,d,distance,journey){
   if(!pair(p)||!Number.isFinite(distance)||distance<0)throw Error('Invalid accepted locomotion pose');
   const next=heading(d),tolerance=64*Number.EPSILON*Math.max(1,bodyLength,...position.map(Math.abs),...p.map(Math.abs));
+  if(pendingArrival){
+   const reached=point=>separation(point,goal)<=arrivalRadius();
+   if(pendingArrival.startedInside||reached(p)||journey?.some(step=>reached(step.position))){
+    chooseGoal();segments++;
+   }
+   pendingArrival=null;
+  }
   if(separation(position,p)<=tolerance&&separation(direction,next)<=64*Number.EPSILON){total=distance;return read();}
   position=[...p];direction=next;total=distance;return read();
  }

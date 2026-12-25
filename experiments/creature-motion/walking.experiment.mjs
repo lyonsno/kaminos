@@ -212,7 +212,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     if(body.movementCores?.length)nextBody=contactState(wander.frame(wander.read().frame,to));
     return encounterContext.limit({time:frameStamp,body,nextBody,turnOnly,motion:{pivot:pivot.toArray(),translation:end.sub(pivot).toArray(),angle,axis}}).fraction;}};
   }
-  if(encounterContext?.response==='physical')constraint={...constraint,gaitScale:wander.read().contactRate};
+  if(encounterContext?.response==='physical')constraint={...constraint,gaitScale:wander.read().contactRate,awaitContact:physicalSeconds>0};
   const before=wander.snapshot();let state;
   try{state=wander.advance(moving,constraint);}catch(error){resolvedOverlay=null;wander=makeWander({snapshot:before});player.seek(wander.read().frame);throw error;}
   const present=()=>{try{cycle=state.cycle;source.presentation.cycle=cycle;player.seek(state.frame);attention?.positionReticle(placement);if(playing)player.play();}finally{resolvedOverlay=null;}};

@@ -73,3 +73,38 @@ function passiveHit(pivot){
 }
 const passive=passiveHit(0),offset=passiveHit(1.4);
 assert.ok(Math.hypot(...passive.map((x,i)=>x-offset[i]))<1e-6,'An idle pivot must not steer a contact impulse');
+
+// The first impulse can send an idle receiver into a smaller neighbor before
+// the next step. Measure every accepted displacement from the previous pose.
+function transfer(radius,duration,parts){
+ const world=api.createPhysicalEncounterWorld(),small=radius===.004;
+ const at=(id,x,z,r)=>({...body(id,x,z),movementCores:[sphere(x,z,r)]});
+ let rows=[{...body('walker',0),movementCores:[sphere(1.4,0,.4)]},at('b',1.4,small ? .526 : .65,radius)];
+ if(small)rows.push(at('c',1.4,.548,radius));
+ let hit=false,secondary=false,maxStep=0;
+ for(let i=0;i<parts;i++){
+  const seconds=duration/parts;
+  const commands=rows.slice(0,2).map(row=>{
+   const motion={pivot:[row.position[0],0,row.position[1]],translation:[0,0,0],angle:row.id==='walker'?5*seconds:0};
+   return {id:row.id,motion,nextBody:api.moveTorso(row,motion)};
+  });
+  const out=world.solve(rows,commands,seconds);
+  for(const c of out.contacts){
+   const pair=[c.a,c.b].sort().join('/');
+   hit ||= pair==='b/walker';secondary ||= pair==='b/c';
+  }
+  const {journey}=out.motions.get('b');
+  let prior=[0,0,0];
+  for(const {translation} of journey){
+   maxStep=Math.max(maxStep,Math.hypot(...translation.map((x,j)=>x-prior[j])));
+   prior=translation;
+  }
+  assert.ok(Math.abs(journey.at(-1).seconds-seconds)<1e-12);
+  rows=rows.map(r=>api.moveTorso(r,out.motions.get(r.id)));
+ }
+ world.dispose();assert.ok(hit);
+ if(small)assert.ok(secondary,'Transferred motion skipped the second contact');
+ assert.ok(maxStep<=radius*.2+1e-10,`Transferred support moved ${maxStep} in one accepted step, limit ${radius*.2}`);
+}
+transfer(.15,.2,1);
+for(const parts of [1,10,40])transfer(.004,.079,parts);
