@@ -18,6 +18,9 @@ function samplesAt(x,lo,hi){
   }
   return [imprintSide-1];
 }
+// In the gap between an analytic boundary and its rounded position,
+// evaluate the edge of the piece actually drawn at the impact.
+const sampleUV=(t,i)=>Math.max(i/imprintSide,Math.min(t,(i+1)/imprintSide));
 const directions = [...cardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 export const ashRepose = .85;
 export const coatingBlockSide = 8;
@@ -137,6 +140,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       for(const bank of cell.banks){
         bank.weight*=keep;
         bank.live*=keep;
+        bank.liveClosed*=keep;
+        bank.bedClosed*=keep;
         if(bank.bed)for(const [p,amount] of bank.bed)bank.bed.set(p,amount*keep);
       }
     }
@@ -307,11 +312,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       let ashY=baseY;
       if (candidate.thickness || quad.coated) {
         const mark=exposedMark(candidate,face?.part);
-        if(face && mark){
+        if(face && (mark || quad.parts && candidate.marks)){
           const xs=samplesAt(x,p[0],p[3]),zs=samplesAt(z,p[2],p[8]);
           for(const j of zs)for(const i of xs){
-            const limit=remainingCeiling(mark,candidate.thickness,i+j*imprintSide);
-            ashY=Math.max(ashY,cutHeight(face.top,baseY,limit,face));
+            // Component numbers are local to one tooth sample. If its
+            // rounded boundary moved, look up the incident piece there.
+            const edge=quad.parts && (xs.length>1 || zs.length>1 || i!==sub(dx) || j!==sub(dz));
+            const piece=edge ? contourAt(quad.faces,sampleUV(dx,i),sampleUV(dz,j),i,j) : face;
+            if(!piece)continue;
+            const cut=edge ? candidate.marks[piece.part] : mark;
+            const limit=remainingCeiling(cut,candidate.thickness,i+j*imprintSide);
+            ashY=Math.max(ashY,limit===Infinity ? face.top : cutHeight(piece.top,piece.base,limit,piece));
           }
         }else{
           ashY=face ? face.top : coatingHeight(quad,dx,dz,
@@ -345,8 +356,9 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     const retained=Math.min(volume,capacity);
     if(retained>0){
       const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
-      rememberLanding(cell,u,v,retained/area,measuredContour);
-      change(cell,retained/area,closed*(retained/volume));
+      const packed=closed*(retained/volume);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed);
+      change(cell,retained/area,packed);
     }
     return retained;
   }
@@ -402,12 +414,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         }
       }
       // Every collision in the stroke samples the same pre-contact surface.
-      const debits=measuredContour ? measureLandingPress(touched,neighbors,geometry,pitch,ashRepose)
+      const pack=(cell,depth,cut,closed)=>{
+        if(!packingRate || !cut)return {collapsed:0,carried:0};
+        const area=cellArea(cell);
+        return partitionCut(depth*area,cut*area,closed/(depth*area),poreFraction,
+          packingRate(cell.x,cell.z,cell.y,pitch));
+      };
+      const debits=measuredContour ? measureLandingPress(touched,neighbors,geometry,pitch,ashRepose,pack)
         : new Map(touched.map(({cell,result})=>[cell,result]));
       for (const [cell,result] of debits) {
         const area=cellArea(cell), cutDepth=Math.min(cell.thickness,result.removed), volume=cutDepth*area;
-        const part=packingRate ? partitionCut(cell.thickness*area,volume,cell.closed/(cell.thickness*area),poreFraction,
-          packingRate(cell.x,cell.z,cell.y,pitch)) : {collapsed:0,carried:0};
+        const part=measuredContour ? result : pack(cell,cell.thickness,cutDepth,cell.closed);
         change(cell,-cutDepth,part.collapsed-part.carried,true);
         if(cell.banks)cell.banks=cell.banks.filter(bank=>bank.weight>0);
         compacted+=part.collapsed;

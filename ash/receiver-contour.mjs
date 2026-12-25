@@ -220,14 +220,17 @@ export function coatContour(contour,profile){
   });
 }
 
-export function contourAt(triangles,u,v){
+export function contourAt(triangles,u,v,i,j){
   const p={u,v};
   for(const tri of triangles){
     const [a,b,c]=tri;
     const area=signedArea(a,b,c), wa=signedArea(b,c,p)/area, wb=signedArea(c,a,p)/area, wc=1-wa-wb;
-    if(Math.min(wa,wb,wc)>=-1e-9)
+    if(Math.min(wa,wb,wc)>=-1e-9){
+      if(i!==undefined && (Math.max(a.u,b.u,c.u)<=i/imprintSide || Math.min(a.u,b.u,c.u)>=(i+1)/imprintSide ||
+        Math.max(a.v,b.v,c.v)<=j/imprintSide || Math.min(a.v,b.v,c.v)>=(j+1)/imprintSide))continue;
       return {part:tri.part,index:tri.index,u,v,base:a.base*wa+b.base*wb+c.base*wc,
         top:a.top*wa+b.top*wb+c.top*wc,fill:a.fill*wa+b.fill*wb+c.fill*wc};
+    }
   }
   return null;
 }
