@@ -314,7 +314,18 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const outgoing=receiverPreparation;receiverPreparation=null;
   return outgoing;
  }
- async function mount(ctx,startupPhase){
+ // Saved particles can turn off a lit route. Device recovery can override
+ // them in turn. Admit only the final request, on every way into a field.
+ async function mount(ctx,{startupPhase,particles,liveParticles,lighting}={}){
+  await mountLighting(ctx,startupPhase);check(ctx);
+  if(particles){
+   startupPhase?.('Restoring particle settings');
+   restoreParticles(particles);
+  }else if(liveParticles)volume.setOpticalParticles(liveParticles);
+  if(lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(lighting);
+  prepareSurfaceMaterials();
+ }
+ async function mountLighting(ctx,startupPhase){
   check(ctx);await releaseRadiance();check(ctx);
   const params=route();if(!present()||params.get('volume_light_field')!=='1'){refreshOrdinaryLighting();return;}
   startupPhase?.('Preparing flame lighting');
@@ -468,7 +479,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
       if(!row)throw Error('Missing fire obstacle: '+member.id);
       row.collision=structuredClone(member.collision);
      }
-     configure();await prepareCollision(ctx);await volume.setActive(ordinary.visible('flame-field'));check(ctx);await mount(ctx);restoreParticles(field.opticalParticleSetup);
+     configure();await prepareCollision(ctx);await volume.setActive(ordinary.visible('flame-field'));check(ctx);
+     await mount(ctx,{particles:field.opticalParticleSetup});
     }
    }catch(error){await stopField(record.type,ctx);throw error;}
    finally{startingSource=null;}
@@ -511,11 +523,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    check(context);if(next!==volume)throw Error('Prepare the replacement volume before reattachment');
    configure();
    if(recoveryState?.world)volume.restoreWorldFrame(recoveryState.world);
-   await mount(context);check(context);
-   const setup=recoveryState?.particles??documentData?.opticalParticleSetup;
-   if(setup)restoreParticles(setup);
-   else if(recoveryState?.liveParticles)volume.setOpticalParticles(recoveryState.liveParticles);
-   if(recoveryState?.lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(recoveryState.lighting);
+   await mount(context,{particles:recoveryState?.particles??documentData?.opticalParticleSetup,
+    liveParticles:recoveryState?.liveParticles,lighting:recoveryState?.lighting});
    if(recoveryState?.water)await waterOperation(context,()=>waterFeature.recover(recoveryState.waterPaused));
    syncTransport();check(context);recoveryState=null;
   },
@@ -560,17 +569,12 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      const active=present()&&ordinary.visible('flame-field');
      if(active)startupPhase?.('Starting fire simulation');
      await volume.setActive(active);check(ctx);
-     await mount(ctx,startupPhase);
-     if(data.opticalParticleSetup)startupPhase?.('Restoring particle settings');
-     restoreParticles(data.opticalParticleSetup);
+     await mount(ctx,{startupPhase,particles:data.opticalParticleSetup});
     }
     if(waterFeature.setup){
      startupPhase?.('Restoring water setup');
      await waterOperation(ctx,()=>waterFeature.restore());
     }
-    // The saved particle override can disable surfaces on an otherwise lit
-    // route. Stage the final receiver graph before admitting the first frame.
-    prepareSurfaceMaterials();
    },
   },
   membership:{domains:{[LOCAL_LIQUID_EMITTER_TYPE]:{removed(entry){

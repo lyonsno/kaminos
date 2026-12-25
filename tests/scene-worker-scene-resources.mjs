@@ -853,26 +853,30 @@ test('saved meshes can draw and pick the nearest object before indexing complete
 });
 
 
-for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer'])test('receiving compile failure then '+next+' respects the current worker lighting hold',async()=>{
+for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving compile failure then '+next+' respects the current worker lighting hold',async()=>{
  const {mountDistributedSceneRadiance}=await import('../src/scene-hybrid-radiance.mjs');
  globalThis.self=globalThis;
- const deletion=next==='deletion'||next==='newer';
+ const undo=next.startsWith('undo-'),deviceRestore=next.startsWith('device-'),restore=undo||deviceRestore;
+ const deletion=next==='deletion'||next==='newer'||restore;
  const {createSceneWorkerFireResources}=await import('../src/scene-worker-fire-resources.mjs');
  const settings=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url))).settings;
  const view={position:[3,4,5],target:[0,0,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
- let active=false,controls={};
+ let active=false,controls={},consume,attempts=0;
+ const field={source:{status:'encoded',texture:{createView:()=>({})},dimensions:[4,8,4],localMax:[1,3,1],generation:1,frame:1}};
  const volume={setSceneCompositionPresentation(){},setVolumePrimitives(){},restoreWorldFrame(){},relocateOrdinaryDomain(){},
   setImmersedSources(){},setRaymarchSmokePresentationMode:mode=>({effectiveMode:mode}),setSceneTransportConsumer(){},
   isActive:()=>active,setActive:async on=>{active=on;},isSimulationPaused:()=>false,fineDomainBounds:()=>({}),emissiveCameraState:()=>null,
-  setSceneMediumSource(){},setSceneSourceFrameConsumer(){},setSceneDistributedLightFrame(){},sceneVolumeSourceField:()=>({})};
+  opticalParticleSettings:()=>({enabled:true}),setOpticalParticles(){},setControls(){},opticalParticleState:()=>({}),
+  setSceneMediumSource(){},setSceneSourceFrameConsumer(fn){consume=fn;},setSceneDistributedLightFrame(){},sceneVolumeSourceField:()=>field.source};
  const createDomain=input=>({...createSceneWorkerFireResources({...input,readFlameControls:()=>controls,applyFlameControls:c=>{controls=c;}},{
   settingsLoader:{async prepare(plan){return plan.composition?{settings,presentation:'on',source:{presetId:'vsp-'+'a'.repeat(64),presetRoute:new URL('http://kaminos.invalid/')},controls:{emitterSourceLaw:'immersed-source',worldSmoke:'on'}}:null;}},
-  mountRadiance:async({readResources})=>lamp=mountDistributedSceneRadiance({...readResources(),device,volumeGrid:2,smokeRefinement:1,pointCount:1,
-   createShadow:()=>({visibility:THREE.TSL.float(1),debugState:()=>({}),dispose(){}})}),
- }),createFireLightReceiver:base=>({outputNode:base,update(){}})});
+  mountRadiance:async({readResources})=>lamp=mountDistributedSceneRadiance({...readResources(),device,volumeGrid:2,smokeRefinement:1,pointCount:1,surfaceEnabled:false,
+   createShadow:()=>({visibility:THREE.TSL.float(1),render(){},debugState:()=>({}),dispose(){}})}),
+ }),createFireLightReceiver:base=>({outputNode:base,update(){},renderShadows(){}})});
  const f=fixture(deletion?{createDomain}:{document:saved()}),entered=Promise.withResolvers(),release=Promise.withResolvers();
- const device={...f.device,queue:{...f.device.queue,writeBuffer(){}},limits:{maxStorageBufferBindingSize:1e9,maxTextureDimension2D:1024,maxTextureDimension3D:256,maxComputeWorkgroupsPerDimension:65535},
+ const device={...f.device,queue:{...f.device.queue,writeBuffer(){},submit(){}},limits:{maxUniformBufferBindingSize:65536,maxStorageBufferBindingSize:1e9,maxTextureDimension2D:1024,maxTextureDimension3D:256,maxComputeWorkgroupsPerDimension:65535},
   createBuffer:()=>({destroy(){}}),createTexture:()=>({createView:()=>({}),destroy(){}}),
+  createBindGroup:()=>({}),createCommandEncoder:()=>({beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchWorkgroups(){},end(){}}),finish:()=>({})}),
   createShaderModule:()=>({}),createComputePipeline:()=>({getBindGroupLayout:()=>({})})};
  const savedUsage=globalThis.GPUBufferUsage,savedTexture=globalThis.GPUTextureUsage;
  globalThis.GPUBufferUsage={STORAGE:1,COPY_DST:2,UNIFORM:4,COPY_SRC:8};
@@ -880,7 +884,7 @@ for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-
  const disable=next.startsWith('disable');
  const ownerSource=()=>f.shell.ordinary.surfaceLighting.source;
  if(deletion)f.payload.location.href+='&volume_light_field=1&volume_light_field_distributed=1&volume_light_field_hybrid=1';
- const persistent=['ordinary','smoke-only','plain-rejected'].includes(next);
+ const persistent=restore||['ordinary','smoke-only','plain-rejected'].includes(next);
  const wall=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
  let fail=true,lamp,retried=false,secondary=false,turnOff;
  Object.assign(f.renderer,{library:new THREE.StandardNodeLibrary(),contextNode:THREE.TSL.context({}),
@@ -888,6 +892,7 @@ for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-
   async compileAsync(scene,camera,unused,options){
    if(secondary)throw Error('unrelated graph');
    const attachment=ownerSource().renderTarget.textures.some(t=>t.name==='surfaceIrradiance');
+   if(attachment)attempts++;
    if(persistent){
     if(!attachment&&next==='plain-rejected')throw Error('replacement itself failed');
     if(!attachment)return;
@@ -915,19 +920,26 @@ for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-
   if(deletion){
    await call('addObject',{kind:'box',camera:view});
    fire=await call('addObject',{kind:'flame-emitter',camera:view,presetId:'vsp-'+'a'.repeat(64)});
+   if(restore){
+    const {document}=await call('captureDocument',{camera:view});
+    document.opticalParticleSetup={particles:{enabled:true},sharedLighting:{enabled:true,lightSurfaces:false}};
+    await call('applyDocument',{document});
+    assert.equal(attempts,0);
+   }
   }else{
    if(disable)f.scene.add(wall);
    lamp=mount();
   }
   const configure=lightSurfaces=>{lamp.configureLiveLighting({enabled:true,lightSurfaces});lamp.prepareSurfaceMaterials();};
-  if(deletion)f.shell.foregroundCommands['fire.configureLighting']({enabled:true,lightSurfaces:true},f.ctx);
+  const setSurfaces=lightSurfaces=>f.shell.foregroundCommands['fire.configureLighting']({enabled:true,lightSurfaces},f.ctx);
+  if(deletion)setSurfaces(true);
   else configure(true);
   const failure=next==='disable-pending'?lamp.whenRebuilt():assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
   await Promise.race([entered.promise,failure.then(()=>assert.fail('compile was skipped'))]);
   assert.equal(draw(),false);
   const disposing=Promise.withResolvers();
-  f.domain.document.beforeReplace=async()=>{const pending=lamp.dispose();disposing.resolve();await pending;lamp=null;};
-  f.domain.document.afterReplace=()=>{if(next==='smoke-only'){lamp=mount();configure(false);}};
+  if(!deletion)f.domain.document.beforeReplace=async()=>{const pending=lamp.dispose();disposing.resolve();await pending;lamp=null;};
+  if(!deletion)f.domain.document.afterReplace=()=>{if(next==='smoke-only'){lamp=mount();configure(false);}};
   let applying;
   const replace=()=>f.shell.commands['scene.applyDocument']({document:saved('replacement')},f.ctx);
   if(next==='pending'){
@@ -941,6 +953,57 @@ for(const next of ['ordinary','smoke-only','pending','retry','disable','disable-
    if(next==='disable-pending')configure(false);
   }else if(!persistent)fail=false;
   release.resolve();await failure;
+  if(restore){
+   const lit=next.endsWith('-lit');
+   if(!lit){setSurfaces(false);await lamp.whenRebuilt();}
+   const before=attempts;
+   if(undo){
+    await call('remove',{id:fire.objectId});await owner.whenIdle();
+    assert.equal(draw(),true);
+    await call('undo');
+   }else{
+    f.shell.stopRendererResources();
+    await f.shell.releaseVolume({context:f.ctx});
+    await f.shell.releaseRendererPresentation(f.ctx);
+    await f.shell.restoreRendererPresentation(f.ctx);
+    const replacement={...volume};
+    await f.shell.prepareVolume({volume:replacement,context:f.ctx});
+    await replacement.setActive(true);
+    await f.shell.reattachVolume({volume:replacement,context:f.ctx});
+    f.shell.frames.setForegroundServiceActive(true);
+   }
+   const restored=f.shell.ordinary.lightingPreparation;
+   assert.equal(lamp.liveLightingState().requested.lightSurfaces,lit);
+   const error=await lamp.whenRebuilt().then(()=>null,e=>e);
+   consume(field);
+   if(lit){
+    assert.ok(attempts>before,'restored surface lighting skipped checked preparation');
+    assert.match(error?.message??'',/receiving pipeline failed/);
+    assert.match(restored.state().error,/receiving pipeline failed/);
+    assert.equal(draw(),false);
+    assert.ok(!lamp.liveLightingState().applied?.lightSurfaces);
+    if(next==='device-retry-lit'){
+     fail=false;setSurfaces(true);await lamp.whenRebuilt();
+     assert.ok(retried);
+     assert.equal(restored.state().error,null);
+     assert.equal(draw(),true);
+     return;
+    }
+    if(undo){await call('redo');await restored.whenIdle();assert.equal(active,false);}
+    else {setSurfaces(false);await lamp.whenRebuilt();}
+   }else{
+    assert.equal(error,null);
+    assert.equal(attempts,before);
+   }
+   assert.equal(f.shell.ordinary.surfaceLighting.state().mounted,false);
+   assert.equal(draw(),true);
+   if(deviceRestore&&lit){
+    fail=false;setSurfaces(true);await lamp.whenRebuilt();
+    assert.equal(f.shell.ordinary.surfaceLighting.state().mounted,true);
+    assert.equal(draw(),true);
+   }
+   return;
+  }
   if(deletion){
    if(next==='newer'){
     secondary=true;
