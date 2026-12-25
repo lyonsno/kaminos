@@ -38,3 +38,38 @@ const traced=api.createPhysicalEncounterWorld(),single=body('trace',0),trace=tra
 assert.equal(accepted.journey?.length,trace.steps,'Every accepted physical substep must reach the foot consumer');
 assert.deepEqual(accepted.journey.at(-1).translation,accepted.translation);assert.equal(accepted.journey.at(-1).angle,accepted.angle);
 assert.ok(Math.abs(accepted.journey.at(-1).seconds-.1)<1e-12);assert.ok(accepted.journey.every((s,i,a)=>s.seconds>0&&(!i||s.seconds>a[i-1].seconds)));traced.dispose();
+
+// An unopposed turn must not turn a forward mass offset into walking.
+function freeTurn(offset,dt){
+ const world=api.createPhysicalEncounterWorld();
+ let row={...body('walker',0),movementCores:[sphere(offset,0)]},travel=0,yaw=0;
+ for(let i=0;i<Math.round(2/dt);i++){
+  const motion={pivot:[row.position[0],0,row.position[1]],translation:[0,0,0],angle:dt};
+  const step=world.solve([row],[{id:row.id,motion}],dt).motions.get(row.id);
+  travel+=Math.hypot(...step.translation);yaw+=step.angle;
+  row=api.moveTorso(row,step);
+ }
+ world.dispose();return {travel,yaw};
+}
+for(const dt of [1/30,1/23]){
+ const centered=freeTurn(0,dt),forward=freeTurn(1.4,dt);
+ assert.ok(centered.yaw>1.8&&centered.yaw<2,'The free turn still has a finite response time');
+ assert.ok(Math.abs(forward.yaw-centered.yaw)<1e-8);
+ assert.ok(forward.travel<.005,`A free turn at ${dt}s advanced the pelvis ${forward.travel} instead of turning in place`);
+}
+
+// A hit can spin an idle body. The motor should not turn that impulse into
+// propulsion merely because the animation uses an offset pivot.
+function passiveHit(pivot){
+ const world=api.createPhysicalEncounterWorld();
+ let rod={...body('rod',0),movementCores:[sphere(-1,0,.25),sphere(1,0,.25)]},pusher=body('pusher',1,-.55);
+ const drive=b=>({id:b.id,motion:{pivot:[...b.position.slice(0,1),0,b.position[1]],translation:b.id==='rod'?[0,0,0]:[0,0,.1],angle:0}});
+ const hit=world.solve([rod,pusher],[drive(rod),drive(pusher)],.1);
+ assert.ok(hit.contacts.length);rod=api.moveTorso(rod,hit.motions.get('rod'));
+ const idle=drive(rod);idle.motion.pivot[0]+=pivot;
+ const step=world.solve([rod],[idle],.1).motions.get('rod');
+ assert.ok(Math.abs(step.angle)>.001);world.dispose();
+ return api.moveTorso(rod,step).position;
+}
+const passive=passiveHit(0),offset=passiveHit(1.4);
+assert.ok(Math.hypot(...passive.map((x,i)=>x-offset[i]))<1e-6,'An idle pivot must not steer a contact impulse');

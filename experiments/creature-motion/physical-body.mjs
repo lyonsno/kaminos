@@ -10,7 +10,7 @@ function updateCompoundInertia(body){
 // Upright physical bodies, coupled by the engine's contact equations. Animation
 // supplies a velocity drive, not an imposed pose. Dense flesh stays on WebGPU.
 export function createPhysicalEncounterWorld(){
- const world=new CANNON.World({gravity:new CANNON.Vec3(0,0,0)}),bodies=new Map();
+ const world=new CANNON.World({gravity:new CANNON.Vec3(0,0,0)}),bodies=new Map(),turns=new WeakMap();
  world.solver.iterations=30;world.solver.tolerance=1e-8;
  world.defaultContactMaterial.friction=.15;world.defaultContactMaterial.restitution=0;
  // Cannon accounts for root linear/angular velocity, but not animated offsets
@@ -55,11 +55,12 @@ export function createPhysicalEncounterWorld(){
    for(const s of spheres)body.addShape(new CANNON.Sphere(s.radius),v(sub(s.point,center)));
    body.shapes.forEach((shape,i)=>shapeVelocity.set(shape,v(offsets[i].map(x=>seconds?x/seconds:0))));
    body.updateMassProperties();updateCompoundInertia(body);body.aabbNeedsUpdate=true;
-   if(!cmd){body.velocity.set(0,0,0);body.angularVelocity.set(0,0,0);}
-   const yaw=-motion.angle,rotated=rotate(sub(center,motion.pivot),yaw),target=motion.pivot.map((x,i)=>x+motion.translation[i]+rotated[i]);
-   const velocity=seconds?sub(target,center).map(x=>x/seconds):[0,0,0],omega=seconds?yaw/seconds:0;
+   if(!cmd){body.velocity.set(0,0,0);body.angularVelocity.set(0,0,0);turns.delete(body);}
+   const turn=turns.get(body)??{rate:0,x:0,z:0};
+   if(cmd)turns.set(body,turn);
+   const arm=sub(center,motion.pivot),velocity=seconds?motion.translation.map(x=>x/seconds):[0,0,0],omega=seconds?-motion.angle/seconds:0;
    const radius=Math.max(...spheres.map((s,i)=>Math.max(Math.hypot(...sub(s.point,center)),Math.hypot(...sub(s.point,center).map((x,j)=>x+offsets[i][j])))+s.radius)),minimum=Math.min(...spheres.map(s=>s.radius));
-   prepared.push({journey:[],row,body,motion,center,velocity,omega,radius,minimum,offsets,starts:body.shapeOffsets.map(o=>o.clone()),active:Boolean(cmd)});
+   prepared.push({journey:[],row,body,motion,center,velocity,omega,arm,turn,radius,minimum,offsets,starts:body.shapeOffsets.map(o=>o.clone()),active:Boolean(cmd)});
   }
   world.broadphase.dirty=true;
   let remaining=seconds,steps=0;const contacts=[];
@@ -67,14 +68,34 @@ export function createPhysicalEncounterWorld(){
    // Resolve angular travel too: no endpoint-only rotation or fixed catch-up
    // cap. Each substep moves the fastest body tip less than 1/5 of a sphere.
    let h=Math.min(remaining,1/120);
-   for(const p of prepared){const speed=Math.max(p.body.velocity.length(),Math.hypot(...p.velocity))+Math.max(Math.abs(p.body.angularVelocity.y),Math.abs(p.omega))*p.radius+(seconds?Math.max(...p.offsets.map(d=>Math.hypot(...d)))/seconds:0);if(speed>0)h=Math.min(h,p.minimum*.2/speed);}
+   for(const p of prepared){
+    const {body,turn,omega,arm}=p,v=body.velocity;
+    const linear=Math.max(Math.hypot(v.x-turn.x,v.z-turn.z),Math.hypot(...p.velocity));
+    const orbital=Math.max(Math.abs(turn.rate),Math.abs(omega))*Math.hypot(arm[0],arm[2]);
+    const speed=linear+orbital+Math.max(Math.abs(body.angularVelocity.y),Math.abs(omega))*p.radius+Math.max(...p.offsets.map(d=>Math.hypot(...d)))/seconds;
+    if(speed>0)h=Math.min(h,p.minimum*.2/speed);
+   }
    for(const p of prepared)if(p.active){
     const t=(seconds-remaining+h)/seconds;
     for(let i=0;i<p.body.shapeOffsets.length;i++){const d=p.offsets[i],start=p.starts[i];p.body.shapeOffsets[i].set(start.x+d[0]*t,start.y+d[1]*t,start.z+d[2]*t);}
     p.body.updateBoundingRadius();updateCompoundInertia(p.body);p.body.aabbNeedsUpdate=true;
-    // Implicit first-order motor; finite drive lets another body push back.
-    const gain=1/(.08+h);p.body.force.set(p.body.mass*(p.velocity[0]-p.body.velocity.x)*gain,0,p.body.mass*(p.velocity[2]-p.body.velocity.z)*gain);
-    p.body.torque.set(0,p.body.inertia.y*(p.omega-p.body.angularVelocity.y)*gain,0);
+    // Drive translation at the requested pivot. The center of mass also has
+    // to turn about it. Damping that circular motion as straight travel makes
+    // a front-heavy animal walk forward even when only yaw is requested.
+    const {body,velocity,arm,omega,turn}=p,gain=1/(.08+h);
+    // Only the driven part of yaw contributes. A hit can independently
+    // spin or push the body, and both impulses retain their finite decay.
+    turn.rate+=(omega-turn.rate)*gain*h;
+    const q=body.quaternion,r=rotate(arm,2*Math.atan2(q.y,q.w));
+    // Cannon integrates yaw by 2 atan(rate*h/2). Use its exact arc chord
+    // per second, including on a shortened final substep.
+    const half=turn.rate*h/2,k=turn.rate/(1+half*half);
+    const x=k*(r[2]-half*r[0]),z=k*(-r[0]-half*r[2]);
+    const ax=(velocity[0]-(body.velocity.x-turn.x))*gain+(x-turn.x)/h;
+    const az=(velocity[2]-(body.velocity.z-turn.z))*gain+(z-turn.z)/h;
+    body.force.set(body.mass*ax,0,body.mass*az);
+    body.torque.set(0,body.inertia.y*(omega-body.angularVelocity.y)*gain,0);
+    turn.x=x;turn.z=z;
    }
    world.step(h);remaining=Math.max(0,remaining-h);steps++;
    for(const p of prepared)p.journey.push({...acceptedPose(p),seconds:seconds-remaining});
