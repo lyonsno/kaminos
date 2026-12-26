@@ -331,7 +331,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   startupPhase?.('Preparing flame lighting');
   radiance=await mountRadiance({params,readResources:()=>({renderer:renderResources.renderer,scene,prototype:volume,device:readGpu().device,
    surfaceLighting:ordinary.surfaceLighting,giProxies:ordinary.giProxies,shadowSettings:params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):undefined,
-   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:prepareReceivers},
+   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:prepareReceivers,stage:ordinary.lightingPreparation.stageReceivers},
    readSourceRecords:sourceRecords,readControls:readFlameControls,
    getSourceGuide:()=>{const c=readFlameControls();return {position:sourceRecords()[0]?.transform.position??[0,0,0],radius:c.inputRadius,height:c.plumeHeight,depth:c.emitterSourceDepth};},
    onStatus:state=>{lightingStatus=structuredClone(state);}})});
@@ -529,7 +529,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    syncTransport();check(context);recoveryState=null;
   },
   prepareFrame(){syncSources();syncWaterSources();syncTransport();syncWaterPreview();},
-  readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
+  readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||!volume?.isActive()||!ordinary.visible('flame-field')||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
   readRouteParams:route,

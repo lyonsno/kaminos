@@ -119,6 +119,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     if(patch===null){
       if(lightingRequested)appearanceEdit=++nextAppearanceEdit;
       cadence.clear();lightingRequested=null;lightingApplied=null;lightingError=null;rejectedPlan=null;
+      if(!surfaceEnabled)cancelReceivers();
       smokeEnvironment.setBlur(smokeEnvironmentBlur);casterScene.setEnabled(surfaceEnabled);surfaceOn.value=surfaceEnabled&&frameSurface;
       return null;
     }
@@ -136,10 +137,11 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     lightingRequested=requested;lightingError=null;rejectedPlan=null;
     if(!requested.enabled){lightingApplied=null;valid=false;surfaceOn.value=false;prototype.setSceneDistributedLightFrame(null);}
     if(!requested.lightSurfaces)surfaceOn.value=false;
+    if(!requested.enabled||!requested.lightSurfaces)cancelReceivers();
     return requested;
   }
   function lightingState(){
-    return {requested:cadence.read(),applied:lightingApplied,completedSolves,error:status.status==='lighting-compile-failed'?status.error:lightingError,
+    return {requested:cadence.read(),applied:lightingApplied,completedSolves,error:status.status==='lighting-compile-failed'?status.error:receiverError??lightingError,
       source:frame?{frame:frame.frame,generation:frame.generation}:null,
       native:sceneValues(),widthStep:prototype.sceneLightGridWidthStep?.()??sceneLightGridWidthStep(...sourceDomain.dimensions)};
   }
@@ -181,12 +183,45 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     for(const row of originals.values())for(const material of row.owned){material.sceneRadianceNode=irradiance;surfaceLighting?.bind(material,irradiance,prepareSurfaceSampling);material.needsUpdate=true;}
   }
   const wantsSurfaces=()=>lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled;
+  let receiverTask=null,receiverRequest=null,receiverError=null;
+  function cancelReceivers(){
+    receiverRequest=null;receiverError=null;
+    delete status.receiverError;delete status.preparingReceivers;
+  }
+  function stageReceivers(){
+    if(receiverRequest)return;
+    cancelReceivers();
+    const request=receiverRequest={};
+    const wanted=()=>!disposed&&receiverRequest===request&&wantsSurfaces()&&!surfacesInstalled;
+    status.preparingReceivers=true;onStatus({...status});
+    receiverTask=(async()=>{
+      try{
+        // A material edit, new mesh or ordinary light change invalidates the
+        // old candidate. Recollect after the intervening renderer operation.
+        while(wanted()&&!await rebuild.stage(buildReceivers,wanted)){}
+      }catch(error){
+        if(!wanted())return;
+        status.receiverError=receiverError=String(error.message);
+        throw error;
+      }finally{
+        if(receiverRequest===request){
+          receiverRequest=null;delete status.preparingReceivers;
+          if(!disposed)onStatus({...status});
+        }
+      }
+    })();
+    receiverTask.catch(()=>{}); // Synchronous controls report through lightingState.
+  }
   function prepareSurfaceMaterials(){
     if(disposed||!rebuild?.prepare||rebuildTask)return;
     if(status.status==='lighting-compile-failed')requestRebuild({firstUse:!wantsSurfaces()});
-    else if(!surfacesInstalled&&wantsSurfaces())requestRebuild({firstUse:true});
+    else if(!surfacesInstalled&&wantsSurfaces()){
+      if(rebuild.stage)stageReceivers();
+      else requestRebuild({firstUse:true});
+    }
   }
   function requestRebuild({firstUse=false}={}){
+    cancelReceivers();
     const revision=++rebuildRevision;
     if(!rebuild){valid=false;replaceLighting();status.status='awaiting-source';return;}
     status.status='compiling-lighting';delete status.error;onStatus({...status});
@@ -236,16 +271,16 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   // actual demand before changing materials or the GI MRT.
   // Keep the installed graph through later toggles via the surfaceOn uniform.
   let surfacesInstalled=false,rejectedSurfaces=false;
-  function installMaterials(root=scene){
-    if(!surfacesInstalled)return;
-    root.traverseVisible(mesh=>{
-      if(!mesh.isMesh)return;
-      const prior=originals.get(mesh);if(prior&&mesh.material===prior.installed)return;
-      if(prior){for(const m of prior.owned){surfaceLighting?.unbind(m);m.dispose();}originals.delete(mesh);}
-      const source=mesh.material,list=Array.isArray(source)?source:[source];
-      if(!list.every(m=>m.isMeshStandardMaterial||m.isMeshStandardNodeMaterial||m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial))return;
-      const owned=list.map(original=>{
+  function receiverMaterials(source){
+    const list=Array.isArray(source)?source:[source];
+    return list.every(m=>m.isMeshStandardMaterial||m.isMeshStandardNodeMaterial||m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial)?list:null;
+  }
+  function cloneReceivers(source,list,bindings){
+    const owned=[];
+    try{
+      for(const original of list){
         const material=cloneSceneRadianceMaterial(renderer.library,original),setup=material.setupMaterialLightings;
+        owned.push(material);
         // The callback below injects a live graph outside Three's standard
         // material properties. Expose it to the material observer as well:
         // otherwise unchanged GI-source surfaces can skip uniform/binding
@@ -255,11 +290,69 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         // This injected graph is not one of NodeMaterial's enumerated node
         // properties. A version bump alone can reuse its old texture bindings.
         material.customProgramCacheKey=function(){return `${cacheKey.call(this)}:hybrid:${irradiance.uuid}`;};
-        surfaceLighting?.bind(material,irradiance,prepareSurfaceSampling);
-        material.setupMaterialLightings=function(builder){return [...setup.call(this,builder),new THREE.IrradianceNode(surfaceLighting?.forMaterial(builder,this,irradiance)??irradiance)];};return material;
-      });
-      const installed=Array.isArray(source)?owned:owned[0];originals.set(mesh,{source,installed,owned});mesh.material=installed;
+        bindings?.bind(material,irradiance,prepareSurfaceSampling);
+        material.setupMaterialLightings=function(builder){return [...setup.call(this,builder),new THREE.IrradianceNode(surfaceLighting?.forMaterial(builder,this,irradiance)??irradiance)];};
+
+      }
+      return {source,installed:Array.isArray(source)?owned:owned[0],owned};
+    }catch(error){
+      for(const material of owned){surfaceLighting?.unbind(material);material.dispose();}
+      throw error;
+    }
+  }
+  function installMaterials(root=scene){
+    if(!surfacesInstalled)return;
+    root.traverseVisible(mesh=>{
+      if(!mesh.isMesh)return;
+      const prior=originals.get(mesh);if(prior&&mesh.material===prior.installed)return;
+      if(prior){for(const m of prior.owned){surfaceLighting?.unbind(m);m.dispose();}originals.delete(mesh);}
+      const list=receiverMaterials(mesh.material);if(!list)return;
+      const row=cloneReceivers(mesh.material,list,surfaceLighting);
+      originals.set(mesh,row);mesh.material=row.installed;
     });
+  }
+  function collectReceivers(){
+    const result=new Map();
+    function add(mesh){
+      if(!mesh.isMesh)return;
+      const list=receiverMaterials(mesh.material);
+      if(list)result.set(mesh,list);
+    }
+    scene.traverseVisible(add);
+    for(const root of surfaceLighting?.proxyRoots??[])root.traverseVisible(add);
+    return result;
+  }
+  function buildReceivers(){
+    const rows=new Map(),materials=new Map(),checks=[];
+    const bindings=surfaceLighting?.prepareBindings();
+    const discard=()=>{
+      bindings?.discard();
+      for(const row of rows.values())for(const material of row.owned)material.dispose();
+    };
+    try{
+      for(const [mesh,list] of collectReceivers()){
+        const geometry=mesh.geometry,row=cloneReceivers(mesh.material,list,bindings);
+        rows.set(mesh,row);materials.set(mesh,row.installed);
+        checks.push(()=>mesh.material===row.source&&mesh.geometry===geometry);
+        // Numeric and color edits in the inspector need not bump version.
+        for(const [i,m] of list.entries()){
+          const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
+          checks.push(()=>list[i]===m&&props.every(([key,v])=>Object.is(m[key],v)||
+            ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key]))));
+        }
+      }
+    }catch(error){discard();throw error;}
+    return {materials,enter:bindings?.enter??(()=>{}),discard,
+      matches(){
+        const current=collectReceivers();
+        return current.size===rows.size&&[...current].every(([mesh,list])=>list.length===rows.get(mesh)?.owned.length)&&checks.every(check=>check());
+      },
+      commit(){
+        bindings?.commit();
+        for(const [mesh,row] of rows){originals.set(mesh,row);mesh.material=row.installed;}
+        surfacesInstalled=true;surfaceOn.value=false;
+      },
+    };
   }
   function releaseProxyMaterials(root){
     root.traverse(mesh=>{
@@ -292,6 +385,12 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   }
   const releaseProxyAdapter=surfaceLighting?.setProxyMaterialAdapter({install:installMaterials,release:releaseProxyMaterials});
   function prepare(field,recipe,editIdentity){
+    // Until promotion the field is a genuine smoke-only solve, including
+    // the applied settings reported to the editor. Never install on a draw.
+    if(recipe.lightSurfaces&&rebuild?.stage&&!surfacesInstalled){
+      if(!receiverError)prepareSurfaceMaterials();
+      recipe={...recipe,lightSurfaces:false};
+    }
     const {volumeGrid,directions,gain,environmentBlur,lightSurfaces}=recipe;
     if(disposed)throw new Error('hybrid lighting disposed');
     const previous={valid,frame,gather,geometryRevision,builtDomain,frameDomain,frameSurface,frameSettings};
@@ -392,7 +491,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       smokeShadowSteps=steps;smokeShadowResolution=resolution;smokeShadowFilter=filter;smokeShadowFilterAngle=angleDegrees;smokeShadowFilterTaps=tapsPerAxis;smokeShadowMediumResolution=mediumResolution;
       if(!smokeShadow?.supportsLiveQuality)requestRebuild();
     },
-    setSurfaceEnabled(value){if(typeof value!=='boolean')throw Error('surface lighting enabled must be boolean');if(disposed)throw Error('hybrid lighting disposed');if(surfaceEnabled===value)return;surfaceEnabled=value;if(!lightingRequested){surfaceOn.value=value;casterScene.setEnabled(value);valid=false;}onStatus({...status});},
+    setSurfaceEnabled(value){if(typeof value!=='boolean')throw Error('surface lighting enabled must be boolean');if(disposed)throw Error('hybrid lighting disposed');if(surfaceEnabled===value)return;surfaceEnabled=value;if(!lightingRequested){if(!value)cancelReceivers();surfaceOn.value=value;casterScene.setEnabled(value);valid=false;}onStatus({...status});},
     async setShadowCasterLevel(value){await casterScene.setLevel(value);onStatus({...status});},
     setShadowBudget(patch){return casterScene.setShadowBudget(patch);},
     prepareShadowCasters({flameBox=null}={}){return casterScene.prepareCapture({flameBox});},
@@ -421,8 +520,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       if(lights.every(light=>typeof light.shadow.setQuality==='function')){for(const light of lights)light.shadow.setQuality(next);valid=false;}
       else requestRebuild();
     },
-    whenRebuilt(){return rebuildTask??(status.error?Promise.reject(Error(status.error)):Promise.resolve());},
-    retryRebuild(){if(disposed)throw Error('hybrid lighting disposed');requestRebuild();return rebuildTask;},
+    whenRebuilt(){return rebuildTask??(receiverRequest?receiverTask:receiverError?Promise.reject(Error(receiverError)):status.error?Promise.reject(Error(status.error)):Promise.resolve());},
+    retryRebuild(){if(disposed)throw Error('hybrid lighting disposed');if(receiverError){prepareSurfaceMaterials();return receiverTask;}requestRebuild();return rebuildTask;},
     setQuadrature,setPointCount(value){setQuadrature(value);},setPointSampling(value){setQuadrature(pointCount,value);},
     setPointEvaluationBudget(value){
       validateSourceEvaluationBudget(value);if(disposed)throw Error('hybrid lighting disposed');
@@ -443,6 +542,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         releasePoints();gather?.destroy();exteriorLight.destroy();casterScene.dispose();smokeEnvironment.dispose();
       };
       if(rebuildTask)return rebuildTask.then(cleanup,cleanup);
+      if(receiverTask)return receiverTask.then(cleanup,cleanup);
       cleanup();rebuild?.hold(false);
     },
   };

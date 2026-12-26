@@ -149,14 +149,47 @@ export function createSceneWorkerSceneResources(context){
     const preparation=createLightingPreparation({
      hold(value){lightingHeld=value;return syncVolumeHold();},
      compile:({retryFailed})=>withViewportVisibilityAsync(workingScene.objects,visible,async()=>{await beautyLods.whenIdle();return compileSceneLighting(renderer(),preparePasses(),{retryFailed,visibility:()=>beautyLods.borrowFrame(camera,frameOptions())});}),
-     liveCompile:({isCurrent,retryFailed})=>compileSceneLighting(renderer(),preparePasses(),{live:true,isCurrent,retryFailed,visibility:()=>{const restoreVisibility=borrowViewportVisibility(workingScene.objects,visible),restoreBeauty=beautyLods.borrowFrame(camera,frameOptions());return()=>{restoreBeauty();restoreVisibility();};}}),
+     liveCompile:options=>compileLive(preparePasses(),options),
      onStatus:value=>report(activeContext,{lightingPreparation:value})});
+    function compileLive(passes,options){
+     return compileSceneLighting(renderer(),passes,{...options,live:true,visibility:()=>{
+      const restoreVisibility=borrowViewportVisibility(workingScene.objects,visible),restoreBeauty=beautyLods.borrowFrame(camera,frameOptions());
+      return()=>{restoreBeauty();restoreVisibility();};
+     }});
+    }
+    // Share renderer serialization with ordinary edits, without inheriting
+    // their draw hold or failure state. A failed candidate owns no live inputs.
+    const target=renderer(),device=readSharedGpu()?.device;
+    let staging=null;
+    function stageReceivers(build,wanted){
+     const active=()=>lightingPreparation===owner&&!retiring&&(!presentationHeld||presentationRestored)
+      &&renderer()===target&&!target._isDeviceLost&&readSharedGpu()?.device===device&&wanted();
+     const task=preparation.withRenderer(async()=>{
+      if(!active())return true;
+      const passes=preparePasses(),{revision}=preparation.state(),candidate=build();
+      candidate.resumeLights=()=>revision===preparation.state().revision;
+      const current=()=>active()&&candidate.resumeLights()
+       &&preparePasses().every((pass,i)=>pass===passes[i])&&candidate.matches();
+      let promoted=false;
+      try{
+       promoted=await compileLive(passes,{candidate,isCurrent:current,retryFailed:true});
+       return promoted||!active();
+      }catch(error){
+       if(current())throw error;
+       return !active();
+      }finally{if(!promoted)candidate.discard();}
+     });
+     staging=task.catch(()=>{});
+     return task;
+    }
     function admitPreparation(cleanup=false){
      if(lightingPreparation!==owner||(!cleanup&&(retiring||(presentationHeld&&!presentationRestored))))throw Error('Ordinary scene presentation is held');
     }
     // Forward work through one lifetime fence. In particular retry's original
     // closure calls request internally, so spreading it would bypass admission.
-    const owner=Object.freeze({state:preparation.state,whenIdle:preparation.whenIdle,
+    const owner=Object.freeze({state:preparation.state,
+     async whenIdle(){try{await preparation.whenIdle();}finally{await staging;}},
+     stageReceivers:target.beginLightingPreparation?stageReceivers:undefined,
      request(change){admitPreparation();return preparation.request(change);},
      retry(){admitPreparation();return preparation.retry();},
      withRenderer(operation){admitPreparation();return preparation.withRenderer(()=>{admitPreparation();return operation();});},

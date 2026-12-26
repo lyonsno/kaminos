@@ -16,11 +16,16 @@ const accepted=begin(lights);const key=accepted.getCacheKey(true);
 begin([lights[1]],new T.TestRenderList(manager,scene,new T.PerspectiveCamera()));manager.finishRender(scene);
 assert.deepEqual(accepted.getLights().map(l=>l.id),lights.map(l=>l.id),'nested render restores the parent lights');
 manager.finishRender(scene);
+const abandoned=manager.prepare(scene,()=>{});
+abandoned.discard({resume:true});
+assert.equal(manager.isRetained(scene),false,'cancelling an optional receiver must leave ordinary light changes live');
 const generation=manager.prepare(scene,()=>{});
 begin([...lights,new T.PointLight()]);
 assert.deepEqual(list.lightsNode.getLights().map(l=>l.id),lights.map(l=>l.id),'preparation retains the completed draw, not its restored between-frame array');
 assert.equal(list.lightsNode.getCacheKey(true),key);
 manager.finishRender(scene);generation.discard();
+manager.prepare(scene,()=>{}).discard({resume:true});
+assert.equal(manager.isRetained(scene),true,'preserve another owner’s failed ordinary light change');
 begin([]);assert.deepEqual(list.lightsNode.getLights().map(l=>l.id),lights.map(l=>l.id),'failed replacement keeps accepted illumination');manager.finishRender(scene);
 // The list gets reused every frame; accepted storage must not alias its array.
 list.begin();assert.deepEqual(manager.getNode(scene).getLights(),lights);

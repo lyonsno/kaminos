@@ -22,10 +22,59 @@ export default class SceneSurfaceLighting {
     try{for(const root of this.proxyRoots)adapter.install(root);}catch(error){for(const root of this.proxyRoots)adapter.release(root);this.proxyMaterialAdapter=null;throw error;}
     return()=>{if(this.proxyMaterialAdapter!==adapter)return;for(const root of this.proxyRoots)adapter.release(root);this.proxyMaterialAdapter=null;};
   }
-  bind(material,raw,prepare=()=>{}){
-    const value=raw.toVar('flameSurfaceIrradiance');
-    this.bindings.set(material,{value,prepare});this.materials.add(material);
-    if(!this.capture){
+  // Make the extra attachment with PassNode itself, but on private lists.
+  // During preparation the compiler borrows these lists only within each
+  // synchronous build slice. A frame always sees the old MRT and materials.
+  prepareBindings(){
+    const source=this.source,target=source.renderTarget,added=new Set();
+    const current=()=>({textures:target.textures,names:source._textures,nodes:source._textureNodes,
+      outputs:source.getMRT(),capture:this.capture});
+    const apply=state=>{
+      target.textures=state.textures;source._textures=state.names;source._textureNodes=state.nodes;
+      source.setMRT(state.outputs);this.capture=state.capture;
+    };
+    let pending=null;
+    const enter=()=>{
+      if(!pending)return;
+      const prior=current();apply(pending);
+      return ()=>apply(prior);
+    };
+    return {
+      bind:(material,raw,prepare)=>{
+        if(!this.capture&&!pending){
+          const prior=current();
+          try{
+            target.textures=target.textures.slice();
+            source._textures={...source._textures};source._textureNodes={...source._textureNodes};
+            this.attachCapture();
+            pending=current();
+          }finally{apply(prior);}
+        }
+        this.bindings.set(material,{value:raw.toVar('flameSurfaceIrradiance'),prepare});
+        added.add(material);
+      },
+      enter,
+      commit:()=>{
+        if(pending){
+          target.dispose();
+          // Preserve any other outputs requested during preparation.
+          const texture=pending.capture.value;
+          target.textures.push(texture);source._textures.surfaceIrradiance=texture;
+          this.capture=source._textureNodes.surfaceIrradiance=pending.capture;
+          source.setMRT(pending.outputs);source.needsUpdate=true;
+          // Only the output attachment changed. Keep the exact context the
+          // prepared render objects used across this version bump.
+          if(source._contextNodeCache)source._contextNodeCache.version=source.version;
+        }
+        for(const material of added)this.materials.add(material);
+      },
+      discard:()=>{
+        for(const material of added)this.bindings.delete(material);
+        pending?.capture.value.dispose();
+      },
+    };
+  }
+  attachCapture(){
       const exported=Fn(([],builder)=>{
         const entry=this.bindings.get(builder.material);
         return entry?vec4(entry.value,1):vec4(0);
@@ -36,6 +85,12 @@ export default class SceneSurfaceLighting {
       // This cache is read at the same full-resolution pixel that produced it.
       // Point reads retain that value and leave filtering slots to materials.
       this.capture.value.minFilter=this.capture.value.magFilter=NearestFilter;
+  }
+  bind(material,raw,prepare=()=>{}){
+    const value=raw.toVar('flameSurfaceIrradiance');
+    this.bindings.set(material,{value,prepare});this.materials.add(material);
+    if(!this.capture){
+      this.attachCapture();
       // Mounting a flame can happen after the ordinary scene has drawn. Its
       // existing target must rebuild its attachment set before the next draw.
       this.source.renderTarget.dispose();this.source.needsUpdate=true;

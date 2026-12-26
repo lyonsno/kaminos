@@ -4,7 +4,7 @@ import {yieldToMain} from '../lib/three.core.js';
 // Match this bundled Three version's PassNode.updateBefore context. Its
 // compileAsync alone carries target/MRT, but omits AO/GI context and draw flags.
 // Held preparation owns submission; live preparation restores draw state at every yield.
-export async function compileSceneLighting(renderer, passes, {live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
+export async function compileSceneLighting(renderer, passes, {candidate=null,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
   const generations=new Map();
   if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene));
   if(!live)for(const {scene} of passes)renderer.releaseRetainedLighting?.(scene);
@@ -20,10 +20,11 @@ export async function compileSceneLighting(renderer, passes, {live=false,retryFa
       // Run only the native target setup. The beauty override also builds
       // GI producers, which belong to the output graph, not preparation.
       if(pass.isPassNode)PassNode.prototype.setup.call(pass,{renderer});
-      let prior,restoreVisibility=()=>{};
+      let prior,restoreVisibility,restoreAttachments;
       const enter=()=>{
-      restoreVisibility=visibility();
-      prior={target:renderer.getRenderTarget(),mrt:renderer.getMRT(),context:renderer.contextNode,
+        restoreVisibility=visibility();
+        restoreAttachments=candidate?.enter();
+        prior={target:renderer.getRenderTarget(),mrt:renderer.getMRT(),context:renderer.contextNode,
         transparent:renderer.transparent,opaque:renderer.opaque,autoClear:renderer.autoClear,
         material:scene.overrideMaterial,mask:camera.layers.mask,name:scene.name};
 
@@ -62,13 +63,13 @@ export async function compileSceneLighting(renderer, passes, {live=false,retryFa
         renderer.setRenderTarget(prior.target);renderer.setMRT(prior.mrt);renderer.contextNode=prior.context;
         renderer.transparent=prior.transparent;renderer.opaque=prior.opaque;renderer.autoClear=prior.autoClear;
         scene.overrideMaterial=prior.material;camera.layers.mask=prior.mask;scene.name=prior.name;
-        restoreVisibility();
+        restoreAttachments?.();restoreVisibility();
       };
       enter();
       try {
         const cooperativeYield=async(wait=yieldToMain)=>{leave();try{await wait();}finally{enter();}};
         await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
-          ...(live?{lightsNode:generations.get(scene).node,yieldToMain:cooperativeYield}:{})});
+          ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,yieldToMain:cooperativeYield}:{})});
       } finally {leave();}
     }
   } finally {
@@ -79,9 +80,13 @@ export async function compileSceneLighting(renderer, passes, {live=false,retryFa
   }
   // A newer edit may arrive while native pipelines settle. Its predecessor
   // must never publish a mixture of source and beauty light topologies.
+  // Worker frames are synchronous. After the final await this runs between
+  // frames, with no opportunity to draw between these two publications.
   const promote=isCurrent();
-  for(const generation of generations.values())promote?generation.commit():generation.discard();
-  }catch(error){for(const generation of generations.values())generation.discard();throw error;}
+  if(promote)candidate?.commit();
+  for(const generation of generations.values())promote?generation.commit():generation.discard({resume:candidate?.resumeLights()});
+  return promote;
+  }catch(error){for(const generation of generations.values())generation.discard({resume:candidate?.resumeLights()});throw error;}
 }
 
 // One owner for renderer state across asynchronous lighting preparation. A
