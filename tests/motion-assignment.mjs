@@ -163,11 +163,13 @@ test('Preview and saved motion remain distinguishable in the mounted inspector',
  const f=await fixture({samePrompt:true,inspector:true}),op=f.entry.operations;
  try{
   await op.assignMotion({id:f.rows[1].id});
+  await op.action({kind:'wander'});op.pause();
   await op.previewMotion({id:f.rows[0].id});op.pause();
   const nodes=n=>[n,...n.children.flatMap(nodes)];
   const note=nodes(f.root).find(n=>n['aria-label']==='Motion assignment');
   assert.ok(note&&!note.hidden);
   assert.match(note.textContent,/Preview.*seed 12.*[Ss]av.*seed 13/s);
+  assert.match(note.textContent,/goal|destination/i);
   await op.restoreMotion();
   assert.ok(note.hidden);
  }finally{await f.entry.dispose();}
@@ -381,7 +383,7 @@ async function groundedRoom(){
  const creature={motion_generation:{},motion:'session:'+take.id,motion_sha256:take.id,motion_data:take.text,blend_frames:0,grounded_walk:true,grounded_ground_height:0,transform};
  const inputs={actors:[{id:'a',label:'A',places:[{zoneId:'field',enabled:true,preference:1}],creature}],zones:[{id:'field',label:'Field',transform:{...transform,position:[0,0,0],scale:[10,1,10]}}]};
  const open=(_,inputs)=>createLivingScene({host,inputs},{loadSources});
- return {room:await open(null,inputs),other,take,scene,reopen:inputs=>openLivingSetup({inputs,entry:{open},loadSources})};
+ return {room:await open(null,inputs),other,take,scene,loadSources,reopen:inputs=>openLivingSetup({inputs,entry:{open},loadSources})};
 }
 
 for(const held of [false,true])test('Raising the mounted actor keeps the assigned '+(held?'held':'active')+' step on its new support plane',async()=>{
@@ -593,4 +595,109 @@ test('A moving audition carries assigned paw support and swing with the animal o
   await opened.operations.advance({seconds:.1});
   assert.ok(step(opened).elapsed>saved.elapsed);
  }finally{await opened.dispose();}
+});
+
+test('Only the enabled room footprints consumed by each creature must project in its frame',async()=>{
+ const f=await fixture(),op=f.entry.operations,edge=[.5,.5,.5,.5];
+ try{
+  await op.action({kind:'wander'});op.pause();
+  const active=await f.saved();
+  await op.action({kind:'preview'});
+  const held=await f.saved();
+  for(const creature of [active,held]){
+   const transform=structuredClone(active.wander.area);
+   const actor={id:'a',label:'Cat',places:[{zoneId:'field',enabled:true,preference:1}],creature};
+   const inputs={actors:[actor],zones:[{id:'field',label:'Field',transform}]};
+   let replacements=0;
+   const open=()=>openLivingSetup({entry:{open:()=>++replacements},inputs,loadSources:f.loadSources});
+   const upright=transform.quaternion;
+   transform.quaternion=edge;
+   await assert.rejects(open(),/collapsed projected footprint/);
+   assert.equal(replacements,0);
+   actor.places[0].enabled=false;
+   await open();
+   actor.places[0]={zoneId:'field',enabled:true,preference:0};
+   await open();
+   actor.places[0].preference=1;
+   creature.transform.quaternion=edge;
+   await open(); // actor and zone turn together
+   transform.quaternion=upright;
+   await assert.rejects(open(),/collapsed projected footprint/);
+   assert.equal(replacements,3);
+  }
+ }finally{await f.entry.dispose();}
+});
+
+test('Conflicting file digests on an unselected motion cannot survive admission',async()=>{
+ const f=await fixture();
+ try{
+  const creature=await f.saved(),other=creature.motions[1],deps={loadSources:f.loadSources};
+  creature.motions.push({...other,id:'duplicate',motion_sha256:'0'.repeat(64)});
+  await assert.rejects(prepareWalkingSetup(creature,deps),/motion digest mismatch/i);
+  await assert.rejects(f.open(creature),/motion digest mismatch/i);
+  await assert.rejects(openLivingSetup({...deps,inputs:{actors:[{id:'a',label:'Cat',creature}]},entry:{open(){assert.fail('Room replaced');}}}),/motion digest mismatch/i);
+ }finally{await f.entry.dispose();}
+});
+
+test('Both selectors verify matching alternatives before changing the assigned journey',async()=>{
+ const f=await fixture();
+ try{
+  const original=await f.saved();
+  for(const change of [{seed:404},{prompt:'different'},{motion_data:'{}'},{prefix:'other.json'}]){
+   const creature=structuredClone(original),next=creature.motions[1];
+   creature.motions.push({...next,id:'sibling',...change});
+   const opened=await f.open(creature),op=opened.operations;
+   try{
+    await op.action({kind:'wander'});op.pause();
+    const saved=op.saveSetup();
+    for(const select of [op.motion,op.assignMotion]){
+     await assert.rejects(select({id:next.id}),/assigned motion/i);
+     assert.deepEqual(op.saveSetup(),saved);
+    }
+   }finally{await opened.dispose();}
+  }
+ }finally{await f.entry.dispose();}
+});
+
+test('Grounded histories and remapped points are validated before a room replaces the scene',async()=>{
+ const {room,loadSources}=await groundedRoom();
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  for(const held of [false,true]){
+   if(held)await room.operations.setPreview({id:'a',preview:true});
+   const original=room.operations.saveSetup();
+   for(const corrupt of [
+    ...['velocities','phaseVelocities'].flatMap(key=>[null,[1],[1,2,3],[1,'0']].map(v=>g=>{g[key]={'forelimb-left':v};})),
+    g=>{g.velocities=[];},g=>{g.phaseVelocities='invalid';},
+    g=>{Object.values(g.feet).find(f=>!f.stance).anchor={};}
+   ]){
+    const inputs=structuredClone(original),actor=inputs.actors[0].creature;
+    corrupt((held?actor.held_wander:actor.wander.motion).grounding);
+    await assert.rejects(openLivingSetup({inputs,entry:{open(){assert.fail('Room replaced');}},loadSources}),/invalid grounded walk snapshot/i);
+   }
+  }
+ }finally{await room.dispose();}
+});
+
+test('Legacy empty leg histories can travel and resume without interpreting extension data as feet',async()=>{
+ const {room,other,reopen}=await groundedRoom();
+ let opened,again;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  const setup=room.operations.saveSetup(),g=setup.actors[0].creature.wander.motion.grounding;
+  delete g.velocities;g.phaseVelocities={extra:'annotation'};g.feet.extra='annotation';
+  opened=await reopen(setup);
+  await opened.invoke('a','previewMotion',{id:other.id});
+  await opened.operations.advance({seconds:.13});
+  const saved=opened.operations.saveSetup();
+  await opened.invoke('a','restoreMotion');
+  const journey=saved.actors[0].creature.wander.motion;
+  assert.notDeepEqual(journey.path.position,setup.actors[0].creature.wander.motion.path.position);
+  assert.equal(journey.grounding.feet.extra,'annotation');
+  again=await reopen(saved);
+  await again.operations.advance({seconds:.08});
+  assert.notDeepEqual(again.operations.saveSetup().actors[0].creature.wander.motion.path.position,journey.path.position);
+ }finally{await again?.dispose();await opened?.dispose();await room.dispose();}
 });

@@ -1,3 +1,24 @@
+export const groundedLegNames=Object.freeze(['forelimb-left','forelimb-right','hindlimb-left','hindlimb-right']);
+
+function validGrounding(value,groundHeight){
+ const vector=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
+ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ if(value?.schema!=='kaminos.grounded-walk.v1'||value.groundHeight!==groundHeight||
+    !Number.isFinite(value.baseTime)||!Number.isFinite(value.frontTime)||value.frontTime<0||
+    !Number.isFinite(value.rearTime)||value.rearTime<0||!record(value.feet)||!record(value.legTimes))return false;
+ for(const history of [value.velocities,value.phaseVelocities]){
+  if(history===undefined)continue;
+  if(!record(history)||groundedLegNames.some(name=>history[name]!==undefined&&!vector(history[name],2)))return false;
+ }
+ return groundedLegNames.every(name=>{
+  const f=value.feet[name],step=f?.step;
+  return typeof f?.stance==='boolean'&&Number.isFinite(value.legTimes[name])&&Number.isFinite(f.releaseTime)&&Number.isFinite(f.phase)&&
+   (f.swingDirection===undefined||Number.isFinite(f.swingDirection))&&vector(f.target,3)&&
+   ((!f.stance&&f.anchor==null)||vector(f.anchor,3))&&(f.release==null||vector(f.release,3))&&
+   (step==null||(vector(step.start,3)&&vector(step.landing,3)&&vector(step.velocity,2)));
+ });
+}
+
 // Local limb sampling leaves the shared spine and physical actor authoritative.
 export function sampleLegGroups({THREE,walking,base,front,rear,legTimes={}}){
  const sample=time=>{
@@ -65,10 +86,11 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  for(const row of spec){const b=new THREE.Bone();b.name=row.name;bones.set(row.name,b);}
  for(const row of spec)(row.parent===null?group:bones.get(row.parent)).add(bones.get(row.name));
  const legs=[];
- for(const kind of ['forelimb','hindlimb'])for(const side of ['left','right']){
+ for(const name of groundedLegNames){
+  const [kind,side]=name.split('-');
   const parts=kind==='forelimb'?['shoulder','elbow','wrist','toe']:['hip','stifle','hock','toe'],names=parts.map(p=>`${kind}-${side}-${p}`);
   if(names.some(n=>!bones.has(n))||names.slice(1).some((n,i)=>bones.get(n).parent!==bones.get(names[i])))throw Error('Grounded walk requires four named two-segment leg chains and distal toes');
-  legs.push({name:`${kind}-${side}`,group:kind==='forelimb'?'front':'rear',chain:names.map(n=>bones.get(n))});
+  legs.push({name,group:kind==='forelimb'?'front':'rear',chain:names.map(n=>bones.get(n))});
  }
  const at=b=>b.getWorldPosition(new THREE.Vector3());
  function load(pose){
@@ -177,10 +199,9 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   }
  }
  function restore(value){
-  if(value?.schema!=='kaminos.grounded-walk.v1'||value.groundHeight!==groundHeight||!Number.isFinite(value.baseTime)||!Number.isFinite(value.frontTime)||value.frontTime<0||!Number.isFinite(value.rearTime)||value.rearTime<0||legs.some(l=>{
-   const f=value.feet?.[l.name];return !f||typeof f.stance!=='boolean'||!Number.isFinite(value.legTimes?.[l.name])||!Number.isFinite(f.releaseTime)||!Number.isFinite(f.phase)||(f.swingDirection!==undefined&&!Number.isFinite(f.swingDirection))||(f.step!=null&&(['start','landing'].some(k=>!Array.isArray(f.step[k])||f.step[k].length!==3||!f.step[k].every(Number.isFinite))||!Array.isArray(f.step.velocity)||f.step.velocity.length!==2||!f.step.velocity.every(Number.isFinite)))||(value.phaseVelocities?.[l.name]!==undefined&&(!Array.isArray(value.phaseVelocities[l.name])||value.phaseVelocities[l.name].length!==2||!value.phaseVelocities[l.name].every(Number.isFinite)))||['target',...(f.stance?['anchor']:[]),...(f.release?['release']:[])].some(k=>!Array.isArray(f[k])||f[k].length!==3||!f[k].every(Number.isFinite));
-  }))throw Error('Invalid grounded walk snapshot');
+  if(!validGrounding(value,groundHeight))throw Error('Invalid grounded walk snapshot');
   state=structuredClone(value);
+  state.velocities??={};
  }
  if(snapshot)restore(snapshot);else update(initial);
  function advance(from,to,baseTime=state.baseTime,activeSeconds=0){

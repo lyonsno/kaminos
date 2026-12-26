@@ -1,4 +1,4 @@
-import {createWalkingCreature,prepareWalkingSetup} from './walking.experiment.mjs';
+import {createWalkingCreature,prepareWalkingSetup,checkWanderFootprints} from './walking.experiment.mjs';
 import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
@@ -6,6 +6,7 @@ import {createEncounterWorld} from './encounters.mjs';
 
 function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5)throw Error('Invalid authored zone');}
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
+const usesZone=p=>p.enabled&&p.preference>0;
 function checkActor(spec){if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||!spec.creature||typeof spec.creature!=='object')throw Error('Actor requires stable id, label and creature setup');if(typeof(spec.active??true)!=='boolean'||typeof(spec.preview??false)!=='boolean')throw Error('Invalid actor behavior flags');if(spec.creature.actor_root!==undefined&&spec.creature.actor_root!=='live')throw Error('Unknown living creature root mode; actors require live roots');}
 // The same preflight serves factory and file Open. In particular, a bad place
 // reference must be rejected before the shared entry disposes the current room.
@@ -14,7 +15,20 @@ export function validateLivingSetup(inputs){
  if(typeof(inputs.running??false)!=='boolean'||inputs.zones!==undefined&&!Array.isArray(inputs.zones))throw Error('Invalid scene run state or zones');
  if(inputs.encounters!==undefined&&(!inputs.encounters||typeof(inputs.encounters.avoidance??true)!=='boolean'))throw Error('Invalid encounter settings');
  const ids=new Set();for(const spec of inputs.actors){checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);}
- if(inputs.zones!==undefined){const zones=new Set();for(const zone of inputs.zones){checkZone(zone);if(zones.has(zone.id))throw Error('Duplicate zone');zones.add(zone.id);}for(const spec of inputs.actors)checkPlaces(spec.places??[],zones);}
+ if(inputs.zones!==undefined){
+  const zones=new Map();
+  for(const zone of inputs.zones){
+   checkZone(zone);
+   if(zones.has(zone.id))throw Error('Duplicate zone');
+   zones.set(zone.id,zone.transform);
+  }
+  // The room supplies the live areas. A legal rotation can still present
+  // a zone edge-on to one animal, even when the saved local copy is fine.
+  for(const actor of inputs.actors){
+   const places=checkPlaces(actor.places??[],zones).filter(usesZone);
+   checkWanderFootprints(actor.creature.transform,places.map(p=>zones.get(p.zoneId)));
+  }
+ }
 }
 export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){
  validateLivingSetup(inputs);
@@ -81,7 +95,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  const get=id=>{active();const row=actors.get(id);if(!row)throw Error(`Unknown actor: ${id}`);return row;};
  const transformOf=root=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
  const zoneRead=row=>({id:row.id,label:row.root.userData.kaminosSceneObject?.label??row.label,transform:transformOf(row.root),hostId:row.asset.id,mounted:Boolean(row.root.parent)});
- function liveZones(row){return row.places.filter(p=>p.enabled&&p.preference>0).map(p=>{const zone=zones.get(p.zoneId);if(!zone?.root.parent)throw Error('Referenced Wander zone is missing');return {...zone,preference:p.preference};});}
+ function liveZones(row){return row.places.filter(usesZone).map(p=>{const zone=zones.get(p.zoneId);if(!zone?.root.parent)throw Error('Referenced Wander zone is missing');return {...zone,preference:p.preference};});}
  function behavior(row){let available=[],error=null;try{available=liveZones(row);}catch(e){error=e.message;}return {active:row.active,preview:row.preview,sceneRunning:running,status:row.preview?'Motion preview':error??(!row.active?'Held':!available.length?'No active places':!running?'Paused with scene':row.entry.read().playback.status==='playing'?'Wandering':'Held'),error};}
  function refreshAll(){for(const row of actors.values())row.refreshPanel?.();if(sceneControls){sceneControls.button.textContent=running?'Ⅱ Pause scene':'▶ Run scene';sceneControls.status.textContent=running?'Active creatures running':'Scene paused';}}
  async function applyGate(row){if(row.preview)return;let available=[];try{available=liveZones(row);}catch{}if(running&&row.active&&available.length){if(row.entry.read().action.kind!=='wander')await row.entry.operations.action({kind:'wander'});row.entry.operations.play();}else row.entry.operations.pause();}

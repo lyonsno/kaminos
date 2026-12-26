@@ -16,6 +16,7 @@ import {createSkinCaseSelection,validateSkinCaseChoices} from './skin-case-selec
 import {loadFullBodySkin} from './full-body-source.mjs';
 import {mountCreatureProperties} from './creature-properties.mjs';
 import {createWanderMotion,wanderAreaInPlacement,readWanderPath} from './wander-motion.mjs';
+import {groundedLegNames} from './grounded-walk.mjs';
 import {createLiveActorRoot} from './live-actor-root.mjs';
 import {registerSceneObjectPoseHistory} from '../../src/scene-object-pose-history.mjs';
 import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInterests,lightSamplePoints} from './creature-attention.mjs';
@@ -50,9 +51,11 @@ function checkRecipeInputs(inputs){
  if(inputs.gizmos!==undefined&&typeof inputs.gizmos!=='boolean')throw Error('Gizmo visibility must be boolean');
  if(inputs.ground==='source-start'){const size=inputs.floor_size??5*(inputs.radius??10);if(!Number.isFinite(size)||size<=0)throw Error('Reference floor size must be positive');}
  const choices=inputs.motions??[];if(!Array.isArray(choices))throw Error('Motion choices must be an array');
- const ids=new Set();for(const choice of choices){
+ const ids=new Set(),digests=new Map();for(const choice of choices){
   if(typeof choice?.id!=='string'||!choice.id.trim()||typeof choice.label!=='string'||!choice.label.trim()||typeof choice.motion!=='string'||!choice.motion.trim()||!/^[a-f0-9]{64}$/i.test(choice.motion_sha256??''))throw Error('Motion choice requires id, label, source URL and digest');
   if(ids.has(choice.id))throw Error('Duplicate motion choice id');ids.add(choice.id);
+  if(digests.has(choice.motion)&&digests.get(choice.motion)!==choice.motion_sha256)throw Error('Assigned motion digest mismatch between retained choices');
+  digests.set(choice.motion,choice.motion_sha256);
  }
  return choices;
 }
@@ -78,7 +81,8 @@ function resumeStep(step,path){
    const [u,v]=rotate(x-from.position[0],z-from.position[1]);
    return [path.position[0]+u,y,path.position[1]+v];
   };
-  for(const foot of Object.values(grounding.feet)){
+  for(const name of groundedLegNames){
+   const foot=grounding.feet[name];
    foot.target=point(foot.target);
    if(foot.anchor)foot.anchor=point(foot.anchor);
    if(foot.release)[foot.release[0],foot.release[2]]=rotate(foot.release[0],foot.release[2]);
@@ -89,7 +93,7 @@ function resumeStep(step,path){
    }
   }
   for(const velocities of [grounding.velocities,grounding.phaseVelocities]){
-   if(velocities)for(const name of Object.keys(velocities))velocities[name]=rotate(...velocities[name]);
+   for(const name of groundedLegNames)if(velocities?.[name])velocities[name]=rotate(...velocities[name]);
   }
  }
  // The destination and random state follow the animal. Pace belongs to the take.
@@ -106,18 +110,9 @@ function placedGroup(transform){
  return group;
 }
 
-// Open and direct construction must agree before the current scene is removed.
-async function loadWalkingSetup(inputs,loadSources,sharedZones){
- const choices=checkRecipeInputs(inputs).map(choice=>({...choice}));
- const placement=placedGroup(inputs.transform);
- // A valid transform can still be edge-on in this creature's frame. Rooms
- // with authored zones project the live zone roots instead of these copies.
- if(!sharedZones){
-  for(const area of [inputs.wander?.area,inputs.held_wander_area]){
-   if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement});
-  }
- }
- const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs));
+// Verify all rows that would become the opening source on the next Save.
+// Other clips remain lazy. File bytes and decoded workspace IDs are distinct.
+async function verifyMatchingChoices(choices,inputs,data){
  for(const choice of choices){
   if(choice.motion!==inputs.motion)continue;
   if(choice.motion_sha256!==data.source.motionSha256)throw Error('Assigned motion digest mismatch between setup and retained choice');
@@ -128,6 +123,23 @@ async function loadWalkingSetup(inputs,loadSources,sharedZones){
   if(choice.prompt!==undefined&&choice.prompt!==data.motion.prompt||choice.seed!==undefined&&choice.seed!==data.motion.seed||
      choice.prefix!==undefined&&choice.prefix!==inputs.prefix||choice.prefix_sha256!==undefined&&choice.prefix_sha256!==inputs.prefix_sha256)
    throw Error('Assigned motion metadata differs from retained source');
+ }
+}
+
+export function checkWanderFootprints(transform,areas){
+ const placement=placedGroup(transform);
+ for(const area of areas)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement});
+ return placement;
+}
+
+// Open and direct construction must agree before the current scene is removed.
+async function loadWalkingSetup(inputs,loadSources,sharedZones){
+ const choices=checkRecipeInputs(inputs).map(choice=>({...choice}));
+ const placement=checkWanderFootprints(inputs.transform,sharedZones?[]:[inputs.wander?.area,inputs.held_wander_area]);
+ const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs));
+ await verifyMatchingChoices(choices,inputs,data);
+ for(const choice of choices){
+  if(choice.motion!==inputs.motion)continue;
   choice.motion_data??=inputs.motion_data;
   choice.prefix=inputs.prefix;choice.prefix_sha256=inputs.prefix_sha256;
  }
@@ -209,7 +221,8 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   else{const old=pathGuide.geometry;pathGuide.geometry=geometry;old.dispose();}
   if(wander?.read().grounding){
    const state=wander.read(),pose=wander.frame(state.frame),vertices=[],colors=[];
-   for(const [name,foot] of Object.entries(state.grounding.feet)){
+   for(const name of groundedLegNames){
+    const foot=state.grounding.feet[name];
     const solved=pose.grounding.feet[name],p=foot.target,color=solved.residual>.01?[1,.2,.12]:foot.stance?[.2,1,.4]:[.2,.7,1];
     const mark=.05;vertices.push(p[0]-mark,p[1],p[2],p[0]+mark,p[1],p[2],p[0],p[1],p[2]-mark,p[0],p[1],p[2]+mark,...p,...solved.reached);
     for(let i=0;i<6;i++)colors.push(...color);
@@ -528,10 +541,12 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     const requestId=++motionRequest;
     const next=choices.find(c=>c.id===input?.id);if(!next)throw Error('Unknown retained motion');
     const request={...chosenInputs,motion:next.motion,motion_sha256:next.motion_sha256,motion_data:next.motion_data,prefix:next.prefix,prefix_sha256:next.prefix_sha256};
-    let loaded;try{loaded=await loadSources(request);}catch(error){active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};throw error;}
+    let loaded;try{
+     loaded=await loadSources(request);
+     await verifyMatchingChoices(choices,request,loaded);
+    }catch(error){active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};throw error;}
     active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
-    if(next.prompt!==undefined&&next.prompt!==loaded.motion.prompt||next.seed!==undefined&&next.seed!==loaded.motion.seed)throw Error('Motion choice prompt or seed differs from retained source');
     // Restoring the same take must also preserve a paused step outside a room.
     if(next===chosen){
      if(assigned&&!input.preview){assigned=next;previewOrigin=null;}
@@ -606,7 +621,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
      active();if(lookup!==motionRequest)return {status:'superseded',effective:read()};
     }
     if(!choice){
-     if(choices.some(c=>c.id===row.id))throw Error('Retained motion ID conflicts with the imported take');
+     if(choices.some(c=>c.id===row.id||c.motion==='session:'+row.id))throw Error('Retained motion ID conflicts with the imported take');
      choice={id:row.id,label:takeLabel(row),motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};
      choices.push(choice);decoded.set(choice,row.id);
     }

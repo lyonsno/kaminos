@@ -88,7 +88,7 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
   const saved=r.assignedMotion&&r.motions.find(c=>c.id===r.assignedMotion.id);
   assignment.hidden=!saved||saved.id===r.motion?.id;
   const message=assignment.hidden?'':'Previewing '+r.motion.label+'\nSave keeps '+saved.label+
-   (wandering||r.recipe?.held_wander?'\nSave and Restore use the latest Wander position.':'');
+   (wandering||r.recipe?.held_wander?'\nSave and Restore keep the current Wander position, destination and future goal sequence.':'');
   if(assignment.textContent!==message)assignment.textContent=message;
   travel.hidden=r.mode!=='path';travel.textContent=r.pathGuide?`Radius ${r.pathGuide.radius} · ${r.pathGuide.sourceDistance.toFixed(3)} scene units per cycle · source-paced travel`:'';
   const a=r.attention;attentionBox.hidden=!a;
