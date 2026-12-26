@@ -60,6 +60,47 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(settings.overdrawThinStrength<=0?['overdrawMinKeep','overdrawMaxTau']:[]),
    ]);
 }
+// Search opens the existing control. Its normal validation, drafts and history
+// remain the only way to change the setting.
+function particleSearch(root,fields,popups){
+ const controls=new Map();
+ for(const [key,{input}] of fields)controls.set(input,{key});
+ for(const input of root.querySelectorAll?.('input,select')??[]){
+  if(!controls.has(input))controls.set(input,{key:input.dataset.packetSetting||''});
+ }
+ for(const popup of popups?.searchPanels??[]){
+  for(const input of popup.root.querySelectorAll('input,select,svg[tabindex]'))controls.set(input,{key:'',popup});
+ }
+ const entries=[];
+ for(const [input,{key,popup}] of controls){
+  const label=input.getAttribute('aria-label')||input.closest?.('label')?.firstChild?.textContent?.trim();
+  if(!label||input.type==='hidden')continue;
+  const category=popup?.panel.getAttribute('aria-label')||input.closest?.('fieldset')?.querySelector('legend')?.textContent||'Particles';
+  const aliases=['particle settings',key,key.replace(/([a-z])([A-Z])/g,'$1 $2'),...Array.from(input.options??[],o=>o.textContent)];
+  const command={
+   id:'particle.setting.'+(key||label)+'.'+entries.length,category,label,aliases,
+   disabled:()=>input.disabled||input.matches?.(':disabled')?'Unavailable with the current particle settings':null,
+   run(){
+    for(const other of popups?.searchPanels??[])if(other!==popup&&!other.panel.hidden)other.toggle();
+    if(popup?.panel.hidden)popup.toggle();
+    for(let el=input.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+    input.scrollIntoView({block:'center'});input.focus({preventScroll:true});
+    if(input.type==='number')input.select?.();
+   }
+  };
+  entries.push({input,command,popup});
+ }
+ return ()=>{
+  if(root.isConnected===false||root.closest?.('[hidden]'))return [];
+  popups?.sync(true,true);
+  return entries.flatMap(({command,input,popup})=>{
+   if(input.isConnected===false||input.parentNode.style.display==='none'||(!popup&&input.closest?.('[hidden]')))return [];
+   const value=input.tagName==='svg'?'Edit curve':input.type==='checkbox'?(input.checked?'On':'Off'):input.selectedOptions?.[0]?.textContent??input.value;
+   return [{...command,value}];
+  });
+ };
+}
+
 export default {
  createWorker:createWorkerParticleExperiment,
 
@@ -74,7 +115,7 @@ export default {
    &&!['width','transportWidth','filterLength','padding','supportSigmas','albedo','mode'].some(key=>Object.hasOwn(lighting,key));
   if(lighting&&!legacyShared)forwarded.lighting=lighting;
   let boundaryOverrides={...ambientBoundary};
-  let sourceSettings={...inputs.source},lightingSettings=sharedLighting??(legacyShared?lighting:null),lightingOwner=null,lightingRestoreError=null,popups=null;
+  let sourceSettings={...inputs.source},lightingSettings=sharedLighting??(legacyShared?lighting:null),lightingOwner=null,lightingRestoreError=null,popups=null,removeSearch=null;
   let reactionOverrides={...Object.fromEntries(Object.entries(inputs.particles??{}).filter(([key])=>(inputs.particles?.materialStateVersion===1?REACTION_KEYS:["burnTime","cooling","heatRelease"]).includes(key))),...inputs.simulationReaction};
   await host.volume?.ready;const session=await host.scene.open(),win=host.controls.document.defaultView;
   let current=null,previous=null,panel,notice,error=null,measurement=null,proposalLabel,renewalLabel,population=null,reading=false,lastPopulationRead=0,disposed=false,workPopulation=null,workReading=false,lastWorkRead=0,hud=null,hudTop=null,hudBottom=null,lastHud=0,frameMs=null,hadTiming=false,pauseButton=null,direction=null,directionView=inputs.integralView??null,directionButton=null;const drags=[],fields=new Map(),stats=new Map();
@@ -181,7 +222,10 @@ export default {
    rows.trailCutoff=e.shutter?.cutoffMicro>0?'Suppressing dim trails':settings.shutterCutoffMicro>0?'Trail suppression inactive':'Trail suppression off';
    const ceiling=settings.maxFootprint,scale=settings.particleScale,smoke=settings.coverage.smoke;
    const extendsLimit=settings.acquisitionMode===2&&smoke.radius>1&&smoke.maxEmission>0&&smoke.maxFootprint>ceiling;
+   const scaleCurve=settings.coverage.scale;
+   const variableScale=scaleCurve.some(([,y])=>y!==1);
    rows.shapeLimit=ceiling>0?`At ${scale}× · ${(ceiling*scale).toFixed(2)} px ceiling`+(extendsLimit?` · smoke up to ${(smoke.maxFootprint*scale).toFixed(2)} px`:''):'No footprint ceiling';
+   if(variableScale&&ceiling>0)rows.shapeLimit+=' · before Scale after ceiling curve';
    for(const [key,el] of stats)text(el,rows[key]);
    if(proposalLabel){if(settings.acquisitionMode===2){
     const m=e.emitter,l=m?.light;
@@ -342,12 +386,12 @@ export default {
    function section(label){const fieldset=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;fieldset.style.cssText='min-width:0;border:1px solid #555;border-radius:6px;padding:8px;margin:12px 0';fieldset.append(legend);root.append(fieldset);controlRoot=fieldset;}
    section('Persistent spent smoke');
    control('Transfer spent smoke','smokeHandoff','Move cool, fuel-depleted, non-glowing carriers into a separately advected smoke field. Off stops new transfers; existing grid smoke persists. Reset clears both representations. Requires the ordinary full-population sliced mixture view.');
-   control('Smoke grid width (cells)','smokeGridWidth','Resolution across the Fine domain width; height follows its aspect ratio. Change only with a reset, because existing transferred material cannot be silently discarded.',{step:1,digits:0,min:1});
+   control('Smoke grid width (cells)','smokeGridWidth','Resolution across the Fine domain width; height follows its aspect ratio. Release or press Enter to redistribute soot and heat. Coarsening loses detail.',{step:1,digits:0,min:1});
    control('Minimum transfer age','smokeHandoffAge','Minimum carrier age in reaction reference steps before transfer.',{step:1,digits:1});
    control('Transfer duration (steps)','smokeHandoffSteps','Surrender the represented optical interval over this many reaction reference steps. 0 is an immediate transfer. Each deposited fraction leaves the carrier; pause holds both.',{step:1,digits:1});
    control('Minimum support (smoke cells)','smokeHandoffSupport','Require the narrowest one-sigma material support to span this fraction of a smoke cell before surrender. Keeps narrow carriers out of the coarse representation; 0 disables the size test.',{step:.1,digits:2});
    control('Maximum transfer heat','smokeHandoffHeat','Maximum intrinsic carried heat eligible for passive smoke transport.',{step:.01,digits:4});
-   control('Maximum remaining fuel fraction','smokeHandoffFuel','Maximum current fuel divided by birth fuel. Fuel-rich and actively reacting carriers remain particles.',{step:.01,digits:4,max:1});
+   control('Maximum remaining fuel fraction','smokeHandoffFuel','Current fuel divided by birth fuel. A higher limit frees slots sooner. Transferred soot and heat cannot reignite. Exchange can raise this ratio above one.',{step:.01,digits:4,max:1});
    control('Maximum intrinsic glow','smokeHandoffGlow','Maximum intrinsic RGB emission before gains. Bright carriers remain in the trajectory integral; extinction alone does not prevent transfer.',{step:.0001,digits:5});
    const reset=document.createElement('button');reset.textContent='Clear particles and transferred smoke';reset.title='Clear both optical representations and begin collecting fresh observations. The underlying simulation and saved settings are preserved.';reset.addEventListener('click',()=>invoke('reset'));controlRoot.append(reset);
    section('Overdraw and support bounds');
@@ -418,7 +462,7 @@ export default {
     fields.set(key,{input,digits});
     const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':key==='thicknessRadius'?'thickness':'horizontal',value:v}:{[key]:key==='smokeHandoff'?Number(v):v});
     const accepted=()=>{error=null;sync();},failed=e=>{error=e.message;sync();};
-    if(input.type==='number')drags.push(bindParticleNumber({input,read:()=>value(key,read().effective),apply,onAccepted:accepted,onError:failed}));
+    if(input.type==='number')drags.push(bindParticleNumber({input,read:()=>value(key,read().effective),apply,onAccepted:accepted,onError:failed,...(key==='smokeGridWidth'?{scrubCommit:'release',typedCommit:'release'}:{})}));
     else input.addEventListener('change',()=>apply(input.checked).then(accepted).catch(e=>{input.checked=!!value(key,read().effective);failed(e);}));
     row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';input.style.cssText='width:100%;min-width:0;font-variant-numeric:tabular-nums';row.append(grip,input);controlRoot.append(row);}
    section('Hold and inspect');
@@ -608,6 +652,7 @@ export default {
    control('Velocity relaxation (reference steps)','drag','Time for additional particle velocity to relax. This affects Additional rise, not the sampled grid velocity.',{step:1,min:.001});
    control('Reaction support expansion','expansion','Fractional growth of both radii as a carrier consumes its initial fuel. 0 holds size; 1 permits doubling after that fuel is spent. It changes the footprint without pushing the grid.');
    const note=document.createElement('p');note.textContent='Carried reaction, exchange, transport and survival use simulation reference time and hold while paused. Radius, normalized profile and visibility edits can be compared on that held material. Camera movement preserves particles. Source-focused collection also preserves them through output and batch resizing; capacity and acquisition-mode changes clear the pool. Tracking and sampling edits affect subsequent updates. Soot follows its carried composition; captured illumination retains its birth lighting and fades separately. Internal depth ordering remains approximate.';root.append(note);sync();
-  },async dispose(){disposed=true;stop();try{cohortCockpit.dispose();releaseResidentVolume();lightSlice.dispose();packetSupportView?.dispose();packetOwner?.dispose();popups?.dispose();if(edits){await edits.waitForReplay();if(edits.hasHistoryEntry(coverageTarget))edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});edits.unregister(coverageTarget);}}finally{if(lightingOwner===win.__kaminosSceneRadiance)lightingOwner?.configureLiveLighting(null);hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}}finally{await session.dispose();}}}};
+   removeSearch=win.kaminosCommandSearch?.register?.(particleSearch(root,fields,popups));
+  },async dispose(){disposed=true;removeSearch?.();stop();try{cohortCockpit.dispose();releaseResidentVolume();lightSlice.dispose();packetSupportView?.dispose();packetOwner?.dispose();popups?.dispose();if(edits){await edits.waitForReplay();if(edits.hasHistoryEntry(coverageTarget))edits.discard(entry=>entry.id===coverageTarget,{preserveUnrelatedActive:true});edits.unregister(coverageTarget);}}finally{if(lightingOwner===win.__kaminosSceneRadiance)lightingOwner?.configureLiveLighting(null);hud?.remove();drags.forEach(x=>x?.dispose?.());try{if(current){current.setOpticalParticles(previous.particles);current.setSplitIntegral(previous.split);current.setOpticalParticleView?.(previous.integralView??null);}}finally{await session.dispose();}}}};
  }
 };

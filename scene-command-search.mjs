@@ -28,8 +28,8 @@ export function installCommandSearch({ document, viewport, button, commands, blo
   const backdrop = document.createElement('div');
   backdrop.id = 'scene-command-search'; backdrop.hidden = true;
   backdrop.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="scene-command-title">
-    <header><strong id="scene-command-title">Search commands</strong><button type="button" aria-label="Close command search">Esc</button></header>
-    <input id="scene-command-query" type="search" placeholder="Search commands…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search commands" aria-expanded="true" aria-autocomplete="list" aria-controls="scene-command-results">
+    <header><strong id="scene-command-title">Search commands and settings</strong><button type="button" aria-label="Close command search">Esc</button></header>
+    <input id="scene-command-query" type="search" placeholder="Search commands and settings…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search commands" aria-expanded="true" aria-autocomplete="list" aria-controls="scene-command-results">
     <div id="scene-command-results" role="listbox" aria-label="Commands"></div><p id="scene-command-status" role="status"></p>
     <footer>↑ ↓ Choose <span>Enter Run</span><span>Esc Close</span><span>Space / F3 Search</span></footer></section>`;
   const style = document.createElement('style');
@@ -55,7 +55,12 @@ export function installCommandSearch({ document, viewport, button, commands, blo
   let opened = false, pointer = null, previousFocus = null, matches = [], selected = 0, swallowRelease = false;
   const consume = event => { event.preventDefault(); event.stopImmediatePropagation(); };
   const reason = command => command.disabled?.() || null;
-  const catalogue = () => commands();
+  const providers = new Set();
+  function register(provider) {
+    providers.add(provider);
+    return () => providers.delete(provider);
+  }
+  const catalogue = () => [...commands(), ...Array.from(providers, provider => provider()).flat()];
   function select(index, scroll = false) {
     selected = index;
     [...results.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === index)));
@@ -73,6 +78,11 @@ export function installCommandSearch({ document, viewport, button, commands, blo
       const label = document.createElement('span'); label.className = 'command-label';
       const category = document.createElement('span'); category.className = 'command-category'; category.textContent = command.category;
       label.append(category, document.createTextNode(command.label)); row.append(label);
+      if (command.value != null) {
+        const value = document.createElement('span');
+        value.textContent = command.value;
+        row.append(value);
+      }
       if (command.shortcut) { const key = document.createElement('kbd'); key.textContent = command.shortcut; row.append(key); }
       row.addEventListener('pointermove', () => select(index));
       row.addEventListener('pointerdown', event => event.preventDefault()); // Keep the combobox keyboard owner.
@@ -147,5 +157,5 @@ export function installCommandSearch({ document, viewport, button, commands, blo
   }, true);
   win.addEventListener('blur', () => { close({ restoreFocus: false }); swallowRelease = false; });
   document.addEventListener('kaminos-workspace-change', () => close());
-  return { open, close, run, search: query => searchCommands(catalogue(), query).map(command => ({ id: command.id, category: command.category, label: command.label, shortcut: command.shortcut || null, disabled: reason(command) })), state: () => ({ open: opened, query: input.value, selected: matches[selected]?.id ?? null, count: matches.length }) };
+  return { open, close, run, register, search: query => searchCommands(catalogue(), query).map(command => ({ id: command.id, category: command.category, label: command.label, ...(command.value != null ? { value: command.value } : {}), shortcut: command.shortcut || null, disabled: reason(command) })), state: () => ({ open: opened, query: input.value, selected: matches[selected]?.id ?? null, count: matches.length }) };
 }

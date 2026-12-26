@@ -107,13 +107,15 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
  light.panel.append(lightQuality,lightNote,lightStatus,lightError,useScene);
 
  const basis=create('select'),basisRow=row('Horizontal axis',basis);
- for(const [value,label] of [['lifetime','Lifetime'],['mixing','Fuel consumed']]){const option=create('option',label);option.value=value;basis.append(option);}
+ for(const [value,label] of [['lifetime','Lifetime'],['mixing','Fuel consumed'],['heat','Carried heat']]){const option=create('option',label);option.value=value;basis.append(option);}
+ const heatMax=create('input'),heatRow=row('Heat at right edge',heatMax);
+ heatMax.type='number';heatMax.min='0';heatMax.step='any';
  const basisNote=create('p'),curveError=create('p');curveError.setAttribute('role','alert');curveError.style.color='#ffc181';curveError.hidden=true;
  const smokeFields=create('fieldset'),smokeInputs=[],smokeStatus=create('p');
  smokeFields.style.cssText='margin:10px 0 16px;padding:3px 10px 8px;min-width:0;border:1px solid #506171;border-radius:5px';
  smokeStatus.style.cssText='color:#b4cddd;margin:.5em 0';smokeStatus.setAttribute('role','status');
  smokeFields.append(create('legend','Drifting smoke footprint'),smokeStatus);
- coverageBody.append(smokeFields,curveError,basisRow.label,basisNote,create('p','Grab a point to move it, or click the graph to add one. Use Delete or Remove point to remove a selected interior point. 1× keeps the existing value.'));
+ coverageBody.append(curveError,basisRow.label,heatRow.label,basisNote,create('p','Grab a point to move it, or click the graph to add one. Use Delete or Remove point to remove a selected interior point. 1× keeps the existing value.'));
 
  let draft=null,pending=0,gesture=null;
  const curveFailed=e=>{curveError.textContent=e.message;curveError.hidden=false;};
@@ -187,6 +189,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
   }});
   cleanups.push(()=>{cancel();numericHistory.delete(input);input.removeEventListener('pointercancel',cancel);binding.dispose();drag?.dispose?.();});
  }
+ bindCoverageNumber(heatMax,heatRow.caption,.01,()=>current().heatMax,value=>({coverage:{...readCoverage(),heatMax:value}}),'Heat at right edge');
  const supportFields=[];
  for(const [key,name,step] of [['pixelFloor','Pixel floor',.05],['maxFootprint','Footprint ceiling (px)',.25]]){
   const input=create('input');input.type='number';input.min='0';input.step=String(step);
@@ -207,7 +210,13 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
   bindCoverageNumber(input,caption,step,()=>current().smoke[key],value=>{const coverage=readCoverage();return {coverage:{...coverage,smoke:{...coverage.smoke,[key]:value}}};},name);
  }
  const editors=[];
- for(const [kind,title,note,color] of [['footprint','Footprint','Multiplies radius before pixel floor and footprint ceiling. Zero hides the carrier.','#f9b167'],['opacity','Opacity','Multiplies optical depth. Direct emission stays independent.','#8bd8f3']]){
+ for(const [kind,title,note,color] of [
+  ['scale','Scale after ceiling','Spread the same weight over a larger or smaller area. Multiplies Particle scale.','#f9b167'],
+  ['thickness','Thickness · Z','Multiply only the local Z radius before projection. 1× keeps your authored thickness.','#75e0c8'],
+  ['footprint','Footprint','Multiply radii before pixel limits. This also changes the optical amount transferred to smoke. Zero hides the carrier.','#e9a2b1'],
+  ['opacity','Opacity','Multiply optical depth. Direct emission stays independent.','#8bd8f3']
+ ]){
+  const positive=kind==='scale'||kind==='thickness';
   const label=create('strong',title),description=create('div',note),reset=create('button','Reset'),remove=create('button','Remove point'),chart=document.createElementNS(SVG,'svg');
   const line=document.createElementNS(SVG,'polyline'),grid=document.createElementNS(SVG,'path'),knots=document.createElementNS(SVG,'g');
   const top=create('div'),footer=create('div'),readout=create('span');
@@ -218,7 +227,8 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
   chart.style.cssText='display:block;width:100%;height:100px;touch-action:none;background:#111a23;border:1px solid #506171;border-radius:5px;cursor:crosshair';
   grid.setAttribute('fill','none');grid.setAttribute('stroke','#354755');
   line.setAttribute('fill','none');line.setAttribute('stroke',color);line.setAttribute('stroke-width','2');
-  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(create('span','0%'),readout,create('span','100%'));coverageBody.append(top,description,chart,footer);
+  const left=create('span'),right=create('span');
+  chart.append(grid,line,knots);top.append(label,remove,reset);footer.append(left,readout,right);coverageBody.append(top,description,chart,footer);
   let chosen=null,hovered=null,drag=null,upper=2;
   const px=x=>8+314*x,py=(y,limit)=>88-80*y/limit;
   function draw(){
@@ -231,7 +241,9 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
     dot.setAttribute('cx',px(x));dot.setAttribute('cy',py(y,limit));dot.setAttribute('r',i===chosen||i===hovered?5:3.8);
     dot.setAttribute('fill',i===chosen?'#fff':color);return dot;});
    knots.replaceChildren(...nodes);
-   readout.textContent=chosen===null?'0–'+limit+'×':Math.round(points[chosen][0]*100)+'% · '+Number(points[chosen][1].toFixed(2))+'×';
+   const scaleLabel=x=>current().basis==='heat'?String(Number((x*current().heatMax).toPrecision(4))):Math.round(x*100)+'%';
+   left.textContent=scaleLabel(0);right.textContent=scaleLabel(1);
+   readout.textContent=chosen===null?'0–'+limit+'×':scaleLabel(points[chosen][0])+' · '+Number(points[chosen][1].toFixed(2))+'×';
    upper=limit;
   }
   const coordinates=e=>{const r=chart.getBoundingClientRect();return [clamp(((e.clientX-r.left)/r.width*330-8)/314,0,1),clamp((88-(e.clientY-r.top)/r.height*96)/80,0,1)*(drag?.limit??upper)];};
@@ -253,6 +265,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
    if(e.button!==0||drag)return;
    const [x,y]=coordinates(e),points=current()[kind].map(point=>[...point]),near=hit(e);
    const i=points.findIndex(([xx])=>xx>x),insert=near===null&&i>0&&Math.fround(x)>points[i-1][0]&&Math.fround(x)<points[i][0];
+   if(positive&&insert&&y===0)return;
    if(!beginCurve((insert?'Add ':'Move ')+title.toLowerCase()+' point'))return;
    chosen=near??(insert?i:x<.5?0:points.length-1);
    if(insert)points.splice(i,0,[x,y]);
@@ -267,6 +280,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
    const [a,b]=coordinates(e),points=current()[kind].map(point=>[...point]),point=points[chosen];
    const x=clamp(a+drag.offset[0],0,1),y=clamp(b+drag.offset[1],0,drag.limit);
    if(chosen>0&&chosen<points.length-1){const lo=points[chosen-1][0],hi=points[chosen+1][0],t=Math.fround(clamp(x,lo,hi));if(t>lo&&t<hi)point[0]=t;}
+   if(positive&&y===0)return;
    point[1]=y;edit({...current(),[kind]:points});
   });
   const finishPointer=(e,accept)=>{if(drag?.id!==e.pointerId)return;drag=null;finishCurve(accept);showHit(accept?hit(e):null);};
@@ -281,19 +295,24 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
    if(chosen===null){chosen=0;draw();return;}
    if(e.key==='Delete'||e.key==='Backspace'){removePoint();return;}
    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){chosen=clamp(chosen+(e.key==='ArrowLeft'?-1:1),0,points.length-1);draw();return;}
+   if(positive&&e.key==='ArrowDown'&&points[chosen][1]<=.05)return;
    points[chosen][1]=Math.max(0,points[chosen][1]+(e.key==='ArrowUp'?.05:-.05));oneEdit({...current(),[kind]:points},'Move '+title.toLowerCase()+' point');
   });
   reset.addEventListener('click',()=>{chosen=null;oneEdit({...current(),[kind]:[[0,1],[1,1]]},'Reset '+title.toLowerCase()+' curve');});
   editors.push(draw);
  }
+ coverageBody.append(smokeFields);
  function redraw(){
   basis.value=current().basis;
-  basisNote.textContent=basis.value==='mixing'?'Fuel consumed relative to birth. Fuel gained through exchange can move a carrier backward on this curve. Carriers born without fuel use lifetime.':'Uses the survival clock or an earlier maximum age. With neither set, carriers stay at the left endpoint.';
+  heatRow.label.hidden=basis.value!=='heat';
+  heatRow.label.style.display=heatRow.label.hidden?'none':'grid';
+  if(document.activeElement!==heatMax&&!heatMax.classList.contains('scrubbing'))heatMax.value=String(Number(current().heatMax.toPrecision(7)));
+  basisNote.textContent=basis.value==='heat'?'Cold on the left, hot on the right. Cooling moves left. Reheating runs the curve back. Higher heat holds the right endpoint.':basis.value==='mixing'?'Fuel consumed relative to birth. Fuel gained through exchange can move a carrier backward on this curve. Carriers born without fuel use lifetime.':'Uses the survival clock or an earlier maximum age. With neither set, carriers stay at the left endpoint.';
   editors.forEach(draw=>draw());
  }
  let last=0,lastCoverage=null,lastSupport='';
- function sync(force=false){
-  if(!cover.panel.hidden||(inline&&(force||inline.isConnected&&inline.open&&!inline.closest('[hidden]')))){
+ function sync(force=false,search=false){
+  if(search||!cover.panel.hidden||(inline&&(force||inline.isConnected&&inline.open&&!inline.closest('[hidden]')))){
    const coverage=readCoverage(),changed=lastCoverage!==coverage;
    if(changed){lastCoverage=coverage;redraw();}
    const smokeAvailable=readSmokeAvailable(),smokeNote=smokeAvailable?'Strong extinction and weak emission. Age eases in the spread. 1× off.':'Available with emitter births in the normal optical view.';
@@ -303,7 +322,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
    const support=readSupport(),key=JSON.stringify(support);
    if(force||key!==lastSupport){lastSupport=key;for(const {key,input} of supportFields)if(document.activeElement!==input&&!input.classList.contains('scrubbing'))input.value=String(support[key]);}
   }
-  if(light.panel.hidden||pendingLighting||(!force&&performance.now()-last<250))return;
+  if((light.panel.hidden&&!search)||pendingLighting||(!force&&performance.now()-last<250))return;
   last=performance.now();
   const s=readLighting(),v=liveValues(s);
   useScene.hidden=!s?.requested&&!s?.restoreError;
@@ -325,7 +344,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
  }
  redraw();
  if(inline)sync(true);
- return {sync,dispose(){
+ return {sync,searchPanels:[{...light,root:light.panel},{...cover,root:coverageBody}],dispose(){
   finishCurve(false);document.removeEventListener('keydown',keyHandler,true);win.removeEventListener('keydown',historyKey,true);
   cleanups.forEach(fn=>fn());light.panel.remove();cover.panel.remove();inline?.remove();style.remove();
  }};

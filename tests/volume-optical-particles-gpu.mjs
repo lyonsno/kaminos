@@ -703,12 +703,40 @@ test('persistent smoke follows Fine velocity after its original carrier is relea
  },{velocity:[.25,0,0],backtrace:1}));
 });
 
-test('rejecting a smoke grid resize preserves the next simulation interval',async()=>{
+test('smoke grid resizing preserves concentrated soot, heat and unfinished carrier transfer',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  setMaterial(()=>[0,.15,.4,1]);const rows=new Float32Array(16*16);
+  rows.set([0,0,0,.4,-.35,.1,.23,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffSteps:4,
+   reactionEnabled:false,transportEnabled:false,smokeLife:1e9,cooling:1e9};
+  await draw(0,cfg);cfg.birthsEnabled=false;
+  await draw(1,cfg);const before=await owner.smokeSnapshot(),held=await owner.sample();
+  assert.ok(before.soot>0&&before.heat>0);
+  for(const width of [8,7,3]){
+   await draw(1,{...cfg,smokeGridWidth:width,smokeHandoff:0});
+   const grid=await owner.smokeSnapshot();
+   assert.deepEqual(grid.shape,[width,width,width]);
+   for(const key of ['soot','heat'])assert.ok(Math.abs(grid[key]/before[key]-1)<1e-5,key);
+   assert.deepEqual((await owner.sample()).records,held.records);
+   if(width===8)for(let z=0;z<8;z++)for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const old=4*((x>>1)+4*((y>>1)+4*(z>>1))),next=4*(x+8*(y+8*z));
+    assert.deepEqual(grid.records.slice(next,next+2),before.records.slice(old,old+2));
+   }
+  }
+  for(let step=2;step<=4;step++){
+   await draw(step,{...cfg,smokeGridWidth:5});
+   assert.ok(Math.abs((await owner.smokeSnapshot()).soot/before.soot-step)<1e-5,'transfer continues across resize');
+   assert.equal((await owner.sample()).records[3]>0,step<4);
+  }
+ }));
+});
+
+test('rejecting an oversized smoke grid resize preserves the next simulation interval',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);const rows=new Float32Array(16*16);rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);seed(rows);
   const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,reactionEnabled:false,transportEnabled:false,birthsEnabled:true,smokeLife:10};
   await draw(0,cfg);await draw(1,{...cfg,birthsEnabled:false});const before=await owner.smokeSnapshot();
-  await assert.rejects(draw(2,{...cfg,birthsEnabled:false,smokeGridWidth:8}),/Reset.*grid dimensions/);
+  await assert.rejects(draw(2,{...cfg,birthsEnabled:false,smokeGridWidth:1000000}),/grid exceeds effective GPU capacity/);
   await draw(2,{...cfg,birthsEnabled:false});const after=await owner.smokeSnapshot();
   assert.ok(Math.abs(after.soot/before.soot-Math.exp(-.1))<1e-5,'a rejected option edit must not consume the simulation step');
  }));
@@ -1059,6 +1087,10 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
     const scaled=measure(await extinctionImage({...cfg,particleScale:.7}));
     assert.ok(scaled.pixels<limited.pixels,'global scale must reach a saturated footprint');
     assert.ok(Math.abs(scaled.tau/limited.tau-1)<.15,'shrink redistributes the same emitter weight');
+    const pulse={basis:'heat',heatMax:2,scale:[[0,1],[.5,1.5],[1,1]]};
+    const widened=measure(await extinctionImage({...cfg,coverage:pulse}));
+    assert.ok(widened.pixels>limited.pixels,'a heat pulse reaches a saturated emitter footprint');
+    assert.ok(Math.abs(widened.tau/limited.tau-1)<.15,'the same optical amount spreads over the new pixels');
     const heavier=measure(await extinctionImage({...cfg,emitterDepthScale:2}));
     assert.ok(Math.abs(heavier.tau/limited.tau-2)<.15,'emitter optical weight is independent of footprint');
     assert.equal(measure(await extinctionImage({...cfg,emitterDepthScale:0})).pixels,0);

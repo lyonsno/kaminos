@@ -54,8 +54,6 @@ export function opticalParticleSettings(input={}) {
  if(s.acquisitionSamples<1||![0,1,2].includes(s.acquisitionMode)||s.filmJitter>1||s.sourceBias>1||s.fineCoverage>1||s.coarseCoverage>1)throw Error('Invalid particle acquisition policy');
  if(![0,1].includes(s.projection)||s.flowAlignment>1||s.fineAcquisition>1||s.targetScale<=0)throw Error('Invalid particle projection, alignment or target scale');
  if(!(Math.fround(s.thicknessRadius)>0&&Math.fround(s.radius)>0&&Math.fround(s.stretch)>0))throw Error('Particle radii must be positive on the GPU');
- const area=Math.fround(Math.fround(s.particleScale)**2);
- if(!Number.isFinite(area)||!Number.isFinite(Math.fround(1/area))||!Number.isFinite(Math.fround(s.emitterDepthScale/area)))throw Error('Particle scale must have a positive representable area and optical weight');
  if(s.referenceEmission>1)throw Error('Reference march emission must be between zero and one');
  if(Math.fround(s.cohortRadiusCells)<=0)throw Error('Source cohort radius must be positive');
  const footprintAreaScale=Math.fround(s.cohortFootprintScale**2);
@@ -71,6 +69,14 @@ export function opticalParticleSettings(input={}) {
  if((s.fillExtinction>0||s.extinctionView>0)&&!s.depthMode)throw Error('Extinction assist requires depth-sliced integration');
  if(s.refresh>1||s.radius<=0||s.stretch<=0||s.burnTime<=0||s.cooling<=0||s.smokeLife<=0||s.drag<=0)throw Error('Particle fractions must be at most one and scales/lifetimes positive');
  s.coverage=particleCoverage(s.coverage);
+ for(const [,multiplier] of s.coverage.thickness){
+  const z=Math.fround(Math.fround(s.thicknessRadius)*multiplier);
+  if(!(z>0&&Number.isFinite(z)))throw Error('Particle thickness must stay positive and representable');
+ }
+ for(const [,multiplier] of s.coverage.scale){
+  const area=Math.fround(Math.fround(Math.fround(s.particleScale)*multiplier)**2);
+  if(!Number.isFinite(area)||!Number.isFinite(Math.fround(1/area))||!Number.isFinite(Math.fround(s.emitterDepthScale/area)))throw Error('Particle scale must have a positive representable area and optical weight');
+ }
  validateSmokeHandoffRoute(s);
  return validateSmokeHandoff(validateParticleOverdrawSettings(validateParticleDetailSettings(validateParticleWorkSettings(validateParticleStateSettings(s)))));
 }
@@ -558,7 +564,7 @@ struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@l
 
  if(style.x<=0||(${!trail} && u.lifeControl.w==0&&max(max(optical.x+incidentScatter.x,optical.y+incidentScatter.y),max(optical.z+incidentScatter.z,optical.w))<=u.work.w)){out.clip=vec4<f32>(2,2,2,1);return out;}
  ${trail?"var shutterGain=reactingVisibility;":""}
- let radius=particleLightBaseRadius(p,u)*style.x;
+ let radius=particleLightBaseRadius(p,u)*style.x*vec3<f32>(1,1,style.z);
  var center=u.vp*vec4<f32>(p.anchor.xyz,1);var cxx=0.0;var cyy=0.0;var cxy=0.0;
  if(center.w<=.0001){out.clip=vec4<f32>(2,2,2,1);return out;}
  let frame=particleFrame(p.shape.yz,select(0.0,u.raster.z,u.support.w>=.5),u.carryFrame!=0u);
@@ -587,7 +593,7 @@ struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@l
  }
  // The floor and ceiling define 1x. Scale the *visible* ellipse, including
  // a clipped one. The same parcel weight goes to the depth and colour draws.
- let scale=u.support.z;
+ let scale=u.support.z*style.w;
  major*=scale;minor*=scale;
  // Preserve the base projected weight while changing the area on which it
  // is distributed; the same weight goes to depth deposition and the draw.

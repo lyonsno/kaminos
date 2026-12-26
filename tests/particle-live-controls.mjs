@@ -91,12 +91,15 @@ test('invalid persistent smoke options reject before changing accepted Workbench
  }finally{x.owner.dispose();}
 });
 
-async function mounted({shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
+async function mounted({commandSearch,shared=false,inputs={},viewport=false,edits,preview=false,cohort=false,neighbors=false}={}){
  const document=new EventTarget();document.activeElement=null;
  class Element extends EventTarget{
   constructor(tag){super();this.ownerDocument=document;this.tagName=tag.toUpperCase();this.children=[];this.dataset={};this.style={};this.value='';this.min='';this.max='';const classes=new Set();this.classList={add:v=>classes.add(v),remove:v=>classes.delete(v),contains:v=>classes.has(v)};}
   append(...els){for(let el of els){if(typeof el==='string'){const node=new Element('span');node.textContent=el;el=node;}el.parentNode=this;this.children.push(el);}}
-  setAttribute(){}
+  setAttribute(k,v){(this.attrs??={})[k]=v;}
+  getAttribute(k){return this.attrs?.[k]??null;}
+  focus(){document.activeElement=this;}
+  scrollIntoView(){this.scrolled=true;}
   remove(){if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(x=>x!==this);}
   fire(type,init={}){const event=new Event(type,{bubbles:true,cancelable:true});Object.assign(event,init);this.dispatchEvent(event);}
  }
@@ -112,7 +115,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
- document.defaultView={__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
+ document.defaultView={kaminosCommandSearch:commandSearch,__kaminosVolumePrototype:runtime,Event,crypto:globalThis.crypto,kaminosSceneEdits:edits};
  let frame;
  const owner=await definition.create({host:{controls:{document,installNumberDrag:()=>({dispose(){}})},scene:{open:async()=>({onFrame:fn=>{frame=fn;return()=>{};},redraw(){trace.redraw.push(true);},dispose(){}})}},inputs:{...inputs,particles:{acquisitionMode:1,...inputs.particles}},record:r=>trace.records.push(r),updateInputs:s=>writes.push(s)});
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
@@ -590,4 +593,40 @@ test('carried emitter velocity exposes independent launch, wall, memory and neig
   }
   x.owner.operations.setOptions({carryVelocity:false});assert.equal(x.accepted().nozzleLength,3);
  }finally{x.owner.dispose();}
+});
+
+test('mounted particle settings expose current values in search and focus the actual editor without an edit',async()=>{
+ let catalogue;
+ const commandSearch={register(provider){catalogue=provider;return ()=>{catalogue=null;};}};
+ const x=await mounted({commandSearch,inputs:{particles:{smokeGridWidth:16}}});
+ try{
+  assert.equal(typeof catalogue,'function','mounted experiment registers the settings');
+  const grid=()=>catalogue().find(c=>c.label==='Smoke grid width (cells)');
+  const input=x.field('smokeGridWidth');
+  assert.equal(Number(grid().value),16);
+  grid().run();
+  assert.equal(x.document.activeElement,input);
+  assert.ok(input.scrolled);
+  assert.equal(x.trace.settings.length,0);
+  x.document.activeElement=null;
+  x.owner.operations.setOptions({smokeGridWidth:21});
+  assert.equal(Number(grid().value),21);
+  input.disabled=true;
+  assert.ok(grid().disabled());
+ }finally{await x.dispose();}
+ assert.equal(catalogue,null);
+});
+
+test('smoke grid drag commits once on release and can be cancelled before resampling',async()=>{
+ const x=await mounted();
+ try{
+  const input=x.field('smokeGridWidth');
+  input.classList.add('scrubbing');
+  input.value='5';input.fire('input');
+  input.value='6';input.fire('input');
+  assert.equal(x.trace.settings.length,0);
+  input.fire('pointercancel');assert.equal(Number(input.value),16);
+  input.value='19';input.fire('input');input.fire('change');await Promise.resolve();
+  assert.deepEqual(x.trace.settings.map(s=>s.smokeGridWidth),[19]);
+ }finally{await x.dispose();}
 });

@@ -24,6 +24,22 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec4<f32>,threshold:vec
 @group(0) @binding(7) var<storage,read> generations:array<u32>;
 struct TransferProgress {generation:u32,interval:f32,elapsed:f32,pad:f32}
 @group(0) @binding(8) var<storage,read_write> progress:array<TransferProgress>;
+@group(0) @binding(9) var<uniform> previousSmoke:SmokeParams;
+// Average the old densities over each new cell. Integer intersections in
+// units of 1/(oldCount*newCount) per axis avoid seams at shared faces.
+@compute @workgroup_size(64) fn resizeSmoke(@builtin(global_invocation_id) id:vec3<u32>){
+ let i=id.x;if(i>=smoke.dims.w){return;}
+ let n=smoke.dims.xyz;let m=previousSmoke.dims.xyz;
+ let c=vec3<u32>(i%n.x,i/n.x%n.y,i/(n.x*n.y));
+ let lo=c*m;let hi=lo+m;let first=lo/n;let last=(hi-vec3<u32>(1))/n;
+ var state=vec4<f32>(0);
+ for(var z=first.z;z<=last.z;z++){for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
+  let p=vec3<u32>(x,y,z)*n;
+  let w=vec3<f32>(min(hi,p+n)-max(lo,p))/vec3<f32>(m);
+  state+=oldSmoke[x+m.x*(y+m.y*z)]*w.x*w.y*w.z;
+ }}}
+ nextSmoke[i]=state;
+}
 fn smokeId(c:vec3<u32>)->u32{return c.x+smoke.dims.x*(c.y+smoke.dims.y*c.z);}
 fn smokeSample(p:vec3<f32>)->vec4<f32>{
  let cell=(p+vec3<f32>(1))/smoke.extent.xyz*vec3<f32>(smoke.dims.xyz)-.5;
@@ -105,7 +121,6 @@ export function createSmokeHandoff(device,declarations){
   if((!cells||reset)&&!s.smokeHandoff)return;
   const planned=dims.map(n=>Math.ceil(n*s.smokeGridWidth/dims[0])),count=planned.reduce((a,b)=>a*b,1),bytes=count*16;
   if(!Number.isSafeInteger(bytes)||bytes>Math.min(device.limits.maxBufferSize,device.limits.maxStorageBufferBindingSize)||Math.ceil(count/64)>device.limits.maxComputeWorkgroupsPerDimension)throw Error('Persistent smoke grid exceeds effective GPU capacity');
-  if(!reset&&shape&&shape.some((n,i)=>n!==planned[i]))throw Error('Reset the particle and smoke state before changing persistent smoke grid dimensions');
  };
  return {
   validate,
@@ -113,20 +128,34 @@ export function createSmokeHandoff(device,declarations){
    validate({dims,settings:s,reset});
    if(reset)release();if(!cells&&!s.smokeHandoff)return null;
    const planned=dims.map(n=>Math.ceil(n*s.smokeGridWidth/dims[0]));const count=planned.reduce((a,b)=>a*b,1),bytes=count*16;
-   if(!cells){
+   const previous=shape?.some((n,i)=>n!==planned[i])?{cells,spare,additions,params}:null;
+   if(!cells||previous){
     shape=planned;const make=label=>device.createBuffer({label,size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
     cells=make('persistent surrendered soot');spare=make('advected surrendered soot');additions=make('newly surrendered optical-volume moments');
     params=device.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    progress=device.createBuffer({label:'per-generation smoke surrender progress',size:slots*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});encoder.clearBuffer(progress);
-    const module=device.createShaderModule({label:'persistent particle-origin smoke',code:declarations+STATE_WGSL});
-    pipelines=Object.fromEntries(['advectSmoke','transferSmoke','mergeSmoke'].map(entryPoint=>[entryPoint,device.createComputePipeline({layout:'auto',compute:{module,entryPoint}})]));
+    // A grid edit leaves the carrier pool and its per-birth ledger intact.
+    if(!progress){
+     progress=device.createBuffer({label:'per-generation smoke surrender progress',size:slots*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});encoder.clearBuffer(progress);
+    }
+    if(!pipelines){
+     const module=device.createShaderModule({label:'persistent particle-origin smoke',code:declarations+STATE_WGSL});
+     pipelines=Object.fromEntries(['resizeSmoke','advectSmoke','transferSmoke','mergeSmoke'].map(entryPoint=>[entryPoint,device.createComputePipeline({layout:'auto',compute:{module,entryPoint}})]));
+    }
     encoder.clearBuffer(cells);encoder.clearBuffer(spare);encoder.clearBuffer(additions);
    }
    const extent=[2,2*dims[1]/dims[0],2],volume=extent.reduce((v,n,i)=>v*n/shape[i],1);
    const data=new ArrayBuffer(80),f=new Float32Array(data),u=new Uint32Array(data);u.set([...shape,count]);f.set([...extent,volume],4);f.set([dt,flowStep,0,0],8);f.set([s.smokeHandoffAge,s.smokeHandoffHeat,s.smokeHandoffFuel,s.smokeHandoffGlow],12);f.set([0,Number(staggered),s.smokeHandoffSteps,s.smokeHandoffSupport],16);device.queue.writeBuffer(params,0,data);
+   const buffers={0:particles,1:options,2:fine,3:cells,4:spare,5:additions,6:params,7:generations,8:progress,10:coverageBuffer};
+   const run=(name,bindings,n,phase,resources=buffers)=>{
+    const pipeline=pipelines[name],pass=encoder.beginComputePass({label:name,...(phase?profileWrites(phase):{})});
+    pass.setPipeline(pipeline);pass.setBindGroup(0,bind(pipeline,bindings.map(i=>[i,resources[i]])));
+    pass.dispatchWorkgroups(Math.ceil(n/64));pass.end();
+   };
+   if(previous){
+    run('resizeSmoke',[3,4,6,9],count,null,{3:previous.cells,4:cells,6:params,9:previous.params});
+    pending.push(...Object.values(previous));retire();
+   }
    if(dt>0){
-    const buffers={0:particles,1:options,2:fine,3:cells,4:spare,5:additions,6:params,7:generations,8:progress,10:coverageBuffer};
-    const run=(name,bindings,n,phase)=>{const pipeline=pipelines[name],pass=encoder.beginComputePass({label:name,...profileWrites(phase)});pass.setPipeline(pipeline);pass.setBindGroup(0,bind(pipeline,bindings.map(i=>[i,buffers[i]])));pass.dispatchWorkgroups(Math.ceil(n/64));pass.end();};
     run('advectSmoke',[1,2,3,4,6],count,'smokeAdvect');
     if(s.smokeHandoff){encoder.clearBuffer(additions);run('transferSmoke',[0,1,5,6,7,8,10],slots,'smokeTransfer');run('mergeSmoke',[4,5,6],count,'smokeMerge');}
     [cells,spare]=[spare,cells];

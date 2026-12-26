@@ -716,3 +716,22 @@ test('Play-2 volumetric detail works in WebGPU zero-to-one clip depth and under 
   assert.ok(d1Ring.std>sRing.std+6,`world-coherent detail under maxFootprint + zero-to-one depth must retain crisp variance (${d1Ring.std.toFixed(2)} vs ${sRing.std.toFixed(2)})`);
  },{width:64,height:64,state:[0,0,.4,3],depthZeroToOne:true}));
 });
+
+test('heat curves drive thickness and scale independently on a held shutter, including heat above one',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setCamera,owner})=>{
+  seed(makeBirthRow({pitch:.45}));
+  const cfg={radius:.6,stretch:1,thicknessRadius:.125,pixelFloor:0,reactionEnabled:false,opacity:0,shutterSteps:2};
+  setCamera([2.5,0,0]);
+  const thin=await draw(0,cfg),before=await owner.sample();
+  assert.equal(before.records[21],1.5);
+  const peak=[[0,1],[.75,2],[1,1]],coverage={basis:'heat',heatMax:2};
+  const thick=await draw(0,{...cfg,coverage:{...coverage,thickness:peak}});
+  assert.notDeepEqual(thick,thin);
+  assert.deepEqual(thick,await draw(0,{...cfg,thicknessRadius:.25}));
+  assert.deepEqual(thin,await draw(0,{...cfg,coverage:{...coverage,heatMax:1,thickness:peak}}),'above the axis end the final knot applies');
+  const spread=await draw(0,{...cfg,coverage:{...coverage,scale:peak}});
+  assert.notDeepEqual(spread,thick);
+  assert.deepEqual(spread,await draw(0,{...cfg,particleScale:2}));
+  assert.deepEqual((await owner.sample()).records,before.records);
+ },{width:96,height:96,state:[1,1.5,.2,3],transparent:true}));
+});
