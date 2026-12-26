@@ -4,12 +4,18 @@ const interactive = `${textControl},button,a,summary,[role="button"],[role="tree
 const normalize = value => String(value ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
 
 export function searchCommands(commands, query = '') {
-  const words = normalize(query).split(' ').filter(Boolean);
+  const phrase = normalize(query);
+  const words = phrase.split(' ').filter(Boolean);
   return commands.map((command, index) => {
     const label = normalize(command.label), haystack = normalize([command.category, command.label, ...(command.aliases || [])].join(' '));
     if (!words.every(word => haystack.includes(word))) return null;
-    const phrase = normalize(query);
-    const rank = !phrase ? 0 : label === phrase ? 0 : label.startsWith(phrase) ? 1 : label.includes(phrase) ? 2 : 3;
+    // Prefer an actual setting or option over incidental substrings such as
+    // "gain" inside "against". Keep all token matches reachable.
+    const rank = !phrase || label === phrase ? 0
+      : label.startsWith(phrase) ? 1
+      : (' ' + label + ' ').includes(' ' + phrase + ' ') ? 2
+      : command.aliases?.some(alias => normalize(alias) === phrase) ? 3
+      : label.includes(phrase) ? 4 : 5;
     return { command, index, rank };
   }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.index - b.index).map(item => item.command);
 }

@@ -22,4 +22,12 @@ for(const kind of ['input','textarea','select','button','a','summary','treeitem'
 for(const flag of ['repeat','defaultPrevented','isComposing','ctrlKey','metaKey','altKey','shiftKey'])assert.equal(commandSearchShortcut({...key,[flag]:true},context),false,flag);
 assert.equal(commandSearchShortcut({...key,key:'F3',code:'F3'},{...context,hover:false}),true);
 assert.equal(commandSearchShortcut({...key,key:'F3',target:{closest:()=>({})}},context),false);
+const settings=[
+ {id:'inertia',category:'Particles',label:'Inertia against flow changes'},
+ {id:'gain',category:'Particles',label:'Emission gain'},
+ {id:'debug',category:'Particles',label:'Carried material view',aliases:['Heat']},
+ {id:'basis',category:'Particle coverage',label:'Horizontal axis',aliases:['Carried heat']},
+];
+assert.deepEqual(searchCommands(settings,'gain').map(x=>x.id),['gain','inertia'],'whole words precede interior substrings');
+assert.deepEqual(searchCommands(settings,'carried heat').map(x=>x.id),['basis','debug'],'exact option label precedes unrelated token matches');
 console.log('Command token/alias ranking, uncapped results, viewport scope and control ownership pass');
