@@ -53,6 +53,7 @@ export default class SceneSurfaceLighting {
         this.bindings.set(material,{value:raw.toVar('flameSurfaceIrradiance'),prepare});
         added.add(material);
       },
+      unbind:material=>{if(added.delete(material))this.bindings.delete(material);},
       enter,
       commit:()=>{
         if(pending){
@@ -103,11 +104,12 @@ export default class SceneSurfaceLighting {
   unbind(material){this.bindings.delete(material);this.materials.delete(material);}
   // A failed first use may have rejected the extra MRT attachment itself.
   // Drop it only after all receivers have retired and the renderer is held.
-  discardUnusedCapture(){
+  discardUnusedCapture(renderer){
     if(!this.capture||this.materials.size)return;
     const source=this.source,target=source.renderTarget,texture=this.capture.value;
     const outputs={...source.getMRT().outputNodes};
     delete outputs.surfaceIrradiance;
+    renderer?.releaseLightingMRT?.(source.getMRT());
     target.dispose();
     const index=target.textures.indexOf(texture);
     if(index!==-1)target.textures.splice(index,1);

@@ -4,95 +4,107 @@ import {yieldToMain} from '../lib/three.core.js';
 // Match this bundled Three version's PassNode.updateBefore context. Its
 // compileAsync alone carries target/MRT, but omits AO/GI context and draw flags.
 // Held preparation owns submission; live preparation restores draw state at every yield.
-export async function compileSceneLighting(renderer, passes, {candidate=null,cancelled,signal,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
+export async function compileSceneLighting(renderer, passes, {candidate=null,cancelled,signal,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true,refresh}={}) {
   const generations=new Map();
   if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene));
   if(!live)for(const {scene} of passes)renderer.releaseRetainedLighting?.(scene);
-  let sameView=true;
-  const pipelineWork=[],retryPipelines=retryFailed?new Set():null;
-  try {
-  try {
-    for (const pass of passes) {
-      signal?.throwIfAborted();
-      // A camera turn can affect just the receiving pass, even if the view
-      // happens to be back where it started when native work completes.
-      if(candidate&&pass!==passes[0]&&!isCurrent()){sameView=false;break;}
-      const {scene,camera}=pass;
-      // These passes render inside RenderPipeline's fullscreen draw. Prefer
-      // the observed depth for this renderer once the pass has actually run.
-      const callDepth=pass._renderCallDepths?.get(renderer)??1;
-      // RenderContexts keys on attachment types and MSAA as well as depth.
-      // Run only the native target setup. The beauty override also builds
-      // GI producers, which belong to the output graph, not preparation.
-      if(pass.isPassNode)PassNode.prototype.setup.call(pass,{renderer});
-      let prior,restoreVisibility,restoreAttachments;
-      const enter=()=>{
-        restoreVisibility=visibility();
-        restoreAttachments=candidate?.enter();
-        prior={target:renderer.getRenderTarget(),mrt:renderer.getMRT(),context:renderer.contextNode,
-        transparent:renderer.transparent,opaque:renderer.opaque,autoClear:renderer.autoClear,
-        material:scene.overrideMaterial,mask:camera.layers.mask,name:scene.name};
+  const retryPipelines=retryFailed?new Set():null;
+  async function compileView(){
+    let sameView=true;
+    const pipelineWork=[];
+    try {
+      for (const pass of passes) {
+        signal?.throwIfAborted();
+        // A camera turn can affect just the receiving pass, even if the view
+        // happens to be back where it started when native work completes.
+        if(candidate&&pass!==passes[0]&&!isCurrent()){sameView=false;break;}
+        const {scene,camera}=pass;
+        // These passes render inside RenderPipeline's fullscreen draw. Prefer
+        // the observed depth for this renderer once the pass has actually run.
+        const callDepth=pass._renderCallDepths?.get(renderer)??1;
+        // RenderContexts keys on attachment types and MSAA as well as depth.
+        // Run only the native target setup. The beauty override also builds
+        // GI producers, which belong to the output graph, not preparation.
+        if(pass.isPassNode)PassNode.prototype.setup.call(pass,{renderer});
+        let prior,restoreVisibility,restoreAttachments;
+        const enter=()=>{
+          restoreVisibility=visibility();
+          restoreAttachments=candidate?.enter();
+          prior={target:renderer.getRenderTarget(),mrt:renderer.getMRT(),context:renderer.contextNode,
+          transparent:renderer.transparent,opaque:renderer.opaque,autoClear:renderer.autoClear,
+          material:scene.overrideMaterial,mask:camera.layers.mask,name:scene.name};
 
-        renderer.setRenderTarget(pass.renderTarget);renderer.setMRT(pass._mrt);
-        renderer.transparent=pass.transparent;renderer.opaque=pass.opaque;renderer.autoClear=true;
-        if(pass._layers)camera.layers.mask=pass._layers.mask;
-        if(pass.overrideMaterial!==null)scene.overrideMaterial=pass.overrideMaterial;
-        if(pass.contextNode!==null){
-          // Match PassNode's cache identity as well as its inputs. A temporary
-          // context compiles a different RenderObject key from the next draw.
-          if(!pass._contextNodeCache || pass._contextNodeCache.version!==pass.version){
-            pass._contextNodeCache={version:pass.version,context:TSL.context({
-              ...prior.context.getFlowContextData(),...pass.contextNode.getFlowContextData()})};
+          renderer.setRenderTarget(pass.renderTarget);renderer.setMRT(pass._mrt);
+          renderer.transparent=pass.transparent;renderer.opaque=pass.opaque;renderer.autoClear=true;
+          if(pass._layers)camera.layers.mask=pass._layers.mask;
+          if(pass.overrideMaterial!==null)scene.overrideMaterial=pass.overrideMaterial;
+          if(pass.contextNode!==null){
+            // Match PassNode's cache identity as well as its inputs. A temporary
+            // context compiles a different RenderObject key from the next draw.
+            if(!pass._contextNodeCache || pass._contextNodeCache.version!==pass.version){
+              pass._contextNodeCache={version:pass.version,context:TSL.context({
+                ...prior.context.getFlowContextData(),...pass.contextNode.getFlowContextData()})};
+            }
+            receivingContext=pass._contextNodeCache.context;
+            receivingValue=receivingContext.value;
+            const data={...receivingContext.getFlowContextData()};
+            const receiveOutput=data.getOutput;
+            const receiveAO=data.getAO;
+            // compileAsync also builds dependent fullscreen producers under this
+            // receiving context. Their MRT output structs are not surface colors:
+            // a receiving hook would collapse GI/history attachments into vec4.
+            if(receiveOutput)data.getOutput=function(node,...args){return node.isOutputStructNode?node:receiveOutput.call(this,node,...args);};
+            // NodeMaterial sets up AO even for an unlit fullscreen material. A
+            // producer compiled beneath the beauty context must not bind the very
+            // visibility attachment it is about to write (WebGPU read/write alias).
+            if(receiveAO)data.getAO=function(node,builder,...args){return builder.object?.isQuadMesh?node:receiveAO.call(this,node,builder,...args);};
+            receivingContext.value=data;
+            renderer.contextNode=receivingContext;
           }
-          receivingContext=pass._contextNodeCache.context;
-          receivingValue=receivingContext.value;
-          const data={...receivingContext.getFlowContextData()};
-          const receiveOutput=data.getOutput;
-          const receiveAO=data.getAO;
-          // compileAsync also builds dependent fullscreen producers under this
-          // receiving context. Their MRT output structs are not surface colors:
-          // a receiving hook would collapse GI/history attachments into vec4.
-          if(receiveOutput)data.getOutput=function(node,...args){return node.isOutputStructNode?node:receiveOutput.call(this,node,...args);};
-          // NodeMaterial sets up AO even for an unlit fullscreen material. A
-          // producer compiled beneath the beauty context must not bind the very
-          // visibility attachment it is about to write (WebGPU read/write alias).
-          if(receiveAO)data.getAO=function(node,builder,...args){return builder.object?.isQuadMesh?node:receiveAO.call(this,node,builder,...args);};
-          receivingContext.value=data;
-          renderer.contextNode=receivingContext;
-        }
-        scene.name=pass.name||scene.name;
-      };
-      let receivingContext, receivingValue;
-      const leave=()=>{
-        if(receivingContext)receivingContext.value=receivingValue;
-        renderer.setRenderTarget(prior.target);renderer.setMRT(prior.mrt);renderer.contextNode=prior.context;
-        renderer.transparent=prior.transparent;renderer.opaque=prior.opaque;renderer.autoClear=prior.autoClear;
-        scene.overrideMaterial=prior.material;camera.layers.mask=prior.mask;scene.name=prior.name;
-        restoreAttachments?.();restoreVisibility();
-      };
-      enter();
-      try {
-        const cooperativeYield=async(wait=yieldToMain)=>{leave();try{await wait();}finally{enter();}};
-        await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
-          ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,yieldToMain:cooperativeYield}:{})});
-      } finally {leave();}
+          scene.name=pass.name||scene.name;
+        };
+        let receivingContext, receivingValue;
+        const leave=()=>{
+          if(receivingContext)receivingContext.value=receivingValue;
+          renderer.setRenderTarget(prior.target);renderer.setMRT(prior.mrt);renderer.contextNode=prior.context;
+          renderer.transparent=prior.transparent;renderer.opaque=prior.opaque;renderer.autoClear=prior.autoClear;
+          scene.overrideMaterial=prior.material;camera.layers.mask=prior.mask;scene.name=prior.name;
+          restoreAttachments?.();restoreVisibility();
+        };
+        enter();
+        try {
+          const cooperativeYield=async(wait=yieldToMain)=>{
+            signal?.throwIfAborted();
+            leave();
+            try{await wait();}finally{enter();}
+            signal?.throwIfAborted();
+          };
+          await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
+            ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,yieldToMain:cooperativeYield}:{})});
+        } finally {leave();}
+      }
+    } finally {
+      // The driver owns its issued descriptors. All callbacks are observed
+      // even after cancellation, but only the surviving request awaits them.
+      // Always unwind JS graph setup and restore renderer state first.
+      const submitted=Promise.all(pipelineWork);
+      const results=await (cancelled?Promise.race([submitted,cancelled]):submitted);
+      for(const batch of results)for(const result of batch)if(result.status==='rejected')throw result.reason;
     }
-  } finally {
-    // The driver owns its issued descriptors. All callbacks are observed
-    // even after cancellation, but only the surviving request awaits them.
-    // Always unwind JS graph setup and restore renderer state first.
-    const submitted=Promise.all(pipelineWork);
-    const results=await (cancelled?Promise.race([submitted,cancelled]):submitted);
-    for(const batch of results)for(const result of batch)if(result.status==='rejected')throw result.reason;
+    return sameView;
   }
-  // A newer edit may arrive while native pipelines settle. Its predecessor
-  // must never publish a mixture of source and beauty light topologies.
-  // Worker frames are synchronous. After the final await this runs between
-  // frames, with no opportunity to draw between these two publications.
-  const promote=sameView&&isCurrent();
-  if(promote)candidate?.commit();
-  for(const generation of generations.values())promote?generation.commit():generation.discard({resume:candidate?.resumeLights()});
-  return promote;
+  try {
+    for(;;){
+      const complete=await compileView();
+      const promote=complete&&isCurrent();
+      // Only a visibility change can reuse the private generation. A light,
+      // material or owner change requires a new one.
+      if(!promote&&refresh?.())continue;
+      // Both publications happen in one synchronous gap between worker frames.
+      if(promote)candidate?.commit();
+      for(const generation of generations.values())promote?generation.commit():generation.discard({resume:candidate?.resumeLights()});
+      return promote;
+    }
   }catch(error){for(const generation of generations.values())generation.discard({resume:candidate?.resumeLights()});throw error;}
 }
 

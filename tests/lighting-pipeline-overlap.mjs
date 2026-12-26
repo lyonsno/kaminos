@@ -1,5 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
+import {compileSceneLighting} from '../src/scene-lighting-compile.mjs';
 import {WebGPURenderer,Scene,PerspectiveCamera} from '../lib/three.webgpu.js';
 // Exercise the shipped compiler itself: shader graph construction remains
 // ordered, but independent native pipeline promises must overlap.
@@ -76,6 +77,34 @@ const candidate=native.lighting.prepare(liveScene,()=>{});
 await WebGPURenderer.prototype.compileAsync.call(renderer,liveScene,new PerspectiveCamera(),null,{lightsNode:candidate.node});
 assert.equal(native.lighting.getNode(liveScene),activeLights,'preparation does not replace the active generation');
 candidate.commit();assert.equal(native.lighting.getNode(liveScene),candidate.node);
+
+// Stop at the first cooperative yield after withdrawal, even within a graph.
+// An already submitted pipeline can settle independently and reject safely.
+for(const midBuild of [false,true]){
+ const abort=new AbortController(),cancelled=Promise.withResolvers();
+ const scene=new Scene(),camera=new PerspectiveCamera(),steps=[];
+ const pass={scene,camera,renderTarget:null,_mrt:null,contextNode:null,overrideMaterial:null,opaque:true,transparent:false};
+ const cancel=()=>{abort.abort();cancelled.resolve([]);};
+ const r={...renderer,backend:{},
+  getRenderTarget:()=>null,getMRT:()=>null,setMRT(){},setRenderTarget(){},
+  compileAsync:WebGPURenderer.prototype.compileAsync,
+  _geometries:{updateForRender(){}},
+  _projectObject(s,c,group,list){list.opaque.push(...objects);},
+  beginLightingPreparation:()=>({node:native.lighting.getNode(scene),commit(){steps.push('promoted');},discard(){steps.push('discarded');}}),
+  _nodes:{...renderer._nodes,async getForRenderAsync(o,pause){
+   steps.push('graph '+o.object.id);
+   if(midBuild){await pause(cancel);steps.push('continued');}
+   return {};
+  }},
+  _pipelines:{getForRender(o,promises){
+   steps.push('submitted '+o.object.id);
+   promises.push(Promise.resolve());
+   cancel();
+  }},
+ };
+ await compileSceneLighting(r,[pass],{live:true,signal:abort.signal,cancelled:cancelled.promise,isCurrent:()=>false}).catch(e=>{if(e.name!=='AbortError')throw e;});
+ assert.deepEqual(steps,midBuild?['graph 0','discarded']:['graph 0','submitted 0','discarded']);
+}
 
 // A color-only offscreen target has no depth attachment even when the
 // renderer's canvas uses one. Precompiling with canvas depth creates a

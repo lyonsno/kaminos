@@ -23,6 +23,7 @@ import {createSceneGltfLoaderClass} from './scene-gltf-loader.mjs';
 import {createSceneGlbLoader} from './scene-glb-loader.mjs';
 import {sceneObjectTransformState,applySceneObjectTransformState,getMaterialStateForObject,applyMaterialStateToObject} from './scene-object-state.mjs';
 import {createSceneMaterials} from './scene-material-recipes.mjs';
+import {sceneRadianceSourceMaterial} from './scene-radiance.mjs';
 import {sceneMaterialPrograms} from './scene-material-programs.mjs';
 import {createSceneBeautyLodController} from './scene-lod-budget.mjs';
 import {createGiProxyRegistry} from './scene-gi-proxies.mjs';
@@ -178,11 +179,12 @@ export function createSceneWorkerSceneResources(context){
        if(!active())return true;
        const passes=preparePasses(),{revision}=preparation.state(),candidate=inView(()=>build());
        candidate.resumeLights=()=>revision===preparation.state().revision;
-       const current=()=>active()&&candidate.resumeLights()
-        &&preparePasses().every((pass,i)=>pass===passes[i])&&inView(()=>candidate.matches());
+       const sameOwner=()=>active()&&candidate.resumeLights()&&preparePasses().every((pass,i)=>pass===passes[i]);
+       const current=()=>sameOwner()&&inView(candidate.matches);
+       const refresh=()=>sameOwner()&&inView(candidate.refresh);
        let promoted=false;
        try{
-        promoted=await compileLive(passes,{candidate,isCurrent:current,retryFailed:true,cancelled,signal});
+        promoted=await compileLive(passes,{candidate,isCurrent:current,refresh,retryFailed:true,cancelled,signal});
         return promoted||!active();
        }catch(error){
         if(current())throw error;
@@ -272,7 +274,7 @@ export function createSceneWorkerSceneResources(context){
     beautyLods=createSceneBeautyLodController({THREE,scene,giProxies,parseGlb,
      surfaceLighting:{registerProxyRoot:registerLightingProxy},
      onRungLoaded:(_owner,root)=>{materials.sync();void prepareNavigationGeometry(root);},onRepresentationChanged:()=>materials.sync(),onRepresentationReleased:(_root,representation)=>materials.releaseObject(representation),canDisplayRung:(...args)=>materials.canDisplay(...args)});
-    materials=createSceneMaterials({entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],retainedEntries:()=>workingScene.retainedObjects(),definitions:sceneMaterialPrograms,representations:entry=>beautyLods.materialRoots(entry.object)});
+    materials=createSceneMaterials({sourceMaterial:sceneRadianceSourceMaterial,entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],retainedEntries:()=>workingScene.retainedObjects(),definitions:sceneMaterialPrograms,representations:entry=>beautyLods.materialRoots(entry.object)});
     authored=createAuthoredSceneRuntime({scene,workingScene,readers:{transform:sceneObjectTransformState,materials:object=>materials.withSource(object,()=>getMaterialStateForObject(object)),...domains.recordReaders},
      roots:{...domains.roots,prepare(entry){if(entry.giProxy){const task=entry.giProxy.enabled?giProxies.select(entry.object,entry.giProxy.selection):giProxies.disable(entry.object,{retainLevels:true});Promise.resolve(task).catch(()=>{});}domains.roots?.prepare?.(entry);},restore(entry,record){restoreAuthoredSceneRecord(entry,record,{transform:applySceneObjectTransformState,materials:applyMaterialStateToObject,...domains.restoreOperations});domains.roots?.restore?.(entry,record);materials.sync();},dispose(root){domains.roots?.dispose?.(root);disposeRoot(root);}},
      membership:{...domains.membership,

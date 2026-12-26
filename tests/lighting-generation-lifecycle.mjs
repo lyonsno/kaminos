@@ -34,6 +34,14 @@ console.log('PASS first draw, nesting, failed candidate and reused render list')
 // Actual RenderObject ownership/cache behavior for the auxiliary GTAO draw.
 const retired=[];
 const nodes=new T.TestNodes(renderer,{});
+// A revoked cooperative build must escape the normal shader error fallback.
+const cancelledNodes=new T.TestNodes(renderer,{});
+let graphCount=0;
+const aborted=new DOMException('abandoned receiver','AbortError');
+cancelledNodes._createNodeBuilder=()=>{graphCount++;return {async buildAsync(pause){await pause();}};};
+await assert.rejects(cancelledNodes.getForRenderAsync({material:{},initialCacheKey:13},async()=>{throw aborted;}),e=>e===aborted);
+assert.equal(graphCount,1,'withdrawn lighting must not start a fallback graph');
+assert.equal(cancelledNodes.nodeBuilderCache.size,0);
 const resources=new T.TestRenderObjects(renderer,nodes,{}, {delete:o=>retired.push(o)}, {deleteForRender(){}},{});
 renderer._objects=resources;
 const mesh=new T.Mesh(new T.BoxGeometry(),new T.NodeMaterial());
@@ -57,7 +65,8 @@ const contextForPass=()=>renderer._renderContexts.get(sourcePass.renderTarget,so
 const live=contextForPass();
 for(const accept of [false,false,true]){
  const bindings=surface.prepareBindings(renderer);
- bindings.bind(new T.MeshStandardNodeMaterial(),T.TSL.vec3(1));
+ const material=new T.MeshStandardNodeMaterial();
+ bindings.bind(material,T.TSL.vec3(1));
  const leave=bindings.enter();
  const prepared=contextForPass();
  prepared.textures=sourcePass.renderTarget.textures;
@@ -66,6 +75,10 @@ for(const accept of [false,false,true]){
  if(accept){
   bindings.commit();
   assert.equal(contextForPass(),prepared);
+  surface.unbind(material);
+  surface.discardUnusedCapture(renderer);
+  assert.ok(!Object.values(renderer._renderContexts._renderContexts).includes(prepared),
+   'retired capture left the promoted MRT in the renderer context cache');
  }else{
   bindings.discard();
   assert.equal(surface.state().materials,0);

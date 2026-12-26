@@ -71,7 +71,7 @@ function projectSlots(source,derived){
  const sameLayout=source.length===derived.length&&source.every((slot,i)=>slot.key===derived[i].key&&slot.base.name===derived[i].base.name);
  return derived.flatMap((slot,i)=>{const matches=source.filter(s=>s.base.name&&s.base.name===slot.base.name);const match=sameLayout?source[i]:matches.length===1?matches[0]:null;return match?[{slot,source:match}]:[];});
 }
-export function createSceneMaterials({entries,definitions,retainedEntries=()=>[],representations=()=>[],changed=()=>{}}) {
+export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,retainedEntries=()=>[],representations=()=>[],changed=()=>{}}) {
  let state={recipes:[],bindings:[]},unsupported=new WeakSet();const active=new Map();
  const registry=new Map(definitions.map(d=>[d.id,d]));
  const key=b=>JSON.stringify([b.objectId,b.slot]);
@@ -92,22 +92,22 @@ export function createSceneMaterials({entries,definitions,retainedEntries=()=>[]
   const targets=[],nextUnsupported=new WeakSet();
   for(const entry of objects.values()){
    const assigned=next.bindings.filter(b=>b.objectId===entry.id);if(!assigned.length)continue;
-   const slots=materialSlots(entry.object).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:slot.key}))?.base??slot.material}));
+   const slots=materialSlots(entry.object).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:slot.key}))?.base??sourceMaterial(slot.material)}));
    for(const binding of assigned){const slot=slots.find(s=>s.key===binding.slot);if(!slot)throw Error(`Material slot ${binding.slot} is absent on ${entry.label||entry.id}`);targets.push({id:key(binding),entry,slot,recipe:recipes.get(binding.recipeId)});}
    for(const root of representations(entry)){
-    const derived=materialSlots(root).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:root.uuid+':'+slot.key}))?.base??slot.material}));
+    const derived=materialSlots(root).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:root.uuid+':'+slot.key}))?.base??sourceMaterial(slot.material)}));
     const projection=projectSlots(slots,derived);
     if(assigned.some(b=>!projection.some(p=>p.source.key===b.slot))){nextUnsupported.add(root);continue;}
     for(const pair of projection){const binding=assigned.find(b=>b.slot===pair.source.key);if(binding)targets.push({id:key({objectId:entry.id,slot:root.uuid+':'+pair.slot.key}),entry,slot:pair.slot,recipe:recipes.get(binding.recipeId)});}
    }
   }
-  const staged=new Map(),updates=[];
+  const staged=new Map(),updates=new Map();
   try{
    for(const {id,entry,slot,recipe} of targets){
     const previous=active.get(id);
     const definition=registry.get(recipe.implementation);
     if(previous?.slot.mesh===slot.mesh&&previous.recipe.implementation===recipe.implementation&&previous.recipe.version===recipe.version&&definition.resourceKey?.(previous.recipe.parameters)===definition.resourceKey?.(recipe.parameters)){
-     staged.set(id,previous);if(JSON.stringify(previous.recipe.parameters)!==JSON.stringify(recipe.parameters))updates.push({previous,recipe});
+     staged.set(id,previous);if(JSON.stringify(previous.recipe.parameters)!==JSON.stringify(recipe.parameters))updates.set(previous,recipe);
     }else{
      const base=previous?.slot.mesh===slot.mesh?previous.base:slot.base??slot.material,definition=registry.get(recipe.implementation);
      if(!definition.create)throw Error('Material runtime unavailable: '+recipe.implementation);
@@ -117,18 +117,25 @@ export function createSceneMaterials({entries,definitions,retainedEntries=()=>[]
      staged.set(id,{slot,base,program,recipe,owner:entry.object,ownerEntry:entry});
     }
    }
-   for(const {previous,recipe}of updates)previous.program.update(copy(recipe.parameters));
+   for(const [previous,recipe] of updates)previous.program.update(copy(recipe.parameters));
   }catch(error){
-   for(const {previous}of updates)previous.program.update(copy(previous.recipe.parameters));
+   for(const previous of updates.keys())previous.program.update(copy(previous.recipe.parameters));
    for(const [id,runtime]of staged)if(runtime!==active.get(id))runtime.program.dispose();throw error;
   }
   for(const [id,runtime]of active)if(staged.get(id)!==runtime)release(runtime);
-  for(const target of targets){const runtime=staged.get(target.id);if(runtime){if(!(target.entry.burnable?.enabled&&active.get(target.id)===runtime))runtime.slot.set(runtime.program.material);runtime.recipe=target.recipe;runtime.ownerEntry=target.entry;}}
+  for(const {id,entry,slot,recipe} of targets){
+   const runtime=staged.get(id);
+   // Keep a mounted receiver through a rename or unrelated edit. Reinstall
+   // on a real program change, or if another owner replaced this slot.
+   if(active.get(id)!==runtime||(!entry.burnable?.enabled&&
+     (updates.has(runtime)||sourceMaterial(slot.material)!==runtime.program.material)))runtime.slot.set(runtime.program.material);
+   runtime.recipe=recipe;runtime.ownerEntry=entry;
+  }
   active.clear();for(const [id,runtime]of staged)active.set(id,runtime);state=next;unsupported=nextUnsupported;changed();
  }
  const read=()=>copy(state);
  return {read,write,check,async prepare(raw){const next=checkedMaterialDocument(raw,definitions);await Promise.all(next.recipes.map(r=>registry.get(r.implementation).prepare?.(copy(r.parameters))));return next;},sync:()=>write(state),recipe:id=>copy(state.recipes.find(r=>r.id===id)??null),canDisplay:(_root,representation)=>!unsupported.has(representation),
-  slots:entry=>materialSlots(entry?.object).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:slot.key}))?.base??slot.material,recipeId:state.bindings.find(b=>b.objectId===entry.id&&b.slot===slot.key)?.recipeId??null})),
+  slots:entry=>materialSlots(entry?.object).map(slot=>({...slot,base:active.get(key({objectId:entry.id,slot:slot.key}))?.base??sourceMaterial(slot.material),recipeId:state.bindings.find(b=>b.objectId===entry.id&&b.slot===slot.key)?.recipeId??null})),
   validateSlots(id,object){const slots=new Set(materialSlots(object).map(s=>s.key));for(const b of state.bindings)if(b.objectId===id&&!slots.has(b.slot))throw Error(`Geometry would remove assigned material slot ${b.slot}; unassign it first`);},
   bindings:id=>copy(state.bindings.filter(b=>b.objectId===id).map(({objectId,...binding})=>binding)),
   restoreBindings(entry,bindings=[]){write({...state,bindings:[...state.bindings.filter(b=>b.objectId!==entry.id),...bindings.map(b=>({...b,objectId:entry.id}))]});},

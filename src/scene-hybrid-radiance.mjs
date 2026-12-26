@@ -183,15 +183,15 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     for(const row of originals.values())for(const material of row.owned){material.sceneRadianceNode=irradiance;surfaceLighting?.bind(material,irradiance,prepareSurfaceSampling);material.needsUpdate=true;}
   }
   const wantsSurfaces=()=>lightingRequested?lightingRequested.enabled&&lightingRequested.lightSurfaces:surfaceEnabled;
-  let receiverTask=null,receiverRequest=null,receiverError=null;
+  let receiverTask=null,receiverRequest=null,receiverError=null,failedArrivals=null;
   function cancelReceivers(){
     const changed=receiverRequest||receiverError;
     receiverRequest?.abort();
-    receiverRequest=null;receiverError=null;
+    receiverRequest=null;receiverError=null;failedArrivals=null;
     delete status.receiverError;delete status.preparingReceivers;
     if(changed&&!disposed)onStatus({...status});
   }
-  function stageReceivers(){
+  function stageReceivers(arrivals=failedArrivals){
     if(receiverRequest)return;
     cancelReceivers();
     const request=receiverRequest=new AbortController();
@@ -204,6 +204,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         while(wanted()&&!await rebuild.stage(buildReceivers,wanted,request.signal)){}
       }catch(error){
         if(!wanted())return;
+        failedArrivals=arrivals;
         status.receiverError=receiverError=String(error.message);
         throw error;
       }finally{
@@ -218,7 +219,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   function prepareSurfaceMaterials(){
     if(disposed||!rebuild?.prepare||rebuildTask)return;
     if(status.status==='lighting-compile-failed')requestRebuild({firstUse:!wantsSurfaces()});
-    else if(!surfacesInstalled&&wantsSurfaces()){
+    else if((!surfacesInstalled||receiverError)&&wantsSurfaces()){
       if(rebuild.stage)stageReceivers();
       else requestRebuild({firstUse:true});
     }
@@ -278,12 +279,30 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     const list=Array.isArray(source)?source:[source];
     return list.every(m=>m.isMeshStandardMaterial||m.isMeshStandardNodeMaterial||m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial)?list:null;
   }
-  function cloneReceivers(source,list,bindings){
-    const owned=[];
+  // A recipe can replace one slot in the installed array in place. Keep
+  // ownership independent of that array, even while a successor is pending.
+  function installed(row,material){
+    return row&&material===row.installed&&(!Array.isArray(material)||
+      (material.length===row.owned.length&&row.owned.every((m,i)=>m===material[i])));
+  }
+  function releaseReceivers(row,successor){
+    for(const [i,m] of row.owned.entries()){
+      if(successor?.owned[i]===m)continue;
+      surfaceLighting?.unbind(m);m.dispose();
+    }
+  }
+  function cloneReceivers(source,list,bindings,prior){
+    const owned=[],created=[],sources=[];
     try{
-      for(const original of list){
+      for(const [i,original] of list.entries()){
+        if(prior?.owned[i]===original){
+          owned.push(original);
+          sources.push(Array.isArray(prior.source)?prior.source[i]:prior.source);
+          continue;
+        }
+        sources.push(original);
         const material=cloneSceneRadianceMaterial(renderer.library,original),setup=material.setupMaterialLightings;
-        owned.push(material);
+        owned.push(material);created.push(material);
         // The callback below injects a live graph outside Three's standard
         // material properties. Expose it to the material observer as well:
         // otherwise unchanged GI-source surfaces can skip uniform/binding
@@ -297,9 +316,9 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         material.setupMaterialLightings=function(builder){return [...setup.call(this,builder),new THREE.IrradianceNode(surfaceLighting?.forMaterial(builder,this,irradiance)??irradiance)];};
 
       }
-      return {source,installed:Array.isArray(source)?owned:owned[0],owned};
+      return {source:Array.isArray(source)?sources:sources[0],installed:Array.isArray(source)?owned.slice():owned[0],owned,created};
     }catch(error){
-      for(const material of owned){surfaceLighting?.unbind(material);material.dispose();}
+      for(const material of created){bindings?.unbind(material);material.dispose();}
       throw error;
     }
   }
@@ -307,10 +326,10 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     if(!surfacesInstalled)return;
     root.traverseVisible(mesh=>{
       if(!mesh.isMesh)return;
-      const prior=originals.get(mesh);if(prior&&mesh.material===prior.installed)return;
-      if(prior){for(const m of prior.owned){surfaceLighting?.unbind(m);m.dispose();}originals.delete(mesh);}
+      const prior=originals.get(mesh);if(installed(prior,mesh.material))return;
       const list=receiverMaterials(mesh.material);if(!list)return;
-      const row=cloneReceivers(mesh.material,list,surfaceLighting);
+      const row=cloneReceivers(mesh.material,list,surfaceLighting,prior);
+      if(prior)releaseReceivers(prior,row);
       originals.set(mesh,row);mesh.material=row.installed;
     });
   }
@@ -330,7 +349,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       if(!object.isMesh)return;
       if(arrivalsOnly){
         const prior=originals.get(object);
-        if(prior&&object.material===prior.installed&&object.geometry===prior.geometry)return;
+        if(installed(prior,object.material)&&object.geometry===prior.geometry)return;
       }
       if(object.frustumCulled&&!frustum.intersectsObject(object))return;
       const list=receiverMaterials(object.material);
@@ -338,55 +357,75 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     });
   }
   function prepareVisibleReceivers(){
-    if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||receiverError||rebuildTask||rejectedSurfaces)return;
-    let needed=false;
-    visitView(()=>{needed=true;},null,true);
-    if(needed)stageReceivers();
+    if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||rebuildTask||rejectedSurfaces)return;
+    // A persistent rejection must not launch another compile on every draw.
+    // Remember only identities, so removed objects can be collected.
+    let arrivals='';
+    visitView((mesh,list)=>{
+      arrivals+=mesh.id+'/'+mesh.geometry.id;
+      for(const material of list)arrivals+='/'+material.id+'.'+material.version;
+      arrivals+=';';
+    },null,true);
+    if(arrivals&&arrivals!==failedArrivals)stageReceivers(arrivals);
+    else if(!arrivals&&receiverError)cancelReceivers();
   }
   function buildReceivers(){
     const rows=new Map(),materials=new Map(),checks=[],lights=new Map();
     const bindings=surfaceLighting.prepareBindings(renderer);
     const discard=()=>{
       bindings?.discard();
-      for(const row of rows.values())for(const material of row.owned)material.dispose();
+      for(const row of rows.values())for(const material of row.created)material.dispose();
     };
-    try{
-      visitView((mesh,list)=>{
-        const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow;
+    function collect(view){
+      // A change of detail can replace one mesh while its neighbours stay
+      // put. Preserve their exact material identities and compiled objects.
+      for(const [mesh,row] of rows){
+        if(view.has(mesh))continue;
+        for(const m of row.created){bindings.unbind(m);m.dispose();}
+        rows.delete(mesh);
+      }
+      materials.clear();checks.length=0;
+      for(const [mesh,list] of view){
+        const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow,count=list.length;
         const prior=originals.get(mesh);
-        let material=source;
-        if(!prior||source!==prior.installed){
-          const row=cloneReceivers(source,list,bindings);
-          rows.set(mesh,row);material=row.installed;
-        }
-        materials.set(mesh,material);
-        checks.push(()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow);
+        if(!rows.has(mesh)&&!installed(prior,source))rows.set(mesh,cloneReceivers(source,list,bindings,prior));
+        materials.set(mesh,rows.get(mesh)?.installed??source);
+        checks.push(()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&list.length===count);
         // Numeric and color edits in the inspector need not bump version.
         for(const [i,m] of list.entries()){
           const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
           checks.push(()=>list[i]===m&&props.every(([key,v])=>Object.is(m[key],v)||
             ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key]))));
         }
-      },light=>lights.set(light,light.castShadow));
-    }catch(error){discard();throw error;}
+      }
+    }
+    function readView(initial=false){
+      const view=new Map();
+      let lightCount=0,valid=true;
+      visitView((mesh,list)=>view.set(mesh,list),light=>{
+        if(initial)lights.set(light,light.castShadow);
+        else if(!lights.has(light)||lights.get(light)!==light.castShadow)valid=false;
+        lightCount++;
+      });
+      return valid&&lightCount===lights.size&&checks.every(check=>check())?view:null;
+    }
+    try{collect(readView(true));}catch(error){discard();throw error;}
     return {materials,enter:bindings.enter,discard,
       matches(){
-        let meshes=0,lightCount=0,valid=true;
-        visitView((mesh,list)=>{
-          const material=materials.get(mesh);
-          if(!material||list.length!==(Array.isArray(material)?material.length:1))valid=false;
-          meshes++;
-        },light=>{
-          if(!lights.has(light)||lights.get(light)!==light.castShadow)valid=false;
-          lightCount++;
-        });
-        return valid&&meshes===materials.size&&lightCount===lights.size&&checks.every(check=>check());
+        const view=readView();
+        return view!==null&&view.size===materials.size&&[...view.keys()].every(mesh=>materials.has(mesh));
+      },
+      refresh(){
+        const view=readView();
+        if(!view||![...view.keys()].some(mesh=>materials.has(mesh)))return false;
+        collect(view);
+        return true;
       },
       commit(){
         bindings.commit();
         for(const [mesh,row] of rows){
           const prior=originals.get(mesh);
-          if(prior)for(const m of prior.owned){surfaceLighting.unbind(m);m.dispose();}
+          if(prior)releaseReceivers(prior,row);
           originals.set(mesh,row);mesh.material=row.installed;
         }
         for(const mesh of materials.keys())originals.get(mesh).geometry=mesh.geometry;
@@ -398,8 +437,9 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   function releaseProxyMaterials(root){
     root.traverse(mesh=>{
       const row=originals.get(mesh);if(!row)return;
-      if(mesh.material===row.installed)mesh.material=row.source;
-      for(const material of row.owned){surfaceLighting?.unbind(material);material.dispose();}
+      if(mesh.material===row.installed)mesh.material=Array.isArray(row.source)
+        ?mesh.material.map((m,i)=>m===row.owned[i]?row.source[i]:m):row.source;
+      releaseReceivers(row);
       originals.delete(mesh);
     });
   }
@@ -409,16 +449,18 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       if(mesh.material===row.installed){
         // Preserve edits to the installed material without contaminating an
         // authored material shared by a separately edited mesh.
-        const restored=(Array.isArray(row.source)?row.source:[row.source]).map((m,i)=>{
+        const restored=[].concat(mesh.material).map((current,i)=>{
+          if(current!==row.owned[i])return current;
+          const m=Array.isArray(row.source)?row.source[i]:row.source;
           const copy=m.clone(),type=m.isMeshPhysicalMaterial||m.isMeshPhysicalNodeMaterial?THREE.MeshPhysicalMaterial:THREE.MeshStandardMaterial;
           type.prototype.copy.call(copy,row.owned[i]);return copy;
         });mesh.material=Array.isArray(row.source)?restored:restored[0];
       }
-      for(const material of row.owned){surfaceLighting?.unbind(material);material.dispose();}
+      releaseReceivers(row);
     }
     originals.clear();
     surfacesInstalled=false;
-    if(rejectedSurfaces)surfaceLighting?.discardUnusedCapture();
+    if(rejectedSurfaces)surfaceLighting?.discardUnusedCapture(renderer);
   }
   function installAllMaterials(){
     installMaterials();
