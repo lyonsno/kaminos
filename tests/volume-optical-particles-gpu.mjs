@@ -497,6 +497,35 @@ test('production support projection uses the local perspective footprint at near
   for(let i=0;i<2;i++){const d=i===0?2:4;const expected=k*k*.04/(d*d)*(1+.25*.25);assert.ok(Math.abs(result[i][0]-expected)<.001,`projected variance ${result[i][0]} differs from local footprint ${expected}`);}
  });
 });
+test('transverse axis stays continuous when flow turns through the camera direction',async()=>{
+ await withKaminosGpu(async ctx=>{
+  const matrix='1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1';
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`let dir=vec3<f32>(0,sqrt(1-arg0*arg0),arg0);return particleProjectedCovariance(mat4x4<f32>(${matrix}),vec3<f32>(0),vec3<f32>(1,.5,.1),dir,vec2<f32>(2));`,
+   inputs:[[.989],[.991],[1]]});
+  for(const [xx,yy,xy] of rows)assert.ok(Math.abs(xx-1)<.001&&yy<.02&&Math.abs(xy)<.001,'width should remain on X through the turn');
+ });
+});
+test('the carried ribbon retains its roll around a closed turn, including a full reversal',async()=>{
+ await withKaminosGpu(async ctx=>{
+  // Up → right → forward → up is a spherical octant. Its parallel-transport
+  // rotation is a quarter turn, which a fresh frame from the last axis loses.
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32','f32'],returnType:'vec4<f32>',
+   body:`var orientation=vec2<f32>(0,1);
+    orientation=particleTurn(orientation,vec3<f32>(1,0,0));
+    orientation=particleTurn(orientation,vec3<f32>(0,0,1));
+    orientation=particleTurn(orientation,vec3<f32>(0,1,0));
+    if(arg0<0){orientation=particleTurn(orientation,vec3<f32>(0,-1,0));}
+    let frame=particleFrame(orientation,arg1,true);
+    return vec4<f32>(frame[0],frame[1].y);`,
+   inputs:[[1,1],[-1,1],[1,0],[1,.01]]});
+  for(const [i,want] of [[0,1],[1,-1]]){
+   assert.ok(Math.abs(rows[i][2])>.999&&Math.abs(rows[i][3]-want)<.001);
+  }
+  assert.deepEqual(rows[2],[1,0,0,1]);
+  assert.ok(rows[3][0]>.99,'alignment approaching zero also releases the roll');
+ });
+});
 test('optional flow orientation reuses advection without changing particle trajectory or reaction',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
   const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);await draw(0);await draw(1,{flowAlignment:0});const a=(await owner.sample()).records;
@@ -989,6 +1018,17 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
     assert.ok(Math.abs(stronger.tau/limited.tau-2)<.15,'the native material extinction knob increases held dark smoke optical depth');
 
    }
+   for(const depthMode of [0,1,2]){
+    const cfg={depthMode,depthScale:1,depthSlices:4,maxFootprint:8};
+    const limited=measure(await extinctionImage(cfg));
+    const scaled=measure(await extinctionImage({...cfg,particleScale:.7}));
+    assert.ok(scaled.pixels<limited.pixels,'global scale must reach a saturated footprint');
+    assert.ok(Math.abs(scaled.tau/limited.tau-1)<.15,'shrink redistributes the same emitter weight');
+    const heavier=measure(await extinctionImage({...cfg,emitterDepthScale:2}));
+    assert.ok(Math.abs(heavier.tau/limited.tau-2)<.15,'emitter optical weight is independent of footprint');
+    assert.equal(measure(await extinctionImage({...cfg,emitterDepthScale:0})).pixels,0);
+   }
+   assert.deepEqual((await draw(2)).records,held.records,'display edits leave material, velocity direction and life intact');
    const darkMaterial={extinction:3};
    const smokeImage=(cfg={},step=2,material=darkMaterial,gain=0)=>draw(step,{radius:.12,stretch:1,pixelFloor:0,maxFootprint:5,scatteredGain:0,gain,...cfg},null,material,true);
    // Hold a dark emitter cohort. Widen without relying on light, remapping
@@ -1185,7 +1225,14 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
    device.queue.writeBuffer(frame.birthGenerations,0,new Uint32Array([1,1,1]));
   }).available);
   const pixels=async (strength,extra={})=>draw(1,{...cfg,reactingFadeWeakBurn:0,reactingFadeStrength:strength,...extra});
-  const hidden=await pixels(1),visible=await pixels(0),partial=await pixels(.5);
+  // The transition from step zero builds peers and mixes even with transport
+  // disabled. Check that one exchange numerically, then require bitwise hold.
+  const hidden=await pixels(1),atRest=(await owner.sample()).records;
+  for(const [i,value] of records.entries()){
+   if(i%24===22)assert.ok(Math.abs(atRest[i]-value)<1e-7,'uniform soot survives the first exchange within one f32 step');
+   else assert.equal(atRest[i],value);
+  }
+  const visible=await pixels(0),partial=await pixels(.5);
   const channels=(image,left)=>{const sums=[0,0];for(let y=0;y<32;y++)for(let x=left?0:16;x<(left?16:32);x++){
    const i=y*256+x*4;sums[0]+=image[i];sums[1]+=image[i+3];
   }return sums;};
@@ -1195,7 +1242,7 @@ test('reacting fade hides a lone luminous sooty carrier and retains an equally b
   assert.deepEqual(channels(await pixels(1,{reactingFadeWeakBurn:.1}),true),full,'legacy protection preserves a very weak burn');
   assert.ok(channels(hidden,false).every(v=>v>0));
   assert.deepEqual(channels(hidden,false),channels(visible,false),'the supported tongue holds its light and opacity');
-  assert.deepEqual((await owner.sample()).records,records,'held presentation edits preserve carried state');
+  assert.deepEqual((await owner.sample()).records,atRest,'held presentation edits preserve carried state');
   assert.ok(owner.submitMaterialQuery(1,(_encoder,frame)=>device.queue.writeBuffer(frame.particles,48,new Float32Array([-1]))).available);
   assert.deepEqual(channels(await pixels(1),true),full,'measured afterglow is normally visible');
   assert.deepEqual(channels(await pixels(1,{reactingFadeAfterglow:true}),true),[0,0],'afterglow can opt in to the same fade');

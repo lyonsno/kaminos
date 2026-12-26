@@ -205,6 +205,19 @@ test('dim trail cutoff protects a hot tail after the carrier goes dark',async()=
  },{state:[0,0,0,3],velocity:[.1,0,0],transparent:true}));
 });
 
+test('a thin carrier presents a broad face and narrow edge through the production shutter',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setCamera,width})=>{
+  seed(makeBirthRow({pitch:.45}));
+  const cfg={radius:.6,stretch:1,thicknessRadius:.1,pixelFloor:0,reactionEnabled:false,opacity:0,shutterSteps:2};
+  const breadth=image=>{const columns=new Set();for(let i=0;i<image.length;i+=4)if(image[i]>1)columns.add((i/4)%width);return columns.size;};
+  const face=breadth(await draw(0,cfg));setCamera([2.5,0,0]);
+  const edge=breadth(await draw(0,cfg));
+  assert.ok(edge>0&&edge<face*.3,'thin edge must rotate into view: '+JSON.stringify({face,edge}));
+  const wide=breadth(await draw(0,{...cfg,thicknessRadius:cfg.radius}));
+  assert.ok(Math.abs(wide-face)<=2);
+ },{width:96,height:96,transparent:true}));
+});
+
 test('spark shutter changes the emission footprint without changing held material or smoke',async()=>{
  await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,owner})=>{
   seed(makeBirthRow({pos:[-.35,0,0],pitch:.12}));

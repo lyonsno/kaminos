@@ -85,9 +85,7 @@ fn splatPair(vertex:u32,instance:u32)->Splat{
  let tau=select(particleLightExtinction(p,material)*fade,0.0,plan.solid.w!=0u);
  if(max(max(source.x,source.y),max(source.z,tau))<=0){return out;}
  let radius=particleLightBaseRadius(p,material);
- var axisY=vec3<f32>(0,1,0);if(material.raster.z>0){let v=mix(axisY,particleDirectionDecode(p.shape.yz),material.raster.z);if(dot(v,v)>1e-10){axisY=normalize(v);}}
- let axisX=normalize(cross(axisY,select(vec3<f32>(0,0,1),vec3<f32>(1,0,0),abs(axisY.z)>.99)));let axisZ=cross(axisX,axisY);
- let axes=array<vec3<f32>,3>(axisX,axisY,axisZ);var covariance=vec3<f32>(0);
+ let axes=particleFrame(p.shape.yz,material.raster.z,radius.x!=radius.z);var covariance=vec3<f32>(0);
  for(var i=0u;i<3u;i++){let v=vec2<f32>(dot(axes[i],b.right.xyz),-dot(axes[i],b.up.xyz))*radius[i];covariance+=vec3<f32>(v.x*v.x,v.y*v.y,v.x*v.y);}
  let disc=sqrt(max(0.0,(covariance.x-covariance.y)*(covariance.x-covariance.y)+4.0*covariance.z*covariance.z));
  let major=sqrt(max(0.0,(covariance.x+covariance.y+disc)*.5));let minor=sqrt(max(0.0,(covariance.x+covariance.y-disc)*.5));

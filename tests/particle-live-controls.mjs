@@ -121,6 +121,33 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  return {owner,document,field,nodes,writes,trace,native,setOptics(value){optics=value;frame();},setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+test('three independent particle axes, visible scale and emitter optical weight survive live edits and saves',async()=>{
+ const x=await mounted({inputs:{particles:{acquisitionMode:2,capacity:1024,radius:.6,stretch:.5,carryVelocity:true}}});
+ try{
+  const edit=async(key,v)=>{
+   const field=x.field(key);assert.ok(field&&!field.disabled,key+' must be editable');
+   field.value=String(v);field.fire('input');field.fire('change');await Promise.resolve();
+  };
+  const shape=()=>['radius','verticalRadius','thicknessRadius','particleScale','emitterDepthScale'].map(k=>Number(x.field(k)?.value));
+  assert.deepEqual(shape(),[.6,.3,.6,1,1],'old horizontal radius supplies both transverse axes');
+  assert.equal(x.field('fitShape').checked,false,'first open preserves the saved separate-axis ceiling');
+  x.field('fitShape').checked=true;x.field('fitShape').fire('change');await Promise.resolve();
+  assert.equal(x.accepted().fitShape,true);
+  await edit('radius',.8);assert.deepEqual(shape(),[.8,.3,.6,1,1]);
+  await edit('verticalRadius',.4);await edit('thicknessRadius',.07);
+  await edit('particleScale',.55);await edit('emitterDepthScale',1.5);
+  assert.deepEqual(shape(),[.8,.4,.07,.55,1.5]);
+  const saved=x.owner.snapshotInputs().particles;
+  assert.equal(saved.carryVelocity,true);assert.equal(saved.stretch,.5);
+  assert.deepEqual(opticalParticleSettings(saved),saved);assert.equal(x.trace.reset.length,0);
+  const restored=await mounted({inputs:{particles:saved}});
+  try{assert.deepEqual(restored.accepted(),saved);}finally{await restored.dispose();}
+  x.owner.operations.setOptions({acquisitionMode:1});
+  assert.ok(x.field('emitterDepthScale').disabled&&!x.field('depthSupport').disabled);
+  for(const patch of [{thicknessRadius:0},{particleScale:0},{particleScale:1e-35},{emitterDepthScale:-1},{emitterDepthScale:Infinity}])
+   assert.throws(()=>opticalParticleSettings(patch));
+ }finally{await x.dispose();}
+});
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{
  const x=await mounted();
  const calls=[];

@@ -32,7 +32,7 @@ function inactiveControls(settings,inspectingNeighbors,cohortActive=false,render
     ...(!focused?['acquisitionSamples','filmJitter','fineCoverage','coarseCoverage','sourceBias','sourceHistory','sourceMargin']:[]),
     ...(mode!==0?['fineAcquisition']:[]),
     ...(!following?['followFraction','followJitter','followFuel','followHeat','followSmoke']:!settings.followFraction?['followJitter','followFuel','followHeat','followSmoke']:[]),
-    ...(!emitter?['emitterBirthsPerStep','exchangeWholeSheet']:[]),
+    ...(!emitter?['emitterDepthScale','emitterBirthsPerStep','exchangeWholeSheet']:[]),
     ...velocityKeys.filter(key=>velocityInactive(settings,key)),
     ...(emitter&&settings.exchangeWholeSheet?['exchangeRefineEmitter','exchangeEmitterPadding']:[]),
     ...(settings.capacity?['populationWidth','populationHeight']:[]),
@@ -179,6 +179,9 @@ export default {
    rows.visibility=!e.drawn||!e.depthField?'Slice lookup inactive':e.depthField.precomputed?'Using precomputed visibility':
     'Using cumulative depth'+(e.depthField.mode==='fractional-source-depth'?' for source depth':e.smokeHandoff?' for particle-origin smoke':e.gridAssist?.effective==='current-single-grid-extinction'?' for extinction assist':e.detail?.effective==='active'?' for volumetric detail':'');
    rows.trailCutoff=e.shutter?.cutoffMicro>0?'Suppressing dim trails':settings.shutterCutoffMicro>0?'Trail suppression inactive':'Trail suppression off';
+   const ceiling=settings.maxFootprint,scale=settings.particleScale,smoke=settings.coverage.smoke;
+   const extendsLimit=settings.acquisitionMode===2&&smoke.radius>1&&smoke.maxEmission>0&&smoke.maxFootprint>ceiling;
+   rows.shapeLimit=ceiling>0?`At ${scale}× · ${(ceiling*scale).toFixed(2)} px ceiling`+(extendsLimit?` · smoke up to ${(smoke.maxFootprint*scale).toFixed(2)} px`:''):'No footprint ceiling';
    for(const [key,el] of stats)text(el,rows[key]);
    if(proposalLabel){if(settings.acquisitionMode===2){
     const m=e.emitter,l=m?.light;
@@ -192,9 +195,13 @@ export default {
    const renderedShutter=e.shutter?.active;
    if(controlPolicy!==settings||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy||renderedShutter!==shutterPolicy){
     neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;manualPolicy=!!e.opticalView?.manual;shutterPolicy=renderedShutter;
+    for(const key of ['depthSupport','emitterDepthScale']){
+     const input=fields.get(key)?.input;
+     if(input)input.parentNode.style.display=(key==='emitterDepthScale')===(settings.acquisitionMode===2)?'grid':'none';
+    }
     unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||manualPolicy},neighborhoodPolicy==='paused-gather',cohortActive,renderedShutter);
    }
-   for(const [key,{input,digits}] of fields){const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);if(input.disabled!==disabled){input.disabled=disabled;input.style.opacity=disabled?'.4':'1';}if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e,boundary);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?((key==='fillExtinction'||key==='shutterCutoffMicro'||key==='shutterFadeMicro')&&v>0&&v<10**-digits?String(v):v.toFixed(digits)):'';if(input.value!==next)input.value=next;}
+   for(const [key,{input,digits}] of fields){const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);if(input.disabled!==disabled){input.disabled=disabled;input.style.opacity=disabled?'.4':'1';}if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e,boundary);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?((key==='fillExtinction'||key==='shutterCutoffMicro'||key==='shutterFadeMicro'||key==='radius'||key==='verticalRadius'||key==='thicknessRadius'||key==='particleScale'||key==='emitterDepthScale')&&v>0&&v<10**-digits?String(v):v.toFixed(digits)):'';if(input.value!==next)input.value=next;}
   }
   function snapshotInputs(){
    const runtime=source(),effective=runtime.opticalParticleState(),reaction=effective.simulationReaction??reactionOverrides;
@@ -313,7 +320,7 @@ export default {
   const cohortCockpit=createLiveCohortCockpit({runtime:source,session,document:host.controls.document,record,playback,setPaused});
   const cohortOperations=Object.fromEntries(Object.entries(cohortCockpit.operations).map(([key,fn])=>[key,(...args)=>{const out=fn(...args);sync();return out;}]));
   const operations={...cohortOperations,setResidentVolume,reseedResidentVolume,setLightSlice:lightSlice.configure,pickLightSliceHandle:lightSlice.pick,holdLightSlice:lightSlice.hold,trackLightSliceSource:lightSlice.trackSource,inspectLightSlice:lightSlice.inspect,setPacketLighting,inspectPackets,setIntegralDirection,setPaused,setAmbientBoundary,setOptions,setReaction,setSource,setCoverage,setLighting,samplePopulation,sampleEmitterSupport:()=>source().sampleOpticalParticleWork({fineSupport:true}),async measure(options={}){measurement=await source().measureOpticalParticleFrame(options);sync();return measurement;},reset(){source().resetOpticalParticles();session.redraw();sync(true);return read();},
-   setRadius({axis,value:v}){if(!['horizontal','vertical'].includes(axis))throw Error('Unknown radius axis');if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');const vertical=settings.radius*settings.stretch;return axis==='vertical'?setOptions({stretch:v/settings.radius}):setOptions({radius:v,stretch:vertical/v});}
+   setRadius({axis,value:v}){if(!['horizontal','vertical','thickness'].includes(axis))throw Error('Unknown radius axis');if(!Number.isFinite(v)||v<=0)throw Error('Radius must be positive');if(axis==='thickness')return setOptions({thicknessRadius:v});const vertical=settings.radius*settings.stretch;return axis==='vertical'?setOptions({stretch:v/settings.radius}):setOptions({radius:v,stretch:vertical/v});}
   };
   function syncHud(e,force=false){if(!hud)return;hud.style.display=settings.hud?'block':'none';if(!settings.hud)return;const firstTiming=e.timings?.ok&&!hadTiming;hadTiming=!!e.timings?.ok;if(!force&&!firstTiming&&Date.now()-lastHud<250)return;lastHud=Date.now();const rect=current?.opticalParticleViewport?.()?.getBoundingClientRect?.();if(rect){hud.style.left=rect.left+'px';hud.style.top=rect.top+'px';hud.style.width=rect.width+'px';hud.style.height=rect.height+'px';const bars=['authoring-viewport-tools','experiment-toolbar','transform-bar','info-bar'].map(id=>host.controls.document.getElementById(id)).map(el=>el?.getBoundingClientRect?.()).filter(b=>b&&b.width>0&&b.height>0&&b.left<rect.right&&b.right>rect.left);const top=bars.filter(b=>b.top<rect.top+rect.height/2).reduce((v,b)=>Math.max(v,b.bottom),rect.top),bottom=bars.filter(b=>b.top>=rect.top+rect.height/2).reduce((v,b)=>Math.min(v,b.top),rect.bottom);hudTop.style.top=Math.max(2,top-rect.top+4)+'px';hudBottom.style.bottom=Math.max(2,rect.bottom-bottom+4)+'px';}
    const w=e.work??{},count=n=>Number.isFinite(n)?Math.round(n).toLocaleString():'—',r=workPopulation;const live=r?.available?`~${count(r.active)} in-domain @step ${r.step}`:'live count awaits grouping';
@@ -405,11 +412,11 @@ export default {
     const el=document.createElement('div');el.dataset.particleStat=key;el.style.cssText='font-size:12px;opacity:.8;margin:0 0 8px';
     stats.set(key,el);controlRoot.append(el);
    }
-   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['precomputeVisibility','autoCull','smokeHandoff','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
+   function control(label,key,tooltip,{step=.1,digits=3,min=0,max,operation='setOptions'}={}){const row=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');grip.textContent=label;input.className='transform-input';input.dataset.particle=key;input.setAttribute('aria-label',label);input.type=['fitShape','precomputeVisibility','autoCull','smokeHandoff','showSeedNeighbors','enabled','showParticles','showRaymarch','renewalDiagnostics',...PARTICLE_WORK_FLAGS].includes(key)?'checkbox':'number';
     const fractions=['refresh','filmJitter','fineCoverage','coarseCoverage','sourceBias','fineAcquisition','flowAlignment','referenceEmission','fillExtinction','exchangeStrength','stateLife','lifeFade','followFraction','emissionEdgeSoftness','extinctionEdgeSoftness','largeSupportFade','detailStrength','detailCoreShift','detailSmokeCarve','detailBurialFade','overdrawThinStrength','overdrawMinKeep'];
     if(input.type==='number'){input.step='any';input.min=String(min);if(max!==undefined||fractions.includes(key))input.max=String(max??1);drags.push(host.controls.installNumberDrag({input,grip,step}));}input.title=input.type==='number'?tooltip+' · Drag to adjust; click to type; Shift for fine; Esc to cancel.':tooltip;grip.title=tooltip;row.title=tooltip;
     fields.set(key,{input,digits});
-    const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':'horizontal',value:v}:{[key]:key==='smokeHandoff'?Number(v):v});
+    const apply=v=>invoke(operation,operation==='setAmbientBoundary'?{[BOUNDARY_FIELDS[key]]:v}:operation==='setSource'?{[key==='sourceRenderScale'?'renderScale':'raySteps']:v}:operation==='setRadius'?{axis:key==='verticalRadius'?'vertical':key==='thicknessRadius'?'thickness':'horizontal',value:v}:{[key]:key==='smokeHandoff'?Number(v):v});
     const accepted=()=>{error=null;sync();},failed=e=>{error=e.message;sync();};
     if(input.type==='number')drags.push(bindParticleNumber({input,read:()=>value(key,read().effective),apply,onAccepted:accepted,onError:failed}));
     else input.addEventListener('change',()=>apply(input.checked).then(accepted).catch(e=>{input.checked=!!value(key,read().effective);failed(e);}));
@@ -543,11 +550,16 @@ export default {
    control('Spark halo fraction','shutterHalo','Fraction of spark emission assigned to its soft outer support.',{min:0,max:1,step:.01});
    control('Spark head bias','shutterHead','Authored shutter weighting toward the current end. Zero uses uniform exposure.',{min:0,max:1,step:.01});
    control('Spark tail width','shutterTaper','Oldest core radius relative to the current core.',{min:.001,max:1,step:.01});
-   section('Optical support');
-   control('Source depth support (cells)','depthSupport','Ray interval represented by a source observation, in the local material grid’s cell units. It controls optical path length, separately from the particle’s spatial radius.',{step:.25});
-   control('Horizontal radius (source cells)','radius','World X/Z Gaussian radius in the material-cell units recorded at birth. Fine and coarse observations use their own cell size. One radius is one standard deviation; the drawn footprint extends to 2.5 radii. Editing this preserves the vertical radius.',{step:.01,min:.00001,operation:'setRadius'});
-   control('Vertical radius (source cells)','verticalRadius','World Y Gaussian radius in the same source-cell units as Horizontal radius. This is the old radius × vertical stretch, exposed in matching units. Editing it preserves the horizontal radius.',{step:.01,min:.00001,operation:'setRadius'});
-   control('Flow alignment','flowAlignment','0 keeps the vertical axis. 1 uses the last nonzero direction sampled during transport, including carried slip averaged over the step and excluding additional rise. Use Vertical radius to elongate along it.',{step:.05});
+   section('Particle shape');
+   control('Width · X','radius','One radius across the flow in source cells. Width, length and thickness are independent.',{step:.01,min:.00001,operation:'setRadius'});
+   control('Length · Y','verticalRadius','One radius along the flow in source cells. With alignment off, this axis points up.',{step:.01,min:.00001,operation:'setRadius'});
+   control('Thickness · Z','thicknessRadius','One radius through the ribbon in source cells. Turn the camera sideways to see it. With alignment on, the ribbon turns with the flow.',{step:.01,min:.00001,operation:'setRadius'});
+   control('Particle scale','particleScale','Scale all drawn dimensions after the 1× floor and ceiling. Twice the size covers four times the area. Redistributes the same optical weight without resizing the material used for exchange.',{step:.01,min:.00001});
+   control('Fit shape at ceiling','fitShape','Shrink both projected axes together so a thin particle keeps its proportions. Off clips each axis separately, as in earlier saves.');
+   opticalStatus('shapeLimit');
+   control('Emitter optical depth ×','emitterDepthScale','Camera weight of each emitter particle, including its glow, scattered light and extinction. This leaves the birth and exchange amounts unchanged.',{step:.01});
+   control('Source depth support (cells)','depthSupport','Ray interval represented by a source observation in material cells. This is independent of particle shape.',{step:.25});
+   control('Flow alignment','flowAlignment','0 keeps the vertical axis. 1 uses the last nonzero direction sampled during transport, including carried slip averaged over the step and excluding additional rise. Use Length to elongate along it.',{step:.05});
    control('Minimum support width (domain units)','supportFloor','Floor on the birth-cell width used for spatial radius, in the Fine-normalized domain coordinate where the Fine width is 2. 0 keeps source-cell scaling. This can enlarge Fine particles toward coarse support without changing their represented ray length.',{step:.01});
    const projectionRow=document.createElement('label'),projection=document.createElement('select'),projectionLabel=document.createElement('span');projectionLabel.textContent='Footprint projection';projection.title='Local perspective uses the analytic perspective derivative. Previous offset projection preserves the earlier finite-offset appearance and ignores flow orientation. Neither changes the population.';projectionLabel.title=projection.title;projection.dataset.particle='projection';projection.setAttribute('aria-label','Footprint projection');for(const [v,label] of [[1,'Local perspective'],[0,'Previous offset']]){const o=document.createElement('option');o.value=String(v);o.textContent=label;projection.append(o);}fields.set('projection',{input:projection,digits:0});projection.addEventListener('change',()=>invoke('setOptions',{projection:Number(projection.value)}));projectionRow.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 9rem;gap:10px;align-items:center;margin:8px 0';projectionRow.append(projectionLabel,projection);controlRoot.append(projectionRow);
    control('Emission gain','gain','Multiplier on particle self-emission. It does not add heat or alter the grid simulation.');

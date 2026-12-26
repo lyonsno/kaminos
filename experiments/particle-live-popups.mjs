@@ -193,7 +193,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
   const {label,caption}=row(name,input);coverageBody.append(label);supportFields.push({key,input});
   bindCoverageNumber(input,caption,step,()=>readSupport()[key],v=>({[key]:v}),name);
  }
- const supportNote=create('p','If the footprint stops growing, raise the ceiling. Zero removes the ceiling.');supportNote.style.cssText='color:#b4cddd';coverageBody.append(supportNote);
+ const supportNote=create('p','Floor and ceiling apply at 1× particle scale. Zero removes the ceiling.');supportNote.style.cssText='color:#b4cddd';coverageBody.append(supportNote);
  for(const [key,name,min,step,title] of [
   ['radius','Smoke radius multiplier',1,.1,'1× off. A larger footprint spreads the same optical weight.'],
   ['minExtinction','Minimum extinction',0,.05,'Local extinction before parcel weight. Growth eases in between this value and twice it.'],

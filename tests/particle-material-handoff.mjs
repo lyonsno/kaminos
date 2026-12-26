@@ -48,8 +48,8 @@ test('native optical source stamp changes for a paused material edit, but not a 
  const stamp=(patch={},materials={})=>particle.particleLightMaterialStamp(
   particle.opticalParticleSettings({profileMode:1,...patch}),materials);
  const initial=stamp();
- assert.equal(stamp({targetScale:.5,pixelFloor:3,maxFootprint:5,lockIntegrationView:true}),initial);
- for(const changed of [{radius:.6},{stretch:4},{flowAlignment:.8},{expansion:2},{gain:2},{emissionFalloff:4},{extinctionEdgeSoftness:.9},{lifeFade:.7}])
+ assert.equal(stamp({particleScale:2,emitterDepthScale:.1,fitShape:true,targetScale:.5,pixelFloor:3,maxFootprint:5,lockIntegrationView:true}),initial);
+ for(const changed of [{radius:.6},{thicknessRadius:.15},{stretch:4},{flowAlignment:.8},{expansion:2},{gain:2},{emissionFalloff:4},{extinctionEdgeSoftness:.9},{lifeFade:.7}])
   assert.notEqual(stamp(changed),initial,JSON.stringify(changed));
  assert.notEqual(stamp({},{density:2}),initial);
  assert.notEqual(stamp({},{extinction:3}),initial);
