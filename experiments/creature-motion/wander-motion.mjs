@@ -55,7 +55,12 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  if(snapshot!==undefined) {
   if(snapshot?.schema!=='kaminos.creature-wander-motion.v1'||snapshot.sourceKey!==sourceKey||!Number.isFinite(snapshot.elapsed)||snapshot.elapsed<0||(snapshot.heldFrame!==null&&(!Number.isInteger(snapshot.heldFrame)||snapshot.heldFrame<0||snapshot.heldFrame>=adapter.frames)))throw Error('Wander snapshot has invalid time, frame or source identity');
   if((snapshot.travel??'source')!==travel)throw Error('Wander snapshot travel policy differs from requested travel');
-  contactRate=snapshot.contactRate??1;if(!Number.isFinite(contactRate)||contactRate<0||contactRate>1)throw Error('Invalid physical gait rate');
+  // Curve saves predate contact feedback. The locomotion controller has
+  // always written its rate, including zero when motion was fully blocked.
+  if(snapshot.contactRate!==undefined||inherited?.schema!=='kaminos.creature-wander-path.v1'){
+   contactRate=snapshot.contactRate;
+   if(!Number.isFinite(contactRate)||contactRate<0||contactRate>1)throw Error('Invalid physical gait rate');
+  }
   elapsed=snapshot.elapsed;heldFrame=snapshot.heldFrame;path=pathFrom({snapshot:snapshot.path});
  } else path=pathSnapshot?pathFrom({snapshot:pathSnapshot}):pathFrom({area,position,direction,seed});
  function timing(time=elapsed) {

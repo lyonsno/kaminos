@@ -126,3 +126,43 @@ test('Open keeps the current room when the fresh grounded action needs legs the 
  assert.deepEqual(await entry.invoke('saveSetup'),saved);
  assert.equal(scene.children.length,2);
 });
+
+
+test('A running room keeps its actor when the replacement cannot start Wander',async t=>{
+ const {entry,setup,scene,callbacks}=await mountedRoom(t);
+ const preview={...setup.actors[0].creature,action:'preview'};
+ const unsupported={...preview,grounded_walk:true,grounded_ground_height:0};
+ const replace=creature=>entry.invoke('replace',{id:'one',creature});
+ await entry.invoke('setRunning',{running:true});
+ const before=await entry.read(),saved=await entry.invoke('saveSetup');
+ assert.equal(before.actors[0].state.action.kind,'wander');
+ await assert.rejects(replace(unsupported),/four named two-segment leg chains/);
+ assert.equal((await entry.read()).actors[0].state.host.id,before.actors[0].state.host.id);
+ assert.deepEqual(await entry.invoke('saveSetup'),saved);
+ assert.equal(scene.children.length,2);
+ assert.equal(callbacks.size,1);
+ for(const fn of callbacks)fn({deltaSeconds:.08});
+ const actor=async()=>(await entry.read()).actors[0].state;
+ assert.ok((await actor()).action.motion.elapsed>before.actors[0].state.action.motion.elapsed);
+ await replace(preview);
+ assert.equal((await actor()).action.kind,'wander');
+ assert.equal(callbacks.size,1);
+ await entry.invoke('setPreview',{id:'one',preview:true});
+ await replace(unsupported);
+ assert.equal((await actor()).action.kind,'preview');
+ assert.equal(callbacks.size,0);
+});
+
+test('Replacement checks every enabled live place in the incoming frame',async t=>{
+ const {entry,setup,scene}=await mountedRoom(t);
+ const rotate=x=>new THREE.Quaternion().setFromEuler(new THREE.Euler(x,0,0)).toArray();
+ const field={id:'slope',label:'Slope',transform:structuredClone(setup.zones[0].transform)};
+ await entry.invoke('addZone',{actorId:'one',spec:field});
+ scene.children.find(o=>o.name==='Slope').quaternion.fromArray(rotate(Math.PI/4));
+ await entry.invoke('setRunning',{running:true});
+ const before=await entry.invoke('saveSetup'),creature=structuredClone(setup.actors[0].creature);
+ creature.action='preview';
+ creature.transform.quaternion=rotate(-Math.PI/4);
+ await assert.rejects(entry.invoke('replace',{id:'one',creature}),/collapsed projected footprint/);
+ assert.deepEqual(await entry.invoke('saveSetup'),before);
+});

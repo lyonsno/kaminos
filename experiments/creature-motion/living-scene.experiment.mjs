@@ -188,9 +188,18 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   add:spec=>serialEdit(()=>add(spec)),
   remove:({id}={})=>serialEdit(()=>remove(id)),
   replace:({id,creature}={})=>serialEdit(async()=>{
-   const old=get(id),next=await construct({id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature});
-   try{seat(next);}catch(error){await next.entry.dispose();throw error;}
-   await old.entry.dispose();actors.set(id,next);if(authored)await applyGate(next);refreshAll();return read();
+   const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
+   const next=await construct(spec);
+   try{
+    if(authored){
+     // Validate the live places, including edits since Open, then let the
+     // actual controller start while the previous actor is still recoverable.
+     prepareWalkingPlacement(roomCreature(inputs,spec),liveZones(next).map(zone=>transformOf(zone.root)));
+     await applyGate(next);
+    }
+    seat(next);
+   }catch(error){await next.entry.dispose();throw error;}
+   await old.entry.dispose();actors.set(id,next);refreshAll();return read();
   }),
   duplicate:({id}={})=>serialEdit(async()=>{
    const old=get(id),creature=structuredClone(old.entry.operations.saveSetup());creature.transform.position[0]+=3*creature.transform.scale[0];

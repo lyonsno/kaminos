@@ -372,9 +372,12 @@ async function groundedRoom(yaw=0){
  const [take,other]=await Promise.all([7,4].map(seed=>sessionMotions.add({...motion,seed})));
  const channels=['fixed',...jointNames],weights=new Float32Array(3*channels.length);
  for(let i=0;i<3;i++)weights[i*channels.length+1]=1;
- const scene=new THREE.Scene(),host={controls:{document},scene:{open:async()=>({
-  attach:async root=>{scene.add(root);return {id:'owned',root};},onFrame:()=>()=>{},redraw(){},readView:()=>({}),setView(){},dispose(){scene.clear();}
- })}};
+ const scene=new THREE.Scene(),host={controls:{document},scene:{open:async()=>{
+  const owned=new Set();
+  return {attach:async root=>{owned.add(root);scene.add(root);return {id:'owned',root};},
+   onFrame:()=>()=>{},redraw(){},readView:()=>({}),setView(){},
+   dispose(){for(const root of owned)root.removeFromParent();}};
+ }}};
  const loadSources=async input=>({
   manifest:{bones,channels,vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights,
   frame:{canonicalWorldToSourceNormalized:I,bones},motion:JSON.parse(input.motion_data),source:{motionSha256:input.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}
@@ -840,4 +843,54 @@ for(const held of [false,true])test('A '+(held?'held':'moving')+' airborne paw n
    assert.deepEqual(room.operations.saveSetup(),saved);
   }
  }finally{await room.dispose();}
+});
+
+
+test('An automatic replacement with tilted support leaves the running actor and step intact',async()=>{
+ const {room}=await groundedRoom();
+ try{
+  const replace=creature=>room.operations.replace({id:'a',creature});
+  const preview={...room.operations.saveSetup().actors[0].creature,action:'preview'};
+  await room.operations.setRunning({running:true});
+  const before=room.operations.saveSetup();
+  const tilted={...preview,transform:{...preview.transform,quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(4*Math.PI/180,0,0)).toArray()}};
+  await assert.rejects(replace(tilted),/upright authored placement/);
+  assert.deepEqual(room.operations.saveSetup(),before);
+  await room.operations.setRunning({running:false});
+  await room.operations.advance({seconds:.08});
+  const step=room.operations.saveSetup().actors[0].creature.wander.motion;
+  // A turn in place can advance the heading before the clip clock.
+  assert.notDeepEqual(step.path,before.actors[0].creature.wander.motion.path);
+  assert.notDeepEqual(step.grounding.feet,before.actors[0].creature.wander.motion.grounding.feet);
+ }finally{await room.dispose();}
+});
+
+for(const held of [false,true])test('The physical contact rate of a '+(held?'held':'moving')+' step must survive Open',async()=>{
+ const {room,loadSources,reopen}=await groundedRoom();
+ const journey=setup=>{
+  const c=setup.actors[0].creature;
+  return held?c.held_wander:c.wander.motion;
+ };
+ let saved;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  if(held)await room.operations.setPreview({id:'a',preview:true});
+  saved=room.operations.saveSetup();
+  for(const rate of [null,undefined,false,'1',-.1,1.1]){
+   const inputs=structuredClone(saved);
+   if(rate===undefined)delete journey(inputs).contactRate;else journey(inputs).contactRate=rate;
+   await assert.rejects(openLivingSetup({inputs,loadSources,entry:{open(){assert.fail('Open silently replaced a saved gait rate');}}}),/invalid physical gait rate/i);
+   assert.deepEqual(room.operations.saveSetup(),saved);
+  }
+ }finally{await room.dispose();}
+ for(const rate of [0,.385797466419597,1]){
+  journey(saved).contactRate=rate;
+  const next=await reopen(saved);
+  try{
+   assert.equal(journey(next.operations.saveSetup()).contactRate,rate);
+   if(held)await next.operations.setPreview({id:'a',preview:false});
+   assert.equal(next.operations.saveSetup().actors[0].creature.wander.motion.contactRate,rate);
+  }finally{await next.dispose();}
+ }
 });
