@@ -65,15 +65,62 @@ async function checkRecipeView(view,current){
  try{if(current&&Object.keys(current).length)checker.setView(current);checker.setView(view);}finally{await checker.dispose();}
 }
 
-// Validate every source consumed by construction before Open disposes the
-// current scene. The room and selected-object file controls share this path.
-// Both Open preflight and a direct mount must bind the same verified source.
-// A retained copy must never replace a different payload on the next Save.
-async function loadWalkingSetup(inputs,loadSources){
+// The assigned take is suspended while the audition can travel. Put a fresh
+// snapshot of that step in the new horizontal frame. An anchor is a point,
+// while release offsets and predicted velocities only follow the turn.
+function resumeStep(step,path){
+ const from=step.path,grounding=step.grounding;
+ const yaw=p=>Math.atan2(p.direction[0],p.direction[1]),angle=yaw(path)-yaw(from);
+ if(grounding&&(angle||path.position.some((x,i)=>x!==from.position[i]))){
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const rotate=(x,z)=>[c*x+s*z,c*z-s*x];
+  const point=([x,y,z])=>{
+   const [u,v]=rotate(x-from.position[0],z-from.position[1]);
+   return [path.position[0]+u,y,path.position[1]+v];
+  };
+  for(const foot of Object.values(grounding.feet)){
+   foot.target=point(foot.target);
+   if(foot.anchor)foot.anchor=point(foot.anchor);
+   if(foot.release)[foot.release[0],foot.release[2]]=rotate(foot.release[0],foot.release[2]);
+   if(foot.step){
+    foot.step.start=point(foot.step.start);
+    foot.step.landing=point(foot.step.landing);
+    foot.step.velocity=rotate(...foot.step.velocity);
+   }
+  }
+  for(const velocities of [grounding.velocities,grounding.phaseVelocities]){
+   if(velocities)for(const name of Object.keys(velocities))velocities[name]=rotate(...velocities[name]);
+  }
+ }
+ // The destination and random state follow the animal. Pace belongs to the take.
+ return {...step,path:{...path,referenceSpeed:from.referenceSpeed}};
+}
+
+function placedGroup(transform){
+ const group=new THREE.Group();
+ if(transform){
+  group.position.fromArray(transform.position);
+  group.quaternion.fromArray(transform.quaternion);
+  group.scale.fromArray(transform.scale);
+ }
+ return group;
+}
+
+// Open and direct construction must agree before the current scene is removed.
+async function loadWalkingSetup(inputs,loadSources,sharedZones){
  const choices=checkRecipeInputs(inputs).map(choice=>({...choice}));
+ const placement=placedGroup(inputs.transform);
+ // A valid transform can still be edge-on in this creature's frame. Rooms
+ // with authored zones project the live zone roots instead of these copies.
+ if(!sharedZones){
+  for(const area of [inputs.wander?.area,inputs.held_wander_area]){
+   if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement});
+  }
+ }
  const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs));
  for(const choice of choices){
-  if(choice.motion!==inputs.motion||choice.motion_sha256!==data.source.motionSha256)continue;
+  if(choice.motion!==inputs.motion)continue;
+  if(choice.motion_sha256!==data.source.motionSha256)throw Error('Assigned motion digest mismatch between setup and retained choice');
   if(choice.motion_data!==undefined&&choice.motion_data!==inputs.motion_data){
    if(inputs.motion_data!==undefined||typeof choice.motion_data!=='string'||await motionDigest(choice.motion_data)!==choice.motion_sha256)
     throw Error('Assigned motion digest mismatch between setup and retained choice');
@@ -84,10 +131,16 @@ async function loadWalkingSetup(inputs,loadSources){
   choice.motion_data??=inputs.motion_data;
   choice.prefix=inputs.prefix;choice.prefix_sha256=inputs.prefix_sha256;
  }
- return {choices,data};
+ const opening=choices.find(c=>c.motion===inputs.motion)??null;
+ let openingId=opening?.id??'initial';
+ if(!opening&&inputs.motion_generation){
+  const ids=new Set(choices.map(c=>c.id));
+  for(let i=2;ids.has(openingId);i++)openingId='initial-'+i;
+ }
+ return {choices,data,placement,opening,openingId};
 }
-export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources}={}){
- const {data:loaded}=await loadWalkingSetup(recipe,loadSources),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
+export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false}={}){
+ const {data:loaded}=await loadWalkingSetup(recipe,loadSources,sharedZones),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  const walking=createWalkingPoseAdapter({THREE,adapter:check,radius:recipe.radius??10,blendFrames:recipe.blend_frames??6});if(recipe.sample!==undefined)check.frame(recipe.sample);
  const prepareJourney=snapshot=>createWanderMotion({THREE,adapter:check,walking,grounded:recipe.grounded_walk===true?{groundHeight:groundHeightInPlacement(recipe.grounded_ground_height,recipe.transform)}:false,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot});
@@ -99,20 +152,15 @@ export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySource
 
 export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
- const {choices,data}=await loadWalkingSetup(inputs,loadSources),document=host.controls.document;
+ const {choices,data,placement,opening,openingId}=await loadWalkingSetup(inputs,loadSources,!!zoneProvider),document=host.controls.document;
  let workspace=null,assigned=null,previewOrigin=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
  let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
  let walking=createWalkingPoseAdapter({THREE,adapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
  const source={...data.source,prompt:data.motion.prompt??null,seed:data.motion.seed??null,presentation:{mode:'source',...walking.identity}};
- let chosen=choices.find(c=>c.motion===inputs.motion&&c.motion_sha256===data.source.motionSha256)??null,chosenInputs={...inputs,deformation};
- const placement=new THREE.Group();placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
- if(inputs.transform!==undefined){
-  const t=inputs.transform;
-  checkAuthoredTransform(t);
-  placement.position.fromArray(t.position);placement.quaternion.fromArray(t.quaternion);placement.scale.fromArray(t.scale);
- }
+ let chosen=opening,chosenInputs={...inputs,deformation};
+ placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
  let reachEdit,session,runtime,asset,floor,floorAsset,pathGuide,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
  const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide:()=>pathGuide}):null;
  const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,liveRoot.history):()=>{};
@@ -177,14 +225,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(zoneProvider){const row=zoneProvider.roots()[0];if(row){areaRoot=row.root;areaAsset=row.asset;return;}if(areaRoot)return;
    // Reconstruct a held journey even if every membership is disabled. This
    // transform is retained data, not a mounted or implicitly enabled zone.
-   if(transform){checkAuthoredTransform(transform);areaRoot=new THREE.Group();areaRoot.position.fromArray(transform.position);areaRoot.quaternion.fromArray(transform.quaternion);areaRoot.scale.fromArray(transform.scale);return;}
+   if(transform){areaRoot=placedGroup(transform);return;}
    throw Error('No active Wander zone');}
   if(areaRoot?.parent)return;
-  areaRoot=new THREE.Group();areaRoot.name='Wander area';areaRoot.userData.kaminosEditorOnly=true;
+  areaRoot=placedGroup(transform);areaRoot.name='Wander area';areaRoot.userData.kaminosEditorOnly=true;
   const disk=new THREE.Mesh(new THREE.CircleGeometry(1,64).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x4bc9d8,side:THREE.DoubleSide,transparent:true,opacity:.09,depthWrite:false}));
   const edge=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({length:64},(_,i)=>new THREE.Vector3(Math.cos(i/64*Math.PI*2),.002,Math.sin(i/64*Math.PI*2)))),new THREE.LineBasicMaterial({color:0x55cbd7}));areaRoot.add(disk,edge);
-  if(transform){checkAuthoredTransform(transform);areaRoot.position.fromArray(transform.position);areaRoot.quaternion.fromArray(transform.quaternion);areaRoot.scale.fromArray(transform.scale);}
-  else{placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
+  if(!transform){placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
   areaAsset=await session.attach(areaRoot,{owned:true,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
  }
  function syncArea(){
@@ -413,17 +460,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const failed=error=>{record({kind:`walking.${name}`,phase:'failed',error:error.message,motionSha256:source.motionSha256});throw error;};
    try{const result=action(input);return result?.then?result.then(applied,failed):applied(result);}catch(error){return failed(error);}
   };
-  // Reuse the original foot phase while the path stands still. If the preview
-  // walked on, bind the assigned gait to the current path, including its goal
-  // and random state. Reference speed belongs to each clip, not the path.
   function assignedJourney(snapshot){
-   const route=({referenceSpeed,...path})=>JSON.stringify(path);
    // A vertical placement edit leaves the horizontal route unchanged. Move
    // the suspended take's foot anchors and swing endpoints with its ground.
    const origin=previewOrigin.journey;
    if(zoneProvider&&chosenInputs.grounded_walk===true)origin?.setGroundHeight(groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform()));
-   const original=origin?.snapshot();
-   if(original&&route(original.path)===route(snapshot.path))return original;
+   if(origin)return resumeStep(origin.snapshot(),snapshot.path);
+   // Wander was first started on the audition. No assigned step was suspended.
    return makeWander({
     adapter:previewOrigin.adapter,walking:previewOrigin.walking,
     sourceKey:assigned.motion_sha256+':'+source.frameSha256,pathSnapshot:snapshot.path
@@ -436,7 +479,6 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    recipe.motions=structuredClone(choices);
    if(!assigned)return {...recipe,motion_data:chosenInputs.motion_data};
    // Keep the assigned take and its journey together while auditioning a clip.
-   // A new path drawn under preview starts the assigned gait at its first frame.
    if(previewOrigin){
     if(recipe.wander)recipe.wander.motion=assignedJourney(recipe.wander.motion);
     if(recipe.held_wander)recipe.held_wander=assignedJourney(recipe.held_wander);
@@ -542,7 +584,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     return [prompt?.trim()||'Retained motion',seed!=null?'seed '+seed:null,row.id.slice(0,8)].filter(Boolean).join(' · ');
    };
    const openingRow=await sessionMotions.add(data.motion);
-   const initialChoice=chosen??{id:'initial',label:takeLabel(openingRow),seed:data.motion.seed,motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
+   const initialChoice=chosen??{id:openingId,label:takeLabel(openingRow),seed:data.motion.seed,motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
    if(!chosen){choices.push(initialChoice);chosen=initialChoice;}assigned=initialChoice;
    const decoded=new Map([[initialChoice,openingRow.id]]);
    const applyRow=async(row,preview)=>{

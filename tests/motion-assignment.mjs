@@ -456,3 +456,141 @@ test('A paused vertical edit presents the same planted toes before and after Res
   for(const [i,p] of after.entries())assert.ok(p.every((x,j)=>Math.abs(x-displayed[i][j])<1e-8));
  }finally{await opened.dispose();}
 });
+
+test('Wander admission projects both active and held areas in the authored placement',async()=>{
+ const f=await fixture(),op=f.entry.operations;
+ try{
+  await op.action({kind:'wander'});op.pause();
+  const active=await f.saved();
+  await op.action({kind:'preview'});
+  const held=await f.saved(),edge=[.5,.5,.5,.5];
+  for(const [setup,area] of [[active,active.wander.area],[held,held.held_wander_area]]){
+   const upright=area.quaternion;
+   area.quaternion=edge;
+   for(const action of ['preview','wander']){
+    setup.action=action;
+    await assert.rejects(prepareWalkingSetup(setup,{loadSources:f.loadSources}),/collapsed projected footprint/);
+    await assert.rejects(f.open(setup),/collapsed projected footprint/);
+   }
+   setup.transform={position:[0,0,0],quaternion:edge,scale:[1,1,1]};
+   await prepareWalkingSetup(setup,{loadSources:f.loadSources});
+   area.quaternion=upright;
+   await assert.rejects(prepareWalkingSetup(setup,{loadSources:f.loadSources}),/collapsed projected footprint/);
+  }
+ }finally{await f.entry.dispose();}
+});
+
+test('A damaged digest on the original choice cannot replace either scene',async()=>{
+ const f=await fixture({samePrompt:true});
+ try{
+  const creature=await f.saved();
+  assert.equal(creature.motions[0].id,'initial');
+  creature.motions[0].motion_sha256='0'.repeat(64);
+  const deps={loadSources:f.loadSources};
+  await assert.rejects(prepareWalkingSetup(creature,deps),/assigned motion digest/i);
+  await assert.rejects(f.open(creature),/assigned motion digest/i);
+  await assert.rejects(openLivingSetup({...deps,inputs:{actors:[{id:'a',label:'Cat',creature}]},entry:{open(){assert.fail('Room was replaced');}}}),/assigned motion digest/i);
+ }finally{await f.entry.dispose();}
+});
+
+test('A missing opening choice coexists with an alternative called initial',async()=>{
+ const f=await fixture();
+ let opened,again,room;
+ try{
+  const setup=await f.saved();
+  setup.motions.shift();setup.motions[0].id='initial';
+  await prepareWalkingSetup(setup,{loadSources:f.loadSources});
+  opened=await f.open(setup);
+  const initial=opened.read().assignedMotion.id;
+  assert.notEqual(initial,'initial');
+  await opened.operations.previewMotion({id:f.rows[1].id});
+  assert.equal(opened.read().motion.id,'initial');
+  await opened.operations.restoreMotion();
+  assert.equal(opened.read().source.motionSha256,setup.motion_sha256);
+  const saved=opened.operations.saveSetup();
+  assert.equal(new Set(saved.motions.map(m=>m.id)).size,3);
+  again=await f.open(saved);
+  assert.equal(again.read().assignedMotion.id,initial);
+  await again.operations.assignMotion({id:f.rows[1].id});
+  assert.equal(again.operations.saveSetup().motion_sha256,f.rows[1].id);
+  const host={controls:{document},scene:{open:async()=>({attach:async root=>{new THREE.Scene().add(root);return {id:'cat',root};},onFrame:()=>()=>{},redraw(){},readView:()=>({}),setView(){},dispose(){}})}};
+  const openRoom=inputs=>openLivingSetup({inputs,loadSources:f.loadSources,entry:{open:(_,inputs)=>createLivingScene({host,inputs},{loadSources:f.loadSources})}});
+  room=await openRoom({actors:[{id:'a',label:'Cat',creature:setup}]});
+  await room.invoke('a','previewMotion',{id:f.rows[1].id});
+  await room.invoke('a','restoreMotion');
+  const next=room.operations.saveSetup();
+  assert.equal(next.actors[0].creature.motion_sha256,setup.motion_sha256);
+  await room.dispose();room=await openRoom(next);
+  assert.equal(room.read().actors[0].state.assignedMotion.id,initial);
+ }finally{await room?.dispose();await again?.dispose();await opened?.dispose();await f.entry.dispose();}
+});
+
+test('Walking during an audition keeps the new path and the suspended assigned sample',async()=>{
+ const f=await fixture(),op=f.entry.operations;
+ let opened;
+ try{
+  await op.assignMotion({id:f.rows[1].id});
+  await op.action({kind:'wander'});op.pause();op.advance({seconds:.055});
+  const prior=op.saveSetup().wander.motion;
+  assert.ok(prior.elapsed>0);
+  await op.previewMotion({id:f.rows[2].id});
+  await op.action({kind:'wander'});op.pause();op.advance({seconds:.03});
+  const live=f.entry.read().recipe.wander.motion;
+  assert.notDeepEqual(live.path.position,prior.path.position);
+  const setup=await f.saved(),saved=setup.wander.motion;
+  assert.deepEqual(saved.path,live.path);
+  assert.equal(saved.sourceKey,prior.sourceKey);
+  assert.equal(saved.elapsed,prior.elapsed);
+  await op.action({kind:'preview'});
+  assert.deepEqual(op.saveSetup().held_wander,saved);
+  await op.restoreMotion();
+  assert.deepEqual(op.saveSetup().held_wander,saved);
+  opened=await f.open(setup);
+  assert.deepEqual(opened.operations.saveSetup().wander.motion,saved);
+ }finally{await opened?.dispose();await f.entry.dispose();}
+});
+
+test('A moving audition carries assigned paw support and swing with the animal on Restore and Open',async()=>{
+ const {room,other,reopen}=await groundedRoom();
+ const step=r=>r.operations.saveSetup().actors[0].creature.wander.motion;
+ const local=(path,[x,y,z])=>{
+  const [u,v]=path.direction,dx=x-path.position[0],dz=z-path.position[1];
+  return [v*dx-u*dz,y,u*dx+v*dz];
+ };
+ let setup;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  const prior=step(room);
+  assert.ok(Object.values(prior.grounding.feet).some(f=>f.stance));
+  assert.ok(Object.values(prior.grounding.feet).some(f=>f.step));
+  await room.invoke('a','previewMotion',{id:other.id});
+  await room.operations.advance({seconds:.13});
+  const live=room.read().recipe.actors[0].creature.wander.motion;
+  assert.notDeepEqual(live.path.position,prior.path.position);
+  assert.notDeepEqual(live.path.direction,prior.path.direction);
+  setup=room.operations.saveSetup();
+  const saved=setup.actors[0].creature.wander.motion;
+  assert.deepEqual(saved.path,live.path);
+  assert.equal(saved.elapsed,prior.elapsed);
+  assert.deepEqual(saved.grounding.legTimes,prior.grounding.legTimes);
+  for(const [name,a] of Object.entries(prior.grounding.feet)){
+   const b=saved.grounding.feet[name];
+   assert.equal(a.stance,b.stance);
+   for(const [p,q] of [[a.target,b.target],[a.anchor,b.anchor],[a.step?.start,b.step?.start],[a.step?.landing,b.step?.landing]])if(p){
+    const old=local(prior.path,p),now=local(saved.path,q);
+    assert.ok(old.every((x,i)=>Math.abs(x-now[i])<1e-9),name+' changed its placement relative to the actor');
+   }
+  }
+  assert.deepEqual(step(room),saved);
+  await room.invoke('a','restoreMotion');
+  assert.deepEqual(step(room),saved);
+ }finally{await room.dispose();}
+ const opened=await reopen(setup);
+ try{
+  const saved=setup.actors[0].creature.wander.motion;
+  assert.deepEqual(step(opened),saved);
+  await opened.operations.advance({seconds:.1});
+  assert.ok(step(opened).elapsed>saved.elapsed);
+ }finally{await opened.dispose();}
+});

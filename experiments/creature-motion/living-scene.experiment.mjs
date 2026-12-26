@@ -16,7 +16,12 @@ export function validateLivingSetup(inputs){
  const ids=new Set();for(const spec of inputs.actors){checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);}
  if(inputs.zones!==undefined){const zones=new Set();for(const zone of inputs.zones){checkZone(zone);if(zones.has(zone.id))throw Error('Duplicate zone');zones.add(zone.id);}for(const spec of inputs.actors)checkPlaces(spec.places??[],zones);}
 }
-export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){validateLivingSetup(inputs);for(const actor of inputs.actors)await prepareWalkingSetup(actor.creature,{loadSources});await prepare(inputs);return entry.open('mushfinger/living-scene',inputs);}
+export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){
+ validateLivingSetup(inputs);
+ for(const actor of inputs.actors)await prepareWalkingSetup(actor.creature,{loadSources,sharedZones:inputs.zones!==undefined});
+ await prepare(inputs);
+ return entry.open('mushfinger/living-scene',inputs);
+}
 
 // A composition of the ordinary creature consumer, not another motion engine.
 // Shared source data is read-only; Bone palettes, bodies, controls and clocks
