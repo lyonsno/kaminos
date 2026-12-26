@@ -2202,7 +2202,7 @@ fn particleDetailVertex(
  optClip:vec4<f32>,
  inverseVp:mat4x4<f32>,
  effRadius:vec3<f32>,
- axisY:vec3<f32>,
+ frame:mat3x3<f32>,
  targetEffPx:f32,
  lodRawMinorPx:f32
 )->ParticleDetailVertex{
@@ -2217,14 +2217,9 @@ fn particleDetailVertex(
  let wPoint=select(centerWorld,wPointH.xyz/wPointH.w,abs(wPointH.w)>1e-12);
  let spaceMode=u32(detailParams.flags.z+0.5);
 
- var ex=vec3<f32>(1.0,0.0,0.0);
- var ey=vec3<f32>(0.0,1.0,0.0);
- var ez=vec3<f32>(0.0,0.0,1.0);
- if(any(axisY!=vec3<f32>(0.0,1.0,0.0))){
-  ex=normalize(cross(axisY,select(vec3<f32>(0.0,0.0,1.0),vec3<f32>(1.0,0.0,0.0),abs(axisY.z)>.99)));
-  ey=axisY;
-  ez=cross(ex,ey);
- }
+ // Use the same transported axes as the projected footprint for both
+ // material coordinates and the world-space chord through the ellipsoid.
+ let ex=frame[0];let ey=frame[1];let ez=frame[2];
  let invR=1.0/max(effRadius,vec3<f32>(1e-5));
 
  var rayDir=vec3<f32>(0.0,0.0,1.0);
@@ -2717,7 +2712,7 @@ struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec4<f32>,threshold:vec
       }
       reactingVisibility=mix(1.0,peers,u.reactingFade.z*burning);
       optical*=reactingVisibility;incidentScatter*=reactingVisibility;
-     }`:"").replace("REACTING_SUPPORT_DECLARATION",Ms?"@group(0) @binding(24) var<storage,read> reactingPeerSupport:array<vec2<u32>>;":"").replace("OVERDRAW_DECLARATIONS",Yp?wne:"").replace("OVERDRAW_VERTEX_FIELD",mc?", @location(9) @interpolate(flat) thinInvScale:f32":"").replace("OVERDRAW_VERTEX_WORK",Bh).replace("DETAIL_DECLARATIONS",Hi?ane:"").replace("DETAIL_VERTEX_FIELD",Hi?", @location(6) detailUvw:vec3<f32>, @location(7) detailStep:vec3<f32>, @location(8) @interpolate(flat) detailState:vec4<f32>":"").replace("DETAIL_VERTEX_TRANSFORM",Hi?"let detailAxisY=select(vec3<f32>(0.0,1.0,0.0),flowAxis,u.support.w>=0.5);let dv=particleDetailVertex(i,particleBirthGenerations[i],p.anchor.xyz,center,u.inverse,radius*detailSpread,detailAxisY,detailTargetEffPx,detailLodRawMinorPx);out.detailUvw=dv.uvwMid;out.detailStep=dv.uvwStep;out.detailState=vec4<f32>(dv.state.xy,thinInvScale,dv.state.w);":"").replace("FIELD_DECLARATIONS",we.debugView===8?`struct ExchangeNode {state:vec4<f32>,mass:vec4<f32>}
+     }`:"").replace("REACTING_SUPPORT_DECLARATION",Ms?"@group(0) @binding(24) var<storage,read> reactingPeerSupport:array<vec2<u32>>;":"").replace("OVERDRAW_DECLARATIONS",Yp?wne:"").replace("OVERDRAW_VERTEX_FIELD",mc?", @location(9) @interpolate(flat) thinInvScale:f32":"").replace("OVERDRAW_VERTEX_WORK",Bh).replace("DETAIL_DECLARATIONS",Hi?ane:"").replace("DETAIL_VERTEX_FIELD",Hi?", @location(6) detailUvw:vec3<f32>, @location(7) detailStep:vec3<f32>, @location(8) @interpolate(flat) detailState:vec4<f32>":"").replace("DETAIL_VERTEX_TRANSFORM",Hi?"let dv=particleDetailVertex(i,particleBirthGenerations[i],p.anchor.xyz,center,u.inverse,radius*detailSpread,frame,detailTargetEffPx,detailLodRawMinorPx);out.detailUvw=dv.uvwMid;out.detailStep=dv.uvwStep;out.detailState=vec4<f32>(dv.state.xy,thinInvScale,dv.state.w);":"").replace("FIELD_DECLARATIONS",we.debugView===8?`struct ExchangeNode {state:vec4<f32>,mass:vec4<f32>}
 @group(0) @binding(9) var<storage,read> exchangeNodes:array<ExchangeNode>;
 fn exchangeHeatAt(q:vec3<f32>,dims:vec3<u32>,offset:u32)->f32{
  let base=min(vec3<u32>(floor(q)),dims-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var heat=0.0;
@@ -2790,9 +2785,9 @@ fn particleDirectionEncode(v:vec3<f32>)->vec2<f32>{
  return (vec2<f32>(1)-abs(n.yx))*select(vec2<f32>(-1),vec2<f32>(1),n.xy>=vec2<f32>(0));
 }
 // A round cross section needs only the historical octahedral direction.
-// Ribbons store two unit axes in the same two floats. Two 12-bit coordinates
-// fit exactly in an f32 integer. Values above 1 distinguish them from the
-// original [-1,1] direction even on a paused shape edit or a fresh birth.
+// For ribbons, pack Y into one exact f32 integer (two 12-bit coordinates)
+// and use the second float for the accumulated roll. Values above 1 mark
+// packed Y, distinct from a round carrier or a fresh birth, even on pause.
 fn particlePackAxis(axis:vec3<f32>)->f32{
  let uv=round(clamp(particleDirectionEncode(axis),vec2<f32>(-1),vec2<f32>(1))*2047.0)+2047.0;
  return 2.0+uv.x+4096.0*uv.y;
@@ -2819,23 +2814,27 @@ fn particleFrame(encoded:vec2<f32>,alignment:f32,ribbon:bool)->mat3x3<f32>{
  var x=right;
  if(!ribbon){
   x=normalize(cross(y,select(vec3<f32>(0,0,1),vec3<f32>(1,0,0),abs(y.z)>.99)));
- }else if(packed){
-  let previous=particleUnpackAxis(encoded.y);
-  let width=normalize(previous-dir*dot(previous,dir));
-  x=particleTurnX(width,dir,y);
-  if(alignment<1.0){
-   let base=particleTurnX(right,up,y);
-   // A Gaussian axis is unsigned. Blend toward the nearer of its two
-   // equivalent directions so releasing alignment cannot collapse X.
-   x=normalize(mix(base,select(x,-x,dot(x,base)<0.0),alignment));
-  }
- }else{x=particleTurnX(right,up,y);}
+ }else{
+  let base=particleTurnX(right,up,y);
+  let roll=select(0.0,encoded.y*alignment,packed);
+  x=base*cos(roll)+cross(base,y)*sin(roll);
+ }
  return mat3x3<f32>(x,y,cross(x,y));
 }
 fn particleTurn(encoded:vec2<f32>,direction:vec3<f32>)->vec2<f32>{
+ let packedY=particlePackAxis(direction);
+ if(packedY==encoded.x){return encoded;}
+ // Measure the transported width in the same quantized frame as the draw.
+ // Unwrap before applying partial alignment. Picking the nearest unsigned
+ // axis every frame would flip a thin sheet at a quarter turn.
  let frame=particleFrame(encoded,1.0,true);
- let x=particleTurnX(frame[0],frame[1],direction);
- return vec2<f32>(particlePackAxis(direction),particlePackAxis(x));
+ let y=particleUnpackAxis(packedY);
+ let width=particleTurnX(frame[0],frame[1],y);
+ let base=particleTurnX(vec3<f32>(1,0,0),vec3<f32>(0,1,0),y);
+ let angle=atan2(dot(width,cross(base,y)),dot(width,base));
+ let previous=select(0.0,encoded.y,encoded.x>1.0);
+ let tau=6.28318530718;
+ return vec2<f32>(packedY,angle+tau*round((previous-angle)/tau));
 }
 fn particleDirectionDecode(v:vec2<f32>)->vec3<f32>{
  var n=vec3<f32>(v,1.0-abs(v.x)-abs(v.y));let t=clamp(-n.z,0.0,1.0);n.x+=select(t,-t,n.x>=0);n.y+=select(t,-t,n.y>=0);return normalize(n);
@@ -3120,8 +3119,7 @@ struct Vertex {@builtin(position) clip:vec4<f32>,@location(0) local:vec2<f32>,@l
  let radius=particleLightBaseRadius(p,u)*style.x;
  var center=u.vp*vec4<f32>(p.anchor.xyz,1);var cxx=0.0;var cyy=0.0;var cxy=0.0;
  if(center.w<=.0001){out.clip=vec4<f32>(2,2,2,1);return out;}
- let frame=particleFrame(p.shape.yz,u.raster.z,radius.x!=radius.z);
- let flowAxis=frame[1];
+ let frame=particleFrame(p.shape.yz,select(0.0,u.raster.z,u.support.w>=.5),radius.x!=radius.z);
  var covariance:vec3<f32>;if(u.support.w<.5){covariance=particleLegacyCovariance(u.vp,p.anchor.xyz,radius,u.raster.xy);}else{covariance=particleFrameCovariance(u.vp,p.anchor.xyz,radius,frame,u.raster.xy);}cxx=covariance.x;cyy=covariance.y;cxy=covariance.z;
  var angle=0.0;if(abs(cxy)+abs(cxx-cyy)>1e-20){angle=.5*atan2(2.0*cxy,cxx-cyy);}let axis=vec2<f32>(cos(angle),sin(angle));let disc=sqrt((cxx-cyy)*(cxx-cyy)+4.0*cxy*cxy);
  let rawMajor=sqrt(max(0.0,(cxx+cyy+disc)*.5));let rawMinor=sqrt(max(0.0,(cxx+cyy-disc)*.5));

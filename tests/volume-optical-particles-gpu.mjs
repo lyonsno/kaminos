@@ -526,6 +526,41 @@ test('the carried ribbon retains its roll around a closed turn, including a full
   assert.ok(rows[3][0]>.99,'alignment approaching zero also releases the roll');
  });
 });
+test('half-aligned ribbon crosses a perpendicular roll without a projected width jump',async()=>{
+ await withKaminosGpu(async ctx=>{
+  // Same three turns either side of a quarter turn. The
+  // diagonal camera sees a face/edge swap if the chosen width sign flips.
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`var o=particleTurn(vec2<f32>(0,1),vec3<f32>(1,0,0));
+    let a=radians(arg0);
+    o=particleTurn(o,vec3<f32>(0,cos(a),sin(a)));
+    o=particleTurn(o,vec3<f32>(0,1,0));
+    let f=particleFrame(o,.5,true);
+    let k=sqrt(.5);
+    let vp=mat4x4<f32>(k,0,k,0, 0,1,0,0, -k,0,k,0, 0,0,0,1);
+    let variance=particleFrameCovariance(vp,vec3<f32>(0),vec3<f32>(1,.5,.1),f,vec2<f32>(2));
+    return vec3<f32>(variance.x,f[0].x,f[0].z);`,
+   inputs:[[89.8],[90.2]]});
+  assert.ok(Math.abs(rows[1][0]-rows[0][0])<.01,`half-aligned width variance jumped: ${rows}`);
+  assert.ok(rows.every(([v,x,z])=>v<.011&&x>.7&&z>.7),'the accumulated quarter turn contributes half its angle');
+ });
+});
+test('half-aligned ribbon retains the sense of successive turns past 180 degrees',async()=>{
+ await withKaminosGpu(async ctx=>{
+  const rows=await evalWgslBatch(ctx,{preamble:PARTICLE_PROJECTION_WGSL,argTypes:['f32'],returnType:'vec3<f32>',
+   body:`var o=vec2<f32>(0,1);
+    for(var i=0;i<i32(arg0);i++){
+     o=particleTurn(o,vec3<f32>(1,0,0));
+     o=particleTurn(o,vec3<f32>(0,0,1));
+     o=particleTurn(o,vec3<f32>(0,1,0));
+    }
+    return particleFrame(o,.5,true)[0];`,inputs:[[1],[2],[3],[4]]});
+  for(const [i,[x,y,z]] of rows.entries()){
+   const a=(i+1)*Math.PI/4;
+   assert.ok(Math.hypot(x-Math.cos(a),y,z-Math.sin(a))<.002,`turn ${i+1} lost its roll: ${rows}`);
+  }
+ });
+});
 test('optional flow orientation reuses advection without changing particle trajectory or reaction',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({owner,seed,draw})=>{
   const rows=new Float32Array(16*16);rows.set([4,2,1,1,0,0,0,1,-.5,.5,1,1,4,2,1,0]);seed(rows);await draw(0);await draw(1,{flowAlignment:0});const a=(await owner.sample()).records;

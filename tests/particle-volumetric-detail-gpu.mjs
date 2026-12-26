@@ -63,7 +63,10 @@ function actualGrid(d,{state=[1,1,.2,3],velocity=[0,0,0]}={}){
  }
  d.queue.writeBuffer(fine,0,material);
  d.queue.writeTexture({texture:reactants},oxygen,{bytesPerRow:16,rowsPerImage:2},[2,2,2]);
- return {fine,reactants,dispose(){fine.destroy();reactants.destroy();}};
+ return {fine,reactants,setVelocity(v){
+  for(let i=0;i<8;i++)material.set(v,i*16);
+  d.queue.writeBuffer(fine,0,material);
+ },dispose(){fine.destroy();reactants.destroy();}};
 }
 
 async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2,3],velocity=[0,0,0],eye=[0,0,2.5],transparent=false,depthZeroToOne=false,sceneDepth=1}={}){
@@ -108,7 +111,7 @@ async function detailFixture(d,run,{width=32,height=32,capacity=16,state=[1,1,.2
   read.unmap();read.destroy();
   return out;
  };
- try{await run({owner,seed,draw,setCamera,setViewProj,width,height});}
+ try{await run({owner,seed,draw,setCamera,setViewProj,setVelocity:grid.setVelocity,width,height});}
  finally{owner.dispose();births.destroy();sourceUniform.destroy();grid.dispose();target.destroy();depth.destroy();}
 }
 
@@ -216,6 +219,37 @@ test('a thin carrier presents a broad face and narrow edge through the productio
   const wide=breadth(await draw(0,{...cfg,thicknessRadius:cfg.radius}));
   assert.ok(Math.abs(wide-face)<=2);
  },{width:96,height:96,transparent:true}));
+});
+
+// Hold one birth at the origin. Move the camera with its transported frame
+// so the local pattern must stay fixed, including the two-tap chord.
+async function checkRibbonDetail(turns){
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw,setVelocity,setViewProj})=>{
+  seed(makeBirthRow());
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,thicknessRadius:.1,
+   detailStrength:1,detailTaps:2,detailSpace:0,detailSmokeCarve:.8,depthMode:1,depthScale:1};
+  const delta=(a,b)=>a.reduce((n,x,i)=>n+Math.abs(x-b[i]),0);
+  const first=await draw(0,cfg),contrast=delta(first,await draw(0,{...cfg,detailStrength:0}));
+  assert.ok(contrast>1000,'reference must visibly exercise the material pattern');
+  let step=0;
+  for(const [velocity,eye,up] of turns){
+   setVelocity(velocity);
+   if(eye){const cam=perspectiveLookAt(eye,[0,0,0],up);setViewProj(cam.vp,cam.inverse);}
+   const next=await draw(++step,cfg);
+   const {records}=await owner.sample();
+   assert.deepEqual(Array.from(records.slice(0,4)),[0,0,0,1+step],'the same birth must survive in slot zero');
+   if(eye)assert.ok(delta(first,next)<contrast*.05,`local detail moved by ${delta(first,next)} of ${contrast} after step ${step}`);
+  }
+ },{width:80,height:80,state:[0,0,.4,3]}));
+}
+test('material detail co-rotates through a carried quarter turn',async()=>{
+ await checkRibbonDetail([[[1,0,0]],[[0,0,1]],[[0,1,0],[-2.5,0,0],[0,1,0]]]);
+});
+test('material detail crosses the old camera-axis switch without swapping width and thickness',async()=>{
+ await checkRibbonDetail([.989,.991].map(z=>{
+  const y=Math.sqrt(1-z*z);
+  return [[0,y,z],[0,-2.5*z,2.5*y],[0,y,z]];
+ }));
 });
 
 test('spark shutter changes the emission footprint without changing held material or smoke',async()=>{
