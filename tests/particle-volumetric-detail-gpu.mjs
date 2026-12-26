@@ -223,10 +223,10 @@ test('a thin carrier presents a broad face and narrow edge through the productio
 
 // Hold one birth at the origin. Move the camera with its transported frame
 // so the local pattern must stay fixed, including the two-tap chord.
-async function checkRibbonDetail(turns){
+async function checkRibbonDetail(turns,thicknessRadius=.1){
  await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw,setVelocity,setViewProj})=>{
   seed(makeBirthRow());
-  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,thicknessRadius:.1,
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,thicknessRadius,
    detailStrength:1,detailTaps:2,detailSpace:0,detailSmokeCarve:.8,depthMode:1,depthScale:1};
   const delta=(a,b)=>a.reduce((n,x,i)=>n+Math.abs(x-b[i]),0);
   const first=await draw(0,cfg),contrast=delta(first,await draw(0,{...cfg,detailStrength:0}));
@@ -244,6 +244,33 @@ async function checkRibbonDetail(turns){
 }
 test('material detail co-rotates through a carried quarter turn',async()=>{
  await checkRibbonDetail([[[1,0,0]],[[0,0,1]],[[0,1,0],[-2.5,0,0],[0,1,0]]]);
+});
+test('circular detail also co-rotates through a carried quarter turn',async()=>{
+ await checkRibbonDetail([[[1,0,0]],[[0,0,1]],[[0,1,0],[-2.5,0,0],[0,1,0]]],.5);
+});
+
+for(const advance of [false,true])test('equal transverse radii retain a rolled detail pattern '+(advance?'on advance':'while held'),async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({owner,seed,draw,setVelocity})=>{
+  seed(makeBirthRow());
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,acquisitionEnabled:false,radius:.5,stretch:.7,
+   detailStrength:1,detailTaps:2,detailSpace:0,detailSmokeCarve:.8,depthMode:1,depthScale:1};
+  const render=(step,thicknessRadius)=>draw(step,{...cfg,thicknessRadius});
+  await draw(0,{...cfg,acquisitionEnabled:true,thicknessRadius:.1});
+  let step=0;
+  for(const direction of [[1,0,0],[0,0,1],[0,1,0]]){setVelocity(direction);await render(++step,.1);}
+  const before=(await owner.sample()).records;
+  const below=await render(step,.49999);
+  const delta=image=>below.reduce((n,x,i)=>n+Math.abs(x-image[i]),0);
+  const contrast=delta(await draw(step,{...cfg,thicknessRadius:.49999,detailStrength:0}));
+  assert.ok(contrast>1000,'the rolled material pattern must be visible');
+  if(advance)await draw(++step,{...cfg,thicknessRadius:.5,detailStrength:0});
+  const round=await render(step,.5),above=await render(step,.50001);
+  const after=(await owner.sample()).records;
+  assert.equal(after[3],1+step,'slot zero keeps aging without a new birth');
+  if(!advance)assert.deepEqual(after,before,'held edits must leave the carrier unchanged');
+  assert.ok(delta(above)<contrast*.01,`roll lost after crossing equality: ${delta(above)} of ${contrast}`);
+  assert.ok(delta(round)<contrast*.01,`roll lost at equality: ${delta(round)} of ${contrast}`);
+ },{width:80,height:80,state:[0,0,.4,3]}));
 });
 test('material detail crosses the old camera-axis switch without swapping width and thickness',async()=>{
  await checkRibbonDetail([.989,.991].map(z=>{
