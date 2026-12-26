@@ -735,3 +735,29 @@ test('heat curves drive thickness and scale independently on a held shutter, inc
   assert.deepEqual((await owner.sample()).records,before.records);
  },{width:96,height:96,state:[1,1.5,.2,3],transparent:true}));
 });
+
+test('a thickness curve alone carries the same orientation as a thin ribbon through a turn',async()=>{
+ await withKaminosGpu(async({device})=>detailFixture(device,async({seed,draw,setVelocity,owner})=>{
+  const cfg={flow:0,flowAlignment:1,reactionEnabled:false,radius:.5,stretch:.7,detailStrength:0,opacity:0};
+  const directions=[.989,.991].map(z=>[0,Math.sqrt(1-z*z),z]);
+  directions.push([1,0,0],[0,0,1],[0,1,0]);
+  async function render(curved){
+   setVelocity([0,0,0]);seed(makeBirthRow({pitch:.35}));
+   const settings=curved?{...cfg,thicknessRadius:.5,coverage:{basis:'heat',thickness:[[0,1],[1,.2]]}}:{...cfg,thicknessRadius:.1};
+   await draw(0,settings);const frames=[];
+   for(const direction of directions){
+    setVelocity(direction);const step=frames.length+1;
+    const image=await draw(step,{...settings,acquisitionEnabled:false});
+    assert.equal((await owner.sample()).records[3],step+1);
+    assert.ok(image.some((x,i)=>i%4===0&&x>0));
+    frames.push(image);
+   }
+   return frames;
+  }
+  const authored=await render(false),curved=await render(true);
+  for(const i of [1,4]){
+   const delta=curved[i].reduce((v,x,j)=>v+Math.abs(x-authored[i][j]),0);
+   assert.equal(delta,0,'curve-only ribbon rotated at step '+(i+1));
+  }
+ },{width:80,height:80,state:[1,1,0,3],transparent:true}));
+});

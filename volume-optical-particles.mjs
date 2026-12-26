@@ -876,9 +876,10 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const grouping=exchangeState?.residentGrouping;
   f[107]=grouping?.spacing??0;
   if(grouping)u.set(grouping.cellDims,172);
-  // Material detail makes rotation observable even on a circular section.
-  // Use the padding after groupingDims, leaving the shared prefix intact.
-  u[175]=Number(s.projection!==0&&(f[44]!==f[65]||s.detailStrength>0));
+  // A Z curve can expose roll later on an initially circular section.
+  // Carry the frame through its neutral intervals as well as its bends.
+  const shapedZ=s.coverage.thickness.some(([,multiplier])=>multiplier!==1);
+  u[175]=Number(s.projection!==0&&(f[44]!==f[65]||shapedZ||s.detailStrength>0));
   const fieldPatch=exchangeState?.field?.patch;
   if(fieldPatch){f.set([...fieldPatch.start,fieldPatch.subdivisions],148);u.set([...fieldPatch.nodeDims,fieldPatch.nodeCount],152);f.set(fieldPatch.coreLo,156);f.set(fieldPatch.coreHi,160);}
   f.set([...(exchangeState?.field?.nodeDims??[0,0,0]),Number(exchangeState?.field?.valid??false)],124);f[123]=exchangeState?.field?.spacing??0;

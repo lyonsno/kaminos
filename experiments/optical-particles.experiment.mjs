@@ -94,7 +94,12 @@ function particleSearch(root,fields,popups){
   if(root.isConnected===false||root.closest?.('[hidden]'))return [];
   popups?.sync(true,true);
   return entries.flatMap(({command,input,popup})=>{
-   if(input.isConnected===false||input.parentNode.style.display==='none'||(!popup&&input.closest?.('[hidden]')))return [];
+   if(input.isConnected===false)return [];
+   // Number drags wrap the input. Only the closed popup itself can be
+   // revealed by running this command, never a conditionally hidden row.
+   for(let el=input;el&&el!==popup?.panel;el=el.parentElement){
+    if(el.hidden||el.style.display==='none')return [];
+   }
    const value=input.tagName==='svg'?'Edit curve':input.type==='checkbox'?(input.checked?'On':'Off'):input.selectedOptions?.[0]?.textContent??input.value;
    return [{...command,value}];
   });
@@ -225,7 +230,7 @@ export default {
    const scaleCurve=settings.coverage.scale;
    const variableScale=scaleCurve.some(([,y])=>y!==1);
    rows.shapeLimit=ceiling>0?`At ${scale}× · ${(ceiling*scale).toFixed(2)} px ceiling`+(extendsLimit?` · smoke up to ${(smoke.maxFootprint*scale).toFixed(2)} px`:''):'No footprint ceiling';
-   if(variableScale&&ceiling>0)rows.shapeLimit+=' · before Scale after ceiling curve';
+   if(variableScale&&ceiling>0)rows.shapeLimit+=' · curve scales this limit';
    for(const [key,el] of stats)text(el,rows[key]);
    if(proposalLabel){if(settings.acquisitionMode===2){
     const m=e.emitter,l=m?.light;
