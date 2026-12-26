@@ -66,9 +66,11 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  }
  let feet=null;
  if(useFeet){
-  // A new action or a new take on a retained path starts fresh. A saved
-  // grounded journey must bring its own clocks, anchors and pending swings.
-  if(snapshot!==undefined&&snapshot.grounding===undefined)throw Error('Invalid grounded walk snapshot: missing paw state');
+  // Original authoring recipes seed a curve before the first contact.
+  // A controller save uses a locomotion path even at time zero.
+  const initialCurve=inherited?.schema==='kaminos.creature-wander-path.v1'&&
+   elapsed===0&&heldFrame===null&&inherited.distance===0&&inherited.offset===0;
+  if(snapshot!==undefined&&snapshot.grounding===undefined&&!initialCurve)throw Error('Invalid grounded walk snapshot: missing paw state');
   feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
  }
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}

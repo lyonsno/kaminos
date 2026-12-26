@@ -762,3 +762,82 @@ test('A turned upright creature can reopen its own exact grounded step',async()=
   assert.deepEqual(creature.wander.motion,saved.actors[0].creature.wander.motion);
  }finally{await opened.dispose();}
 });
+
+// This is the original path-only start format. No step has been taken, so
+// the first four contacts must be initialized before the first save.
+test('An unstarted legacy path initializes feet once and resumes the same next step',async()=>{
+ const {room,reopen,loadSources}=await groundedRoom();
+ const saved=room.operations.saveSetup(),c=saved.actors[0].creature;
+ await room.dispose();
+ const area={center:[0,0],radii:[9,6],yaw:0};
+ c.action='wander';
+ c.wander={area:saved.zones[0].transform,motion:{schema:'kaminos.creature-wander-motion.v1',
+  sourceKey:c.motion_sha256+':'+(await loadSources(c)).source.frameSha256,elapsed:0,heldFrame:null,travel:'source',
+  path:{schema:'kaminos.creature-wander-path.v1',areas:[{id:'field',preference:1,area}],zoneId:'field',area,
+   points:[[0,0],[0,-1],[2,2]],offset:0,distance:0,rng:567894474,entry:false,segments:1,direction:[0,-1]}}};
+ for(const patch of [{elapsed:.1},{heldFrame:1},{grounding:false},{grounding:null},{path:{...c.wander.motion.path,distance:.1}}]){
+  await assert.rejects(prepareWalkingSetup({...c,wander:{...c.wander,motion:{...c.wander.motion,...patch}}},{loadSources}),/invalid grounded walk snapshot/i);
+ }
+ const initial=await reopen(saved);
+ const step=r=>r.operations.saveSetup().actors[0].creature.wander.motion;
+ const started=initial.operations.saveSetup();
+ let expected;
+ try{
+  const motion=step(initial);
+  assert.equal(motion.path.schema,'kaminos.creature-wander-locomotion.v1');
+  assert.equal(Object.keys(motion.grounding.feet).length,4);
+  const damaged=structuredClone(started.actors[0].creature);
+  delete damaged.wander.motion.grounding;
+  await assert.rejects(prepareWalkingSetup(damaged,{loadSources}),/invalid grounded walk snapshot/i);
+  await initial.operations.advance({seconds:.08});expected=step(initial);
+ }finally{await initial.dispose();}
+ const recovered=await reopen(started);
+ try{
+  await recovered.operations.advance({seconds:.08});
+  assert.deepEqual(step(recovered),expected);
+ }finally{await recovered.dispose();}
+});
+
+for(const automatic of [false,true])test('Open stages '+(automatic?'automatic':'explicit')+' fresh grounded motion before handing over the room',async()=>{
+ const {room,loadSources,reopen}=await groundedRoom();
+ const saved=room.operations.saveSetup(),c=saved.actors[0].creature;
+ saved.running=automatic;
+ c.action=automatic?'preview':'wander';
+ const tilted=structuredClone(saved);
+ tilted.actors[0].creature.transform.quaternion=new THREE.Quaternion().setFromEuler(new THREE.Euler(4*Math.PI/180,0,0)).toArray();
+ try{
+  await assert.rejects(openLivingSetup({inputs:tilted,loadSources,entry:{open(){assert.fail('Open discarded the room before trying fresh Wander');}}}),/upright authored placement/);
+  if(automatic){
+   for(const patch of [{preview:true},{active:false},{places:[]}]){
+    const dormant=structuredClone(tilted);
+    Object.assign(dormant.actors[0],patch);
+    await openLivingSetup({inputs:dormant,loadSources,entry:{open(){}}});
+   }
+  }
+ }finally{await room.dispose();}
+ const fresh=await reopen(saved);
+ try{
+  const motion=fresh.operations.saveSetup().actors[0].creature.wander.motion;
+  assert.equal(Object.keys(motion.grounding.feet).length,4);
+ }finally{await fresh.dispose();}
+});
+
+for(const held of [false,true])test('A '+(held?'held':'moving')+' airborne paw needs its pending swing even when the initial target survives',async()=>{
+ const {room,loadSources}=await groundedRoom();
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  if(held)await room.operations.setPreview({id:'a',preview:true});
+  const saved=room.operations.saveSetup();
+  for(const missing of [true,false]){
+   const inputs=structuredClone(saved),c=inputs.actors[0].creature;
+   const feet=Object.values((held?c.held_wander:c.wander.motion).grounding.feet);
+   const airborne=feet.find(f=>!f.stance);
+   assert.ok(airborne?.step);
+   assert.ok(feet.some(f=>f.stance&&f.step===null));
+   if(missing)delete airborne.step;else airborne.step=null;
+   await assert.rejects(openLivingSetup({inputs,loadSources,entry:{open(){assert.fail('Open accepted an airborne paw without a plan');}}}),/invalid grounded walk snapshot/i);
+   assert.deepEqual(room.operations.saveSetup(),saved);
+  }
+ }finally{await room.dispose();}
+});

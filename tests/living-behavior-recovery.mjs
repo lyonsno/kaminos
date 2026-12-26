@@ -114,3 +114,15 @@ test('even flesh cross-section is refused before replacing the current room',asy
   await assert.rejects(()=>api.openLivingSetup({entry,inputs:bad,loadSources}),/odd.*section lattice/i);assert.deepEqual(await entry.read(),before);assert.equal(f.scene.children.length,2);
  }finally{await entry?.close();globalThis.fetch=priorFetch;globalThis.Option=priorOption;delete globalThis.__evenReviewCreate;}
 });
+
+test('Open keeps the current room when the fresh grounded action needs legs the rig lacks',async t=>{
+ const {entry,open,setup,scene}=await mountedRoom(t);
+ const before=await entry.read(),saved=await entry.invoke('saveSetup');
+ const input=structuredClone(setup);
+ Object.assign(input.actors[0].creature,{grounded_walk:true,grounded_ground_height:0});
+ await assert.rejects(()=>open(input),/four named two-segment leg chains/);
+ assert.equal(entry.state().selected,'mushfinger/living-scene');
+ assert.deepEqual(await entry.read(),before);
+ assert.deepEqual(await entry.invoke('saveSetup'),saved);
+ assert.equal(scene.children.length,2);
+});

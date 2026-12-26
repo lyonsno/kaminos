@@ -172,11 +172,42 @@ async function loadWalkingSetup(inputs,loadSources,sharedZones,getGuide){
  const heldWander=inputs.held_wander===undefined?null:journey(take,{snapshot:inputs.held_wander});
  return {choices,data,...frame,opening,openingId,adapter,walking,journey,wander,heldWander};
 }
-export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false}={}){
- const {data:loaded,adapter:check,walking,wander}=await loadWalkingSetup(recipe,loadSources,sharedZones);
+// Starting Wander can fail even on a valid clip, for example when the rig
+// has no grounded leg chains. Stage the same controller before replacing a room.
+function startJourney(makeWander,adapter,area,point,sample,seed=1){
+ const root=i=>adapter.frame(i).bones.find(b=>b.parent===null).worldMatrix;
+ const first=root(0),last=root(adapter.frames-1);
+ const motion=makeWander({area,position:[point.x,point.z],direction:[last[12]-first[12],last[14]-first[14]],seed});
+ motion.seek(sample);
+ return motion;
+}
+export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false}={}){
+ const setup=await loadWalkingSetup(recipe,loadSources,sharedZones);
+ const {data:loaded,adapter:check,walking,wander,heldWander}=setup;
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  if(recipe.sample!==undefined)check.frame(recipe.sample);
- validateCreatureFleshPoses(loaded,[check.frame(0),wander?wander.frame(wander.read().frame):walking.frame(recipe.sample??0,{mode:recipe.action==='wander'?'cycle':recipe.mode??'source',cycle:recipe.cycle??0})]);
+ const sample=recipe.sample??0;
+ const pose=walking.frame(sample,{mode:recipe.mode??'source',cycle:recipe.cycle??0});
+ let motion=wander;
+ if(!motion&&(autoWander||recipe.action==='wander')){
+  motion=heldWander;
+  if(!motion){
+   const root=pose.bones.find(b=>b.parent===null);
+   const point=new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(root.localMatrix))
+    .applyMatrix4(new THREE.Matrix4().fromArray(pose.actorMatrix));
+   const placement=setup.authoredPlacement(),transform=initialZone??recipe.held_wander_area;
+   const areaRoot=placedGroup(transform);
+   if(!transform){
+    const radius=recipe.radius??10;
+    areaRoot.position.copy(point).applyMatrix4(placement.matrixWorld);
+    areaRoot.scale.set(radius,1,radius);
+   }
+   const area=wanderAreaInPlacement({THREE,areaRoot,placement});
+   const makeWander=options=>setup.journey({adapter:check,walking,source:loaded.source},options);
+   motion=startJourney(makeWander,check,area,point,sample);
+  }
+ }
+ validateCreatureFleshPoses(loaded,[check.frame(0),motion?motion.frame(motion.read().frame):pose]);
  return loaded;
 }
 
@@ -534,8 +565,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     const frame=authoredPlacement(),area=wanderAreaInPlacement({THREE,areaRoot,placement:frame});
     if(!wander){
      placement.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),point=frame.worldToLocal(root.getWorldPosition(new THREE.Vector3()));
-     const first=adapter.frame(0).bones.find(b=>b.parent===null).worldMatrix,last=adapter.frame(adapter.frames-1).bones.find(b=>b.parent===null).worldMatrix;
-     wander=makeWander({area,position:[point.x,point.z],direction:[last[12]-first[12],last[14]-first[14]],seed:input.seed??1});wander.seek(player.read().frame??0);
+     wander=startJourney(makeWander,adapter,area,point,player.read().frame??0,input.seed??1);
     }
     areaKey=zoneProvider?JSON.stringify(wander.snapshot().path.areas??null):JSON.stringify(area);actionError=null;mode='cycle';source.presentation.mode=mode;source.presentation.action='wander';const canRun=!zoneProvider||syncArea();refreshGuide();player.seek(wander.read().frame);if(canRun){player.play();startClock();}host.scene.refreshPresentation?.(asset);return read();
    }),

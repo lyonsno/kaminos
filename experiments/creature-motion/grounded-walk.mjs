@@ -14,8 +14,9 @@ function validGrounding(value,groundHeight){
   const f=value.feet[name],step=f?.step;
   return typeof f?.stance==='boolean'&&Number.isFinite(value.legTimes[name])&&Number.isFinite(f.releaseTime)&&Number.isFinite(f.phase)&&
    (f.swingDirection===undefined||Number.isFinite(f.swingDirection))&&vector(f.target,3)&&
-   ((!f.stance&&f.anchor==null)||vector(f.anchor,3))&&(f.release==null||vector(f.release,3))&&
-   (step==null||(vector(step.start,3)&&vector(step.landing,3)&&vector(step.velocity,2)));
+   (f.release==null||vector(f.release,3))&&
+   (f.stance?vector(f.anchor,3)&&step==null:
+    f.anchor==null&&record(step)&&vector(step.start,3)&&vector(step.landing,3)&&vector(step.velocity,2));
  });
 }
 

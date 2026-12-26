@@ -7,6 +7,7 @@ import {createEncounterWorld} from './encounters.mjs';
 function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5)throw Error('Invalid authored zone');}
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
 const usesZone=p=>p.enabled&&p.preference>0;
+const startsWander=(running,actor,available)=>running&&(actor.active??true)&&!actor.preview&&available;
 function checkActor(spec){if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||!spec.creature||typeof spec.creature!=='object')throw Error('Actor requires stable id, label and creature setup');if(typeof(spec.active??true)!=='boolean'||typeof(spec.preview??false)!=='boolean')throw Error('Invalid actor behavior flags');if(spec.creature.actor_root!==undefined&&spec.creature.actor_root!=='live')throw Error('Unknown living creature root mode; actors require live roots');}
 // The room owns the camera, floor and gizmos. Its actors always use live
 // roots, even when an imported individual recipe omitted the root mode.
@@ -43,7 +44,12 @@ export function validateLivingSetup(inputs){
 }
 export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){
  validateLivingSetup(inputs);
- for(const actor of inputs.actors)await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined});
+ for(const actor of inputs.actors){
+  const first=inputs.zones&&actor.places?.find(usesZone);
+  const initialZone=inputs.zones?.find(zone=>zone.id===first?.zoneId)?.transform;
+  await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,
+   initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone)});
+ }
  await prepare(inputs);
  return entry.open('mushfinger/living-scene',inputs);
 }
@@ -109,7 +115,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  function liveZones(row){return row.places.filter(usesZone).map(p=>{const zone=zones.get(p.zoneId);if(!zone?.root.parent)throw Error('Referenced Wander zone is missing');return {...zone,preference:p.preference};});}
  function behavior(row){let available=[],error=null;try{available=liveZones(row);}catch(e){error=e.message;}return {active:row.active,preview:row.preview,sceneRunning:running,status:row.preview?'Motion preview':error??(!row.active?'Held':!available.length?'No active places':!running?'Paused with scene':row.entry.read().playback.status==='playing'?'Wandering':'Held'),error};}
  function refreshAll(){for(const row of actors.values())row.refreshPanel?.();if(sceneControls){sceneControls.button.textContent=running?'Ⅱ Pause scene':'▶ Run scene';sceneControls.status.textContent=running?'Active creatures running':'Scene paused';}}
- async function applyGate(row){if(row.preview)return;let available=[];try{available=liveZones(row);}catch{}if(running&&row.active&&available.length){if(row.entry.read().action.kind!=='wander')await row.entry.operations.action({kind:'wander'});row.entry.operations.play();}else row.entry.operations.pause();}
+ async function applyGate(row){if(row.preview)return;let available=[];try{available=liveZones(row);}catch{}if(startsWander(running,row,available.length)){if(row.entry.read().action.kind!=='wander')await row.entry.operations.action({kind:'wander'});row.entry.operations.play();}else row.entry.operations.pause();}
  function seatZone(row){if(!mountRoot||row.seating||!host.controls.mountObject)return;const document=host.controls.document,properties=document.createElement('section'),title=document.createElement('strong'),description=document.createElement('p');properties.className='creature-zone-properties';title.textContent=row.label;description.textContent='Shared Wander zone. Move, rotate or scale it with the ordinary scene controls. Each creature chooses its own enabled places and preferences.';properties.append(title,description);row.seating=host.controls.mountObject({asset:row.asset,properties});}
  async function addZone(spec){checkZone(spec);if(zones.has(spec.id))throw Error('Duplicate zone');const root=new THREE.Group();root.name=spec.label;root.userData.kaminosEditorOnly=true;
   // WebGPU rejects LineLoop. Repeat the first point in a supported Line so the
