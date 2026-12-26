@@ -21,8 +21,54 @@ for(const variant of ['disabled','empty','zero'])test('held '+variant+' places s
  await room.operations.setPlaces({id:'one',places:f.setup.actors[0].places});assert.deepEqual(room.read().actors[0].state.action.motion,prior.action.motion,'Re-enabling resampled the held journey');
  }finally{await room.dispose();}});
 test('public action invocation respects scene and local hold',async()=>{const f=fixture(),room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);try{await room.operations.actor({id:'one',operation:'action',input:{kind:'wander'}});assert.equal(f.callbacks.size,0,'Actor action ran through scene pause');await room.operations.setActive({id:'one',active:false});await room.operations.setRunning({running:true});await room.operations.actor({id:'one',operation:'action',input:{kind:'wander'}});assert.equal(f.callbacks.size,0,'Actor action ran through local hold');}finally{await room.dispose();}});
-test('actual shared-entry Open preflight retains a valid cohort on dangling reference',async()=>{assert.equal(typeof api.openLivingSetup,'function','File Open has no non-destructive preflight path');const f=fixture();const create=api.createLivingScene;globalThis.__behaviorReviewCreate=async args=>{const entry=await create(args,f.deps);return {...entry,mount(){}};};const module='data:text/javascript,'+encodeURIComponent('export default {id:"mushfinger/living-scene",title:"Fixture",create:args=>globalThis.__behaviorReviewCreate(args)}');const priorOption=globalThis.Option;globalThis.Option=class{};
- let entry;try{entry=await installOwnerExperimentEntry({document:f.document,root:new Element(),host:f.host,discover:async()=>[{id:'mushfinger/living-scene',title:'Fixture',moduleUrl:module}]});await entry.open('mushfinger/living-scene',f.setup);const before=await entry.read(),bad=structuredClone(f.setup);bad.actors[0].places[0].zoneId='missing';await assert.rejects(()=>api.openLivingSetup({entry,inputs:bad}),/zone/i);assert.deepEqual(await entry.read(),before);assert.equal(f.scene.children.length,2,'Invalid Open destroyed current roots');}finally{await entry?.close();globalThis.Option=priorOption;delete globalThis.__behaviorReviewCreate;}});
+async function mountedRoom(t){
+ const f=fixture(),priorOption=globalThis.Option;
+ // Use the Workbench's replacement order and the real creature factory.
+ globalThis.__behaviorReviewCreate=async args=>({...await api.createLivingScene(args,f.deps),mount(){}});
+ const moduleUrl='data:text/javascript,'+encodeURIComponent('export default {id:"mushfinger/living-scene",title:"Fixture",create:args=>globalThis.__behaviorReviewCreate(args)}');
+ globalThis.Option=class{};
+ let entry;
+ t.after(async()=>{
+  try{await entry?.close();}finally{globalThis.Option=priorOption;delete globalThis.__behaviorReviewCreate;}
+ });
+ entry=await installOwnerExperimentEntry({document:f.document,root:new Element(),host:f.host,discover:async()=>[{id:'mushfinger/living-scene',title:'Fixture',moduleUrl}]});
+ await entry.open('mushfinger/living-scene',f.setup);
+ return {...f,entry,open:inputs=>api.openLivingSetup({entry,inputs,...f.deps})};
+}
+test('actual shared-entry Open preflight retains a valid cohort on dangling reference',async t=>{
+ const {entry,setup,open,scene}=await mountedRoom(t);
+ const before=await entry.read(),bad=structuredClone(setup);
+ bad.actors[0].places[0].zoneId='missing';
+ await assert.rejects(()=>open(bad),/zone/i);
+ assert.deepEqual(await entry.read(),before);
+ assert.equal(scene.children.length,2,'Invalid Open destroyed current roots');
+});
+test('Open projects the field in the live pelvis frame before disposing of the working room',async t=>{
+ const {entry,open,scene}=await mountedRoom(t);
+ await entry.invoke('advance',{seconds:.08});
+ const saved=await entry.invoke('saveSetup'),before=await entry.read();
+ function rotated(x,z,coRotate=false){
+  const next=structuredClone(saved),actor=next.actors[0].creature;
+  const quaternion=new THREE.Quaternion().setFromEuler(new THREE.Euler(x*Math.PI/180,0,z*Math.PI/180)).toArray();
+  actor.transform={position:[0,0,0],quaternion,scale:[.5,.5,.5]};
+  next.zones[0].transform.scale=[10,1,10];
+  if(coRotate)next.zones[0].transform.quaternion=quaternion;
+  return next;
+ }
+ for(const bad of [rotated(90,52),rotated(90,0)]){
+  await assert.rejects(()=>open(bad),/collapsed projected footprint/);
+  assert.equal(entry.state().selected,'mushfinger/living-scene','Rejected Open removed the working room');
+  assert.deepEqual(await entry.read(),before);
+  assert.deepEqual(await entry.invoke('saveSetup'),saved);
+ }
+ for(const good of [rotated(89.999,52),rotated(90,52,true)]){
+  const next=await open(good);
+  assert.equal(scene.children.length,2);
+  assert.equal(next.actors[0].state.action.kind,'wander');
+  assert.equal(next.actors[0].state.action.error,null);
+  assert.equal((await entry.invoke('saveSetup')).actors[0].creature.motion_sha256,saved.actors[0].creature.motion_sha256);
+ }
+});
 test('preview can return to an all-disabled held journey, including after Open',async()=>{const f=fixture();let room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);try{await room.operations.setRunning({running:true});for(const fn of f.callbacks)fn({deltaSeconds:.1});await room.operations.setRunning({running:false});await room.operations.setPlaces({id:'one',places:[]});const before=room.read().actors[0].state.action.motion;await room.operations.setPreview({id:'one',preview:true});const setup=room.read().recipe;await room.dispose();room=await api.createLivingScene({host:f.host,inputs:setup},f.deps);await room.operations.setPreview({id:'one',preview:false});assert.deepEqual(room.read().actors[0].state.action.motion,before);assert.equal(f.callbacks.size,0);}finally{await room.dispose();}});
 test('actual zone outline uses a supported closed-line primitive',async()=>{const f=fixture(),room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);try{const zone=f.scene.children.find(root=>root.userData.kaminosHelperKind==='zones'),edge=zone.children[0];assert.notEqual(edge.isLineLoop,true,'Effective WebGPU renderer rejects LineLoop');assert.equal(edge.isLine,true);const points=edge.geometry.attributes.position;assert.ok(points.count>=4);for(let axis=0;axis<3;axis++)assert.equal(points.array[axis],points.array[(points.count-1)*3+axis],'Zone outline is not closed');}finally{await room.dispose();}});
 test('hashed identity-matching but malformed flesh cannot destroy an existing room',async()=>{

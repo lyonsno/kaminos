@@ -18,6 +18,13 @@ const base=source.frame(1),mixed=feature.sampleLegGroups({THREE,walking:source,b
 assert.deepEqual(mixed.actorMatrix,base.actorMatrix);assert.deepEqual(mixed.bones[0],base.bones[0]);assert.deepEqual(mixed.bones[1],base.bones[1]);
 assert.equal(mixed.bones[2].localMatrix[12],2.5);assert.equal(mixed.bones[4].localMatrix[12],.5);
 assert.deepEqual(source.frame(1),base,'Sampling must not mutate the retained source');
+// A custom limb is sampled with its group. An annotation with a matching
+// prefix is not one of the controller's four independent clocks.
+const extra=source.frame(1);
+extra.bones[3].name='forelimb-aux-toe';
+const custom={...source,frame(i){const pose=source.frame(i);pose.bones[3].name=extra.bones[3].name;return pose;}};
+const sampleWith=legTimes=>feature.sampleLegGroups({THREE,walking:custom,base:extra,front:.625,rear:.125,legTimes});
+assert.deepEqual(sampleWith({'forelimb-aux':0}),sampleWith({}));
 console.log('Separate limb sampling and nonstretching world-foot IK pass');
 assert.equal(typeof feature.createGroundedWalk,'function','Grounded gait must retain per-foot targets across accepted root turns');
 const rows=[{name:'pelvis',parent:null,p:[0,2,0]},{name:'spine-chest',parent:'pelvis',p:[0,0,2]}];

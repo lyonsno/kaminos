@@ -353,7 +353,7 @@ for(const journey of ['none','held','active','retained'])test(`shared Save creat
 });
 
 // A moving four-foot rig with alternating support and swing samples.
-async function groundedRoom(){
+async function groundedRoom(yaw=0){
  const joints=[['pelvis',null,0,2,0],['spine-chest','pelvis',0,2,2]];
  for(const front of [true,false])for(const side of ['left','right']){
   const prefix=(front?'forelimb':'hindlimb')+'-'+side+'-',x=side==='left'?.3:-.3,z=front?2:0;
@@ -379,7 +379,7 @@ async function groundedRoom(){
   manifest:{bones,channels,vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights,
   frame:{canonicalWorldToSourceNormalized:I,bones},motion:JSON.parse(input.motion_data),source:{motionSha256:input.motion_sha256,frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}
  });
- const transform={position:[0,1.2,0],quaternion:[0,0,0,1],scale:[.5,.5,.5]};
+ const transform={position:[0,1.2,0],quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(0,yaw,0)).toArray(),scale:[.5,.5,.5]};
  const creature={motion_generation:{},motion:'session:'+take.id,motion_sha256:take.id,motion_data:take.text,blend_frames:0,grounded_walk:true,grounded_ground_height:0,transform};
  const inputs={actors:[{id:'a',label:'A',places:[{zoneId:'field',enabled:true,preference:1}],creature}],zones:[{id:'field',label:'Field',transform:{...transform,position:[0,0,0],scale:[10,1,10]}}]};
  const open=(_,inputs)=>createLivingScene({host,inputs},{loadSources});
@@ -700,4 +700,65 @@ test('Legacy empty leg histories can travel and resume without interpreting exte
   await again.operations.advance({seconds:.08});
   assert.notDeepEqual(again.operations.saveSetup().actors[0].creature.wander.motion.path.position,journey.path.position);
  }finally{await again?.dispose();await opened?.dispose();await room.dispose();}
+});
+
+test('A supplied held journey cannot silently disappear',async()=>{
+ const f=await fixture();
+ try{
+  const setup=await f.saved();
+  setup.held_wander=false;
+  await assert.rejects(prepareWalkingSetup(setup,{loadSources:f.loadSources}),/wander snapshot/i);
+ }finally{await f.entry.dispose();}
+});
+
+for(const held of [false,true])test('A saved '+(held?'held':'active')+' grounded journey must restore its step, never initialize new feet',async()=>{
+ const {room,loadSources}=await groundedRoom();
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  if(held)await room.operations.setPreview({id:'a',preview:true});
+  const saved=room.operations.saveSetup();
+  for(const value of [false,0,'',null,undefined]){
+   const inputs=structuredClone(saved),actor=inputs.actors[0].creature;
+   const motion=held?actor.held_wander:actor.wander.motion;
+   if(value===undefined)delete motion.grounding;else motion.grounding=value;
+   await assert.rejects(openLivingSetup({inputs,loadSources,entry:{open(){assert.fail('Room replaced instead of rejecting missing paw state');}}}),/invalid grounded walk snapshot/i);
+   assert.deepEqual(room.operations.saveSetup(),saved);
+  }
+ }finally{await room.dispose();}
+});
+
+for(const [key,value] of [['recordedAt',1798246650241],['extra',{toString:'notes'}]])test('Paw clocks and contact targets ignore '+key+' on the next step',async()=>{
+ const {room,reopen}=await groundedRoom();
+ let opened;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  const step=r=>r.operations.saveSetup().actors[0].creature.wander.motion;
+  const inputs=room.operations.saveSetup(),g=inputs.actors[0].creature.wander.motion.grounding;
+  assert.ok(Object.values(g.feet).some(f=>!f.stance));
+  g.legTimes[key]=value;
+  opened=await reopen(inputs);
+  for(const r of [opened,room])await r.operations.advance({seconds:.08});
+  const actual=step(opened),expected=step(room);
+  assert.deepEqual(actual.grounding.legTimes[key],value);
+  delete actual.grounding.legTimes[key];
+  assert.deepEqual(actual,expected);
+ }finally{await opened?.dispose();await room.dispose();}
+});
+
+test('A turned upright creature can reopen its own exact grounded step',async()=>{
+ const {room,reopen}=await groundedRoom(4*Math.PI/180);
+ let saved;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  saved=room.operations.saveSetup();
+ }finally{await room.dispose();}
+ const opened=await reopen(saved);
+ try{
+  const creature=opened.operations.saveSetup().actors[0].creature;
+  assert.deepEqual(creature.transform,saved.actors[0].creature.transform);
+  assert.deepEqual(creature.wander.motion,saved.actors[0].creature.wander.motion);
+ }finally{await opened.dispose();}
 });

@@ -5,7 +5,23 @@ export function createLiveActorRoot({THREE,placement,getGuide=()=>null}) {
  const authored=new THREE.Group(),offset=new THREE.Vector3();let presented=null;
  const assign=(root,matrix)=>matrix.decompose(root.position,root.quaternion,root.scale);
  const translation=v=>new THREE.Matrix4().makeTranslation(v.x,v.y,v.z);
- function sync(){placement.updateMatrix();if(!presented||placement.matrix.elements.some((v,i)=>Math.abs(v-presented.elements[i])>1e-12)){assign(authored,placement.matrix.clone().multiply(translation(offset.clone().negate())));presented=placement.matrix.clone();}authored.updateMatrixWorld(true);return authored;}
+ function sync(){
+  placement.updateMatrix();
+  if(!presented){
+   // Before the first pose the offset is zero and placement already holds
+   // the authored components. Decomposing again can change a saved support
+   // height by an ulp and make an intact step impossible to restore.
+   authored.position.copy(placement.position);
+   authored.quaternion.copy(placement.quaternion);
+   authored.scale.copy(placement.scale);
+   presented=placement.matrix.clone();
+  }else if(placement.matrix.elements.some((v,i)=>Math.abs(v-presented.elements[i])>1e-12)){
+   assign(authored,placement.matrix.clone().multiply(translation(offset.clone().negate())));
+   presented.copy(placement.matrix);
+  }
+  authored.updateMatrixWorld(true);
+  return authored;
+ }
  function guide(){const line=getGuide();if(line){line.position.copy(offset).negate();line.updateMatrix();}}
  function capture(){sync();return {authored:authored.matrix.toArray(),placement:placement.matrix.toArray(),offset:offset.toArray()};}
  function rollback(state){assign(authored,new THREE.Matrix4().fromArray(state.authored));assign(placement,new THREE.Matrix4().fromArray(state.placement));offset.fromArray(state.offset);guide();placement.updateMatrixWorld(true);presented=placement.matrix.clone();}

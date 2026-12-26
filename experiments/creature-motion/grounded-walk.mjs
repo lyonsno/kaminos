@@ -35,7 +35,7 @@ export function sampleLegGroups({THREE,walking,base,front,rear,legTimes={}}){
   const group=row.name.startsWith('forelimb-')?'front':row.name.startsWith('hindlimb-')?'rear':null;
   if(!group)return {...row};
   const prefix=row.name.split('-').slice(0,2).join('-');
-  const [a,b,t]=legTimes[prefix]===undefined?samples[group]:sample(legTimes[prefix]),aa=a.bones.find(b=>b.name===row.name),bb=b.bones.find(b=>b.name===row.name);
+  const [a,b,t]=groundedLegNames.includes(prefix)&&legTimes[prefix]!==undefined?sample(legTimes[prefix]):samples[group],aa=a.bones.find(b=>b.name===row.name),bb=b.bones.find(b=>b.name===row.name);
   const {worldMatrix,skinMatrix,...local}=row;
   return {...local,localMatrix:mix(aa.localMatrix,bb.localMatrix,t)};
  })};
@@ -203,10 +203,10 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   state=structuredClone(value);
   state.velocities??={};
  }
- if(snapshot)restore(snapshot);else update(initial);
+ if(snapshot===undefined)update(initial);else restore(snapshot);
  function advance(from,to,baseTime=state.baseTime,activeSeconds=0){
   if(!Number.isFinite(activeSeconds)||activeSeconds<0)throw Error('Grounded walk needs finite nonnegative active time');
-  if(activeSeconds<=64*Number.EPSILON*Math.max(1,...Object.values(state.legTimes).map(Math.abs)))activeSeconds=0;
+  if(activeSeconds<=64*Number.EPSILON*Math.max(1,...legs.map(leg=>Math.abs(state.legTimes[leg.name]))))activeSeconds=0;
   const yaw=p=>Math.atan2(p.direction[0],p.direction[1]),start=yaw(from),delta=Math.atan2(Math.sin(yaw(to)-start),Math.cos(yaw(to)-start));
   const pendingSwing=()=>legs.some(l=>!state.feet[l.name].stance);
   if(Math.hypot(...to.position.map((v,i)=>v-from.position[i]))===0&&delta===0&&(!activeSeconds||!pendingSwing()))return;

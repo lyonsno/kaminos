@@ -1,4 +1,4 @@
-import {createWalkingCreature,prepareWalkingSetup,checkWanderFootprints} from './walking.experiment.mjs';
+import {createWalkingCreature,prepareWalkingSetup,prepareWalkingPlacement} from './walking.experiment.mjs';
 import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
@@ -8,6 +8,17 @@ function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
 const usesZone=p=>p.enabled&&p.preference>0;
 function checkActor(spec){if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||!spec.creature||typeof spec.creature!=='object')throw Error('Actor requires stable id, label and creature setup');if(typeof(spec.active??true)!=='boolean'||typeof(spec.preview??false)!=='boolean')throw Error('Invalid actor behavior flags');if(spec.creature.actor_root!==undefined&&spec.creature.actor_root!=='live')throw Error('Unknown living creature root mode; actors require live roots');}
+// The room owns the camera, floor and gizmos. Its actors always use live
+// roots, even when an imported individual recipe omitted the root mode.
+function roomCreature(inputs,spec){
+ const {view,ground,gizmos,...creature}=spec.creature;
+ if(inputs.attention!==undefined&&creature.attention===undefined)creature.attention=structuredClone(inputs.attention);
+ if(inputs.zones!==undefined){
+  creature.play=false;
+  if(!creature.wander&&!(spec.places??[]).some(usesZone))creature.action='preview';
+ }
+ return {...creature,label:spec.label,actor_root:'live'};
+}
 // The same preflight serves factory and file Open. In particular, a bad place
 // reference must be rejected before the shared entry disposes the current room.
 export function validateLivingSetup(inputs){
@@ -26,13 +37,13 @@ export function validateLivingSetup(inputs){
   // a zone edge-on to one animal, even when the saved local copy is fine.
   for(const actor of inputs.actors){
    const places=checkPlaces(actor.places??[],zones).filter(usesZone);
-   checkWanderFootprints(actor.creature.transform,places.map(p=>zones.get(p.zoneId)));
+   prepareWalkingPlacement(roomCreature(inputs,actor),places.map(p=>zones.get(p.zoneId)));
   }
  }
 }
 export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){
  validateLivingSetup(inputs);
- for(const actor of inputs.actors)await prepareWalkingSetup(actor.creature,{loadSources,sharedZones:inputs.zones!==undefined});
+ for(const actor of inputs.actors)await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined});
  await prepare(inputs);
  return entry.open('mushfinger/living-scene',inputs);
 }
@@ -113,11 +124,6 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   checkActor(spec);if(pending.has(spec.id))throw Error(`Actor is being constructed: ${spec.id}`);
   const row={id:spec.id,label:spec.label,entry:null,mounted:null,active:spec.active??true,preview:spec.preview??false,places:authored?checkPlaces(spec.places??[],new Set(zones.keys())):[]};
   pending.add(spec.id);
-  // Global camera/floor/gizmo settings are room state, never actor disposal state.
-  const {view,ground,gizmos,...creature}=spec.creature;
-  // Scene-wide authored interests reach every actor unless one carries its own.
-  if(inputs.attention!==undefined&&creature.attention===undefined)creature.attention=structuredClone(inputs.attention);
-  if(creature.actor_root!==undefined&&creature.actor_root!=='live'){pending.delete(spec.id);throw Error('Unknown living creature root mode; actors require live roots');}
   const scopedHost={...host,controls:{...host.controls}};
   if(encounters)scopedHost.scene={...host.scene,open:async()=>{const session=await host.scene.open();const releases=[];return {...session,onFrame:fn=>{const release=onCreatureFrame(fn);releases.push(release);return release;},async dispose(){for(const release of releases)release();await session.dispose();}};}};
   if(host.controls.mountObject)scopedHost.controls.mountObject=options=>{
@@ -133,8 +139,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    return host.controls.mountObject(options);
   };
   const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row)},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
-  const safe=authored?{play:false,...(!creature.wander&&!row.places.some(p=>p.enabled&&p.preference>0)?{action:'preview'}:{})}:{};
-  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:{...creature,...safe,label:spec.label,actor_root:'live'},record:event=>record({...event,actor:spec.id})},{...deps,...extra,encounterContext:encounters?.actor(spec.id)});active();return row;}
+  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,encounterContext:encounters?.actor(spec.id)});active();return row;}
   catch(error){await row.entry?.dispose();throw error;}finally{pending.delete(spec.id);}
  }
  function seat(row){

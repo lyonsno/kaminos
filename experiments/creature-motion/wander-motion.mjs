@@ -13,7 +13,12 @@ export function wanderAreaInPlacement({THREE,areaRoot,placement}) {
  placement.updateMatrixWorld(true);areaRoot.updateMatrixWorld(true);
  const m=new THREE.Matrix4().copy(placement.matrixWorld).invert().multiply(areaRoot.matrixWorld).elements;
  const [ux,uz,vx,vz]=[m[0],m[2],m[8],m[10]],det=ux*vz-uz*vx;
- if(!m.every(Number.isFinite)||det===0)throw Error('Wander area has a collapsed projected footprint');
+ // An edge-on field can leave a few ulps after rotation and decomposition.
+ // Test the angle in world space so a small but level field stays usable.
+ const up=new THREE.Vector3().setFromMatrixColumn(placement.matrixWorld,1).normalize();
+ const normal=new THREE.Vector3().setFromMatrixColumn(areaRoot.matrixWorld,0)
+  .cross(new THREE.Vector3().setFromMatrixColumn(areaRoot.matrixWorld,2)).normalize();
+ if(!m.every(Number.isFinite)||det===0||Math.abs(up.dot(normal))<=8*Number.EPSILON)throw Error('Wander area has a collapsed projected footprint');
  const a=ux*ux+vx*vx,b=uz*uz+vz*vz,c=ux*uz+vx*vz;
  const high=(a+b+Math.hypot(a-b,2*c))/2,low=det*det/high;
  if(!(low>0)||!Number.isFinite(high))throw Error('Wander area footprint is not representable');
@@ -42,7 +47,8 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  const spans=axial<0?[]:poses.map((p,i)=>Math.hypot(p.bones[axial].worldMatrix[12]-roots[i][0],p.bones[axial].worldMatrix[14]-roots[i][2])).filter(x=>x>0).sort((a,b)=>a-b);
  const sourceLength=spans.length?spans[Math.floor(spans.length/2)]:transport.unitsPerSecond*period;
  const inherited=snapshot?.path??pathSnapshot;
- const navigation=Boolean(locomotion)||Boolean(grounded)||Boolean(snapshot?.grounding)||inherited?.schema==='kaminos.creature-wander-locomotion.v1';
+ const useFeet=Boolean(grounded)||snapshot?.grounding!==undefined;
+ const navigation=Boolean(locomotion)||useFeet||inherited?.schema==='kaminos.creature-wander-locomotion.v1';
  const bodyLength=locomotion?.bodyLength??inherited?.bodyLength??sourceLength;
  const pathFrom=options=>navigation?createWanderLocomotion({...options,bodyLength,referenceSpeed:transport.unitsPerSecond}):createWanderPath(options);
  let elapsed=0,heldFrame=null,path,contactRate=1;
@@ -59,7 +65,12 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   return {cycle,frame:Math.min(adapter.frames-2,index),distance:travel==='stance'?time*transport.unitsPerSecond:cycle*sourceDistance+distances[index]+(distances[next]-distances[index])*(fractional-index)};
  }
  let feet=null;
- if(grounded||snapshot?.grounding)feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
+ if(useFeet){
+  // A new action or a new take on a retained path starts fresh. A saved
+  // grounded journey must bring its own clocks, anchors and pending swings.
+  if(snapshot!==undefined&&snapshot.grounding===undefined)throw Error('Invalid grounded walk snapshot: missing paw state');
+  feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
+ }
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}
  function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1,awaitContact=false}={}) {
   if(!Number.isFinite(delta)||delta<0)throw Error('Wander time delta must be finite and nonnegative');

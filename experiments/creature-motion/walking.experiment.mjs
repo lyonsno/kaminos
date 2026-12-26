@@ -126,16 +126,25 @@ async function verifyMatchingChoices(choices,inputs,data){
  }
 }
 
-export function checkWanderFootprints(transform,areas){
- const placement=placedGroup(transform);
- for(const area of areas)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement});
- return placement;
+function transformOf(root){
+ return {position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()};
+}
+
+// The live pelvis factors travel out of the authored placement.
+// Project in that same frame on Open, including when the room forces live roots.
+export function prepareWalkingPlacement(inputs,areas,getGuide){
+ const placement=placedGroup(inputs.transform);
+ const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide}):null;
+ const authoredPlacement=()=>liveRoot?liveRoot.sync():placement;
+ const authoredTransform=()=>transformOf(authoredPlacement());
+ for(const area of areas)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement:authoredPlacement()});
+ return {placement,liveRoot,authoredPlacement,authoredTransform};
 }
 
 // Open and direct construction must agree before the current scene is removed.
-async function loadWalkingSetup(inputs,loadSources,sharedZones){
+async function loadWalkingSetup(inputs,loadSources,sharedZones,getGuide){
  const choices=checkRecipeInputs(inputs).map(choice=>({...choice}));
- const placement=checkWanderFootprints(inputs.transform,sharedZones?[]:[inputs.wander?.area,inputs.held_wander_area]);
+ const frame=prepareWalkingPlacement(inputs,sharedZones?[]:[inputs.wander?.area,inputs.held_wander_area],getGuide);
  const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs));
  await verifyMatchingChoices(choices,inputs,data);
  for(const choice of choices){
@@ -149,42 +158,47 @@ async function loadWalkingSetup(inputs,loadSources,sharedZones){
   const ids=new Set(choices.map(c=>c.id));
   for(let i=2;ids.has(openingId);i++)openingId='initial-'+i;
  }
- return {choices,data,placement,opening,openingId};
+ const adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
+ const walking=createWalkingPoseAdapter({THREE,adapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
+ // The take can change after mounting. Resolve its source and the current
+ // support plane each time, using the same controller for both restore paths.
+ function journey({adapter,walking,source},options){
+  const grounded=inputs.grounded_walk===true?{groundHeight:groundHeightInPlacement(inputs.grounded_ground_height,frame.authoredTransform())}:false;
+  return createWanderMotion({THREE,adapter,walking,locomotion:true,grounded,travel:inputs.wander_travel??'source',
+   sourceKey:source.motionSha256+':'+source.frameSha256,...options});
+ }
+ const take={adapter,walking,source:data.source};
+ const wander=inputs.wander?journey(take,{snapshot:inputs.wander.motion}):null;
+ const heldWander=inputs.held_wander===undefined?null:journey(take,{snapshot:inputs.held_wander});
+ return {choices,data,...frame,opening,openingId,adapter,walking,journey,wander,heldWander};
 }
 export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false}={}){
- const {data:loaded}=await loadWalkingSetup(recipe,loadSources,sharedZones),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
+ const {data:loaded,adapter:check,walking,wander}=await loadWalkingSetup(recipe,loadSources,sharedZones);
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
- const walking=createWalkingPoseAdapter({THREE,adapter:check,radius:recipe.radius??10,blendFrames:recipe.blend_frames??6});if(recipe.sample!==undefined)check.frame(recipe.sample);
- const prepareJourney=snapshot=>createWanderMotion({THREE,adapter:check,walking,grounded:recipe.grounded_walk===true?{groundHeight:groundHeightInPlacement(recipe.grounded_ground_height,recipe.transform)}:false,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot});
- const wander=recipe.wander?prepareJourney(recipe.wander.motion):null;
- if(recipe.held_wander)prepareJourney(recipe.held_wander);
+ if(recipe.sample!==undefined)check.frame(recipe.sample);
  validateCreatureFleshPoses(loaded,[check.frame(0),wander?wander.frame(wander.read().frame):walking.frame(recipe.sample??0,{mode:recipe.action==='wander'?'cycle':recipe.mode??'source',cycle:recipe.cycle??0})]);
  return loaded;
 }
 
 export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
- const {choices,data,placement,opening,openingId}=await loadWalkingSetup(inputs,loadSources,!!zoneProvider),document=host.controls.document;
+ let pathGuide;
+ const setup=await loadWalkingSetup(inputs,loadSources,!!zoneProvider,()=>pathGuide);
+ const {choices,data,placement,liveRoot,authoredPlacement,authoredTransform,opening,openingId,journey}=setup;
+ const document=host.controls.document;
  let workspace=null,assigned=null,previewOrigin=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
- let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
- let walking=createWalkingPoseAdapter({THREE,adapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
+ let {adapter,walking,wander,heldWander}=setup;
  const source={...data.source,prompt:data.motion.prompt??null,seed:data.motion.seed??null,presentation:{mode:'source',...walking.identity}};
  let chosen=opening,chosenInputs={...inputs,deformation};
  placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
- let reachEdit,session,runtime,asset,floor,floorAsset,pathGuide,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
- const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide:()=>pathGuide}):null;
+ let reachEdit,session,runtime,asset,floor,floorAsset,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
  const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,liveRoot.history):()=>{};
- const authoredTransform=()=>liveRoot?liveRoot.read():transformOf(placement);
- const authoredPlacement=()=>liveRoot?liveRoot.sync():placement;
- const makeWander=options=>createWanderMotion({THREE,adapter,walking,locomotion:true,grounded:chosenInputs.grounded_walk===true?{groundHeight:groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform())}:false,travel:chosenInputs.wander_travel??'source',sourceKey:source.motionSha256+':'+source.frameSha256,...options});
+ const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
- let wander=inputs.wander?makeWander({snapshot:inputs.wander.motion}):null;
- let heldWander=inputs.held_wander?makeWander({snapshot:inputs.held_wander}):null;
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;
  const relatedAssets=[];
- const transformOf=root=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
  const instruments=document.createElement('div');
  let releaseEncounter=()=>{},frameStamp=0;
