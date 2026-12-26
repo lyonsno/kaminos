@@ -6,6 +6,32 @@ import {bindParticleNumber} from "../particle-number-control.mjs";
 import {opticalParticleSettings,showingSeedNeighbors} from '../volume-optical-particles.mjs';
 import {createSceneEdits} from '../scene-edit-session.mjs';
 
+test('held shutter cutoff follows the rendered diagnostic across sparse and unavailable-grid inspections',async()=>{
+ const x=await mounted({inputs:{particles:{depthMode:1,shutterSteps:2,shutterCutoffMicro:1,extinctionView:1}}});
+ try{
+  const cut=x.field('shutterCutoffMicro'),fade=x.field('shutterFadeMicro');
+  const rendered=(active,grid)=>x.setOptics({shutter:{active,cutoffMicro:active?x.accepted().shutterCutoffMicro:0},gridAssist:{requested:true,effective:grid}});
+  const diagnostic=()=>rendered(false,'current-single-grid-extinction');
+  diagnostic();assert.ok(cut.disabled&&fade.disabled);
+  for(const [key,inspect,all] of [['visiblePercent',50,100],['phaseFilter',1,0]]){
+   x.owner.operations.setOptions({[key]:inspect});
+   rendered(true,'off');
+   assert.equal(cut.disabled,false,key+' suspended the diagnostic, the active cutoff must be editable');
+   assert.equal(fade.disabled,false);
+   cut.value='0';cut.fire('input');cut.fire('change');await Promise.resolve();
+   assert.equal(x.accepted().shutterCutoffMicro,0);assert.equal(fade.disabled,true);assert.equal(cut.disabled,false);
+   x.owner.operations.setOptions({[key]:all,shutterCutoffMicro:1});
+   diagnostic();assert.ok(cut.disabled&&fade.disabled);
+   assert.equal(x.accepted().extinctionView,1);
+  }
+  rendered(true,'unavailable');
+  assert.ok(!cut.disabled&&!fade.disabled,'the receipt can change without editing the settings');
+  diagnostic();assert.ok(cut.disabled&&fade.disabled);
+  assert.equal(x.owner.snapshotInputs().particles.extinctionView,1);
+  assert.equal(x.trace.reset.length,0);
+ }finally{x.dispose();}
+});
+
 test('slice visibility and dim trail controls are live, reversible and persist with the flame',async()=>{
  const x=await mounted({inputs:{particles:{depthMode:1,shutterSteps:2}}});
  try{
@@ -80,9 +106,9 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
   const el=new Element('div');el.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});native.set('viewport',el);
  }
  let sourceControls={renderScale:1,raySteps:8};
- let liveCohort={view:'off',phase:'off',acquisition:null},serial=0,timing=null;
+ let liveCohort={view:'off',phase:'off',acquisition:null},serial=0,timing=null,optics={};
  const trace={cohort:[],settings:[],reaction:[],records:[],redraw:[],nativeEvents:[],reset:[]};
- const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({liveCohort,timings:timing,seedNeighborhood:showingSeedNeighbors(accepted,document.defaultView?.kaminosScenePlayback?.read?.()?.paused)?'paused-gather':'off',effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
+ const runtime={...(viewport?{opticalParticleViewport:()=>({getBoundingClientRect:()=>({left:0,top:0,right:800,bottom:600,width:800,height:600})})}:{}),opticalParticleSettings:()=>accepted,setOpticalParticles:s=>{trace.settings.push(s);accepted=opticalParticleSettings(s);},setControls:patch=>{sourceControls={...sourceControls,...patch};},splitIntegralSettings:()=>({mode:'off'}),setSplitIntegral(){},setOpticalParticleLiveCohort:r=>{trace.cohort.push(r);liveCohort={view:r.view,phase:r.view==='off'?'off':'tracking',acquisition:r.view==='off'?null:r.pick?++serial:liveCohort.acquisition};return liveCohort;},opticalParticleState:()=>({...optics,liveCohort,timings:timing,seedNeighborhood:showingSeedNeighbors(accepted,document.defaultView?.kaminosScenePlayback?.read?.()?.paused)?'paused-gather':'off',effective:'world-optical-particles',settings:accepted,simulationReaction:reaction,sourceRenderScale:preview?.5:sourceControls.renderScale,sourceRaySteps:preview?12:sourceControls.raySteps}),setParticleSimulationReaction:p=>{trace.reaction.push(p);reaction={...reaction,...p};return reaction;},resetOpticalParticles(){trace.reset.push(true);}};
  for(const [key,id] of [['burnTime','volume-reactant-mixing-time'],['cooling','volume-reactant-cooling-time'],['sootYield','volume-reactant-soot-yield']]){
   const input=new Element('input'),label=new Element('span');input.value=String(reaction?.[key]??accepted[key]);input.addEventListener('input',()=>{trace.nativeEvents.push(key);runtime.setParticleSimulationReaction({[key]:Number(input.value)});});native.set(id,input);native.set(id+'-val',label);
  }
@@ -92,7 +118,7 @@ async function mounted({shared=false,inputs={},viewport=false,edits,preview=fals
  const root=new Element('div');owner.mount({root,document,invoke:async(op,v)=>owner.operations[op](v)});
  const all=el=>[el,...el.children.flatMap(all)];const nodes=()=>all(root);const field=key=>all(root).find(el=>el.dataset.particle===key);
  Object.values(trace).forEach(rows=>{rows.length=0;});
- return {owner,document,field,nodes,writes,trace,native,setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
+ return {owner,document,field,nodes,writes,trace,native,setOptics(value){optics=value;frame();},setTiming(value){timing=value;frame();},accepted:()=>accepted,dispose:()=>owner.dispose()};
 }
 const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
 test('enabling the neighborhood view requests a real simulation pause even with Look Freeze already displayed',async()=>{

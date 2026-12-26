@@ -18,9 +18,13 @@ import {packetNetworkSettings} from '../volume-packet-network.mjs';
 const SOURCE_FIELDS={renderScale:'volume-render-scale',raySteps:'volume-steps'};
 const BOUNDARY_FIELDS={ambientWidthWorld:'widthWorld',ambientExchangeTime:'exchangeTime',ambientVelocityDamping:'velocityDamping'};
 const REACTION_KEYS=['burnTime','cooling','heatRelease','sootYield','smokeLife'];
-function inactiveControls(settings,inspectingNeighbors,cohortActive=false){
+function inactiveControls(settings,inspectingNeighbors,cohortActive=false,renderedShutter){
    const mode=settings.acquisitionMode,emitter=mode===2,focused=mode===1,ray=mode!==2;
-   const shutter=settings.shutterSteps>0&&settings.showParticles&&!settings.debugView&&!settings.extinctionView&&!settings.lockIntegrationView&&!settings.showSeedNeighbors&&!cohortActive&&!settings.detailStrength&&settings.depthMode!==2;
+   // A subset or unavailable grid suspends the requested diagnostic. Once a frame
+   // exists the actual shutter determines whether its cutoff can be edited.
+   const plannedShutter=settings.showParticles&&!settings.debugView&&!settings.lockIntegrationView&&!settings.showSeedNeighbors&&!cohortActive&&!settings.detailStrength&&settings.depthMode!==2&&
+    (!settings.extinctionView||settings.visiblePercent<100||settings.phaseFilter>0);
+   const shutter=settings.shutterSteps>0&&(renderedShutter??plannedShutter);
    const acquiring=ray&&settings.acquisitionEnabled,following=focused&&acquiring&&settings.groupingEnabled;
    return new Set([
     ...(!ray?['acquisitionEnabled','scatteredLife','depthSupport']:[]),
@@ -154,7 +158,7 @@ export default {
   }
   const value=(key,e,boundary)=>key in BOUNDARY_FIELDS?(key==='ambientWidthWorld'?boundary?.effective.widthWorld:boundary?.settings[BOUNDARY_FIELDS[key]]):key==='sourceRenderScale'?authoredSourceValue('renderScale')??e.sourceRenderScale:key==='sourceRaySteps'?authoredSourceValue('raySteps')??e.sourceRaySteps:key==='verticalRadius'?settings.radius*settings.stretch:key==='radius'?settings.radius:e.simulationReaction&&REACTION_KEYS.includes(key)?e.simulationReaction[key]:settings[key];
   const text=(el,next)=>{if(el.textContent!==next)el.textContent=next;};
-  let fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,unavailable,stretchLegend;
+  let fadeStatus,controlPolicy,manualPolicy,neighborhoodPolicy,cohortPolicy,shutterPolicy,unavailable,stretchLegend;
   function sync(force=false){if(!panel)return;let e;try{e=read().effective;}catch(err){error=err.message;e={};}
    if(packetStatus){const state=packetOwner?.read(),r=state?.receipt;const actual=packetInspection?.available?` · ${packetInspection.activePackets} occupied / ${r?.packetCapacity??'?'} · ${packetInspection.emittingPackets} emitting · supports at step ${packetInspection.identity.step}`:'';packetStatus.textContent=state?.error??`${state?.phase??'off'}${r?.available?(state.settings.mode==='material-packets'?` · ${r.packetDims.join(' × ')} packet capacity · ${r.settings.materialSubdivisions}³ material strata/packet`:' · '+r.settings.receivers+' material receivers · '+r.settings.sources+' source groups')+' · '+r.settings.width+'² transverse rays · '+r.settings.sections+' sections · step '+r.identity.step:''}${actual}`;}
    for(const {key,input,row,role} of packetFields){row.hidden=role==='common'&&packetSettings.mode!=='material-packets'||role==='reference'&&packetSettings.mode!=='fine-reference';row.style.display=row.hidden?'none':'grid';if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;if(input.type==='checkbox')input.checked=packetSettings[key];else input.value=String(packetSettings[key]);}
@@ -185,7 +189,11 @@ export default {
 
    const boundary=current?.ambientBoundaryState?.();
    const cohortActive=!!(e.liveCohort?.view&&e.liveCohort.view!=='off');
-   if(controlPolicy!==settings||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy){neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;manualPolicy=!!e.opticalView?.manual;unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||!!e.opticalView?.manual},neighborhoodPolicy==='paused-gather',cohortActive);}
+   const renderedShutter=e.shutter?.active;
+   if(controlPolicy!==settings||!!e.opticalView?.manual!==manualPolicy||e.seedNeighborhood!==neighborhoodPolicy||cohortActive!==cohortPolicy||renderedShutter!==shutterPolicy){
+    neighborhoodPolicy=e.seedNeighborhood;cohortPolicy=cohortActive;controlPolicy=settings;manualPolicy=!!e.opticalView?.manual;shutterPolicy=renderedShutter;
+    unavailable=inactiveControls({...settings,lockIntegrationView:settings.lockIntegrationView||manualPolicy},neighborhoodPolicy==='paused-gather',cohortActive,renderedShutter);
+   }
    for(const [key,{input,digits}] of fields){const disabled=(key in BOUNDARY_FIELDS&&!boundary)||unavailable.has(key);if(input.disabled!==disabled){input.disabled=disabled;input.style.opacity=disabled?'.4':'1';}if(key==='targetScale'&&e.budgets)input.max=String(e.budgets.maxTargetScale);if(key==='capacity'&&e.budgets)input.max=String(e.budgets.maxCapacity);if(host.controls.document.activeElement===input||input.classList.contains('scrubbing'))continue;const v=value(key,e,boundary);if(input.type==='checkbox'){input.checked=!!v;continue;}const next=Number.isFinite(v)?((key==='fillExtinction'||key==='shutterCutoffMicro'||key==='shutterFadeMicro')&&v>0&&v<10**-digits?String(v):v.toFixed(digits)):'';if(input.value!==next)input.value=next;}
   }
   function snapshotInputs(){
