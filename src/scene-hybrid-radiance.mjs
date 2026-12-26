@@ -201,7 +201,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       try{
         // A material edit, new mesh or ordinary light change invalidates the
         // old candidate. Recollect after the intervening renderer operation.
-        while(wanted()&&!await rebuild.stage(buildReceivers,wanted,request.signal)){}
+        const build=()=>buildReceivers(view=>{arrivals=view;});
+        while(wanted()&&!await rebuild.stage(build,wanted,request.signal)){}
       }catch(error){
         if(!wanted())return;
         failedArrivals=arrivals;
@@ -358,19 +359,32 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   }
   function prepareVisibleReceivers(){
     if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||rebuildTask||rejectedSurfaces)return;
-    // A persistent rejection must not launch another compile on every draw.
-    // Remember only identities, so removed objects can be collected.
-    let arrivals='';
-    visitView((mesh,list)=>{
-      arrivals+=mesh.id+'/'+mesh.geometry.id;
-      for(const material of list)arrivals+='/'+material.id+'.'+material.version;
-      arrivals+=';';
-    },null,true);
-    if(arrivals&&arrivals!==failedArrivals)stageReceivers(arrivals);
-    else if(!arrivals&&receiverError)cancelReceivers();
+    let arrivals;
+    visitView((mesh,list)=>(arrivals??=new Map()).set(mesh,list),null,true);
+    if(!arrivals){
+      if(receiverError)cancelReceivers();
+      return;
+    }
+    // Suppress only the rejected view. A new edit can change the actual
+    // inputs without changing a Three material identity or version.
+    if(failedArrivals?.count===arrivals.size&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.()))return;
+    // Also cover rejection before detail loading reaches the compiler.
+    const matches=new WeakMap();
+    for(const [mesh,list] of arrivals)matches.set(mesh,receiverCheck(mesh,list));
+    stageReceivers({matches,count:arrivals.size});
   }
-  function buildReceivers(){
-    const rows=new Map(),materials=new Map(),checks=[],lights=new Map();
+  function receiverCheck(mesh,list){
+    const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow;
+    const slots=list.map(m=>{
+      const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
+      return current=>current===m&&props.every(([key,v])=>Object.is(m[key],v)||
+        ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key])));
+    });
+    return ()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&
+      list.length===slots.length&&slots.every((check,i)=>check(list[i]));
+  }
+  function buildReceivers(remember){
+    const rows=new Map(),materials=new Map(),checks=[],lights=new Map(),changed=new Set();
     const bindings=surfaceLighting.prepareBindings(renderer);
     const discard=()=>{
       bindings?.discard();
@@ -384,19 +398,21 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         for(const m of row.created){bindings.unbind(m);m.dispose();}
         rows.delete(mesh);
       }
-      materials.clear();checks.length=0;
+      materials.clear();checks.length=0;changed.clear();
+      const matches=new WeakMap();
       for(const [mesh,list] of view){
-        const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow,count=list.length;
-        const prior=originals.get(mesh);
+        const prior=originals.get(mesh),check=receiverCheck(mesh,list);
+        checks.push(check);
+        if(!installed(prior,mesh.material)||mesh.geometry!==prior.geometry){
+          changed.add(mesh);matches.set(mesh,check);
+        }
+      }
+      // Refresh may have replaced the entire set of arriving receivers.
+      if(surfacesInstalled)remember({matches,count:changed.size});
+      for(const [mesh,list] of view){
+        const source=mesh.material,prior=originals.get(mesh);
         if(!rows.has(mesh)&&!installed(prior,source))rows.set(mesh,cloneReceivers(source,list,bindings,prior));
         materials.set(mesh,rows.get(mesh)?.installed??source);
-        checks.push(()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&list.length===count);
-        // Numeric and color edits in the inspector need not bump version.
-        for(const [i,m] of list.entries()){
-          const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
-          checks.push(()=>list[i]===m&&props.every(([key,v])=>Object.is(m[key],v)||
-            ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key]))));
-        }
       }
     }
     function readView(initial=false){
@@ -410,7 +426,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       return valid&&lightCount===lights.size&&checks.every(check=>check())?view:null;
     }
     try{collect(readView(true));}catch(error){discard();throw error;}
-    return {materials,enter:bindings.enter,discard,
+    return {materials,changed,lights:surfacesInstalled?lights:null,enter:bindings.enter,discard,
       matches(){
         const view=readView();
         return view!==null&&view.size===materials.size&&[...view.keys()].every(mesh=>materials.has(mesh));

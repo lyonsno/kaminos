@@ -6,7 +6,7 @@ import {yieldToMain} from '../lib/three.core.js';
 // Held preparation owns submission; live preparation restores draw state at every yield.
 export async function compileSceneLighting(renderer, passes, {candidate=null,cancelled,signal,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true,refresh}={}) {
   const generations=new Map();
-  if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene));
+  if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene,candidate?.lights));
   if(!live)for(const {scene} of passes)renderer.releaseRetainedLighting?.(scene);
   const retryPipelines=retryFailed?new Set():null;
   async function compileView(){
@@ -80,7 +80,8 @@ export async function compileSceneLighting(renderer, passes, {candidate=null,can
             signal?.throwIfAborted();
           };
           await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
-            ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,yieldToMain:cooperativeYield}:{})});
+            ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,
+              prepareOnly:generations.get(scene).shared?candidate.changed:null,yieldToMain:cooperativeYield}:{})});
         } finally {leave();}
       }
     } finally {

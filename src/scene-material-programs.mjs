@@ -5,8 +5,9 @@ const {uniform,positionLocal,mx_noise_float,mix,smoothstep,bumpMap}=TSL;
 function surfaceProgram({base,parameters},preserve){
  if(preserve&&(!base.isMeshStandardMaterial||base.isNodeMaterial))throw Error('This source material has its own shader; choose an authored implementation explicitly');
  const material=preserve?base.clone():new MeshStandardMaterial({side:base.side});
- const update=p=>{material.color.set(p.color);material.roughness=p.roughness;material.metalness=p.metalness;};update(parameters);
- return {material,update,dispose:()=>material.dispose()};
+ const updateReceiver=(target,p)=>{target.color.set(p.color);target.roughness=p.roughness;target.metalness=p.metalness;};
+ const update=p=>updateReceiver(material,p);update(parameters);
+ return {material,update,updateReceiver,dispose:()=>material.dispose()};
 }
 function glazeProgram({base,parameters}){
  const material=new MeshPhysicalNodeMaterial({side:base.side,metalness:0,clearcoat:1,ior:1.47});

@@ -7,7 +7,7 @@ const {Fn,mrt,vec4,vec3,uniform,screenUV,positionView,normalView,positionViewDir
 export default class SceneSurfaceLighting {
   constructor(source,camera,{enabled=true}={}){
     this.source=source;this.camera=camera;this.enabled=uniform(enabled,'bool');
-    this.bindings=new WeakMap();this.materials=new Set();this.capture=null;
+    this.bindings=new WeakMap();this.materials=new Set();this.capture=null;this.ordinaryMRT=null;
     this.proxyRoots=new Set();this.proxyMaterialAdapter=null;
   }
   registerProxyRoot(root){
@@ -62,6 +62,7 @@ export default class SceneSurfaceLighting {
           const texture=pending.capture.value;
           target.textures.push(texture);source._textures.surfaceIrradiance=texture;
           this.capture=source._textureNodes.surfaceIrradiance=pending.capture;
+          this.ordinaryMRT=source.getMRT();
           source.setMRT(pending.outputs);source.needsUpdate=true;
           // Only the output attachment changed. Keep the exact context the
           // prepared render objects used across this version bump.
@@ -94,6 +95,7 @@ export default class SceneSurfaceLighting {
     const value=raw.toVar('flameSurfaceIrradiance');
     this.bindings.set(material,{value,prepare});this.materials.add(material);
     if(!this.capture){
+      this.ordinaryMRT=this.source.getMRT();
       this.attachCapture();
       // Mounting a flame can happen after the ordinary scene has drawn. Its
       // existing target must rebuild its attachment set before the next draw.
@@ -116,7 +118,13 @@ export default class SceneSurfaceLighting {
     // PassNode caches both the attachment and its sampling node by name.
     delete source._textures.surfaceIrradiance;
     delete source._textureNodes.surfaceIrradiance;
-    source.setMRT(mrt(outputs));source.needsUpdate=true;
+    // Returning to the same pass should use the same context across cycles.
+    const ordinary=this.ordinaryMRT;
+    const reuse=ordinary&&Object.keys(ordinary.outputNodes).length===Object.keys(outputs).length&&
+      Object.entries(outputs).every(([key,value])=>ordinary.outputNodes[key]===value);
+    if(ordinary&&!reuse)renderer?.releaseLightingMRT?.(ordinary);
+    source.setMRT(reuse?ordinary:mrt(outputs));source.needsUpdate=true;
+    this.ordinaryMRT=null;
     this.capture=null;
   }
   forMaterial(builder,material,raw){

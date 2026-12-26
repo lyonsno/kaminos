@@ -78,6 +78,14 @@ await WebGPURenderer.prototype.compileAsync.call(renderer,liveScene,new Perspect
 assert.equal(native.lighting.getNode(liveScene),activeLights,'preparation does not replace the active generation');
 candidate.commit();assert.equal(native.lighting.getNode(liveScene),candidate.node);
 
+// A late addition to the lit view only needs its own pair of graphs.
+const visits=[];
+await WebGPURenderer.prototype.compileAsync.call({...renderer,
+ _projectObject(s,c,group,list){list.opaque.push(...objects);},
+ _geometries:{updateForRender(o){visits.push(o.object.id);}},
+},liveScene,new PerspectiveCamera(),null,{lightsNode:candidate.node,prepareOnly:new Set([objects[1]])});
+assert.deepEqual(visits,[1],'unchanged neighbours should not enter incremental compilation');
+
 // Stop at the first cooperative yield after withdrawal, even within a graph.
 // An already submitted pipeline can settle independently and reject safely.
 for(const midBuild of [false,true]){

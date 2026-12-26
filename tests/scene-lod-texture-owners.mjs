@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mountDistributedSceneRadiance} from '../src/scene-hybrid-radiance.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 import {createSceneBurnBody,originalBurnMaterial} from '../src/scene-burn-body.mjs';
-import {cloneSceneRadianceMaterial} from '../src/scene-radiance.mjs';
+import {cloneSceneRadianceMaterial,sceneRadianceMaterialChain,sceneRadianceSourceMaterial} from '../src/scene-radiance.mjs';
 import {createRepetitionView} from '../src/scene-repetition.mjs';
 import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
 import {sceneMaterialPrograms} from '../src/scene-material-programs.mjs';
@@ -71,7 +71,8 @@ test('ordinary repetition copies keep selected maps after actual lighting instal
 
 for(const implementation of ['asset-surface','standard-surface'])test('texture residency preserves source and '+implementation+' map policy during assignment',async()=>{
  const {root,residency,variants}=await fixture(),base=root.children[0].material;
- const entry={id:'asset',object:root},materials=createSceneMaterials({entries:()=>[entry],definitions:sceneMaterialPrograms});
+ const entry={id:'asset',object:root},materials=createSceneMaterials({entries:()=>[entry],definitions:sceneMaterialPrograms,
+  sourceMaterial:sceneRadianceSourceMaterial,materialChain:sceneRadianceMaterialChain});
  const recipe={id:'finish',name:'Finish',implementation,version:1,parameters:{color:'#aa5533',roughness:.23,metalness:.8}};
  try{
   materials.write({recipes:[recipe],bindings:[{objectId:entry.id,slot:'0:0',recipeId:recipe.id}]});
@@ -80,6 +81,15 @@ for(const implementation of ['asset-surface','standard-surface'])test('texture r
   assert.notEqual(base.map,prior,'resident source receives selected maps while a recipe is assigned');
   assert.equal(authored.map,implementation==='asset-surface'?base.map:null,'program map policy survives automatic residency');
   const selected=base.map;
+  const lit=cloneSceneRadianceMaterial(library,authored);
+  const outer=root.children[0].material=cloneSceneRadianceMaterial(library,lit);
+  const edit=materials.read();edit.recipes[0].parameters.roughness=.72;
+  materials.write(edit);
+  assert.ok(root.children[0].material===outer,'editing the finish removed the lighting adapter');
+  for(const layer of [outer,lit,authored]){
+   assert.equal(layer.roughness,.72);
+   assert.ok(layer.map===(implementation==='asset-surface'?selected:null));
+  }
   materials.write({recipes:[recipe],bindings:[]});
   assert.equal(root.children[0].material,base);assert.equal(base.map,selected);
   assert.equal(residency.state(root).displayedSha,variants[0].sha256);

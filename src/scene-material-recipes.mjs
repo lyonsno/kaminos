@@ -71,7 +71,7 @@ function projectSlots(source,derived){
  const sameLayout=source.length===derived.length&&source.every((slot,i)=>slot.key===derived[i].key&&slot.base.name===derived[i].base.name);
  return derived.flatMap((slot,i)=>{const matches=source.filter(s=>s.base.name&&s.base.name===slot.base.name);const match=sameLayout?source[i]:matches.length===1?matches[0]:null;return match?[{slot,source:match}]:[];});
 }
-export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,retainedEntries=()=>[],representations=()=>[],changed=()=>{}}) {
+export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,materialChain=m=>[m],retainedEntries=()=>[],representations=()=>[],changed=()=>{}}) {
  let state={recipes:[],bindings:[]},unsupported=new WeakSet();const active=new Map();
  const registry=new Map(definitions.map(d=>[d.id,d]));
  const key=b=>JSON.stringify([b.objectId,b.slot]);
@@ -125,10 +125,16 @@ export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,re
   for(const [id,runtime]of active)if(staged.get(id)!==runtime)release(runtime);
   for(const {id,entry,slot,recipe} of targets){
    const runtime=staged.get(id);
-   // Keep a mounted receiver through a rename or unrelated edit. Reinstall
-   // on a real program change, or if another owner replaced this slot.
-   if(active.get(id)!==runtime||(!entry.burnable?.enabled&&
-     (updates.has(runtime)||sourceMaterial(slot.material)!==runtime.program.material)))runtime.slot.set(runtime.program.material);
+   const {program}=runtime;
+   if(active.get(id)!==runtime||(!entry.burnable?.enabled&&sourceMaterial(slot.material)!==program.material)){
+    runtime.slot.set(program.material);
+   }else if(!entry.burnable?.enabled&&updates.has(runtime)&&slot.material!==program.material){
+    // Keep illumination and texture residency throughout a finish gesture,
+    // including intermediate adapters that can become visible on teardown.
+    if(program.updateReceiver){
+     for(const layer of materialChain(slot.material))if(layer!==program.material)program.updateReceiver(layer,recipe.parameters);
+    }else runtime.slot.set(program.material);
+   }
    runtime.recipe=recipe;runtime.ownerEntry=entry;
   }
   active.clear();for(const [id,runtime]of staged)active.set(id,runtime);state=next;unsupported=nextUnsupported;changed();
