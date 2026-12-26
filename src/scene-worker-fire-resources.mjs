@@ -528,6 +528,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    if(recoveryState?.water)await waterOperation(context,()=>waterFeature.recover(recoveryState.waterPaused));
    syncTransport();check(context);recoveryState=null;
   },
+  prepareVisibleReceivers(){if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareVisibleReceivers?.();},
   prepareFrame(){syncSources();syncWaterSources();syncTransport();syncWaterPreview();},
   readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||!volume?.isActive()||!ordinary.visible('flame-field')||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},

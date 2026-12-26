@@ -25,7 +25,7 @@ export default class SceneSurfaceLighting {
   // Make the extra attachment with PassNode itself, but on private lists.
   // During preparation the compiler borrows these lists only within each
   // synchronous build slice. A frame always sees the old MRT and materials.
-  prepareBindings(){
+  prepareBindings(renderer){
     const source=this.source,target=source.renderTarget,added=new Set();
     const current=()=>({textures:target.textures,names:source._textures,nodes:source._textureNodes,
       outputs:source.getMRT(),capture:this.capture});
@@ -70,7 +70,10 @@ export default class SceneSurfaceLighting {
       },
       discard:()=>{
         for(const material of added)this.bindings.delete(material);
-        pending?.capture.value.dispose();
+        if(pending){
+          renderer?.releaseLightingMRT?.(pending.outputs);
+          pending.capture.value.dispose();
+        }
       },
     };
   }

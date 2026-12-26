@@ -4,14 +4,19 @@ import {yieldToMain} from '../lib/three.core.js';
 // Match this bundled Three version's PassNode.updateBefore context. Its
 // compileAsync alone carries target/MRT, but omits AO/GI context and draw flags.
 // Held preparation owns submission; live preparation restores draw state at every yield.
-export async function compileSceneLighting(renderer, passes, {candidate=null,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
+export async function compileSceneLighting(renderer, passes, {candidate=null,cancelled,signal,live=false,retryFailed=false,visibility=()=>()=>{},isCurrent=()=>true}={}) {
   const generations=new Map();
   if(live)for(const {scene} of passes)if(!generations.has(scene))generations.set(scene,renderer.beginLightingPreparation(scene));
   if(!live)for(const {scene} of passes)renderer.releaseRetainedLighting?.(scene);
+  let sameView=true;
   const pipelineWork=[],retryPipelines=retryFailed?new Set():null;
   try {
   try {
     for (const pass of passes) {
+      signal?.throwIfAborted();
+      // A camera turn can affect just the receiving pass, even if the view
+      // happens to be back where it started when native work completes.
+      if(candidate&&pass!==passes[0]&&!isCurrent()){sameView=false;break;}
       const {scene,camera}=pass;
       // These passes render inside RenderPipeline's fullscreen draw. Prefer
       // the observed depth for this renderer once the pass has actually run.
@@ -73,16 +78,18 @@ export async function compileSceneLighting(renderer, passes, {candidate=null,liv
       } finally {leave();}
     }
   } finally {
-    // Drain every submitted pass even if a later graph build fails. Driver
-    // completion records are settled promises, so rejection is observed now.
-    const results=await Promise.all(pipelineWork);
+    // The driver owns its issued descriptors. All callbacks are observed
+    // even after cancellation, but only the surviving request awaits them.
+    // Always unwind JS graph setup and restore renderer state first.
+    const submitted=Promise.all(pipelineWork);
+    const results=await (cancelled?Promise.race([submitted,cancelled]):submitted);
     for(const batch of results)for(const result of batch)if(result.status==='rejected')throw result.reason;
   }
   // A newer edit may arrive while native pipelines settle. Its predecessor
   // must never publish a mixture of source and beauty light topologies.
   // Worker frames are synchronous. After the final await this runs between
   // frames, with no opportunity to draw between these two publications.
-  const promote=isCurrent();
+  const promote=sameView&&isCurrent();
   if(promote)candidate?.commit();
   for(const generation of generations.values())promote?generation.commit():generation.discard({resume:candidate?.resumeLights()});
   return promote;

@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 // Expose private classes from the exact bundled engine without copying their logic.
 const bundle=new URL('../lib/three.webgpu.js',import.meta.url);
 const source=(await readFile(bundle,'utf8')).replace(/from '(\.\/[^']+)'/g,(_,path)=>`from '${new URL(path,bundle).href}'`);
-const T=await import(`data:text/javascript;base64,${Buffer.from(source+'\nexport {RenderList as TestRenderList,RenderObjects as TestRenderObjects,NodeManager as TestNodes};').toString('base64')}`);
+const T=await import(`data:text/javascript;base64,${Buffer.from(source+'\nexport {RenderList as TestRenderList,RenderObjects as TestRenderObjects,NodeManager as TestNodes,RenderContexts as TestContexts};').toString('base64')}`);
 const renderer=new T.WebGPURenderer({canvas:{width:1,height:1,style:{},addEventListener(){}}});
 const manager=renderer.lighting,scene=new T.Scene(),camera=new T.PerspectiveCamera();
 const lights=[new T.PointLight(),new T.SpotLight()];
@@ -47,3 +47,29 @@ assert.equal(after.getCacheKey(),depthKey,'depth graph cache identity survives p
 assert(!retired.includes(depth),'promotion must not dispose depth resources');
 manager.finishRender(scene);manager.enabled=true;
 console.log('PASS auxiliary depth resource/cache reuse across lighting promotion');
+
+const {default:SceneSurfaceLighting}=await import('../src/scene-surface-lighting.mjs');
+const sourcePass=T.TSL.pass(scene,camera);
+sourcePass.setMRT(T.TSL.mrt({output:T.TSL.output}));
+const surface=new SceneSurfaceLighting(sourcePass,camera);
+renderer._renderContexts=new T.TestContexts(renderer);
+const contextForPass=()=>renderer._renderContexts.get(sourcePass.renderTarget,sourcePass.getMRT(),1);
+const live=contextForPass();
+for(const accept of [false,false,true]){
+ const bindings=surface.prepareBindings(renderer);
+ bindings.bind(new T.MeshStandardNodeMaterial(),T.TSL.vec3(1));
+ const leave=bindings.enter();
+ const prepared=contextForPass();
+ prepared.textures=sourcePass.renderTarget.textures;
+ leave();
+ assert.equal(contextForPass(),live);
+ if(accept){
+  bindings.commit();
+  assert.equal(contextForPass(),prepared);
+ }else{
+  bindings.discard();
+  assert.equal(surface.state().materials,0);
+  assert.deepEqual(Object.values(renderer._renderContexts._renderContexts).map(c=>c.id),[live.id],
+   'discarded capture left its MRT in the renderer context cache');
+ }
+}

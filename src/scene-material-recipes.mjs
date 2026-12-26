@@ -133,7 +133,29 @@ export function createSceneMaterials({entries,definitions,retainedEntries=()=>[]
   bindings:id=>copy(state.bindings.filter(b=>b.objectId===id).map(({objectId,...binding})=>binding)),
   restoreBindings(entry,bindings=[]){write({...state,bindings:[...state.bindings.filter(b=>b.objectId!==entry.id),...bindings.map(b=>({...b,objectId:entry.id}))]});},
   document(){const ids=new Set(entries().map(e=>e.id));return {recipes:copy(state.recipes),bindings:copy(state.bindings.filter(b=>ids.has(b.objectId)))};},
-  withSource(object,action){const owned=[...active.values()].filter(r=>r.owner===object);for(const r of owned)r.slot.set(r.base);try{return action();}finally{for(const r of owned)r.slot.set(r.program.material);}},
+  withSource(object,action){
+   // Preserve live adapters (including flame receivers) across read-only
+   // snapshots. Copy arrays before writing to slots shared with adapters.
+   const saved=new Map();
+   try{
+    for(const {owner,slot,base} of active.values())if(owner===object){
+     const {mesh}=slot;
+     if(!saved.has(mesh)){
+      const original=mesh.userData?.kaminosOriginalMaterial;
+      saved.set(mesh,{material:mesh.material,original});
+      if(Array.isArray(mesh.material))mesh.material=mesh.material.slice();
+      if(Array.isArray(original))mesh.userData.kaminosOriginalMaterial=original.slice();
+     }
+     slot.set(base);
+    }
+    return action();
+   }finally{
+    for(const [mesh,{material,original}] of saved){
+     mesh.material=material;
+     if(original)mesh.userData.kaminosOriginalMaterial=original;
+    }
+   }
+  },
   releaseObject(object){for(const [id,runtime]of active)if(runtime.owner===object||runtime.slot.mesh===object||isWithin(runtime.slot.mesh,object)){release(runtime);active.delete(id);}},
   clear(){for(const runtime of active.values())release(runtime);active.clear();state={recipes:[],bindings:[]};unsupported=new WeakSet();},
  };

@@ -160,25 +160,36 @@ export function createSceneWorkerSceneResources(context){
     // Share renderer serialization with ordinary edits, without inheriting
     // their draw hold or failure state. A failed candidate owns no live inputs.
     const target=renderer(),device=readSharedGpu()?.device;
+    const lifetime=new AbortController();
     let staging=null;
-    function stageReceivers(build,wanted){
-     const active=()=>lightingPreparation===owner&&!retiring&&(!presentationHeld||presentationRestored)
+    function stageReceivers(build,wanted,demand){
+     const signal=AbortSignal.any([demand,lifetime.signal]);
+     const cancelled=new Promise(resolve=>signal.addEventListener('abort',()=>resolve([]),{once:true}));
+     const active=()=>!signal.aborted&&lightingPreparation===owner&&!retiring&&(!presentationHeld||presentationRestored)
       &&renderer()===target&&!target._isDeviceLost&&readSharedGpu()?.device===device&&wanted();
-     const task=preparation.withRenderer(async()=>{
+     // Resolve the displayed detail before cloning. Loading it inside the
+     // renderer lock would serialize unrelated lighting changes behind I/O.
+     const inView=run=>withViewportVisibility(workingScene.objects,visible,()=>beautyLods.withFrame(camera,frameOptions(),run));
+     const task=(async()=>{
       if(!active())return true;
-      const passes=preparePasses(),{revision}=preparation.state(),candidate=build();
-      candidate.resumeLights=()=>revision===preparation.state().revision;
-      const current=()=>active()&&candidate.resumeLights()
-       &&preparePasses().every((pass,i)=>pass===passes[i])&&candidate.matches();
-      let promoted=false;
-      try{
-       promoted=await compileLive(passes,{candidate,isCurrent:current,retryFailed:true});
-       return promoted||!active();
-      }catch(error){
-       if(current())throw error;
-       return !active();
-      }finally{if(!promoted)candidate.discard();}
-     });
+      await Promise.race([beautyLods.prepareFrame(camera,frameOptions()),cancelled]);
+      if(!active())return true;
+      return preparation.withRenderer(async()=>{
+       if(!active())return true;
+       const passes=preparePasses(),{revision}=preparation.state(),candidate=inView(()=>build());
+       candidate.resumeLights=()=>revision===preparation.state().revision;
+       const current=()=>active()&&candidate.resumeLights()
+        &&preparePasses().every((pass,i)=>pass===passes[i])&&inView(()=>candidate.matches());
+       let promoted=false;
+       try{
+        promoted=await compileLive(passes,{candidate,isCurrent:current,retryFailed:true,cancelled,signal});
+        return promoted||!active();
+       }catch(error){
+        if(current())throw error;
+        return !active();
+       }finally{if(!promoted)candidate.discard();}
+      });
+     })();
      staging=task.catch(()=>{});
      return task;
     }
@@ -190,6 +201,7 @@ export function createSceneWorkerSceneResources(context){
     const owner=Object.freeze({state:preparation.state,
      async whenIdle(){try{await preparation.whenIdle();}finally{await staging;}},
      stageReceivers:target.beginLightingPreparation?stageReceivers:undefined,
+     cancelStaging:()=>lifetime.abort(),
      request(change){admitPreparation();return preparation.request(change);},
      retry(){admitPreparation();return preparation.retry();},
      withRenderer(operation){admitPreparation();return preparation.withRenderer(()=>{admitPreparation();return operation();});},
@@ -368,7 +380,10 @@ export function createSceneWorkerSceneResources(context){
      readResources:()=>({...domains.readDrawResources(),...output,renderer:renderer(),renderPipeline:lighting().renderPipeline,sceneBeautyLods:beautyLods,transportFrame:frames.composition.transportFrame}),
      operations:{...domains.drawOperations,beforeDraw:t=>{selection.suspend(!editorDisplay.overlays||!editorDisplay.outlines);selection.update(workingScene.objects.filter(e=>workingScene.selection.ids.includes(e.id)&&visible(e.id)),[workingScene.selection.activeId]);domains.drawOperations.beforeDraw(t);},
       readPhysicalCamera:()=>domains.drawOperations.readPhysicalCamera?.(),applyCamera:applySceneEmissiveCamera,planFrame:now=>frames.planFrame(now),
-      withBeautyFrame:(options,run)=>withViewportVisibility(workingScene.objects,visible,()=>beautyLods.withFrame(camera,options,()=>shading.renderWith(workingScene.objects.map(e=>e.object),editorDisplay.shading,run)))},
+      withBeautyFrame:(options,run)=>withViewportVisibility(workingScene.objects,visible,()=>beautyLods.withFrame(camera,options,()=>{
+       domains.prepareVisibleReceivers?.();
+       return shading.renderWith(workingScene.objects.map(e=>e.object),editorDisplay.shading,run);
+      }))},
      onCameraStatus:value=>report(frameContext,{cameraStatus:value}),onWaterFrame:value=>domains.onWaterFrame?.(value),onWaterError:(error,fallback)=>required(domains.onWaterError,'water failure handling')(error,fallback),
      afterDraw:(receipt,now)=>{frameCount++;domains.afterDraw?.(receipt,now);}});
     commandMap=mergeCommands(authoring.asyncCommands,{...document.commands,
@@ -395,6 +410,7 @@ export function createSceneWorkerSceneResources(context){
   stopRendererResources(){
    // Synchronous loss fence only. The root retires volume/model/device owners.
    presentationHeld=true;presentationRestored=false;attached=false;volume=null;
+   lightingPreparation?.cancelStaging();
    appearance?.environment.invalidateResources();frames?.setForegroundServiceActive(false);
   },
   async releaseRendererPresentation(ctx){
@@ -436,7 +452,7 @@ export function createSceneWorkerSceneResources(context){
   },
   applyFrameInputs(input,ctx){current(ctx);if(!attached||presentationHeld)throw Error('Ordinary scene is not attached');frameContext=ctx;domains.applyFrameInputs?.(input,ctx);},
   async retire(ctx){
-   required(ctx?.assertCurrent,'retirement context');ctx.assertCurrent();retiring=true;attached=false;
+   required(ctx?.assertCurrent,'retirement context');ctx.assertCurrent();retiring=true;attached=false;lightingPreparation?.cancelStaging();
    if(domains&&!domainRetired){await domains.retire(ctx);domainRetired=true;}
    if(lightingPreparation){try{await lightingPreparation.whenIdle();}catch(error){if(!lightingPreparation.state().error)throw error;}await queue()?.onSubmittedWorkDone();}
    if(!rootsRetired){
