@@ -137,8 +137,11 @@ export function prepareWalkingPlacement(inputs,areas,getGuide){
  const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide}):null;
  const authoredPlacement=()=>liveRoot?liveRoot.sync():placement;
  const authoredTransform=()=>transformOf(authoredPlacement());
- for(const area of areas)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement:authoredPlacement()});
- return {placement,liveRoot,authoredPlacement,authoredTransform};
+ function checkAreas(transforms){
+  for(const area of transforms)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement:authoredPlacement()});
+ }
+ checkAreas(areas);
+ return {placement,liveRoot,authoredPlacement,authoredTransform,checkAreas};
 }
 
 // Open and direct construction must agree before the current scene is removed.
@@ -183,6 +186,9 @@ function startJourney(makeWander,adapter,area,point,sample,seed=1){
 }
 export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false}={}){
  const setup=await loadWalkingSetup(recipe,loadSources,sharedZones);
+ return checkWalkingStart(recipe,setup,initialZone,autoWander);
+}
+function checkWalkingStart(recipe,setup,initialZone,autoWander){
  const {data:loaded,adapter:check,walking,wander,heldWander}=setup;
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  if(recipe.sample!==undefined)check.frame(recipe.sample);
@@ -211,10 +217,16 @@ export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySource
  return loaded;
 }
 
-export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
+export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,replacing=false,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
  let pathGuide;
  const setup=await loadWalkingSetup(inputs,loadSources,!!zoneProvider,()=>pathGuide);
+ if(replacing&&zoneProvider){
+  // Use the loaded take and current places before registering an incoming body.
+  const areas=zoneProvider.roots().map(zone=>transformOf(zone.root));
+  setup.checkAreas(areas);
+  checkWalkingStart(inputs,setup,areas[0],zoneProvider.autoWander);
+ }
  const {choices,data,placement,liveRoot,authoredPlacement,authoredTransform,opening,openingId,journey}=setup;
  const document=host.controls.document;
  let workspace=null,assigned=null,previewOrigin=null;
@@ -290,7 +302,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   const disk=new THREE.Mesh(new THREE.CircleGeometry(1,64).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x4bc9d8,side:THREE.DoubleSide,transparent:true,opacity:.09,depthWrite:false}));
   const edge=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({length:64},(_,i)=>new THREE.Vector3(Math.cos(i/64*Math.PI*2),.002,Math.sin(i/64*Math.PI*2)))),new THREE.LineBasicMaterial({color:0x55cbd7}));areaRoot.add(disk,edge);
   if(!transform){placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
-  areaAsset=await session.attach(areaRoot,{owned:true,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
+  areaAsset=await session.attach(areaRoot,{owned:true,activate:!replacing,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
  }
  function syncArea(){
   if(chosenInputs.grounded_walk===true&&(wander||heldWander)){
@@ -476,7 +488,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    lightTimer=setInterval(senseLight,250);
   }
   placement.name=inputs.label??'Creature';
-  asset=await session.attach(placement,{owned:true,metadata:{fileName:placement.name,source:inputs.case,label:placement.name}});
+  asset=await session.attach(placement,{owned:true,activate:!replacing,metadata:{fileName:placement.name,source:inputs.case,label:placement.name}});
   reachEdit=registerLimbAttachmentReach({edits:document.defaultView?.kaminosSceneEdits,runtime,changed(){chosenInputs={...chosenInputs,limb_attachment_reach:runtime.read().binding.limbAttachmentReach};session.redraw();host.scene.refreshPresentation?.(asset);refresh();}});
   player=makePlayer();
   if(encounterContext)releaseEncounter=encounterContext.register(contactState);
@@ -510,7 +522,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const previous=toggle.checked;toggle.checked=inputs.gizmos;toggle.dispatchEvent(new Event('change'));
    restoreGizmos=()=>{if(toggle.checked===inputs.gizmos){toggle.checked=previous;toggle.dispatchEvent(new Event('change'));}};
   }
-  globalThis.window?.selectSceneObject?.(asset.id);
+  if(!replacing)globalThis.window?.selectSceneObject?.(asset.id);
   const active=()=>{if(disposed)throw Error('Walking creature experiment is disposed');if(!placement.parent)throw Error('Walking creature has been removed');};
   const operation=(name,action)=>input=>{
    active();record({kind:`walking.${name}`,phase:'requested',requested:input??null});

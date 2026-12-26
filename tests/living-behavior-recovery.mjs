@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import * as api from '../experiments/creature-motion/living-scene.experiment.mjs';
 import {installOwnerExperimentEntry} from '../src/owner-experiment-entry.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
+import {registerAuthoredSceneObject} from '../src/scene-authored-runtime.mjs';
+import {createWorkbenchSceneHost} from '../src/workbench-scene-host.mjs';
 import {createHash} from 'node:crypto';
 import {prepareTorso} from '../experiments/creature-flesh/torso.mjs';
 class Element{constructor(){this.children=[];this.style={};this.nodes=new Map();}append(...x){this.children.push(...x);}prepend(...x){this.children.unshift(...x);}setAttribute(){}remove(){}addEventListener(){}replaceChildren(...x){this.children=x;}querySelector(key){if(!this.nodes.has(key))this.nodes.set(key,new Element());return this.nodes.get(key);}}
@@ -12,7 +16,7 @@ function fixture(){const scene=new THREE.Scene(),callbacks=new Set(),document={c
  const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I,tail:[0,1,0]}],transform={position:[0,0,0],quaternion:[0,0,0,1],scale:[1,1,1]};
  const data={manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:{frames:3,joints:1,skeleton:{fps:30,jointNames:['pelvis'],parents:[-1]},positions:[0,.2,0,0,.2,1,0,.2,2],localRotations:[1,0,0,0,1,0,0,0,1,0,0,0]},source:{motionSha256:'a'.repeat(64),frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}};
  const setup={running:false,zones:[{id:'yard',label:'Yard',transform:{...transform,scale:[4,1,4]}}],actors:[{id:'one',label:'One',active:true,places:[{zoneId:'yard',enabled:true,preference:1}],creature:{case:'skin',case_sha256:'c'.repeat(64),motion:'motion',motion_sha256:'a'.repeat(64),frame:'frame',frame_sha256:'b'.repeat(64),blend_frames:0,transform,action:'wander',play:false}}]};
- return {host,scene,callbacks,document,setup,data,deps:{loadSources:async()=>data}};
+ return {host,scene,callbacks,document,setup,data,attachmentCount:()=>serial,deps:{loadSources:async()=>data}};
 }
 for(const variant of ['disabled','empty','zero'])test('held '+variant+' places survive actual reconstruction and release',async()=>{const f=fixture();let room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);try{
  await room.operations.setRunning({running:true});for(const fn of f.callbacks)fn({deltaSeconds:.1});await room.operations.setRunning({running:false});const prior=room.read().actors[0].state;
@@ -129,14 +133,16 @@ test('Open keeps the current room when the fresh grounded action needs legs the 
 
 
 test('A running room keeps its actor when the replacement cannot start Wander',async t=>{
- const {entry,setup,scene,callbacks}=await mountedRoom(t);
+ const {entry,setup,scene,callbacks,attachmentCount}=await mountedRoom(t);
  const preview={...setup.actors[0].creature,action:'preview'};
  const unsupported={...preview,grounded_walk:true,grounded_ground_height:0};
  const replace=creature=>entry.invoke('replace',{id:'one',creature});
  await entry.invoke('setRunning',{running:true});
  const before=await entry.read(),saved=await entry.invoke('saveSetup');
  assert.equal(before.actors[0].state.action.kind,'wander');
+ const count=attachmentCount();
  await assert.rejects(replace(unsupported),/four named two-segment leg chains/);
+ assert.equal(attachmentCount(),count,'A rejected body can steal selection as soon as it is attached');
  assert.equal((await entry.read()).actors[0].state.host.id,before.actors[0].state.host.id);
  assert.deepEqual(await entry.invoke('saveSetup'),saved);
  assert.equal(scene.children.length,2);
@@ -145,6 +151,7 @@ test('A running room keeps its actor when the replacement cannot start Wander',a
  const actor=async()=>(await entry.read()).actors[0].state;
  assert.ok((await actor()).action.motion.elapsed>before.actors[0].state.action.motion.elapsed);
  await replace(preview);
+ assert.equal(attachmentCount(),count+1);
  assert.equal((await actor()).action.kind,'wander');
  assert.equal(callbacks.size,1);
  await entry.invoke('setPreview',{id:'one',preview:true});
@@ -154,7 +161,7 @@ test('A running room keeps its actor when the replacement cannot start Wander',a
 });
 
 test('Replacement checks every enabled live place in the incoming frame',async t=>{
- const {entry,setup,scene}=await mountedRoom(t);
+ const {entry,setup,scene,attachmentCount}=await mountedRoom(t);
  const rotate=x=>new THREE.Quaternion().setFromEuler(new THREE.Euler(x,0,0)).toArray();
  const field={id:'slope',label:'Slope',transform:structuredClone(setup.zones[0].transform)};
  await entry.invoke('addZone',{actorId:'one',spec:field});
@@ -163,6 +170,49 @@ test('Replacement checks every enabled live place in the incoming frame',async t
  const before=await entry.invoke('saveSetup'),creature=structuredClone(setup.actors[0].creature);
  creature.action='preview';
  creature.transform.quaternion=rotate(-Math.PI/4);
+ const count=attachmentCount();
  await assert.rejects(entry.invoke('replace',{id:'one',creature}),/collapsed projected footprint/);
+ assert.equal(attachmentCount(),count,'A rejected field should be detected before displaying the incoming actor');
  assert.deepEqual(await entry.invoke('saveSetup'),before);
+});
+
+test('A replacement cannot take the current selection until it succeeds',async t=>{
+ const f=fixture(),working=createWorkingScene(),prior=globalThis.window;
+ const membership=createSceneMembershipOperations({scene:working,roots:{detach:entry=>entry.object.removeFromParent(),dispose(){}}});
+ let serial=0,fail=false,intervene;
+ const selected=id=>working.select([id],id);
+ globalThis.window={selectSceneObject:selected};
+ t.after(()=>{if(prior===undefined)delete globalThis.window;else globalThis.window=prior;});
+ f.host.scene={...createWorkbenchSceneHost({
+  scene:f.scene,camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},
+  findObject:root=>working.findRoot(root),removeObject:handle=>membership.removeOwned(handle),redraw(){},onFrame:()=>()=>{},
+  registerObject(root,metadata,options){
+   intervene?.();
+   return registerAuthoredSceneObject(root,metadata,{createId:()=>'actor-'+(++serial),membership:()=>membership},options);
+  },
+ }),refreshPresentation(){if(fail)throw Error('Presentation failed after registration');}};
+ const room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);
+ t.after(()=>room.dispose());
+ const {duplicate,select,replace,saveSetup}=room.operations;
+ await duplicate({id:'one'});
+ const original=select({id:'one'}).host.id,zone=room.read().zones[0].hostId;
+ const saved=saveSetup(),change=()=>replace({id:'one',creature:f.setup.actors[0].creature});
+ assert.equal(working.activeObjectId,original);
+ fail=true;
+ await assert.rejects(change(),/Presentation failed after registration/);
+ assert.equal(working.activeObjectId,original);
+ assert.deepEqual(saveSetup(),saved);
+ // A selection change while the incoming actor loads belongs to the author.
+ intervene=()=>selected(zone);
+ await assert.rejects(change(),/Presentation failed after registration/);
+ assert.equal(working.activeObjectId,zone);
+ assert.deepEqual(saveSetup(),saved);
+ assert.equal(working.objects.length,3);
+ fail=false;intervene=null;
+ select({id:'one'});
+ await change();
+ const next=room.read().actors[0].state.host.id;
+ assert.notEqual(next,original);
+ assert.equal(working.activeObjectId,next);
+ assert.equal(working.objects.length,3);
 });

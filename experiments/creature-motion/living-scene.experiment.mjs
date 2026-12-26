@@ -126,7 +126,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  }
  const serialEdit=fn=>{const operation=tail.then(()=>{active();return fn();});tail=operation.catch(()=>{});return operation;};
  function read(){active();return {schema:'kaminos.living-scene.v1',encounters:encounters?.read()??null,...(authored?{running,zones:[...zones.values()].map(zoneRead)}:{}),actors:[...actors.values()].map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,places:structuredClone(row.places),behavior:behavior(row)}:{}),state:row.entry.read()})),recipe:{...structuredClone(inputs),...(encounters?{encounters:{avoidance:encounters.read().avoidance,response:encounters.read().response}}:{}),...(authored?{running,zones:[...zones.values()].filter(row=>row.root.parent).map(row=>{const {hostId,mounted,...spec}=zoneRead(row);return spec;})}:{}),actors:[...actors.values()].filter(row=>row.entry.read().playback.status!=='removed').map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,preview:row.preview,places:structuredClone(row.places)}:{}),creature:row.entry.read().recipe}))}};}
- async function construct(spec){
+ async function construct(spec,{replacing=false}={}){
   checkActor(spec);if(pending.has(spec.id))throw Error(`Actor is being constructed: ${spec.id}`);
   const row={id:spec.id,label:spec.label,entry:null,mounted:null,active:spec.active??true,preview:spec.preview??false,places:authored?checkPlaces(spec.places??[],new Set(zones.keys())):[]};
   pending.add(spec.id);
@@ -144,8 +144,8 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };
-  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row)},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
-  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,encounterContext:encounters?.actor(spec.id)});active();return row;}
+  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row),autoWander:startsWander(running,row,row.places.some(usesZone))},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
+  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,replacing,encounterContext:encounters?.actor(spec.id)});active();return row;}
   catch(error){await row.entry?.dispose();throw error;}finally{pending.delete(spec.id);}
  }
  function seat(row){
@@ -189,15 +189,13 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   remove:({id}={})=>serialEdit(()=>remove(id)),
   replace:({id,creature}={})=>serialEdit(async()=>{
    const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
-   const next=await construct(spec);
+   const next=await construct(spec,{replacing:true});
    try{
-    if(authored){
-     // Validate the live places, including edits since Open, then let the
-     // actual controller start while the previous actor is still recoverable.
-     prepareWalkingPlacement(roomCreature(inputs,spec),liveZones(next).map(zone=>transformOf(zone.root)));
-     await applyGate(next);
-    }
+    if(authored)await applyGate(next);
     seat(next);
+    // Only an accepted replacement may take focus. A rejected one leaves
+    // even a selection made during the load untouched.
+    globalThis.window?.selectSceneObject?.(next.entry.read().host.id);
    }catch(error){await next.entry.dispose();throw error;}
    await old.entry.dispose();actors.set(id,next);refreshAll();return read();
   }),
