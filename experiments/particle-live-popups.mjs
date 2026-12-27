@@ -156,7 +156,8 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
     button.style.opacity=view>=3&&view!==i+3?'.54':'1';
    });
    note.textContent=view===0?'':view===2?(!grid?'No persistent grid. Enable Transfer spent smoke.':
-     grid.transferring?'Pings mark cells receiving material in the last step. Pause to hold them.':'Intake is off. Stored soot still drifts.'):
+     (grid.transferring?'Pings mark cells receiving material in the last step. Pause to hold them.':'Intake is off. Stored soot still drifts.')+
+     ' Blue shows peak stored soot per pixel, half bright at 0.01.'):
      (view>=3?'One band. Click it again for all. ':'Hottest center per pixel. Click a band to isolate it. ')+
      (axis.basis==='heat'?'Colors follow the heat axis.':'Heat range 0–'+value(5)+'. Choose Carried heat on the horizontal axis to align the curves.');
   };

@@ -622,6 +622,23 @@ test('pure emission trails submit no covered fragments in the separate current-s
  });
 });
 
+test('carried heat follows the viewing camera when the optical frame stays pinned',async()=>{
+ const vp=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],inverse=vp.slice();
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  const rows=new Float32Array(16*16);rows.set([0,0,0,.4,.1,0,0,1,-.2,.2,1,.1,0,0,0,0]);
+  setMaterial(()=>[0,.35,.4,1]);seed(rows);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,coverage:{basis:'heat',heatMax:1},carrierView:1,lockIntegrationView:true};
+  const marker=pixels=>pixels.findIndex((v,i)=>!(i%4)&&v===67&&pixels[i+1]===143&&pixels[i+2]===196);
+  const before=marker(await draw(0,cfg)),records=(await owner.sample()).records;
+  assert.ok(before>=0);
+  vp[12]=.5;inverse[12]=-.5;
+  const moved=marker(await draw(0,cfg));
+  assert.equal(owner.read().opticalView.viewProj[12],0,'integration stays pinned');
+  assert.deepEqual((await owner.sample()).records,records);
+  assert.equal(moved,before+8*4,'half an NDC unit moves a heat marker eight pixels');
+ },{outputSize:32,vp,inverse}));
+});
+
 test('live carrier inspection shows hottest centers, isolated bands and only actual incoming soot, without changing material',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   const rows=new Float32Array(16*16);
@@ -649,8 +666,13 @@ test('live carrier inspection shows hottest centers, isolated bands and only act
   assert.equal(ping(await draw(1,grid)),true,'pause keeps last transfer');
   assert.equal((await owner.smokeSnapshot()).soot,total);
   assert.equal(ping(await draw(1,{...grid,smokeHandoff:0})),false,'no stale pings while disabled');
-  assert.equal(ping(await draw(2,grid)),false,'retained grid is distinct from arrivals');
-  assert.ok((await owner.smokeSnapshot()).soot>0);
+  const stored=await draw(2,grid);
+  assert.equal(ping(stored),false,'retained grid is distinct from arrivals');
+  const peak=Math.max(...(await owner.smokeSnapshot()).records.filter((_,i)=>i%4===0));
+  assert.ok(peak>0);
+  const blue=Math.max(...stored.filter((_,i)=>i%4===2));
+  const expected=Math.round(10+229*peak/(.01+peak));
+  assert.ok(Math.abs(blue-expected)<=1,`stored soot at ${peak} should reach blue ${expected}, saw ${blue}`);
  },{outputSize:32}));
 });
 
