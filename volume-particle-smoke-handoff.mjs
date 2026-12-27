@@ -155,12 +155,15 @@ export function createSmokeHandoff(device,declarations){
     run('resizeSmoke',[3,4,6,9],count,null,{3:previous.cells,4:cells,6:params,9:previous.params});
     pending.push(...Object.values(previous));retire();
    }
+   // Keep the last simulated step while paused. Never show old transfers
+   // after disabling intake, including a disable/re-enable on a held frame.
+   if(!s.smokeHandoff&&last?.transferring)encoder.clearBuffer(additions);
    if(dt>0){
     run('advectSmoke',[1,2,3,4,6],count,'smokeAdvect');
     if(s.smokeHandoff){encoder.clearBuffer(additions);run('transferSmoke',[0,1,5,6,7,8,10],slots,'smokeTransfer');run('mergeSmoke',[4,5,6],count,'smokeMerge');}
     [cells,spare]=[spare,cells];
    }
-   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80+progress.size,buffer:cells,params,transferring:!!s.smokeHandoff,measure:'reference XY optical-area volume',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
+   last={shape:[...shape],count,cellVolume:volume,bytes:bytes*3+80+progress.size,buffer:cells,params,additions,transferring:!!s.smokeHandoff,measure:'reference XY optical-area volume',advection:'passive midpoint backtrace; open boundary; no solver feedback'};return last;
   },
   async snapshot(){
    if(!last)return {active:false,soot:0,heat:0};

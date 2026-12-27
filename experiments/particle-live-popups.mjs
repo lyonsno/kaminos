@@ -1,9 +1,10 @@
+import {HEAT_BANDS,SOOT_PING,HEAT_PING} from '../volume-particle-inspector.mjs';
 import {bindParticleNumber} from '../particle-number-control.mjs';
 
 const SVG='http://www.w3.org/2000/svg';
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 
-export function mountParticleLivePopups({document,root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
+export function mountParticleLivePopups({document,root,particleQualityHost,controls,readCoverage,coverageHistory,readSupport,readSmokeAvailable,readCarrierView,setCarrierView,readSmokeGrid,readLighting,setLighting,edits=document.defaultView.kaminosSceneEdits}){
  const win=document.defaultView;
  const create=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
  const cleanups=[];
@@ -115,6 +116,51 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
  smokeFields.style.cssText='margin:10px 0 16px;padding:3px 10px 8px;min-width:0;border:1px solid #506171;border-radius:5px';
  smokeStatus.style.cssText='color:#b4cddd;margin:.5em 0';smokeStatus.setAttribute('role','status');
  smokeFields.append(create('legend','Drifting smoke footprint'),smokeStatus);
+ let syncInspector=()=>{};
+ if(setCarrierView){
+  const mode=create('select'),strip=create('div'),note=create('div'),gridKey=create('div');
+  for(const [i,name] of ['Normal optical','Carried heat','Smoke arrivals'].entries()){
+   const option=create('option',name);option.value=String(i);mode.append(option);
+  }
+  const choose=value=>{try{setCarrierView(value);curveError.hidden=true;}catch(e){curveFailed(e);}syncInspector();};
+  mode.addEventListener('change',()=>choose(Number(mode.value)));
+  note.style.cssText='font-size:12px;line-height:1.45;color:#b4cddd';
+  strip.style.cssText='margin:6px 2.42%;gap:2px;grid-template-columns:repeat(5,1fr)';
+  const bands=HEAT_BANDS.map((color,i)=>{
+   const button=create('button');button.type='button';
+   button.style.cssText='min-width:0;height:25px;padding:0;border:0;background:'+color+';color:'+(i<2?'#fff':'#101820')+';font:bold 11px ui-monospace,monospace';
+   button.addEventListener('click',()=>choose(readCarrierView()===i+3?1:i+3));
+   strip.append(button);return button;
+  });
+  for(const [name,color] of [['New soot',SOOT_PING],['Heat only',HEAT_PING],['Stored soot','#7bcbef']]){
+   const item=create('span','● '+name);item.style.color=color;gridKey.append(item);
+  }
+  gridKey.style.cssText='font-size:12px;justify-content:space-between;margin:6px 0';
+  coverageBody.append(row('Particle view',mode).label,strip,gridKey,note);
+  let lastKey='';
+  syncInspector=()=>{
+   const view=readCarrierView(),grid=view===2?readSmokeGrid():null,axis=current();
+   const key=[view,grid?.transferring,axis.heatMax,axis.basis].join('/');
+   mode.value=String(view>=3?1:view);
+   if(key===lastKey)return;
+   lastKey=key;
+   strip.style.display=view===1||view>=3?'grid':'none';
+   gridKey.style.display=view===2&&grid?'flex':'none';
+   const value=i=>String(Number((axis.heatMax*i/5).toPrecision(3)));
+   bands.forEach((button,i)=>{
+    button.textContent=i===4?'>'+value(i):'≤'+value(i+1);
+    button.title='Isolate heat '+(i?'above '+value(i):'from zero')+(i===4?'':' through '+value(i+1));
+    button.setAttribute('aria-label',button.title);
+    button.setAttribute('aria-pressed',String(view===i+3));
+    button.style.outline=view===i+3?'2px solid white':'';
+    button.style.opacity=view>=3&&view!==i+3?'.54':'1';
+   });
+   note.textContent=view===0?'':view===2?(!grid?'No persistent grid. Enable Transfer spent smoke.':
+     grid.transferring?'Pings mark cells receiving material in the last step. Pause to hold them.':'Intake is off. Stored soot still drifts.'):
+     (view>=3?'One band. Click it again for all. ':'Hottest center per pixel. Click a band to isolate it. ')+
+     (axis.basis==='heat'?'Colors follow the heat axis.':'Heat range 0–'+value(5)+'. Choose Carried heat on the horizontal axis to align the curves.');
+  };
+ }
  coverageBody.append(curveError,basisRow.label,heatRow.label,basisNote,create('p','Grab a point to move it, or click the graph to add one. Use Delete or Remove point to remove a selected interior point. 1× keeps the existing value.'));
 
  let draft=null,pending=0,gesture=null;
@@ -235,6 +281,10 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
    const points=current()[kind];if(chosen>=points.length)chosen=null;
    remove.disabled=chosen===null||chosen===0||chosen===points.length-1;
    const limit=drag?.limit??Math.ceil(points.reduce((limit,p)=>Math.max(limit,p[1]),2));
+   if(setCarrierView&&current().basis==='heat'){
+    const colors=HEAT_BANDS.map((c,i)=>c+'55 '+(100*px(i/5)/330)+'% '+(100*px((i+1)/5)/330)+'%');
+    chart.style.backgroundImage='linear-gradient(to right,'+colors.join(',')+')';
+   }else chart.style.backgroundImage='';
    grid.setAttribute('d','M 8 8 V 88 H 322 M 8 '+py(1,limit)+' H 322 M 165 8 V 88');
    line.setAttribute('points',points.map(([x,y])=>px(x)+','+py(y,limit)).join(' '));
    const nodes=points.map(([x,y],i)=>{const dot=document.createElementNS(SVG,'circle');
@@ -303,6 +353,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
  }
  coverageBody.append(smokeFields);
  function redraw(){
+  syncInspector();
   basis.value=current().basis;
   heatRow.label.hidden=basis.value!=='heat';
   heatRow.label.style.display=heatRow.label.hidden?'none':'grid';
@@ -313,6 +364,7 @@ export function mountParticleLivePopups({document,root,particleQualityHost,contr
  let last=0,lastCoverage=null,lastSupport='';
  function sync(force=false,search=false){
   if(search||!cover.panel.hidden||(inline&&(force||inline.isConnected&&inline.open&&!inline.closest('[hidden]')))){
+   syncInspector();
    const coverage=readCoverage(),changed=lastCoverage!==coverage;
    if(changed){lastCoverage=coverage;redraw();}
    const smokeAvailable=readSmokeAvailable(),smokeNote=smokeAvailable?'Strong extinction and weak emission. Age eases in the spread. 1× off.':'Available with emitter births in the normal optical view.';

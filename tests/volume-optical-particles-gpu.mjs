@@ -622,6 +622,38 @@ test('pure emission trails submit no covered fragments in the separate current-s
  });
 });
 
+test('live carrier inspection shows hottest centers, isolated bands and only actual incoming soot, without changing material',async()=>{
+ await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
+  const rows=new Float32Array(16*16);
+  rows.set([0,0,0,.4,0,0,0,1,-.2,.2,1,.1,0,0,0,0]);
+  const cfg={acquisitionMode:1,capacity:16,depthMode:1,smokeHandoff:1,smokeGridWidth:4,smokeHandoffAge:1,smokeHandoffHeat:.5,
+   reactionEnabled:false,transportEnabled:false,coverage:{basis:'heat',heatMax:1}};
+  const has=(pixels,r,g,b)=>pixels.some((v,i)=>!(i%4)&&v===r&&pixels[i+1]===g&&pixels[i+2]===b&&pixels[i+3]===255);
+  setMaterial(()=>[0,.35,.4,1]);seed(rows);
+  const optical=await draw(0,cfg),initial=(await owner.sample()).records;
+  assert.ok(initial[21]>.2&&initial[21]<.4,'seed in second heat band');
+  const map=await draw(0,{...cfg,carrierView:1});
+  assert.ok(has(map,67,143,196),'second band at heat .35');
+  assert.ok(!has(await draw(0,{...cfg,carrierView:3}),67,143,196),'isolate lower band');
+  assert.ok(has(await draw(0,{...cfg,carrierView:4}),67,143,196),'second band only');
+  assert.ok(has(await draw(0,{...cfg,carrierView:1,coverage:{basis:'heat',heatMax:.4}}),255,250,223),'follows the accepted heat axis');
+  assert.deepEqual((await owner.sample()).records,initial);
+  assert.deepEqual(await draw(0,cfg),optical);
+  const grid={...cfg,carrierView:2,birthsEnabled:false};
+  const ping=p=>has(p,255,193,82);
+  assert.equal(ping(await draw(0,grid)),false);
+  setMaterial(()=>[0,0,.4,1]);seed(rows);await draw(0,cfg);
+  assert.equal(ping(await draw(1,grid)),true,'new deposits ping');
+  const total=(await owner.smokeSnapshot()).soot;
+  assert.ok(total>0);
+  assert.equal(ping(await draw(1,grid)),true,'pause keeps last transfer');
+  assert.equal((await owner.smokeSnapshot()).soot,total);
+  assert.equal(ping(await draw(1,{...grid,smokeHandoff:0})),false,'no stale pings while disabled');
+  assert.equal(ping(await draw(2,grid)),false,'retained grid is distinct from arrivals');
+  assert.ok((await owner.smokeSnapshot()).soot>0);
+ },{outputSize:32}));
+});
+
 test('spent soot transfers once into a persistent grid instead of vanishing with its carrier',async()=>{
  await withKaminosGpu(async({device:d})=>opticalFixture(d,async({seed,draw,owner,setMaterial})=>{
   setMaterial(()=>[0,0,.4,1]);

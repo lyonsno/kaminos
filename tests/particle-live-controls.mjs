@@ -370,6 +370,26 @@ test('budget controls are adjacent and distinguish legacy, focused and emitter a
  }finally{await x.dispose();}
 });
 
+test('inspection follows live curve changes and stays out of saved settings',async()=>{
+ const x=await mounted({});
+ try{
+  const writes=x.writes.length;
+  x.owner.operations.setCarrierView(1);
+  assert.equal(x.accepted().carrierView,1);
+  assert.equal(x.writes.length,writes);
+  x.owner.operations.setCoverage({...x.accepted().coverage,basis:'heat',heatMax:2});
+  assert.equal(x.accepted().carrierView,1);
+  assert.equal(x.writes.at(-1).particles.carrierView??0,0);
+  assert.throws(()=>x.owner.operations.setCarrierView(8),/carrier view/i);
+  x.owner.operations.setCarrierView(2);
+  x.owner.operations.setOptions({gain:.5});
+  assert.equal(x.accepted().carrierView,2);
+  assert.equal(x.writes.at(-1).particles.carrierView??0,0);
+  x.owner.operations.setCarrierView(0);
+  assert.equal(x.accepted().carrierView,0);
+ }finally{await x.dispose();}
+});
+
 test('programmatic coverage, pixel support and scene edits share chronological undo',async()=>{
  const edits=createSceneEdits({read:()=>null,write:()=>{}});
  const x=await mounted({edits});
