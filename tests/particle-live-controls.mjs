@@ -376,6 +376,7 @@ test('inspection follows live curve changes and stays out of saved settings',asy
   const writes=x.writes.length;
   x.owner.operations.setCarrierView(1);
   assert.equal(x.accepted().carrierView,1);
+  assert.equal(x.owner.snapshotInputs().particles.carrierView,0,'Save As stays optical during inspection');
   assert.equal(x.writes.length,writes);
   x.owner.operations.setCoverage({...x.accepted().coverage,basis:'heat',heatMax:2});
   assert.equal(x.accepted().carrierView,1);
