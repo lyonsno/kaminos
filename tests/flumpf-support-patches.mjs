@@ -166,6 +166,28 @@ test('ordinary fallout wakes floor slumping at the landing footprint',()=>{
  close(field.volume(),volume);
 });
 
+test('competing floor slides share a low spot equally regardless of which packet arrived first',()=>{
+ const settle=order=>{
+  const f=createFlumpf({rail:null,poreFraction:.25,depth:4,tileSize:.32});
+  const p=f.pitch,volume=3*p**3;
+  for(const i of order)f.emit({x:(i+.5)*p,z:.5*p,y:.005,vy:-1,volume,closed:i<0?.2*volume:0});
+  f.advance(.01);
+  const middle=f.packingAt('floor',.5*p,.5*p);
+  const heights=[-1,0,1].map(i=>f.height('floor',(i+.5)*p,.5*p));
+  close(f.volume(),2.2*volume);
+  while(f.active())f.advance(.01);
+  close(f.volume(),2.2*volume);
+  const floor=f.patches('floor').sort((a,b)=>a.u-b.u || a.v-b.v);
+  close(floor.reduce((n,c)=>n+c.closed,0),.2*volume);
+  return {middle,heights,floor};
+ };
+ const a=settle([-1,1]),b=settle([1,-1]);
+ // One donor has packing .6 and one is loose. Neither gets first claim.
+ close(a.middle,.3);
+ close(a.heights[0],a.heights[2]);
+ assert.deepEqual(a,b);
+});
+
 test('pipe crown depth scales with the local receiving footprint',()=>{
  function coatedHeight(radius) {
   const rail={x:0,y:.44,z:.52,radius,length:1.6};
