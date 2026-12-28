@@ -1,3 +1,5 @@
+import {distributeLanding} from './landing-regions.mjs';
+
 // A partial cell can be missing metal far from a landing. Test only the
 // actual clipped outline crossed by a lobe, cached with the static chart.
 const outlines=new WeakMap();
@@ -15,20 +17,34 @@ function outline(cell) {
   return outlines.get(contour);
 }
 
-function crosses(edges,u,v,x,z) {
-  if(!edges)return false;
-  for(const [a,b,du,dv] of edges){
-    // A contour endpoint itself carries the measured zero-depth taper,
-    // even if the line to the impact runs parallel to that edge.
-    if((u===a && v===b) || (u===a+du && v===b+dv))return true;
-    const det=x*dv-z*du;
-    if(det===0)continue;
-    const t=((u-a)*dv-(v-b)*du)/det;
-    if(t<0 || t>1)continue;
-    const s=((v-b)*x-(u-a)*z)/det;
-    if(s>=0 && s<=1)return true;
+// A direct crossing admits no load. Near a tangent, pinch the shoulder
+// smoothly as its path squeezes past a rim vertex. The path has zero
+// width at both ends and at most 1/32 pitch halfway along it.
+function transmission(edges,u,v,x,z){
+  const length2=x*x+z*z;
+  let weight=1;
+  function graze(dx,dz){
+    const along=dx*x+dz*z;
+    if(along<=0 || along>=length2)return;
+    const t=along/length2,width=.125*t*(1-t);
+    const cross=dx*z-dz*x;
+    if(cross*cross<length2*width*width){
+      const f=Math.abs(cross)/(Math.sqrt(length2)*width);
+      weight=Math.min(weight,f*f*(3-2*f));
+    }
   }
-  return false;
+  for(const [a,b,du,dv] of edges){
+    const dx=u-a,dz=v-b;
+    if((dx===0 && dz===0) || (u===a+du && v===b+dv))return 0;
+    const det=x*dv-z*du;
+    if(det!==0){
+      const t=(dx*dv-dz*du)/det,s=(dz*x-dx*z)/det;
+      if(t>=0 && t<=1 && s>=0 && s<=1)return 0;
+    }
+    graze(dx,dz);
+    graze(dx-du,dz-dv);
+  }
+  return weight;
 }
 
 // Online, volume-weighted central moments in cell widths.
@@ -41,84 +57,31 @@ function include(m,u,v,share){
   m.covVV=(1-share)*((m.covVV??0)+share*dv*dv);
 }
 
-function visible(edges,cell,u,v,x,z){
-  return (u===x && v===z) || !crosses(edges,cell.i+.5+u,cell.j+.5+v,u-x,v-z);
-}
-
-function nearest(edges,cell,u,v,sites,live){
-  let best=Infinity,choice;
-  for(const m of sites){
-    if(live!==undefined && Boolean(m.live)!==live)continue;
-    const du=u-m.offsetU,dv=v-m.offsetV,distance=du*du+dv*dv;
-    if(distance>best)continue;
-    if(distance===best && (m.offsetU>choice.offsetU ||
-      (m.offsetU===choice.offsetU && m.offsetV>=choice.offsetV)))continue;
-    if(!visible(edges,cell,u,v,m.offsetU,m.offsetV))continue;
-    best=distance;
-    choice=m;
-  }
-  return choice;
-}
-
-// Only a batch hitting one clipped cell needs to decide which side of a
-// gap owns a grain. Finish that decision before moving any live centroid.
-export function planLandingBanks(hits){
-  const {cell,surface}=hits[0].hit,edges=outline(cell);
-  if(!edges)return;
-  const sites=[];
-  for(const bank of cell.banks??[])if(bank.live){
-    sites.push({offsetU:bank.offsetU,offsetV:bank.offsetV,bank});
-  }
-  const impacts=hits.map(landing=>({
-    offsetU:(landing.hit.x-cell.x)/surface.pitch,offsetV:(landing.hit.z-cell.z)/surface.pitch,
-    landing,blocked:0,
-  }));
-  const fresh=impacts.filter(p=>!nearest(edges,cell,p.offsetU,p.offsetV,sites));
-  // Start with the most separated sites. A tip seeing both banks
-  // must not seed a single lobe across the opening. Only unresolved
-  // impacts need pairwise rays, and the scratch space is linear.
-  for(let i=0;i<fresh.length;i++)for(let j=0;j<i;j++){
-    const a=fresh[i],b=fresh[j];
-    if(!visible(edges,cell,a.offsetU,a.offsetV,b.offsetU,b.offsetV)){
-      a.blocked++;
-      b.blocked++;
-    }
-  }
-  fresh.sort((a,b)=>b.blocked-a.blocked || a.offsetU-b.offsetU || a.offsetV-b.offsetV);
-  for(const {offsetU,offsetV} of fresh){
-    if(!nearest(edges,cell,offsetU,offsetV,sites))sites.push({offsetU,offsetV});
-  }
-  // A new bank behind the gap can be nearer to the tip than an
-  // existing bank. Both compete using their unmodified positions.
-  for(const p of impacts)p.landing.target=nearest(edges,cell,p.offsetU,p.offsetV,sites);
-}
-
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured,closed,target){
+export function rememberLanding(cell,u,v,layer,measured,closed){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
-  const edges=outline(cell);
   const banks=cell.banks??=[];
-  // Reuse dormant storage only after choosing the growing footprint.
-  let bank=target ? target.bank : edges ? nearest(edges,cell,u,v,banks,true) : banks[0];
-  if(!bank && edges)bank=nearest(edges,cell,target?.offsetU??u,target?.offsetV??v,banks,false);
-  if(!bank){
-    bank={i:cell.i,j:cell.j,weight:0,fixed:0,live:0,liveClosed:0,bedClosed:0};
-    banks.push(bank);
+  function add(region,share,u,v){
+    let bank=banks.find(b=>b.region===region);
+    if(!bank){
+      bank={i:cell.i,j:cell.j,region,weight:0,fixed:0,live:0,liveClosed:0,bedClosed:0};
+      banks.push(bank);
+    }
+    const depth=layer*share;
+    bank.live+=depth;
+    bank.weight=bank.fixed+bank.live;
+    bank.liveClosed+=closed*share;
+    if(bank.live===depth){
+      bank.offsetU=u;
+      bank.offsetV=v;
+      bank.covUU=bank.covUV=bank.covVV=0;
+    }else include(bank,u,v,depth/bank.live);
   }
-  if(target)target.bank=bank;
-  bank.live+=layer;
-  bank.weight=bank.fixed+bank.live;
-  bank.liveClosed+=closed;
-  if(bank.live===layer){
-    // Start exactly at the impact. Even roundoff from the previous
-    // centroid can break a tie on opposite sides of a slot.
-    bank.offsetU=u;
-    bank.offsetV=v;
-    bank.covUU=bank.covUV=bank.covVV=0;
-  }else include(bank,u,v,layer/bank.live);
+  if(outline(cell))distributeLanding(cell,u+.5,v+.5,add);
+  else add(0,1,u,v);
 }
 
 export const opaqueDepth=.003;
@@ -144,6 +107,9 @@ function landingLobe(cell,i,j,depth,clipped) {
   const det=a*c-b*b;
   return {i,j,bank:cell,u:i+.5+(.6+.4*trace)*cell.offsetU,v:j+.5+(.6+.4*trace)*cell.offsetV,
     hitU:i+.5+cell.offsetU,hitV:j+.5+cell.offsetV,
+    // A thin share at an internal join must tend to zero in the
+    // overlap divisor too, or simply appearing can lower the surface.
+    overlap:clipped ? coverageFraction(depth) : 1,
     radius2,xx:c/det,xz:-2*b/det,zz:a/det,depth,
     extentU:Math.sqrt(a),extentV:Math.sqrt(c)};
 }
@@ -228,23 +194,26 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       // Softening the footprint can put its centre across a bore.
       // Trace the support path to the retained mean, including at corners.
       const x=U-lobe.hitU,z=V-lobe.hitV;
-      if(local && crosses(local,cell.i+u,cell.j+v,x,z))continue;
-      if(edges && crosses(edges,U,V,x,z))continue;
+      let pass=local ? transmission(local,U,V,x,z) : 1;
+      if(pass && edges)pass=Math.min(pass,transmission(edges,U,V,x,z));
+      if(!pass)continue;
       if(corner && (u!==corner.u || v!==corner.v)){
         // For travel exactly along a seam, start on the landing's
         // side of that axis. Both copies then trace the same metal.
         const tx=x===0 ? 0 : (u-corner.u)/x,tz=z===0 ? 0 : (v-corner.v)/z;
         if(tx===tz && (corner.across===false || corner.along===false))continue;
         const via=tx<tz ? corner.across : corner.along;
-        if(via===false || (via && crosses(via,cell.i+u,cell.j+v,x,z)))continue;
+        if(via===false)continue;
+        if(via)pass=Math.min(pass,transmission(via,U,V,x,z));
+        if(!pass)continue;
       }
       // Divide out the overlap of a uniform bed with centred landings.
       // Actual off-centre hits can still build a ridge along the seam.
-      const amount=lobe.depth*(1-q)*(lobe.bank.gain?.get(p)??1);
+      const amount=pass*lobe.depth*(1-q)*(lobe.bank.gain?.get(p)??1);
       dust+=amount;
       if(shares)shares.set(lobe.bank,amount);
       const a=U-lobe.i-.5,b=V-lobe.j-.5;
-      overlap+=Math.max(0,1-Math.max(q,(a*a+b*b)/lobe.radius2));
+      overlap+=pass*lobe.overlap*Math.max(0,1-Math.max(q,(a*a+b*b)/lobe.radius2));
     }
     const scale=1/Math.max(1,overlap);
     if(shares)for(const [bank,h] of shares)shares.set(bank,h*scale);

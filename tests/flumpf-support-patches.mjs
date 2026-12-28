@@ -2041,7 +2041,25 @@ test('a new sole replaces fully buried planes and restarts the next shallow trac
   assert.equal(cuts[6].length,1);
 });
 
-test('fallout around a slot tip groups by the new landings in either order after a press',()=>{
+// Region boundaries may split one impact. Its bulk and first and
+// second moments must still reconstruct those of the original shower.
+function checkShower(f,hits){
+  const r=f.footprints[0],cell=r.neighbors(8,4),p=r.pitch;
+  const sums=[0,0,0,0,0,0];
+  for(const b of cell.banks)if(b.live){
+    const u=b.offsetU,v=b.offsetV;
+    assert.equal(f.column(cell.x+p*u,cell.z+p*v).support,'footprint');
+    const terms=[1,u,v,u*u+b.covUU,u*v+b.covUV,v*v+b.covVV];
+    terms.forEach((a,i)=>sums[i]+=a*b.live*r.cellArea(cell)/plateDose);
+  }
+  for(const [x,z] of hits){
+    const u=x/p-8.5,v=z/p-4.5;
+    [1,u,v,u*u,u*v,v*v].forEach((a,i)=>sums[i]-=a);
+  }
+  for(const residual of sums)close(residual,0);
+}
+
+test('fallout around a slot tip keeps the new moments in either order after a press',()=>{
   const p=platePitch,z=4.5*p,x=8.75*p;
   function trial(pressed,reverse,long){
     const far=(long?8.25:8.17)*p,t=long?4.9*p:z;
@@ -2055,23 +2073,25 @@ test('fallout around a slot tip groups by the new landings in either order after
     const hits=long ? [[8.18*p,4.96*p],[8.8*p,4.96*p]] : [[x,z],[8.22*p,4.96*p]];
     for(const [x,z] of reverse ? hits.reverse() : hits)f.emit({x,z,y:.259,vy:-1,volume:plateDose});
     close(f.advance(.01),2*plateDose);
-    const banks=f.footprints[0].locate(x,t).banks.filter(b=>b.live);
-    assert.equal(banks.length,1);
-    close(banks[0].covUU,((hits[0][0]-hits[1][0])/(2*p))**2);
+    checkShower(f,hits);
     const y=f.column(x,t).y, draw=createSupportPatchSurface();
     try{
       draw.update(f);
       assertDrawnHeight(draw,f,x,t);
     }finally{draw.dispose();}
+    // Bracket the separate shoulders. Forcing both impacts into one
+    // ellipse used to build a ridge high enough to catch the upper probe.
     const probe=1.377e-8;
     f.emit({x,z:t,y:.2618,vy:-1,volume:probe});
+    f.emit({x,z:t,y:.2607,vy:-1,volume:probe*2});
     f.advance(.01);
-    close(f.volume(),(pressed?6:2)*plateDose+probe);
+    close(f.volume(),(pressed?6:2)*plateDose+3*probe);
+    assert.ok(!f.parcels.some(q=>q.volume===probe*2));
     return {y,falling:f.parcels.some(q=>q.volume===probe)};
   }
   for(const long of [true,false]){
     const bare=trial(false,false,long);
-    assert.equal(bare.falling,false);
+    assert.equal(bare.falling,true);
     for(const reverse of [false,true]){
       const result=trial(true,reverse,long);
       assert.ok(Math.abs(result.y-bare.y)<1e-7,JSON.stringify({long,reverse,bare,result}));
@@ -2185,10 +2205,7 @@ test('old deposition order cannot steer a new shower past a slot tip',()=>{
       f.emit({x:u*p,z:v*p,y:.259,vy:-1,volume:d});
     }
     close(f.advance(.01),3*d);
-    const live=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
-    assert.equal(live.length,2);
-    const joined=live.find(b=>b.covUU>0);
-    if(tip!==4.5)close(joined.offsetV,((tip<4.5?4.22:4.78)+tip)/2-4.5);
+    checkShower(f,[[(8.5+delta)*p,4.22*p],[8.5*p,4.78*p],[tipX*p,tip*p]]);
     const after=f.column(x,z).y,draw=createSupportPatchSurface();
     try{
       draw.update(f);
@@ -2283,7 +2300,7 @@ test('adjacent clearing passes retire a pressed bed without losing a real thin l
   assert.ok(f.footprints[0].neighbors(7,4).thickness>0);
 });
 
-test('a pair of grains at a slot tip each choose from the same pre-impact centres',()=>{
+test('a pair of grains at a slot tip retains its spread beside two existing deposits',()=>{
   const p=platePitch,d=plateDose;
   const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
   for(const tip of [8.04,8.96]){
@@ -2291,13 +2308,7 @@ test('a pair of grains at a slot tip each choose from the same pre-impact centre
     for(const v of [4.22,4.78])f.depositColumn(8.5*p,v*p,d);
     for(const v of [4.48,4.52])f.emit({x:tip*p,z:v*p,y:.259,vy:-1,volume:d});
     close(f.advance(.01),2*d);
-    const banks=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
-    assert.equal(banks.length,2);
-    for(const bank of banks){
-      close(Math.abs(bank.offsetV),.15);
-      close(bank.offsetU,(tip-8.5)/2);
-      close(bank.covVV,.13**2);
-    }
+    checkShower(f,[[8.5*p,4.22*p],[8.5*p,4.78*p],[tip*p,4.48*p],[tip*p,4.52*p]]);
     close(f.volume(),4*d);
   }
 });
@@ -2401,7 +2412,7 @@ test('clearing a packed bank preserves independent thin loose stock across a slo
   }
 });
 
-test('a new bank and a live bank both compete for the simultaneous tip hit',()=>{
+test('simultaneous tip and opposite hits keep their moments beside an existing bank',()=>{
   const p=platePitch,d=plateDose;
   const sample=(u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25;
   for(const tip of [8.04,8.96])for(const v of [4.22,4.78]){
@@ -2410,10 +2421,159 @@ test('a new bank and a live bank both compete for the simultaneous tip hit',()=>
     const t=v<4.5?4.52:4.48;
     for(const [u,z] of [[tip,t],[8.5,9-v]])f.emit({x:u*p,z:z*p,y:.259,vy:-1,volume:d});
     close(f.advance(.01),2*d);
-    const banks=f.footprints[0].neighbors(8,4).banks.filter(b=>b.live);
-    assert.equal(banks.length,2);
-    const joined=banks.find(b=>b.covUU>0);
-    close(joined.offsetV,(t+9-v)/2-4.5);
+    checkShower(f,[[8.5*p,v*p],[tip*p,t*p],[8.5*p,(9-v)*p]]);
     close(f.volume(),3*d);
+  }
+});
+
+// A grain just beyond the tip can see both banks. The straight path
+// between the banks, and sometimes the mean of all three, lies in air.
+function slottedPlate(pressed=false,pores=.25){
+  const p=platePitch;
+  const f=workedPlate((u,v)=>Math.abs(u/p-8.5)<.21 && Math.abs(v/p-4.5)<.06 ? -Infinity : .25,pores);
+  if(pressed){
+    for(const v of [4.22,4.78])for(let i=0;i<2;i++)f.depositColumn(8.5*p,v*p,plateDose);
+    assert.ok(pressPlate(f,8.5*p,.2504,4.5*p)>0);
+  }
+  return f;
+}
+
+function shower(f,hits){
+  let amount=0;
+  for(const [u,v,share=1,ratio=0] of hits){
+    const volume=plateDose*share;
+    amount+=volume;
+    f.emit({x:u*platePitch,z:v*platePitch,y:.259,vy:-1,volume,closed:ratio*volume});
+  }
+  close(f.advance(.01),amount);
+}
+
+function slotProbe(f,u,v,y,clear=false,draw=createSupportPatchSurface(),centre='floor'){
+  const p=platePitch,x=u*p,z=v*p,probe=1.377e-8;
+  const top=f.column(x,z).y,before=f.volume();
+  const rebuilt=createSupportPatchSurface();
+  try{
+    for(const mesh of [draw,rebuilt]){
+      mesh.update(f);
+      assertDrawnHeight(mesh,f,x,z);
+    }
+  }finally{draw.dispose();rebuilt.dispose();}
+  assert.equal(f.column(8.5*p,4.5*p).support,centre);
+  if(clear){
+    const cell=f.footprints[0].neighbors(8,4);
+    for(let i=0;i<2;i++)pressPlate(f,8.5*p,.25,4.5*p);
+    close(f.volume(),before);
+    close(cell.thickness,0);
+    close(cell.closed,0);
+    close(f.column(x,z).y,.25);
+  }
+  f.emit({x,z,y,vy:-1,volume:probe});
+  f.advance(.01);
+  close(f.volume(),before+probe);
+  return {top,falls:f.parcels.some(q=>q.volume===probe)};
+}
+
+test('opposite landings preserve the slot tip for drawing, catching and clearing',()=>{
+  const p=platePitch,pair=[[8.5,4.22],[8.5,4.78]];
+  for(const tip of [8.04,8.96])for(const pores of [0,.25]){
+    const u=tip<8.5 ? 8.15 : 8.85;
+    let reference;
+    for(const steps of [[pair],[[pair[1]],[pair[0]]],[[[tip,4.5],...pair]]]){
+      for(const clear of [false,true]){
+        const f=slottedPlate(false,pores),draw=createSupportPatchSurface();
+        if(steps[0].length!==3)f.depositColumn(tip*p,4.5*p,plateDose);
+        draw.update(f);
+        for(const hits of steps)shower(f,hits);
+        close(f.volume(),3*plateDose);
+        const {top,falls}=slotProbe(f,u,4.5,.2604,clear,draw);
+        assert.equal(falls,clear);
+        reference??=top;
+        close(top,reference);
+      }
+    }
+  }
+});
+
+test('a fourth grain crossing the old sorting boundary cannot switch the catch',()=>{
+  for(const tip of [8.04,8.96]){
+    const [a,b]=[-1e-6,1e-6].map(delta=>{
+      const f=slottedPlate(true);
+      shower(f,[[8.5+delta,4.08],[8.5,4.30],[8.5,4.78],[tip,4.52]]);
+      close(f.volume(),8*plateDose);
+      return slotProbe(f,tip<8.5?8.75:8.25,4.25,.2629);
+    });
+    assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({a,b}));
+    assert.equal(a.falls,b.falls);
+  }
+});
+
+test('reversing a symmetric shower cannot steer the next dose at the slot tip',()=>{
+  const hits=[];
+  for(const sign of [-1,1]){
+    for(const u of sign===-1?[8.30,8.38,8.66]:[8.66,8.38,8.30])
+      hits.push([u*platePitch,4.5*platePitch+sign*.01]);
+  }
+  const [a,b]=[hits,hits.slice().reverse()].map(order=>{
+    const f=slottedPlate();
+    for(const [x,z] of order)f.emit({x,z,y:.259,vy:-1,volume:plateDose});
+    close(f.advance(.01),6*plateDose);
+    shower(f,[[8.04,4.5]]);
+    close(f.volume(),7*plateDose);
+    return slotProbe(f,8.25,4.25,.2641);
+  });
+  close(a.top,b.top);
+  assert.equal(a.falls,b.falls);
+});
+
+test('splitting a dose beside the slot leaves the same shoulder and no unreachable stock',()=>{
+  for(const ratio of [0,.2])for(const clear of [false,true]){
+    const [a,b]=[1,2].map(n=>{
+      const f=slottedPlate(true);
+      const split=Array.from({length:n},()=>[8.5,4.22,1/n,ratio]);
+      shower(f,[...split,[8.5,4.78],[8.04,4.52],[8.78,4.5]]);
+      close(f.volume(),(8+ratio)*plateDose);
+      return slotProbe(f,8.75,4.75,.262,clear);
+    });
+    close(a.top,b.top);
+    assert.equal(a.falls,b.falls);
+  }
+});
+
+test('moving an impact through an internal join or past a tangent changes the shoulder continuously',()=>{
+  // The same paths run on intact metal. On the pierced plate one
+  // crosses an internal share boundary, the other grazes the slot tip.
+  for(const intact of [true,false])for(const join of [true,false]){
+    const trials=[-.001,-1e-6,1e-6,.001].map(delta=>{
+      const f=intact ? workedPlate() : slottedPlate();
+      const hit=join ? [8.04,4.583219+delta] : [8.822856+delta,4.96];
+      shower(f,[[8.5,4.22],[8.5,4.78],hit]);
+      close(f.volume(),3*plateDose);
+      const [x,z,y]=join ? [8.25,4.75,.26197] : [8.75,4.25,.26104];
+      return slotProbe(f,x,z,y,false,undefined,intact?'footprint':'floor');
+    });
+    const [left,a,b,right]=trials;
+    assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify(trials));
+    assert.equal(a.falls,b.falls);
+    assert.ok(Math.abs(left.top-right.top)<.00002,JSON.stringify(trials));
+  }
+});
+
+test('a transfer into a pierced cell and an exact lip hit both leave reachable ash',()=>{
+  const p=platePitch;
+  for(const u of [null,8.2890625,8.7109375]){
+    const f=slottedPlate(),r=f.footprints[0],c=r.neighbors(8,4);
+    if(u===null){
+      // Relaxation has a destination cell but no impact coordinates.
+      close(r.land(c,plateDose,.2*plateDose),plateDose);
+    }else{
+      assert.equal(f.column(u*p,4.5*p).support,'footprint');
+      shower(f,[[u,4.5,1,.2]]);
+    }
+    const x=(u===null?8.25:u<8.5?8.15:8.85)*p,z=(u===null?4.25:4.5)*p;
+    assert.ok(f.column(x,z).y>.25,JSON.stringify({u,x,z}));
+    close(c.closed,.2*plateDose);
+    pressPlate(f,8.5*p,.25,4.5*p);
+    close(c.thickness,0);
+    close(c.closed,0);
   }
 });
