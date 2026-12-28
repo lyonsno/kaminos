@@ -187,7 +187,9 @@ export function createSceneWorkerSceneResources(context){
         promoted=await compileLive(passes,{candidate,isCurrent:current,refresh,retryFailed:true,cancelled,signal});
         return promoted||!active();
        }catch(error){
-        if(current())throw error;
+        // A shared-uniform edit can keep a successful graph, but a failure
+        // for the old values must not prevent trying the current ones.
+        if(sameOwner()&&inView(()=>candidate.matches({rejection:true})))throw error;
         return !active();
        }finally{if(!promoted)candidate.discard();}
       });
