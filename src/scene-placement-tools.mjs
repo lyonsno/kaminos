@@ -96,7 +96,8 @@ export function installScenePlacementTools({
     if (gizmo?.dragging) { gizmo.pointerUp({ button: 0 }); gizmo.dragging = false; gizmo.axis = null; }
     if (capture?.target?.hasPointerCapture?.(capture.pointerId)) capture.target.releasePointerCapture(capture.pointerId);
     let error;
-    try { commit ? edits.commit() : edits.cancel(); }
+    // A containing insertion records the final pose with its membership.
+    try { commit ? edits.commit({record: !completed}) : edits.cancel(); }
     catch (caught) { error = caught; edits.cancel(); }
     restoreControls(prior);
     try{completed?.({commit:commit&&!error});}catch(caught){error=caught;}

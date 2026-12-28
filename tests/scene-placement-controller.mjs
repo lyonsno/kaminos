@@ -227,3 +227,50 @@ test('a worker-projected pose draws its pivot and follows position changes witho
  f.position=[1,0,0];assert.notEqual(f.overlay.innerHTML,original);
  f.position=[0,0,12];assert.equal(f.overlay.innerHTML,'');
 });
+
+test('when placement belongs to an insertion, no standalone move reaches history subscribers',()=>{
+ const f=fixture(),counts=[];
+ f.tools.edits.subscribe(state=>counts.push(state.undoCount));
+ let accepted;
+ assert.equal(f.tools.start('translate',({commit})=>{if(commit)accepted=f.pose;}),true);
+ for(const key of ['x','3','Enter'])emit(f.document,'keydown',{key});
+ assert.equal(accepted.position[0],3);
+ assert.equal(Math.max(...counts),0);
+});
+
+test('worker Duplicate captures Escape and numeric placement even before reconstruction replies',async()=>{
+ const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
+ const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
+ for(const confirm of [false,true]){
+  const viewport=new Element(),document=new Element(),camera=new PerspectiveCamera(50,1,.1,50);
+  camera.position.z=10;document.body=new Element();document.createElement=document.createElementNS=()=>Object.assign(new Element(),{remove(){}});
+  document.getElementById=()=>null;
+  Object.assign(globalThis,{document,window:new Element(),ResizeObserver:class{observe(){}disconnect(){}}});
+  const pending=Promise.withResolvers(),calls=[],errors=[];
+  let id='original';
+  const readUi=()=>({objects:[{id,transform:pose}],selection:{ids:[id],activeId:id}});
+  const page={read:()=>({phase:'active'}),request(name,input){
+   calls.push({name,input});
+   return {completion:name==='scene.duplicate'?pending.promise:Promise.resolve({output:{}})};
+  }};
+  const controls=new EventDispatcher();controls.enabled=true;
+  const placement=installWorkerPlacement({page,readUi,controls,camera,viewport,report:error=>errors.push(error)});
+  try{
+   assert.equal(typeof placement.duplicate,'function','worker input must be able to start a duplicate placement');
+   placement.duplicate();
+   assert.equal(placement.active(),true);
+   for(const key of confirm?['x','4','Enter']:['Escape'])emit(document,'keydown',{key});
+   const done=placement.settled();assert.ok(done);
+   id='copy';placement.sync();
+   pending.resolve({output:{objectId:id,token:'t'}});
+   await done;
+   assert.deepEqual(errors,[]);
+   assert.equal(calls[0].name,'scene.duplicate');
+   assert.equal(calls[0].input.id,'original');
+   assert.equal(calls[0].input.interactive,true);
+   assert.deepEqual(calls.slice(1).map(c=>c.input.phase),confirm?['preview','commit']:['cancel']);
+   for(const c of calls.slice(1)){assert.equal(c.input.id,id);assert.equal(c.input.token,'t');}
+   if(confirm)assert.equal(calls[1].input.pose.position[0],4);
+  }finally{placement.dispose();}
+ }
+});

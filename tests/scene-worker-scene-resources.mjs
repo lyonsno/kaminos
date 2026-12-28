@@ -851,3 +851,99 @@ test('saved meshes can draw and pick the nearest object before indexing complete
   await load;await f.shell.retire(f.ctx);
  }
 });
+
+test('interactive Duplicate owns the copy until placement ends and records only its accepted pose',async()=>{
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const place=input=>f.shell.foregroundCommands['scene.placement'](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const original=await call('addObject',{kind:'box',camera}),id=original.objectId;
+  const before=original.ui.objects[0].transform,pose={...before,position:[3,1,0]};
+  const duplicate=()=>call('duplicate',{id,before,interactive:true});
+  const begin=async()=>{
+   const {objectId,token,ui}=await duplicate();
+   assert.equal(ui.history.undoCount,1,'a tentative copy must not enter history');
+   assert.equal(ui.history.active?.id,objectId);
+   assert.equal(ui.selection.activeId,objectId);
+   assert.equal(ui.objects.length,2);
+   assert.ok(token);
+   assert.throws(()=>call('beginSave',{}),/active scene edit/);
+   const gesture={id:objectId,token};
+   assert.deepEqual(place({...gesture,phase:'preview',pose}).objects[1].transform,pose);
+   return gesture;
+  };
+  const a=await begin();
+  const reverted=place({...a,phase:'cancel'});
+  assert.deepEqual(reverted.objects.map(row=>row.id),[id]);
+  assert.deepEqual(reverted.selection,original.ui.selection);
+  assert.deepEqual(reverted.history,original.ui.history);
+  const b=await begin();
+  assert.throws(()=>place({...a,phase:'commit'}),/ended/);
+  const kept=place({...b,phase:'commit'});
+  assert.equal(kept.history.undoCount,2);
+  assert.equal(kept.history.active,null);
+  assert.deepEqual(kept.objects[0].transform,before);
+  assert.deepEqual(kept.objects[1].transform,pose);
+  let {ui}=await call('undo');
+  assert.deepEqual(ui.objects.map(row=>row.id),[id]);
+  assert.equal(ui.history.redoCount,1);
+  const c=await begin();
+  assert.equal(place({...c,phase:'cancel'}).history.redoCount,1);
+  ({ui}=await call('redo'));
+  assert.deepEqual(ui.objects.map(row=>row.id),[id,b.id]);
+  assert.equal(ui.selection.activeId,b.id);
+  assert.deepEqual(ui.objects[1].transform,pose);
+  const direct=await call('duplicate',{id});
+  assert.equal(direct.ui.history.active,null);
+  assert.equal(direct.ui.history.undoCount,3);
+  assert.deepEqual(direct.ui.objects[2].transform,before);
+  await assert.rejects(duplicate(),/select/i,'a stale request cannot duplicate a different selection');
+ }finally{await f.shell.retire(f.ctx);}
+});
+
+test('interrupted Duplicate releases the tentative copy and leaves the original available to save',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {ui:original}=f.shell.foregroundCommands['scene.select']({ids:['mesh']},f.ctx);
+  const before=original.objects.find(o=>o.id==='mesh').transform;
+  await f.shell.commands['scene.duplicate']({id:'mesh',interactive:true,before},f.ctx);
+  f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+  await f.shell.prepareVolume({volume:{},context:f.ctx});const {ui}=await f.shell.reattachVolume({volume:{},context:f.ctx});
+  assert.deepEqual(ui.objects.map(o=>o.id),original.objects.map(o=>o.id));
+  assert.deepEqual(ui.selection,original.selection);
+  assert.deepEqual(ui.history,original.history);
+  assert.ok(f.shell.commands['scene.beginSave']({},f.ctx).saveIntent);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('Duplicate cannot strand a copy on failed acknowledgement or overwrite a newer selection',async()=>{
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const fg=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:other}=await call('addObject',{kind:'box',camera});
+  const {objectId:id,ui:original}=await call('addObject',{kind:'box',camera});
+  const commit=f.ctx.commitForeground;
+  f.ctx.commitForeground=async run=>{
+   await commit(run);
+   f.ctx.commitForeground=commit;
+   throw Object.assign(Error('draw failed'),{mutationApplied:true});
+  };
+  await assert.rejects(call('duplicate',{id,interactive:true}),/draw failed/);
+  const after=(await call('editorState')).ui;
+  assert.deepEqual(after.history,original.history);
+  assert.deepEqual(after.objects.map(o=>o.id),[other,id]);
+  const {objectId,token}=await call('duplicate',{id,interactive:true});
+  await assert.rejects(call('remove',{id:objectId}),/active scene edit/);
+  fg('select',{ids:[other]});
+  const canceled=fg('placement',{phase:'cancel',id:objectId,token});
+  assert.deepEqual(canceled.objects.map(o=>o.id),[other,id]);
+  assert.equal(canceled.selection.activeId,other);
+  assert.deepEqual(canceled.history,original.history);
+ }finally{await f.shell.retire(f.ctx);}
+});

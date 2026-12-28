@@ -24,17 +24,28 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   return {...snapshot,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
  }
  const reply=()=>({ui:projection()});
- if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
+ if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,beginPlacement,cancelPlacement,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
  const domainTarget='@flame-domain';
  if(domainPlacement)edits.register(domainTarget,{
   read:domainPlacement.read,check:value=>value,
   write:value=>workflow?workflow.write(()=>domainPlacement.write(value)):domainPlacement.write(value),
  });
  let placement=null;
+ function beginPlacement(id,complete=null){
+  const domain=id==='flame-field'&&domainPlacement;
+  edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));
+  placement={id,token:crypto.randomUUID(),generation:scene.generation,complete};
+  return placement.token;
+ }
+ function cancelPlacement(token){
+  if(placement?.token===token)settlePlacement(false);
+ }
  function settlePlacement(commit){
   if(!placement)return;
-  if(commit)edits.commit();else edits.cancel();
+  const {complete}=placement;
+  if(commit)edits.commit({record:!complete});else edits.cancel();
   placement=null;
+  complete?.({commit});
  }
  const commands={
   'scene.placement'(input,ctx){
@@ -45,8 +56,8 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
     const domain=id==='flame-field'&&domainPlacement;
     const before=domain?domainPlacement.read():sceneObjectTransformState(entry(id).object);
     if(!['position','rotation','scale'].every(key=>before[key].every((v,i)=>v===input.before?.[key]?.[i])))throw Error('Object moved before placement began');
-    edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));placement={id,token:crypto.randomUUID(),generation:scene.generation};
-    return {...reply(),token:placement.token};
+    const token=beginPlacement(id);
+    return {...reply(),token};
    }
    if(!placement||placement.token!==input.token||placement.id!==id||placement.generation!==scene.generation||edits.state().active?.id!==(id==='flame-field'?domainTarget:id))throw Error('Placement has ended');
    if(!selected||phase==='cancel'){settlePlacement(false);return reply();}
@@ -72,8 +83,8 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   'scene.redo'(_input,ctx){ctx.assertCurrent();edits.redo();return reply();},
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
- return Object.freeze({projection,clear(){placement=null;edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
-  cancelInterrupted(ctx){if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();placement=null;},
+ return Object.freeze({projection,clear(){settlePlacement(false);edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},
+  cancelInterrupted(ctx){ctx.assertCurrent();settlePlacement(false);if(workflow)workflow.cancelInterrupted(ctx);else edits.cancel();},
   assertSettled(){if(edits.state().active||edits.state().replaying)throw Error('Finish the active scene edit before saving');},
   prepare:run=>workflow.prepare(run),commit:run=>workflow.commit(run),constructionContext:()=>workflow.constructionContext(),
   asyncCommands:workflow?.commands??{},commands:Object.freeze({...commands,...workflow?.foregroundCommands})});

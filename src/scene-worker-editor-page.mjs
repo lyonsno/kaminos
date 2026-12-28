@@ -108,13 +108,13 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const group=()=>call('scene.group',{ids:readUi()?.selection?.ids??[]});
  const previous={saveScene:window.saveScene,saveSceneAs:window.saveSceneAs,selection:window.kaminosSelection};
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
- const selection=Object.freeze({duplicate:()=>run(()=>call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
+ const selection=Object.freeze({duplicate:({interactive=false}={})=>run(()=>interactive?readPlacement().duplicate():call('scene.duplicate',{})),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}
-  else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate();}
+  else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
  return Object.freeze({render,save,load,addObject,group,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate:input=>call('scene.duplicate',input??{}),

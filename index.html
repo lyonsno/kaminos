@@ -2942,6 +2942,7 @@ import {mountFireUnitControls} from './src/fire-unit-controls.mjs';
 import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './src/fire-unit-authoring.mjs';
 import {createSceneDocumentSession} from './src/scene-document-session.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './src/scene-membership-operations.mjs';
+import {duplicateSceneRecord,placeSceneDuplicate} from './src/scene-duplicate.mjs';
 import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
@@ -24830,7 +24831,7 @@ function canDuplicateObject(entry){return !!entry&&['glb','light',CAMERA_TYPE,PR
 function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   assertSceneConstructionAvailable();const entry=workingScene.objects.find(o=>o.id===id);
   if(!canDuplicateObject(entry))throw Error('This object does not support Duplicate');
-  const copyId=makeSceneObjectId('mesh'),record={...serializeSceneObject(entry),id:copyId,label:`${sceneObjectDisplayLabel(entry)} copy`,groupId:null,createdAt:new Date().toISOString()};
+  const copyId=makeSceneObjectId('mesh'),record=duplicateSceneRecord(serializeSceneObject(entry),copyId,sceneObjectDisplayLabel(entry));
   const target=ensureSceneObjectMembershipTarget(copyId);scenePlacementTools.edits.assertCanRecordApplied(target);
   if(entry.type===FLAME_EMITTER_TYPE){requirePluralFlameSourceRuntime();ensureAuthoredFlameEmitter(record,{activate:!deferRecord});syncAuthoredFlameSources();}
   else if(entry.type===LOCAL_LIQUID_EMITTER_TYPE){const {object}=createLocalLiquidEmitterObject(THREE,record,{sampling:waterFeature.setup?.waterSampling});scene.add(object);registerSceneObject(object,record,{activate:!deferRecord});syncLocalLiquidHostEmitters();}
@@ -24845,15 +24846,10 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   }
   const materialCopy=sceneMaterials.read();const sharedBindings=materialCopy.bindings.filter(b=>b.objectId===id).map(b=>({...b,objectId:copyId}));
   if(sharedBindings.length){materialCopy.bindings.push(...sharedBindings);sceneMaterials.write(materialCopy);}
-  if(!deferRecord&&entry.groupId){const group=workingScene.groups.find(g=>g.id===entry.groupId);if(group)workingScene.updateGroup(group.id,{objectIds:[...group.objectIds,copyId]});}
-  if(!deferRecord)setActiveSceneObject(copyId);renderSceneObjectList();
-  const complete=({commit})=>{
-    scenePlacementTools.edits.discard(change=>change.id===copyId);
-    if(commit)recordSceneObjectInsertion(copyId);
-    else {removeSceneObjectInternal(copyId,{recordHistory:false});setActiveSceneObject(id);}
-  };
-  if(interactive){if(!scenePlacementTools.start('translate',complete)){complete({commit:false});throw Error('Could not start duplicate placement');}}
-  else if(!deferRecord)recordSceneObjectInsertion(copyId);
+  if(!deferRecord)placeSceneDuplicate({scene:workingScene,source:entry,copyId,interactive,
+    select:setActiveSceneObject,remove:(id,options)=>removeSceneObjectInternal(id,options),
+    record:recordSceneObjectInsertion,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
+  renderSceneObjectList();
   return copyId;
 }
 const sceneMembershipBatch=createPageSceneMembershipBatch();
@@ -25664,6 +25660,7 @@ async function originToPolySelection(){
 function duplicateSelectedSceneObjects({interactive=false}={}){
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const roots=selectedRootIds(),members=sceneSelectionMembers(roots);
+  if(interactive&&roots.length===1&&!assemblyEditing?.scope()&&!roots[0].startsWith('@group:'))return [duplicateSceneObject(roots[0],{interactive})];
   return sceneMembershipBatch.duplicateSelection(roots,members,{interactive,scope:assemblyEditing?.scope()?.id,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
 function groupSelectedObjects(label='Group'){

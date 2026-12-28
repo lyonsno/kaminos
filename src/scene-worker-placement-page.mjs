@@ -3,14 +3,28 @@ import {installScenePlacementTools} from './scene-placement-tools.mjs';
 // Only the start pose, pending pointer destination and worker gesture token live
 // on the page. The worker owns previews, confirmation, cancellation and history.
 export function installWorkerPlacement({viewport,camera,controls,page,readUi,frameSelected,report}){
- let gesture=null,settlement=null,tools;
+ let gesture=null,settlement=null,duplicating=false,tools;
  const row=()=>{const ui=readUi();return ui?.selection?.ids.length===1?(ui.objects?.find(obj=>obj.id===ui.selection.activeId)??ui.fields?.find(field=>field.id===ui.selection.activeId&&field.transform)):null;};
- const request=async input=>{const {output}=await page.request('scene.placement',input).completion;return output.value??output;};
+ const request=async (input,name='scene.placement')=>{const {output}=await page.request(name,input).completion;return output.value??output;};
+ // Capture input immediately on the source pose. Escape, numeric motion and
+ // confirmation may arrive while the worker is still constructing the copy.
+ function duplicate(){
+  if(gesture||settlement)throw Error('Finish the current placement');
+  const source=row();
+  if(!source||!readUi().objects.some(object=>object.id===source.id))throw Error('Select one object to duplicate');
+  duplicating=true;
+  try{if(!tools.start('translate'))throw Error('Could not start duplicate placement');}
+  finally{duplicating=false;}
+ }
  function begin(id){
   if(gesture||settlement)throw Error('Finish the current placement');
   const before=structuredClone(row().transform);
   const g={id,before,next:null,token:null,running:null,error:null};gesture=g;
-  g.begin=request({id,before,phase:'begin'}).then(result=>{g.token=result.token;}).catch(error=>{g.error=error;});
+  const pending=duplicating?request({id,before,interactive:true},'scene.duplicate'):request({id,before,phase:'begin'});
+  g.begin=pending.then(result=>{
+   g.id=result.objectId??id;g.token=result.token;
+   if(gesture===g&&row()?.id!==g.id)tools.finish(false);
+  }).catch(error=>{g.error=error;});
  }
  function preview(pose){
   const g=gesture;if(!g)return;
@@ -33,5 +47,5 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   domainGuide:()=>{const ui=readUi(),guide=ui?.domainGuide;return guide?.visible?{...guide,selected:ui.selection?.ids.includes(guide.id)}:null;},
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
- return {active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
+ return {duplicate,active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
 }

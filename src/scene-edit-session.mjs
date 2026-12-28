@@ -80,7 +80,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     return clone(pose);
   }
 
-  function commit() {
+  function commit({record = true} = {}) {
     if (!active) return false;
     if (active === settling) throw new Error('Wait for the scene operation to settle');
     admit();
@@ -91,8 +91,10 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       settled({ operation: 'commit', id: entry.id, before: clone(entry.before), after: clone(after),
         beforeContext: clone(entry.beforeContext) });
       entry.afterContext = clone(captureContext(entry.id));
-      past.push(entry);
-      future = [];
+      if (record) {
+        past.push(entry);
+        future = [];
+      }
     }
     active = null;
     notify();

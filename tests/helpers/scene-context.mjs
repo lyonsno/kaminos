@@ -11,6 +11,7 @@ import {createSceneBloom,checkedSceneBloom} from '../../src/scene-bloom.mjs';
 import {checkedBurnAppearance} from '../../src/scene-burning-settings.mjs';
 import {promptReliefRecord,PROMPT_RELIEF_SOURCE} from '../../src/inference-kiln-record.mjs';
 import {assertSceneSourcesReloadable} from '../../src/scene-persistence-core.js';
+import {duplicateSceneRecord,placeSceneDuplicate} from '../../src/scene-duplicate.mjs';
 import vm from 'node:vm';
 import {FIRE_UNIT_TYPE,checkedFireUnitPose} from '../../src/fire-unit-record.mjs';
 import {checkedAssembly,assemblySelection} from '../../src/scene-assembly.mjs';
@@ -42,6 +43,7 @@ const interactionFunctions=['currentBeautyFrameOptions','interactiveSceneRoots',
 // while exercising extracted page consumers. Ownership/integration tests use
 // createWorkingScene itself; this double is not evidence for its invariants.
 export function sceneContext(context, options) {
+  Object.assign(context,{duplicateSceneRecord,placeSceneDuplicate});
   context.sceneWorkerRequested ??= false;
   Object.assign(context,{sharedSceneObjectTransformState, sharedApplySceneObjectTransformState, sharedGetMaterialStateForObject, sharedApplyMaterialStateToObject});
   context.registerAuthoredSceneObject??=registerAuthoredSceneObject;

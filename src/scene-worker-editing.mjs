@@ -1,3 +1,5 @@
+import {duplicateSceneRecord,placeSceneDuplicate} from './scene-duplicate.mjs';
+import {sceneObjectTransformState} from './scene-object-state.mjs';
 import {ordinaryObjectType,newWorkerObject} from './scene-worker-objects.mjs';
 import {GROUP_TYPE,identityGroupPose} from './scene-group.mjs';
 import {checkedPose} from './scene-edit-session.mjs';
@@ -6,7 +8,7 @@ import {createSceneMaterialOperations} from './scene-material-operations.mjs';
 // One ordered semantic operation may prepare resources asynchronously. Only
 // its live writes enter the existing synchronous foreground service. The page
 // and asset drawer consume the same commands and accepted scene projection.
-export function createSceneWorkerEditing({ordinary,edits,projection,fireInspector=null,materialDefinitions=[]}) {
+export function createSceneWorkerEditing({ordinary,edits,projection,beginPlacement,cancelPlacement,fireInspector=null,materialDefinitions=[]}) {
  const {workingScene:scene,authored}=ordinary;
  let context=null,lastReceipt=null,insideCommit=false,materialGesture=null;
  const current=()=>{if(!context)throw Error('Scene editing requires its ordered operation context');context.assertCurrent();};
@@ -92,19 +94,38 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
    ...(Object.keys(assetOrigin).length?{assetOrigin}:{})});
   authored.assertLoadable([record]);return record;
  }
- async function insert(record,{bindings=[]}={}){
-  let prepared;
+ async function insert(record,{source=null,interactive=false,before}={}){
+  let prepared,token;
   try{
    await prepare(async()=>{prepared=await authored.membership.prepareReconstruction(record);});
    await commit(()=>{
     if(edits.state().active)throw Error('Finish the active scene edit first');
+    // A delayed reconstruction must still belong to the requested gesture.
+    if(interactive){
+     if(scene.selection.ids.length!==1||scene.selection.activeId!==source.id||scene.find(source.id)!==source)throw Error('Select one object to duplicate');
+     const pose=sceneObjectTransformState(source.object);
+     if(before&&!['position','rotation','scale'].every(key=>pose[key].every((v,i)=>v===before[key]?.[i])))throw Error('Object moved before duplication began');
+    }
     edits.assertCanRecordApplied(authored.membership.ensureTarget(record.id));
     const entry=prepared.commit();
-    if(bindings.length)ordinary.materials.restoreBindings(entry,bindings);
-    scene.select([entry.id],entry.id);
+    const select=id=>scene.select([id],id);
+    if(source){
+     const bindings=ordinary.materials.bindings(source.id);
+     if(bindings.length)ordinary.materials.restoreBindings(entry,bindings);
+     token=placeSceneDuplicate({scene,source,copyId:entry.id,interactive,select,
+      remove:authored.membership.remove,record:authored.membership.recordInsertion,
+      start:(_mode,complete)=>beginPlacement(entry.id,complete)});
+     return;
+    }
+    select(entry.id);
     authored.membership.recordInsertion(entry.id);
    });
-   return {objectId:record.id};
+   return {objectId:record.id,...(token?{token}:{})};
+  }catch(error){
+   // A failed draw can lose the reply after admission. The page would have
+   // no token to finish this provisional edit, so unwind it here.
+   if(token)await commit(()=>cancelPlacement(token));
+   throw error;
   }finally{prepared?.dispose();}
  }
  // The first and last sources also create or retire a host. Take the
@@ -246,6 +267,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   })}:{}),
   'scene.importAsset':(input,ctx)=>operation(ctx,()=>insert(sourceRecord(input))),
   'scene.remove':(input,ctx)=>operation(ctx,async()=>{
+   if(edits.state().active)throw Error('Finish the active scene edit first');
    const id=input?.id??scene.selection.activeId;
    if(!id||!scene.find(id))throw Error('Choose a scene object to remove');
    const type=scene.find(id).type;
@@ -262,12 +284,11 @@ export function createSceneWorkerEditing({ordinary,edits,projection,fireInspecto
   'scene.duplicate':(input,ctx)=>operation(ctx,()=>{
    const id=input?.id??scene.selection.activeId;
    const entry=scene.find(id);if(!entry)throw Error('Choose a scene object to duplicate');
-   if(entry.type==='flame-emitter')return addSource({kind:entry.type,fromId:id});
-   if(entry.type!=='glb'&&entry.type!=='local-liquid-emitter'&&!ordinaryObjectType(entry.type))throw Error('Duplicate this source through its domain owner');
-   const record={...authored.records.serialize(entry),groupId:null,label:`${entry.label??entry.fileName} copy`,createdAt:new Date().toISOString()};
-   const copy=entry.type==='glb'?sourceRecord(record):authored.records.normalize({...record,id:(entry.type==='local-liquid-emitter'?'water':entry.type)+':'+crypto.randomUUID()});
+   if(!['glb','local-liquid-emitter','flame-emitter'].includes(entry.type)&&!ordinaryObjectType(entry.type))throw Error('Duplicate this source through its domain owner');
+   const copyId=(entry.type==='local-liquid-emitter'?'water':entry.type)+':'+crypto.randomUUID();
+   const copy=authored.records.normalize(duplicateSceneRecord(authored.records.serialize(entry),copyId));
    authored.assertLoadable([copy]);
-   return insert(copy,{bindings:ordinary.materials.bindings(id)});
+   return insert(copy,{source:entry,interactive:input?.interactive===true,before:input?.before});
   }),
   'scene.undo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.undo()})),
   'scene.redo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.redo()})),

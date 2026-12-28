@@ -113,3 +113,17 @@ test('water tick updates leave the object list alone until a new projection arri
   panel.render({...tick(5),selection:{ids:['water-field']}});assert.equal(section.hidden,false);
  }finally{panel.dispose();}
 });
+
+test('Shift+D and the toolbar start placement while direct Duplicate remains immediate',async()=>{
+ const requests=[],placements=[];
+ const placement={active:()=>false,settled:()=>null,duplicate:()=>placements.push('translate')};
+ const f=fixture((name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{objectId:'copy'}})};},{readPlacement:()=>placement});
+ try{
+  f.listeners.get('keydown')({key:'D',shiftKey:true,preventDefault(){},stopImmediatePropagation(){}});
+  await f.window.kaminosSelection.duplicate({interactive:true});
+  assert.deepEqual(placements,['translate','translate']);
+  assert.deepEqual(requests,[]);
+  assert.equal((await f.editor.duplicate({id:'mesh'})).objectId,'copy');
+  assert.deepEqual(requests,[{name:'scene.duplicate',input:{id:'mesh'}}]);
+ }finally{f.editor.dispose();}
+});
