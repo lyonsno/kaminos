@@ -147,6 +147,9 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
  await edits.undo();edits.apply(scene.activeObjectId,pose(.25));
  assert.deepEqual(read(original),pose(.25));assert.equal(scene.find('sibling').object.position.x,0);
  h.setSceneSelection(['flame-field'],'flame-field');
+ h.duplicateSceneSelection(original,{interactive:true});
+ finish({commit:false});
+ assert.equal(scene.activeFieldId,'flame-field','explicit Duplicate must restore the original editing target');
  const immediate=h.duplicateSceneObject(original);
  await edits.undo();assert.equal(scene.activeFieldId,'flame-field');
  await edits.redo();assert.equal(scene.activeObjectId,immediate);

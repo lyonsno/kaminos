@@ -128,3 +128,19 @@ test('Shift+D and the toolbar start placement while direct Duplicate remains imm
   assert.deepEqual(requests,[{name:'scene.duplicate',input:{id:'mesh'}}]);
  }finally{f.editor.dispose();}
 });
+
+test('Shift-clicking a nonactive outliner member preserves the active target',async()=>{
+ const list=domNode(),calls=[];
+ const document={getElementById:id=>id==='scene-object-list'?list:null,createElement:domNode,querySelectorAll:()=>[]};
+ const ids=['a','b','c'];
+ const ui={objects:ids.map(id=>({id,label:id,type:'glb'})),selection:{ids,activeId:'a'}};
+ const {editor}=fixture((op,input)=>{calls.push({op,input});return {completion:Promise.resolve({output:{ui}})};},{document,readUi:()=>ui});
+ try{
+  editor.render(ui);
+  list.children.find(row=>row.dataset.sceneObjectId==='b').onclick({shiftKey:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls[0].op,'scene.select');
+  assert.deepEqual(calls[0].input.ids,['a','c']);
+  assert.equal(calls[0].input.activeId,'a');
+ }finally{editor.dispose();}
+});

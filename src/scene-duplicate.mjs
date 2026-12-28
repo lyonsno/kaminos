@@ -8,9 +8,10 @@ export function duplicateSceneRecord(record,id,label=record.label||record.fileNa
 // owns its final pose and is the only change written to history.
 export function placeSceneDuplicate({scene,source,copyId,interactive,previousSelection,select,remove,record,start}) {
   const cancel=()=>{
-    const restore=scene.selection.activeId===copyId;
-    remove(copyId,{recordHistory:false});
-    if(restore)select(source.id);
+    // A new selection can include the copy. Membership drops that one ID
+    // and keeps the survivors. Only a sole copy owns the prior selection.
+    const soleCopy=scene.selection.ids.length===1&&scene.selection.activeId===copyId;
+    remove(copyId,{recordHistory:false,restoreSelection:soleCopy?previousSelection:undefined});
   };
   const complete=({commit})=>{
     if(commit)record(copyId,{previousSelection});

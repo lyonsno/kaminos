@@ -383,6 +383,7 @@ export function installScenePlacementTools({
   }
   return {
     edits, state, start, finish, selectionChanged, draw,
+    placingCopy: () => Boolean(modal?.completed),
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),

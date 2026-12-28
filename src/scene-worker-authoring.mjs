@@ -1,6 +1,6 @@
 import {createSceneEdits,checkedPose,settleScenePlacement} from './scene-edit-session.mjs';
 import {sceneObjectTransformState,applySceneObjectTransformState} from './scene-object-state.mjs';
-import {changeSelection} from './scene-selection.mjs';
+import {changeSelection,createSceneSelectionHistory} from './scene-selection.mjs';
 import {assemblySelection} from './scene-assembly.mjs';
 import {pickSceneWorkerObject} from './scene-worker-picking.mjs';
 import {createSceneWorkerEditing} from './scene-worker-editing.mjs';
@@ -31,6 +31,14 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   write:value=>workflow?workflow.write(()=>domainPlacement.write(value)):domainPlacement.write(value),
  });
  let placement=null;
+ const fieldIds=()=>fields().map(field=>field.id);
+ const selection=createSceneSelectionHistory({
+  scene,edits,fields:fieldIds,placingCopy:()=>Boolean(placement?.complete),
+  write({ids,activeId}){
+   const apply=()=>scene.select(ids,activeId,fieldIds());
+   return workflow?workflow.write(apply):apply();
+  },
+ });
  function beginPlacement(id,complete=null){
   const domain=id==='flame-field'&&domainPlacement;
   edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));
@@ -72,8 +80,13 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input,domainGuide});
    const target=assemblySelection({ids:id?[id]:[],activeId:id},scene.groups).activeId;
    const selected=!target&&input.extend?scene.selection:changeSelection(scene.selection,target,{extend:input.extend});
-   scene.select(selected.ids,selected.activeId,fields().map(f=>f.id));changed();return {...reply(),pickedId:id};},
-  'scene.select'({ids,activeId=ids?.at(-1)??null}={},ctx){ctx.assertCurrent();if(!Array.isArray(ids))throw Error('Selection requires scene IDs');const next=assemblySelection({ids,activeId},scene.groups);scene.select(next.ids,next.activeId,fields().map(f=>f.id));changed();return reply();},
+   selection.set(selected.ids,selected.activeId);return {...reply(),pickedId:id};},
+  'scene.select'({ids,activeId}={},ctx){
+   ctx.assertCurrent();
+   if(!Array.isArray(ids))throw Error('Selection requires scene IDs');
+   selection.set(ids,activeId);
+   return reply();
+  },
   'scene.transform'({id,transform}={},ctx){ctx.assertCurrent();const pose=validate(id,transform);edits.apply(id,pose,'Transform '+(entry(id).label??id));return reply();},
   'scene.transformComponent'({id,field,value}={},ctx){ctx.assertCurrent();const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;edits.apply(id,validate(id,pose),'Edit '+field);return reply();},
   'scene.undo'(_input,ctx){ctx.assertCurrent();edits.undo();return reply();},

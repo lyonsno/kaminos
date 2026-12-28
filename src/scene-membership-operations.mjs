@@ -1,4 +1,4 @@
-import {checkedSelection} from './scene-selection.mjs';
+import {checkedSelection,survivingSelection} from './scene-selection.mjs';
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
@@ -49,7 +49,7 @@ export function createSceneMembershipOperations({
       record, index,
       groups: scene.groups.flatMap((group, groupIndex) => group.objectIds.includes(id)
         ? [{...group, groupIndex, objectIds:[...group.objectIds]}] : []),
-      selection: {objectId:scene.activeObjectId, groupId:scene.activeGroupId},
+      selection: scene.selection,
       ...captureContext(),
     };
   }
@@ -62,12 +62,10 @@ export function createSceneMembershipOperations({
       || value.groups.some(group => !group || typeof group.id !== 'string'
         || !Number.isInteger(group.groupIndex) || group.groupIndex < 0
         || !Array.isArray(group.objectIds) || !group.objectIds.includes(id))
-      || !value.selection
-      || !(value.selection.objectId === null || typeof value.selection.objectId === 'string')
-      || !(value.selection.groupId === null || typeof value.selection.groupId === 'string')) {
+      || !Array.isArray(value.selection?.ids)) {
       throw Error(`Scene object "${id}" cannot be restored from its retained source`);
     }
-    return structuredClone(value);
+    return {...structuredClone(value),selection:checkedSelection(value.selection.ids,value.selection.activeId)};
   }
 
   function restoreGroups(entry, groups) {
@@ -128,13 +126,8 @@ export function createSceneMembershipOperations({
     const {index, groups, selection} = value;
     scene.move(entry.id, index);
     restoreGroups(entry, groups);
-    if (selection.groupId && scene.groups.some(group => group.id === selection.groupId)) {
-      select(['@group:' + selection.groupId], '@group:' + selection.groupId);
-    } else if (selection.objectId && scene.find(selection.objectId)) {
-      select([selection.objectId], selection.objectId);
-    } else {
-      select([], null);
-    }
+    const next = survivingSelection(selection,scene.selectableIds(selectionFields()));
+    select(next.ids, next.activeId);
     changed({operation:'restore', entry});
     return true;
   }

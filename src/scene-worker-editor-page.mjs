@@ -1,3 +1,4 @@
+import {changeSelection} from './scene-selection.mjs';
 import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
 import {promptForFileName,sanitizeFileStem} from './scene-file-names.mjs';
 import {savedSceneLocation} from './scene-authoring.mjs';
@@ -49,7 +50,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     if(row.childCount){const toggle=document.createElement('button');toggle.type='button';toggle.className='scene-outline-toggle';toggle.textContent=row.collapsed?'▸':'▾';toggle.setAttribute('aria-label',(row.collapsed?'Expand ':'Collapse ')+(record?.label??id));toggle.setAttribute('aria-expanded',String(!row.collapsed));toggle.onclick=event=>{event.stopPropagation();collapsed.has(row.key)?collapsed.delete(row.key):collapsed.add(row.key);outline=null;render(readUi());};leading.appendChild(toggle);}
     else {const spacer=document.createElement('span');spacer.className='scene-outline-toggle-space';spacer.setAttribute('aria-hidden','true');leading.appendChild(spacer);}
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
-    const select=event=>{const previous=readUi()?.selection?.ids??[];const ids=event.shiftKey?(previous.includes(id)?previous.filter(value=>value!==id):[...previous,id]):[id];void run(()=>call('scene.select',{ids,activeId:ids.includes(id)?id:ids.at(-1)??null}));};
+    const select=event=>{const next=changeSelection(readUi()?.selection??{ids:[]},id,{extend:event.shiftKey});void run(()=>call('scene.select',next));};
     item.onclick=select;item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
    }
   }

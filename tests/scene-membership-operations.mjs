@@ -213,3 +213,24 @@ test('record reconstruction can be consumed without creating history or changing
   await f.edits.undo();assert.equal(f.scene.activeObjectId,'support');assert.equal(f.scene.groups[0].assembly.roles.support,'collision');
   await f.edits.redo();assert.equal(f.scene.activeObjectId,'body');
  });
+
+test('membership restores a mixed selection on Delete Undo and retains only live fields',async()=>{
+ let fields=['owner-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('first');add('second');scene.select(['first','owner-field'],'owner-field',fields);
+ const selected=scene.selection;
+ operations.remove('first');
+ assert.deepEqual(scene.selection,{ids:['owner-field'],activeId:'owner-field'});
+ await edits.undo();assert.deepEqual(scene.selection,selected);
+ await edits.redo();assert.equal(scene.activeFieldId,'owner-field');
+ fields=[];await edits.undo();assert.deepEqual(scene.selection,{ids:['first'],activeId:'first'});
+});
+
+test('membership restores the simulation selected before deleting an unrelated object',async()=>{
+ const fields=['flame-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('source');add('other');scene.select(fields,'flame-field',fields);
+ operations.remove('other');assert.equal(scene.activeFieldId,'flame-field');
+ await edits.undo();assert.equal(scene.activeFieldId,'flame-field');
+ await edits.redo();assert.equal(scene.activeFieldId,'flame-field');
+});

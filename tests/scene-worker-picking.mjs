@@ -60,3 +60,42 @@ test('the worker selects the visible fire bounds by an edge while preserving geo
   visible=false;assert.equal(pick(f,edge).pickedId,null);
  }finally{f.dispose();}
 });
+
+test('viewport selection, Shift and clearing share history with explicit selection',()=>{
+ const f=fixture(),cmd=(key,args={})=>f.authoring.commands['scene.'+key](args,ctx).ui;
+ try{
+  const field=cmd('select',{ids:['flame-field']});
+  const mixed=pick(f,{extend:true}).ui;
+  assert.deepEqual(mixed.selection,{ids:['flame-field','front'],activeId:'front'});
+  assert.equal(mixed.history.undoCount,2);
+  assert.deepEqual(cmd('undo').selection,field.selection);
+  assert.deepEqual(cmd('redo').selection,mixed.selection);
+  f.hidden.add('front');f.hidden.add('back');
+  assert.deepEqual(pick(f,{extend:true}).ui.history,mixed.history);
+  const empty=pick(f).ui;
+  assert.deepEqual(empty.selection.ids,[]);
+  assert.equal(empty.history.undoCount,3);
+  assert.deepEqual(cmd('undo').selection,mixed.selection);
+  const next=cmd('select',{ids:mixed.selection.ids,activeId:'flame-field'});
+  assert.equal(next.history.redoCount,0,'changing just the active target is an edit');
+  assert.equal(cmd('undo').selection.activeId,'front');
+  assert.equal(cmd('redo').selection.activeId,'flame-field');
+ }finally{f.dispose();}
+});
+
+test('a viewport pick can interrupt a move before the page acknowledges cancellation',()=>{
+ const f=fixture(),cmd=(key,input)=>f.authoring.commands['scene.'+key](input,ctx);
+ try{
+  const id='back',before={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
+  cmd('select',{ids:[id]});
+  const {token}=cmd('placement',{phase:'begin',id,before});
+  cmd('placement',{phase:'preview',id,token,pose:{...before,position:[4,0,0]}});
+  assert.equal(pick(f).ui.selection.activeId,'front');
+  const canceled=cmd('placement',{phase:'cancel',id,token}).ui;
+  assert.equal(f.scene.find(id).object.position.x,0);
+  assert.equal(canceled.selection.activeId,'front');
+  assert.equal(canceled.history.undoCount,2);
+  assert.equal(cmd('undo').ui.selection.activeId,id);
+  assert.equal(cmd('redo').ui.selection.activeId,'front');
+ }finally{f.dispose();}
+});

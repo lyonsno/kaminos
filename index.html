@@ -3471,7 +3471,7 @@ import {styleHelperLines} from './src/scene-helper-lines.mjs';
 import {createSelectionFeedback} from './src/scene-selection-feedback.mjs';
 import {createSceneOwnerControls} from './src/scene-owner-controls.mjs';
 import {visibleSceneIntersections} from './src/scene-visible-picking.mjs';
-import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './src/scene-selection.mjs';
+import {checkedSelection,changeSelection,createSceneSelectionHistory,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './src/scene-selection.mjs';
 
 let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
@@ -25504,20 +25504,19 @@ function syncEditorHelperVisibility(){
 }
 function selectedRootIds(){return selectionTransformRoots(workingScene.selection.ids,workingScene.groups);}
 function setupSelectionHistory(){
-  const edits=scenePlacementTools.edits,id='@scene-selection';
-  const read=()=>checkedSelection(workingScene.selection.ids,workingScene.selection.activeId);
-  edits.register(id,{read,check:value=>checkedSelection(value.ids,value.activeId),write:value=>{
-    const previous=burnerGraphWriting;burnerGraphWriting=true;
-    try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
-  }});
-  sceneSelectionHistory={set(ids,activeId=ids.at(-1)??null){
-    const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());if(JSON.stringify(next)===JSON.stringify(read()))return read();
-    if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
-    if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
-    scenePlacementTools.selectionChanged();
-    try{return edits.apply(id,next,next.ids.length?'Change selection':'Clear selection');}
-    catch(error){if(edits.state().active?.id===id)edits.cancel();throw error;}
-  }};
+  sceneSelectionHistory=createSceneSelectionHistory({
+    scene:workingScene,edits:scenePlacementTools.edits,fields:sceneSelectionFieldIds,
+    scope:()=>assemblyEditing?.scope(),placingCopy:()=>scenePlacementTools.placingCopy(),
+    prepare(next){
+      if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
+      if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
+      scenePlacementTools.selectionChanged();
+    },
+    write(value){
+      const previous=burnerGraphWriting;burnerGraphWriting=true;
+      try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
+    },
+  });
 }
 function setupSelectionTransforms(){
   setupSelectionHistory();

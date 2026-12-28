@@ -4,16 +4,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {checkedSelection,changeSelection} from '../src/scene-selection.mjs';
+import {checkedSelection,changeSelection,createSceneSelectionHistory} from '../src/scene-selection.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0,`missing ${name}`);return html.slice(a,html.indexOf('\n}',a)+2);};
 function context(){
- const c={structuredClone,checkedSelection,changeSelection,sceneObjects:[{id:'mesh',object:{}},{id:'source',object:{}}],sceneGroups:[],sceneSelection:{ids:['mesh'],activeId:'mesh'},activeSceneObjectId:'mesh',activeSceneGroupId:null,activeSceneFieldId:null,currentMesh:{},activeSceneComposition:{},localLiquidSetup:{},burnerGraphWriting:false,transformControls:null,sceneSelectionHistory:null,selectionHistory:null,splatCorrectionMode:null,
+ const c={structuredClone,checkedSelection,changeSelection,createSceneSelectionHistory,sceneObjects:[{id:'mesh',object:{}},{id:'source',object:{}}],sceneGroups:[],sceneSelection:{ids:['mesh'],activeId:'mesh'},activeSceneObjectId:'mesh',activeSceneGroupId:null,activeSceneFieldId:null,currentMesh:{},activeSceneComposition:{},localLiquidSetup:{},burnerGraphWriting:false,transformControls:null,sceneSelectionHistory:null,selectionHistory:null,splatCorrectionMode:null,
   updateSelectionFeedback(){},renderSceneObjectList(){},updateTransformInspector(){},refreshFlameDomainPreview(){},flameDomainEditObject:()=>({}),authoringWorkspace:{setContext(){}},setInfo(){},document:{getElementById:()=>({classList:{remove(){}}})},transformPreferences:{orientation:'world'},
   selectedSceneObjectEntry:()=>c.sceneObjects.find(o=>o.id===c.activeSceneObjectId),selectedSceneGroupEntry:()=>null,selectionTransformProxy:()=>({}),sceneSelectionMembers:()=>c.sceneSelection.ids.filter(id=>!id.endsWith('-field')),window:{_kaminosDirty(){}}
  };
- c.scenePlacementTools={selectionChanged(){},edits:createSceneEdits({read(){},write(){}})};
+ c.scenePlacementTools={selectionChanged(){},placingCopy:()=>false,edits:createSceneEdits({read(){},write(){}})};
  sceneContext(c);
  for(const name of ['setSceneSelection','readSceneSelection','setActiveSceneObject','clearActiveSceneObjectSelection'])vm.runInContext(grab(name),c);
  const a=html.indexOf('window.selectSceneObject = function'),b=html.indexOf('\n};',a)+3;vm.runInContext(html.slice(a,b),c);
@@ -67,4 +67,15 @@ test('leaving splat correction by selecting or clearing occurs before shared his
 test('sole Fire selection replaces an inherited rotation gizmo with supported translation',()=>{
  const c=context();let mode='rotate';Object.assign(c,{transformControls:{detach(){},setSpace(){},setMode(value){mode=value;}},attachViewportGizmo(){}});
  c.setSceneSelection(['flame-field']);assert.equal(mode,'translate');
+});
+
+test('interrupting a temporary copy keeps only the surviving selection and spends no history',()=>{
+ const c=context();
+ c.scenePlacementTools.placingCopy=()=>true;
+ c.scenePlacementTools.selectionChanged=()=>{c.workingScene.forget('mesh');c.workingScene.select(['source']);};
+ vm.runInContext(grab('setupSelectionHistory'),c);c.setupSelectionHistory();
+ c.sceneSelectionHistory.set(['flame-field','mesh'],'mesh');
+ assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field']);
+ assert.equal(c.readSceneSelection().activeId,'flame-field');
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,0);
 });

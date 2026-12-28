@@ -742,6 +742,22 @@ test('worker starts shared sources in a blank document, without replacing the sc
   const {ui:replayed}=await call('redo');
   assert.equal(replayed.selection.activeId,direct.objectId);
   await call('undo');
+  // Removing a provisional member leaves the same live target in either order.
+  for(const copyLast of [false,true]){
+   const original=choose(fire.objectId);
+   const {objectId,token}=await call('duplicate',{id:fire.objectId,interactive:true});
+   const ids=copyLast?[field,objectId]:[objectId,field];
+   command('select',{ids,activeId:ids.at(-1)});
+   const {ui}=command('placement',{phase:'cancel',id:objectId,token});
+   assert.deepEqual(ui.history,original.history);
+   assert.deepEqual(ui.objects,original.objects);
+   const target=ui.selection.activeId;
+   const before=[...ui.fields,...ui.objects].find(row=>row.id===target).transform;
+   const move=command('placement',{phase:'begin',id:target,before});
+   assert.equal(move.ui.history.active.id,'@flame-domain');
+   command('placement',{phase:'cancel',id:target,token:move.token});
+   assert.deepEqual(ui.selection,selected.selection);
+  }
   for(const id of [cube.objectId,fire.objectId]){
    const original=choose(id);
    const {objectId,token}=await call('duplicate',{id,interactive:true});
@@ -969,6 +985,15 @@ test('Undo of a placed copy returns the next transform to the selected cube befo
   const {objectId:id}=await call('addObject',{kind:'box',camera});
   await call('addObject',{kind:'spot-light',camera});
   const original=run('select',{ids:[id],activeId:id});
+  assert.equal(original.history.undoCount,3,'the intentional selection follows both additions');
+  const prior=(await call('undo')).ui;
+  assert.deepEqual(prior.objects,original.objects);
+  assert.equal(prior.selection.activeId,original.objects[1].id);
+  assert.deepEqual(run('select',{ids:[prior.selection.activeId]}).history,prior.history,'reselection preserves Redo');
+  assert.throws(()=>run('select',{ids:['absent']}),/absent/);
+  const replay=(await call('redo')).ui;
+  assert.deepEqual(replay.selection,original.selection);
+  assert.deepEqual(replay.history,original.history);
   const pose={...original.objects[0].transform,position:[2,1,0]};
   for(const phase of ['cancel','commit']){
    const {objectId,token}=await call('duplicate',{id,interactive:true});
@@ -978,10 +1003,10 @@ test('Undo of a placed copy returns the next transform to the selected cube befo
     assert.deepEqual(after.selection,original.selection);assert.deepEqual(after.history,original.history);
     continue;
    }
-   assert.equal(after.history.undoCount,3);
+   assert.equal(after.history.undoCount,original.history.undoCount+1);
    const {ui}=await call('undo');
    assert.deepEqual(ui.objects,original.objects);assert.deepEqual(ui.selection,original.selection);
-   assert.equal(ui.history.undoCount,2);assert.equal(ui.history.redoCount,1);
+   assert.equal(ui.history.undoCount,original.history.undoCount);assert.equal(ui.history.redoCount,1);
    const {ui:redo}=await call('redo');
    assert.equal(redo.selection.activeId,objectId);assert.deepEqual(redo.objects[2].transform,pose);
    const {ui:back}=await call('undo');
@@ -1034,6 +1059,11 @@ test('Duplicate cannot strand a copy on failed acknowledgement or overwrite a ne
   assert.deepEqual(canceled.objects.map(o=>o.id),[other,id]);
   assert.equal(canceled.selection.activeId,other);
   assert.deepEqual(canceled.history,original.history);
+  const copy=await call('duplicate',{id:other,interactive:true});
+  fg('select',{ids:[]});
+  const cleared=fg('placement',{phase:'cancel',id:copy.objectId,token:copy.token});
+  assert.deepEqual(cleared.selection,{ids:[],activeId:null});
+  assert.deepEqual(cleared.history,original.history);
  }finally{await f.shell.retire(f.ctx);}
 });
 

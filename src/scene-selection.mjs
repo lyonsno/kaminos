@@ -1,5 +1,6 @@
 import { Box3, Vector3 } from '../lib/three.core.js';
 import { checkedPose } from './scene-edit-session.mjs';
+import { assemblySelection } from './scene-assembly.mjs';
 import { moveGroupMembers } from './scene-group.mjs';
 
 export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
@@ -8,6 +9,46 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
 }
+export function survivingSelection(selection,valid) {
+  const ids=selection.ids.filter(id=>valid.has(id));
+  return {ids,activeId:ids.includes(selection.activeId)?selection.activeId:ids.at(-1)??null};
+}
+
+// Only deliberate choices enter the edit stream. Admission, removal and replay
+// write the selection directly as part of the edit that owns them.
+export function createSceneSelectionHistory({
+  scene, edits, fields, write, scope=()=>null, prepare=()=>{}, placingCopy=()=>false,
+}) {
+  const id='@scene-selection';
+  const check=value=>checkedSelection(value.ids,value.activeId);
+  const read=()=>check(scene.selection);
+  const available=()=>scene.selectableIds(fields());
+  const restore=value=>write(survivingSelection(value,available()));
+  edits.register(id,{read,check,write:restore});
+
+  function set(ids,activeId=ids.at(-1)??null) {
+    const next=assemblySelection(checkedSelection(ids,activeId),scene.groups,scope());
+    const valid=available();
+    if(next.ids.some(item=>!valid.has(item)))throw Error('Selection contains an absent scene item');
+    const current=read();
+    if(next.activeId===current.activeId&&next.ids.length===current.ids.length
+      &&next.ids.every((item,i)=>item===current.ids[i]))return current;
+
+    // Canceling a copy may detach it here, or on the worker's subsequent
+    // placement acknowledgement. Never put that temporary ID in history.
+    const interrupted=placingCopy();
+    prepare(next);
+    if(interrupted){restore(next);return read();}
+    // A pick is complete immediately, even if the previous transform
+    // still awaits its cancellation acknowledgement from the page.
+    edits.assertCanRecordApplied(id);
+    write(next);
+    edits.recordApplied(id,current,next,next.ids.length?'Change selection':'Clear selection');
+    return next;
+  }
+  return {set};
+}
+
 export function changeSelection(previous,id,{extend=false}={}) {
   previous=checkedSelection(previous.ids,previous.activeId);
   if(!id)return checkedSelection([]);
