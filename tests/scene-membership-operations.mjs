@@ -31,6 +31,21 @@ function fixture({selectionScope = () => null, admit = () => {}, domains = {fixt
   return {scene, edits, operations, add, calls, messages};
 }
 
+test('Add remembers the selection before admission even when activation is separate',async()=>{
+ for(const activate of [true,false]){
+  const {scene,operations,edits,add}=fixture();
+  add('cube');add('light');scene.select(['cube']);
+  const entry={id:'second',type:'fixture',source:'second',label:'second',object:{}};
+  operations.admit(entry,{activate});
+  if(!activate)scene.select(['second']);
+  operations.recordInsertion('second');
+  await edits.undo();assert.deepEqual(scene.selection,{ids:['cube'],activeId:'cube'});
+  await edits.redo();assert.deepEqual(scene.selection,{ids:['second'],activeId:'second'});
+  operations.remove('second');assert.equal(scene.activeObjectId,'light');
+  await edits.undo();await edits.redo();assert.equal(scene.activeObjectId,'light');
+ }
+});
+
 test('insertion Undo restores mixed live targets and falls back when a field retires',async()=>{
  let fields=['water-field'];
  const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});

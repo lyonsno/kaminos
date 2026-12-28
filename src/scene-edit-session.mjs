@@ -211,7 +211,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   function recordApplied(id, before, after, label = 'Change') {
-    assertCanRecordApplied(id);
+    assertCanRecordApplied(id, 'record');
     const checkedBefore = check(id, before);
     const checkedAfter = check(id, after);
     if (JSON.stringify(get(id)) !== JSON.stringify(checkedAfter)) {
@@ -230,8 +230,8 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     return waitForReplay().then(() => recordApplied(id, before, after, label));
   }
 
-  function assertCanRecordApplied(id) {
-    admit(id);
+  function assertCanRecordApplied(id, phase = 'preflight') {
+    admit(id, phase);
     assertAvailable();
     if (active?.id === id) throw new Error('Finish the active edit on this target first');
     if (!targets.has(id)) throw new Error(`Scene edit target "${id}" is not registered`);

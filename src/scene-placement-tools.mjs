@@ -54,9 +54,9 @@ export function installScenePlacementTools({
     if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
   const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
-    changed: () => { refresh(); draw(); }, admit: target => {
+    changed: () => { refresh(); draw(); }, admit: (target, phase) => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
-    if (busy(target)) throw new Error('Wait for the current authoring action before editing placement');
+    if (busy(target, phase)) throw new Error('Wait for the current authoring action before editing placement');
   } });
   const state = () => ({
     ...edits.state(), gizmoEditing, gizmoDragging: gizmo?.dragging, gizmoVisible: gizmo?.getHelper().visible,
@@ -109,7 +109,7 @@ export function installScenePlacementTools({
   function start(operation,completed=null) {
     // viewHeld() names another actor holding the viewport camera; a transform
     // started now would measure against a camera that is about to be restored.
-    if (!allowed() || busy() || viewHeld() || !selected()) return false;
+    if (!allowed() || busy(modal ? edits.state().active?.id : undefined) || viewHeld() || !selected()) return false;
     if (field) finish(true);
     if (!modal) {
       if (!begin(selected(), 'Transform')) return false;
@@ -312,7 +312,11 @@ export function installScenePlacementTools({
       if (placementEdits && (event.metaKey || event.ctrlKey) && key === 'z') return;
       if (event.key === 'Escape') { finish(false); return; }
       if (event.key === 'Enter') { finish(true); return; }
-      if (['g', 'r', 's'].includes(key)) { start({ g: 'translate', r: 'rotate', s: 'scale' }[key]); return; }
+      if (['g', 'r', 's'].includes(key)) {
+        // A refused mode change must not reinterpret the next number in the old mode.
+        if (!start({ g: 'translate', r: 'rotate', s: 'scale' }[key])) finish(false);
+        return;
+      }
       if (['x', 'y', 'z'].includes(key)) {
         if (modal.axis === key && modal.plane === event.shiftKey) {
           if(transformSettings().explicit){

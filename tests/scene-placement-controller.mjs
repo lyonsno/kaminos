@@ -1,4 +1,9 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createLightingPreparation} from '../src/scene-lighting-compile.mjs';
+import {createSceneMembershipOperations,membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
@@ -328,4 +333,78 @@ test('live lighting can admit a copy already in motion and its insertion without
  assert.throws(()=>edits.apply('kiln',{position:[1,0,0]}),/Wait/);
  compiling=false;
  edits.undo();assert.equal(placed,false);
+});
+
+// Exercise the page's admission and removal callbacks with real lighting and
+// membership lifetimes. The test decides when the renderer may finish.
+function lightingFixture(){
+ const workingScene=createWorkingScene();
+ const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+ const prepare=()=>{entered.resolve();return gate.promise;};
+ const lighting=createLightingPreparation({hold(){},compile:prepare,liveCompile:prepare});
+ const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const scope={workingScene,sceneLightingPreparation:lighting,authoringBusy:false,
+  sceneDocument:{state:()=>({})},sceneMembershipTargetId:membershipEditTargetId,window:{}};
+ const part=(start,end)=>page.slice(page.indexOf(start),page.indexOf(end,page.indexOf(start)));
+ const end=page.indexOf('viewHeld: () => vantageCaptureHeld');
+ const busy=runInNewContext(part('function selectedSceneObjectEntry()', 'function selectedSceneGroupEntry()')+
+  '({'+page.slice(page.lastIndexOf('busy:',end),end)+'}).busy',scope);
+ const f=fixture({admission:busy,selected:()=>workingScene.activeObjectId});
+ const {edits}=f.tools;
+ const membership=createSceneMembershipOperations({scene:workingScene,domains:{light:{retainRoot:true}},
+  roots:{attach(){},detach(){},restore(){}},
+  records:{serialize:({id,type})=>({id,type,pose:f.pose}),reloadable:()=>true}});
+ membership.attachHistory(edits);
+ Object.assign(scope,{sceneMembership:membership,deviceRecoveryHeld:()=>false,
+  sceneLifecycle:{clearing:false},scenePlacementTools:f.tools});
+ runInNewContext(part('function assertSceneConstructionAvailable(', 'function checkedObjectData('),scope);
+ runInNewContext(part('function removeSceneObjectInternal(', 'function shouldIgnoreSceneObjectDeleteShortcut('),scope);
+ const add=(id,type='light')=>membership.admit({id,type,object:{}},{activate:true});
+ add('cube','glb');add('kiln');
+ const key=key=>emit(f.document,'keydown',{key,shiftKey:false});
+ return {f,edits,scene:workingScene,membership,lighting,gate,entered,key,remove:scope.window.removeSceneObject,construct:scope.assertSceneConstructionAvailable};
+}
+
+test('outliner Remove during live lighting waits without detaching the light or losing history',async()=>{
+ const {scene,membership,edits,lighting,entered,gate,remove}=lightingFixture();
+ membership.recordInsertion('kiln');
+ const before=edits.state(),selected=scene.selection;
+ const task=lighting.request();await entered.promise;
+ try{
+  assert.equal(remove('kiln'),false);
+  assert.equal(scene.objects.length,2);assert.deepEqual(scene.selection,selected);
+  assert.deepEqual(edits.state(),before);
+ }finally{gate.resolve();await task;}
+ assert.equal(remove('kiln'),true);assert.equal(scene.activeObjectId,'cube');
+ await edits.undo();assert.equal(scene.activeObjectId,'kiln');
+ await edits.redo();assert.equal(scene.activeObjectId,'cube');
+});
+
+test('switching a light copy to rotation during live lighting records one rotated insertion',async()=>{
+ const {f,edits,membership,lighting,entered,gate,key,scene}=lightingFixture();
+ assert.equal(f.tools.startDuplicate(({commit})=>{if(commit)membership.recordInsertion('kiln');}),true);
+ const task=lighting.request();await entered.promise;
+ try{
+  emit(f.document,'keyup',{key:'Shift'});
+  for(const k of ['r','x','3','0','Enter'])key(k);
+  assert.deepEqual(f.pose.position,[0,0,0]);assert.ok(Math.abs(f.pose.rotation[0]-Math.PI/6)<1e-9);
+  assert.equal(edits.state().undoCount,1);assert.equal(f.tools.start('translate'),false);
+ }finally{gate.resolve();await task;}
+ await edits.undo();assert.equal(scene.activeObjectId,'cube');
+ await edits.redo();assert.equal(scene.activeObjectId,'kiln');
+});
+
+test('exclusive lighting holds block new gestures after failure and cancel a refused mode switch',async()=>{
+ const {f,edits,lighting,entered,gate}=lightingFixture();
+ const task=lighting.request(()=>{});await entered.promise;
+ assert.equal(f.tools.start('translate'),false);
+ gate.reject(Error('failed compile'));await assert.rejects(task,/failed compile/);
+ assert.equal(lighting.state().compiling,false);assert.equal(lighting.state().held,true);
+ assert.equal(f.tools.start('translate'),false);assert.equal(edits.state().active,null);
+ const live=lightingFixture();
+ assert.equal(live.f.tools.start('translate'),true);
+ live.lighting.setExternalHold(true);live.key('r');
+ assert.equal(live.edits.state().active,null);
+ assert.equal(live.f.tools.start('translate'),false);assert.throws(live.construct,/Lighting/);
+ live.lighting.setExternalHold(false);live.construct();assert.equal(live.f.tools.start('rotate'),true);live.key('Escape');
 });

@@ -17,6 +17,9 @@ export function createSceneMembershipOperations({
 }) {
   let edits = null, unsubscribe = null;
   const targets = new Set(), compoundTargets = new Map();
+  // Activation can happen inside admit or after the owner mounts its roots.
+  // Keep the immutable prior choice with that entry until the Add is recorded.
+  const selectionBeforeAdmission = new WeakMap();
   const adapters = new Map(Object.entries(domains));
   const domain = entry => adapters.get(entry.type) ?? {};
   const hasHistory = id => Boolean(edits?.hasHistoryEntry(membershipEditTargetId(id))
@@ -28,7 +31,9 @@ export function createSceneMembershipOperations({
   };
 
   function admit(entry, {index = null, activate = false, group = null, prepare = true} = {}) {
+    const previousSelection = scene.selection;
     scene.put(entry, {index});
+    selectionBeforeAdmission.set(entry, previousSelection);
     if (prepare) roots.prepare?.(entry);
     if (group) createGroup([entry.id], group.label, group);
     if (activate) select([entry.id], entry.id);
@@ -167,7 +172,10 @@ export function createSceneMembershipOperations({
     const editId = ensureTarget(id);
     // Only the insertion owns this selection. Redo of a later Delete on
     // the same history target must still use the normal neighbor fallback.
-    const before = previousSelection ? {absent:true, selection:previousSelection} : null;
+    const entry = scene.find(id);
+    const selection = previousSelection ?? selectionBeforeAdmission.get(entry);
+    selectionBeforeAdmission.delete(entry);
+    const before = selection ? {absent:true, selection} : null;
     return edits.recordAppliedWhenAvailable(editId, before, after,
       `Add ${after.record.label || after.record.fileName || id}`);
   }

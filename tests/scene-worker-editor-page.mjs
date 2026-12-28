@@ -177,3 +177,40 @@ test('the worker outliner toggles the assembly before applying Shift to a child'
   await click('front');await click('front',true);assert.deepEqual(ui.selection.ids,[]);
  }finally{editor.dispose();}
 });
+
+test('after delayed cancellation the outliner applies the click to the restored selection',async()=>{
+ for(const shiftKey of [true,false]){
+  const list=domNode(),errors=[],sent=[];
+  const document={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
+  const scene=createWorkingScene(),ctx={assertCurrent(){}};
+  const put=id=>scene.put({id,type:'glb',label:id,object:new THREE.Object3D()});
+  put('light');put('front');
+  scene.setGroups([{id:'burner',objectIds:['front'],assembly:{kind:'burner',roles:{front:'body'}}}]);
+  const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({
+   objects:scene.objects.map(({id,type,label})=>({id,type,label})),selection:scene.selection,groups:scene.groups,
+  })}};
+  const {commands,projection}=createSceneWorkerAuthoring({THREE,ordinary});
+  commands['scene.select']({ids:['light']},ctx);
+  commands['scene.select']({ids:[]},ctx);
+  assert.equal(commands['scene.undo']({},ctx).ui.history.redoCount,1);
+  put('copy');scene.select(['copy']);
+  let ui=projection();
+  const cancel=Promise.withResolvers();
+  const {editor}=fixture((op,input)=>{
+   sent.push(input.ids);ui=commands[op](input,ctx).ui;
+   return {completion:Promise.resolve({output:{ui}})};
+  },{document,readUi:()=>ui,readPlacement:()=>({settled:()=>cancel.promise}),report:message=>errors.push(message)});
+  try{
+   editor.render(ui);
+   list.children.find(row=>row.dataset.sceneObjectId==='front').onclick({shiftKey});
+   await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent,[]);
+   scene.forget('copy');scene.select(['light']);ui=projection();cancel.resolve();
+   await new Promise(resolve=>setImmediate(resolve));
+   const expected={ids:shiftKey?['light','@group:burner']:['@group:burner'],activeId:'@group:burner'};
+   assert.deepEqual(sent,[expected.ids]);assert.deepEqual(errors,[]);
+   assert.deepEqual(ui.selection,expected);assert.equal(ui.history.redoCount,0);
+   assert.deepEqual(commands['scene.undo']({},ctx).ui.selection,{ids:['light'],activeId:'light'});
+   assert.deepEqual(commands['scene.redo']({},ctx).ui.selection,expected);
+  }finally{editor.dispose();}
+ }
+});

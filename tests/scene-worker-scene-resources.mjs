@@ -979,6 +979,30 @@ test('interactive Duplicate owns the copy until placement ends and records only 
  }finally{await f.shell.retire(f.ctx);}
 });
 
+test('Undo of Add Light returns to the deliberate selection before undoing that choice',async()=>{
+ globalThis.self=globalThis;
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const run=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id}=await call('addObject',{kind:'box',camera});
+  const {objectId:light}=await call('addObject',{kind:'spot-light',camera});
+  const chosen=run('select',{ids:[id]});
+  const second=await call('addObject',{kind:'spot-light',camera});
+  const {ui:back}=await call('undo');
+  assert.deepEqual(back.selection,chosen.selection);
+  assert.equal((await call('undo')).ui.selection.activeId,light);
+  assert.equal((await call('redo')).ui.selection.activeId,id);
+  assert.equal((await call('redo')).ui.selection.activeId,second.objectId);
+  const target=(await call('undo')).ui.selection.activeId;
+  const moved=run('transformComponent',{id:target,field:'position.x',value:5});
+  assert.equal(moved.objects[0].transform.position[0],5);
+  assert.deepEqual(moved.objects[1].transform,chosen.objects[1].transform);
+ }finally{await f.shell.retire(f.ctx);}
+});
+
 test('Undo of a placed copy returns the next transform to the selected cube before an unrelated light',async()=>{
  globalThis.self=globalThis;
  const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
