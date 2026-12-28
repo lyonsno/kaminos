@@ -10581,8 +10581,8 @@ const sceneMembership = createPageSceneMembershipOperations();
 function ensureSceneObjectMembershipTarget(id, insertionContext) {
   return sceneMembership.ensureTarget(id, insertionContext);
 }
-async function recordSceneObjectInsertion(id) {
-  return sceneMembership.recordInsertion(id);
+async function recordSceneObjectInsertion(id, options) {
+  return sceneMembership.recordInsertion(id, options);
 }
 window.kaminosRecordSceneObjectInsertion = recordSceneObjectInsertion;
 function pruneSceneSelection() {
@@ -24832,6 +24832,7 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   const copyId=makeSceneObjectId('mesh'),record=duplicateSceneRecord(serializeSceneObject(entry),copyId,sceneObjectDisplayLabel(entry));
   // Publishing a second flame source disables domain following immediately.
   // Both Escape and Undo must recover the setting from before admission.
+  const previousSelection=workingScene.selection;
   const insertionContext=entry.type===FLAME_EMITTER_TYPE?{followSource:flameDomainFollowSource}:undefined;
   const target=ensureSceneObjectMembershipTarget(copyId,insertionContext);scenePlacementTools.edits.assertCanRecordApplied(target);
   if(entry.type===FLAME_EMITTER_TYPE){requirePluralFlameSourceRuntime();ensureAuthoredFlameEmitter(record,{activate:!deferRecord});syncAuthoredFlameSources();}
@@ -24847,7 +24848,7 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   }
   const materialCopy=sceneMaterials.read();const sharedBindings=materialCopy.bindings.filter(b=>b.objectId===id).map(b=>({...b,objectId:copyId}));
   if(sharedBindings.length){materialCopy.bindings.push(...sharedBindings);sceneMaterials.write(materialCopy);}
-  if(!deferRecord)placeSceneDuplicate({scene:workingScene,source:entry,copyId,interactive,
+  if(!deferRecord)placeSceneDuplicate({scene:workingScene,source:entry,copyId,interactive,previousSelection,
     select:setActiveSceneObject,remove:(id,options)=>removeSceneObjectInternal(id,{...options,insertionContext}),
     record:recordSceneObjectInsertion,start:complete=>scenePlacementTools.startDuplicate(complete)});
   renderSceneObjectList();
@@ -25661,7 +25662,7 @@ async function originToPolySelection(){
 function duplicateSelectedSceneObjects({interactive=false}={}){
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const roots=selectedRootIds(),members=sceneSelectionMembers(roots);
-  if(interactive&&roots.length===1&&!assemblyEditing?.scope()&&!roots[0].startsWith('@group:'))return [duplicateSceneObject(roots[0],{interactive})];
+  if(roots.length===1&&!assemblyEditing?.scope()&&!roots[0].startsWith('@group:'))return [duplicateSceneObject(roots[0],{interactive})];
   return sceneMembershipBatch.duplicateSelection(roots,members,{interactive,scope:assemblyEditing?.scope()?.id,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
 function groupSelectedObjects(label='Group'){

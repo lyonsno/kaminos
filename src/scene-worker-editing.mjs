@@ -106,13 +106,14 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
      const pose=sceneObjectTransformState(source.object);
      if(before&&!['position','rotation','scale'].every(key=>pose[key].every((v,i)=>v===before[key]?.[i])))throw Error('Object moved before duplication began');
     }
+    const previousSelection=scene.selection;
     edits.assertCanRecordApplied(authored.membership.ensureTarget(record.id));
     const entry=prepared.commit();
     const select=id=>scene.select([id],id);
     if(source){
      const bindings=ordinary.materials.bindings(source.id);
      if(bindings.length)ordinary.materials.restoreBindings(entry,bindings);
-     token=placeSceneDuplicate({scene,source,copyId:entry.id,interactive,select,
+     token=placeSceneDuplicate({scene,source,copyId:entry.id,interactive,previousSelection,select,
       remove:authored.membership.remove,record:authored.membership.recordInsertion,
       start:complete=>beginPlacement(entry.id,complete)});
      return;

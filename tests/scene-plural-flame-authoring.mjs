@@ -120,6 +120,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   +block('duplicateSelectedSceneObjects','groupSelectedObjects')
   +'\nsceneMembership.attachHistory(scenePlacementTools.edits);',h);
  h.ensureAuthoredFlameEmitter({...record(original,-.3),emission:{domainId:'flame-field',settings:{'volume-emitter-source-law':{value:'immersed-source'}}}});
+ scene.put({id:'sibling',type:'glb',label:'Sibling',object:new THREE.Group()});
  select(original);h.syncAuthoredFlameSources();
  const duplicate=()=>toolbar?h.duplicateSelectedSceneObjects({interactive:true})[0]:h.duplicateSceneSelection(original,{interactive:true});
  edits.apply(original,pose(-.2));edits.apply(original,pose(-.1));edits.undo();
@@ -140,4 +141,6 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
  assert.equal(scene.activeObjectId,copy);assert.deepEqual(read(copy),pose(.55));
  assert.equal(h.flameDomainFollowSource,false);assert.deepEqual([...supply],[original,copy]);
  assert.equal(edits.state().undoCount,2);assert.equal(edits.state().redoCount,0);
+ await edits.undo();edits.apply(scene.activeObjectId,pose(.25));
+ assert.deepEqual(read(original),pose(.25));assert.equal(scene.find('sibling').object.position.x,0);
 });

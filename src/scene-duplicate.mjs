@@ -6,14 +6,14 @@ export function duplicateSceneRecord(record,id,label=record.label||record.fileNa
 
 // An interactive copy is provisional for the entire placement. The insertion
 // owns its final pose and is the only change written to history.
-export function placeSceneDuplicate({scene,source,copyId,interactive,select,remove,record,start}) {
+export function placeSceneDuplicate({scene,source,copyId,interactive,previousSelection,select,remove,record,start}) {
   const cancel=()=>{
     const restore=scene.selection.activeId===copyId;
     remove(copyId,{recordHistory:false});
     if(restore)select(source.id);
   };
   const complete=({commit})=>{
-    if(commit)record(copyId);
+    if(commit)record(copyId,{previousSelection});
     else cancel();
   };
   try {

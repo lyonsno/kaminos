@@ -31,6 +31,23 @@ function fixture({selectionScope = () => null, admit = () => {}, domains = {fixt
   return {scene, edits, operations, add, calls, messages};
 }
 
+test('only Undo of the insertion restores its previous selection, with fallback if the source is gone',async()=>{
+ for (const missing of [false,true]) {
+  const {scene,operations,edits,add}=fixture();
+  add('source');add('neighbor');scene.select(['source']);
+  const previousSelection=scene.selection;
+  add('copy');scene.select(['copy']);
+  operations.recordInsertion('copy',{previousSelection});
+  operations.remove('copy');assert.equal(scene.activeObjectId,'neighbor');
+  await edits.undo();assert.equal(scene.activeObjectId,'copy');
+  await edits.redo();assert.equal(scene.activeObjectId,'neighbor');
+  await edits.undo();assert.equal(scene.activeObjectId,'copy');
+  if(missing)operations.remove('source',{recordHistory:false});
+  await edits.undo();assert.equal(scene.activeObjectId,missing?'neighbor':'source');
+  await edits.redo();assert.equal(scene.activeObjectId,'copy');
+ }
+});
+
 test('membership history preserves root, group order, active group and insertion position', async () => {
   const f = fixture(), first = f.add('first');f.add('second');f.add('third');
   f.scene.setGroups([{id:'pair',objectIds:['first','second']}]);f.scene.select(['@group:pair']);

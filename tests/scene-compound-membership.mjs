@@ -9,6 +9,7 @@ import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
@@ -29,12 +30,35 @@ function fixture(){
  });
  context.sceneMembershipBatch=createSceneMembershipBatch({scene:state,membership:operations,
   records:{serialize,reloadable:()=>true,apply(){}},groups:{serialize:()=>structuredClone(state.groups),create:group},
-  duplicate:{supported:()=>true,object:id=>context.duplicateSceneObject(id),groupId:context.makeSceneObjectId}});
+  duplicate:{supported:()=>true,object:id=>context.duplicateSceneObject(id,{deferRecord:true}),groupId:context.makeSceneObjectId}});
  context.sceneMembershipBatch.attachHistory(edits);
  const a=html.indexOf('function duplicateSceneGroup('),b=html.indexOf('function duplicateSceneSelection(',a);assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),context);
  add('lamp');group(['lamp'],'Lights',{id:'original',transform:pose});
  return {state,scene,edits,lights,context,add,group,failAttach:id=>failAttach=id};
 }
+test('immediate selection Duplicate keeps a single light in its group across Undo and Redo',async()=>{
+ const {context:c,state,edits,add}=fixture();
+ add('other');state.select(['lamp'],'lamp');
+ Object.assign(c,{
+  duplicateSceneRecord,placeSceneDuplicate,assemblyEditing:null,
+  FLAME_EMITTER_TYPE:'flame-emitter',LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',ASH_SOURCE_TYPE:'ash-source',PROCEDURAL_MESH_TYPE:'procedural-mesh',CAMERA_TYPE:'camera',
+  selectedRootIds:()=>state.selection.ids,sceneSelectionMembers:ids=>ids,
+  sceneObjectDisplayLabel:entry=>entry.label,setActiveSceneObject:id=>state.select([id],id),
+  mountSceneSpotLight:record=>add(record.id),renderSceneObjectList(){},
+  ensureSceneObjectMembershipTarget:c.sceneMembership.ensureTarget,recordSceneObjectInsertion:c.sceneMembership.recordInsertion,
+  sceneMaterials:{read:()=>({bindings:[]})},
+ });
+ vm.runInContext(html.slice(html.indexOf('function duplicateSceneObject('),html.indexOf('const sceneMembershipBatch=createPageSceneMembershipBatch()'))
+  +html.slice(html.indexOf('function duplicateSelectedSceneObjects('),html.indexOf('function groupSelectedObjects(')),c);
+ const [copy]=c.duplicateSelectedSceneObjects();
+ assert.deepEqual(state.groups[0].objectIds,['lamp',copy]);
+ assert.equal(state.find(copy).groupId,'original');assert.equal(state.activeObjectId,copy);
+ assert.equal(edits.state().active,null);assert.equal(edits.state().undoCount,1);
+ await edits.undo();assert.deepEqual(state.groups[0].objectIds,['lamp']);assert.ok(!state.find(copy));
+ assert.equal(state.activeObjectId,'lamp');
+ await edits.redo();assert.deepEqual(state.groups[0].objectIds,['lamp',copy]);assert.equal(state.activeObjectId,copy);
+});
+
 test('duplicated light group restores light and target alongside its marker on Redo',async()=>{
  const f=fixture();const group=f.context.duplicateSceneGroup('original');
  const copy=f.state.find('lamp-copy'),light=f.lights.get('lamp-copy');

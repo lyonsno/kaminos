@@ -925,6 +925,40 @@ test('interactive Duplicate owns the copy until placement ends and records only 
  }finally{await f.shell.retire(f.ctx);}
 });
 
+test('Undo of a placed copy returns the next transform to the selected cube before an unrelated light',async()=>{
+ globalThis.self=globalThis;
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const run=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id}=await call('addObject',{kind:'box',camera});
+  await call('addObject',{kind:'spot-light',camera});
+  const original=run('select',{ids:[id],activeId:id});
+  const pose={...original.objects[0].transform,position:[2,1,0]};
+  for(const phase of ['cancel','commit']){
+   const {objectId,token}=await call('duplicate',{id,interactive:true});
+   run('placement',{id:objectId,token,phase:'preview',pose});
+   const after=run('placement',{id:objectId,token,phase});
+   if(phase==='cancel'){
+    assert.deepEqual(after.selection,original.selection);assert.deepEqual(after.history,original.history);
+    continue;
+   }
+   assert.equal(after.history.undoCount,3);
+   const {ui}=await call('undo');
+   assert.deepEqual(ui.objects,original.objects);assert.deepEqual(ui.selection,original.selection);
+   assert.equal(ui.history.undoCount,2);assert.equal(ui.history.redoCount,1);
+   const {ui:redo}=await call('redo');
+   assert.equal(redo.selection.activeId,objectId);assert.deepEqual(redo.objects[2].transform,pose);
+   const {ui:back}=await call('undo');
+   const moved=run('transformComponent',{id:back.selection.activeId,field:'position.x',value:5});
+   assert.equal(moved.objects[0].transform.position[0],5);
+   assert.deepEqual(moved.objects[1].transform,original.objects[1].transform);
+  }
+ }finally{await f.shell.retire(f.ctx);}
+});
+
 test('interrupted Duplicate releases the tentative copy and leaves the original available to save',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});
  try{

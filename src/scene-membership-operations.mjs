@@ -1,3 +1,4 @@
+import {checkedSelection} from './scene-selection.mjs';
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
@@ -152,9 +153,13 @@ export function createSceneMembershipOperations({
     if (!targets.has(editId)) {
       edits.register(editId, {
         allowMissing:true,
-        read:() => snapshot(id), check:value => check(value, id),
-        write:value => value == null
-          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true, insertionContext}))
+        read:() => snapshot(id),
+        check:value => value?.absent === true
+          ? {absent:true, selection:checkedSelection(value.selection.ids, value.selection.activeId)}
+          : check(value, id),
+        write:value => value == null || value.absent
+          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true,
+            insertionContext, restoreSelection:value?.selection}))
           : restore(value),
       });
       targets.add(editId);
@@ -162,15 +167,18 @@ export function createSceneMembershipOperations({
     return editId;
   }
 
-  function recordInsertion(id) {
+  function recordInsertion(id, {previousSelection} = {}) {
     const after = snapshot(id);
     if (!after) return false;
     const editId = ensureTarget(id);
-    return edits.recordAppliedWhenAvailable(editId, null, after,
+    // Only the insertion owns this selection. Redo of a later Delete on
+    // the same history target must still use the normal neighbor fallback.
+    const before = previousSelection ? {absent:true, selection:previousSelection} : null;
+    return edits.recordAppliedWhenAvailable(editId, before, after,
       `Add ${after.record.label || after.record.fileName || id}`);
   }
 
-  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree, insertionContext} = {}) {
+  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree, insertionContext, restoreSelection} = {}) {
     const existing = scene.find(id);
     // A user deletion can be a compound domain edit. Rollback and replay
     // only detach the member and synchronize its resources.
@@ -204,7 +212,10 @@ export function createSceneMembershipOperations({
     const scope=selectionScope();
     const fallback = wasActive ? (scope ? scope.map(id=>scene.find(id)).find(Boolean)
       : scene.objects[index] || scene.objects[index - 1]) : scene.find(scene.activeObjectId);
-    if (scene.selection.ids.length) {
+    if (restoreSelection && restoreSelection.ids.every(id => scope ? scope.includes(id) && scene.find(id)
+      : scene.find(id) || scene.groups.some(group => '@group:' + group.id === id))) {
+      select(restoreSelection.ids, restoreSelection.activeId);
+    } else if (scene.selection.ids.length) {
       select(scene.selection.ids, scene.selection.activeId);
     } else if (!wasActive && previousGroup && scene.groups.some(group => group.id === previousGroup)) {
       select(['@group:' + previousGroup], '@group:' + previousGroup);
