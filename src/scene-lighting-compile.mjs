@@ -1,5 +1,11 @@
 import {PassNode,TSL} from '../lib/three.webgpu.js';
-import {yieldToMain} from '../lib/three.core.js';
+
+// In the scene worker, scheduler.yield() can resume every shader stage ahead
+// of already queued frame messages. Rejoin the ordinary task queue instead.
+function yieldToSceneTasks(){
+  if(globalThis.scheduler?.postTask)return globalThis.scheduler.postTask(()=>{});
+  return new Promise(resolve=>setTimeout(resolve,0));
+}
 
 // Match this bundled Three version's PassNode.updateBefore context. Its
 // compileAsync alone carries target/MRT, but omits AO/GI context and draw flags.
@@ -73,7 +79,7 @@ export async function compileSceneLighting(renderer, passes, {candidate=null,can
         };
         enter();
         try {
-          const cooperativeYield=async(wait=yieldToMain)=>{
+          const cooperativeYield=async(wait=yieldToSceneTasks)=>{
             signal?.throwIfAborted();
             leave();
             try{await wait();}finally{enter();}
