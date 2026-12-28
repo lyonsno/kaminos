@@ -16,6 +16,7 @@ export function installFireUnitFieldEditing({root,edits,target,onError,numberDra
  return {close,dispose(){close();release();histories.forEach(h=>h.dispose());scrubs.forEach(s=>s.dispose());}};
 }
 export function setFireUnitControlValue(node,value){
+ if(node.id==='volume-ambient-boundary-width' && value===null){node.value='';return;}
  if(node.type==='checkbox'){node.checked=value;return;}
  if(GRID_TUNING_FIELDS.some(([,id])=>id===node.id)&&node.tagName==='SELECT'&&String(value).trim()!==''&&Number.isFinite(Number(value))&&!Array.from(node.options).some(o=>o.value===String(value))){const option=node.ownerDocument.createElement('option');option.value=String(value);option.textContent=String(value);node.append(option);}
  if(node.type==='range'){node.min=String(Math.min(Number(node.min),Number(value)));node.max=String(Math.max(Number(node.max),Number(value)));node.step='any';}node.value=String(value);
