@@ -59,14 +59,17 @@ export function createWorkingScene() {
     const present = new Set(objects.map(row=>row.id));
     return setGroups(groups.map(group=>({...group,objectIds:group.objectIds.filter(id=>present.has(id))})));
   }
+  function selectableIds(fields=[]) {
+    return new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
+  }
   function select(ids,activeId=ids.at(-1)??null,fields=[]) {
-    const valid=new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
+    const valid=selectableIds(fields);
     if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
     selection=freezeSelection(checkedSelection(ids,activeId));
     return selection;
   }
   function pruneSelection({fields=[]}={}) {
-    const valid=new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
+    const valid=selectableIds(fields);
     const ids=selection.ids.filter(id=>valid.has(id));
     return select(ids,ids.includes(selection.activeId)?selection.activeId:ids.at(-1)??null,fields);
   }
@@ -94,7 +97,7 @@ export function createWorkingScene() {
       objects=Object.freeze(ids.map(id=>api.find(id)));return objects;
     },
     move(id,index){const record=api.find(id);if(!record)throw Error('Scene member is absent');return api.put(record,{index});},
-    setGroups,pruneGroups,select,pruneSelection,
+    setGroups,pruneGroups,selectableIds,select,pruneSelection,
     updateGroup(id,patch){const group=groups.find(row=>row.id===id);if(!group)throw Error('Scene group is absent');setGroups(groups.map(row=>row.id===id?{...row,...patch,id}:row));return groups.find(row=>row.id===id);},
     clearSelection(){selection=freezeSelection(checkedSelection([]));},
     invalidateArrivals(){return ++generation;},

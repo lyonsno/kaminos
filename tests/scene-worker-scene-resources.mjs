@@ -728,6 +728,29 @@ test('worker starts shared sources in a blank document, without replacing the sc
   f.shell.frames.setForegroundServiceActive(false);
   assert.deepEqual(sources.map(s=>s.id),[fire.objectId]);assert.equal(canceled.ui.selection.activeId,fire.objectId);
   assert.equal(canceled.ui.history.undoCount,fire.ui.history.undoCount);
+  const command=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx);
+  const field='flame-field';
+  const choose=id=>command('select',{ids:[id],activeId:id}).ui;
+  const selected=choose(field);
+  const direct=await call('duplicate',{id:cube.objectId});
+  const {ui:restored}=await call('undo');
+  assert.deepEqual(restored.selection,selected.selection);
+  const before=restored.fields.find(row=>row.id===field).transform;
+  const next=command('placement',{phase:'begin',id:restored.selection.activeId,before});
+  assert.equal(next.ui.history.active.id,'@flame-domain');
+  command('placement',{phase:'cancel',id:field,token:next.token});
+  const {ui:replayed}=await call('redo');
+  assert.equal(replayed.selection.activeId,direct.objectId);
+  await call('undo');
+  for(const id of [cube.objectId,fire.objectId]){
+   const original=choose(id);
+   const {objectId,token}=await call('duplicate',{id,interactive:true});
+   choose(field);
+   const {ui}=command('placement',{phase:'cancel',id:objectId,token});
+   assert.deepEqual(ui.selection,selected.selection);
+   assert.deepEqual(ui.history,original.history);assert.deepEqual(ui.objects,original.objects);
+  }
+  choose(fire.objectId);
   const extra=await add('flame-emitter');assert.notEqual(extra.objectId,fire.objectId);
   const inlet=await add('water-emitter');assert.equal(water[0].id,inlet.objectId);
   await call('undo');assert.equal(disposed,1);assert.equal(active,true);await call('redo');
@@ -817,6 +840,16 @@ for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared 
   await call('addObject',{kind:'water-volume',camera:view});
   setup=(await call('save',{camera:view,saveAs:true,name:'initial'})).document.localLiquid;
   const one=check(f,1);
+  const {ui:original}=await call('editorState');
+  const {objectId,token}=await call('duplicate',{id:original.selection.activeId,interactive:true});
+  const field='water-field',command=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+  const selected=command('select',{ids:[field],activeId:field});
+  const canceled=command('placement',{phase:'cancel',id:objectId,token});
+  assert.equal(canceled.selection.activeId,field);assert.deepEqual(canceled.selection,selected.selection);
+  assert.deepEqual(canceled.history,original.history);assert.deepEqual(check(f,1),one);
+  await call('duplicate',{id:original.selection.activeId});
+  assert.equal((await call('undo')).ui.selection.activeId,field);
+  assert.deepEqual(check(f,1),one);
   const second=await call('addObject',{kind:'water-volume',camera:{...view,target}});
   const two=check(f,2);
   assert.equal(second.ui.selection.activeId,second.objectId);

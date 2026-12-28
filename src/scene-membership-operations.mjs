@@ -8,7 +8,8 @@ export const membershipEditTargetId = id => `@scene-membership:${encodeURICompon
 // Presentation callbacks are optional. No DOM, window, or page state is read.
 export function createSceneMembershipOperations({
   scene, records, roots, domains = {},
-  select = (ids, activeId) => scene.select(ids, activeId),
+  selectionFields = () => [],
+  select = (ids, activeId) => scene.select(ids, activeId, selectionFields()),
   createGroup = () => {},
   finishInteraction = () => {}, captureContext = () => ({}), selectionScope = () => null,
   changed = () => {}, status = () => {},
@@ -200,7 +201,6 @@ export function createSceneMembershipOperations({
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
     scene.pruneGroups();
-    scene.pruneSelection();
     domain(entry).detached?.(entry);
     roots.detach(entry);
     domain(entry).removed?.(entry, insertionContext);
@@ -209,11 +209,14 @@ export function createSceneMembershipOperations({
     if (retain) scene.retain(entry, disposeTree);
     else if (disposeTree && !domain(entry).dispose) disposeTree(entry.object);
     else dispose(entry);
-    const scope=selectionScope();
+    // A retained field can be selected even when the last object in the
+    // list is its emitter. Ask the owner which fields survived detachment.
+    const fields = selectionFields(), scope = selectionScope();
+    scene.pruneSelection({fields});
+    const valid = restoreSelection && scene.selectableIds(fields);
     const fallback = wasActive ? (scope ? scope.map(id=>scene.find(id)).find(Boolean)
       : scene.objects[index] || scene.objects[index - 1]) : scene.find(scene.activeObjectId);
-    if (restoreSelection && restoreSelection.ids.every(id => scope ? scope.includes(id) && scene.find(id)
-      : scene.find(id) || scene.groups.some(group => '@group:' + group.id === id))) {
+    if (restoreSelection && restoreSelection.ids.every(id => valid.has(id) && (!scope || scope.includes(id)))) {
       select(restoreSelection.ids, restoreSelection.activeId);
     } else if (scene.selection.ids.length) {
       select(scene.selection.ids, scene.selection.activeId);

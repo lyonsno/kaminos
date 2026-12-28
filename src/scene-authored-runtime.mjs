@@ -47,7 +47,7 @@ export function createAuthoredSceneRuntime({scene,workingScene=createWorkingScen
  }};
  const rootServices={attach:entry=>scene.add(entry.object),detach:entry=>scene.remove(entry.object),
   mount:(entry,mounted)=>mounted?scene.add(entry.object):scene.remove(entry.object),...roots};
- membership=createSceneMembershipOperations({...membershipOptions,scene:workingScene,records,roots:rootServices,select:selection.set});
+ membership=createSceneMembershipOperations({...membershipOptions,scene:workingScene,records,roots:rootServices,selectionFields:fields,select:selection.set});
  const prior=replacement.context??{};
  const check=id=>{contexts.get(id)?.assertCurrent();};
  const lifecycle=createSceneLifecycle({scene:workingScene,roots:rootServices,

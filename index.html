@@ -10499,7 +10499,7 @@ window.kaminosGeneratedPoseTemporalDebugState = function() {
 
 function createPageSceneMembershipOperations() {
   return createSceneMembershipOperations({
-    scene:workingScene,selectionScope:()=>assemblyEditing?.scope()?.objectIds??null,
+    scene:workingScene,selectionFields:sceneSelectionFieldIds,selectionScope:()=>assemblyEditing?.scope()?.objectIds??null,
     records:{serialize:entry=>({...serializeSceneObject(ashMembershipEntry(entry)),materialBindings:sceneMaterials.bindings(entry.id)}),reloadable:isReloadableSceneObjectRecord,load:(record,options)=>addSceneObjectFromSource(record,null,options)},
     roots:{
       prepare(entry){
@@ -25426,14 +25426,18 @@ function selectionTransformProxy(){
   if(selectionTransforms&&!transformControls?.dragging){const pose=selectionTransforms.pose();if(pose)applySceneObjectTransformState(selectionProxy,pose);}
   selectionProxy.userData.kaminosSceneObject={label:`${workingScene.selection.ids.length} selected`};selectionProxy.updateMatrixWorld(true);return selectionProxy;
 }
+function sceneSelectionFieldIds(){
+  return [...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])];
+}
 function setSceneSelection(ids,activeId=ids.at(-1)??null){
   window.kaminosPendingSurfacePick=null;
-  const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
+  const fields=sceneSelectionFieldIds();
+  const valid=workingScene.selectableIds(fields);
   if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
   const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());
   if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
   if(JSON.stringify(next)!==JSON.stringify(workingScene.selection)&&!burnerGraphWriting)scenePlacementTools?.selectionChanged();
-  workingScene.select(next.ids,next.activeId,[...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
+  workingScene.select(next.ids,next.activeId,fields);
   const mixedFields=next.ids.length>1&&next.ids.some(id=>id==='flame-field'||id==='water-field');
   currentMesh=mixedFields?null:next.ids.length>1?selectionTransformProxy():workingScene.activeFieldId==='flame-field'?flameDomainEditObject():workingScene.activeFieldId==='water-field'?waterDomainEditObject():workingScene.activeGroupId?groupProxy(selectedSceneGroupEntry()):selectedSceneObjectEntry()?.object||null;
   renderSceneObjectList();updateTransformInspector();authoringWorkspace?.setContext('object');

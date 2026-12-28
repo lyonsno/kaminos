@@ -31,6 +31,17 @@ function fixture({selectionScope = () => null, admit = () => {}, domains = {fixt
   return {scene, edits, operations, add, calls, messages};
 }
 
+test('insertion Undo restores mixed live targets and falls back when a field retires',async()=>{
+ let fields=['water-field'];
+ const {scene,operations,edits,add}=fixture({services:{selectionFields:()=>fields}});
+ add('first');add('neighbor');scene.select(['first','water-field'],'water-field',fields);
+ const previousSelection=scene.selection;
+ add('copy');scene.select(['copy']);operations.recordInsertion('copy',{previousSelection});
+ await edits.undo();assert.deepEqual(scene.selection,previousSelection);
+ await edits.redo();fields=[];
+ await edits.undo();assert.deepEqual(scene.selection,{ids:['neighbor'],activeId:'neighbor'});
+});
+
 test('only Undo of the insertion restores its previous selection, with fallback if the source is gone',async()=>{
  for (const missing of [false,true]) {
   const {scene,operations,edits,add}=fixture();

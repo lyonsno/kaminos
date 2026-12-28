@@ -103,7 +103,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   scenePlacementTools:{edits,finish(){},startDuplicate(complete){finish=complete;return true;}},
   sceneObjectDisplayLabel:entry=>entry.label,makeSceneObjectId:()=>'copy-'+(++serial),
   assertSceneConstructionAvailable(){},assemblyEditing:null,selectedRootIds:()=>[original],sceneSelectionMembers:ids=>ids,
-  sceneCameras:null,setActiveSceneObject:select,setSceneSelection:(ids,id)=>scene.select(ids,id),
+  sceneCameras:null,setActiveSceneObject:select,setSceneSelection:(ids,id)=>scene.select(ids,id,['flame-field']),
   registerSceneObject(object,data){const entry={...data,object};object.userData.kaminosSceneObject={...data};scene.put(entry);return entry;},
   serializeSceneObject({object,...data}){return {...data,transform:sceneObjectTransformState(object)};},
   isReloadableSceneObjectRecord:()=>true,setInfo(){},createSceneGroupForObjects(){},updateTransformInspector(){},
@@ -131,6 +131,9 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
  assert.deepEqual(edits.state(),before);assert.equal(scene.activeObjectId,original);
  assert.equal(h.flameDomainFollowSource,follow);assert.deepEqual([...supply],[original]);
  assert.ok(!scene.find(canceled)&&!scene.retained(canceled));
+ duplicate();h.setSceneSelection(['flame-field'],'flame-field');finish({commit:false});
+ assert.equal(scene.activeFieldId,'flame-field');assert.deepEqual(edits.state(),before);
+ select(original);
  const copy=duplicate();h.applySceneObjectTransformState(scene.find(copy).object,pose(.55));
  finish({commit:true});
  assert.equal(edits.state().undoCount,2);assert.equal(edits.state().redoCount,0);
@@ -143,4 +146,8 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
  assert.equal(edits.state().undoCount,2);assert.equal(edits.state().redoCount,0);
  await edits.undo();edits.apply(scene.activeObjectId,pose(.25));
  assert.deepEqual(read(original),pose(.25));assert.equal(scene.find('sibling').object.position.x,0);
+ h.setSceneSelection(['flame-field'],'flame-field');
+ const immediate=h.duplicateSceneObject(original);
+ await edits.undo();assert.equal(scene.activeFieldId,'flame-field');
+ await edits.redo();assert.equal(scene.activeObjectId,immediate);
 });
