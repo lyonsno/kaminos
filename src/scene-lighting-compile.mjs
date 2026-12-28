@@ -85,9 +85,11 @@ export async function compileSceneLighting(renderer, passes, {candidate=null,can
             try{await wait();}finally{enter();}
             signal?.throwIfAborted();
           };
+          const prepareOnly=generations.get(scene)?.shared?candidate.changed:null;
+          if(!prepareOnly)candidate?.trackFullView();
           await renderer.compileAsync(scene,camera,null,{callDepth,pipelineWork,requireReady:true,retryPipelines,
             ...(live?{lightsNode:generations.get(scene).node,preparedMaterials:candidate?.materials,
-              prepareOnly:generations.get(scene).shared?candidate.changed:null,yieldToMain:cooperativeYield}:{})});
+              prepareOnly,yieldToMain:cooperativeYield}:{})});
         } finally {leave();}
       }
     } finally {

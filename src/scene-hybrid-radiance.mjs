@@ -338,6 +338,10 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   // Inspect the same mounted representation and camera used for drawing.
   // Loaded alternatives outside this view remain ordinary materials.
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4();
+  function needsReceiver(mesh){
+    const prior=originals.get(mesh);
+    return !installed(prior,mesh.material)||mesh.geometry!==prior.geometry;
+  }
   function visitView(receive,arrivalsOnly=false){
     const lights=new Map();
     const camera=surfaceLighting.camera;
@@ -350,10 +354,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       if(!object.layers.test(camera.layers))return;
       if(object.isLight){lights.set(object,object.castShadow);return;}
       if(!object.isMesh)return;
-      if(arrivalsOnly){
-        const prior=originals.get(object);
-        if(installed(prior,object.material)&&object.geometry===prior.geometry)return;
-      }
+      if(arrivalsOnly&&!needsReceiver(object))return;
       if(object.frustumCulled&&!frustum.intersectsObject(object))return;
       const list=receiverMaterials(object.material);
       if(list&&list.some(m=>m.visible))receive(object,list);
@@ -367,15 +368,20 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   }
   function prepareVisibleReceivers(){
     if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||rebuildTask||rejectedSurfaces)return;
-    let arrivals;
-    const lights=visitView((mesh,list)=>(arrivals??=new Map()).set(mesh,list),true);
+    let arrivals,count=0,unchanged=!!failedArrivals;
+    const full=failedArrivals?.full;
+    const lights=visitView((mesh,list)=>{
+      count++;
+      if(unchanged&&!failedArrivals.matches.get(mesh)?.({rejection:true}))unchanged=false;
+      if(!full||needsReceiver(mesh))(arrivals??=new Map()).set(mesh,list);
+    },!full);
     if(!arrivals){
       if(receiverError)cancelReceivers();
       return;
     }
     // Suppress only the rejected view. A new edit can change the actual
     // inputs without changing a Three material identity or version.
-    if(failedArrivals?.count===arrivals.size&&sameLights(failedArrivals.lights,lights)&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.({rejection:true})))return;
+    if(unchanged&&failedArrivals.count===count&&sameLights(failedArrivals.lights,lights))return;
     // Also cover rejection before detail loading reaches the compiler.
     const matches=new WeakMap();
     for(const [mesh,list] of arrivals)matches.set(mesh,receiverCheck(mesh,list));
@@ -396,8 +402,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       list.length===slots.length&&slots.every((check,i)=>check(list[i],rejection));
   }
   function buildReceivers(remember){
-    const rows=new Map(),materials=new Map(),checks=[],changed=new Set();
-    let lights;
+    const rows=new Map(),materials=new Map(),checks=new Map(),changed=new Set();
+    let lights,full=false;
     const bindings=surfaceLighting.prepareBindings(renderer);
     const discard=()=>{
       bindings?.discard();
@@ -411,12 +417,12 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         for(const m of row.created){bindings.unbind(m);m.dispose();}
         rows.delete(mesh);
       }
-      materials.clear();checks.length=0;changed.clear();
+      materials.clear();checks.clear();changed.clear();full=false;
       const matches=new WeakMap();
       for(const [mesh,list] of view){
-        const prior=originals.get(mesh),check=receiverCheck(mesh,list);
-        checks.push(check);
-        if(!installed(prior,mesh.material)||mesh.geometry!==prior.geometry){
+        const check=receiverCheck(mesh,list);
+        checks.set(mesh,check);
+        if(needsReceiver(mesh)){
           changed.add(mesh);matches.set(mesh,check);
         }
       }
@@ -433,10 +439,20 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       const current=visitView((mesh,list)=>view.set(mesh,list));
       if(initial)lights=current;
       else if(!sameLights(lights,current))return null;
-      return checks.every(check=>check({rejection}))?view:null;
+      // A shared uniform survives ordinary validation. On failure compare
+      // its exact value only if this preparation included that receiver.
+      for(const [mesh,check] of checks){
+        if(!check({rejection:rejection&&(full||changed.has(mesh))}))return null;
+      }
+      return view;
     }
     try{collect(readView({initial:true}));}catch(error){discard();throw error;}
     return {materials,changed,lights:surfacesInstalled?lights:null,enter:bindings.enter,discard,
+      trackFullView(){
+        if(full)return;
+        full=true;
+        if(surfacesInstalled)remember({matches:new WeakMap(checks),count:checks.size,lights,full});
+      },
       matches({rejection=false}={}){
         const view=readView({rejection});
         return view!==null&&view.size===materials.size&&[...view.keys()].every(mesh=>materials.has(mesh));
