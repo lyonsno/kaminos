@@ -193,9 +193,9 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    try{
     if(authored)await applyGate(next);
     seat(next);
-    // Only an accepted replacement may take focus. A rejected one leaves
-    // even a selection made during the load untouched.
-    globalThis.window?.selectSceneObject?.(next.entry.read().host.id);
+    // Transfer the existing selection only after acceptance, while both
+    // registrations are live. A click during the load still wins.
+    host.scene.replaceSelection?.(old.entry.read().host.id,next.entry.read().host.id);
    }catch(error){await next.entry.dispose();throw error;}
    await old.entry.dispose();actors.set(id,next);refreshAll();return read();
   }),

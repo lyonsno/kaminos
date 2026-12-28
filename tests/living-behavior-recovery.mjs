@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import * as api from '../experiments/creature-motion/living-scene.experiment.mjs';
 import {installOwnerExperimentEntry} from '../src/owner-experiment-entry.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSelectionHistory} from '../src/scene-selection.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 import {registerAuthoredSceneObject} from '../src/scene-authored-runtime.mjs';
@@ -176,43 +178,82 @@ test('Replacement checks every enabled live place in the incoming frame',async t
  assert.deepEqual(await entry.invoke('saveSetup'),before);
 });
 
-test('A replacement cannot take the current selection until it succeeds',async t=>{
+async function replacementRoom(t){
  const f=fixture(),working=createWorkingScene(),prior=globalThis.window;
  const membership=createSceneMembershipOperations({scene:working,roots:{detach:entry=>entry.object.removeFromParent(),dispose(){}}});
- let serial=0,fail=false,intervene;
- const selected=id=>working.select([id],id);
+ let serial=0;
+ const load={fail:false,intervene:null},edits=createSceneEdits({read(){},write(){}});
+ const selection=createSelectionHistory({scene:working,edits,write:value=>working.select(value.ids,value.activeId)});
+ const selected=id=>selection.set([id],id);
  globalThis.window={selectSceneObject:selected};
+ f.document.defaultView={kaminosSceneEdits:edits};
  t.after(()=>{if(prior===undefined)delete globalThis.window;else globalThis.window=prior;});
  f.host.scene={...createWorkbenchSceneHost({
   scene:f.scene,camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},
   findObject:root=>working.findRoot(root),removeObject:handle=>membership.removeOwned(handle),redraw(){},onFrame:()=>()=>{},
   registerObject(root,metadata,options){
-   intervene?.();
+   load.intervene?.();
    return registerAuthoredSceneObject(root,metadata,{createId:()=>'actor-'+(++serial),membership:()=>membership},options);
   },
- }),refreshPresentation(){if(fail)throw Error('Presentation failed after registration');}};
+ }),replaceSelection:selection.replace,
+ refreshPresentation(){if(load.fail)throw Error('Presentation failed after registration');}};
  const room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);
  t.after(()=>room.dispose());
  const {duplicate,select,replace,saveSetup}=room.operations;
  await duplicate({id:'one'});
  const original=select({id:'one'}).host.id,zone=room.read().zones[0].hostId;
  const saved=saveSetup(),change=()=>replace({id:'one',creature:f.setup.actors[0].creature});
+ return {working,room,edits,load,selected,original,zone,saved,change,saveSetup,selection};
+}
+test('A rejected replacement preserves even a later selection',async t=>{
+ const {working,load,selected,original,zone,saved,change,saveSetup}=await replacementRoom(t);
  assert.equal(working.activeObjectId,original);
- fail=true;
+ load.fail=true;
  await assert.rejects(change(),/Presentation failed after registration/);
  assert.equal(working.activeObjectId,original);
  assert.deepEqual(saveSetup(),saved);
  // A selection change while the incoming actor loads belongs to the author.
- intervene=()=>selected(zone);
+ load.intervene=()=>selected(zone);
  await assert.rejects(change(),/Presentation failed after registration/);
  assert.equal(working.activeObjectId,zone);
  assert.deepEqual(saveSetup(),saved);
  assert.equal(working.objects.length,3);
- fail=false;intervene=null;
- select({id:'one'});
+});
+test('Replacing the selected creature adds no click and preserves earlier choices through Undo and Redo',async t=>{
+ const {working,room,edits,original,change}=await replacementRoom(t);
+ const copy=room.read().actors[1].state.host.id;
+ const count=edits.state().undoCount;
  await change();
  const next=room.read().actors[0].state.host.id;
  assert.notEqual(next,original);
  assert.equal(working.activeObjectId,next);
  assert.equal(working.objects.length,3);
+ assert.equal(edits.state().undoCount,count);
+ assert.ok(edits.undo());assert.equal(working.activeObjectId,copy);
+ assert.ok(edits.redo());assert.equal(working.activeObjectId,next);
+});
+for(const target of ['copy','zone'])test('A click on the '+target+' during a successful load remains current and reversible',async t=>{
+ const {working,room,edits,load,selected,zone,change}=await replacementRoom(t);
+ const choice=target==='copy'?room.read().actors[1].state.host.id:zone;
+ load.intervene=()=>selected(choice);
+ await change();
+ assert.equal(working.activeObjectId,choice);
+ assert.ok(edits.undo());assert.equal(working.activeObjectId,room.read().actors[0].state.host.id);
+ assert.ok(edits.redo());assert.equal(working.activeObjectId,choice);
+});
+test('Repeated replacement keeps selection order and the active member on both sides of Redo',async t=>{
+ const {working,room,edits,selection,original,zone,change}=await replacementRoom(t);
+ selection.set([original,zone],zone);
+ await change();
+ assert.deepEqual(working.selection,{ids:[room.read().actors[0].state.host.id,zone],activeId:zone});
+ assert.ok(edits.undo());
+ await change();
+ const latest=room.read().actors[0].state.host.id;
+ assert.equal(working.activeObjectId,latest);
+ assert.ok(edits.redo());assert.deepEqual(working.selection,{ids:[latest,zone],activeId:zone});
+ assert.ok(edits.undo());assert.equal(working.activeObjectId,latest);
+ selection.set([]);
+ await change();
+ assert.deepEqual(working.selection,{ids:[],activeId:null});
+ assert.ok(edits.undo());assert.equal(working.activeObjectId,room.read().actors[0].state.host.id);
 });

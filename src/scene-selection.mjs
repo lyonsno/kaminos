@@ -8,6 +8,43 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
 }
+// A replacement gets a new scene registration, but earlier selections still
+// refer to the same item. Carry its first ID on the live member only. This
+// avoids retaining disposed roots, growing chains or rewriting the Undo stack.
+export function createSelectionHistory({scene,edits,write}) {
+  const id='@scene-selection';
+  let keys;
+  const check=value=>checkedSelection(value.ids,value.activeId);
+  function translate(value,restore=false) {
+    if(!keys)return check(value);
+    const ids=new Map();
+    for(const item of scene.objects) {
+      const key=keys.get(item);
+      if(key)ids.set(restore?key:item.id,restore?item.id:key);
+    }
+    const resolve=item=>ids.get(item)??item;
+    return checkedSelection(value.ids.map(resolve),resolve(value.activeId));
+  }
+  edits.register(id,{check,read:()=>translate(scene.selection),write:value=>write(translate(value,true))});
+  return {
+    set(ids,activeId) {
+      const next=checkedSelection(ids,activeId);
+      try{edits.apply(id,translate(next),next.ids.length?'Change selection':'Clear selection');}
+      catch(error){if(edits.state().active?.id===id)edits.cancel();throw error;}
+      return check(scene.selection);
+    },
+    replace(from,to) {
+      const previous=scene.find(from),current=scene.find(to);
+      if(!previous||!current||previous===current)throw Error('Selection replacement requires two distinct scene members');
+      const {ids,activeId}=scene.selection;
+      if(ids.includes(from))write(checkedSelection(ids.map(item=>item===from?to:item),activeId===from?to:activeId));
+      keys??=new WeakMap();
+      keys.set(current,keys.get(previous)??from);
+      keys.delete(previous);
+    },
+  };
+}
+
 export function changeSelection(previous,id,{extend=false}={}) {
   previous=checkedSelection(previous.ids,previous.activeId);
   if(!id)return checkedSelection([]);
