@@ -21,7 +21,7 @@ export function placeSceneDuplicate({scene,source,copyId,interactive,select,remo
     if(group)scene.updateGroup(group.id,{objectIds:[...group.objectIds,copyId]});
     select(copyId);
     if(!interactive){complete({commit:true});return;}
-    const placement=start('translate',complete);
+    const placement=start(complete);
     if(!placement)throw Error('Could not start duplicate placement');
     return placement;
   } catch(error) {

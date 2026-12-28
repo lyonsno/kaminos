@@ -121,7 +121,8 @@ test('Shift+D and the toolbar start placement while direct Duplicate remains imm
  try{
   f.listeners.get('keydown')({key:'D',shiftKey:true,preventDefault(){},stopImmediatePropagation(){}});
   await f.window.kaminosSelection.duplicate({interactive:true});
-  assert.deepEqual(placements,['translate','translate']);
+  await f.editor.duplicate({id:'mesh',interactive:true});
+  assert.deepEqual(placements,['translate','translate','translate']);
   assert.deepEqual(requests,[]);
   assert.equal((await f.editor.duplicate({id:'mesh'})).objectId,'copy');
   assert.deepEqual(requests,[{name:'scene.duplicate',input:{id:'mesh'}}]);

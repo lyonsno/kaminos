@@ -703,7 +703,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
   }},
   mountRadiance:async()=>{if(fail)throw Error('radiance failed');return {dispose(){},canRender:()=>true,setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(){},setAngularPattern(){}};},
   loadWaterHost:async()=>({createAuthoredWaterHost:async()=>({setEmitters:v=>{water=v;},setPaused(){},state:()=>({mode:'continuous'}),dispose(){disposed++;}})}),
- }),createFireLightReceiver:base=>({outputNode:base})});
+ }),createFireLightReceiver:base=>({outputNode:base,update(){},renderShadows(){}})});
  const f=fixture({createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'authored.kaminos.json'})})});
  const call=(key,input={})=>f.shell.commands['scene.'+key](input,f.ctx);
  const add=(kind,params={})=>call('addObject',{kind,camera:view,...params});
@@ -719,6 +719,15 @@ test('worker starts shared sources in a blank document, without replacing the sc
   assert.equal(sources[0].id,fire.objectId);const reads=loading;
   await call('undo');assert.equal(active,false);assert.equal(scene.objects.length,1);
   await call('redo');assert.equal(active,true);assert.equal(loading,reads);assert.equal(scene.find(fire.objectId).type,'flame-emitter');
+  const flameCopy=await call('duplicate',{id:fire.objectId,interactive:true});
+  f.shell.frames.setForegroundServiceActive(true);
+  f.shell.frames.runForegroundFrame(()=>({}));
+  assert.deepEqual(sources.map(s=>s.id),[fire.objectId,flameCopy.objectId]);
+  const canceled=f.shell.foregroundCommands['scene.placement']({phase:'cancel',id:flameCopy.objectId,token:flameCopy.token},f.ctx);
+  f.shell.frames.runForegroundFrame(()=>({}));
+  f.shell.frames.setForegroundServiceActive(false);
+  assert.deepEqual(sources.map(s=>s.id),[fire.objectId]);assert.equal(canceled.ui.selection.activeId,fire.objectId);
+  assert.equal(canceled.ui.history.undoCount,fire.ui.history.undoCount);
   const extra=await add('flame-emitter');assert.notEqual(extra.objectId,fire.objectId);
   const inlet=await add('water-emitter');assert.equal(water[0].id,inlet.objectId);
   await call('undo');assert.equal(disposed,1);assert.equal(active,true);await call('redo');

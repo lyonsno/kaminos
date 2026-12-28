@@ -2,7 +2,7 @@ import {projectedBoxEdges} from './scene-selection.mjs';
 import { Box3, Vector2, Vector3, Raycaster, Plane } from '../lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
 import { installRelativeNumberDrag } from './scene-control-history.mjs';
-import { createSceneEdits, transformPose, axisVector } from './scene-edit-session.mjs';
+import { createSceneEdits, settleScenePlacement, transformPose, axisVector } from './scene-edit-session.mjs';
 import {sceneObjectPoseHistory} from './scene-object-pose-history.mjs';
 
 export function getPivotViewState(camera, point, width, height) {
@@ -96,11 +96,8 @@ export function installScenePlacementTools({
     if (gizmo?.dragging) { gizmo.pointerUp({ button: 0 }); gizmo.dragging = false; gizmo.axis = null; }
     if (capture?.target?.hasPointerCapture?.(capture.pointerId)) capture.target.releasePointerCapture(capture.pointerId);
     let error;
-    // A containing insertion records the final pose with its membership.
-    try { commit ? edits.commit({record: !completed}) : edits.cancel(); }
-    catch (caught) { error = caught; edits.cancel(); }
-    restoreControls(prior);
-    try{completed?.({commit:commit&&!error});}catch(caught){error=caught;}
+    try { settleScenePlacement(edits, commit, completed, () => restoreControls(prior)); }
+    catch (caught) { error = caught; }
     draw();
     if (error) hud.textContent = error.message;
     return !error;
@@ -386,6 +383,7 @@ export function installScenePlacementTools({
   }
   return {
     edits, state, start, finish, selectionChanged, draw,
+    startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),
     clear() { finish(false); edits.clear(); draw(); },

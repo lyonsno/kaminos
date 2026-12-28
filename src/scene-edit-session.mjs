@@ -13,6 +13,22 @@ export function checkedPose(pose) {
   return result;
 }
 
+// A placement inside an insertion contributes its final pose to that edit.
+// Release the gesture before the owner updates selection or removes a copy.
+export function settleScenePlacement(edits, commit, complete, release) {
+  let accepted = false;
+  try {
+    if (commit) {
+      edits.commit({record: !complete});
+      accepted = true;
+    }
+  } finally {
+    if (!accepted) edits.cancel();
+    release();
+    complete?.({commit: accepted});
+  }
+}
+
 export function createSceneEdits({ read, write, changed = () => {}, settled = () => {},
   captureContext = () => null, admit = () => {}, history = () => null }) {
   let active = null;

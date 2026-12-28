@@ -1,4 +1,4 @@
-import {createSceneEdits,checkedPose} from './scene-edit-session.mjs';
+import {createSceneEdits,checkedPose,settleScenePlacement} from './scene-edit-session.mjs';
 import {sceneObjectTransformState,applySceneObjectTransformState} from './scene-object-state.mjs';
 import {changeSelection} from './scene-selection.mjs';
 import {assemblySelection} from './scene-assembly.mjs';
@@ -42,10 +42,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
  }
  function settlePlacement(commit){
   if(!placement)return;
-  const {complete}=placement;
-  if(commit)edits.commit({record:!complete});else edits.cancel();
-  placement=null;
-  complete?.({commit});
+  settleScenePlacement(edits,commit,placement.complete,()=>{placement=null;});
  }
  const commands={
   'scene.placement'(input,ctx){

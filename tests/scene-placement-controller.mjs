@@ -274,3 +274,38 @@ test('worker Duplicate captures Escape and numeric placement even before reconst
   }finally{placement.dispose();}
  }
 });
+
+for(const enter of [false,true])test('a rejected water preview refreshes the editor '+(enter?'with early Enter':'during placement'),async()=>{
+ const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
+ const transform={position:[0,1,0],rotation:[0,0,0],scale:[1,1,1]};
+ const viewport=new Element(),document=new Element(),camera=new PerspectiveCamera(50,1,.1,50);
+ camera.position.z=10;document.body=new Element();document.createElement=document.createElementNS=()=>Object.assign(new Element(),{remove(){}});
+ document.getElementById=()=>null;
+ Object.assign(globalThis,{document,window:new Element(),ResizeObserver:class{observe(){}disconnect(){}}});
+ const controls=new EventDispatcher();controls.enabled=true;
+ const reported=Promise.withResolvers();
+ let selected='water',active=false;
+ const readUi=()=>({selection:{ids:[selected],activeId:selected},objects:[{id:selected,transform}]});
+ const page={read:()=>({phase:'active'}),request(name,input){
+  const respond=async()=>{
+   if(name==='scene.duplicate'){selected='copy';active=true;return {objectId:selected,token:'t'};}
+   if(name==='scene.editorState'){selected='water';return {};}
+   if(!active)throw Error('Placement has ended');
+   if(input.phase==='preview'&&input.pose.scale[0]!==input.pose.scale[1]){
+    active=false;throw Error('Water requires uniform scale');
+   }
+   return {};
+  };
+  return {completion:respond().then(output=>({output}))};
+ }};
+ const placement=installWorkerPlacement({page,readUi,controls,camera,viewport,report:reported.resolve});
+ try{
+  assert.throws(()=>placement.duplicate({id:'other'}),/Select one/);
+  placement.duplicate();
+  for(const key of enter?['s','x','2','Enter']:['s','x','2'])emit(document,'keydown',{key});
+  assert.match(await reported.promise,/uniform scale/);
+  assert.equal(placement.active(),false);
+  assert.equal(controls.enabled,true);
+  assert.equal(selected,'water','page retained the rejected copy');
+ }finally{placement.dispose();}
+});

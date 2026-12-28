@@ -146,7 +146,7 @@ export function createSceneMembershipOperations({
     } finally { prepared?.dispose(); }
   }
 
-  function ensureTarget(id) {
+  function ensureTarget(id, insertionContext) {
     if (!edits) throw Error('Scene edit history is not installed');
     const editId = membershipEditTargetId(id);
     if (!targets.has(editId)) {
@@ -154,7 +154,7 @@ export function createSceneMembershipOperations({
         allowMissing:true,
         read:() => snapshot(id), check:value => check(value, id),
         write:value => value == null
-          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true}))
+          ? commitMutation(() => remove(id, {recordHistory:false, preserveForMembershipHistory:true, insertionContext}))
           : restore(value),
       });
       targets.add(editId);
@@ -170,10 +170,11 @@ export function createSceneMembershipOperations({
       `Add ${after.record.label || after.record.fileName || id}`);
   }
 
-  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree} = {}) {
+  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree, insertionContext} = {}) {
     const existing = scene.find(id);
-    // Some domains own a compound authored operation, including their history.
-    if (existing && domain(existing).remove) return domain(existing).remove(id);
+    // A user deletion can be a compound domain edit. Rollback and replay
+    // only detach the member and synchronize its resources.
+    if (recordHistory && existing && domain(existing).remove) return domain(existing).remove(id);
     if (recordHistory && edits?.state().replaying) {
       status('Wait for the current scene history action to finish');
       return false;
@@ -194,7 +195,7 @@ export function createSceneMembershipOperations({
     scene.pruneSelection();
     domain(entry).detached?.(entry);
     roots.detach(entry);
-    domain(entry).removed?.(entry);
+    domain(entry).removed?.(entry, insertionContext);
     const retain = domain(entry).retainRoot === true && (Boolean(editId) || preserveForMembershipHistory
       || (!recordHistory && hasHistory(id) && edits.state().replaying));
     if (retain) scene.retain(entry, disposeTree);

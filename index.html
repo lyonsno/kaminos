@@ -10557,6 +10557,10 @@ function createPageSceneMembershipOperations() {
       }},
       [LOCAL_LIQUID_EMITTER_TYPE]:{retainRoot:true,detached:()=>syncLocalLiquidHostEmitters(),restored:()=>syncLocalLiquidHostEmitters()},
       [FLAME_EMITTER_TYPE]:{retainRoot:true,remove:id=>window.kaminosBurnerAuthoring.remove(id),
+        removed(_entry,before){
+          if(before)flameDomainFollowSource=before.followSource;
+          syncAuthoredFlameSources();
+        },
         restored(){authoredFlamePresent=true;syncAuthoredFlameSources();}},
     },
     createGroup:createSceneGroupForObjects,
@@ -10574,8 +10578,8 @@ const sceneMembership = createPageSceneMembershipOperations();
 
 // Existing authoring entrances share the same operations as owner sessions.
 
-function ensureSceneObjectMembershipTarget(id) {
-  return sceneMembership.ensureTarget(id);
+function ensureSceneObjectMembershipTarget(id, insertionContext) {
+  return sceneMembership.ensureTarget(id, insertionContext);
 }
 async function recordSceneObjectInsertion(id) {
   return sceneMembership.recordInsertion(id);
@@ -24821,7 +24825,10 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   assertSceneConstructionAvailable();const entry=workingScene.objects.find(o=>o.id===id);
   if(!canDuplicateObject(entry))throw Error('This object does not support Duplicate');
   const copyId=makeSceneObjectId('mesh'),record=duplicateSceneRecord(serializeSceneObject(entry),copyId,sceneObjectDisplayLabel(entry));
-  const target=ensureSceneObjectMembershipTarget(copyId);scenePlacementTools.edits.assertCanRecordApplied(target);
+  // Publishing a second flame source disables domain following immediately.
+  // Both Escape and Undo must recover the setting from before admission.
+  const insertionContext=entry.type===FLAME_EMITTER_TYPE?{followSource:flameDomainFollowSource}:undefined;
+  const target=ensureSceneObjectMembershipTarget(copyId,insertionContext);scenePlacementTools.edits.assertCanRecordApplied(target);
   if(entry.type===FLAME_EMITTER_TYPE){requirePluralFlameSourceRuntime();ensureAuthoredFlameEmitter(record,{activate:!deferRecord});syncAuthoredFlameSources();}
   else if(entry.type===LOCAL_LIQUID_EMITTER_TYPE){const {object}=createLocalLiquidEmitterObject(THREE,record,{sampling:waterFeature.setup?.waterSampling});scene.add(object);registerSceneObject(object,record,{activate:!deferRecord});syncLocalLiquidHostEmitters();}
   else if(entry.type===ASH_SOURCE_TYPE)mountAuthoredAshSource(record);
@@ -24836,8 +24843,8 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   const materialCopy=sceneMaterials.read();const sharedBindings=materialCopy.bindings.filter(b=>b.objectId===id).map(b=>({...b,objectId:copyId}));
   if(sharedBindings.length){materialCopy.bindings.push(...sharedBindings);sceneMaterials.write(materialCopy);}
   if(!deferRecord)placeSceneDuplicate({scene:workingScene,source:entry,copyId,interactive,
-    select:setActiveSceneObject,remove:(id,options)=>removeSceneObjectInternal(id,options),
-    record:recordSceneObjectInsertion,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
+    select:setActiveSceneObject,remove:(id,options)=>removeSceneObjectInternal(id,{...options,insertionContext}),
+    record:recordSceneObjectInsertion,start:complete=>scenePlacementTools.startDuplicate(complete)});
   renderSceneObjectList();
   return copyId;
 }

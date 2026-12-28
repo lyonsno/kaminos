@@ -8,12 +8,12 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
  const request=async (input,name='scene.placement')=>{const {output}=await page.request(name,input).completion;return output.value??output;};
  // Capture input immediately on the source pose. Escape, numeric motion and
  // confirmation may arrive while the worker is still constructing the copy.
- function duplicate(){
+ function duplicate({id}={}){
   if(gesture||settlement)throw Error('Finish the current placement');
   const source=row();
-  if(!source||!readUi().objects.some(object=>object.id===source.id))throw Error('Select one object to duplicate');
+  if(!source||(id!=null&&source.id!==id)||!readUi().objects.some(object=>object.id===source.id))throw Error('Select one object to duplicate');
   duplicating=true;
-  try{if(!tools.start('translate'))throw Error('Could not start duplicate placement');}
+  try{if(!tools.startDuplicate())throw Error('Could not start duplicate placement');}
   finally{duplicating=false;}
  }
  function begin(id){
@@ -39,8 +39,16 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   gesture=null;if(!commit)g.next=null;
   settlement=(async()=>{
    await g.begin;await g.running;
-   if(g.token)await request({phase:commit&&!g.error?'commit':'cancel',id:g.id,token:g.token});
-  })().catch(error=>{g.error??=error;}).finally(()=>{settlement=null;if(g.error)report(g.error.message);});
+   try{
+    if(g.token)await request({phase:commit&&!g.error?'commit':'cancel',id:g.id,token:g.token});
+   }catch(error){g.error??=error;}
+   // A rejected preview may already have removed a copy. Neither the error
+   // nor a subsequent cancel with the expired token carries the updated UI.
+   if(g.error&&page.read().phase==='active'){
+    try{await request({},'scene.editorState');}
+    catch(error){g.error=Error(g.error.message+' (refresh failed: '+error.message+')');}
+   }
+  })().finally(()=>{settlement=null;if(g.error)report(g.error.message);});
  }
  const edits={begin,preview,commit:()=>end(true),cancel:()=>end(false),state:()=>({active:gesture})};
  tools=installScenePlacementTools({viewport,camera,controls,placementEdits:edits,
