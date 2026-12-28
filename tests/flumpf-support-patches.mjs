@@ -2949,3 +2949,82 @@ test('simultaneous slot loads settle the same stock and shed the same packed ash
     assert.equal(a.falls,b.falls);
   }
 });
+
+for(const [name,cut,v,z,y] of [
+  ['a square cut',(x,z)=>x>8.01 && x<8.6 && z>5.01 && z<5.6,5.005,4.75,.2604],
+  ['a diagonal cut',(x,z)=>x+z>12.01 && x>7.6 && x<8.4 && z<4.31,4.000001,3.75,.26038],
+]){
+  test('a metal junction beside '+name+' shares the whole impact across the seam',()=>{
+    const p=platePitch;
+    function settle(t,n,pressed){
+      const f=workedPlate((x,z)=>cut(x/p,z/p) ? -Infinity : .25);
+      if(pressed){
+        for(let i=0;i<4;i++)f.depositColumn(7.75*p,z*p,plateDose);
+        assert.ok(pressPlate(f,7.75*p,.2504,z*p)>0);
+      }
+      const draw=createSupportPatchSurface();
+      draw.update(f);
+      assert.equal(f.column((8+t)*p,v*p).support,'footprint');
+      for(let i=0;i<n;i++)
+        f.emit({x:(8+t)*p,z:v*p,y:.259,vy:-1,volume:plateDose,closed:plateDose*.2});
+      f.advance(.01);
+      const release=f.settlement().footprintShedVolume;
+      if(n>1){
+        for(let i=1;i<120 && f.active();i++)f.advance(.01);
+        assert.equal(f.active(),false);
+      }
+      close(f.volume(),plateDose*(1.2*n+(pressed?4:0)));
+      const spill=f.settlement().footprintShedVolume;
+      const probe=slotProbe(f,7.75,z,y+(pressed ? .0004 : 0),false,draw,'footprint');
+      if(n===1){
+        for(let i=0;i<2;i++)pressPlate(f,8*p,.25,v*p);
+        assert.equal(f.footprints[0].occupied().length,0);
+      }
+      return {...probe,release,spill};
+    }
+    for(const [delta,n,pressed] of [[1e-6,1,false],[.001,1,false],[1e-6,1,true],[1e-6,56,false]]){
+      const a=settle(-delta,n,pressed),b=settle(delta,n,pressed);
+      assert.ok(Math.abs(a.top-b.top)<2*p*delta,JSON.stringify({delta,n,pressed,a,b}));
+      assert.equal(a.falls,b.falls);
+      for(const key of ['release','spill'])
+        assert.ok(Math.abs(a[key]-b[key])<n*plateDose*delta*128,JSON.stringify({a,b}));
+    }
+  });
+}
+
+for(const [depth,count,v,x,z,y] of [[5,42,5.5,.31,.17,.0165],[4,84,6.5,.30,.18,.012]]){
+  test('the floor after competing slot releases is independent of arrival order at depth '+depth,()=>{
+    function settle(reverse){
+      const f=createFlumpf({rail:null,depth,poreFraction:.25,floorHistory:true,receivers:[{
+        id:'plate',pitch:platePitch,minX:0,minZ:0,width:17,depth:10,bareMaxY:.25,measuredContour:true,
+        sample:x=>Math.abs(x/platePitch-8.5)<.1 ? -Infinity : .25,
+      }]});
+      const sites=[[4.5,.2],[v,0]];
+      if(reverse)sites.reverse();
+      for(const [row,ratio] of sites)for(let i=0;i<count;i++){
+        f.emit({x:8.8*platePitch,z:row*platePitch,y:.259,vy:-1,volume:plateDose,closed:ratio*plateDose});
+      }
+      f.advance(.01);
+      const history=[f.settlement().footprintShedVolume];
+      for(let i=1;i<120 && f.active();i++){
+        f.advance(.01);
+        history.push(f.settlement().footprintShedVolume);
+      }
+      assert.equal(f.active(),false);
+      assert.ok(history[0]>0 && history[1]>history[0]);
+      close(f.volume(),count*2.2*plateDose);
+      const h=f.column(x,z,y).y;
+      assert.ok(h>0);
+      const ratio=f.height('floor',x,z,true);
+      close(ratio,.1); // equal inflows from packed and loose sites
+      history.push(h,h*ratio);
+      f.emit({x,z,y,vy:-1,volume:1.377e-8});
+      f.advance(.01);
+      return {history,falls:f.parcels.length>0};
+    }
+    const a=settle(false),b=settle(true);
+    assert.equal(a.history.length,b.history.length);
+    a.history.forEach((amount,i)=>close(amount,b.history[i]));
+    assert.equal(a.falls,b.falls);
+  });
+}

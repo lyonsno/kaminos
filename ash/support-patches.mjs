@@ -605,28 +605,51 @@ export function createFlumpf({
   }
 
   function relaxSlopes() {
-    const work = slopeWork;
-    slopeWork = new Set();
-    for (const id of work) {
-      const [i,j] = id.split(',').map(Number);
-      const u = (i + .5) * pitch, v = (j + .5) * pitch;
-      let h = height('floor', u, v);
-      if (h < .001) continue;
-      for (const [di,dj] of adjacent) {
-        const x = (i + di + .5) * pitch, z = (j + dj + .5) * pitch;
-        const difference = h - height('floor', x, z) - 1.05 * pitch;
-        // Avoid spending frames on sub-millimeter corrections.
-        if (difference <= .001) continue;
-        const dh = difference * .5;
-        const volume = dh * pitch * pitch;
-        const carried=poreFraction ? volume*height('floor',u,v,true) : 0;
-        addAt('floor',u,v,-volume,depth,supports.floor,-carried);
-        addAt('floor',x,z,volume,depth,supports.floor,carried);
-        wakeSlope(i, j);
-        wakeSlope(i + di, j + dj);
-        slumpedVolume += volume;
-        h -= dh;
+    if(!slopeWork.size)return;
+    const work=slopeWork;
+    slopeWork=new Set();
+    // Measure every slide on the same bed, before any neighbor can
+    // receive ash or dilute the packing of a donor in this step.
+    const slopes=[],cells=new Map(),limit=1.05*pitch;
+    function endpoint(i,j){
+      const key=tileId(i,j);
+      let c=cells.get(key);
+      if(!c){
+        c={i,j,degree:0,volume:0,closed:0};
+        cells.set(key,c);
       }
+      c.degree++;
+      return c;
+    }
+    for(const id of work){
+      const [i,j]=id.split(',').map(Number);
+      const u=(i+.5)*pitch,v=(j+.5)*pitch;
+      const h=height('floor',u,v);
+      if(h<=limit+.001)continue;
+      for(const [di,dj] of adjacent){
+        const x=(i+di+.5)*pitch,z=(j+dj+.5)*pitch;
+        const excess=h-height('floor',x,z)-limit;
+        if(excess<=.001)continue;
+        const from=endpoint(i,j),to=endpoint(i+di,j+dj);
+        from.ratio??=poreFraction ? height('floor',u,v,true) : 0;
+        slopes.push({from,to,excess});
+      }
+    }
+    // One isolated pair splits its excess equally. At a junction
+    // bound both the total loss and total gain by half the steepest
+    // excess, even when all four neighbors feed the same low spot.
+    for(const {from,to,excess} of slopes){
+      const volume=.5*excess*pitch*pitch/Math.max(from.degree,to.degree);
+      const carried=volume*from.ratio;
+      from.volume-=volume;
+      from.closed-=carried;
+      to.volume+=volume;
+      to.closed+=carried;
+      slumpedVolume+=volume;
+    }
+    for(const {i,j,volume,closed} of cells.values()){
+      addAt('floor',(i+.5)*pitch,(j+.5)*pitch,volume,depth,supports.floor,closed);
+      wakeSlope(i,j);
     }
   }
 

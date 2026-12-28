@@ -1,4 +1,3 @@
-import {contourAt} from './receiver-contour.mjs';
 import {distributeLanding,triangleShares} from './landing-regions.mjs';
 
 // A partial cell can be missing metal far from a landing. Test only the
@@ -108,71 +107,123 @@ export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned,mesh)
   else eachRegion(cell,u,v,at,mesh,assign);
 }
 
-// At a cut a vertex can be shared only along an edge of actual metal.
-// Two triangles touching at a point across a void cannot exchange ash.
-function sharedVertex(cell,p,di,dj,at,mesh){
-  const other=at(cell.i+di,cell.j+dj);
-  if(!other)return;
-  const [lo,hi]=di+dj>0 ? [cell,other] : [other,cell];
-  const U=cell.i+p.u,V=cell.j+p.v,key='vertex/'+U+'/'+V+'/'+(di?'u':'v');
-  const joints=lo.joints??=new Map();
-  if(joints.has(key))return joints.get(key);
-  const axis=di?'u':'v',along=di?'v':'u';
-  // The matched coating meshes have identical subdivisions on the join.
-  function ends(c,side){
+// A coarse outline can miss a narrow cut found by its finer neighbor.
+// Insert the neighbor's edge knots into the landing faces only, so both
+// sides agree on exactly how much of the seam they share.
+function landingMesh(cell,at,mesh){
+  if(cell.landingMesh)return cell.landingMesh;
+  let {triangles}=mesh(cell);
+  for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1]]){
+    const other=at(cell.i+di,cell.j+dj);
+    if(!outline(other))continue;
+    const axis=di?'u':'v',along=di?'v':'u',edge=(1+di+dj)/2;
+    const knots=new Set();
+    for(const tri of other.contour.triangles)
+      for(const q of tri)if(q[axis]===1-edge)knots.add(q[along]);
+    if(!knots.size)continue;
+    const forward=[...knots].sort((a,b)=>a-b),backward=forward.slice().reverse();
+    const split=[];
+    for(const tri of triangles){
+      const k=tri.findIndex((p,i)=>p[axis]===edge && tri[(i+1)%3][axis]===edge);
+      if(k<0){split.push(tri);continue;}
+      let a=tri[k];
+      const b=tri[(k+1)%3],c=tri[(k+2)%3],sign=Math.sign(b[along]-a[along]);
+      for(const t of sign>0 ? forward : backward){
+        if(sign*(t-a[along])<=0 || sign*(b[along]-t)<=0)continue;
+        const p={[axis]:edge,[along]:t};
+        split.push([a,p,c]);
+        a=p;
+      }
+      split.push([a,b,c]);
+    }
+    triangles=split;
+  }
+  cell.landingMesh={triangles};
+  return cell.landingMesh;
+}
+
+// Starting on the hit face, follow supported edges incident on this
+// vertex. At a junction there can be four cells, or fewer beside a cut.
+// Touching at a point across air never connects two sheets.
+function sharedVertex(cell,p,acrossU,acrossV,at,mesh){
+  const U=cell.i+p.u,V=cell.j+p.v;
+  const key=U+'/'+V+'/'+(acrossU?'u':'')+(acrossV?'v':'');
+  if(cell.joints?.has(key))return cell.joints.get(key);
+  const cells=[cell];
+  let edgeU=false,edgeV=false,traceU=U,traceV=V;
+  function ends(c,axis,along){
+    const origin={u:U-c.i,v:V-c.j};
     const result=[];
-    for(const tri of mesh(c).triangles){
-      if(!tri.some(q=>q[axis]===side && q[along]===p[along]))continue;
-      for(const q of tri)if(q[axis]===side && q[along]!==p[along])result.push(q[along]);
+    for(const tri of landingMesh(c,at,mesh).triangles){
+      if(!tri.some(q=>q.u===origin.u && q.v===origin.v))continue;
+      for(const q of tri)
+        if(q[axis]===origin[axis] && q[along]!==origin[along])
+          result.push(q[along]);
     }
     return result;
   }
-  const right=ends(hi,0),end=ends(lo,1).find(t=>right.includes(t));
-  if(end===undefined)return;
-  // Trace from just inside this span even when its endpoint is on a rim.
-  const inset=(end-p[along])*1e-6;
-  const region={members:[[lo.i,lo.j],[hi.i,hi.j]],edgeU:!!di,edgeV:!!dj,
-    x:di?U:lo.i+.5,z:dj?V:lo.j+.5,traceU:di?U:U+inset,traceV:dj?V:V+inset};
-  joints.set(key,region);
+  function connect(c,di,dj){
+    const other=at(c.i+di,c.j+dj);
+    if(!other || cells.includes(other))return;
+    const axis=di?'u':'v',along=di?'v':'u';
+    const right=ends(other,axis,along);
+    const end=ends(c,axis,along).filter(t=>right.includes(t)).sort((a,b)=>a-b)[0];
+    if(end===undefined)return;
+    cells.push(other);
+    // Trace just inside the shared segment at a clipped endpoint.
+    if(di){edgeU=true;traceV=V+(end-p.v)*1e-6;}
+    else{edgeV=true;traceU=U+(end-p.u)*1e-6;}
+  }
+  for(const c of cells){
+    if(acrossU)connect(c,U===c.i ? -1 : 1,0);
+    if(acrossV)connect(c,0,V===c.j ? -1 : 1);
+  }
+  // A fresh visit from the opposite side must find the same trace
+  // and pool the same members in the same order.
+  cells.sort((a,b)=>a.j-b.j || a.i-b.i);
+  const region=cells.length===1 ? null : {
+    members:cells.map(c=>[c.i,c.j]),edgeU,edgeV,
+    x:edgeU?U:cell.i+.5,z:edgeV?V:cell.j+.5,
+    traceU:edgeU?U:traceU,traceV:edgeV?V:traceV,
+  };
+  for(const c of cells)(c.joints??=new Map()).set(key,region);
   return region;
 }
 
 function eachRegion(cell,u,v,at,mesh,add){
   const su=seam(u),sv=seam(v);
   if(!su && !sv)return add(null,1);
-  const di=Math.sign(u),dj=Math.sign(v);
-  const a=su && sharedRegion(cell,u,v,di,0,at);
-  const b=sv && sharedRegion(cell,u,v,0,dj,at);
-  const c=su && sv && sharedRegion(cell,u,v,di,dj,at);
-  const x=a ? su*a.weight : 0,z=b ? sv*b.weight : 0;
-  const corner=c ? su*sv*c.weight : 0;
-  const joint=Math.min(x*z,corner);
-  const scale=joint<1 ? (1-corner)/(1-joint) : 0;
-  const dx=.5-Math.abs(u),dz=.5-Math.abs(v);
-  const sum=dx*dx+dz*dz;
-  const alongU=sum ? dz*dz/sum : .5;
-  if(corner)add(c.region,corner);
-  const wx=scale*(x*(1-z)+(x*z-joint)*alongU);
-  const wz=scale*(z*(1-x)+(x*z-joint)*(1-alongU));
-  if(wx)add(a.region,wx);
-  if(wz)add(b.region,wz);
-  const rest=scale*(1-x)*(1-z);
-  if(!rest)return;
-  // The long span fades at its ends. Put its remaining dose on the
-  // vertices of the hit face, so crossing a cut cell boundary cannot
-  // flip the entire remainder between owners. Interior vertices stay local.
-  if(!outline(cell) && !(su && outline(at(cell.i+di,cell.j))) &&
-     !(sv && outline(at(cell.i,cell.j+dj))))return add(null,rest);
-  let local=0;
-  triangleShares(mesh(cell),u+.5,v+.5,(p,share)=>{
-    const a=su && p.u===(1+di)/2 && sharedVertex(cell,p,di,0,at,mesh);
-    const b=sv && p.v===(1+dj)/2 && sharedVertex(cell,p,0,dj,at,mesh);
-    const wu=a ? su*(b ? alongU : 1) : 0,wv=b ? sv*(a ? 1-alongU : 1) : 0;
-    if(wu)add(a,rest*share*wu);
-    if(wv)add(b,rest*share*wv);
-    local+=share*(1-wu-wv);
+  const sideU=u>0?1:0,sideV=v>0?1:0;
+  // Partition the entire dose on the matched hit face first. As a
+  // landing crosses a join only the common vertices retain weight.
+  // The seam blend controls how far into each cell the sharing goes.
+  // Give each face the same inner strip as the cell. At grazing
+  // incidence the opposing vertex owns no separate pile. Its share
+  // grows continuously as the point moves into the face.
+  let local=0,total=0;
+  const weights=[];
+  triangleShares(landingMesh(cell,at,mesh),u+.5,v+.5,(p,w)=>{
+    const t=Math.max(0,(128*w-1)/127);
+    if(!t)return;
+    const weight=t*t*(3-2*t);
+    total+=weight;
+    weights.push({p,weight});
   });
-  if(local>0)add(null,rest*local);
+  for(const {p,weight} of weights){
+    const share=weight/total;
+    const x=p.u===sideU ? su : 0,z=p.v===sideV ? sv : 0;
+    function give(acrossU,acrossV,w){
+      if(!w)return;
+      const joint=sharedVertex(cell,p,acrossU,acrossV,at,mesh);
+      if(joint)add(joint,share*w);
+      else local+=share*w;
+    }
+    give(true,true,x*z);
+    give(true,false,x*(1-z));
+    give(false,true,z*(1-x));
+    local+=share*(1-x)*(1-z);
+  }
+  if(local)add(null,local);
 }
 
 // Split the actual volume before reserving clearance. In the inner
@@ -215,42 +266,7 @@ function seam(offset){
   return t*t*(3-2*t);
 }
 
-// Within the transition strip, contributors on either side
-// share a shape. The key names the same edge or corner from every
-// incident cell and separates the spans between rim crossings.
-function sharedRegion(cell,u,v,di,dj,at){
-  const U=cell.i+.5+u,V=cell.j+.5+v;
-  const x=cell.i+.5+di*.5,z=cell.j+.5+dj*.5;
-  const X=di ? x : U,Z=dj ? z : V;
-  if(firstRim(cell,U,V,X-U,Z-V)<=1)return;
-  const members=[];
-  let start=0,clearance=1/32;
-  for(let j=Math.ceil(z)-1;j<=z;j++)for(let i=Math.ceil(x)-1;i<=x;i++){
-    const other=at(i,j);
-    if(!other)continue;
-    if(other.contour && !contourAt(other.contour.triangles,X-i,Z-j))return;
-    members.push([i,j]);
-    const edges=outline(other);
-    if(!edges)continue;
-    for(const [a,b,du,dv] of edges){
-      const t=Math.min(1,Math.max(0,((X-a)*du+(Z-b)*dv)/(du*du+dv*dv)));
-      clearance=Math.min(clearance,Math.hypot(X-a-t*du,Z-b-t*dv));
-      for(let k=0;k<2;k++){
-        const r=a+du*k,s=b+dv*k;
-        if((di && r!==x) || (dj && s!==z))continue;
-        if(r===X && s===Z)return;
-        if(di ? s<Z : r<X)start=Math.max(start,di ? s : r);
-      }
-    }
-  }
-  if(members.length<(di && dj ? 3 : 2))return;
-  const owner=at(...members[0]);
-  const regions=owner.joints??=new Map();
-  const key=x+'/'+z+'/'+start;
-  if(!regions.has(key))regions.set(key,{members,x,z,edgeU:!!di,edgeV:!!dj});
-  const t=32*clearance;
-  return {region:regions.get(key),weight:t*t*(3-2*t)};
-}
+
 
 // Pool central moments in the common frame. Depth and pore stock are
 // still debited to their actual owners when a sole cuts the deposit.
