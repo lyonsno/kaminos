@@ -144,7 +144,7 @@ export function grateIndex(grid,method) {
         for(const face of bins[j*width+i])faces.add(face);
     return faces;
   }
-  return {trace,stats,near};
+  return {trace,stats,near,sampled:method!=='faces'};
 }
 
 const dot=(d,c,p)=>d.x*(p.x-c.x)+d.z*(p.z-c.z);
@@ -199,7 +199,7 @@ function planeY(face,p){
 // Partition the base where a second skin protrudes through the support.
 // Keep the larger Y only within the overlap. Empty space under an actual
 // overhang remains available for lower landings.
-function exposedBase(piece,cover){
+function exposedBase(piece,cover,retained){
   const {polygon}=piece;
   if(cover===piece.face || !polygon.some(p=>planeY(cover,p)>p.y+1e-10))return [piece];
   const [a,b,c]=cover.points;
@@ -213,7 +213,8 @@ function exposedBase(piece,cover){
     inside=clip(inside,dist);
     if(inside.length<3)return [piece];
   }
-  outside.push({...piece,polygon:inside.map(p=>({...p,y:planeY(cover,p)}))});
+  // An entered shoulder contributes its own pieces on the higher sheet.
+  if(!retained)outside.push({...piece,polygon:inside.map(p=>({...p,y:planeY(cover,p)}))});
   return outside;
 }
 
@@ -233,30 +234,29 @@ function along(index,a,b,visit){
   }
 }
 
-function exposeTop(c,index){
-  const lip=c.next.via[0];
-  let sky=true;
-  index.trace(c.x,c.z,(_,y)=>{if(y>c.y+1e-8)sky=false;});
-  if(!sky)return;
-  c.sky=true;
-  if(!lip || !c.pieces.length)return;
-  // A shared edge can be hidden under a fold. Raise the spill threshold
-  // enough to clear the entire approach to it, including the endpoints.
-  const ceiling=c.limit;
-  along(index,c,lip,(face,lo,hi)=>{
+// The crest needed to reach an edge includes higher metal on the
+// approach. A separate sheet wholly above the pile is a ceiling.
+function exposedCrest(c,index,point,crest){
+  if(!c.sky)return crest;
+  let required=crest;
+  along(index,c,point,(face,lo,hi)=>{
     for(const t of [lo,hi]){
-      const p=lerp(c,lip,t);
+      const p=lerp(c,point,t);
       const y=planeY(face,p);
-      if(y<=ceiling+1e-9)c.limit=Math.max(c.limit,y+rise(c,p));
+      if(y<=crest+1e-9)required=Math.max(required,y+rise(c,p));
     }
   });
-  c.next.via[0]={...lip,y:c.limit-rise(c,lip)};
+  return required;
+}
+
+function exposeTop(c,index,seen){
+  if(!c.sky || !c.pieces.length)return;
   c.pieces=c.pieces.flatMap(piece=>{
     let parts=[piece];
     for(const cover of index.near(piece.polygon)){
       // A separate bank wholly above the crest is a ceiling, not the bed.
       if(cover.points.every(p=>p.y>c.limit))continue;
-      parts=parts.flatMap(p=>exposedBase(p,cover));
+      parts=parts.flatMap(p=>exposedBase(p,cover,seen.has(cover)));
     }
     return parts;
   });
@@ -355,6 +355,8 @@ function runout(start,face,d,via){
 function prepare(c,index){
   if(c.pieces)return;
   const queue=[],seen=new Set(),pieces=c.pieces=[];
+  c.sky=true;
+  index.trace(c.x,c.z,(_,y)=>{if(y>c.y+1e-8)c.sky=false;});
   function enter(face){
     seen.add(face);
     const tri=face.points;
@@ -386,25 +388,76 @@ function prepare(c,index){
     enter(c.face);
     while(queue.length){
       let i=0;
-      for(let j=1;j<queue.length;j++)if(queue[j].crest<queue[i].crest)i=j;
-      const {a,b,other,point,crest}=queue.splice(i,1)[0];
+      for(let j=1;j<queue.length;j++){
+        const diff=queue[j].crest-queue[i].crest;
+        if(diff<0 || (diff===0 && queue[i].outlet && !queue[j].outlet))i=j;
+      }
+      const {a,b,other,point,crest,outlet}=queue.splice(i,1)[0];
+      if(outlet){
+        // A step between two sampled cells may end inside the same
+        // pile via a different edge. Check after reaching the whole
+        // footprint up to this crest.
+        let returns=false;
+        if(outlet.detached)index.trace(outlet.x,outlet.z,(face,y)=>{
+          if(seen.has(face) && y<=crest-rise(c,outlet))returns=true;
+        });
+        if(returns)continue;
+        c.next=outlet;c.limit=crest;break;
+      }
       if(seen.has(other))continue;
       // A steep face rising away from the seam retains the pile.
       const direction={x:a.z-b.z,z:b.x-a.x};
       if(other && (other.stable || other.downhill.x*direction.x+other.downhill.z*direction.z<=0)){
         enter(other);continue;
       }
-      // Exit just outside the supporting edge, including at shared seams.
+      // A covering sheet reached from underneath can have a back edge
+      // facing the source. That edge is not an outward spill.
+      if(cross(a,b,c)>1e-14)continue;
+      // Two sampled faces can share only one welded corner across
+      // the same projected seam. Treat that wedge as a continuation
+      // of the sampled sheet. Detachment here can send the packet
+      // back and forth at the zero-width end of the step.
+      if(!other && index.sampled){
+        let continuation;
+        const mid=exitEdge(a,b,lerp(a,b,.5));
+        index.trace(mid.x,mid.z,face=>{
+          if(!face.points.includes(a) && !face.points.includes(b))return;
+          continuation=face;
+        });
+        if(continuation){
+          if(!seen.has(continuation))enter(continuation);
+          continue;
+        }
+      }
+      // A stable sheet may run across the buried bevel. If it extends
+      // past this edge the powder must fill that shoulder first.
+      const limit=exposedCrest(c,index,point,Math.max(c.y,crest));
+      if(c.sky){
+        let shoulder,highest=point.y+1e-10;
+        const step=1e-8/Math.hypot(direction.x,direction.z);
+        const out={x:point.x+step*direction.x,z:point.z+step*direction.z};
+        index.trace(point.x,point.z,(face,y)=>{
+          if(!face.stable || y<=highest || y>limit)return;
+          if(face.points.some((p,i)=>cross(p,face.points[(i+1)%3],out)>0))return;
+          shoulder=face;highest=y;
+        });
+        if(shoulder){
+          if(!seen.has(shoulder))enter(shoulder);
+          continue;
+        }
+      }
       const via=[point];
-      c.next=other ? runout(point,other,direction,via) : exitEdge(a,b,point);
-      if(!c.next){enter(other);continue;}
-      c.next.via=via;
-      c.limit=Math.max(c.y,crest);
-      break;
+      const next=other ? runout(point,other,direction,via) : exitEdge(a,b,point);
+      if(!next){enter(other);continue;}
+      via[0]={...point,y:limit-rise(c,point)};
+      next.via=via;
+      // The bare threshold was only a lower bound. Compete again with
+      // unexplored metal and other outlets at the exposed crest.
+      queue.push({outlet:next,crest:limit});
     }
   }
   if(!c.next)throw Error('Grate sheet has no open rim');
-  exposeTop(c,index);
+  exposeTop(c,index,seen);
   c.faces=new Set(c.pieces.map(p=>p.face));
 }
 

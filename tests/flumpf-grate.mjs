@@ -344,3 +344,26 @@ test('a second spill reaches the coat on an intervening shelf before passing thr
   }
   assert.ok(contact && contact.y>=landed.y+landed.thickness,'second transfer ends beneath the occupied shelf');
 });
+
+test('a covered rim competes with the exposed outlet on the other side of the pile',()=>{
+  const f=field([...plate(0,.15,0,.07),...plate(0,.15,.064,.07,.253)]);
+  f.depositColumn(.075,.036,60e-6);
+  const spill=f.parcels[0]?.glide?.target;
+  assert.ok(spill && spill.z<0,'the opposite rim needs a lower crest');
+  assert.ok(Math.abs(f.column(.075,.036).y-(top+.036*.85))<1e-7);
+});
+
+test('a load-bearing second skin extends the shoulder over a hidden bevel',()=>{
+  const bevel=plate(0,.15,.07,.085);
+  for(let i=0;i<bevel.length;i+=3)if(bevel[i+2]>.08)bevel[i+1]=.18;
+  for(const shift of [0,.5]){
+    const f=field([...plate(0,.15,0,.07),...bevel,...plate(0,.15,.061,.080,.2502)],'faces',shift);
+    f.depositColumn(.075,.054,6e-6);
+    assert.equal(f.active(),false,'a buried descent cannot cause an early spill');
+    assert.ok(f.column(.075,.071).y>.251,'the coat must extend onto the shoulder');
+    f.depositColumn(.075,.054,30e-6);
+    const spill=f.parcels[0]?.glide?.target;
+    assert.ok(spill && spill.via[0].z>.07999,'the slide starts at the exposed edge');
+    assert.ok(Math.abs(f.column(.075,.054).y-(.2502+.026*.85))<1e-7);
+  }
+});
