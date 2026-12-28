@@ -128,3 +128,43 @@ const offscreen={
 };
 await WebGPURenderer.prototype.compileAsync.call(offscreen,new Scene(),new PerspectiveCamera());
 assert.deepEqual(compiledAttachments,[false,false],'offscreen precompile must use the draw target attachment flags');
+
+// An ordinary first draw can resize the target while live compilation lends
+// it back. The resize destroys all four textures, but that draw re-creates
+// only the three active outputs. Test both ways the foreground can interrupt.
+for(const duringGraph of [true,false]){
+ const scene=new Scene(),camera=new PerspectiveCamera(),context={};
+ const ordinary=[{},{},{}],irradiance={},prepared=[...ordinary,irradiance];
+ const rt={textures:prepared,depthBuffer:true,stencilBuffer:false};
+ let depth={},data,interrupted=false;
+ const formats=new Map(),submitted=[];
+ const textures={
+  updateRenderTarget(target){
+   data={textures:target.textures,depthTexture:depth};
+   for(const texture of data.textures)formats.set(texture,'rgba16float');
+  },
+  get:()=>data,
+ };
+ function frame(){
+  if(interrupted)return;
+  interrupted=true;
+  formats.clear();depth={};
+  rt.textures=ordinary;textures.updateRenderTarget(rt);
+  assert.equal(formats.has(irradiance),false);
+  rt.textures=prepared;
+ }
+ const host={...renderer,_renderTarget:rt,_textures:textures,_renderContexts:{get:()=>context},
+  _projectObject(s,c,group,list){list.opaque.push(...objects);},
+  _nodes:{...renderer._nodes,async getForRenderAsync(o,pause){
+   if(duringGraph)await pause();
+   assert.equal(formats.get(context.textures[3]),'rgba16float','resumed graph lost the private irradiance format');
+   assert.equal(context.depthTexture,depth,'resumed graph kept the disposed depth texture');
+   return {};
+  }},
+  _geometries:{updateForRender(){}},
+  _pipelines:{getForRender(o){submitted.push(o.object.id);}},
+ };
+ await WebGPURenderer.prototype.compileAsync.call(host,scene,camera,null,{lightsNode:native.lighting.getNode(scene),yieldToMain:frame});
+ assert.deepEqual(submitted,[0,1]);
+}
+console.log('PASS live preparation restores its private attachments after a foreground resize');
