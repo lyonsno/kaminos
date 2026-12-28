@@ -1,4 +1,4 @@
-import {rememberLanding,landingProfile,landingSources} from './landing-history.mjs';
+import {rememberLanding,landingProfile,landingSources,firstRim} from './landing-history.mjs';
 import {measureLandingPress} from './landing-press.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
@@ -366,8 +366,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if(!area || !volume)return 0;
     const retained=Math.min(volume,capacity);
     if(retained>0){
-      // Bulk slides and relaxation have only a destination cell.
-      // Its nominal centre can sit inside a hole.
+      // A direct bulk seed may lack coordinates. Slides and slope
+      // transfers supply the point reached from the incoming side.
       const centre=x===cell.x && z===cell.z;
       const u=centre ? cell.anchorU-.5 : (x-cell.x)/pitch;
       const v=centre ? cell.anchorV-.5 : (z-cell.z)/pitch;
@@ -376,6 +376,36 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       change(cell,retained/area,packed);
     }
     return retained;
+  }
+
+  // Follow a bulk transfer or overflow glide from its actual side.
+  // If the destination centre is beyond a rim, land halfway along
+  // the contiguous strip we entered. An earlier gap sheds the load.
+  function transfer(cell,next,x,z){
+    if(!measuredContour || next.i===undefined)return next;
+    probe(cell);
+    probe(next);
+    const di=next.i-cell.i,dj=next.j-cell.j;
+    if(!cell.contour && !next.contour && !(di && dj))return next;
+    const u=cell.i+.5+(x-cell.x)/pitch,v=cell.j+.5+(z-cell.z)/pitch;
+    const dx=next.i+.5-u,dz=next.j+.5-v;
+    const tx=di ? 1-.5/Math.abs(dx) : 0,tz=dj ? 1-.5/Math.abs(dz) : 0;
+    const entry=Math.max(tx,tz);
+    const at=(t,shed)=>({x:x+t*dx*pitch,z:z+t*dz*pitch,shed});
+    let end=firstRim(cell,u,v,dx,dz);
+    if(di && dj && tx!==tz){
+      const via=tx<tz ? neighbors(next.i,cell.j) : neighbors(cell.i,next.j);
+      if(!via)return at(Math.min(tx,tz,end),true);
+      probe(via);
+      end=Math.min(end,firstRim(via,u,v,dx,dz));
+    }
+    if(end<=entry)return at(end,true);
+    if(!next.contour)return next;
+    end=Math.min(end,firstRim(next,u,v,dx,dz));
+    const t=(entry+Math.min(1,end))/2;
+    if(!contourAt(next.contour.triangles,u+t*dx-next.i,v+t*dz-next.j))
+      return at(entry,true);
+    return end<=1 ? at(t,false) : next;
   }
 
   function relax(spill) {
@@ -388,11 +418,27 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         const excess = cell.y+cell.thickness-neighbor.y-neighbor.thickness-ashRepose*pitch;
         if (excess <= .001) continue;
         const depth = Math.min(cell.thickness,excess*.5);
-        const closed=cell.closed*(depth/cell.thickness);
-        change(cell,-depth,-closed);
+        const share=depth/cell.thickness,closed=cell.closed*share;
         const volume=depth*cellArea(cell);
-        const retained=land(neighbor,volume,closed);
-        if (volume>retained) spill(neighbor,volume-retained,closed*((volume-retained)/volume));
+        // Debit every contributing bank by the same fraction. Preserve
+        // its own packing and origin when the metal is disconnected.
+        const moves=cell.banks?.map(b=>{
+          const x=cell.x+pitch*(b.region.anchor ? b.region.anchor.u-.5 : b.offsetU);
+          const z=cell.z+pitch*(b.region.anchor ? b.region.anchor.v-.5 : b.offsetV);
+          return {amount:volume*(b.weight/cell.thickness),packed:(b.liveClosed+b.bedClosed)*share,
+            point:transfer(cell,neighbor,x,z)};
+        })??[{amount:volume,packed:closed,point:neighbor}];
+        change(cell,-depth,-closed);
+        let incoming=0;
+        for(const m of moves)if(!m.point.shed)incoming+=m.amount;
+        const keep=incoming ? Math.min(1,room(neighbor)/incoming) : 0;
+        for(const {amount,packed,point} of moves){
+          if(point.shed)spill(cell,amount,packed,point);
+          else {
+            const retained=land(neighbor,amount,packed,point.x,point.z,amount*keep);
+            if(amount>retained)spill(neighbor,amount-retained,packed*((amount-retained)/amount),point);
+          }
+        }
       }
     }
   }
@@ -404,7 +450,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
-    id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax,
+    id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax, transfer,
     landingRoom:measuredContour ? room : null,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));

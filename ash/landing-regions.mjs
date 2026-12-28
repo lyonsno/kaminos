@@ -43,8 +43,38 @@ function region(tri,rim){
   return planes;
 }
 
-function area([a,b,c]){
-  return Math.abs((b.u-a.u)*(c.v-a.v)-(c.u-a.u)*(b.v-a.v));
+const cross=(a,b,c)=>(b.u-a.u)*(c.v-a.v)-(c.u-a.u)*(b.v-a.v);
+const area=tri=>Math.abs(cross(...tri));
+
+// Where two margins vanish together, their ratio has no unique
+// limit. Hand that part of the hit to the shared triangle vertices.
+// Retain the true incoming moments. Trace support from the vertex,
+// just inside its largest incident face. A lattice corner may
+// coincide with a rim on one of the other faces.
+function rimShares(contour,u,v,weight,add){
+  const p={u,v};
+  let face,shares,best=-Infinity;
+  for(const tri of contour.triangles){
+    const [a,b,c]=tri,det=cross(a,b,c);
+    const x=cross(b,c,p)/det,y=cross(c,a,p)/det,z=1-x-y;
+    const score=Math.min(x,y,z);
+    if(score<=best)continue;
+    best=score;
+    face=tri;
+    shares=[Math.max(0,x),Math.max(0,y),Math.max(0,z)];
+    if(score>=0)break;
+  }
+  const sum=shares[0]+shares[1]+shares[2];
+  for(let i=0;i<3;i++)if(shares[i]){
+    const vertex=face[i];
+    if(!vertex.anchor){
+      const tri=contour.triangles.filter(t=>t.includes(vertex)).reduce((a,b)=>area(a)>=area(b)?a:b);
+      const inside=axis=>vertex[axis]+1e-6*
+        (tri[0][axis]+tri[1][axis]+tri[2][axis]-3*vertex[axis]);
+      vertex.anchor={u:inside('u'),v:inside('v')};
+    }
+    add(vertex,weight*(shares[i]/sum),u-.5,v-.5);
+  }
 }
 
 function build(contour){
@@ -77,10 +107,20 @@ function margin(region,u,v){
 // order participates in this decision.
 export function distributeLanding(cell,u,v,add){
   const regions=cell.contour.regions??=build(cell.contour);
-  let best=-Infinity,index=0;
+  let best=-Infinity,second=-Infinity,index=0;
   for(let i=0;i<regions.length;i++){
     const d=margin(regions[i],u,v);
-    if(d>best){best=d;index=i;}
+    if(d>best){second=best;best=d;index=i;}
+    else second=Math.max(second,d);
+  }
+  let interior=1;
+  // A straight lip with just one possible region needs no split.
+  const clearance=Math.max(best,-second);
+  if(clearance<1/32){
+    const t=32*clearance;
+    interior=t*t*(3-2*t);
+    rimShares(cell.contour,u,v,1-interior,add);
+    if(!interior)return;
   }
   if(best<=epsilon){
     // Contact uses Float32 mesh corners. A grazing hit can round to
@@ -88,7 +128,7 @@ export function distributeLanding(cell,u,v,add){
     // toward an interior witness to keep the support trace on metal.
     const r=regions[index];
     const t=(epsilon-best)/(margin(r,r.u,r.v)-best);
-    return add(index,1,u+t*(r.u-u)-.5,v+t*(r.v-v)-.5);
+    return add(index,interior,u+t*(r.u-u)-.5,v+t*(r.v-v)-.5);
   }
   // Nested clearances share one transition. A second, nearly
   // coincident rim facet gets only the extra width it covers.
@@ -99,7 +139,7 @@ export function distributeLanding(cell,u,v,add){
     const t=Math.min(1,2*d/best);
     const next=t*t*(3-2*t);
     if(next<=covered)continue;
-    add(i,next-covered,u-.5,v-.5);
+    add(i,interior*(next-covered),u-.5,v-.5);
     covered=next;
     if(covered===1)break;
   }
