@@ -456,10 +456,29 @@ export function createFlumpf({
 
   function glideOnFootprint(parcel, dt, pending, landings) {
     const {surface,cell,target} = parcel.glide;
+    // A cast lip can turn several times in one step. Traverse the segments
+    // along the metal before resuming free fall at the open end.
+    let stride=.8*dt;
+    if(target.via){
+      let cursor=parcel.glide.cursor??0;
+      while(cursor<target.via.length){
+        const q=target.via[cursor];
+        const dx=q.x-parcel.x,dy=q.y-parcel.y,dz=q.z-parcel.z;
+        const length=Math.hypot(dx,dy,dz);
+        if(length>stride){
+          const t=stride/length;
+          pending.push({...parcel,x:parcel.x+t*dx,y:parcel.y+t*dy,z:parcel.z+t*dz,
+            glide:{...parcel.glide,cursor}});
+          return;
+        }
+        parcel={...parcel,x:q.x,y:q.y,z:q.z};
+        stride-=length;cursor++;
+      }
+      parcel.glide={...parcel.glide,cursor};
+    }
     const next = cell.next;
     const dx = target.x - parcel.x, dz = target.z - parcel.z;
-    const remaining = Math.hypot(dx,dz);
-    const stride = .8 * dt;
+    const remaining = target.via ? Math.hypot(dx,target.y-parcel.y,dz) : Math.hypot(dx,dz);
     const y = target.shed ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
     if (remaining > stride) {
       const fraction = stride / remaining;

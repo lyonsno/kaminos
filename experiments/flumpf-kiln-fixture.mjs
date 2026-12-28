@@ -85,18 +85,19 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
     visitGeometry(visit){
       for(const {tree,frame,material} of meshes)visit(tree.geometry,frame,material);
     },
-    // For layered receivers the back of the casting must not count twice.
-    heights(x,z){
+    // Keep every projected hit accepted by this mesh, including steep bevels.
+    heights(x,z,oriented=false){
       worldRay.origin.set(x,bounds.max.y+pitch,z);
-      const heights=new Set();
-      for(const {tree,inverse,frame,normals} of meshes){
+      const heights=new Map();
+      for(const {tree,inverse,frame,material,normals} of meshes){
         localRay.copy(worldRay).applyMatrix4(inverse);
-        for(const hit of tree.raycast(localRay,DoubleSide)){
-          if(localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y>.08)
-            heights.add(point.copy(hit.point).applyMatrix4(frame).y);
+        for(const hit of tree.raycast(localRay,material.side)){
+          const y=point.copy(hit.point).applyMatrix4(frame).y;
+          heights.set(y,localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y>0);
         }
       }
-      return [...heights].sort((a,b)=>b-a);
+      const sorted=[...heights.keys()].sort((a,b)=>b-a);
+      return oriented ? sorted.map(y=>({y,front:heights.get(y)})) : sorted;
     },
   };
 }

@@ -1,6 +1,6 @@
 // The grate trial asks what one stationary stream can retain. Use the same
 // repose envelope on the original metal and on reconstructed height layers.
-import {BackSide,Vector3} from '../lib/three.core.js';
+import {BackSide,DoubleSide,Vector3} from '../lib/three.core.js';
 import {ashRepose} from '../ash/support-footprint.mjs';
 
 const cross=(a,b,p)=>(b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
@@ -22,7 +22,11 @@ function collectFaces(grid,add) {
     const vertices=Array.from({length:points.count},(_,i)=>
       new Vector3().fromBufferAttribute(points,i).applyMatrix4(matrixWorld));
     const point=i=>vertices[index ? index.getX(i) : i];
-    for(let i=0;i<(index?.count??points.count);i+=3)add(point(i),point(i+1),point(i+2));
+    for(let i=0;i<(index?.count??points.count);i+=3){
+      const a=point(i),b=point(i+1),c=point(i+2);
+      if(material.side===DoubleSide && cross(a,b,c)>0)add(a,c,b);
+      else add(a,b,c);
+    }
   });
 }
 
@@ -43,23 +47,23 @@ function collectLayers(grid,n,stats,add) {
     a.y=(a.y*a.count+b.y*b.count)/(a.count+b.count);
     a.count+=b.count;b.parent=a;
   }
-  function nearest(column,y) {
+  function nearest(column,{y,front}) {
     let best=null,distance=step*ashRepose;
-    for(const c of column)if(Math.abs(c.y-y)<=distance){best=c;distance=Math.abs(c.y-y);}
+    for(const c of column)if(c.front===front && Math.abs(c.y-y)<=distance){best=c;distance=Math.abs(c.y-y);}
     return best;
   }
   function join(left,right,a,b,c,d) {
     for(const p of left) {
-      const q=nearest(right,p.y);
-      if(q && nearest(left,q.y)===p){weld(p.v[a],q.v[c]);weld(p.v[b],q.v[d]);}
+      const q=nearest(right,p);
+      if(q && nearest(left,q)===p){weld(p.v[a],q.v[c]);weld(p.v[b],q.v[d]);}
     }
   }
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
-    const samples=heights(minX+(i+.5)*step,minZ+(j+.5)*step);
+    const samples=heights(minX+(i+.5)*step,minZ+(j+.5)*step,true);
     stats.columns++;stats.heights+=samples.length;
-    const column=samples.map(y=>{
+    const column=samples.map(({y,front})=>{
       const at=(u,v)=>({x:minX+u*step,y,z:minZ+v*step,count:1});
-      return {y,v:[at(i,j),at(i,j+1),at(i+1,j+1),at(i+1,j)]};
+      return {y,front,v:[at(i,j),at(i,j+1),at(i+1,j+1),at(i+1,j)]};
     });
     const k=columns.length;
     if(i)join(columns[k-1],column,3,2,0,1);
@@ -89,9 +93,10 @@ export function grateIndex(grid,method) {
   }
   const u=new Vector3(),v=new Vector3();
   function add(a,b,c,column){
-    // The reverse side of a thin casting is not a second shelf.
+    // Even a near-vertical bevel can intercept a packet. Only a surface
+    // with no projected area can be omitted from the vertical lookup.
     const normal=u.subVectors(b,a).cross(v.subVectors(c,a)).normalize();
-    if(normal.y<=.08)return;
+    if(normal.y<=0)return;
     const points=[a,b,c],ids=points.map(vertex);
     const face={points,next:[],stable:normal.y>=stableY};
     if(!face.stable)face.downhill={x:normal.x,z:normal.z};
@@ -185,7 +190,7 @@ function exitEdge(a,b,p){
 // Keep moving down a bevel until the accumulated fall no longer pays for
 // travel at the repose slope, or the metal really ends. Detaching at an
 // internal diagonal would put the packet *inside* a hollow casting.
-function runout(start,face,d){
+function runout(start,face,d,via){
   let p=start;
   const visited=new Set();
   while(face && !visited.has(face)){
@@ -204,10 +209,12 @@ function runout(start,face,d){
     const {a,b,point,other}=exit;
     const energy=q=>start.y-q.y-ashRepose*Math.hypot(q.x-start.x,q.z-start.z);
     const left=energy(p),right=energy(point);
-    if(face.stable && left>0 && right<=0){
+    if(left<=0 && right<0)return null; // No descent along this edge.
+    if(left>0 && right<=0){
       const rest=lerp(p,point,left/(left-right));
       return {...rest,y:rest.y+1e-6,shed:true};
     }
+    via.push(point);
     if(!other || visited.has(other))return exitEdge(a,b,point);
     p=point;face=other;
   }
@@ -235,41 +242,81 @@ function prepare(c){
       if(polygon.length>=3)pieces.push({face,d,polygon});
     }
   }
-  if(c.face.stable){
+  if(!c.face.stable){
+    const via=[];
+    c.next=runout(c,c.face,c.face.downhill,via);
+    if(c.next){
+      c.next.via=via;
+      c.limit=c.y;
+    }
+  }
+  // A barely unstable facet can still be shallow enough in the actual
+  // travel direction for a direct hit to stop and form a pile.
+  if(!c.next){
     enter(c.face);
     while(queue.length){
       let i=0;
       for(let j=1;j<queue.length;j++)if(queue[j].crest<queue[i].crest)i=j;
       const {a,b,other,point,crest}=queue.splice(i,1)[0];
       if(seen.has(other))continue;
-      if(other?.stable){enter(other);continue;}
+      // A steep face rising away from the seam retains the pile.
+      const direction={x:a.z-b.z,z:b.x-a.x};
+      if(other && (other.stable || other.downhill.x*direction.x+other.downhill.z*direction.z<=0)){
+        enter(other);continue;
+      }
       // Exit just outside the supporting edge, including at shared seams.
-      c.next=other ? runout(point,other,{x:a.z-b.z,z:b.x-a.x}) : exitEdge(a,b,point);
+      const via=[point];
+      c.next=other ? runout(point,other,direction,via) : exitEdge(a,b,point);
+      if(!c.next){enter(other);continue;}
+      c.next.via=via;
       c.limit=Math.max(c.y,crest);
       break;
     }
-  }else{
-    // Follow the local gradient across a bevel, including internal diagonals.
-    c.next=runout(c,c.face,c.face.downhill);
-    c.limit=c.y;
   }
   if(!c.next)throw Error('Grate sheet has no open rim');
-  c.capacity=integral(c,c.limit);
+  c.faces=new Set(pieces.map(p=>p.face));
 }
 
-// Linear thickness integrates exactly on each clipped triangle. Use those
-// very same triangles to display the coat and to check the next landing.
-function integral(c,crest,emit) {
+// Keep the part of a linear facet above another cone on this same face.
+// The cone is the minimum of eight planes. Split off each exposed part
+// once, leaving the intersection (covered by all eight planes) behind.
+function visible(polygon,top,other,crest,winsTie){
+  const exposed=[];
+  for(const d of directions){
+    const gap=p=>top(p)-(crest-dot(d,other,p));
+    if(polygon.every(p=>gap(p)===0)){
+      if(winsTie)exposed.push(polygon);
+      break;
+    }
+    if(!polygon.some(p=>gap(p)>0))continue;
+    if(polygon.every(p=>gap(p)>=0)){exposed.push(polygon);break;}
+    exposed.push(clip(polygon,gap));
+    polygon=clip(polygon,p=>-gap(p));
+  }
+  return exposed;
+}
+
+// A spill can come back to the same face. Integrate the upper envelope
+// once over the original metal, using the same triangles for display.
+function integral(piles,changing,height,emit){
   let volume=0;
-  for(const {face,d,polygon} of c.pieces){
-    const depth=p=>crest-dot(d,c,p)-p.y;
-    const shape=clip(polygon,depth);
-    for(let i=2;i<shape.length;i++){
+  const crest=c=>c===changing ? height : c.y+c.thickness;
+  for(const c of piles)for(const {face,d,polygon} of c.pieces){
+    const top=p=>crest(c)-dot(d,c,p);
+    const depth=p=>top(p)-p.y;
+    const region=clip(polygon,depth);
+    if(region.length<3)continue;
+    let shapes=[region];
+    for(const other of piles){
+      if(c===other || !other.faces.has(face))continue;
+      shapes=shapes.flatMap(shape=>visible(shape,top,other,crest(other),piles.indexOf(c)<piles.indexOf(other)));
+    }
+    for(const shape of shapes)for(let i=2;i<shape.length;i++){
       const a=shape[0],b=shape[i-1],v=shape[i];
       const amount=-cross(a,b,v)*(depth(a)+depth(b)+depth(v))/6;
       if(amount<=0)continue;
       volume+=amount;
-      if(emit)emit(face,[a,b,v].map(p=>({x:p.x,y:p.y+depth(p),z:p.z,base:p.y})));
+      if(emit)emit(c,face,[a,b,v].map(p=>({x:p.x,y:top(p),z:p.z,base:p.y})));
     }
   }
   return volume;
@@ -299,37 +346,60 @@ export function grateSurface(grid,index,poreFraction){
     });
     return hit;
   }
-  function landingRoom(cell){
-    prepare(cell);
-    return Math.max(0,cell.capacity-cell.volume);
+  // The rim stays fixed but a downstream shelf can already carry ash.
+  // Start the next free fall above that coat, respecting intervening air.
+  function transfer(source){
+    function exposed(point){
+      let y=point.y;
+      index.trace(point.x,point.z,(face,base)=>{
+        if(base>point.y+1e-7)return;
+        for(const c of coated.get(face)??[]){
+          if(c===source)continue;
+          const top=c.y+c.thickness-rise(c,point);
+          if(top>=point.y-1e-7)y=Math.max(y,top+1e-6);
+        }
+      });
+      return y===point.y ? point : {...point,y};
+    }
+    const outlet=source.next;
+    return {...exposed(outlet),via:outlet.via.map(exposed)};
+  }
+  function landingRoom(c){
+    prepare(c);
+    if(c.y+c.thickness>=c.limit-1e-12)return 0;
+    const piles=stock.has(c) ? [...stock] : [...stock,c];
+    return Math.max(0,integral(piles,c,c.limit)-piles.reduce((n,q)=>n+q.volume,0));
   }
   function land(c,volume,closed=0,x,z,room=landingRoom(c)){
     const retained=Math.min(room,volume);
     if(retained<=0)return 0;
     c.volume+=retained;c.closed+=closed*(retained/volume);
+    stock.add(c);
+    const piles=[...stock],total=piles.reduce((n,q)=>n+q.volume,0);
     let lo=c.y+c.thickness,hi=c.limit;
     while(hi-lo>1e-12){
       const mid=(lo+hi)/2;
-      if(integral(c,mid)<c.volume)lo=mid;
+      if(integral(piles,c,mid)<total)lo=mid;
       else hi=mid;
     }
     c.thickness=hi-c.y;
-    c.triangles=[];
-    integral(c,hi,(face,tri)=>{
+    for(const pile of piles)pile.triangles=[];
+    coated.clear();
+    integral(piles,c,hi,(pile,face,tri)=>{
       if(!coated.has(face))coated.set(face,new Set());
-      coated.get(face).add(c);
-      c.triangles.push(tri);
+      coated.get(face).add(pile);
+      pile.triangles.push(tri);
     });
-    stock.add(c);changed=true;
+    changed=true;
     return retained;
   }
   return {
     id:grid.id,pitch:grid.pitch,poreFraction,stats:index.stats,
-    contact,landingRoom,land,transfer:c=>c.next,relax(){},pending:0,
+    contact,landingRoom,land,transfer,relax(){},pending:0,
     occupied:()=>[...stock],get count(){return stock.size;},
     get changed(){return changed;},
     takeDirtyBlocks(){changed=false;return stock.size ? [[0,null]]:[];},
-    coating(){
+    coatingTriangles(){
       const positions=[],indices=[],coverage=[],packing=[];
       for(const c of stock)for(const triangle of c.triangles)for(const p of triangle){
         indices.push(indices.length);

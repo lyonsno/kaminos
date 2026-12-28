@@ -1,8 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial} from '../lib/three.core.js';
+import {Box3, DoubleSide, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial} from '../lib/three.core.js';
 import {grateIndex,grateSurface} from '../experiments/flumpf-grate-support.mjs';
+import {createGratePour} from '../experiments/flumpf-grate.experiment.mjs';
 import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
 import {existsSync,readFileSync} from 'node:fs';
 import {createFlumpf} from '../ash/support-patches.mjs';
@@ -83,7 +84,7 @@ test('an intact upper plate spills only at its own edge and covers just its reta
     f.emit({x:.105,z:.105,y:.26,volume:dose,closed:.2*dose});
     settle(f);
     assert.ok(Math.abs(stock(f).held-dose*1.2)<1e-13);
-    const coat=f.footprints[0].coating();
+    const coat=f.footprints[0].coatingTriangles();
     let volume=0;
     for(let i=0;i<coat.positions.length;i+=9){
       const [x,y,z,u,v,w,a,b,c]=coat.positions.slice(i,i+9);
@@ -152,4 +153,110 @@ test('the same two loads on separate banks stay independent of lookup phase and 
   assert.ok(full.floor>0 && full.held>0);
   assert.equal(full.y,sequence(0,0).y);
   assert.deepEqual(sequence(.5,40),full);
+});
+
+test('a nearly upright wall deflects ash even where it cannot keep a pile',()=>{
+  const wall=plate(0,.105,.07,.076);
+  for(let i=0;i<wall.length;i+=3)if(wall[i+2]>.071)wall[i+1]=.10;
+  const f=field([...plate(0,.105,0,.07),...wall,...plate(0,.105,0,.074,.06)]);
+  const x=.055;
+  assert.ok(Math.abs(f.column(x,.073).y-.175)<1e-6,'the wall is on the falling path');
+  f.emit({x,z:.068,y:.27,volume:dose});
+  let seen=false;
+  while(f.active()){
+    f.advance(.001);
+    for(const p of f.parcels){
+      if(p.y<.20 && p.y>.11)seen=true;
+      if(p.z<=.07)assert.ok(p.y>=top-1e-6,'runoff entered the flat bar');
+      else if(p.z<.076)assert.ok(p.y>=.25-(p.z-.07)*25-1e-6,'runoff entered the wall');
+    }
+  }
+  assert.ok(seen);
+  assert.ok(!f.footprints[0].occupied().some(c=>c.y<.09),'runoff hit an inaccessible layer');
+  assert.ok(stock(f).floor>.9*dose);
+});
+
+test('a rising wall blocks the spill instead of pulling it uphill',()=>{
+  const wall=plate(0,.105,.07,.076);
+  for(let i=0;i<wall.length;i+=3)if(wall[i+2]>.071)wall[i+1]=.35;
+  const f=field([...plate(0,.105,0,.07),...wall]);
+  f.depositColumn(.055,.068,dose);
+  assert.equal(f.active(),false,'an edge against a wall is not an outlet');
+  assert.equal(stock(f).held,dose);
+});
+
+test('a second spill meets ash that has settled at the end of a ramp',()=>{
+  const wall=plate(0,.105,.07,.075);
+  for(let i=0;i<wall.length;i+=3)if(wall[i+2]>.071)wall[i+1]=.225;
+  const f=field([...plate(0,.105,0,.07),...wall,...plate(0,.105,.075,.16,.225)]);
+  const x=.055,z=.068;
+  f.emit({x,z,y:.27,volume:dose});settle(f);
+  const shelf=f.footprints[0].occupied().find(c=>c.y<.24);
+  assert.ok(shelf && shelf.thickness>.001);
+  f.emit({x,z,y:.27,volume:dose});
+  while(f.active()){
+    f.advance(.001);
+    for(const p of f.parcels)if(p.z>.075){
+      const top=f.column(p.x,p.z).y;
+      assert.ok(p.y>=top-1e-7,'packet started inside the existing coat');
+    }
+  }
+  assert.ok(Math.abs(stock(f).held-2*dose)<1e-12);
+});
+
+
+test('a catch tray below the casting keeps both lower and upper metal clear of floor stock',()=>{
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute([
+    ...plate(-1.50,-1.26,1.18,1.235,.11),...plate(-1.50,-1.26,1.235,1.24,.01)],3));
+  const root=new Mesh(geometry,new MeshBasicMaterial());
+  const pour=createGratePour(receivingSurface(root,'control',new Box3().setFromObject(root),pitch,new Map()));
+  for(const method of ['faces','layers','layers5','yard']){
+    const low=pour(method,0,1.23,1);
+    const high=pour(method,0,1.23,40,.12);
+    assert.ok(Math.abs(high.bare-low.bare-.12)<1e-6,'support must rise with the grate');
+    assert.ok(high.floor>0 && high.upper>0);
+    for(const c of high.field.patches('floor'))assert.ok(c.height<.12);
+  }
+});
+
+test('two close skins on a sloping sheet keep their neighbours in the sampled model',()=>{
+  const geometry=new BufferGeometry();
+  const upper=plate(-1.50,-1.26,1.11,1.35);
+  for(let i=0;i<upper.length;i+=3)upper[i+1]+=(upper[i]+1.38)*.05;
+  const lower=[];
+  for(let i=0;i<upper.length;i+=9)for(const j of [0,6,3])
+    lower.push(upper[i+j],upper[i+j+1]-.00005,upper[i+j+2]);
+  geometry.setAttribute('position',new Float32BufferAttribute([...upper,...lower],3));
+  const root=new Mesh(geometry,new MeshBasicMaterial({side:DoubleSide}));
+  const pour=createGratePour(receivingSurface(root,'control',new Box3().setFromObject(root),pitch,new Map()));
+  const trial=pour('layers5',0,1.23,10);
+  assert.ok(trial.upper>14.99e-6 && trial.firstSpill===null,'a nearby back face stole the adjoining sample');
+});
+
+test('a later lobe covers an earlier one without spending the same space twice',()=>{
+  const f=field(plate(0,.21,0,.21));
+  for(const x of [.075,.10])f.depositColumn(x,.105,10e-6);
+  const surface=f.footprints[0];
+  let volume=0;
+  for(const c of surface.occupied())for(const [a,b,d] of c.triangles){
+    const area=((b.z-a.z)*(d.x-a.x)-(b.x-a.x)*(d.z-a.z))/2;
+    const y=(a.y+b.y+d.y)/3;
+    if(area>1e-14){
+      const h=f.column((a.x+b.x+d.x)/3,(a.z+b.z+d.z)/3).y;
+      assert.ok(Math.abs(h-y)<1e-8,'the old coat is still drawn inside the new one');
+    }
+    volume+=area*(y-top);
+  }
+  assert.ok(Math.abs(volume-20e-6)<1e-12,'visible volume should equal the two doses');
+});
+
+test('a direct landing near the facet slope has a valid route',()=>{
+  const ramp=plate(0,.105,0,.105);
+  for(let i=0;i<ramp.length;i+=3)ramp[i+1]-=.82*ramp[i+2];
+  const f=field(ramp);
+  f.depositColumn(.05,.06,dose);
+  settle(f);
+  const {held,floor}=stock(f);
+  assert.ok(Math.abs(held+floor-dose)<1e-12);
 });

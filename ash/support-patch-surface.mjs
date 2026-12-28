@@ -73,8 +73,8 @@ function smoothCoatingCorners(geometry,corners) {
 }
 
 function makeFootprintSurface(surface,showHistory,block,bounds=null) {
-  if(surface.coating){
-    const {positions,indices,coverage,packing}=surface.coating();
+  if(surface.coatingTriangles){
+    const {positions,indices,coverage,packing}=surface.coatingTriangles();
     return geometryFor(positions,indices,coverage,packing);
   }
   const intactCorners=new Map();
