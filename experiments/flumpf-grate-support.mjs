@@ -501,6 +501,10 @@ export function grateSurface(grid,index,poreFraction){
       const b=via[j]??outlet;
       let first=1,shelf;
       along(index,a,b,(face,lo,hi)=>{
+        // An exposed incline on the way out of a pile is part of the
+        // profile below. Restarting there can slide straight back into
+        // the same full pile. Only an actual shelf can arrest this leg.
+        if(source.sky && source.thickness>0 && !face.stable)return;
         const s=a.y-planeY(face,a),t=b.y-planeY(face,b);
         if(s<=1e-10 || t>=-1e-10)return;
         const u=s/(s-t);
