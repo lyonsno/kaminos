@@ -260,3 +260,49 @@ test('a direct landing near the facet slope has a valid route',()=>{
   const {held,floor}=stock(f);
   assert.ok(Math.abs(held+floor-dose)<1e-12);
 });
+
+test('an overlapping skin cuts off a glide before the underside of the lower sheet',()=>{
+  const lip=plate(0,.105,0,.07);
+  const bevel=plate(0,.105,.07,.085);
+  for(let i=0;i<bevel.length;i+=3)if(bevel[i+2]>.08)bevel[i+1]=.18;
+  const hook=plate(0,.105,.072,.11,.215);
+  const f=field([...lip,...bevel,...hook]);
+  f.emit({x:.055,y:.27,z:.068,volume:dose});
+  settle(f);
+  const caught=f.footprints[0].occupied().filter(c=>Math.abs(c.y-.215)<1e-6).reduce((n,c)=>n+c.volume,0);
+  // At the crossing only half the 5.5 mm-radius cone clears the bevel.
+  assert.ok(caught>.08e-6 && caught<.10e-6,'the glide skipped a ledge above the end of the bevel');
+});
+
+test('a second skin across the lip keeps the upper coat and its spill outside metal',()=>{
+  const raised=plate(.023,.09,.063,.07,.252);
+  const f=field([...plate(0,.105,0,.07),...raised]);
+  f.emit({x:.055,y:.27,z:.054,volume:12*dose});
+  let outside=true;
+  while(f.active()){
+    f.advance(.001);
+    for(const p of f.parcels)if(p.z>.063 && p.z<.07)outside &&= p.y>=.252-1e-7;
+  }
+  let volume=0;
+  for(const c of f.footprints[0].occupied())for(const [a,b,d] of c.triangles){
+    const area=((b.z-a.z)*(d.x-a.x)-(b.x-a.x)*(d.z-a.z))/2;
+    if(area<1e-14)continue;
+    const x=(a.x+b.x+d.x)/3,z=(a.z+b.z+d.z)/3,y=(a.y+b.y+d.y)/3;
+    const base=x>.023 && x<.09 && z>.063 ? .252 : .25;
+    assert.ok(Math.abs(f.column(x,z).y-y)<1e-7,'metal covers the drawn coat');
+    volume+=area*(y-base);
+  }
+  assert.ok(outside,'a parcel crossed the higher surface');
+  assert.ok(Math.abs(volume-stock(f).held)<1e-11,'buried space counted as ash');
+});
+
+test('a pile in the slot can spread under both banks when the shelf has headroom',()=>{
+  const f=field([...banks,...plate(0,.105,0,.175,.1)]);
+  for(let i=0;i<40;i++){
+    f.emit({x:.05,z:.073,y:.27,volume:dose});
+    settle(f);
+  }
+  assert.equal(stock(f).floor,0,'open space under the banks was excluded from lower storage');
+  assert.ok(f.column(.05,.066,.2).y>.101 && f.column(.05,.086,.2).y>.101);
+  assert.equal(f.column(.05,.0845).y,top);
+});

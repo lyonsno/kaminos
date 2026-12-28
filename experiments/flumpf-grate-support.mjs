@@ -135,7 +135,16 @@ export function grateIndex(grid,method) {
       if(s>=-1e-10 && t>=-1e-10 && s+t<=1+1e-10)visit(face,a.y+s*(b.y-a.y)+t*(c.y-a.y));
     }
   }
-  return {trace,stats};
+  function near(points){
+    const xs=points.map(p=>col(p.x)),zs=points.map(p=>row(p.z));
+    const x1=Math.min(width-1,Math.max(...xs)),z1=Math.min(depth-1,Math.max(...zs));
+    const faces=new Set();
+    for(let j=Math.max(0,Math.min(...zs));j<=z1;j++)
+      for(let i=Math.max(0,Math.min(...xs));i<=x1;i++)
+        for(const face of bins[j*width+i])faces.add(face);
+    return faces;
+  }
+  return {trace,stats,near};
 }
 
 const dot=(d,c,p)=>d.x*(p.x-c.x)+d.z*(p.z-c.z);
@@ -182,9 +191,130 @@ function clip(points,distance) {
   return out;
 }
 
+function planeY(face,p){
+  const [a,b,c]=face.points;
+  return a.y+(cross(c,a,p)*(b.y-a.y)+cross(a,b,p)*(c.y-a.y))/cross(a,b,c);
+}
+
+// Partition the base where a second skin protrudes through the support.
+// Keep the larger Y only within the overlap. Empty space under an actual
+// overhang remains available for lower landings.
+function exposedBase(piece,cover){
+  const {polygon}=piece;
+  if(cover===piece.face || !polygon.some(p=>planeY(cover,p)>p.y+1e-10))return [piece];
+  const [a,b,c]=cover.points;
+  const planes=[p=>-cross(a,b,p),p=>-cross(b,c,p),p=>-cross(c,a,p),p=>planeY(cover,p)-p.y];
+  const outside=[];
+  let inside=polygon;
+  for(const dist of planes){
+    if(!inside.some(p=>dist(p)>0))return [piece];
+    if(inside.every(p=>dist(p)>=0))continue;
+    outside.push({...piece,polygon:clip(inside,p=>-dist(p))});
+    inside=clip(inside,dist);
+    if(inside.length<3)return [piece];
+  }
+  outside.push({...piece,polygon:inside.map(p=>({...p,y:planeY(cover,p)}))});
+  return outside;
+}
+
+// Clip a horizontal segment to one projected face. Along that interval
+// the face height and the parcel trajectory are both linear.
+function along(index,a,b,visit){
+  for(const face of index.near([a,b])){
+    let lo=0,hi=1;
+    for(let k=0;k<3;k++){
+      const p=face.points[k],q=face.points[(k+1)%3];
+      const s=cross(p,q,a),t=cross(p,q,b);
+      if(s>0 && t>0){lo=1;hi=0;break;}
+      if(s>0)lo=Math.max(lo,s/(s-t));
+      if(t>0)hi=Math.min(hi,s/(s-t));
+    }
+    if(lo<=hi)visit(face,lo,hi);
+  }
+}
+
+function exposeTop(c,index){
+  const lip=c.next.via[0];
+  if(!lip || !c.pieces.length)return;
+  let sky=true;
+  index.trace(c.x,c.z,(_,y)=>{if(y>c.y+1e-8)sky=false;});
+  if(!sky)return;
+  c.sky=true;
+  // A shared edge can be hidden under a fold. Raise the spill threshold
+  // enough to clear the entire approach to it, including the endpoints.
+  const ceiling=c.limit;
+  along(index,c,lip,(face,lo,hi)=>{
+    for(const t of [lo,hi]){
+      const p=lerp(c,lip,t);
+      const y=planeY(face,p);
+      if(y<=ceiling+1e-9)c.limit=Math.max(c.limit,y+rise(c,p));
+    }
+  });
+  c.next.via[0]={...lip,y:c.limit-rise(c,lip)};
+  c.pieces=c.pieces.flatMap(piece=>{
+    let parts=[piece];
+    for(const cover of index.near(piece.polygon)){
+      // A separate bank wholly above the crest is a ceiling, not the bed.
+      if(cover.points.every(p=>p.y>c.limit))continue;
+      parts=parts.flatMap(p=>exposedBase(p,cover));
+    }
+    return parts;
+  });
+}
+
+// A waypoint on a folded strip can sit under a second skin even if no
+// segment enters that skin transversely (e.g. at a common edge). Keep
+// the exposed route above each face at both ends of its clipped span.
+// The chord then clears that plane everywhere between those ends.
+function overMetal(index,source,x,z,target){
+  if(!source.sky)return target;
+  const start={x,y:source.y+source.thickness,z};
+  const route=[start,...target.via],points=[];
+  // The last micron across an open edge selects the air column. Projecting
+  // it onto the bank behind that edge can send a release back to its source.
+  if(!target.detached)route.push(target);
+  for(let i=1;i<route.length;i++){
+    const a=route[i-1],b=route[i];
+    const knots=[{...a,t:0},{...b,t:1}];
+    along(index,a,b,(face,lo,hi)=>{
+      for(const t of [lo,hi]){
+        const p=lerp(a,b,t),y=planeY(face,p);
+        if(y>p.y+1e-12 && y<=start.y)knots.push({...p,y,t});
+      }
+    });
+    knots.sort((a,b)=>a.t-b.t);
+    // Use the upper hull. A low knot from a different triangle must
+    // never pull the chord down through a longer span.
+    const hull=[];
+    for(const p of knots){
+      const q=hull.at(-1);
+      if(q && q.t===p.t){
+        if(q.y>=p.y)continue;
+        hull.pop();
+      }
+      while(hull.length>=2){
+        const a=hull.at(-2),b=hull.at(-1);
+        if((p.y-b.y)*(b.t-a.t)<(b.y-a.y)*(p.t-b.t))break;
+        hull.pop();
+      }
+      hull.push(p);
+    }
+    for(const p of hull){
+      const prev=points.at(-1);
+      if(prev && p.t===0)prev.y=Math.max(p.y,prev.y);
+      else points.push({x:p.x,y:p.y,z:p.z});
+    }
+  }
+  // Don't dip down and back up between exposed ridges.
+  for(let i=points.length-2;i>=0;i--)points[i].y=Math.max(points[i].y,points[i+1].y);
+  if(target.detached)return {...target,via:points.slice(1)};
+  const end=points.at(-1);
+  return {...target,y:end.y>target.y+1e-10 ? end.y+1e-6 : target.y,via:points.slice(1,-1)};
+}
+
 function exitEdge(a,b,p){
   const scale=1e-6/Math.hypot(a.x-b.x,a.z-b.z);
-  return {x:p.x-(b.z-a.z)*scale,z:p.z+(b.x-a.x)*scale,y:p.y,shed:true};
+  return {x:p.x-(b.z-a.z)*scale,z:p.z+(b.x-a.x)*scale,y:p.y,shed:true,detached:true};
 }
 
 // Keep moving down a bevel until the accumulated fall no longer pays for
@@ -222,7 +352,7 @@ function runout(start,face,d,via){
 
 // Walk across shared edges, in order of the crest needed to reach them.
 // Spatial buckets only locate the first face. They never own the pile.
-function prepare(c){
+function prepare(c,index){
   if(c.pieces)return;
   const queue=[],seen=new Set(),pieces=c.pieces=[];
   function enter(face){
@@ -274,7 +404,8 @@ function prepare(c){
     }
   }
   if(!c.next)throw Error('Grate sheet has no open rim');
-  c.faces=new Set(pieces.map(p=>p.face));
+  exposeTop(c,index);
+  c.faces=new Set(c.pieces.map(p=>p.face));
 }
 
 // Keep the part of a linear facet above another cone on this same face.
@@ -348,7 +479,7 @@ export function grateSurface(grid,index,poreFraction){
   }
   // The rim stays fixed but a downstream shelf can already carry ash.
   // Start the next free fall above that coat, respecting intervening air.
-  function transfer(source){
+  function transfer(source,next,x=source.x,z=source.z){
     function exposed(point){
       let y=point.y;
       index.trace(point.x,point.z,(face,base)=>{
@@ -361,11 +492,32 @@ export function grateSurface(grid,index,poreFraction){
       });
       return y===point.y ? point : {...point,y};
     }
-    const outlet=source.next;
-    return {...exposed(outlet),via:outlet.via.map(exposed)};
+    const outlet=exposed(source.next),via=source.next.via.map(exposed);
+    // Interrupt the glide at the first transverse hit. The ordinary
+    // vertical contact query then starts just above the intervening shelf.
+    let a={x,y:source.y+source.thickness,z};
+    for(let j=0;j<=via.length;j++){
+      const b=via[j]??outlet;
+      let first=1,shelf;
+      along(index,a,b,(face,lo,hi)=>{
+        const s=a.y-planeY(face,a),t=b.y-planeY(face,b);
+        if(s<=1e-10 || t>=-1e-10)return;
+        const u=s/(s-t);
+        if(u<lo || u>hi || u>=first)return;
+        const p=lerp(a,b,u),hit=contact(p.x,p.z,p.y+1e-6);
+        if(hit && hit.cell!==source && Math.abs(hit.y-p.y)<=1e-6){first=u;shelf=face;}
+      });
+      if(first<1){
+        // Resolve the tie at the intersection on the forward side.
+        const p=lerp(a,b,shelf.stable ? Math.min(1,first+1e-7/Math.hypot(b.x-a.x,b.z-a.z)) : first);
+        return overMetal(index,source,x,z,{...p,y:planeY(shelf,p)+1e-6,shed:true,via:via.slice(0,j)});
+      }
+      a=b;
+    }
+    return overMetal(index,source,x,z,{...outlet,via});
   }
   function landingRoom(c){
-    prepare(c);
+    prepare(c,index);
     if(c.y+c.thickness>=c.limit-1e-12)return 0;
     const piles=stock.has(c) ? [...stock] : [...stock,c];
     return Math.max(0,integral(piles,c,c.limit)-piles.reduce((n,q)=>n+q.volume,0));

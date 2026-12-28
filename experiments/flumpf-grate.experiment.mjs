@@ -85,7 +85,7 @@ export default {
         status.textContent='First contact '+(bare*1e3).toFixed(2)+' mm · '+(firstSpill?'first spill on drop '+firstSpill:'no spill')+
           '\nBars '+cm(upper)+' · lower metal '+cm(lower)+' · floor '+cm(floor)+' cm³'+
           (lift?'':'\nYard height can let floor ash overlap the casting.')+
-          (lower?'\nLower catches are estimates. Metal can cut through the pile.':'');
+          (firstSpill && method!=='yard'?'\nSpill marks departure. Later slides and catches are estimates where metal surfaces overlap.':'');
       }
       session.redraw();
     }
