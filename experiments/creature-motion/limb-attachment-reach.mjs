@@ -73,7 +73,7 @@ export function registerLimbAttachmentReach({edits,runtime,ownerId,changed=()=>{
   const start=revision,editing=()=>edits?.state().active?.id===id;
   const pending=editing();
   return ()=>{
-   if(pending||editing()||revision!==start)throw Error('Limb attachment reach changed during Open. Your edit is intact. Finish editing and open again to replace this creature.');
+   if(pending||editing()||revision!==start)throw Error('Limb attachment reach changed during Open. Your edit is intact. Finish editing and open the setup again.');
   };
  }
  edits?.register(id,{ownerId,read:()=>({value:runtime.read().binding.limbAttachmentReach}),check,write});

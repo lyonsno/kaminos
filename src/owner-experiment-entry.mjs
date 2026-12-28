@@ -59,8 +59,11 @@ export async function installOwnerExperimentEntry({document,root,host,discover,w
     if(request===catalogueRequest){refresh.disabled=false;refresh.textContent='Refresh experiments';}
    }
   },
-  open(id,inputs={}){return serial(async()=>{
+  open(id,inputs={},{checkCurrent}={}){return serial(async()=>{
    const definition=definitions.find(d=>d.id===id);if(!definition)throw Error('Unknown experiment: '+id);if(definition.error||definition.unavailable)throw Error(definition.error||definition.unavailable);
+   // The owner can veto a stale load synchronously after earlier commands
+   // settle, while its current scene and Undo history are still live.
+   checkCurrent?.();
    await close();status.textContent='Opening '+definition.title+'…';
    try{await onOpen(definition,inputs);current=await openExperiment(definition,{host,inputs,onInputsChange:value=>onChange({id,inputs:value,moduleUrl:definition.moduleUrl})});selected=id;currentModuleUrl=definition.moduleUrl;await current.mount({root:content,document});select.value=id;status.textContent=definition.title;onChange({id,inputs,moduleUrl:definition.moduleUrl});return current.read();}
    catch(error){await close();select.value='';onChange({id:null,inputs:null});fail(error);throw error;}

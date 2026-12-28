@@ -42,7 +42,7 @@ export function validateLivingSetup(inputs){
   }
  }
 }
-export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){
+export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{},checkCurrent}){
  validateLivingSetup(inputs);
  for(const actor of inputs.actors){
   const first=inputs.zones&&actor.places?.find(usesZone);
@@ -51,7 +51,7 @@ export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySour
    initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone)});
  }
  await prepare(inputs);
- return entry.open('mushfinger/living-scene',inputs);
+ return entry.open('mushfinger/living-scene',inputs,{checkCurrent});
 }
 
 // A composition of the ordinary creature consumer, not another motion engine.
@@ -140,7 +140,17 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    bar.style.cssText='display:grid;gap:6px';bar.append(title,duplicate,remove,error);options.properties.prepend(bar);
    const setup=document.createElement('details'),summary=document.createElement('summary'),save=document.createElement('button'),open=document.createElement('input');summary.textContent='Save / open creatures';save.textContent='Save creatures';open.type='file';open.accept='.json,application/json';open.setAttribute('aria-label','Open creatures setup');
    save.onclick=()=>call(async()=>{const recipe=operations.saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
-   open.onchange=()=>call(async()=>{const file=open.files?.[0];if(!file)return;const entry=globalThis.window?.kaminosWorkbenchExperiments;if(!entry?.open)throw Error('Shared creature entry is unavailable');await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources});});
+   open.onchange=()=>call(async()=>{
+    const file=open.files?.[0];if(!file)return;
+    open.value='';
+    const entry=globalThis.window?.kaminosWorkbenchExperiments;
+    if(!entry?.open)throw Error('Shared creature entry is unavailable');
+    // This file replaces every animal, including peers whose inspectors
+    // can be edited while the file and its motion sources load.
+    const checks=Array.from(actors.values(),row=>row.entry.guardReplacement());
+    const checkCurrent=()=>{active();for(const check of checks)check();};
+    await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources,checkCurrent});
+   });
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };

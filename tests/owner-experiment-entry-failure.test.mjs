@@ -45,3 +45,21 @@ test('close queued during lazy activation disposes the mounted instance before n
   await entry.open('slow');assert.deepEqual(events,['create','mount','dispose','create','mount']);
  }finally{release();await entry?.close();globalThis.Option=oldOption;delete globalThis.__activationWait;delete globalThis.__activationStarted;delete globalThis.__activationEvents;}
 });
+
+test('Open checks for competing edits after queued operations and before disposal',async()=>{
+ const f=fixture(),prior=globalThis.Option;globalThis.Option=class{};
+ const moduleUrl='data:text/javascript,'+encodeURIComponent("export default {id:'edit',title:'Edit',create(){let value=0;return {read:()=>value,operations:{change(){value++;}}};}}");
+ let entry;
+ try{
+  entry=await installOwnerExperimentEntry({...f,host:{},discover:async()=>[{id:'edit',title:'Edit',moduleUrl}]});
+  await entry.open('edit');
+  const changing=entry.invoke('change');
+  let edited=false;
+  changing.then(()=>{edited=true;});
+  const pending=entry.open('edit',{},{checkCurrent(){if(edited)throw Error('Changed while opening');}});
+  await changing;
+  await assert.rejects(pending,/Changed while opening/);
+  assert.equal(await entry.read(),1);
+  await entry.open('edit');assert.equal(await entry.read(),0);
+ }finally{await entry?.close();globalThis.Option=prior;}
+});

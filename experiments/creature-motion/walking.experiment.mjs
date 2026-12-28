@@ -700,15 +700,15 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(inputs.play===true)operations.play();
   host.scene.refreshPresentation?.(asset);
   if(publishInspector&&globalThis.window)window.kaminosWalkingCreature=inspect;
-  return {read,inspect,pose,operations,dispose,guardReplacement:reachEdit.guardReplacement,mount({root,invoke,reopen=recipe=>{
-   const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe);
+  return {read,inspect,pose,operations,dispose,guardReplacement:reachEdit.guardReplacement,mount({root,invoke,reopen=(recipe,checkCurrent)=>{
+   const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe,{checkCurrent});
   }}){
    seating?.dispose();presentation?.dispose();
    presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,
     save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
     async open(recipe,checkReach=reachEdit.guardReplacement()){
      await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
-     active();checkReach();await reopen(recipe);
+     active();checkReach();await reopen(recipe,checkReach);
     }});
    refresh=presentation.update;
    if(inputs.motion_generation){

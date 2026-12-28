@@ -1,5 +1,6 @@
 // kaminos-test: node
 import {test} from 'node:test';
+import {controlDocument} from './helpers/control-document.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import * as api from '../experiments/creature-motion/living-scene.experiment.mjs';
@@ -178,7 +179,7 @@ test('Replacement checks every enabled live place in the incoming frame',async t
  assert.deepEqual(await entry.invoke('saveSetup'),before);
 });
 
-async function replacementRoom(t){
+async function replacementRoom(t,panels){
  const f=fixture(),working=createWorkingScene(),prior=globalThis.window;
  const {manifest,motion}=f.data;
  const limb='forelimb-left-shoulder';
@@ -194,7 +195,16 @@ async function replacementRoom(t){
  const selection=createSelectionHistory({scene:working,edits,write:value=>working.select(value.ids,value.activeId)});
  const selected=id=>selection.set([id],id);
  globalThis.window={selectSceneObject:selected};
- f.document.defaultView={kaminosSceneEdits:edits};
+ if(panels){
+  const doc=f.host.controls.document=controlDocument(),make=doc.createElement;
+  doc.createElement=tag=>Object.assign(make(tag),{tag,
+   append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n);}},
+   querySelector(name){return this.children.find(n=>n.tag===name);},
+   replaceChildren(...nodes){this.children=nodes;}
+  });
+  f.host.controls.mountObject=({properties})=>{panels.push(properties);return {dispose(){}};};
+ }else f.document.defaultView={};
+ f.host.controls.document.defaultView.kaminosSceneEdits=edits;
  t.after(()=>{if(prior===undefined)delete globalThis.window;else globalThis.window=prior;});
  f.host.scene={...createWorkbenchSceneHost({
   scene:f.scene,camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},
@@ -313,4 +323,26 @@ test('A reach edit made before a queued Open starts loading also wins',async t=>
  edits.apply(target,{value:1.75});
  await assert.rejects(opening,/reach.*changed|edited.*reach/i);
  assert.equal(value(),1.75);
+});
+
+test('Open creatures setup protects an edit to a second animal while reading the file',async t=>{
+ const panels=[];
+ const {room,edits,saveSetup}=await replacementRoom(t,panels);
+ room.mount({root:new Element()});
+ const nodes=n=>[n,...(n.children??[]).flatMap(nodes)];
+ const file=panels.flatMap(nodes).find(n=>n['aria-label']==='Open creatures setup');
+ const input=JSON.stringify(saveSetup()),id=room.read().actors[1].id;
+ let opened=0;
+ window.kaminosWorkbenchExperiments={open(_id,_inputs,options){options?.checkCurrent?.();opened++;}};
+ file.files=[{text:async()=>{
+  await room.operations.actor({id,operation:'limbAttachmentReach',input:{value:1.75}});
+  return input;
+ }}];
+ await file.onchange();
+ assert.equal(opened,0,'A stale room displaced the author');
+ assert.ok(panels.flatMap(nodes).some(n=>n.role==='alert'&&/reach.*changed/i.test(n.textContent)));
+ assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,1.75);
+ assert.ok(edits.undo());assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,0);
+ file.files=[{text:async()=>input}];
+ await file.onchange();assert.equal(opened,1);
 });
