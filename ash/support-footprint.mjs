@@ -1,4 +1,4 @@
-import {rememberLanding,landingProfile,landingSources,firstRim} from './landing-history.mjs';
+import {impactShares,rememberLanding,landingProfile,landingSources,firstRim} from './landing-history.mjs';
 import {measureLandingPress} from './landing-press.mjs';
 import {partitionCut} from './packing.mjs';
 import {pressCell} from './mesh-imprint.mjs';
@@ -226,6 +226,13 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       quad.parts[tri.part].faces.push(tri);
     });
   }
+  function metalMesh(cell) {
+    if(!cell.mesh){
+      for(const [i,j] of directions)probe(neighbors(cell.i+i,cell.j+j));
+      cell.mesh=matchedContour(cell,neighbors,cell.bare,sampleGrid);
+    }
+    return cell.mesh;
+  }
   function measuredGeometry(cell) {
     probe(cell);
     const bare=cell.bare,positions=[];
@@ -233,12 +240,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       bare[k],Math.fround(minZ+(cell.j+(k>>1))*pitch));
     const quad={bare,positions,envelope:envelopeDepth(cell),highestTop:Math.max(...bare)};
     if(hasCoating(cell)){
-      if(!cell.mesh){
-        for(const [i,j] of directions)probe(neighbors(cell.i+i,cell.j+j));
-        cell.mesh=matchedContour(cell,neighbors,bare,sampleGrid);
-      }
       const sources=cell.sources??=landingSources(neighbors,cell);
-      quad.faces=coatContour(cell.mesh,landingProfile(neighbors,pitch,cell,sources,ashRepose));
+      quad.faces=coatContour(metalMesh(cell),landingProfile(neighbors,pitch,cell,sources,ashRepose));
       quad.coated=false;
       for(const tri of quad.faces)for(const p of tri){
         if(p.coverage>0)quad.coated=true;
@@ -369,7 +372,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return cell;
   }
 
-  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell)) {
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell),region) {
     const area=cellArea(cell);
     if(!area || !volume)return 0;
     const retained=Math.min(volume,capacity);
@@ -380,10 +383,15 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const u=centre ? cell.anchorU-.5 : (x-cell.x)/pitch;
       const v=centre ? cell.anchorV-.5 : (z-cell.z)/pitch;
       const packed=closed*(retained/volume);
-      rememberLanding(cell,u,v,retained/area,measuredContour,packed,incident);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed,incident,region);
       change(cell,retained/area,packed);
     }
     return retained;
+  }
+
+  function contactCoordinate(value,origin,index){
+    const lo=Math.fround(origin+index*pitch),hi=Math.fround(origin+(index+1)*pitch);
+    return (value-lo)/(hi-lo);
   }
 
   // Follow a bulk transfer or overflow glide from its actual side.
@@ -396,7 +404,17 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     if(!outlet)probe(next);
     const di=next.i-cell.i,dj=next.j-cell.j;
     if(!cell.contour && !next.contour && !(di && dj))return next;
-    const u=cell.i+.5+(x-cell.x)/pitch,v=cell.j+.5+(z-cell.z)/pitch;
+    // All shares remember the original impact. Begin transfer on
+    // this owner's side of the common edge. A rounded contact can
+    // lie just outside the nominal lip, so preserve its admitted UV.
+    let a=.5+(x-cell.x)/pitch,b=.5+(z-cell.z)/pitch;
+    if(cell.contour && !contourAt(cell.contour.triangles,a,b)){
+      const pu=contactCoordinate(x,minX,cell.i),pv=contactCoordinate(z,minZ,cell.j);
+      if(contourAt(cell.contour.triangles,pu,pv)){a=pu;b=pv;}
+    }
+    const u=cell.i+Math.max(0,Math.min(1,a)),v=cell.j+Math.max(0,Math.min(1,b));
+    x=cell.x+(u-cell.i-.5)*pitch;
+    z=cell.z+(v-cell.j-.5)*pitch;
     const dx=(next.x-x)/pitch,dz=(next.z-z)/pitch;
     const tx=di ? 1-.5/Math.abs(dx) : 0,tz=dj ? 1-.5/Math.abs(dz) : 0;
     const entry=Math.max(tx,tz);
@@ -407,7 +425,15 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const a=u+t*dx-from.i,b=v+t*dz-from.j;
       const face=from.contour && contourAt(from.contour.triangles,a,b);
       const y=face ? face.base : triangleHeight(from.bare,a,b);
-      return {...at(t),shed:true,y};
+      const point=at(t);
+      // A vertical fall keeps its world x/z. Use the same rounded
+      // corners as contact at that point or the same sheet can catch
+      // its own runoff indefinitely on a slope.
+      const pu=contactCoordinate(point.x,minX,from.i);
+      const pv=contactCoordinate(point.z,minZ,from.j);
+      const bare=from.contour ? contourAt(from.contour.triangles,pu,pv)?.base : triangleHeight(from.bare,pu,pv);
+      const matched=contourAt(metalMesh(from).triangles,pu,pv);
+      return {...point,shed:true,y:Math.min(y,bare??y,matched?.base??y)};
     }
     const end=firstRim(cell,u,v,dx,dz);
     if(outlet)return end<=1 ? shed(end,cell) : next;
@@ -472,6 +498,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   return {
     id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax, transfer,
+    impactShares:measuredContour ? (cell,x,z)=>impactShares(cell,x,z,pitch,incident) : null,
     landingRoom:measuredContour ? room : null,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));

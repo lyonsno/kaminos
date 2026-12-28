@@ -1828,7 +1828,11 @@ test('a grain outside the grazed peak adds a fresh layer even inside the same to
   const cell=f.footprints[0].neighbors(7,4),old=cell.thickness;
   close(f.column(x,z).y,before);
   f.depositColumn(x,z,plateDose/20);
-  close(cell.thickness,old+plateDose/20/(p*p));
+  // This grain is inside the shared strip. Both cells must receive
+  // fresh stock and together account for exactly the new layer.
+  const neighbor=f.footprints[0].neighbors(8,4);
+  assert.ok(cell.thickness>old && neighbor.thickness>0);
+  close(cell.thickness+neighbor.thickness,old+plateDose/20/(p*p));
   assert.ok(f.column(x,z).y>before);
   close(f.volume(),4.05*plateDose);
 });
@@ -2765,5 +2769,150 @@ test('an arriving shower can cross a seam beside old ash without changing the ne
       assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({pierced,pressed,existing,a,b}));
       assert.equal(a.falls,b.falls);
     }
+  }
+});
+
+test('a tilted timber releases overflow once at the contact surface and the shelf below catches it',()=>{
+  const pitch=.02,volume=.012*pitch*pitch;
+  for(const minZ of [0,16]){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25,receivers:[{
+      id:'timber',pitch,minX:.56,minZ,width:2,depth:3,bareMaxY:.4,measuredContour:true,
+      sample:(x,z)=>x>.592 ? -Infinity : .32+.5*(z-minZ-.03)-.32*(x-.59),
+    },{
+      id:'shelf',pitch,minX:.54,minZ,width:5,depth:3,bareMaxY:.18,measuredContour:true,
+      sample:()=>.18,
+    }]});
+    f.depositColumn(.59,minZ+.03,volume);
+    f.advance(.01);
+    const [q]=f.parcels;
+    assert.ok(q && !q.glide && q.x>.591 && q.x<=.592);
+    assert.equal(f.column(q.x,q.z,q.y).surface.id,'shelf');
+    for(let i=1;i<60;i++)f.advance(.01);
+    assert.equal(f.active(),false);
+    close(f.settlement().footprintShedVolume,q.volume);
+    const shelf=f.footprints[1];
+    close(shelf.occupied().reduce((s,c)=>s+c.thickness*shelf.cellArea(c),0),q.volume);
+    close(f.volume(),volume);
+  }
+});
+
+test('the same shower at either side of a metal join carries the same load through settlement',()=>{
+  const p=platePitch;
+  for(const pierced of [false,true])for(const count of [28,56,84])for(const direct of [false,true]){
+    const [a,b]=[-1e-6,1e-6].map(shift=>{
+      const f=pierced ? slottedPlate() : workedPlate();
+      for(let i=0;i<count;i++){
+        const x=(8+shift)*p,z=4.5*p;
+        if(direct)f.depositColumn(x,z,plateDose);
+        else f.emit({x,z,y:.259,vy:-1,volume:plateDose});
+      }
+      for(let i=0;i<120 && f.active();i++)f.advance(.01);
+      assert.equal(f.active(),false);
+      close(f.volume(),count*plateDose);
+      const shed=f.settlement().footprintShedVolume;
+      const start=count===28 ? .281 : .301;
+      assert.ok(start>f.column(7.5*p,4.5*p).y);
+      const result=slotProbe(f,7.5,4.5,start,false,undefined,pierced ? 'floor' : 'footprint');
+      if(count===28)assert.equal(result.falls,false);
+      return {...result,shed};
+    });
+    const context=JSON.stringify({pierced,count,direct,a,b});
+    assert.ok(Math.abs(a.top-b.top)<1e-7,context);
+    assert.equal(a.falls,b.falls,context);
+    assert.ok(Math.abs(a.shed-b.shed)<1e-10,context);
+  }
+});
+
+test('shifting a compound slope preserves release, packing and settlement beneath the cut',()=>{
+  const p=platePitch,d=plateDose;
+  for(const minZ of [0,8]){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25,floorHistory:true,receivers:[{
+      id:'plate',pitch:p,minX:0,minZ,width:17,depth:10,bareMaxY:.5,measuredContour:true,
+      sample:(x,z)=>Math.abs(x/p-8.5)<.1 ? -Infinity : .25+.009*(x/p-8.5)+.015*((z-minZ)/p-4.5),
+    }]});
+    f.emit({x:8.8*p,z:minZ+4.5*p,y:.259,vy:-1,volume:16*d,closed:3*d});
+    f.advance(.01);
+    const [overflow]=f.parcels;
+    assert.ok(overflow.glide && overflow.glide.target.x>8.6*p);
+    f.advance(.01);f.advance(.01);
+    const [q]=f.parcels;
+    assert.equal(f.column(q.x,q.z,q.y).support,'floor');
+    assert.ok(!q.glide);
+    for(let i=3;i<100;i++)f.advance(.01);
+    assert.equal(f.active(),false);
+    const floor=f.patches('floor');
+    close(floor.reduce((s,c)=>s+c.volume,0),q.volume);
+    close(floor.reduce((s,c)=>s+c.closed,0),q.closed);
+    close(f.settlement().footprintShedVolume,q.volume);
+    close(f.volume(),19*d);
+  }
+});
+
+test('a packed grain on the displayed near lip releases on that side of the slot',()=>{
+  const p=platePitch,d=plateDose,minX=1.021;
+  for(const shift of [-5e-7,5e-7]){
+    const f=createFlumpf({rail:null,depth:4,poreFraction:.25,receivers:[{
+      id:'plate',pitch:p,minX,minZ:0,width:17,depth:10,bareMaxY:.25,measuredContour:true,
+      sample:x=>Math.abs((x-minX)/p-8.5)<.1 ? -Infinity : .25,
+    }]});
+    const x=minX+(8.6005859375+shift)*p,z=4.5*p;
+    assert.equal(f.column(x,z).support,'footprint');
+    f.emit({x,z,y:.259,vy:-1,volume:40*d,closed:8*d});
+    f.advance(.01);
+    const overflow=f.parcels.find(q=>q.volume>18e-6);
+    assert.ok(overflow.glide.target.x>minX+8.6*p);
+    for(let i=1;i<100;i++)f.advance(.01);
+    assert.equal(f.active(),false);
+    const floor=f.patches('floor');
+    assert.ok(floor.length && floor.every(q=>q.u>=1.32));
+    close(floor.reduce((s,q)=>s+q.closed,0),.2*f.settlement().footprintShedVolume);
+    close(f.volume(),48*d);
+  }
+});
+
+for(const [name,sample,impact,x] of [
+  ['a shared span ending on a diagonal cut',
+    (x,z)=>x+z>12.6 && x>7.6 && x<8.4 && z<4.9, t=>[7.994,4.599609375+t],7.75],
+  ['an intact edge beside a missing diagonal cell',
+    (x,z)=>x>8.02 && x<8.98 && z>3.02 && z<3.98, t=>[8+t,4.005],8.25],
+]){
+  test(name+' keeps the next catch continuous',()=>{
+    const p=platePitch;
+    for(const delta of [1e-6,.001])for(const pressed of [false,true]){
+      const [a,b]=[-delta,delta].map(t=>{
+        const f=workedPlate((u,v)=>sample(u/p,v/p) ? -Infinity : .25);
+        if(pressed){
+          for(let n=0;n<4;n++)f.depositColumn(x*p,4.25*p,plateDose);
+          assert.ok(pressPlate(f,x*p,.2504,4.25*p)>0);
+        }
+        const [u,v]=impact(t);
+        assert.equal(f.column(u*p,v*p).support,'footprint');
+        shower(f,[[u,v]]);
+        const result=slotProbe(f,x,4.25,pressed ? .261 : .2606,false,undefined,'footprint');
+        for(let n=0;n<2;n++)pressPlate(f,8*p,.25,4.5*p);
+        assert.equal(f.footprints[0].occupied().length,0);
+        return result;
+      });
+      assert.ok(Math.abs(a.top-b.top)<2*p*delta,JSON.stringify({delta,pressed,a,b}));
+      assert.equal(a.falls,b.falls);
+    }
+  });
+}
+
+test('sharing a packed impact across a join does not invent a second impact in its covariance',()=>{
+  const p=platePitch;
+  for(const v of [4.5,4.005]){
+    const f=workedPlate(),x=7.995*p,z=v*p;
+    shower(f,[[x/p,v,1,.2]]);
+    const cells=f.footprints[0].occupied();
+    assert.equal(cells.length,v===4.5 ? 2 : 4);
+    for(const c of cells){
+      close(c.closed,.2*c.thickness*p*p);
+      const [b]=c.banks;
+      close(c.x+b.offsetU*p,x);
+      close(c.z+b.offsetV*p,z);
+      close(b.covUU+b.covVV,0);
+    }
+    close(f.volume(),plateDose*1.2);
   }
 });
