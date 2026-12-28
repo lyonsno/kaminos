@@ -126,6 +126,21 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  }
  const serialEdit=fn=>{const operation=tail.then(()=>{active();return fn();});tail=operation.catch(()=>{});return operation;};
  function read(){active();return {schema:'kaminos.living-scene.v1',encounters:encounters?.read()??null,...(authored?{running,zones:[...zones.values()].map(zoneRead)}:{}),actors:[...actors.values()].map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,places:structuredClone(row.places),behavior:behavior(row)}:{}),state:row.entry.read()})),recipe:{...structuredClone(inputs),...(encounters?{encounters:{avoidance:encounters.read().avoidance,response:encounters.read().response}}:{}),...(authored?{running,zones:[...zones.values()].filter(row=>row.root.parent).map(row=>{const {hostId,mounted,...spec}=zoneRead(row);return spec;})}:{}),actors:[...actors.values()].filter(row=>row.entry.read().playback.status!=='removed').map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,preview:row.preview,places:structuredClone(row.places)}:{}),creature:row.entry.read().recipe}))}};}
+ function guardRoom(){
+  // Logical IDs survive replacement. Keep the actual bodies and their
+  // checks from file selection until the owner is about to close the room.
+  const checks=Array.from(actors.values(),row=>({row,check:row.entry.guardReplacement()}));
+  return ()=>{
+   active();
+   if(pending.size||actors.size!==checks.length||checks.some(({row})=>actors.get(row.id)!==row))
+    throw Error('Creatures changed during Open. The current room is intact. Open the setup again to replace it.');
+   for(const {check} of checks)check();
+  };
+ }
+ function showOpenError(message){
+  // The author may be inspecting a different animal by the time Open finishes.
+  for(const row of actors.values())if(row.setupError)row.setupError.textContent=message;
+ }
  async function construct(spec,{replacing=false}={}){
   checkActor(spec);if(pending.has(spec.id))throw Error(`Actor is being constructed: ${spec.id}`);
   const row={id:spec.id,label:spec.label,entry:null,mounted:null,active:spec.active??true,preview:spec.preview??false,places:authored?checkPlaces(spec.places??[],new Set(zones.keys())):[]};
@@ -140,17 +155,17 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    bar.style.cssText='display:grid;gap:6px';bar.append(title,duplicate,remove,error);options.properties.prepend(bar);
    const setup=document.createElement('details'),summary=document.createElement('summary'),save=document.createElement('button'),open=document.createElement('input');summary.textContent='Save / open creatures';save.textContent='Save creatures';open.type='file';open.accept='.json,application/json';open.setAttribute('aria-label','Open creatures setup');
    save.onclick=()=>call(async()=>{const recipe=operations.saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
-   open.onchange=()=>call(async()=>{
+   row.setupError=error;
+   open.onchange=async()=>{
     const file=open.files?.[0];if(!file)return;
-    open.value='';
-    const entry=globalThis.window?.kaminosWorkbenchExperiments;
-    if(!entry?.open)throw Error('Shared creature entry is unavailable');
-    // This file replaces every animal, including peers whose inspectors
-    // can be edited while the file and its motion sources load.
-    const checks=Array.from(actors.values(),row=>row.entry.guardReplacement());
-    const checkCurrent=()=>{active();for(const check of checks)check();};
-    await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources,checkCurrent});
-   });
+    open.value='';showOpenError('');
+    try{
+     const entry=globalThis.window?.kaminosWorkbenchExperiments;
+     if(!entry?.open)throw Error('Shared creature entry is unavailable');
+     const checkCurrent=guardRoom();
+     await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources,checkCurrent});
+    }catch(e){showOpenError(e.message);}
+   };
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };
@@ -198,12 +213,12 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   add:spec=>serialEdit(()=>add(spec)),
   remove:({id}={})=>serialEdit(()=>remove(id)),
   replace:({id,creature}={})=>{
-   // Reach can change outside the serialized scene commands, including
-   // while this request is waiting for another scene command.
-   const requested=actors.get(id),checkReach=requested?.entry.guardReplacement();
+   // Authored choices can change outside the serialized scene commands,
+   // including while this request is waiting for another scene command.
+   const requested=actors.get(id),checkRequested=requested?.entry.guardReplacement();
    return serialEdit(async()=>{
     const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
-    const check=old===requested?checkReach:old.entry.guardReplacement();
+    const check=old===requested?checkRequested:old.entry.guardReplacement();
     check();
     const next=await construct(spec,{replacing:true});
     try{

@@ -196,6 +196,9 @@ async function replacementRoom(t,panels){
  const selected=id=>selection.set([id],id);
  globalThis.window={selectSceneObject:selected};
  if(panels){
+  const motion_sha256='d'.repeat(64);
+  f.setup.actors[0].creature.motions=[{id:'walk',label:'Walk',motion:'walk.json',motion_sha256}];
+  f.deps.loadSources=async input=>input.motion==='walk.json'?{...f.data,source:{...f.data.source,motionSha256:motion_sha256}}:f.data;
   const doc=f.host.controls.document=controlDocument(),make=doc.createElement;
   doc.createElement=tag=>Object.assign(make(tag),{tag,
    append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n);}},
@@ -325,24 +328,64 @@ test('A reach edit made before a queued Open starts loading also wins',async t=>
  assert.equal(value(),1.75);
 });
 
-test('Open creatures setup protects an edit to a second animal while reading the file',async t=>{
+async function sharedFile(t){
  const panels=[];
- const {room,edits,saveSetup}=await replacementRoom(t,panels);
- room.mount({root:new Element()});
+ const fixture=await replacementRoom(t,panels);
+ fixture.room.mount({root:new Element()});
  const nodes=n=>[n,...(n.children??[]).flatMap(nodes)];
  const file=panels.flatMap(nodes).find(n=>n['aria-label']==='Open creatures setup');
- const input=JSON.stringify(saveSetup()),id=room.read().actors[1].id;
+ const input=JSON.stringify(fixture.saveSetup());
  let opened=0;
  window.kaminosWorkbenchExperiments={open(_id,_inputs,options){options?.checkCurrent?.();opened++;}};
- file.files=[{text:async()=>{
-  await room.operations.actor({id,operation:'limbAttachmentReach',input:{value:1.75}});
-  return input;
- }}];
- await file.onchange();
+ async function open(during){
+  file.files=[{text:async()=>{await during?.();return input;}}];
+  await file.onchange();
+  return opened;
+ }
+ return {...fixture,open,panels,nodes};
+}
+
+for(const motion of [true,false])test('Open creatures setup protects a second animal’s '+(motion?'motion':'reach')+' edit while reading the file',async t=>{
+ const {room,edits,saveSetup,open,panels,nodes}=await sharedFile(t);
+ const id=room.read().actors[1].id;
+ const opened=await open(async()=>{
+  if(motion)await room.invoke(id,'motion',{id:'walk'});
+  else await room.invoke(id,'limbAttachmentReach',{value:1.75});
+ });
  assert.equal(opened,0,'A stale room displaced the author');
- assert.ok(panels.flatMap(nodes).some(n=>n.role==='alert'&&/reach.*changed/i.test(n.textContent)));
- assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,1.75);
- assert.ok(edits.undo());assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,0);
- file.files=[{text:async()=>input}];
- await file.onchange();assert.equal(opened,1);
+ const warning=motion?/motion.*changed/i:/reach.*changed/i;
+ assert.ok(nodes(panels.at(-1)).some(n=>n.role==='alert'&&warning.test(n.textContent)),'Show the conflict on the animal now being edited');
+ if(motion)assert.equal(saveSetup().actors[1].creature.motion,'walk.json');
+ else{
+  assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,1.75);
+  assert.ok(edits.undo());assert.equal(saveSetup().actors[1].creature.limb_attachment_reach,0);
+ }
+ assert.equal(await open(),1);
+ assert.ok(!panels.flatMap(nodes).some(n=>n.role==='alert'&&warning.test(n.textContent)));
+});
+
+for(const kind of ['replace','duplicate'])for(const step of ['unfinished','committed','undone'])
+test('Open creatures setup protects the '+step+' edit after '+kind,async t=>{
+ const {room,edits,working,saveSetup,open,panels,nodes}=await sharedFile(t);
+ const opened=await open(async()=>{
+  const {id,creature}=saveSetup().actors[1];
+  if(kind==='replace')await room.operations.replace({id,creature});
+  else await panels.flatMap(nodes).find(n=>n.textContent==='Duplicate creature').onclick();
+  room.operations.select({id:room.read().actors.at(-1).id});
+  const reach=nodes(panels.at(-1)).find(n=>n['aria-label']==='Limb attachment reach');
+  reach.focus();reach.value='1.75';reach.fire('input');
+  if(step!=='unfinished')reach.fire('change');
+  if(step==='undone')edits.undo();
+ });
+ assert.equal(opened,0,'Stale room accepted after the body changed');
+ const actor=room.read().actors.at(-1);
+ assert.equal(room.read().actors.length,kind==='replace'?2:3);
+ assert.equal(working.activeObjectId,actor.state.host.id);
+ const value=()=>saveSetup().actors.at(-1).creature.limb_attachment_reach;
+ assert.equal(value(),step==='undone'?0:1.75);
+ assert.ok(nodes(panels.at(-1)).some(n=>n.role==='alert'&&/creatures.*changed/i.test(n.textContent)));
+ if(step==='unfinished'){assert.ok(edits.state().active);assert.ok(edits.commit());}
+ if(step!=='undone'){assert.ok(edits.undo());assert.equal(value(),0);}
+ assert.ok(edits.redo());assert.equal(value(),1.75);
+ assert.equal(await open(),1);
 });

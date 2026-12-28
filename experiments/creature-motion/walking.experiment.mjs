@@ -530,6 +530,25 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const failed=error=>{record({kind:`walking.${name}`,phase:'failed',error:error.message,motionSha256:source.motionSha256});throw error;};
    try{const result=action(input);return result?.then?result.then(applied,failed):applied(result);}catch(error){return failed(error);}
   };
+  // Both the selector and the workspace start a motion request before
+  // awaiting source bytes. A later preview can supersede that request.
+  let assigning=null;
+  const motionOperation=(name,action)=>operation(name,async input=>{
+   const before=motionRequest,task=action(input),request=motionRequest;
+   if(input?.preview||request===before)return task;
+   assigning=request;
+   try{return await task;}finally{if(assigning===request)assigning=null;}
+  });
+  function guardReplacement(){
+   // Save uses the assignment even when a different take is on screen.
+   const checkReach=reachEdit.guardReplacement(),take=assigned??chosen,parent=placement.parent;
+   return ()=>{
+    if(disposed||placement.parent!==parent)throw Error('The creature changed during Open. Open the setup again to replace it.');
+    checkReach();
+    if(assigning===motionRequest)throw Error('A motion is still loading. Open the setup again after it finishes.');
+    if((assigned??chosen)!==take)throw Error('Motion changed during Open. Your choice is intact. Open the setup again to replace it.');
+   };
+  }
   function assignedJourney(snapshot){
    // A vertical placement edit leaves the horizontal route unchanged. Move
    // the suspended take's foot anchors and swing endpoints with its ground.
@@ -593,7 +612,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    replay:operation('replay',()=>{unsubscribe();if(wander){if(!syncArea())return read();wander.seek(0);}cycle=wander?.read().cycle??0;source.presentation.cycle=cycle;player.replay();host.scene.refreshPresentation?.(asset);startClock();return read();}),
    seek:operation('seek',input=>{unsubscribe();if(wander)wander.seek(input?.frame);player.seek(input?.frame);host.scene.refreshPresentation?.(asset);return read();}),
    mode:operation('mode',input=>{if(!['source','cycle','path'].includes(input?.mode))throw Error('Unknown walking mode');return previewMode(input.mode);}),
-   motion:operation('motion',async input=>{
+   motion:motionOperation('motion',async input=>{
     const requestId=++motionRequest;
     const next=choices.find(c=>c.id===input?.id);if(!next)throw Error('Unknown retained motion');
     const request={...chosenInputs,motion:next.motion,motion_sha256:next.motion_sha256,motion_data:next.motion_data,prefix:next.prefix,prefix_sha256:next.prefix_sha256};
@@ -689,7 +708,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     return read();
    };
    operations.previewMotion=operation('previewMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,true);});
-   operations.assignMotion=operation('assignMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,false);});
+   operations.assignMotion=motionOperation('assignMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,false);});
    operations.restoreMotion=operation('restoreMotion',async()=>{return operations.motion({id:assigned.id,preview:true});});
   }
   if(inputs.mode!==undefined&&!wander)operations.mode({mode:inputs.mode});
@@ -700,15 +719,15 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(inputs.play===true)operations.play();
   host.scene.refreshPresentation?.(asset);
   if(publishInspector&&globalThis.window)window.kaminosWalkingCreature=inspect;
-  return {read,inspect,pose,operations,dispose,guardReplacement:reachEdit.guardReplacement,mount({root,invoke,reopen=(recipe,checkCurrent)=>{
+  return {read,inspect,pose,operations,dispose,guardReplacement,mount({root,invoke,reopen=(recipe,checkCurrent)=>{
    const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe,{checkCurrent});
   }}){
    seating?.dispose();presentation?.dispose();
-   presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,
+   presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,guardReplacement,
     save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
-    async open(recipe,checkReach=reachEdit.guardReplacement()){
+    async open(recipe,checkCurrent=guardReplacement()){
      await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
-     active();checkReach();await reopen(recipe,checkReach);
+     active();checkCurrent();await reopen(recipe,checkCurrent);
     }});
    refresh=presentation.update;
    if(inputs.motion_generation){

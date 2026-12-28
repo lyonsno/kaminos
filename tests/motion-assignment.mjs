@@ -894,3 +894,33 @@ for(const held of [false,true])test('The physical contact rate of a '+(held?'hel
   }finally{await next.dispose();}
  }
 });
+
+test('Open keeps the assigned take even when the new assignment was previously just a preview',async()=>{
+ const {entry,rows}=await fixture();
+ try{
+  const check=entry.guardReplacement();
+  await entry.operations.previewMotion({id:rows[1].id});
+  check();
+  assert.equal(entry.operations.saveSetup().motion_sha256,rows[0].id);
+  await entry.operations.assignMotion({id:rows[1].id});
+  assert.equal(entry.operations.saveSetup().motion_sha256,rows[1].id);
+  assert.throws(check,/motion.*changed/i);
+  entry.guardReplacement()();
+ }finally{await entry.dispose();}
+});
+
+test('Open keeps the current motion assignment while loading but allows an audition or a superseded request',async()=>{
+ const f=await fixture(),{entry,rows}=f;
+ try{
+  const check=entry.guardReplacement();
+  f.hold('A');
+  const assigning=entry.operations.assignMotion({id:rows[1].id});
+  try{
+   assert.throws(check,/motion.*loading/i);
+   await entry.operations.previewMotion({id:rows[2].id});
+   check();
+  }finally{f.release();}
+  assert.equal((await assigning).status,'superseded');
+  assert.equal(entry.operations.saveSetup().motion_sha256,rows[0].id);
+ }finally{await entry.dispose();}
+});
