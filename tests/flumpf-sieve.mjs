@@ -14,7 +14,7 @@ async function experiment(){
 
 test('the metal stops the shower and the slots alone leave six letters on the tray',async()=>{
   const {createSieve}=await experiment();
-  const sieve=createSieve(),{field,plate}=sieve;
+  const sieve=createSieve({scatter:false}),{field,plate}=sieve;
   assert.equal(field.volume(),0);
   sieve.pour();
   sieve.step();
@@ -54,6 +54,61 @@ test('the metal stops the shower and the slots alone leave six letters on the tr
   sieve.dispose();
 });
 
+test('lip scatter changes only passing grains, leaving a repeatable broken margin under real steel',async()=>{
+  const {createSieve}=await experiment();
+  function run(scatter){
+    const sieve=createSieve({scatter}),{field,plate,height,pitch,columns,rows}=sieve;
+    const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+    plate.updateMatrixWorld(true);
+    function blocked(x,z){
+      ray.ray.origin.set(x,2,z);
+      return ray.intersectObject(plate).length>0;
+    }
+    let turns=0;
+    try{
+      sieve.pour();
+      while(sieve.active()){
+        sieve.step();
+        for(const q of field.parcels){
+          if(!q.vx && !q.vz)continue;
+          assert.ok(q.y<height-.018,'deflected inside or above steel');
+          if(q.y-q.vy/30>=height-.018){
+            assert.equal(blocked(q.x,q.z),false,'scattered a grain stopped by the plate');
+            const s=field.pitch;
+            assert.ok([[s,0],[-s,0],[0,s],[0,-s]].some(([a,b])=>blocked(q.x+a,q.z+b)),
+              'disturbed the interior of an opening');
+            turns++;
+          }
+        }
+      }
+      const floor=field.patches('floor').filter(q=>q.volume>0);
+      // Uniform patches merge. Compare filled samples at the same physical
+      // pitch, since splitting a patch can raise its count while losing area.
+      let holes=0,outside=0;
+      for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
+        const x=(i+.5-columns/2)*pitch,z=(j+.5-rows/2)*pitch;
+        const solid=blocked(x,z);
+        if(!solid)assert.ok(field.height('floor',x,z)>0,'missed a stroke centre');
+        for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++){
+          const wet=field.height('floor',x+u*field.pitch,z+v*field.pitch)>0;
+          if(!solid && !wet)holes++;
+          if(solid && wet)outside++;
+        }
+      }
+      assert.ok(Math.abs(field.volume()-sieve.emitted())<1e-10);
+      return {turns,outside,holes,mass:floor.reduce((s,q)=>s+q.volume,0),floor};
+    }finally{sieve.dispose();}
+  }
+  const clean=run(false),worn=run(true);
+  assert.equal(clean.turns,0);
+  assert.equal(clean.outside,0);
+  assert.equal(clean.holes,0);
+  assert.ok(worn.turns>0 && worn.outside>0,'no grain skittered past a lip');
+  assert.ok(worn.holes>0,'the strokes still fill every square');
+  assert.ok(Math.abs(worn.mass-clean.mass)<1e-10);
+  assert.deepEqual(run(true).floor,worn.floor);
+});
+
 test('cutaway and pause preserve ash on the stencil, then reset starts a clean pour',async()=>{
   const {default:definition}=await experiment();
   let frame,fixture,view,closed=false;
@@ -71,6 +126,7 @@ test('cutaway and pause preserve ash on the stencil, then reset starts a clean p
       assert.ok(Math.max(Math.abs(corner.x),Math.abs(corner.y))<1,'cropped tray or plate');
     }
     const tick=()=>frame({deltaSeconds:.1});
+    assert.equal(app.read().scatter,true);
     tick();
     app.operations.setPaused(true);
     const a=app.read();
@@ -86,7 +142,13 @@ test('cutaway and pause preserve ash on the stencil, then reset starts a clean p
     app.operations.setPlate(true);
     assert.ok(count()>visible);
     assert.equal(app.read().volume,b.volume);
+    assert.throws(()=>app.operations.restartWithScatter('off'),/scatter/);
+    app.operations.restartWithScatter(false);
+    assert.equal(app.read().scatter,false);
+    assert.equal(app.read().volume,0);
+    tick();
     app.operations.reset();
+    assert.equal(app.read().scatter,false);
     assert.equal(app.read().volume,0);
     assert.ok(app.read().active && app.read().showPlate);
   }finally{await app.dispose();}

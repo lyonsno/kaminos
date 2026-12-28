@@ -21,7 +21,7 @@ const slots=[
   '##.......#######..#######..##.....##..##.......##.....',
   '##.......#######...#####...##.....##..##.......##.....',
 ];
-const columns=slots[0].length,rows=slots.length,pitch=.05,height=.34,dt=1/30;
+const columns=slots[0].length,rows=slots.length,pitch=.05,height=.34,thickness=.018,dt=1/30;
 const width=(columns+4)*pitch,depth=(rows+4)*pitch;
 const steel=(color,metalness=.45)=>new MeshStandardMaterial({color,roughness:.52,metalness});
 
@@ -39,8 +39,8 @@ function makePlate(solid){
   const plate=new InstancedMesh(new BoxGeometry(),steel(0x33535b),runs.length);
   const transform=new Matrix4();
   runs.forEach(([a,b,j],i)=>{
-    transform.makeScale((b-a)*pitch,.018,pitch)
-      .setPosition((a+b)*pitch/2-width/2,height-.009,(j+.5)*pitch-depth/2);
+    transform.makeScale((b-a)*pitch,thickness,pitch)
+      .setPosition((a+b)*pitch/2-width/2,height-thickness/2,(j+.5)*pitch-depth/2);
     plate.setMatrixAt(i,transform);
   });
   plate.name='Perforated steel';
@@ -48,7 +48,7 @@ function makePlate(solid){
   return plate;
 }
 
-export function createSieve(){
+export function createSieve({scatter=true}={}){
   const solid=(i,j)=>slots[j-2]?.[i-2]!=='#';
   const plate=makePlate(solid);
   const field=createFlumpf({rail:null,depth:4,tileSize:16*pitch/3,receivers:[{
@@ -60,6 +60,25 @@ export function createSieve(){
   const nx=3*columns,nz=3*rows,count=nx*nz;
   const order=Uint32Array.from({length:count},(_,i)=>i);
   let cursor=0,issued=0,volume=0;
+  // Approximate a grazing bounce and the small wake under a cut edge.
+  // Only the outer third of a slot facing steel participates. Seed by
+  // position and layer so the same shower replays at any display rate.
+  const exitPlane=scatter && {y:height-thickness,deflect(q){
+    const u=q.x/pitch+columns/2,v=q.z/pitch+rows/2;
+    const i=Math.floor(u),j=Math.floor(v);
+    if(solid(i+2,j+2))return;
+    const du=u-i-.5,dv=v-j-.5;
+    const x=Math.abs(du)>1/6 && solid(i+2+Math.sign(du),j+2) ? Math.sign(du) : 0;
+    const z=Math.abs(dv)>1/6 && solid(i+2,j+2+Math.sign(dv)) ? Math.sign(dv) : 0;
+    if(!x && !z)return;
+    const proximity=3*(Math.max(x*du,z*dv)-1/6);
+    const seed=2*(issued+Math.floor(3*u)+nx*Math.floor(3*v));
+    const bounce=2*ashHash(seed)-1;
+    const normal=bounce*Math.abs(bounce),tangent=ashHash(seed+1)-.5;
+    const speed=(.055+.105*proximity)/Math.hypot(x,z);
+    q.vx=speed*(x*normal-z*tangent);
+    q.vz=speed*(z*normal+x*tangent);
+  }};
   const active=()=>cursor<issued || field.active();
   function pour(){issued+=count;}
   function step(){
@@ -74,9 +93,9 @@ export function createSieve(){
       field.emit({x:u*field.pitch,y:height+.32,z:v*field.pitch,volume:dose});
       volume+=dose;cursor++;
     }
-    field.advance(dt);
+    field.advance(dt,exitPlane);
   }
-  return {field,plate,pitch,height,rows,columns,step,active,pour,emitted:()=>volume,
+  return {field,plate,pitch,height,rows,columns,scatter,step,active,pour,emitted:()=>volume,
     progress:()=>issued ? cursor/issued : 0,
     dispose(){plate.dispose();plate.geometry.dispose();plate.material.dispose();}};
 }
@@ -116,10 +135,10 @@ export default {
     const grain=new OctahedronGeometry(.0036),powder=steel(0xe6d7bc,0);
     const matrix=new Matrix4();
     let sieve,flakes,asset,paused,showPlate,elapsed,autoReveal;
-    let status,pauseButton,cutawayButton,pourButton;
+    let status,pauseButton,cutawayButton,pourButton,scatterButton;
     function read(){
       const {field}=sieve;
-      return {fixtureId:asset?.id,active:sieve.active(),paused,showPlate,airborne:field.parcels.length,
+      return {fixtureId:asset?.id,active:sieve.active(),paused,showPlate,scatter:sieve.scatter,airborne:field.parcels.length,
         emitted:sieve.emitted(),volume:field.volume(),floorPatches:field.patchCount('floor'),
         caughtPatches:field.footprints[0].count,progress:sieve.progress(),view:session.readView()};
     }
@@ -131,9 +150,10 @@ export default {
         pauseButton.textContent=paused?'Resume':'Pause';
         pauseButton.disabled=!s.active;
         pourButton.disabled=s.active;
+        scatterButton.textContent=s.scatter?'Restart without scatter':'Restart with scatter';
         cutawayButton.textContent=showPlate?'See through plate':'Show plate';
         const phase=paused?'Paused':!s.active?'Settled':s.progress<1?'Sifting':'Settling';
-        status.textContent=phase+' · '+Math.round(100*s.progress)+'% poured · '+s.airborne+' in flight';
+        status.textContent=(s.scatter?'Edge scatter':'Straight fall')+' · '+phase+' · '+Math.round(100*s.progress)+'% poured · '+s.airborne+' in flight';
       }
       session.redraw();
     }
@@ -165,9 +185,9 @@ export default {
       sieve.pour();
       redraw();
     }
-    function reset(){
+    function reset(scatter=sieve?.scatter){
       if(sieve){frame.remove(sieve.plate);sieve.dispose();}
-      sieve=createSieve();frame.add(sieve.plate);start();
+      sieve=createSieve({scatter});frame.add(sieve.plate);start();
     }
     function applied(kind,value){
       record({kind:'flumpf.sieve.'+kind,phase:'applied',effective:value});
@@ -187,6 +207,10 @@ export default {
         start();return applied('pour',true);
       },
       reset(){reset();return applied('reset',true);},
+      restartWithScatter(value){
+        if(typeof value!=='boolean')throw Error('Choose whether to scatter ash at the edges');
+        reset(value);return applied('scatter',value);
+      },
     };
     async function dispose(){
       surface.dispose();
@@ -220,7 +244,8 @@ export default {
         pauseButton=button('Pause','setPaused',()=>[!paused]);
         cutawayButton=button('See through plate','setPlate',()=>[!showPlate]);
         pourButton=button('Sift another layer','pour');
-        root.append(intro,pauseButton,cutawayButton,pourButton,button('Start over','reset'),status);
+        scatterButton=button('Restart without scatter','restartWithScatter',()=>[!sieve.scatter]);
+        root.append(intro,pauseButton,cutawayButton,pourButton,button('Start over','reset'),scatterButton,status);
         refresh();
       },
     };
