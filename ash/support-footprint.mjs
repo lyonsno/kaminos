@@ -182,6 +182,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const neighbor = neighbors(cell.i+di,cell.j+dj);
       if (!neighbor) continue;
       neighbor.quad = null;
+      // A seam lobe can use the fresh moments on the other side.
+      if(neighbor.hasJoint)neighbor.lobes=null;
       if(measuredContour){
         neighbor.samples=null;
         neighbor.sources=null;
@@ -361,6 +363,12 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return Math.max(0,limit-cell.thickness)*cellArea(cell);
   }
 
+  function incident(i,j){
+    const cell=neighbors(i,j);
+    probe(cell);
+    return cell;
+  }
+
   function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell)) {
     const area=cellArea(cell);
     if(!area || !volume)return 0;
@@ -372,7 +380,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const u=centre ? cell.anchorU-.5 : (x-cell.x)/pitch;
       const v=centre ? cell.anchorV-.5 : (z-cell.z)/pitch;
       const packed=closed*(retained/volume);
-      rememberLanding(cell,u,v,retained/area,measuredContour,packed);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed,incident);
       change(cell,retained/area,packed);
     }
     return retained;
@@ -382,30 +390,43 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   // If the destination centre is beyond a rim, land halfway along
   // the contiguous strip we entered. An earlier gap sheds the load.
   function transfer(cell,next,x,z){
-    if(!measuredContour || next.i===undefined)return next;
+    if(!measuredContour)return next;
     probe(cell);
-    probe(next);
+    const outlet=next.i===undefined;
+    if(!outlet)probe(next);
     const di=next.i-cell.i,dj=next.j-cell.j;
     if(!cell.contour && !next.contour && !(di && dj))return next;
     const u=cell.i+.5+(x-cell.x)/pitch,v=cell.j+.5+(z-cell.z)/pitch;
-    const dx=next.i+.5-u,dz=next.j+.5-v;
+    const dx=(next.x-x)/pitch,dz=(next.z-z)/pitch;
     const tx=di ? 1-.5/Math.abs(dx) : 0,tz=dj ? 1-.5/Math.abs(dz) : 0;
     const entry=Math.max(tx,tz);
-    const at=(t,shed)=>({x:x+t*dx*pitch,z:z+t*dz*pitch,shed});
-    let end=firstRim(cell,u,v,dx,dz);
+    const at=t=>({x:x+t*dx*pitch,z:z+t*dz*pitch});
+    // Detach below the metal at the exit. A sloping sheet can be
+    // lower here than at its centre and would catch the same ash again.
+    function shed(t,from){
+      const a=u+t*dx-from.i,b=v+t*dz-from.j;
+      const face=from.contour && contourAt(from.contour.triangles,a,b);
+      const y=face ? face.base : triangleHeight(from.bare,a,b);
+      return {...at(t),shed:true,y};
+    }
+    const end=firstRim(cell,u,v,dx,dz);
+    if(outlet)return end<=1 ? shed(end,cell) : next;
+    if(end<=entry+1e-12)return shed(end,cell);
+    let from=cell;
     if(di && dj && tx!==tz){
       const via=tx<tz ? neighbors(next.i,cell.j) : neighbors(cell.i,next.j);
-      if(!via)return at(Math.min(tx,tz,end),true);
+      if(!via)return shed(Math.min(tx,tz),cell);
       probe(via);
-      end=Math.min(end,firstRim(via,u,v,dx,dz));
+      const lip=firstRim(via,u,v,dx,dz);
+      if(lip<=entry+1e-12)return shed(lip,via);
+      from=via;
     }
-    if(end<=entry)return at(end,true);
     if(!next.contour)return next;
-    end=Math.min(end,firstRim(next,u,v,dx,dz));
-    const t=(entry+Math.min(1,end))/2;
-    if(!contourAt(next.contour.triangles,u+t*dx-next.i,v+t*dz-next.j))
-      return at(entry,true);
-    return end<=1 ? at(t,false) : next;
+    const lip=firstRim(next,u,v,dx,dz);
+    const t=(entry+Math.min(1,lip))/2;
+    if(lip<=entry || !contourAt(next.contour.triangles,u+t*dx-next.i,v+t*dz-next.j))
+      return shed(entry,from);
+    return lip<=1 ? at(t) : next;
   }
 
   function relax(spill) {

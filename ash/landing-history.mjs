@@ -26,9 +26,11 @@ export function firstRim(cell,u,v,x,z){
     const det=x*dv-z*du;
     if(!det)continue;
     const t=((a-u)*dv-(b-v)*du)/det;
-    if(t<0 || t>1 || t>=first || (t===0 && det>0))continue;
+    // Reconstructing a lip from world coordinates may put the
+    // starting point a few ulps on the far side of that edge.
+    if(t< -1e-12 || t>1 || t>=first || (t<=1e-12 && det>0))continue;
     const s=((a-u)*z-(b-v)*x)/det;
-    if(s>=0 && s<=1)first=t;
+    if(s>=-1e-12 && s<=1+1e-12)first=Math.max(0,t);
   }
   return first;
 }
@@ -76,7 +78,7 @@ function include(m,u,v,share){
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured,closed){
+export function rememberLanding(cell,u,v,layer,measured,closed,at){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
   const banks=cell.banks??=[];
@@ -96,8 +98,22 @@ export function rememberLanding(cell,u,v,layer,measured,closed){
       bank.covUU=bank.covUV=bank.covVV=0;
     }else include(bank,u,v,depth/bank.live);
   }
-  if(outline(cell))distributeLanding(cell,u+.5,v+.5,add);
-  else add(0,1,u,v);
+  const su=seam(u),sv=seam(v);
+  let core=(1-su)*(1-sv);
+  function join(di,dj,share){
+    if(!share)return;
+    const region=sharedRegion(cell,u,v,di,dj,at);
+    if(region){cell.hasJoint=true;add(region,share,u,v);}
+    else core+=share;
+  }
+  if(su || sv){
+    join(Math.sign(u),0,su*(1-sv));
+    join(0,Math.sign(v),sv*(1-su));
+    join(Math.sign(u),Math.sign(v),su*sv);
+  }
+  if(!core)return;
+  if(outline(cell))distributeLanding(cell,u+.5,v+.5,(r,w,x,z)=>add(r,w*core,x,z));
+  else add(0,core,u,v);
 }
 
 export const opaqueDepth=.003;
@@ -106,20 +122,84 @@ export function coverageFraction(depth) {
   return t*(2-t);
 }
 
-// Across a chart boundary the same impact can be owned by either
-// cell. Ease out the pull to the cell centre on the crossing axis and
-// use the common nominal area there, even if one cell has a distant cut.
+// A strip one grazing width across the two cells. Use the common
+// edge in its inner half and ease into each adjacent interior.
 function seam(offset){
-  const t=Math.max(0,1-32*(.5-Math.abs(offset)));
+  const t=Math.min(1,Math.max(0,2-128*(.5-Math.abs(offset))));
   return t*t*(3-2*t);
+}
+
+// The material stays with the struck cell. Within the transition
+// strip, contributors on either side share a shape. The key names
+// the same edge (or corner) from all incident cells. At cut edges
+// separate the spans between rim crossings.
+function sharedRegion(cell,u,v,di,dj,at){
+  const U=cell.i+.5+u,V=cell.j+.5+v;
+  const x=cell.i+.5+di*.5,z=cell.j+.5+dj*.5;
+  const X=di ? x : U,Z=dj ? z : V;
+  if(firstRim(cell,U,V,X-U,Z-V)<=1)return;
+  const owner=at(Math.floor(x),Math.floor(z));
+  if(!owner)return;
+  const members=[];
+  let start=0;
+  for(let j=Math.ceil(z)-1;j<=z;j++)for(let i=Math.ceil(x)-1;i<=x;i++){
+    const other=at(i,j);
+    if(!other)return;
+    members.push([i,j]);
+    const edges=outline(other);
+    if(!edges)continue;
+    for(const [a,b,du,dv] of edges){
+      for(let k=0;k<2;k++){
+        const r=a+du*k,s=b+dv*k;
+        if((di && r!==x) || (dj && s!==z))continue;
+        if(r===X && s===Z)return;
+        if(di ? s<Z : r<X)start=Math.max(start,di ? s : r);
+      }
+    }
+  }
+  const regions=owner.joints??=new Map();
+  const key=(di && dj ? 'corner' : di ? 'x' : 'z')+start;
+  if(!regions.has(key))regions.set(key,{members,x,z,edgeU:!!di,edgeV:!!dj});
+  return regions.get(key);
+}
+
+// Pool central moments in the common frame. Depth and pore stock are
+// still debited to their actual owners when a sole cuts the deposit.
+function jointLobe(bank,neighbors){
+  const joint=bank.region,m={};
+  let total=0,depth=0;
+  for(const [i,j] of joint.members){
+    const cell=neighbors(i,j);
+    const b=cell.banks?.find(b=>b.region===joint);
+    if(!b?.live)continue;
+    const d=b.live*(cell.contour?.fraction??1);
+    if(b===bank)depth=d;
+    total+=d;
+    const share=d/total;
+    include(m,i+.5+b.offsetU-joint.x,j+.5+b.offsetV-joint.z,share);
+    m.covUU+=b.covUU*share;
+    m.covUV+=b.covUV*share;
+    m.covVV+=b.covVV*share;
+  }
+  if(joint.edgeU)m.offsetU=0;
+  if(joint.edgeV)m.offsetV=0;
+  m.region=joint;
+  const shape=landingLobe(m,joint.x-.5,joint.z-.5,total,false);
+  // Keep a near-corner impact close to the vertex on both axes.
+  // Otherwise a slender share on an edge can reach a distant cut
+  // even though the main corner deposit is entirely out of reach.
+  function along(offset){
+    const t=Math.max(0,8*(Math.abs(offset)-.375));
+    return offset*(.6+.4*t*t*(3-2*t));
+  }
+  return {...shape,i:bank.i,j:bank.j,depth,bank,overlap:0,
+    u:joint.x+along(m.offsetU),v:joint.z+along(m.offsetV)};
 }
 
 // A single hit starts round. Add the measured spread to the squared
 // radius, then invert the 2x2 matrix once for the whole footprint. Keep
 // the longest radius within one pitch, the reach of the dirty stencil.
-function landingLobe(cell,i,j,depth,clipped,fraction) {
-  const su=seam(cell.offsetU),sv=seam(cell.offsetV);
-  depth*=1-Math.max(su,sv)*(1-fraction);
+function landingLobe(cell,i,j,depth,clipped) {
   // Continue growing beyond a first opaque centre. The shoulder approaches
   // one pitch gradually, leaving room for the measured axis of spread.
   const t=depth/opaqueDepth;
@@ -131,8 +211,8 @@ function landingLobe(cell,i,j,depth,clipped,fraction) {
   const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
   const det=a*c-b*b;
-  return {i,j,bank:cell,u:i+.5+(1-.4*(1-trace)*(1-su))*cell.offsetU,
-    v:j+.5+(1-.4*(1-trace)*(1-sv))*cell.offsetV,
+  return {i,j,bank:cell,u:i+.5+(.6+.4*trace)*cell.offsetU,
+    v:j+.5+(.6+.4*trace)*cell.offsetV,
     hitU:i+(cell.region.anchor?.u??.5+cell.offsetU),
     hitV:j+(cell.region.anchor?.v??.5+cell.offsetV),
     // A thin share at an internal join must tend to zero in the
@@ -149,7 +229,11 @@ export function landingSources(neighbors,cell){
   for(let j=cell.j-1;j<=cell.j+1;j++)for(let i=cell.i-1;i<=cell.i+1;i++){
     const donor=neighbors(i,j);
     if(!donor?.thickness)continue;
-    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live,outline(donor),donor.contour?.fraction??1) : {bank:b,i,j});
+    donor.lobes??=donor.banks.map(b=>{
+      if(!b.live)return {bank:b,i,j};
+      if(b.region.members)return jointLobe(b,neighbors);
+      return landingLobe(b,i,j,b.live,outline(donor));
+    });
     for(const l of donor.lobes){
       if(!l.bank.bed && (l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
          l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1))continue;
@@ -168,8 +252,9 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
   for(const lobe of sources){
     if(lobe.bank.bed)beds.push(lobe.bank);
     if(!lobe.depth)continue;
-    const i=lobe.i-cell.i,j=lobe.j-cell.j;
-    const edges=outline(sheet(i,j));
+    const joint=lobe.bank.region;
+    const i=joint.edgeU ? 0 : lobe.i-cell.i,j=joint.edgeV ? 0 : lobe.j-cell.j;
+    const source=sheet(i,j),edges=outline(source);
     let corner=null;
     if(i && j){
       const across=sheet(i,0),along=sheet(0,j);
@@ -179,7 +264,7 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       if(sideX!==null || sideZ!==null)
         corner={u:i>0 ? 1 : 0,v:j>0 ? 1 : 0,across:sideX,along:sideZ};
     }
-    lobes.push({lobe,edges,corner});
+    lobes.push({lobe,source,edges,corner});
   }
   for(let j=-1;j<=1 && !nearCut;j++)for(let i=-1;i<=1;i++){
     const n=sheet(i,j);
@@ -214,7 +299,7 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
     const {u,v}=p;
     let dust=0,overlap=0;
     const U=cell.i+u,V=cell.j+v;
-    for(const {lobe,edges,corner} of lobes){
+    for(const {lobe,source,edges,corner} of lobes){
       if(exclude?.has(lobe.bank))continue;
       const du=U-lobe.u,dv=V-lobe.v;
       const q=du*du*lobe.xx+du*dv*lobe.xz+dv*dv*lobe.zz;
@@ -225,10 +310,25 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       // A knot on the boundary is shared. A path ending there never
       // enters the cell on the other side. Only trace the cells between
       // the landing and the knot, regardless of who fills the cache.
-      let pass=edges ? transmission(edges,U,V,x,z) : 1;
-      const crossU=U<lobe.i || U>lobe.i+1,crossV=V<lobe.j || V>lobe.j+1;
-      if(local && (lobe.i===cell.i || crossU) && (lobe.j===cell.j || crossV) && local!==edges)
-        pass=Math.min(pass,transmission(local,U,V,x,z));
+      const joint=lobe.bank.region;
+      const crossU=U<source.i || U>source.i+1,crossV=V<source.j || V>source.j+1;
+      let pass=1;
+      if((joint.edgeU && !x) || (joint.edgeV && !z)){
+        // Along a join neither adjacent chart owns the ray. Check
+        // both sides for an actual break in the line of metal.
+        function clear(c){
+          const a=joint.edgeU && !x ? U-1 : c.i,b=joint.edgeV && !z ? V-1 : c.j;
+          const endI=joint.edgeU && !x ? U : a,endJ=joint.edgeV && !z ? V : b;
+          for(let j=b;j<=endJ;j++)for(let i=a;i<=endI;i++)
+            if(firstRim(neighbors(i,j),U,V,-x,-z)<=1)return false;
+          return true;
+        }
+        if(!clear(source) || ((crossU || crossV) && !clear(cell)))continue;
+      }else{
+        if(edges)pass=transmission(edges,U,V,x,z);
+        if(local && (source.i===cell.i || crossU) && (source.j===cell.j || crossV) && local!==edges)
+          pass=Math.min(pass,transmission(local,U,V,x,z));
+      }
       if(!pass)continue;
       if(corner && (crossU || crossV)){
         // For travel exactly along a seam, start on the landing's

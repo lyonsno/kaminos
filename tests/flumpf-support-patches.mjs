@@ -2337,27 +2337,31 @@ test('clearing one corner retires the old bed even when fresh ash survives in th
     if(when===1)fresh();
     clearHalf(f,7.5,6.5,true);
     if(when===2)fresh();
-    const cell=r.neighbors(7,4),bank=cell.banks[0];
-    close(bank.live,d/10/(p*p));
-    close(bank.offsetU,-.49);
-    close(bank.offsetV,-.49);
+    const cell=r.neighbors(7,4);
+    // At the corner the fresh dose can contribute to both edges,
+    // the shared vertex and the interior. Every share must be fresh.
+    close(cell.banks.reduce((sum,b)=>sum+b.live,0),d/10/(p*p));
+    for(const bank of cell.banks){
+      close(bank.offsetU,-.49);
+      close(bank.offsetV,-.49);
+      assert.equal(bank.weight,bank.live);
+    }
     close(cell.closed,0);
-    assert.equal(bank.weight,bank.live);
     f.depositColumn(7.01*p,4.01*p,d);
     const h=f.column(x,z).y,draw=createSupportPatchSurface();
     try{
       draw.update(f);
       assertDrawnHeight(draw,f,x,z);
     }finally{draw.dispose();}
-    // A corner landing now centres on the shared seam. Bracket its
-    // shoulder, including the old probe that now passes above it.
+    // The crest now follows the corner. From the same height the
+    // grain at the landing sticks and the one over the shoulder falls.
     f.emit({x,z,y:.2612,vy:-1,volume:probe*2});
-    f.emit({x,z,y:.2609,vy:-1,volume:probe});
+    f.emit({x:7.01*p,z:4.01*p,y:.2612,vy:-1,volume:probe});
     f.advance(.01);
     close(f.volume(),1.6*d+3*probe);
     assert.ok(f.parcels.some(q=>q.volume===2*probe));
     assert.ok(!f.parcels.some(q=>q.volume===probe),'exhausted bed changed the next catch');
-    assert.ok(!bank.bed?.size);
+    for(const bank of cell.banks)assert.ok(!bank.bed?.size);
     return h;
   }
   for(const pores of [0,.25]){
@@ -2660,5 +2664,106 @@ test('a single grain crossing an intact chart edge beside a slot or on a plain p
     });
     assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({intact,a,b}));
     assert.equal(a.falls,b.falls);
+  }
+});
+
+test('a sloping through-slot sheds its ash once and the field goes idle',()=>{
+  const p=platePitch,d=plateDose;
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25,floorHistory:true,receivers:[{
+    id:'plate',pitch:p,minX:0,minZ:0,width:17,depth:10,bareMaxY:.33,measuredContour:true,
+    sample:x=>Math.abs(x/p-8.5)<.1 ? -Infinity : .25+.009*(x/p-8.5),
+  }]});
+  f.depositColumn(8.8*p,4.5*p,16*d);
+  f.advance(.01);
+  const [q]=f.parcels;
+  assert.equal(f.column(q.x,q.z,q.y).support,'floor');
+  for(let i=1;i<100;i++)f.advance(.01);
+  close(f.volume(),16*d);
+  const shed=f.settlement().footprintShedVolume;
+  assert.ok(shed>0 && shed<16*d);
+  close(f.patches('floor').reduce((s,q)=>s+q.volume,0),shed);
+  assert.equal(f.active(),false);
+});
+
+test('outlet overflow detaches at the near lip even on the last cell of a sheet',()=>{
+  const p=platePitch;
+  const f=workedPlate(x=>Math.abs(x/p-.5)<.1 ? -Infinity : .25);
+  f.depositColumn(.8*p,4.5*p,16*plateDose);
+  f.advance(.01);
+  const fall=f.parcels.find(q=>q.volume>9e-6);
+  assert.ok(fall && !fall.glide && fall.y<.25 && fall.x/p>=.6 && fall.x/p<.601);
+  for(let i=1;i<70;i++)f.advance(.01);
+  assert.ok(f.patches('floor').some(q=>q.u<=.6*p && q.u+q.size>.6*p));
+  close(f.volume(),16*plateDose);
+});
+
+test('the supported lip and a point just inside it shed to the same side and floor tile',()=>{
+  const p=platePitch;
+  for(const minX of [0,.021]){
+    const floors=[0,1e-6].map(shift=>{
+      const f=createFlumpf({rail:null,depth:4,poreFraction:.25,receivers:[{
+        id:'plate',pitch:p,minX,minZ:0,width:17,depth:10,bareMaxY:.25,measuredContour:true,
+        sample:x=>Math.abs((x-minX)/p-8.5)<.1 ? -Infinity : .25,
+      }]});
+      f.depositColumn(minX+(8.6005859375+shift)*p,4.5*p,40*plateDose);
+      f.advance(.01);
+      const fall=f.parcels.find(q=>q.volume>18e-6);
+      assert.ok(fall && !fall.glide && (fall.x-minX)/p>8.6 && (fall.x-minX)/p<8.601);
+      for(let i=1;i<60;i++)f.advance(.01);
+      close(f.volume(),40*plateDose);
+      const floor=f.patches('floor');
+      assert.ok(floor.reduce((s,q)=>s+q.volume,0)>18e-6);
+      return floor.map(q=>[q.u,q.v,q.size,q.volume]);
+    });
+    assert.deepEqual(floors[0],floors[1]);
+  }
+});
+
+test('a grazing slot sees the same path from either bank of an uninterrupted edge',()=>{
+  const p=platePitch;
+  let prior;
+  for(const drawFirst of [false,true])for(const shift of [-1e-6,1e-6]){
+    const f=workedPlate((x,z)=>x/p>8.01 && x/p<8.31 && z/p>4.57 && z/p<4.83 ? -Infinity : .25);
+    shower(f,[[8+shift,4.875]]);
+    if(!drawFirst)f.column((8-shift)*p,4.5*p);
+    const result=slotProbe(f,8,4.5,.2607,false,undefined,'footprint');
+    prior??=result;
+    assert.ok(Math.abs(result.top-prior.top)<1e-7,JSON.stringify({prior,result}));
+    assert.equal(result.falls,prior.falls);
+  }
+});
+
+test('a single grain beside a slot keeps its shape across a shared edge even near a region split',()=>{
+  for(const size of [1e-6,.001]){
+    const [a,b]=[-size,size].map(shift=>{
+      const f=slottedPlate();
+      shower(f,[[8+shift,4.625]]);
+      return slotProbe(f,7.75,4.25,.2602);
+    });
+    assert.ok(Math.abs(a.top-b.top)<2*platePitch*size,JSON.stringify({a,b}));
+    assert.equal(a.falls,b.falls);
+  }
+});
+
+test('an arriving shower can cross a seam beside old ash without changing the next catch',()=>{
+  const p=platePitch;
+  for(const pierced of [false,true])for(const pressed of [false,true]){
+    for(const existing of [8.04,8.007,7.993,7.7]){
+      const [a,b]=[-1e-6,1e-6].map(shift=>{
+        const f=pierced ? slottedPlate(pressed) : workedPlate();
+        if(pressed && !pierced){
+          for(const v of [4.22,4.78])for(let i=0;i<2;i++)f.depositColumn(8.5*p,v*p,plateDose);
+          assert.ok(pressPlate(f,8.5*p,.2504,4.5*p)>0);
+        }
+        shower(f,[[existing,4.5]]);
+        shower(f,[[8+shift,4.5]]);
+        const result=slotProbe(f,8.25,4.75,pressed ? .262 : .2616,false,undefined,pierced ? 'floor' : 'footprint');
+        for(let i=0;i<2;i++)pressPlate(f,8*p,.25,4.5*p);
+        for(const i of [7,8])close(f.footprints[0].neighbors(i,4).thickness,0);
+        return result;
+      });
+      assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({pierced,pressed,existing,a,b}));
+      assert.equal(a.falls,b.falls);
+    }
   }
 });
