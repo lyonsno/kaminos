@@ -23,7 +23,25 @@ const mesh=new THREE.Mesh(geometry,material);mesh.castShadow=true;scene.add(mesh
 const patterns=[],batches=[];
 let compileRelease,compileCalls=0,held=false;
 const rebuild={hold(value){held=value;},compile(){compileCalls++;return new Promise(resolve=>compileRelease=resolve);}};
-const mount=mountDistributedSceneRadiance({renderer,scene,prototype,device,volumeGrid:2,smokeRefinement:1,pointCount:2,createShadow:({filterPattern})=>{patterns.push(filterPattern);return {visibility:THREE.TSL.float(1),render(batch){batches.push(batch);},debugState:()=>({fixture:true}),dispose(){}};}});
+const shadowSetups=[];
+const mount=mountDistributedSceneRadiance({renderer,scene,prototype,device,volumeGrid:2,smokeRefinement:1,pointCount:2,createShadow:({filterPattern})=>{
+  patterns.push(filterPattern);
+  const index=shadowSetups.push(0)-1;
+  const visibility=THREE.TSL.Fn(()=>{shadowSetups[index]++;return THREE.TSL.float(1);})();
+  return {visibility,render(batch){batches.push(batch);},debugState:()=>({fixture:true}),dispose(){}};
+}});
+function checkSourceGraph(count){
+  // A shared TSL expression can still be expanded once in each control-flow branch.
+  const graphRenderer=new THREE.WebGPURenderer({canvas:{width:1,height:1}});
+  const builder=graphRenderer.backend.createNodeBuilder(mesh,graphRenderer);
+  builder.camera=new THREE.PerspectiveCamera();
+  builder.scene=scene;
+  builder.context.setupNormal=()=>THREE.TSL.vec3(0,0,1);
+  builder.setBuildStage('setup');
+  builder.setShaderStage('fragment');
+  mesh.material.sceneRadianceNode.build(builder);
+  assert.deepEqual(shadowSetups.slice(-count),Array(count).fill(1),'construct one visibility graph per source across sampling modes');
+}
 assert.equal(typeof mount.setSmokeShadowQuality,'function','live surface lighting must expose independent smoke transport quality');
 assert.equal(patterns[0].route,'runtime-arithmetic');assert.equal(patterns[0],patterns[1],'sources must share the same uniform node, not duplicate buffers');
 assert.equal(typeof mount.setSurfaceEnabled,'function');
@@ -75,6 +93,7 @@ assert.equal(mount.canRender(),true,'invalid quality must leave current resource
 assert.equal(mesh.material.customProgramCacheKey(),qualityKey);
 mount.setShadowQuality({resolution:256,blockerSamples:9,filterSamples:16});consume(field);
 assert.equal(mount.debugState().pointSampling,'paired');
+checkSourceGraph(4);
 assert.equal(mount.debugState().evaluatedPointCount,2);
 assert.equal(mount.debugState().shadows.length,4,'budgeted receiver sampling must retain four current cube captures');
 assert.throws(()=>mount.setQuadrature(2,'paired'),/four/);
@@ -83,6 +102,7 @@ mount.setPointSampling('all');assert.equal(mount.debugState().evaluatedPointCoun
 mount.setPointCount(2);consume(field);assert.equal(mount.debugState().pointSampling,'all');
 for(const count of [6,8]){mount.setPointCount(count);consume(field);assert.equal(mount.debugState().capturedPointCount,count);assert.equal(mount.debugState().evaluatedPointCount,count);assert.equal(mount.debugState().shadows.length,count);}
 mount.setPointCount(8);consume(field);
+checkSourceGraph(8);
 const budgetKey=mesh.material.customProgramCacheKey(),budgetPipelines=pipelines.length;
 for(const budget of [2,4,6,8,0]){
  mount.setPointEvaluationBudget(budget);consume(field);

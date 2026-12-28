@@ -87,14 +87,21 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   irradiance=Fn(()=>{
     prepareSurfaceSampling();
     const sum=vec3(0).toVar();
-    const add=indices=>{for(const i of indices)sum.addAssign(currentLights[i].irradiance.mul(2));};
-    If(surfaceOn,()=>{If(budgeted,()=>{
-      const phase=(grain?grain.bits.shiftRight(THREE.TSL.uint(4)).mod(THREE.TSL.uint(count)).toInt():screenCoordinate.x.floor().add(screenCoordinate.y.floor()).mod(count).toInt()).toVar();
-      for(let i=0;i<count;i++)If(THREE.TSL.int(i).sub(phase).add(count).mod(count).lessThan(evaluatedSources),()=>sum.addAssign(currentLights[i].irradiance.mul(THREE.TSL.float(count).div(evaluatedSources))));
-    }).Else(()=>{if(count===4)If(paired,()=>{
-      If(grain?.firstPair??screenCoordinate.x.floor().add(screenCoordinate.y.floor()).mod(2).lessThan(1),()=>add([0,2])).Else(()=>add([1,3]));
-    }).Else(()=>{for(const light of currentLights)sum.addAssign(light.irradiance);});
-    else for(const light of currentLights)sum.addAssign(light.irradiance);});});
+    If(surfaceOn,()=>{
+      // Three expands an expression separately in each branch that uses it.
+      // Select sources first so each shadow and smoke calculation has one site.
+      const pixel=screenCoordinate.x.floor().add(screenCoordinate.y.floor());
+      const phase=(grain?grain.bits.shiftRight(THREE.TSL.uint(4)).mod(THREE.TSL.uint(count)):pixel.mod(count)).toInt().toVar();
+      const firstPair=grain?.firstPair??pixel.mod(2).lessThan(1);
+      // sourceEvaluationCount includes the paired and all-source defaults.
+      const weight=THREE.TSL.float(count).div(evaluatedSources).toVar();
+      for(let i=0;i<count;i++){
+        const inBudget=THREE.TSL.int(i).sub(phase).add(count).mod(count).lessThan(evaluatedSources);
+        const inPair=i%2===0?firstPair:firstPair.not();
+        const selected=count===4?budgeted.select(inBudget,paired.not().or(inPair)):budgeted.not().or(inBudget);
+        If(selected,()=>sum.addAssign(currentLights[i].irradiance.mul(weight)));
+      }
+    });
     return sum.mul(surfaceGain);
   })();
   }
