@@ -55,6 +55,30 @@ for(const create of [createPosedSkeleton,createWalkingCreature]){
  await item.dispose();assert.equal(value,3,'Keep unrelated active preview');
  edits.commit();await edits.undo();assert.equal(value,1);assert.equal(edits.state().undoCount,0);
 }
+// Selecting a setup file starts Open before file reading and source validation.
+for(const phase of ['file','source']){
+ const f=fixture();
+ let reopening=false,replaced=0;
+ const edit=()=>item.operations.limbAttachmentReach({value:1.75});
+ const item=await createWalkingCreature({host:f.host,inputs:{blend_frames:0,limb_attachment_reach:1.25}},{loadSources:async()=>{
+  if(reopening&&phase==='source')await edit();
+  return motionData;
+ }});
+ try{
+  item.mount({root:new Element(),invoke:(name,input)=>item.operations[name](input),reopen:async()=>{replaced++;}});
+  const find=label=>all(f.properties()).find(n=>n['aria-label']===label);
+  const file=find('Open creature setup'),recipe=JSON.stringify(item.read().recipe);
+  file.files=[{text:async()=>{if(phase==='file'&&reopening)await edit();return recipe;}}];
+  reopening=true;
+  await file.onchange();
+  assert.equal(replaced,0,phase+' admitted a stale setup');
+  assert.match(find('Creature setup error').textContent,/reach.*changed|edited.*reach/i);
+  assert.equal(item.read().recipe.limb_attachment_reach,1.75);
+  reopening=false;
+  await file.onchange();
+  assert.equal(replaced,1);
+ }finally{await item.dispose();}
+}
 // A motion request holds old inputs while the author continues editing reach.
 // Serialization must always describe the effective binding, including undo.
 for(const duringLoad of ['edit','undo']){

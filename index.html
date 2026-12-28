@@ -25432,13 +25432,12 @@ function selectionTransformProxy(){
   selectionProxy.userData.kaminosSceneObject={label:`${workingScene.selection.ids.length} selected`};selectionProxy.updateMatrixWorld(true);return selectionProxy;
 }
 function setSceneSelection(ids,activeId=ids.at(-1)??null){
+  const fields=[...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])];
+  const next=assemblySelection(checkedSelection(ids,activeId,{scene:workingScene,fields}),workingScene.groups,assemblyEditing?.scope());
   window.kaminosPendingSurfacePick=null;
-  const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
-  if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
-  const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());
   if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
   if(JSON.stringify(next)!==JSON.stringify(workingScene.selection)&&!burnerGraphWriting)scenePlacementTools?.selectionChanged();
-  workingScene.select(next.ids,next.activeId,[...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
+  workingScene.select(next.ids,next.activeId,fields);
   const mixedFields=next.ids.length>1&&next.ids.some(id=>id==='flame-field'||id==='water-field');
   currentMesh=mixedFields?null:next.ids.length>1?selectionTransformProxy():workingScene.activeFieldId==='flame-field'?flameDomainEditObject():workingScene.activeFieldId==='water-field'?waterDomainEditObject():workingScene.activeGroupId?groupProxy(selectedSceneGroupEntry()):selectedSceneObjectEntry()?.object||null;
   renderSceneObjectList();updateTransformInspector();authoringWorkspace?.setContext('object');
@@ -25505,16 +25504,20 @@ function syncEditorHelperVisibility(){
 }
 function selectedRootIds(){return selectionTransformRoots(workingScene.selection.ids,workingScene.groups);}
 function setupSelectionHistory(){
-  const read=()=>checkedSelection(workingScene.selection.ids,workingScene.selection.activeId);
-  const history=createSelectionHistory({scene:workingScene,edits:scenePlacementTools.edits,write:value=>{
-    const previous=burnerGraphWriting;burnerGraphWriting=true;
-    try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
-  }});
+  const history=createSelectionHistory({scene:workingScene,edits:scenePlacementTools.edits,
+    fields:()=>[...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])],
+    beforeChange(next){
+      if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
+      if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
+      scenePlacementTools.selectionChanged();
+    },
+    write(value){
+      const previous=burnerGraphWriting;burnerGraphWriting=true;
+      try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
+    }
+  });
   sceneSelectionHistory={replace:history.replace,set(ids,activeId=ids.at(-1)??null){
-    const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());if(JSON.stringify(next)===JSON.stringify(read()))return read();
-    if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
-    if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
-    scenePlacementTools.selectionChanged();
+    const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());
     return history.set(next.ids,next.activeId);
   }};
 }

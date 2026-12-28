@@ -41,7 +41,14 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  cast.onchange=()=>{const current=read().currentSkin.current,variants=skins.filter(c=>c.cast===cast.value),choice=variants.find(c=>c.attachment===current.attachment)??variants.find(c=>c.attachment==='distributed')??variants[0];return call('skin',{cast:choice.cast,attachment:choice.attachment});};
  attachment.onchange=()=>call('skin',{cast:read().currentSkin.current.cast,attachment:attachment.value});
  motion.onchange=()=>call('motion',{id:motion.value});mode.onchange=()=>call('mode',{mode:mode.value});
- file.onchange=async()=>{const chosen=file.files?.[0];if(!chosen||disposed)return;await perform('open',async()=>open(JSON.parse(await chosen.text())));file.value='';};
+ file.onchange=async()=>{
+  const chosen=file.files?.[0];if(!chosen||disposed)return;
+  await perform('open',async()=>{
+   const checkReach=attachmentEdit?.guardReplacement();
+   await open(JSON.parse(await chosen.text()),checkReach);
+  });
+  file.value='';
+ };
  const playbackRoot=el('div');
  const playback=mountPlaybackControls({document,root:playbackRoot,label:'Creature playback',
   read(){const r=read(),p=r.playback;return {playing:p.status==='playing',time:p.time??0,duration:(p.frames-1)/p.fps,stepSeconds:1/p.fps,rate:r.rate};},

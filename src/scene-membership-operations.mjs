@@ -178,7 +178,8 @@ export function createSceneMembershipOperations({
       status('Wait for the current scene history action to finish');
       return false;
     }
-    finishInteraction();
+    const owner = edits?.activeOwnerId?.();
+    if (recordHistory || !owner || owner === id || !scene.find(owner)) finishInteraction();
     const index = scene.objects.findIndex(entry => entry.id === id);
     if (index < 0) return;
     const before = recordHistory ? snapshot(id) : null;

@@ -489,7 +489,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   }
   placement.name=inputs.label??'Creature';
   asset=await session.attach(placement,{owned:true,activate:!replacing,metadata:{fileName:placement.name,source:inputs.case,label:placement.name}});
-  reachEdit=registerLimbAttachmentReach({edits:document.defaultView?.kaminosSceneEdits,runtime,changed(){chosenInputs={...chosenInputs,limb_attachment_reach:runtime.read().binding.limbAttachmentReach};session.redraw();host.scene.refreshPresentation?.(asset);refresh();}});
+  reachEdit=registerLimbAttachmentReach({ownerId:asset.id,edits:document.defaultView?.kaminosSceneEdits,runtime,changed(){chosenInputs={...chosenInputs,limb_attachment_reach:runtime.read().binding.limbAttachmentReach};session.redraw();host.scene.refreshPresentation?.(asset);refresh();}});
   player=makePlayer();
   if(encounterContext)releaseEncounter=encounterContext.register(contactState);
   // Keep each loaded skin with its own request so a superseded load that
@@ -700,15 +700,15 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(inputs.play===true)operations.play();
   host.scene.refreshPresentation?.(asset);
   if(publishInspector&&globalThis.window)window.kaminosWalkingCreature=inspect;
-  return {read,inspect,pose,operations,dispose,mount({root,invoke,reopen=recipe=>{
+  return {read,inspect,pose,operations,dispose,guardReplacement:reachEdit.guardReplacement,mount({root,invoke,reopen=recipe=>{
    const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe);
   }}){
    seating?.dispose();presentation?.dispose();
    presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,
     save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
-    async open(recipe){
+    async open(recipe,checkReach=reachEdit.guardReplacement()){
      await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
-     active();await reopen(recipe);
+     active();checkReach();await reopen(recipe);
     }});
    refresh=presentation.update;
    if(inputs.motion_generation){

@@ -187,18 +187,26 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   addZone:({actorId,spec}={})=>serialEdit(async()=>{if(!authored)throw Error('Shared zones are unavailable');const row=actorId?get(actorId):null;if(!spec){const p=row?.entry.read().transform.position??[0,0,0];let id;do{id=`zone-${++serial}`;}while(zones.has(id));spec={id,label:`Wander zone ${serial}`,transform:{position:[p[0],inputs.zoneHeight??p[1],p[2]],quaternion:[0,0,0,1],scale:[1,1,1]}};}const result=await addZone(spec);if(row){row.places.push({zoneId:spec.id,enabled:true,preference:1});await applyGate(row);}refreshAll();return result;}),
   add:spec=>serialEdit(()=>add(spec)),
   remove:({id}={})=>serialEdit(()=>remove(id)),
-  replace:({id,creature}={})=>serialEdit(async()=>{
-   const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
-   const next=await construct(spec,{replacing:true});
-   try{
-    if(authored)await applyGate(next);
-    seat(next);
-    // Transfer the existing selection only after acceptance, while both
-    // registrations are live. A click during the load still wins.
-    host.scene.replaceSelection?.(old.entry.read().host.id,next.entry.read().host.id);
-   }catch(error){await next.entry.dispose();throw error;}
-   await old.entry.dispose();actors.set(id,next);refreshAll();return read();
-  }),
+  replace:({id,creature}={})=>{
+   // Reach can change outside the serialized scene commands, including
+   // while this request is waiting for another scene command.
+   const requested=actors.get(id),checkReach=requested?.entry.guardReplacement();
+   return serialEdit(async()=>{
+    const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
+    const check=old===requested?checkReach:old.entry.guardReplacement();
+    check();
+    const next=await construct(spec,{replacing:true});
+    try{
+     if(authored)await applyGate(next);
+     check();
+     seat(next);
+     // Transfer the existing selection only after acceptance, while both
+     // registrations are live. A click during the load still wins.
+     host.scene.replaceSelection?.(old.entry.read().host.id,next.entry.read().host.id);
+    }catch(error){await next.entry.dispose();throw error;}
+    await old.entry.dispose();actors.set(id,next);refreshAll();return read();
+   });
+  },
   duplicate:({id}={})=>serialEdit(async()=>{
    const old=get(id),creature=structuredClone(old.entry.operations.saveSetup());creature.transform.position[0]+=3*creature.transform.scale[0];
    let next;do{next=`creature-${++serial}`;}while(actors.has(next));

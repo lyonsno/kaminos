@@ -2,8 +2,12 @@ import { Box3, Vector3 } from '../lib/three.core.js';
 import { checkedPose } from './scene-edit-session.mjs';
 import { moveGroupMembers } from './scene-group.mjs';
 
-export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
+export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fields=[]} = {}) {
   if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!id))throw Error('Selection requires scene IDs');
+  if(scene){
+    const valid=new Set([...scene.objects.map(row=>row.id),...scene.groups.map(group=>'@group:'+group.id),...fields]);
+    if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
+  }
   ids=[...new Set(ids)];
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
@@ -11,7 +15,7 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
 // A replacement gets a new scene registration, but earlier selections still
 // refer to the same item. Carry its first ID on the live member only. This
 // avoids retaining disposed roots, growing chains or rewriting the Undo stack.
-export function createSelectionHistory({scene,edits,write}) {
+export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeChange=()=>{}}) {
   const id='@scene-selection';
   let keys;
   const check=value=>checkedSelection(value.ids,value.activeId);
@@ -28,7 +32,12 @@ export function createSelectionHistory({scene,edits,write}) {
   edits.register(id,{check,read:()=>translate(scene.selection),write:value=>write(translate(value,true))});
   return {
     set(ids,activeId) {
-      const next=checkedSelection(ids,activeId);
+      // A fresh command must name current members. Validate before closing
+      // another editor or translating a registration into its history key.
+      const next=checkedSelection(ids,activeId,{scene,fields:fields()});
+      const current=check(scene.selection);
+      if(JSON.stringify(next)===JSON.stringify(current))return current;
+      beforeChange(next);
       try{edits.apply(id,translate(next),next.ids.length?'Change selection':'Clear selection');}
       catch(error){if(edits.state().active?.id===id)edits.cancel();throw error;}
       return check(scene.selection);

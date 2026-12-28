@@ -180,9 +180,17 @@ test('Replacement checks every enabled live place in the incoming frame',async t
 
 async function replacementRoom(t){
  const f=fixture(),working=createWorkingScene(),prior=globalThis.window;
- const membership=createSceneMembershipOperations({scene:working,roots:{detach:entry=>entry.object.removeFromParent(),dispose(){}}});
+ const {manifest,motion}=f.data;
+ const limb='forelimb-left-shoulder';
+ manifest.bones.push({name:limb,parent:'pelvis',restMatrix:manifest.bones[0].restMatrix});
+ manifest.channels.push(limb);
+ f.data.weights=new Float32Array([0,.5,.5,0,.5,.5,0,.5,.5]);
+ Object.assign(motion,{joints:2,positions:[0,.2,0,0,.2,0,0,.2,1,0,.2,1,0,.2,2,0,.2,2],localRotations:Array(6).fill([1,0,0,0]).flat()});
+ Object.assign(motion.skeleton,{jointNames:['pelvis',limb],parents:[-1,0]});
+ const membership=createSceneMembershipOperations({scene:working,finishInteraction:()=>edits.cancel(),roots:{detach:entry=>entry.object.removeFromParent(),dispose(){}}});
  let serial=0;
  const load={fail:false,intervene:null},edits=createSceneEdits({read(){},write(){}});
+ membership.attachHistory(edits);
  const selection=createSelectionHistory({scene:working,edits,write:value=>working.select(value.ids,value.activeId)});
  const selected=id=>selection.set([id],id);
  globalThis.window={selectSceneObject:selected};
@@ -196,7 +204,7 @@ async function replacementRoom(t){
    return registerAuthoredSceneObject(root,metadata,{createId:()=>'actor-'+(++serial),membership:()=>membership},options);
   },
  }),replaceSelection:selection.replace,
- refreshPresentation(){if(load.fail)throw Error('Presentation failed after registration');}};
+ refreshPresentation(){if(load.fail){load.fail=false;throw Error('Presentation failed after registration');}}};
  const room=await api.createLivingScene({host:f.host,inputs:f.setup},f.deps);
  t.after(()=>room.dispose());
  const {duplicate,select,replace,saveSetup}=room.operations;
@@ -213,7 +221,7 @@ test('A rejected replacement preserves even a later selection',async t=>{
  assert.equal(working.activeObjectId,original);
  assert.deepEqual(saveSetup(),saved);
  // A selection change while the incoming actor loads belongs to the author.
- load.intervene=()=>selected(zone);
+ load.fail=true;load.intervene=()=>selected(zone);
  await assert.rejects(change(),/Presentation failed after registration/);
  assert.equal(working.activeObjectId,zone);
  assert.deepEqual(saveSetup(),saved);
@@ -256,4 +264,53 @@ test('Repeated replacement keeps selection order and the active member on both s
  await change();
  assert.deepEqual(working.selection,{ids:[],activeId:null});
  assert.ok(edits.undo());assert.equal(working.activeObjectId,room.read().actors[0].state.host.id);
+});
+
+async function reachRoom(t,index){
+ const f=await replacementRoom(t),{room,edits,saveSetup}=f;
+ const actor=room.read().actors[index];
+ const value=()=>saveSetup().actors[index].creature.limb_attachment_reach;
+ let target;
+ const unsubscribe=edits.subscribe(({active})=>{if(active)target=active.id;});
+ await room.operations.actor({id:actor.id,operation:'limbAttachmentReach',input:{value:1.5}});
+ unsubscribe();
+ assert.equal(value(),1.5);
+ assert.ok(target);
+ return {...f,target,value,hostId:actor.state.host.id};
+}
+for(const fail of [false,true])test('An unfinished reach drag survives '+(fail?'rejection':'acceptance')+' of another creature',async t=>{
+ const {edits,load,selected,change,target,value,hostId,working}=await reachRoom(t,1);
+ load.intervene=()=>{selected(hostId);edits.begin(target);edits.preview({value:1.75});load.fail=fail;};
+ if(fail)await assert.rejects(change(),/Presentation failed after registration/);
+ else await change();
+ load.fail=false;
+ assert.equal(working.activeObjectId,hostId);
+ assert.equal(edits.state().active?.id,target);
+ assert.equal(value(),1.75);
+ assert.ok(edits.commit());assert.ok(edits.undo());assert.equal(value(),1.5);
+ assert.ok(edits.redo());assert.equal(value(),1.75);
+});
+for(const pending of [false,true])test('Open cannot erase a newer '+(pending?'unfinished':'committed')+' reach edit on its target',async t=>{
+ const {edits,load,working,change,target,value,original}=await reachRoom(t,0);
+ load.intervene=()=>{edits.begin(target);edits.preview({value:1.75});if(!pending)edits.commit();};
+ await assert.rejects(change(),/reach.*changed|edited.*reach/i);
+ assert.equal(working.activeObjectId,original);assert.equal(working.objects.length,3);
+ assert.equal(value(),1.75);
+ if(pending){assert.equal(edits.state().active?.id,target);assert.ok(edits.commit());}
+ assert.ok(edits.undo());assert.equal(value(),1.5);
+ assert.ok(edits.undo());assert.equal(value(),0);
+ assert.ok(edits.redo());assert.equal(value(),1.5);
+ assert.ok(edits.redo());assert.equal(value(),1.75);
+ load.intervene=null;
+ await change();
+ assert.notEqual(working.activeObjectId,original);
+ assert.equal(value(),0);
+});
+
+test('A reach edit made before a queued Open starts loading also wins',async t=>{
+ const {edits,target,change,value}=await reachRoom(t,0);
+ const opening=change();
+ edits.apply(target,{value:1.75});
+ await assert.rejects(opening,/reach.*changed|edited.*reach/i);
+ assert.equal(value(),1.75);
 });

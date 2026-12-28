@@ -60,9 +60,7 @@ export function createWorkingScene() {
     return setGroups(groups.map(group=>({...group,objectIds:group.objectIds.filter(id=>present.has(id))})));
   }
   function select(ids,activeId=ids.at(-1)??null,fields=[]) {
-    const valid=new Set([...objects.map(row=>row.id),...groups.map(group=>'@group:'+group.id),...fields]);
-    if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
-    selection=freezeSelection(checkedSelection(ids,activeId));
+    selection=freezeSelection(checkedSelection(ids,activeId,{scene:api,fields}));
     return selection;
   }
   function pruneSelection({fields=[]}={}) {

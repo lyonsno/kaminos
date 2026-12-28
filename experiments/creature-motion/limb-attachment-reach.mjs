@@ -62,10 +62,20 @@ export function mountLimbAttachmentReach({document,read,invoke,edit}){
  update();return {node,update,dispose(){if(disposed)return;history?.dispose();unsubscribe?.();scrub.dispose();edit?.heatmap(false);disposed=true;input.removeEventListener('input',preview);keep.removeEventListener('change',show);node.remove();}};
 }
 
-export function registerLimbAttachmentReach({edits,runtime,changed=()=>{}}){
+export function registerLimbAttachmentReach({edits,runtime,ownerId,changed=()=>{}}){
  const id='@creature-attachment:'+runtime.group.uuid;
  const check=state=>{const value=checkLimbAttachmentReach(state.value);if(value!==0&&!runtime.read().binding.supported)throw Error('Limb attachment reach requires mapped limb and body bones');return {value};};
- const write=state=>{runtime.setLimbAttachmentReach(state.value);changed();};
- edits?.register(id,{read:()=>({value:runtime.read().binding.limbAttachmentReach}),check,write});
- return {id,edits,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose(){edits?.discard(e=>e.id===id,{preserveUnrelatedActive:true});edits?.unregister(id);}};
+ // Count writes (including Undo and previews), independently of heatmap
+ // visibility. Returning to the same value can still leave new history.
+ let revision=0;
+ const write=state=>{runtime.setLimbAttachmentReach(state.value);revision++;changed();};
+ function guardReplacement(){
+  const start=revision,editing=()=>edits?.state().active?.id===id;
+  const pending=editing();
+  return ()=>{
+   if(pending||editing()||revision!==start)throw Error('Limb attachment reach changed during Open. Your edit is intact. Finish editing and open again to replace this creature.');
+  };
+ }
+ edits?.register(id,{ownerId,read:()=>({value:runtime.read().binding.limbAttachmentReach}),check,write});
+ return {id,edits,guardReplacement,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose(){edits?.discard(e=>e.id===id,{preserveUnrelatedActive:true});edits?.unregister(id);}};
 }
