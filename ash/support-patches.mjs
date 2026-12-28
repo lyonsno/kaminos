@@ -217,7 +217,12 @@ export function createFlumpf({
     if (!Number.isFinite(volume) || volume<=0 || !Number.isInteger(floorLevel) || floorLevel<0 || floorLevel>depth)
       throw Error('Invalid ash deposit');
     const hit = column(x, z, ceiling);
-    if (hit.support === 'footprint') landOnFootprint(hit, {volume, floorLevel});
+    if (hit.support === 'footprint') {
+      const parcel={volume,floorLevel};
+      const parts=splitImpact(hit,parcel);
+      if(parts)settleLandings(parts);
+      else landOnFootprint(hit,parcel);
+    }
     else if (hit.support === 'rail') landOnRail(hit,{volume,floorLevel});
     else add('floor',hit.u,hit.v,volume,floorLevel);
     return hit;
@@ -423,9 +428,18 @@ export function createFlumpf({
     };
   }
 
+  function splitImpact(hit,parcel) {
+    const {surface,cell,x,z}=hit;
+    const parts=surface.impactShares?.(cell,x,z);
+    return parts?.map(({cell,weight,region})=>({
+      hit:{support:'footprint',surface,cell,x,z,region},
+      parcel:{volume:parcel.volume*weight,closed:(parcel.closed??0)*weight,floorLevel:parcel.floorLevel},
+    }));
+  }
+
   function landOnFootprint(hit, parcel, capacity) {
-    const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity);
+    const {surface,cell,x,z}=hit;
+    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity,hit.region);
     const ratio=(parcel.closed??0)/parcel.volume;
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
@@ -495,7 +509,6 @@ export function createFlumpf({
     if (!active()) return 0;
     const pending = [];
     const landings = [];
-    let landed = 0;
     for (const parcel of airborne) {
       if (parcel.glide) {
         glideOnFootprint(parcel, dt, pending, landings);
@@ -510,12 +523,28 @@ export function createFlumpf({
       const y = parcel.y + (parcel.vy + vy) * .5 * dt;
       const hit = vy < 0 ? column(x, z, parcel.y, y) : null;
       if (hit && y <= hit.y) {
-        landings.push({hit, parcel});
+        const parts=hit.support==='footprint' && splitImpact(hit,parcel);
+        if(parts)landings.push(...parts);
+        else landings.push({hit,parcel});
       } else {
         pending.push({...parcel, x, y, z, vy});
       }
     }
     airborne = pending;
+    const landed=settleLandings(landings);
+    for (const surface of footprints) surface.relax((cell,volume,closed,point)=>{
+      settledVolume -= volume+closed;
+      if(point.shed){
+        footprintShedVolume+=volume;
+        airborne.push({x:point.x,z:point.z,y:point.y-1e-7,vx:0,vy:-.08,vz:0,volume,closed,floorLevel:depth});
+      }else startFootprintGlide(surface,cell,point.x,point.z,volume,depth,closed);
+    });
+    relaxSlopes();
+    return landed;
+  }
+
+  function settleLandings(landings) {
+    let landed=0;
     // Every hit saw the same surface. Reserve its share of that clearance
     // before any landing can change the stock here or at the outlet.
     let groups;
@@ -553,14 +582,6 @@ export function createFlumpf({
       const q=airborne[i],cell=q.glide?.cell;
       if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
     }
-    for (const surface of footprints) surface.relax((cell,volume,closed,point)=>{
-      settledVolume -= volume+closed;
-      if(point.shed){
-        footprintShedVolume+=volume;
-        airborne.push({x:point.x,z:point.z,y:point.y-1e-7,vx:0,vy:-.08,vz:0,volume,closed,floorLevel:depth});
-      }else startFootprintGlide(surface,cell,point.x,point.z,volume,depth,closed);
-    });
-    relaxSlopes();
     return landed;
   }
 

@@ -1,3 +1,4 @@
+import {contourAt} from './receiver-contour.mjs';
 import {distributeLanding} from './landing-regions.mjs';
 
 // A partial cell can be missing metal far from a landing. Test only the
@@ -78,7 +79,7 @@ function include(m,u,v,share){
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured,closed,at){
+export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
   const banks=cell.banks??=[];
@@ -98,22 +99,66 @@ export function rememberLanding(cell,u,v,layer,measured,closed,at){
       bank.covUU=bank.covUV=bank.covVV=0;
     }else include(bank,u,v,depth/bank.live);
   }
-  const su=seam(u),sv=seam(v);
-  let core=(1-su)*(1-sv);
-  function join(di,dj,share){
-    if(!share)return;
-    const region=sharedRegion(cell,u,v,di,dj,at);
+  function assign(region,share){
     if(region){cell.hasJoint=true;add(region,share,u,v);}
-    else core+=share;
+    else if(outline(cell))distributeLanding(cell,u+.5,v+.5,(r,w,x,z)=>add(r,w*share,x,z));
+    else add(0,share,u,v);
   }
-  if(su || sv){
-    join(Math.sign(u),0,su*(1-sv));
-    join(0,Math.sign(v),sv*(1-su));
-    join(Math.sign(u),Math.sign(v),su*sv);
-  }
-  if(!core)return;
-  if(outline(cell))distributeLanding(cell,u+.5,v+.5,(r,w,x,z)=>add(r,w*core,x,z));
-  else add(0,core,u,v);
+  if(assigned!==undefined)assign(assigned,1);
+  else eachRegion(cell,u,v,at,assign);
+}
+
+// Near the end of a span return its weight to the continuous local
+// surface as the projected point approaches the lip. If a corner is
+// missing, keep either surviving edge. Favor the closer one at a tie
+// between the two strips.
+function eachRegion(cell,u,v,at,add){
+  const su=seam(u),sv=seam(v);
+  if(!su && !sv)return add(null,1);
+  const di=Math.sign(u),dj=Math.sign(v);
+  const a=su && sharedRegion(cell,u,v,di,0,at);
+  const b=sv && sharedRegion(cell,u,v,0,dj,at);
+  const c=su && sv && sharedRegion(cell,u,v,di,dj,at);
+  const x=a ? su*a.weight : 0,z=b ? sv*b.weight : 0;
+  const corner=c ? su*sv*c.weight : 0;
+  const joint=Math.min(x*z,corner);
+  const scale=joint<1 ? (1-corner)/(1-joint) : 0;
+  const dx=.5-Math.abs(u),dz=.5-Math.abs(v);
+  const sum=dx*dx+dz*dz;
+  const alongU=sum ? dz*dz/sum : .5;
+  if(corner)add(c.region,corner);
+  const wx=scale*(x*(1-z)+(x*z-joint)*alongU);
+  const wz=scale*(z*(1-x)+(x*z-joint)*(1-alongU));
+  if(wx)add(a.region,wx);
+  if(wz)add(b.region,wz);
+  if(scale && x<1 && z<1)add(null,scale*(1-x)*(1-z));
+}
+
+// Split the actual volume before reserving clearance. In the inner
+// half of a strip the stock approaches equal shares on the incident
+// metal. The fractions follow the same regions as the visible crest.
+export function impactShares(cell,x,z,pitch,at){
+  const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
+  if(Math.max(Math.abs(u),Math.abs(v))<=.5-1/128)return;
+  const across=d=>{
+    const t=Math.min(1,128*Math.max(0,.5-Math.abs(d)));
+    return .5*(1-t)*(1-t)*(1+2*t);
+  };
+  const a=across(u),b=across(v),parts=[];
+  eachRegion(cell,u,v,at,(region,share)=>{
+    if(!region){parts.push({cell,weight:share,region});return;}
+    let sum=0;
+    const first=parts.length;
+    for(const [i,j] of region.members){
+      const di=i-cell.i,dj=j-cell.j;
+      const weight=(di ? a : 1-a)*(dj ? b : 1-b);
+      if(!weight)continue;
+      sum+=weight;
+      parts.push({cell:at(i,j),weight,region});
+    }
+    for(let k=first;k<parts.length;k++)parts[k].weight*=share/sum;
+  });
+  if(parts.length>1)return parts;
 }
 
 export const opaqueDepth=.003;
@@ -129,26 +174,26 @@ function seam(offset){
   return t*t*(3-2*t);
 }
 
-// The material stays with the struck cell. Within the transition
-// strip, contributors on either side share a shape. The key names
-// the same edge (or corner) from all incident cells. At cut edges
-// separate the spans between rim crossings.
+// Within the transition strip, contributors on either side
+// share a shape. The key names the same edge or corner from every
+// incident cell and separates the spans between rim crossings.
 function sharedRegion(cell,u,v,di,dj,at){
   const U=cell.i+.5+u,V=cell.j+.5+v;
   const x=cell.i+.5+di*.5,z=cell.j+.5+dj*.5;
   const X=di ? x : U,Z=dj ? z : V;
   if(firstRim(cell,U,V,X-U,Z-V)<=1)return;
-  const owner=at(Math.floor(x),Math.floor(z));
-  if(!owner)return;
   const members=[];
-  let start=0;
+  let start=0,clearance=1/32;
   for(let j=Math.ceil(z)-1;j<=z;j++)for(let i=Math.ceil(x)-1;i<=x;i++){
     const other=at(i,j);
-    if(!other)return;
+    if(!other)continue;
+    if(other.contour && !contourAt(other.contour.triangles,X-i,Z-j))return;
     members.push([i,j]);
     const edges=outline(other);
     if(!edges)continue;
     for(const [a,b,du,dv] of edges){
+      const t=Math.min(1,Math.max(0,((X-a)*du+(Z-b)*dv)/(du*du+dv*dv)));
+      clearance=Math.min(clearance,Math.hypot(X-a-t*du,Z-b-t*dv));
       for(let k=0;k<2;k++){
         const r=a+du*k,s=b+dv*k;
         if((di && r!==x) || (dj && s!==z))continue;
@@ -157,10 +202,13 @@ function sharedRegion(cell,u,v,di,dj,at){
       }
     }
   }
+  if(members.length<(di && dj ? 3 : 2))return;
+  const owner=at(...members[0]);
   const regions=owner.joints??=new Map();
-  const key=(di && dj ? 'corner' : di ? 'x' : 'z')+start;
+  const key=x+'/'+z+'/'+start;
   if(!regions.has(key))regions.set(key,{members,x,z,edgeU:!!di,edgeV:!!dj});
-  return regions.get(key);
+  const t=32*clearance;
+  return {region:regions.get(key),weight:t*t*(3-2*t)};
 }
 
 // Pool central moments in the common frame. Depth and pore stock are
