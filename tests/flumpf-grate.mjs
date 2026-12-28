@@ -278,10 +278,13 @@ test('a second skin across the lip keeps the upper coat and its spill outside me
   const raised=plate(.023,.09,.063,.07,.252);
   const f=field([...plate(0,.105,0,.07),...raised]);
   f.emit({x:.055,y:.27,z:.054,volume:12*dose});
-  let outside=true;
+  let outside=true,release;
   while(f.active()){
     f.advance(.001);
-    for(const p of f.parcels)if(p.z>.063 && p.z<.07)outside &&= p.y>=.252-1e-7;
+    for(const p of f.parcels){
+      if(p.z>.063 && p.z<.07)outside &&= p.y>=.252-1e-7;
+      if(p.glide)release=p.glide.target;
+    }
   }
   let volume=0;
   for(const c of f.footprints[0].occupied())for(const [a,b,d] of c.triangles){
@@ -293,6 +296,7 @@ test('a second skin across the lip keeps the upper coat and its spill outside me
     volume+=area*(y-base);
   }
   assert.ok(outside,'a parcel crossed the higher surface');
+  assert.ok(release.y>=.252-1e-7,'the air-column offset dropped back through the covered rim');
   assert.ok(Math.abs(volume-stock(f).held)<1e-11,'buried space counted as ash');
 });
 

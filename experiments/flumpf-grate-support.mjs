@@ -307,7 +307,7 @@ function overMetal(index,source,start,target){
   }
   // Don't dip down and back up between exposed ridges.
   for(let i=points.length-2;i>=0;i--)points[i].y=Math.max(points[i].y,points[i+1].y);
-  if(target.detached)return {...target,via:points.slice(1)};
+  if(target.detached)return {...target,y:Math.max(target.y,points.at(-1).y),via:points.slice(1)};
   const end=points.at(-1);
   return {...target,y:end.y>target.y+1e-10 ? end.y+1e-6 : target.y,via:points.slice(1,-1)};
 }
