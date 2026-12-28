@@ -1,6 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from '../lib/three.webgpu.js';
+import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
 import {mountSceneWorkerEditor} from '../src/scene-worker-editor-page.mjs';
 
 function fixture(request,options={}){
@@ -142,5 +145,35 @@ test('Shift-clicking a nonactive outliner member preserves the active target',as
   assert.equal(calls[0].op,'scene.select');
   assert.deepEqual(calls[0].input.ids,['a','c']);
   assert.equal(calls[0].input.activeId,'a');
+ }finally{editor.dispose();}
+});
+
+test('the worker outliner toggles the assembly before applying Shift to a child',async()=>{
+ const list=domNode(),doc={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
+ const scene=createWorkingScene();
+ for(const id of ['front','other'])scene.put({id,type:'glb',label:id,object:new THREE.Object3D()});
+ scene.setGroups([{id:'burner',objectIds:['front'],assembly:{kind:'burner',roles:{front:'body'}}}]);
+ const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({
+  objects:scene.objects.map(({id,type,label})=>({id,type,label})),selection:scene.selection,groups:scene.groups,
+ })}};
+ const editorState=createSceneWorkerAuthoring({THREE,ordinary});
+ let ui=editorState.projection();
+ const {editor}=fixture((op,input)=>{
+  ui=editorState.commands[op](input,{assertCurrent(){}}).ui;
+  return {completion:Promise.resolve({output:{ui}})};
+ },{document:doc,readUi:()=>ui});
+ const click=async (id,shiftKey=false)=>{
+  editor.render(ui);list.children.find(row=>row.dataset.sceneObjectId===id).onclick({shiftKey});
+  await new Promise(resolve=>setImmediate(resolve));
+ };
+ try{
+  await click('other');await click('front',true);
+  const both={ids:['other','@group:burner'],activeId:'@group:burner'};
+  assert.deepEqual(ui.selection,both);
+  await click('front',true);assert.deepEqual(ui.selection,{ids:['other'],activeId:'other'});
+  assert.equal(ui.history.undoCount,3);
+  assert.deepEqual(editorState.commands['scene.undo']({}, {assertCurrent(){}}).ui.selection,both);
+  assert.deepEqual(editorState.commands['scene.redo']({}, {assertCurrent(){}}).ui.selection,ui.selection);
+  await click('front');await click('front',true);assert.deepEqual(ui.selection.ids,[]);
  }finally{editor.dispose();}
 });

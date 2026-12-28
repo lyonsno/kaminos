@@ -87,7 +87,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   function preview(patch) {
-    admit();
+    admit(active?.id);
     assertAvailable();
     if (!active) throw new Error('No scene edit is active');
     const pose = check(active.id, { ...get(active.id), ...patch });
@@ -99,7 +99,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   function commit({record = true} = {}) {
     if (!active) return false;
     if (active === settling) throw new Error('Wait for the scene operation to settle');
-    admit();
+    admit(active.id);
     assertAvailable();
     const after = get(active.id);
     const entry = { ...active, after, historyAfter:captureHistory(active.id,after) };
@@ -231,7 +231,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   }
 
   function assertCanRecordApplied(id) {
-    admit();
+    admit(id);
     assertAvailable();
     if (active?.id === id) throw new Error('Finish the active edit on this target first');
     if (!targets.has(id)) throw new Error(`Scene edit target "${id}" is not registered`);

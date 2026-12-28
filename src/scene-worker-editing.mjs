@@ -115,7 +115,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
      if(bindings.length)ordinary.materials.restoreBindings(entry,bindings);
      token=placeSceneDuplicate({scene,source,copyId:entry.id,interactive,previousSelection,select,
       remove:authored.membership.remove,record:authored.membership.recordInsertion,
-      start:complete=>beginPlacement(entry.id,complete)});
+      start:complete=>beginPlacement(entry.id,complete,previousSelection)});
      return;
     }
     select(entry.id);

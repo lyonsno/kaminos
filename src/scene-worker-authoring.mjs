@@ -1,7 +1,6 @@
 import {createSceneEdits,checkedPose,settleScenePlacement} from './scene-edit-session.mjs';
 import {sceneObjectTransformState,applySceneObjectTransformState} from './scene-object-state.mjs';
 import {changeSelection,createSceneSelectionHistory} from './scene-selection.mjs';
-import {assemblySelection} from './scene-assembly.mjs';
 import {pickSceneWorkerObject} from './scene-worker-picking.mjs';
 import {createSceneWorkerEditing} from './scene-worker-editing.mjs';
 
@@ -33,16 +32,16 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
  let placement=null;
  const fieldIds=()=>fields().map(field=>field.id);
  const selection=createSceneSelectionHistory({
-  scene,edits,fields:fieldIds,placingCopy:()=>Boolean(placement?.complete),
+  scene,edits,fields:fieldIds,pendingCopy:()=>placement?.complete?placement:null,
   write({ids,activeId}){
    const apply=()=>scene.select(ids,activeId,fieldIds());
    return workflow?workflow.write(apply):apply();
   },
  });
- function beginPlacement(id,complete=null){
+ function beginPlacement(id,complete=null,previousSelection=null){
   const domain=id==='flame-field'&&domainPlacement;
   edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));
-  placement={id,token:crypto.randomUUID(),generation:scene.generation,complete};
+  placement={id,token:crypto.randomUUID(),generation:scene.generation,complete,previousSelection};
   return placement.token;
  }
  function cancelPlacement(token){
@@ -78,8 +77,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    return reply();
   },
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input,domainGuide});
-   const target=assemblySelection({ids:id?[id]:[],activeId:id},scene.groups).activeId;
-   const selected=!target&&input.extend?scene.selection:changeSelection(scene.selection,target,{extend:input.extend});
+   const selected=!id&&input.extend?scene.selection:changeSelection(scene.selection,id,{extend:input.extend,groups:scene.groups});
    selection.set(selected.ids,selected.activeId);return {...reply(),pickedId:id};},
   'scene.select'({ids,activeId}={},ctx){
    ctx.assertCurrent();

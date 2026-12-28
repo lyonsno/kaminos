@@ -17,7 +17,7 @@ export function survivingSelection(selection,valid) {
 // Only deliberate choices enter the edit stream. Admission, removal and replay
 // write the selection directly as part of the edit that owns them.
 export function createSceneSelectionHistory({
-  scene, edits, fields, write, scope=()=>null, prepare=()=>{}, placingCopy=()=>false,
+  scene, edits, fields, write, scope=()=>null, prepare=()=>{}, pendingCopy=()=>null,
 }) {
   const id='@scene-selection';
   const check=value=>checkedSelection(value.ids,value.activeId);
@@ -34,24 +34,27 @@ export function createSceneSelectionHistory({
     if(next.activeId===current.activeId&&next.ids.length===current.ids.length
       &&next.ids.every((item,i)=>item===current.ids[i]))return current;
 
-    // Canceling a copy may detach it here, or on the worker's subsequent
-    // placement acknowledgement. Never put that temporary ID in history.
-    const interrupted=placingCopy();
+    // The page detaches the copy in prepare. A worker can still be waiting
+    // for cancellation. In both cases record the choice between live targets.
     prepare(next);
-    if(interrupted){restore(next);return read();}
-    // A pick is complete immediately, even if the previous transform
-    // still awaits its cancellation acknowledgement from the page.
+    const copy=pendingCopy(), live=available();
+    if(copy)live.delete(copy.id);
+    const prior=read();
+    const before=copy && prior.activeId===copy.id ? copy.previousSelection : prior;
+    const after=survivingSelection(next,live);
     edits.assertCanRecordApplied(id);
-    write(next);
-    edits.recordApplied(id,current,next,next.ids.length?'Change selection':'Clear selection');
-    return next;
+    write(after);
+    edits.recordApplied(id,survivingSelection(before,live),after,after.ids.length?'Change selection':'Clear selection');
+    return after;
   }
   return {set};
 }
 
-export function changeSelection(previous,id,{extend=false}={}) {
+export function changeSelection(previous,id,{extend=false,groups=[],scope=null}={}) {
   previous=checkedSelection(previous.ids,previous.activeId);
   if(!id)return checkedSelection([]);
+  // A click on a member toggles its assembly outside assembly editing.
+  id=assemblySelection({ids:[id],activeId:id},groups,scope).activeId;
   if(!extend)return checkedSelection([id],id);
   if(previous.ids.includes(id)){
     const ids=previous.ids.filter(item=>item!==id);

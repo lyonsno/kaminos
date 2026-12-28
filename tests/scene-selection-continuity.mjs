@@ -13,7 +13,7 @@ function context(){
   updateSelectionFeedback(){},renderSceneObjectList(){},updateTransformInspector(){},refreshFlameDomainPreview(){},flameDomainEditObject:()=>({}),authoringWorkspace:{setContext(){}},setInfo(){},document:{getElementById:()=>({classList:{remove(){}}})},transformPreferences:{orientation:'world'},
   selectedSceneObjectEntry:()=>c.sceneObjects.find(o=>o.id===c.activeSceneObjectId),selectedSceneGroupEntry:()=>null,selectionTransformProxy:()=>({}),sceneSelectionMembers:()=>c.sceneSelection.ids.filter(id=>!id.endsWith('-field')),window:{_kaminosDirty(){}}
  };
- c.scenePlacementTools={selectionChanged(){},placingCopy:()=>false,edits:createSceneEdits({read(){},write(){}})};
+ c.scenePlacementTools={selectionChanged(){},edits:createSceneEdits({read(){},write(){}})};
  sceneContext(c);
  for(const name of ['setSceneSelection','readSceneSelection','setActiveSceneObject','clearActiveSceneObjectSelection'])vm.runInContext(grab(name),c);
  const a=html.indexOf('window.selectSceneObject = function'),b=html.indexOf('\n};',a)+3;vm.runInContext(html.slice(a,b),c);
@@ -69,13 +69,15 @@ test('sole Fire selection replaces an inherited rotation gizmo with supported tr
  c.setSceneSelection(['flame-field']);assert.equal(mode,'translate');
 });
 
-test('interrupting a temporary copy keeps only the surviving selection and spends no history',()=>{
+for(const ids of [['flame-field','mesh'],['mesh','flame-field']])test('interrupting a copy records the surviving choice with '+ids.at(-1)+' active',()=>{
  const c=context();
- c.scenePlacementTools.placingCopy=()=>true;
  c.scenePlacementTools.selectionChanged=()=>{c.workingScene.forget('mesh');c.workingScene.select(['source']);};
  vm.runInContext(grab('setupSelectionHistory'),c);c.setupSelectionHistory();
- c.sceneSelectionHistory.set(['flame-field','mesh'],'mesh');
+ c.sceneSelectionHistory.set(ids,ids.at(-1));
  assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field']);
  assert.equal(c.readSceneSelection().activeId,'flame-field');
- assert.equal(c.scenePlacementTools.edits.state().undoCount,0);
+ const {edits}=c.scenePlacementTools;
+ assert.equal(edits.state().undoCount,1);
+ edits.undo();assert.deepEqual(Array.from(c.readSceneSelection().ids),['source']);
+ edits.redo();assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field']);
 });

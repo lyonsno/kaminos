@@ -7045,8 +7045,7 @@ function setActiveSceneObject(id,options={}) {
   if(id==='flame-field'||id==='water-field'){const next=changeSelection(workingScene.selection,id,options);return setSceneSelection(next.ids,next.activeId);}
   if(!workingScene.objects.some(o=>o.id===id)){clearActiveSceneObjectSelection();return;}
   if(splatCorrectionMode&&splatCorrectionMode.objectId!==id)exitSplatCorrectionMode({revert:false,silent:true});
-  const target=assemblySelection({ids:[id],activeId:id},workingScene.groups,assemblyEditing?.scope()).activeId;
-  const next=changeSelection(workingScene.selection,target,options);return setSceneSelection(next.ids,next.activeId);
+  const next=changeSelection(workingScene.selection,id,{...options,groups:workingScene.groups,scope:assemblyEditing?.scope()});return setSceneSelection(next.ids,next.activeId);
 }
 function setActiveSceneGroup(id,options={}) {
   window.kaminosPendingSurfacePick=null;
@@ -7401,8 +7400,7 @@ window.selectSceneField=function(id,options={}) {
 };
 
 window.selectSceneObject = function(id,options={}) {
-  id=assemblySelection({ids:[id],activeId:id},workingScene.groups,assemblyEditing?.scope()).activeId;
-  const next=changeSelection(workingScene.selection,id,options);
+  const next=changeSelection(workingScene.selection,id,{...options,groups:workingScene.groups,scope:assemblyEditing?.scope()});
   if(sceneSelectionHistory)sceneSelectionHistory.set(next.ids,next.activeId);else setActiveSceneObject(id,options);
   if (currentMesh && !workingScene.activeFieldId) {
     const entry = workingScene.objects.find(obj => obj.id === workingScene.activeObjectId);
@@ -11427,7 +11425,17 @@ async function initScene() {
     object: id => sceneComponents?.resolve(id)?.object??(id==='@water-domain'?waterDomainEditObject():id==='@flame-domain'?flameDomainEditObject():id==='@selection-transform'?selectionTransformProxy():id?.startsWith('@group:') ? groupProxy(workingScene.groups.find(group=>`@group:${group.id}`===id)) : workingScene.objects.find(item => item.id === id)?.object),
     refresh: () => { updateTransformInspector(); markDirty(); },
     allowed: () => !viewPie?.state() && !greenroomPreviewIsActive() && !splatCorrectionMode && !polyEdit?.active(),
-    busy: () => authoringBusy||sceneLightingPreparation?.state().compiling||sceneDocument.state().phase==='applying',
+    busy: target => {
+      if(authoringBusy||sceneDocument.state().phase==='applying')return true;
+      const lighting=sceneLightingPreparation?.state();
+      if(!lighting?.compiling)return false;
+      // Mounting a copy starts live lighting preparation. Let its existing
+      // gesture and history finish, while new edits and exclusive holds wait.
+      if(lighting.held||!target)return true;
+      if(target==='@scene-selection')return false;
+      const light=selectedSceneObjectEntry();
+      return light?.type!=='light'||(target!==light.id&&target!==sceneMembershipTargetId(light.id));
+    },
     viewHeld: () => vantageCaptureHeld ? 'The agent sub is taking a picture' : null,
     frameSelected: window.kaminosFrameSelected,
     captureContext: id => id==='@flame-domain'?flameDomainFollowSource:id==='@selection-transform'||id === FLAME_EMITTER_ID || id?.startsWith('@group:') || id?.startsWith('@assembly:') ? [...flameDomainTranslation] : null,
@@ -24823,7 +24831,7 @@ function addSceneSpotLight() {
   mountSceneSpotLight({id,type:'light',source:'kaminos:scene-spot-light',label:'Spot light',fileName:'Spot light',createdAt:new Date().toISOString(),
     transform:{position:controls.target.clone().add(new THREE.Vector3(2,2,2)).toArray(),rotation:[-.6,.7,0],scale:[1,1,1]},
     light:{kind:'spot',enabled:true,color:'#ffffff',intensity:30,angle:30,penumbra:.3,aimDistance:3}});
-  recordSceneObjectInsertion(id);setActiveSceneObject(id);return id;
+  setActiveSceneObject(id);recordSceneObjectInsertion(id);return id;
 }
 function canDuplicateObject(entry){return !!entry&&['glb','light',CAMERA_TYPE,PROCEDURAL_MESH_TYPE,LOCAL_LIQUID_EMITTER_TYPE,FLAME_EMITTER_TYPE,ASH_SOURCE_TYPE].includes(entry.type);}
 function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
@@ -25506,7 +25514,7 @@ function selectedRootIds(){return selectionTransformRoots(workingScene.selection
 function setupSelectionHistory(){
   sceneSelectionHistory=createSceneSelectionHistory({
     scene:workingScene,edits:scenePlacementTools.edits,fields:sceneSelectionFieldIds,
-    scope:()=>assemblyEditing?.scope(),placingCopy:()=>scenePlacementTools.placingCopy(),
+    scope:()=>assemblyEditing?.scope(),
     prepare(next){
       if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
       if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});

@@ -54,9 +54,9 @@ export function installScenePlacementTools({
     if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
   const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
-    changed: () => { refresh(); draw(); }, admit: () => {
+    changed: () => { refresh(); draw(); }, admit: target => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
-    if (busy()) throw new Error('Wait for the current authoring action before editing placement');
+    if (busy(target)) throw new Error('Wait for the current authoring action before editing placement');
   } });
   const state = () => ({
     ...edits.state(), gizmoEditing, gizmoDragging: gizmo?.dragging, gizmoVisible: gizmo?.getHelper().visible,
@@ -383,7 +383,6 @@ export function installScenePlacementTools({
   }
   return {
     edits, state, start, finish, selectionChanged, draw,
-    placingCopy: () => Boolean(modal?.completed),
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),

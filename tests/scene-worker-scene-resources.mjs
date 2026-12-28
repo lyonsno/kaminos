@@ -749,7 +749,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
    const ids=copyLast?[field,objectId]:[objectId,field];
    command('select',{ids,activeId:ids.at(-1)});
    const {ui}=command('placement',{phase:'cancel',id:objectId,token});
-   assert.deepEqual(ui.history,original.history);
+   assert.deepEqual(ui.history,{...original.history,undoCount:original.history.undoCount+1,redoCount:0});
    assert.deepEqual(ui.objects,original.objects);
    const target=ui.selection.activeId;
    const before=[...ui.fields,...ui.objects].find(row=>row.id===target).transform;
@@ -757,6 +757,9 @@ test('worker starts shared sources in a blank document, without replacing the sc
    assert.equal(move.ui.history.active.id,'@flame-domain');
    command('placement',{phase:'cancel',id:target,token:move.token});
    assert.deepEqual(ui.selection,selected.selection);
+   const back=(await call('undo')).ui;
+   assert.deepEqual(back.selection,original.selection);assert.deepEqual(back.objects,original.objects);
+   assert.deepEqual((await call('redo')).ui.selection,selected.selection);
   }
   for(const id of [cube.objectId,fire.objectId]){
    const original=choose(id);
@@ -764,7 +767,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
    choose(field);
    const {ui}=command('placement',{phase:'cancel',id:objectId,token});
    assert.deepEqual(ui.selection,selected.selection);
-   assert.deepEqual(ui.history,original.history);assert.deepEqual(ui.objects,original.objects);
+   assert.deepEqual(ui.history,{...original.history,undoCount:original.history.undoCount+1,redoCount:0});assert.deepEqual(ui.objects,original.objects);
   }
   choose(fire.objectId);
   const extra=await add('flame-emitter');assert.notEqual(extra.objectId,fire.objectId);
@@ -862,7 +865,9 @@ for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared 
   const selected=command('select',{ids:[field],activeId:field});
   const canceled=command('placement',{phase:'cancel',id:objectId,token});
   assert.equal(canceled.selection.activeId,field);assert.deepEqual(canceled.selection,selected.selection);
-  assert.deepEqual(canceled.history,original.history);assert.deepEqual(check(f,1),one);
+  assert.deepEqual(canceled.history,{...original.history,undoCount:original.history.undoCount+1});assert.deepEqual(check(f,1),one);
+  assert.deepEqual((await call('undo')).ui.selection,original.selection);
+  assert.deepEqual((await call('redo')).ui.selection,selected.selection);
   await call('duplicate',{id:original.selection.activeId});
   assert.equal((await call('undo')).ui.selection.activeId,field);
   assert.deepEqual(check(f,1),one);
@@ -1058,12 +1063,22 @@ test('Duplicate cannot strand a copy on failed acknowledgement or overwrite a ne
   const canceled=fg('placement',{phase:'cancel',id:objectId,token});
   assert.deepEqual(canceled.objects.map(o=>o.id),[other,id]);
   assert.equal(canceled.selection.activeId,other);
-  assert.deepEqual(canceled.history,original.history);
+  const undoChoice=(await call('undo')).ui;
+  assert.deepEqual(undoChoice.objects,original.objects);
+  assert.deepEqual(undoChoice.selection,original.selection);
+  assert.deepEqual(canceled.history,{...original.history,undoCount:original.history.undoCount+1});
+  const same=await call('duplicate',{id,interactive:true});
+  fg('select',{ids:[id]});
+  const unchanged=fg('placement',{phase:'cancel',id:same.objectId,token:same.token});
+  assert.deepEqual(unchanged.history,undoChoice.history,'choosing the original preserves Redo');
+  assert.deepEqual((await call('redo')).ui.selection,canceled.selection);
   const copy=await call('duplicate',{id:other,interactive:true});
   fg('select',{ids:[]});
   const cleared=fg('placement',{phase:'cancel',id:copy.objectId,token:copy.token});
   assert.deepEqual(cleared.selection,{ids:[],activeId:null});
-  assert.deepEqual(cleared.history,original.history);
+  assert.deepEqual(cleared.history,{...canceled.history,undoCount:canceled.history.undoCount+1});
+  assert.deepEqual((await call('undo')).ui.selection,canceled.selection);
+  assert.deepEqual((await call('redo')).ui.selection,cleared.selection);
  }finally{await f.shell.retire(f.ctx);}
 });
 
