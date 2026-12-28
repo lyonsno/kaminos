@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from '../src/scene-persistence-core.js';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {visualWork} from './visual-work.mjs';
 const [origin,out,source]=process.argv.slice(2);if(!origin||!out||!source)throw Error('Usage: node tools/surface-splat-authoring-witness.mjs ORIGIN OUT ASSET_URL');

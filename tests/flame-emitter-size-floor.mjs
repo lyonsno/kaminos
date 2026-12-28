@@ -20,7 +20,7 @@ test('zero radius or zero scale stops new supply without changing authored enabl
 });
 
 import {createSceneEdits,transformPose} from '../src/scene-edit-session.mjs';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {portableFlamePreset,flamePresetForLocalControls} from '../src/flame-authoring.mjs';
 test('a clamped gesture keeps its baseline for regrowth, cancel and history',()=>{
  let current=pose(1);const edits=createSceneEdits({read:()=>current,write:(_id,next)=>{current=normalizeFlameEmitterPose(next);}});

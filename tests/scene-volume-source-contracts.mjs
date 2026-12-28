@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /sceneVolumeSourceField/, 'volume runtime must expose raw same-state source coefficients');
 const {createSceneVolumeSource, SCENE_VOLUME_SOURCE_WGSL, integrateSceneMediumSegment} = await import('../src/scene-volume-source.mjs');
 const sourceContract = await import('../src/scene-volume-source.mjs');

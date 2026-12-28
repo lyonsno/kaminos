@@ -1,11 +1,11 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const runtimeSource=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const runtimeSource=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const fluidLayout=runtimeSource.split("label: 'kaminos fluid bind group layout',")[1].split("state.gpuInitStage = 'fluid-layout-created'")[0];
 const fluidBindings=[...fluidLayout.matchAll(/binding:\s*(\d+)/g)].map(m=>Number(m[1]));
 assert.equal(new Set(fluidBindings).size,fluidBindings.length,'Composed fluid layout assigns a unique binding to every resource');
-import {pressureResidualProbeDisposition} from '../volume-core.js';
+import {pressureResidualProbeDisposition} from '../src/volume-core.js';
 import {flamePropertyApplies} from '../src/flame-authoring.mjs';
 assert.equal(pressureResidualProbeDisposition({independentVelocity:true}),'unavailable','Shared-grid residual is unavailable during independent velocity');
 assert.equal(pressureResidualProbeDisposition({independentVelocity:true,mapPending:true}),'unavailable','Pending old map cannot restore a shared-grid residual');
@@ -22,7 +22,7 @@ const saved=Object.fromEntries(['document','window','requestAnimationFrame','can
 try {
  globalThis.document=stub();globalThis.window=stub();globalThis.requestAnimationFrame=()=>0;globalThis.cancelAnimationFrame=()=>{};
  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
- const {createKaminosVolumePrototype}=await import('../volume-core.js');
+ const {createKaminosVolumePrototype}=await import('../src/volume-core.js');
  for(const fineVelocity of [0,16]){
   const sim=createKaminosVolumePrototype({THREE:stub(),viewport:stub(),camera:stub(),controls:stub(),getControls:()=>({resolution:32,fineVelocity}),onStatus(){}});
   try {

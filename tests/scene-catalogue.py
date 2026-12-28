@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scene_catalogue import SceneCatalogue
+from server.scene_catalogue import SceneCatalogue
 
 with TemporaryDirectory() as directory:
     root=Path(directory).resolve(); scenes=root/'scenes'; scenes.mkdir()

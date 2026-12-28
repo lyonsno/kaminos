@@ -24,5 +24,5 @@ test('loading the worker editor on the page leaves GPU flame implementation in t
   });
   const inputs = Object.keys(result.metafile.inputs);
   assert.ok(inputs.includes('src/scene-worker-page-entry.mjs'), 'exercise the worker editor entry');
-  assert.deepEqual(inputs.filter(path => ['volume-core.js','src/volume-world-smoke.mjs'].includes(path)), []);
+  assert.deepEqual(inputs.filter(path => ['src/volume-core.js','src/volume-world-smoke.mjs'].includes(path)), []);
 });

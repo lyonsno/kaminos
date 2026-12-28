@@ -291,7 +291,7 @@ test('KMA-01: a refused mesh request after a finished SF3D run keeps the kiln wi
 
 test('KMA-02: with no optional host requirements the shared device is still acquired',async()=>{
  const {sharedDeviceHostRequirements}=module;assert.equal(typeof sharedDeviceHostRequirements,'function');
- const {requestKaminosSharedWebGpuDevice}=await import('../volume-core.js');
+ const {requestKaminosSharedWebGpuDevice}=await import('../src/volume-core.js');
  const limits={maxBufferSize:2**31,maxStorageBufferBindingSize:2**31,maxStorageBuffersPerShaderStage:16,maxStorageBuffersInFragmentStage:8,maxStorageBuffersInVertexStage:8,maxComputeWorkgroupStorageSize:32768};
  const features=new Set(['timestamp-query']);let requests=0;
  const adapter={features,limits,requestDevice:async d=>{requests++;return {features:new Set(d.requiredFeatures||[]),limits:{...limits},queue:{},destroy(){},lost:new Promise(()=>{})};}};

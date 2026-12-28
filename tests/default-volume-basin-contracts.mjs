@@ -9,7 +9,7 @@ import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-
 // The page and the volume witness both derive the default from that one file.
 const artifactUrl = new URL('../artifacts/default-basin/cheap-blast-furnace.json', import.meta.url);
 const artifact = JSON.parse(readFileSync(artifactUrl, 'utf8'));
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 
@@ -45,7 +45,7 @@ const setCalls = new Map();
 let sceneApplied = null;
 const context = vm.createContext({
   DEFAULT_VOLUME_SMOKE_BASIN_URL: './artifacts/default-basin/cheap-blast-furnace.json',
-  fetch: async url => ({ ok: [ './artifacts/default-basin/cheap-blast-furnace.json', '/volume-settings-preset-schema-v2.json' ].includes(url), json: async () => url === '/volume-settings-preset-schema-v2.json' ? schema : artifact, status: 200 }),
+  fetch: async url => ({ ok: [ './artifacts/default-basin/cheap-blast-furnace.json', '/schemas/volume-settings-preset-schema-v2.json' ].includes(url), json: async () => url === '/schemas/volume-settings-preset-schema-v2.json' ? schema : artifact, status: 200 }),
   migrateRetiredVolumeSettingsPresetDocument,
   document: { getElementById: id => html.includes(`id="${id}"`) ? {} : null },
   setVolumeControlValue: (id, value) => setCalls.set(id, value),

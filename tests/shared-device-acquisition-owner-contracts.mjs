@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {requestKaminosSharedWebGpuDevice} from '../volume-core.js';
+import {requestKaminosSharedWebGpuDevice} from '../src/volume-core.js';
 
 // This executes the actual host acquisition seam. The fake device establishes
 // caller policy and ordering only, not native memory capacity/conformance.

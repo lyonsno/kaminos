@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
-const viewer = readFileSync(join(root, 'volume-held-field-viewer.html'), 'utf8');
+const viewer = readFileSync(join(root, 'pages/volume-held-field-viewer.html'), 'utf8');
 
 assert.match(viewer, /kaminos\.volume\.held-field-viewer\.v0/, 'viewer exposes a stable route identity');
 assert.match(viewer, /params\.get\('manifest'\)/, 'viewer requires an explicit manifest route');

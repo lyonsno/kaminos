@@ -12,8 +12,8 @@ import { test } from 'node:test';
 // (mean vertical velocity, heat, smoke per height slab) joins the residual probe
 // so "vertical velocity grows with height" can be read as a curve.
 
-const core = await import('../volume-core.js');
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = await import('../src/volume-core.js');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 function wgslFunction(name) {

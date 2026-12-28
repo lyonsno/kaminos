@@ -1,81 +1,81 @@
 import {defaultPressureIterationsForScene, normalizePressureIterationCount, resolvePressureSolverConfig,
-  PRESSURE_SOLVER_CONVERGED, PRESSURE_SOLVER_IDENTITY} from './src/volume-pressure-solver-config.mjs';
+  PRESSURE_SOLVER_CONVERGED, PRESSURE_SOLVER_IDENTITY} from './volume-pressure-solver-config.mjs';
 export {resolvePressureSolverConfig, PRESSURE_SOLVER_LEGACY, PRESSURE_SOLVER_CONVERGED,
   PRESSURE_SOLVER_CONVERGED_OPEN_TOP, PRESSURE_SOLVER_IDENTITY, PRESSURE_SOLVER_SOR_OMEGA,
-  PRESSURE_SOLVER_DEFAULT_SWEEPS, PRESSURE_SOLVER_MAX_SWEEPS} from './src/volume-pressure-solver-config.mjs';
-import {createBrowserVolumeSurface} from './src/volume-runtime-surface.mjs';
-import {checkedParticleInspectionView,particleInspectionProjection} from './src/volume-particle-inspection.mjs';
-import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './src/volume-ambient-boundary.mjs';
-import {immersedSourceIntegerBounds} from './src/volume-immersed-source-geometry-gpu.mjs';
-import {createGPUImmersedCollection} from './src/volume-immersed-source-gpu.mjs';
-import {createGPUImmersedWorldSources} from './src/volume-immersed-world-source-gpu.mjs';
-import {createDeferredPipelines} from './src/deferred-pipelines.mjs';
-import {createOpticalParticles,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation} from './src/volume-optical-particles.mjs';
-import {createResidentVolume,residentVolumeSettings,residentVolumeProfilePasses} from './src/particle-resident-volume.mjs';
-import {createSplitIntegral,splitIntegralSettings,SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from './src/volume-split-integral.mjs';
-import {EMPTY_SPACE_WGSL} from './src/volume-empty-space.mjs';
-import {resolveWorldCalibration,calibrationSignature,calibrationWaveletLattice,WORLD_CALIBRATION_WGSL,resolveSimulationLevers} from './src/volume-world-calibration.mjs';
-import {WORLD_RENDER_WGSL,createWorldRenderField} from './src/volume-world-render.mjs';
-import {sourceCoverageBounds} from './src/volume-fine-coverage.mjs';
-import {checkedWorldFrame} from './src/volume-world-frame.mjs';
-import {validateAllocation} from './src/volume-material-hierarchy.mjs';
-import {gridTuningPlan} from './src/volume-grid-tuning.mjs';
-import {TRANSFER_GEOMETRY_WGSL} from './src/volume-grid-transfer.mjs';
-import {IMMERSED_COLLECTION_WGSL,IMMERSED_SINGLE_SOURCE_WGSL} from './src/volume-immersed-source-collection-wgsl.mjs';
-import {checkedImmersedSources,createRuntimeImmersedSourceCache,IMMERSED_COLLECTION_IDENTITY} from './src/volume-immersed-source-collection.mjs';
-export {compileImmersedSourceCollection} from './src/volume-immersed-source-collection.mjs';
-import { FIRE_EMISSION_EXTENT_WGSL } from './src/fire-emission-extent.mjs';
-import { PHYSICAL_COLOR_WGSL, PHYSICAL_COLOR_UNIFORM_FLOATS, THERMAL_LUT, THERMAL_LUT_COUNT, EMISSIVE_UNIFORM_OFFSET } from './src/volume-physical-color.mjs';
-import { createWorldSmoke, worldSmokeMapping } from './src/volume-world-smoke.mjs';
-import { resolveWorldRegions } from './src/volume-region-controls.mjs';
-import { fineGridPlan, createFineVelocityGrid } from './src/volume-fine-grid.mjs';
-import { WORLD_SMOKE_OPTICS_WGSL } from './src/volume-world-smoke-optics.mjs';
-import { createGpuSceneSolidProducer } from './src/scene-solid-gpu.mjs';
-import { AGX_WGSL } from './src/volume-agx.mjs';
-import { pressureResolutionPlan, createPressureTransfer, pressureProfileWindows, worldProfileWindows } from './src/volume-pressure-resolution.mjs';
-import { createOpenBoundary } from './src/volume-open-boundary.mjs';
-import { RAY_START_WGSL, createRayStartTexture } from './src/volume-ray-start.mjs';
-import { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL, FLAME_GUIDANCE_WGSL } from './src/volume-raymarch-sampling.mjs';
-import { OPTICAL_TRACE_IDENTITY, traceChunkPlan, validateTraceRows, createOpticalCaptureOwner, createOpticalTraceBuffers } from './src/volume-optical-trace.mjs';
-import { raymarchAdaptivity, emptySpaceThreshold, opticalSteppingConfig, resolveOpticalStepping, OPTICAL_STEPPING_WGSL } from './src/volume-optical-native.mjs';
-import { createRayStepTelemetry } from './src/volume-ray-step-telemetry.mjs';
-import {integralGuideDisplaySettings} from './src/volume-integral-guide-display.mjs';
-import {createIntegralReconstruction,integralReconstructionSettings} from './src/volume-integral-reconstruction.mjs';
-import {particleFieldPlan} from './src/volume-particle-field.mjs';
-import {liveCohortProfilePasses} from './src/volume-particle-live-cohort.mjs';
-import {createParticleTiming} from './src/volume-particle-timing.mjs';
-import {createParticleCaptureClock} from './src/volume-particle-work.mjs';
-import {reconstructionSourceChanges} from './src/volume-reconstruction-pause.mjs';
-import {particleResourceBudget,particleSourceEnvelope,particleAcquisitionData} from './src/volume-particle-acquisition.mjs';
-import { createRayAllocationHistory, rayHistorySettings, HISTORY_ALLOCATION_WGSL } from './src/volume-history-allocation.mjs';
-import { frameCadenceSummary } from './src/volume-frame-timing.mjs';
-import { applyPreviewQualityCaps } from './src/preview-quality.mjs';
-import { REACTANT_COMBUSTION_WGSL, REACTANT_COMBUSTION_UNIFORM_FLOATS, REACTANT_COMBUSTION_IDENTITY, REACTANT_MODEL, resolveReactantCombustionConfig, reactantCombustionUniformValues } from './src/volume-reactant-combustion.mjs';
-import { buildInflowCoverageMap, normalizeInflowApertureSpec, INFLOW_APERTURE_PATTERNS, INFLOW_APERTURE_RETIRED_PATTERNS } from './src/volume-inflow-aperture.mjs';
-import { InletPerturbationField, StochasticSignalSet, resolveInletDynamicsConfig, inletDynamicsTauSteps, INLET_TURBULENCE_CORRELATION_SECONDS } from './src/volume-inlet-perturbation.mjs';
+  PRESSURE_SOLVER_DEFAULT_SWEEPS, PRESSURE_SOLVER_MAX_SWEEPS} from './volume-pressure-solver-config.mjs';
+import {createBrowserVolumeSurface} from './volume-runtime-surface.mjs';
+import {checkedParticleInspectionView,particleInspectionProjection} from './volume-particle-inspection.mjs';
+import {ambientBoundarySettings,resolveAmbientBoundary,ambientBoundaryControlPatch,AMBIENT_BOUNDARY_KEYS} from './volume-ambient-boundary.mjs';
+import {immersedSourceIntegerBounds} from './volume-immersed-source-geometry-gpu.mjs';
+import {createGPUImmersedCollection} from './volume-immersed-source-gpu.mjs';
+import {createGPUImmersedWorldSources} from './volume-immersed-world-source-gpu.mjs';
+import {createDeferredPipelines} from './deferred-pipelines.mjs';
+import {createOpticalParticles,showingSeedNeighbors,opticalParticleSettings,particleReactionFromSimulation} from './volume-optical-particles.mjs';
+import {createResidentVolume,residentVolumeSettings,residentVolumeProfilePasses} from './particle-resident-volume.mjs';
+import {createSplitIntegral,splitIntegralSettings,SPLIT_OPTICAL_OFF_WGSL,splitOpticalShader} from './volume-split-integral.mjs';
+import {EMPTY_SPACE_WGSL} from './volume-empty-space.mjs';
+import {resolveWorldCalibration,calibrationSignature,calibrationWaveletLattice,WORLD_CALIBRATION_WGSL,resolveSimulationLevers} from './volume-world-calibration.mjs';
+import {WORLD_RENDER_WGSL,createWorldRenderField} from './volume-world-render.mjs';
+import {sourceCoverageBounds} from './volume-fine-coverage.mjs';
+import {checkedWorldFrame} from './volume-world-frame.mjs';
+import {validateAllocation} from './volume-material-hierarchy.mjs';
+import {gridTuningPlan} from './volume-grid-tuning.mjs';
+import {TRANSFER_GEOMETRY_WGSL} from './volume-grid-transfer.mjs';
+import {IMMERSED_COLLECTION_WGSL,IMMERSED_SINGLE_SOURCE_WGSL} from './volume-immersed-source-collection-wgsl.mjs';
+import {checkedImmersedSources,createRuntimeImmersedSourceCache,IMMERSED_COLLECTION_IDENTITY} from './volume-immersed-source-collection.mjs';
+export {compileImmersedSourceCollection} from './volume-immersed-source-collection.mjs';
+import { FIRE_EMISSION_EXTENT_WGSL } from './fire-emission-extent.mjs';
+import { PHYSICAL_COLOR_WGSL, PHYSICAL_COLOR_UNIFORM_FLOATS, THERMAL_LUT, THERMAL_LUT_COUNT, EMISSIVE_UNIFORM_OFFSET } from './volume-physical-color.mjs';
+import { createWorldSmoke, worldSmokeMapping } from './volume-world-smoke.mjs';
+import { resolveWorldRegions } from './volume-region-controls.mjs';
+import { fineGridPlan, createFineVelocityGrid } from './volume-fine-grid.mjs';
+import { WORLD_SMOKE_OPTICS_WGSL } from './volume-world-smoke-optics.mjs';
+import { createGpuSceneSolidProducer } from './scene-solid-gpu.mjs';
+import { AGX_WGSL } from './volume-agx.mjs';
+import { pressureResolutionPlan, createPressureTransfer, pressureProfileWindows, worldProfileWindows } from './volume-pressure-resolution.mjs';
+import { createOpenBoundary } from './volume-open-boundary.mjs';
+import { RAY_START_WGSL, createRayStartTexture } from './volume-ray-start.mjs';
+import { leanEmissiveRaymarchAdmission, RAYMARCH_NEIGHBORHOOD_WGSL, FLAME_GUIDANCE_WGSL } from './volume-raymarch-sampling.mjs';
+import { OPTICAL_TRACE_IDENTITY, traceChunkPlan, validateTraceRows, createOpticalCaptureOwner, createOpticalTraceBuffers } from './volume-optical-trace.mjs';
+import { raymarchAdaptivity, emptySpaceThreshold, opticalSteppingConfig, resolveOpticalStepping, OPTICAL_STEPPING_WGSL } from './volume-optical-native.mjs';
+import { createRayStepTelemetry } from './volume-ray-step-telemetry.mjs';
+import {integralGuideDisplaySettings} from './volume-integral-guide-display.mjs';
+import {createIntegralReconstruction,integralReconstructionSettings} from './volume-integral-reconstruction.mjs';
+import {particleFieldPlan} from './volume-particle-field.mjs';
+import {liveCohortProfilePasses} from './volume-particle-live-cohort.mjs';
+import {createParticleTiming} from './volume-particle-timing.mjs';
+import {createParticleCaptureClock} from './volume-particle-work.mjs';
+import {reconstructionSourceChanges} from './volume-reconstruction-pause.mjs';
+import {particleResourceBudget,particleSourceEnvelope,particleAcquisitionData} from './volume-particle-acquisition.mjs';
+import { createRayAllocationHistory, rayHistorySettings, HISTORY_ALLOCATION_WGSL } from './volume-history-allocation.mjs';
+import { frameCadenceSummary } from './volume-frame-timing.mjs';
+import { applyPreviewQualityCaps } from './preview-quality.mjs';
+import { REACTANT_COMBUSTION_WGSL, REACTANT_COMBUSTION_UNIFORM_FLOATS, REACTANT_COMBUSTION_IDENTITY, REACTANT_MODEL, resolveReactantCombustionConfig, reactantCombustionUniformValues } from './volume-reactant-combustion.mjs';
+import { buildInflowCoverageMap, normalizeInflowApertureSpec, INFLOW_APERTURE_PATTERNS, INFLOW_APERTURE_RETIRED_PATTERNS } from './volume-inflow-aperture.mjs';
+import { InletPerturbationField, StochasticSignalSet, resolveInletDynamicsConfig, inletDynamicsTauSteps, INLET_TURBULENCE_CORRELATION_SECONDS } from './volume-inlet-perturbation.mjs';
 import {
   detailForceContributionMask,
   detailForceContributionReceipt,
-} from './src/volume-detail-force-isolation.mjs';
-import { validateOrdinarySceneDepth } from './src/volume-ordinary-scene-depth.mjs';
-import { countEmitterChemicalSupport, packSolidTextureRows, voxelizeTriangleSolid, createSceneSolidGeometryCache } from './src/volume-scene-solid.mjs';
-import {followingDomainShift} from './src/moving-volume.mjs';
-import {createMovingVolumeGpu} from './src/moving-volume-gpu.mjs';
-import {atmosphereSettings} from './ash/atmosphere-plan.mjs';
-import {createDomainRemap} from './src/volume-domain-remap.mjs';
-import { EMISSIVE_TRANSPORT_WGSL, SCENE_SOURCE_GRID, cameraWhiteBalance } from './src/volume-emissive-transport.mjs';
-import { DISPLAY_RECONSTRUCTION_WGSL, createDisplayReconstruction, resolveDisplayReconstruction, displayPreparationTiming } from './src/volume-display-reconstruction.mjs';
-export { resolveDisplayReconstruction } from './src/volume-display-reconstruction.mjs';
-import { SOOT_BURNOUT_WGSL, resolvePhysicsAppearance, physicsAppearanceUniformValues } from './src/volume-physics-appearance.mjs';
-import { WAVELET_TURBULENCE_WGSL, WAVELET_TURBULENCE_IDENTITY, resolveWaveletTurbulence, waveletTurbulenceUniformValues, waveletOctaveUniformValues, velocityBandEnergies } from './src/volume-wavelet-turbulence.mjs';
-import { SCENE_VOLUME_SOURCE_WGSL, createSceneVolumeSource, prepareSceneSourceFrame, sceneLightGridDimensions, sceneLightGridWidthStep } from './src/scene-volume-source.mjs';
-import { createThermalSubmission } from './src/volume-thermal-submission.mjs';
-import { createSceneVolumeTransport } from './src/scene-volume-transport.mjs';
-import { GRID_HEIGHT_MAX_RATIO, resolveGridHeight, gridHeightForShape, raymarchDomainBox } from './src/volume-grid-shape.mjs';
-export { GRID_HEIGHT_AUTO_RATIO, GRID_HEIGHT_MIN_RATIO, GRID_HEIGHT_MAX_RATIO, GRID_HEIGHT_DERIVED_LATTICE_WIDTHS, resolveGridHeight, gridHeightStep, gridHeightForShape, raymarchDomainBox, raymarchBoxHitModel } from './src/volume-grid-shape.mjs';
-import { SCENE_POINT_SMOKE_WGSL, createScenePointBindings } from './src/scene-point-light.mjs';
-import { createDistributedSmokeBindings, COMPOSED_SMOKE_WGSL as DISTRIBUTED_SMOKE_WGSL } from './src/scene-smoke-reconstruction.mjs';
-export { blackbodyXYZ, thermalLinearRGB, linearLuminance, srgbToLinear, sampleThermalLUT, displayPhysicalRGB } from './src/volume-physical-color.mjs';
+} from './volume-detail-force-isolation.mjs';
+import { validateOrdinarySceneDepth } from './volume-ordinary-scene-depth.mjs';
+import { countEmitterChemicalSupport, packSolidTextureRows, voxelizeTriangleSolid, createSceneSolidGeometryCache } from './volume-scene-solid.mjs';
+import {followingDomainShift} from './moving-volume.mjs';
+import {createMovingVolumeGpu} from './moving-volume-gpu.mjs';
+import {atmosphereSettings} from '../ash/atmosphere-plan.mjs';
+import {createDomainRemap} from './volume-domain-remap.mjs';
+import { EMISSIVE_TRANSPORT_WGSL, SCENE_SOURCE_GRID, cameraWhiteBalance } from './volume-emissive-transport.mjs';
+import { DISPLAY_RECONSTRUCTION_WGSL, createDisplayReconstruction, resolveDisplayReconstruction, displayPreparationTiming } from './volume-display-reconstruction.mjs';
+export { resolveDisplayReconstruction } from './volume-display-reconstruction.mjs';
+import { SOOT_BURNOUT_WGSL, resolvePhysicsAppearance, physicsAppearanceUniformValues } from './volume-physics-appearance.mjs';
+import { WAVELET_TURBULENCE_WGSL, WAVELET_TURBULENCE_IDENTITY, resolveWaveletTurbulence, waveletTurbulenceUniformValues, waveletOctaveUniformValues, velocityBandEnergies } from './volume-wavelet-turbulence.mjs';
+import { SCENE_VOLUME_SOURCE_WGSL, createSceneVolumeSource, prepareSceneSourceFrame, sceneLightGridDimensions, sceneLightGridWidthStep } from './scene-volume-source.mjs';
+import { createThermalSubmission } from './volume-thermal-submission.mjs';
+import { createSceneVolumeTransport } from './scene-volume-transport.mjs';
+import { GRID_HEIGHT_MAX_RATIO, resolveGridHeight, gridHeightForShape, raymarchDomainBox } from './volume-grid-shape.mjs';
+export { GRID_HEIGHT_AUTO_RATIO, GRID_HEIGHT_MIN_RATIO, GRID_HEIGHT_MAX_RATIO, GRID_HEIGHT_DERIVED_LATTICE_WIDTHS, resolveGridHeight, gridHeightStep, gridHeightForShape, raymarchDomainBox, raymarchBoxHitModel } from './volume-grid-shape.mjs';
+import { SCENE_POINT_SMOKE_WGSL, createScenePointBindings } from './scene-point-light.mjs';
+import { createDistributedSmokeBindings, COMPOSED_SMOKE_WGSL as DISTRIBUTED_SMOKE_WGSL } from './scene-smoke-reconstruction.mjs';
+export { blackbodyXYZ, thermalLinearRGB, linearLuminance, srgbToLinear, sampleThermalLUT, displayPhysicalRGB } from './volume-physical-color.mjs';
 import {
   LIQUID_FIRE_CONTACT_ACCUMULATION_LAYOUT,
   LIQUID_FIRE_CONTACT_CONSUMER_SCHEMA,
@@ -88,14 +88,14 @@ import {
   createLiquidFireContactConsumerShaderWGSL,
   liquidFireContactConsumerParams,
   validateLiquidFireContactSourceDescriptor,
-} from './src/liquid-fire-contact-consumer.mjs';
+} from './liquid-fire-contact-consumer.mjs';
 
 import {
   normalizeVolumeScene,
   volumeSceneReceipt,
-} from './src/volume-scene-ontology.mjs';
-import { VOLUME_EMITTER_FIELD_COMMIT_WGSL } from './src/volume-emitter-basis.mjs';
-import { resolveVolumeCoreEmitterSource } from './src/volume-emitter-runtime.mjs';
+} from './volume-scene-ontology.mjs';
+import { VOLUME_EMITTER_FIELD_COMMIT_WGSL } from './volume-emitter-basis.mjs';
+import { resolveVolumeCoreEmitterSource } from './volume-emitter-runtime.mjs';
 
 const ROUTE_IDENTITY = 'native-3d-compute-fluid-raymarch-v0';
 const PROTOTYPE_IDENTITY = 'kaminos-volume-prototype-v0';

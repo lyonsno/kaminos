@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import * as core from '../finger-fluid-webgpu-core.js';
+import * as core from '../src/finger-fluid-webgpu-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
-const coreSource = readFileSync(join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
+const coreSource = readFileSync(join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 const witnessSource = readFileSync(join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
 
 assert.equal(

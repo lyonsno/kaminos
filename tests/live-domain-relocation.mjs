@@ -6,7 +6,7 @@ import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 import {resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
 
-const source = fs.readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const method = source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/, '');
 let rebuilds = 0;
 const context = {

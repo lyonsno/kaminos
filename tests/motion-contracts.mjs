@@ -12,7 +12,7 @@ import {
   resolveMotionActorClips,
   sampleMotionClip,
   simulateMotionActors,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 assert.equal(MOTION_CLIP_SCHEMA, 'kaminos.motion-clip.v0');
 assert.equal(MOTION_ROUTE_IDENTITY, 'procedural-orb-motion-grammar-v0');

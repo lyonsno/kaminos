@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 // Since grid dimensions became runtime values (Noah 2026-10-12) every entry
 // point seats GRID and GRID_Y together from its uniforms and no pipeline
 // carries a shape constant, so that failure cannot recur.
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.ok(!/override GRID_Y: u32/.test(source), 'no tall-domain height override remains');
 assert.match(source, /  GRID = u32\(u\.grid_shape\.x\);\n  GRID_Y = u32\(u\.grid_shape\.y\);/, 'GRID and GRID_Y are seated together');
 const constantObjects = [...source.matchAll(/(?:constants\s*:\s*|Constants\s*=\s*)\{([^{}]*)\}/g)]

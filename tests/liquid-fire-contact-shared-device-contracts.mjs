@@ -29,7 +29,7 @@ globalThis.document = stub();
 globalThis.window = globalThis.window || stub();
 globalThis.requestAnimationFrame = () => 0;
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-const { createKaminosVolumePrototype } = await import('../volume-core.js');
+const { createKaminosVolumePrototype } = await import('../src/volume-core.js');
 const hostShared = { identity: 'kaminos-three-volume-shared-webgpu-device-v0', device: { queue: { submit() {} } } };
 hostShared.queue = hostShared.device.queue;
 const solverDevice = { queue: { submit() {} } };

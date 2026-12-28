@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { VOLUME_CONTROL_DESCRIPTIONS, VOLUME_CONTROL_KINDS, volumeControlTooltip, applyVolumeControlDescriptions } from '../src/volume-control-descriptions.mjs';
 import { syncVolumeCockpitModeAvailability } from '../src/volume-cockpit-layout.mjs';
 
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const ids = [...schema.controls, ...(schema.rendererControls || [])].map(control => control.key);
 const retired = new Set((schema.retiredControls || []).map(control => control.key));
 

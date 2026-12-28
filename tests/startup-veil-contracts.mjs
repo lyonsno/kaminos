@@ -88,7 +88,7 @@ test('a failed runtime configuration request is shared, then retried on the next
 // an import failure, top-level throw or hang must not hide behind the veil.
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const guardSource = readFileSync(new URL('../startup-veil-guard.js', import.meta.url), 'utf8');
+const guardSource = readFileSync(new URL('../src/startup-veil-guard.js', import.meta.url), 'utf8');
 function guardWorld({fetchImpl,hash='',search=''} = {}) {
   const listeners = {};
   const classes = new Set(['kaminos-starting']);

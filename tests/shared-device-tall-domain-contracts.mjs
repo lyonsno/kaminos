@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { requestKaminosSharedWebGpuDevice } from '../volume-core.js';
+import { requestKaminosSharedWebGpuDevice } from '../src/volume-core.js';
 
 // The shared host device replaces the device the volume prototype would
 // otherwise request for itself. Current main simulates a tall 1x2x1 domain

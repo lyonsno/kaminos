@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createSceneVolumeTransport} from '../src/scene-volume-transport.mjs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 assert.ok(/linearRadiance:\s*vec3<f32>/.test(source),'the native raymarch must return its pre-camera radiance for scene composition');
 assert.ok(/result\.linearRadiance\s*=\s*color/.test(source),'transport must expose the native accumulated material radiance');
 assert.ok(/sceneDepthStartT:\s*f32/.test(source),'native segment transport must bound both ends of the ray');

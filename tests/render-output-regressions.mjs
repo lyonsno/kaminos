@@ -3,7 +3,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {r
 import {installRenderOutput} from '../src/render-output-ui.mjs';
 import {captureStill} from '../src/render-output.mjs';
 import SceneGIHistory from '../src/scene-gi-history.mjs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 function heldFixture(){
  const at=source.indexOf('    async holdPresentationForStill('),end=source.indexOf('    setCapturePaused(',at);
  const start=source.indexOf('  function render(now) {'),stop=source.indexOf('\n  function invalidateRaymarchReadouts(',start);

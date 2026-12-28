@@ -19,7 +19,7 @@ import {createSpatialReducer} from '../src/scene-spatial-point-regions.mjs';
 import {createFireSmokeShadow} from '../src/fire-smoke-shadow.mjs';
 import {createShadowMedium} from '../src/scene-shadow-medium.mjs';
 import {readFileSync} from 'node:fs';
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 function fixture(){
  globalThis.GPUBufferUsage??={STORAGE:128,COPY_SRC:4,COPY_DST:8,UNIFORM:64,MAP_READ:1};globalThis.GPUTextureUsage??={TEXTURE_BINDING:4,STORAGE_BINDING:8,COPY_SRC:1,COPY_DST:2,RENDER_ATTACHMENT:16};globalThis.GPUShaderStage??={VERTEX:1,FRAGMENT:2,COMPUTE:4};
  const created=[];

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const method=source.match(/    async bindFollowingDomain\([\s\S]*?\n    },/)[0].replace(/,$/,'');
 let constructed=0,destroyed=0;
 const context={device:{},productFrameOwner:'prototype',followingDomain:null,state:{},liquidFireContactDescriptor:null,proxyPacing:false,

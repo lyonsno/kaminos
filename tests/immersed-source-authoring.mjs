@@ -7,7 +7,7 @@ import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volu
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyVolumeEmitterFamilyRuntime, resolveVolumeCoreEmitterSource } from '../src/volume-emitter-runtime.mjs';
-import { resolveImmersedSourceConfig } from '../volume-core.js';
+import { resolveImmersedSourceConfig } from '../src/volume-core.js';
 import { flamePoseToDomain, flamePoseFromImmersedControls, flameEmitterFrame,
   updateFlameEmitterSupportOutline } from '../src/scene-flame-emitter.mjs';
 import * as THREE from '../lib/three.core.js';

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as volumeCore from '../volume-core.js';
+import * as volumeCore from '../src/volume-core.js';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 

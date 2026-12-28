@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 const field={resolution:32,emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedRadius:.2,immersedSpeed:.1,immersedFuel:.56,immersedTemperature:1.2};
 const source=(id,x=0)=>({id,controls:{...field,immersedCentreX:x,immersedCentreY:-.5,immersedPitch:90}});
 function prototype(){

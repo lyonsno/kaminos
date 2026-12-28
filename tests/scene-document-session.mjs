@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import {createSceneDocumentSession} from '../src/scene-document-session.mjs';
 import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from '../src/scene-persistence-core.js';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 const document=(source='demos/cube.glb')=>({version:8,objects:[{id:'root',type:'pbr',source,transform:pose}],composition:null});

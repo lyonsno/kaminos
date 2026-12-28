@@ -36,7 +36,7 @@ test('quality is a validated viewport preference with a toolbar toggle', () => {
  assert.doesNotMatch(VIEWPORT_QUALITY_TOGGLE_HTML, /\bid=/, 'each toolbar gets its own instance');
 });
 
-import {applyRuntimeQualityControls} from '../volume-core.js';
+import {applyRuntimeQualityControls} from '../src/volume-core.js';
 test('Preview composes with the routed runtime tier and keeps its simulation settings', () => {
  const authored = {raySteps: 160, renderScale: 1, pressureIterations: 3, pressureStrategy: 'spatial_tiers', adaptiveRays: 0.65};
  const cases = [

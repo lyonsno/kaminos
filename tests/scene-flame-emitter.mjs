@@ -1,7 +1,7 @@
 import {sceneContext,runInSceneContext,composePageSceneLifecycle} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../src/scene-persistence-core.js';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
 import { readFileSync } from 'node:fs';

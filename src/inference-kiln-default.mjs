@@ -2,7 +2,7 @@ import {createPromptLettering} from './prompt-lettering.mjs';
 import {promptReliefRecord} from './inference-kiln-record.mjs';
 import {COMPOSITION_SCHEMA} from './scene-authoring.mjs';
 import {FLAME_EMITTER_SOURCE,defaultFlameEmitterPose} from './scene-flame-emitter.mjs';
-import {buildSceneDocument} from '../scene-persistence-core.js';
+import {buildSceneDocument} from './scene-persistence-core.js';
 import {flamePoseFromImmersedControls,flameDomainControlsFromSettings,flameDomainTranslationForPose} from './scene-flame-emitter.mjs';
 import {kilnScenePlan} from './inference-kiln-selection.mjs';
 // The starter is an ordinary authored scene. Saving in Workbench replaces this

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   leanStockRaymarchAdmission,
   stripRetiredRaymarchControls,
-} from '../volume-core.js';
+} from '../src/volume-core.js';
 
 const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 const extractWgslFunctionBody = (source, name) => {
@@ -19,15 +19,15 @@ const extractWgslFunctionBody = (source, name) => {
   }
   assert.fail(`${name} has an unterminated body`);
 };
-const core = read('volume-core.js');
+const core = read('src/volume-core.js');
 const activeCore = core.replace(
   /const RETIRED_RAYMARCH_CONTROL_KEYS[\s\S]*?^}\n/m,
   '/* explicit retired-control compatibility boundary */\n',
 );
 const cockpit = read('index.html');
 const kilnAdapter = read('src/kiln-volume-fire-adapter.mjs');
-const schemaV1 = JSON.parse(read('volume-settings-preset-schema-v1.json'));
-const schemaV2 = JSON.parse(read('volume-settings-preset-schema-v2.json'));
+const schemaV1 = JSON.parse(read('schemas/volume-settings-preset-schema-v1.json'));
+const schemaV2 = JSON.parse(read('schemas/volume-settings-preset-schema-v2.json'));
 
 const prohibitedCoreMechanisms = [
   ['coarse-majorant grid constant', /\bMAJORANT_GRID\b/],

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as collection from '../src/volume-immersed-source-collection.mjs';
-import {createImmersedSourceWeightCache} from '../volume-core.js';
+import {createImmersedSourceWeightCache} from '../src/volume-core.js';
 const controls={resolution:16,emitterSourceLaw:'immersed-source',pressureSolver:'converged-open-top',pressureIterations:8,immersedRadius:.2,immersedSpeed:.1,immersedFuel:.56,immersedTemperature:1.2};
 test('runtime source preparation is parameters-only even when source pose and GPU collision revision change',()=>{
  const compiler=collection.createRuntimeImmersedSourceCache(),forbidden={read(){throw Error('Live preparation entered CPU cell geometry');}},records=[{id:'a',worldSource:true,controls}],options={controls,grid:16,gridHeight:32,weightCaches:new Map([['a',forbidden]])};
@@ -42,13 +42,13 @@ test('Fine source priorities retain measured GPU puff modulation over the cached
 });
 
 test('GPU source diagnostics preserve unread totals rather than reporting zero or exact clipping',async()=>{
- const {pressureResidualMeasurement}=await import('../volume-core.js'),packet=collection.createRuntimeImmersedSourceCache().collection([{id:'a',controls}],{controls,grid:16,gridHeight:32});
+ const {pressureResidualMeasurement}=await import('../src/volume-core.js'),packet=collection.createRuntimeImmersedSourceCache().collection([{id:'a',controls}],{controls,grid:16,gridHeight:32});
  const measured=pressureResidualMeasurement(null,null,{active:true,sources:packet.sources});assert.equal(measured.immersedSource.fluxEffectivePredicted,null);assert.match(measured.statement,/unmeasured/);
  const single=pressureResidualMeasurement(null,packet.sources[0].config);assert.equal(single.immersedSource.fluxEffectivePredicted,null);assert.doesNotMatch(single.statement,/no cell clipped/);
 });
 
 test('GPU source integer bounds retain every reference cell while avoiding a thick slab reach cube',async()=>{
- const {immersedSourceIntegerBounds}=await import('../src/volume-immersed-source-geometry-gpu.mjs'),{resolveImmersedSourceConfig,immersedSourceWeights}=await import('../volume-core.js');
+ const {immersedSourceIntegerBounds}=await import('../src/volume-immersed-source-geometry-gpu.mjs'),{resolveImmersedSourceConfig,immersedSourceWeights}=await import('../src/volume-core.js');
  for(const yaw of [0,64])for(const pitch of [90,37])for(const x of [0,1.2]){
   const e=resolveImmersedSourceConfig({...controls,immersedRadius:.5,immersedYaw:yaw,immersedPitch:pitch,immersedCentreX:x},{grid:8,gridHeight:16,worldSource:true,geometryOnly:true}).effective,b=immersedSourceIntegerBounds(e,{grid:8,gridHeight:16,worldSource:true}),reference=immersedSourceWeights(e,{grid:8,gridHeight:16,unbounded:true});
   for(const c of reference.cells)assert.ok([c.x,c.y,c.z].every((v,a)=>v>=b.lo[a]&&v<b.lo[a]+b.span[a]),'conservative bounds omitted positive reference weight');

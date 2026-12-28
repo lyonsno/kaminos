@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import * as native from '../src/volume-optical-native.mjs';
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 test('obsolete algorithms migrate explicitly and never select their old GPU variants',()=>{
  for(const [retired,successor] of [['current','numerical'],['fixed-dense','fixed']]){const c=native.opticalSteppingConfig({mode:retired});assert.equal(c.mode,successor);assert.equal(c.retiredMode,retired);assert.notEqual(c.value,0);assert.notEqual(c.value,3);}
 });

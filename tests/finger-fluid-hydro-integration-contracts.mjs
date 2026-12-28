@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import * as fingerFluidCore from '../finger-fluid-webgpu-core.js';
+import * as fingerFluidCore from '../src/finger-fluid-webgpu-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const ledgerPath = join(root, 'docs', 'hydro-integration-compatibility-ledger.json');
-const corePath = join(root, 'finger-fluid-webgpu-core.js');
-const portableMacroRendererPath = join(root, 'finger-fluid-portable-macro-optical-renderer.js');
+const corePath = join(root, 'src/finger-fluid-webgpu-core.js');
+const portableMacroRendererPath = join(root, 'src/finger-fluid-portable-macro-optical-renderer.js');
 const portableMacroWitnessPath = join(root, 'tools/finger-fluid-portable-macro-optical-witness.mjs');
 
 assert.ok(

@@ -1,6 +1,6 @@
 // kaminos-test: node
 import {test} from 'node:test';import {readFileSync} from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from '../src/scene-persistence-core.js';
 import {createSceneAOState} from '../src/scene-ao-state.mjs';
 import {PREFERENCES_SCHEMA,SCENE_DEFAULT_RANGES,checkedPreferences,sceneDefaultsFromDocument,newSceneDocument,sceneDefaultsApplyToLocation,createUserPreferences} from '../src/user-preferences.mjs';
 import * as preferences from '../src/user-preferences.mjs';

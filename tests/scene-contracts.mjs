@@ -5,11 +5,11 @@ import { join } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const index = readFileSync(join(root, 'index.html'), 'utf8');
 const lighting = readFileSync(join(root, 'src/scene-lighting-graph.mjs'), 'utf8');
-const persistence = readFileSync(join(root, 'scene-persistence-core.js'), 'utf8');
+const persistence = readFileSync(join(root, 'src/scene-persistence-core.js'), 'utf8');
 
 assert.match(index, /const workingScene = createWorkingScene\(\)/, 'the page consumes the shared working-scene owner');
 assert.match(persistence, /export const SCENE_SCHEMA\s*=\s*'kaminos\.scene\.v1'/, 'scene files declare the multi-object schema in the shared persistence core');
-assert.match(index, /from '\.\/scene-persistence-core\.js'/, 'workbench imports the shared scene persistence core');
+assert.match(index, /from '\.\/src\/scene-persistence-core\.js'/, 'workbench imports the shared scene persistence core');
 assert.match(index, /function registerSceneObject\(/, 'load paths register authored objects instead of only replacing currentMesh');
 assert.match(index, /function serializeSceneObject\(/, 'scene save serializes each object independently');
 assert.match(index, /function loadSceneObjects\(/, 'scene load restores multiple objects from one scene file');

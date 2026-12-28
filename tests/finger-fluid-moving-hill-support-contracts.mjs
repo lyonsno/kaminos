@@ -12,14 +12,14 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import * as fingerFluidCore from '../finger-fluid-webgpu-core.js';
+import * as fingerFluidCore from '../src/finger-fluid-webgpu-core.js';
 
 const source = readFileSync(
-  new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+  new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
 const browserWitnessSource = readFileSync(
-  new URL('../finger-fluid-moving-hill-support-witness.js', import.meta.url),
+  new URL('../src/finger-fluid-moving-hill-support-witness.js', import.meta.url),
   'utf8',
 );
 const browserWitnessRunnerSource = readFileSync(
@@ -646,15 +646,15 @@ assert.match(browserWitnessRunnerSource, /lastTrustworthyEvidence/);
 const servedWitnessFiles = new Map([
   [
     '/finger-fluid-moving-hill-support-witness.html',
-    new URL('../finger-fluid-moving-hill-support-witness.html', import.meta.url),
+    new URL('../pages/finger-fluid-moving-hill-support-witness.html', import.meta.url),
   ],
   [
-    '/finger-fluid-moving-hill-support-witness.js',
-    new URL('../finger-fluid-moving-hill-support-witness.js', import.meta.url),
+    '/src/finger-fluid-moving-hill-support-witness.js',
+    new URL('../src/finger-fluid-moving-hill-support-witness.js', import.meta.url),
   ],
   [
-    '/finger-fluid-webgpu-core.js',
-    new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+    '/src/finger-fluid-webgpu-core.js',
+    new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   ],
 ]);
 const sourceServer = createServer((request, response) => {

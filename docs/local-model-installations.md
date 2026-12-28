@@ -4,8 +4,8 @@ Register a local browser package once, then start any current Kaminos working
 copy normally. The server reads the same installation record outside the repo:
 
 ```sh
-python3 model_installations.py register flux3 --root /path/to/flux3-package
-python3 model_installations.py status
+python3 server/model_installations.py register flux3 --root /path/to/flux3-package
+python3 server/model_installations.py status
 python3 serve.py 8090
 ```
 

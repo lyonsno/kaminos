@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const fnBody = name => { const at = source.indexOf(`async function ${name}(`); assert.ok(at >= 0, `${name} exists`); return source.slice(at, source.indexOf('\n  }\n', at)); };
 
 // The step's own GPU cost, measured, not inferred from wall time: timestamp

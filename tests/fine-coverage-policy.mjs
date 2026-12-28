@@ -136,8 +136,8 @@ test('complete source support includes sources entirely inside Fine and handles 
 });
 test('coverage controls are additive domain settings in both scene and basin documents',async()=>{
  const {readFileSync}=await import('node:fs');
- const {buildSceneDocument,planSceneRestore}=await import('../scene-persistence-core.js');
- const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+ const {buildSceneDocument,planSceneRestore}=await import('../src/scene-persistence-core.js');
+ const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
  const ids=['mode','margin','headroom','lookahead','interval','activity-weight','hysteresis'].map(k=>'volume-coverage-'+k);
  const fields=ids.map(id=>{const field=schema.controls.find(f=>f.key===id);assert.ok(field,`missing saved coverage setting ${id}`);return field;});
  assert.equal(fields[0].additiveDefault,'off');

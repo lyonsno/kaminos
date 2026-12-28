@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { buildSceneDocument } from '../scene-persistence-core.js';
+import { buildSceneDocument } from '../src/scene-persistence-core.js';
 import { COMPOSITION_SCHEMA, compositionRestoreUrl } from '../src/scene-authoring.mjs';
 import { verifyAuthoringServer } from './scene-authoring-witness-identity.mjs';
 

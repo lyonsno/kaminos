@@ -29,7 +29,7 @@ node tools/volume-basin-promotion-package.mjs promote \
   --label <human-label> \
   --root artifacts/basin-promotions \
   --settings-preset <preset-artifact.json> \
-  --settings-schema volume-settings-preset-schema-v2.json \
+  --settings-schema schemas/volume-settings-preset-schema-v2.json \
   --effective-state <effective-state.json> \
   --source-commit <40-hex-kaminos-commit>
 ```

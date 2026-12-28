@@ -13,7 +13,7 @@ import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import {canCollideWithFire,checkedObjectCollision} from '../src/scene-collider.mjs';
 import * as THREE from '../lib/three.core.js';
 import {checkedProceduralMesh, createProceduralMesh, PROCEDURAL_MESH_TYPE} from '../src/scene-geometry.mjs';
-import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {releasePreparedRoot} from '../src/scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../src/scene-lod-budget.mjs';
 

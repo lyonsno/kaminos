@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import existing volume settings stores into the shared basin library.
 
-Usage: python3 import-basin-stores.py [--shared-basin-store PATH] [--stores-file FILE] [STORE ...]
+Usage: python3 tools/import-basin-stores.py [--shared-basin-store PATH] [--stores-file FILE] [STORE ...]
 
 Additive and idempotent: every artifact's content hash is verified before it is
 accepted, nothing in the source stores is modified, and labels merge through
@@ -12,7 +12,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import serve  # noqa: E402
 

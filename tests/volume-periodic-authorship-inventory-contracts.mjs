@@ -8,7 +8,7 @@ const TOP_LEVEL_PERIODIC_INVENTORY_SOURCE = /^volume.*\.(?:html|cjs|js|mjs|py|ts
 const isPeriodicInventorySource = name => (
   TOP_LEVEL_PERIODIC_INVENTORY_SOURCE.test(name) || name === 'selective-head-live-runtime.mjs'
 );
-const sourceDirectories = ['', 'src', 'tools'];
+const sourceDirectories = ['', 'src', 'tools', 'pages'];
 const qualifiedTrigAuthority = /\b(?:Math|np|numpy|math)\s*\.\s*(?:sin|cos|tan)\b/g;
 const unqualifiedTrigCall = /(?<![\w.])(?:sin|cos|tan)\s*\(/g;
 const destructuredTrigAuthority = /\b(?:const|let|var)\s*\{[^}]*\b(?:sin|cos|tan)\b[^}]*\}\s*=\s*(?:Math|np)\b/g;

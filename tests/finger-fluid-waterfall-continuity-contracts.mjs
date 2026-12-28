@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const corePath = join(root, 'finger-fluid-webgpu-core.js');
+const corePath = join(root, 'src/finger-fluid-webgpu-core.js');
 const coreSource = readFileSync(corePath, 'utf8');
 const witnessSource = readFileSync(join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
 const indexSource = readFileSync(join(root, 'index.html'), 'utf8');

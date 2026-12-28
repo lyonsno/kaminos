@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as inlet from '../src/volume-inlet-perturbation.mjs';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 
 test('a stochastic signal set is seeded, step-locked, bounded, slowly varying, and replayable', () => {
   const a = new inlet.StochasticSignalSet(7, 5); const b = new inlet.StochasticSignalSet(7, 5); const c = new inlet.StochasticSignalSet(8, 5);

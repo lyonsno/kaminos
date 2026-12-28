@@ -30,7 +30,7 @@ import assert from 'node:assert/strict';
 import { validateVolumeSettingsPresetDocument } from './src/volume-settings-preset-contract.mjs';
 const [source, store] = process.argv.slice(2);
 const artifact = JSON.parse(readFileSync(source, 'utf8'));
-const schema = JSON.parse(readFileSync('volume-settings-preset-schema-v2.json', 'utf8'));
+const schema = JSON.parse(readFileSync('schemas/volume-settings-preset-schema-v2.json', 'utf8'));
 validateVolumeSettingsPresetDocument(artifact, artifact.presetId, schema);
 const directory = join(resolve(store), 'presets');
 mkdirSync(directory, { recursive: true });
@@ -135,7 +135,7 @@ Scene version5 retains the existing `kaminos.scene.v1` object/camera/environment
 }
 ```
 
-Use `buildSceneDocument()` from `scene-persistence-core.js` to create a full document, POST it to `/api/save-scene`, and pass the returned `saved` filename to `compositionRestoreUrl(composition, filename, origin)` from `src/scene-authoring.mjs`. This is the same document and persistence API used by the UI. A capture lives inside that scene document rather than in a separate mutable thumbnail record. `window.captureComposition()`, `window.saveScene()`, and `window.saveSceneAs()` return promises of success. Missing/mismatched presets and failed restoration block saves instead of silently adopting another basin. Settings edited during an asynchronous capture reject that capture.
+Use `buildSceneDocument()` from `src/scene-persistence-core.js` to create a full document, POST it to `/api/save-scene`, and pass the returned `saved` filename to `compositionRestoreUrl(composition, filename, origin)` from `src/scene-authoring.mjs`. This is the same document and persistence API used by the UI. A capture lives inside that scene document rather than in a separate mutable thumbnail record. `window.captureComposition()`, `window.saveScene()`, and `window.saveSceneAs()` return promises of success. Missing/mismatched presets and failed restoration block saves instead of silently adopting another basin. Settings edited during an asynchronous capture reject that capture.
 
 Choose durable stores independently of the checkout:
 
@@ -145,7 +145,7 @@ KAMINOS_VOLUME_SETTINGS_STORE=/absolute/path/to/basins \
 python3 serve.py 8106
 ```
 
-Every server also reads and publishes through the shared basin library (`KAMINOS_SHARED_BASIN_STORE`, default `~/.local/share/kaminos/basins`). A save lands in the server's own store and in the library. While the library is on it owns labels: a label resolves to the library's basin, each save makes one decision about whether the label follows it, and a save from a branch that cannot hold the labelled basin exactly is kept as a held version instead. The preset index lists every version of each label, including basins saved by other branches, and after a basin loads the page reports any control whose applied value differs from the saved one. A test or witness server that saves throwaway basins should pass `--no-shared-basin-store` (or set `KAMINOS_SHARED_BASIN_STORE=off`) so its saves stay in its own store. `python3 import-basin-stores.py STORE...` imports existing stores into the library additively, verifying every content hash.
+Every server also reads and publishes through the shared basin library (`KAMINOS_SHARED_BASIN_STORE`, default `~/.local/share/kaminos/basins`). A save lands in the server's own store and in the library. While the library is on it owns labels: a label resolves to the library's basin, each save makes one decision about whether the label follows it, and a save from a branch that cannot hold the labelled basin exactly is kept as a held version instead. The preset index lists every version of each label, including basins saved by other branches, and after a basin loads the page reports any control whose applied value differs from the saved one. A test or witness server that saves throwaway basins should pass `--no-shared-basin-store` (or set `KAMINOS_SHARED_BASIN_STORE=off`) so its saves stay in its own store. `python3 tools/import-basin-stores.py STORE...` imports existing stores into the library additively, verifying every content hash.
 
 Reopening also requires the same registered asset sources. Moving the JSON alone does not bundle its GLBs, environment assets, or immutable basin artifact. `/api/roots` and `/api/volume-settings-presets` report effective stores; `/api/runtime-config` reports the served checkout. Existing mesh-only documents remain loadable and leave the pinned flame route when opened from an authored composition.
 

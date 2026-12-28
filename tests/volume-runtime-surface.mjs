@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from 'three';
-import {createKaminosVolumePrototype} from '../volume-core.js';
+import {createKaminosVolumePrototype} from '../src/volume-core.js';
 import {createBrowserVolumeSurface,createOffscreenVolumeSurface} from '../src/volume-runtime-surface.mjs';
 
 // Import the complete production constructor. Scheduling and resize also have
 // isolated CPU checks below; no test here establishes native GPU compatibility.
-const source=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 test('complete production runtime constructs and disposes without page globals or GPU admission',async()=>{
  assert.equal(typeof document,'undefined');assert.equal(typeof window,'undefined');
  const canvas={width:16,height:16,getContext(){throw Error('unexpected GPU admission');}};

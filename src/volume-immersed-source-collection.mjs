@@ -1,6 +1,6 @@
 import {resolveWorldCalibration} from './volume-world-calibration.mjs';
 // Authored immersed sources share a field, but retain their local supply law.
-import {resolveImmersedSourceConfig,immersedSourceUniformValues,immersedCoverageMapForConfig,immersedCoverageSignatureFor,createImmersedSourceWeightCache,immersedSlabLookup,resolvePressureSolverConfig} from '../volume-core.js';
+import {resolveImmersedSourceConfig,immersedSourceUniformValues,immersedCoverageMapForConfig,immersedCoverageSignatureFor,createImmersedSourceWeightCache,immersedSlabLookup,resolvePressureSolverConfig} from './volume-core.js';
 export const IMMERSED_COLLECTION_IDENTITY='kaminos.volume.immersed-source-collection.v1';
 const sourceKey=key=>/^(immersed|emitter)/.test(key)||['inputRadius','flowRate','fixedSourceDephase'].includes(key);
 export function checkedImmersedSources(records){

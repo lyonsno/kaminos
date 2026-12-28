@@ -10,9 +10,9 @@ import {
 } from '../src/volume-settings-preset-contract.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const loader = readFileSync(join(root, 'volume-basin-smoke.html'), 'utf8');
-const settingsLoader = readFileSync(join(root, 'volume-settings-preset.html'), 'utf8');
-const schema = JSON.parse(readFileSync(join(root, 'volume-settings-preset-schema-v2.json'), 'utf8'));
+const loader = readFileSync(join(root, 'pages/volume-basin-smoke.html'), 'utf8');
+const settingsLoader = readFileSync(join(root, 'pages/volume-settings-preset.html'), 'utf8');
+const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
 const canonicalLegacyDocument = JSON.parse(readFileSync(
   join(root, 'artifacts/volume-captures/20260715-082845-operator-original-live-basin-settings.json'),
   'utf8',

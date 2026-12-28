@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {validateVolumeSettingsPresetDocument,validateVolumeSettingsPresetTarget,buildVolumeSettingsPresetTarget} from '../src/volume-settings-preset-contract.mjs';
 import {projectFireSettingsToSchema} from '../src/scene-fire-domain.mjs';
-const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const observed=JSON.parse(readFileSync(new URL('./fixtures/fire-scene-816e82aa1.json',import.meta.url))).settings;
 
 // Local historical-policy replay derived from observed scene controls, not a

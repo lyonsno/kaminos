@@ -6,7 +6,7 @@ import {
   buildGeneratedPoseTemporalHarness,
   generatedPoseTemporalClipById,
   normalizeGeneratedPoseTemporalRegistry,
-} from '../motion-core.js';
+} from '../src/motion-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
