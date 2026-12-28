@@ -395,6 +395,17 @@ assert.equal(
 
 const output = await execution.run(async cooperative => {
   const gpu = cooperative.startBoundary('spn-window-tiles');
+  async function rejectUnissued() {
+    const before = calls.length;
+    await assert.rejects(gpu.runGpuDuty({ rangeId: null }, {
+      encode() {
+        calls.push('unissued-encode');
+        return {};
+      },
+    }), /not pending/);
+    assert.equal(calls.length, before, 'an empty adaptive planner must reject before preparation');
+  }
+  await rejectUnissued();
   let range;
   while ((range = gpu.nextRange()) != null) {
     await gpu.runGpuDuty(range, {
@@ -404,6 +415,7 @@ const output = await execution.run(async cooperative => {
         return { rangeId: exactRange.rangeId };
       },
     });
+    await rejectUnissued();
   }
 
   const cpu = cooperative.startBoundary('ply-compose');
@@ -427,6 +439,8 @@ assert.equal(report.maxInFlightGpuDuties, 1);
 assert.equal(report.queueCompletionAuthority, 'per-gpu-duty-prefix-fence');
 assert.equal(report.progress.progress, 1);
 assert.equal(report.progress.percent, 100);
+assert.equal(report.submittedGpuDutyCount, 2);
+assert.equal(report.observedPrefixFenceCount, 2);
 assert.equal(report.boundaries[0].actualRangeCount, 2);
 assert.equal(report.boundaries[1].actualRangeCount, 3);
 assert.equal(report.boundaries[0].rangeCountAuthority, 'actual');

@@ -499,7 +499,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
   function hasPendingRange(planner, rangeId) {
     if (planner.hasPendingRange) return planner.hasPendingRange(rangeId);
     const snapshot = planner.snapshot();
-    return snapshot.pendingRangeIds?.includes(rangeId) ?? snapshot.pendingRangeId === rangeId;
+    return snapshot.pendingRangeId != null && snapshot.pendingRangeId === rangeId;
   }
 
   function requirePendingRange(boundaryState, range) {
