@@ -1,4 +1,5 @@
 import {drives} from './body.mjs';
+import {trials} from './feasibility.mjs';
 import {lift,plant} from './diagnostic.mjs';
 import {task} from './task.mjs';
 
@@ -29,6 +30,9 @@ export function instruments(root,invoke,installNumberDrag) {
   </style>
   <div class="row"><button data-op="play">Pause</button><button data-op="step">+0.1 s</button><button data-op="frame">Frame</button></div>
   <div role="alert"></div>
+  <div class="group"><strong>Feasibility</strong><small>Scripted · CPU</small></div>
+  <div class="row"><button data-op="rise">Rise &amp; walk</button><button data-op="crawl">Crawl</button><button data-op="miss">Topple</button></div>
+  <div class="row"><button data-op="stroll">Slow rise &amp; walk</button><button data-op="walk">Walk from high</button></div>
   <div class="group"><strong>Start a trial</strong><small>Manual · unscored</small></div>
   <div class="row"><button data-op="low">Four pads</button><button data-op="high">Hind feet</button></div>
   <div class="row"><button data-op="replay">Replay step &amp; fall</button><button data-op="fork">Fork now</button></div>
@@ -45,7 +49,7 @@ export function instruments(root,invoke,installNumberDrag) {
   <details><summary>Reading the plate</summary>
     <p>The pink dot tracks the center of mass. Arrows show the last vertical ground impulses. The floor is marked in leg lengths. The two limb pairs share a side view and may overlap.</p>
     <p>Pressure relative to ambient runs vertically against chest area, over the last eight seconds. Only intake past dead space replenishes reserve.</p>
-    <p>Work counts positive energy from commanded shortening. Effort integrates mean squared activation. Starts use fixed muscle commands. No joint tracks the world.</p>
+    <p>Work counts positive energy from commanded shortening. Effort integrates mean squared activation. The scripts drive muscles 30 times a second. Rise and Topple both start low. Topple shifts weight more slowly and aims a little farther back.</p>
     <p>Fork freezes the clock. A continues the old commands when you run. Edit B and keep it, or restore the single saved instant.</p>
   </details>`;
   root.append(panel);
@@ -56,6 +60,7 @@ export function instruments(root,invoke,installNumberDrag) {
     error.textContent='';
     return invoke(name,input).catch(e=>{error.textContent=e.message;});
   }
+  for(const trial of Object.keys(trials))op(trial).onclick=()=>call('sandbox',{trial});
   for(const stance of ['low','high']) op(stance).onclick=()=>call('reset',{stance});
   for(const name of ['frame','snapshot','restore','replay','fork','solo']) op(name).onclick=()=>call(name);
   op('play').onclick=()=>call('play',!state.playing);
@@ -92,6 +97,7 @@ export function instruments(root,invoke,installNumberDrag) {
       for(const name of ['play','step','snapshot','fork']) op(name).disabled=!!s.failure;
       label(mark,s.mark===null?'None saved':(s.mark/task.hz).toFixed(2)+' s');
       label(hint,s.reference?'A keeps its commands. Change B below, then run both from this instant.':
+        s.sandbox?trials[s.sandbox]+' · Fork at any instant. Release holds the diaphragm off on the edited copy.':
         'Try the replay. Fork as the gold foot lands, then lift the right leg and run.');
       for(const [i,{input,output}] of fields.entries()) {
         if(doc.activeElement!==input && !input.hasAttribute('data-number-drag-active')){

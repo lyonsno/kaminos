@@ -1,4 +1,5 @@
 import {abdomen,thorax,shape} from './body.mjs';
+import {trials} from './feasibility.mjs';
 import {task} from './task.mjs';
 
 export const width=1440,height=1240;
@@ -34,7 +35,7 @@ export function paint(c,s,[first=[],second=[]]=[]) {
 
   text('Hector',42,92,84,cream,'left','title');
   text('02',361,64,38,gold);
-  const title=s.failure?'SOLVER STOP':s.demo?'STEP & FALL':s.stance==='high'?'HIND FEET':'FOUR PADS';
+  const title=s.failure?'SOLVER STOP':s.sandbox?trials[s.sandbox].toUpperCase():s.demo?'STEP & FALL':s.stance==='high'?'HIND FEET':'FOUR PADS';
   text(title,482,54,27,s.failure?pink:cyan);
   text((s.playing?'LIVE  ':'HOLD  ')+f(s.tick/task.hz)+' s',482,101,32);
   const reserve=s.reserve/s.capacity,gasColor=reserve<.25?pink:cyan;
@@ -53,7 +54,7 @@ export function paint(c,s,[first=[],second=[]]=[]) {
   };
   const fit=(body,w)=>{
     const b=bounds(body);
-    return Math.min((w-80)/(b.hi-b.lo), (floor-211)/Math.max(b.ceiling,body.stance==='high'?2.2:1.12));
+    return Math.min((w-80)/(b.hi-b.lo), (floor-211)/Math.max(b.ceiling,body.stance==='high'||(body.sandbox&&body.sandbox!=='crawl')?2.2:1.12));
   };
   const twin=!!s.reference,panel=twin?720:1440;
   const scale=Math.min(fit(s,panel),twin?fit(s.reference,panel):Infinity);
@@ -69,7 +70,7 @@ export function paint(c,s,[first=[],second=[]]=[]) {
     const n=body.nodes,b=bounds(body),u=scale;
     // An unchanging ruler in the single-step diagnostic until the specimen
     // reaches the edge. In split view both animals use the same scale.
-    const target=body.stance==='low'?.45:.47;
+    const target=body.sandbox?body.com.x+.23:body.stance==='low'?.45:.47;
     const center=Math.min(b.lo+(panel/2-40)/u,Math.max(b.hi-(panel/2-40)/u,target));
     const X=x=>panel/2+(x-center)*u, Y=y=>floor-y*u;
     const pt=({x,y})=>[X(x),Y(y)],p=id=>pt(n[id]),path=ids=>ids.map(p);
@@ -148,7 +149,7 @@ export function paint(c,s,[first=[],second=[]]=[]) {
     limbs('left',gold);joint(p('D0'),.049*u,gold);
     const head=p('H'),r=u*shape.head;
     c.save();c.translate(...head);c.scale(r,r);
-    c.rotate(Math.atan2(n.N.y-n.H.y,n.H.x-n.N.x)+(body.stance==='high'?Math.PI/2:0));
+    c.rotate(Math.atan2(n.N.y-n.H.y,n.H.x-n.N.x)+(body.sandbox?Math.min(Math.PI/2,Math.max(0,body.q[2])):body.stance==='high'?Math.PI/2:0));
     for(const [x,y,col] of [[-.34,-1.36,gold],[.4,-1.27,pink]]) {
       line([[0,-.73],[x,y]],cream,.07);dot([x,y],.14,col,ink,.05);
     }

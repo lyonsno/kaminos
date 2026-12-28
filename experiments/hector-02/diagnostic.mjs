@@ -1,5 +1,6 @@
 import {create,applyAction,restore,snapshot,step,inspect} from './cpu.mjs';
 import {drives} from './body.mjs';
+import {command,trials} from './feasibility.mjs';
 import {task} from './task.mjs';
 
 // Open-loop commands for the feasibility sandbox only. Never training inputs.
@@ -19,25 +20,39 @@ function bool(value) {
   if(typeof value!=='boolean') throw Error('Expected a boolean switch');
   return value;
 }
-function fresh({stance='low',seed=1,automatic=true}={}) {
-  return {body:create({stance,seed}),automatic:bool(automatic),demo:false,overrides:{},track:[]};
+function plan(input) {
+  if(!Object.hasOwn(trials,input?.trial)||typeof input.trial!=='string'||Object.keys(input).length!==1)
+    throw Error('Expected one named sandbox trial');
+  const sandbox=input.trial;
+  return {...fresh({stance:sandbox==='walk'?'high':'low',automatic:false}),sandbox};
 }
-function resume({body,automatic,demo,overrides}) {
+function fresh({stance='low',seed=1,automatic=true}={}) {
+  return {body:create({stance,seed}),automatic:bool(automatic),demo:false,sandbox:null,overrides:{},track:[]};
+}
+function resume({body,automatic,demo,overrides,sandbox=null}) {
+  if(sandbox!==null&&(typeof sandbox!=='string'||!Object.hasOwn(trials,sandbox)||demo||
+     body.stance!==(sandbox==='walk'?'high':'low'))) throw Error('Invalid sandbox state');
   const copy=restore(body);
   applyAction(copy,overrides);
-  return {body:copy,automatic:bool(automatic),demo:bool(demo),overrides:structuredClone(overrides),track:[]};
+  return {body:copy,sandbox,automatic:bool(automatic),demo:bool(demo),overrides:structuredClone(overrides),track:[]};
 }
-function save({body,automatic,demo,overrides}) {
-  return {body:snapshot(body),automatic,demo,overrides:structuredClone(overrides)};
+function save({body,automatic,demo,overrides,sandbox}) {
+  return {body:snapshot(body),sandbox,automatic,demo,overrides:structuredClone(overrides)};
 }
 function drive(trial,patch) {
   applyAction(trial.body,patch);
   const fields=Array.isArray(patch)?Object.fromEntries(drives.map((d,i)=>[d.name,patch[i]])):patch;
   if(Object.hasOwn(fields,'diaphragm')) trial.automatic=false;
-  if(trial.demo) Object.assign(trial.overrides,fields);
+  if(trial.demo||trial.sandbox) Object.assign(trial.overrides,fields);
 }
 function advance(t) {
   const {body:s}=t;
+  if(t.sandbox&&s.tick%(task.hz/task.controlHz)===0) {
+    const next=command(s,t.sandbox);
+    if(t.automatic) next[30]=s.action[30];
+    applyAction(s,next);
+    applyAction(s,t.overrides);
+  }
   if(t.demo && schedule.has(s.tick)) {
     const patch={...schedule.get(s.tick),...t.overrides};
     if(t.automatic) delete patch.diaphragm;
@@ -58,7 +73,7 @@ function advance(t) {
 export function diagnostic(inputs={}) {
   let trial=fresh(inputs),reference=null,mark=null,playing=bool(inputs.playing??true),failure=null;
   function inspectTrial(t) {
-    return {...inspect(t.body),automatic:t.automatic,demo:t.demo};
+    return {...inspect(t.body),sandbox:t.sandbox,automatic:t.automatic,demo:t.demo};
   }
   function read() {
     return {...inspectTrial(trial),reference:reference&&inspectTrial(reference),
@@ -107,6 +122,8 @@ export function diagnostic(inputs={}) {
       case 'solo':reference=null;break;
       case 'reset':
         trial=fresh(input??inputs);reference=null;failure=null;playing=true;break;
+      case 'sandbox':
+        trial=plan(input);reference=null;failure=null;playing=true;break;
       case 'replay': {
         if(input!==undefined && (!Number.isInteger(input?.tick)||input.tick<0||input.tick>endTick||
             typeof (input.fork??false)!=='boolean')) throw Error('Expected a replay tick from 0 to '+endTick);
@@ -121,6 +138,10 @@ export function diagnostic(inputs={}) {
       default:throw Error('Unknown intervention '+name);
     }
     return read();
+  }
+  if(inputs.sandbox!==undefined) {
+    if(['cue','stance','automatic','seed'].some(k=>inputs[k]!==undefined))throw Error('Conflicting sandbox inputs');
+    trial=plan(inputs.sandbox);
   }
   if(inputs.cue!==undefined) invoke('replay',inputs.cue);
   return {read,invoke,advance:ticks=>{if(playing) advanceBoth(ticks,true);},

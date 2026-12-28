@@ -61,11 +61,11 @@ export default {
         if(name==='frame') fit();
         else result=trial.invoke(name,input);
       } catch(error) {failure(error);throw error;}
-      if(['step','reset','play','replay','fork','restore'].includes(name)) {elapsed=0;skipFrame=true;}
+      if(['step','reset','sandbox','play','replay','fork','restore'].includes(name)) {elapsed=0;skipFrame=true;}
       draw();
-      const {tick,playing,automatic,action,mark,stance,demo}=state;
+      const {tick,playing,automatic,action,mark,stance,demo,sandbox}=state;
       record({kind:'hector-02.'+name,phase:'applied',target:asset.id,requested:input,
-        effective:{tick,playing,automatic,action,mark,stance,demo,fork:!!state.reference}});
+        effective:{tick,playing,automatic,action,mark,stance,demo,sandbox,fork:!!state.reference}});
       return name==='snapshot'?result:state;
     }
     async function dispose() {
@@ -97,7 +97,7 @@ export default {
       });
       draw();
     } catch(error) {await dispose();throw error;}
-    const names=['play','step','reset','frame','snapshot','restore','fork','solo','inspect','applyAction','automatic','replay'];
+    const names=['play','step','reset','frame','snapshot','restore','fork','solo','inspect','applyAction','automatic','replay','sandbox'];
     const operations=Object.fromEntries(names.map(name=>[name,input=>invoke(name,input)]));
     return {read,dispose,operations,mount({root,invoke}) {
       ui=instruments(root,invoke,host.controls.installNumberDrag);
