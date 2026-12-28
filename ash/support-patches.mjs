@@ -69,7 +69,7 @@ export function createFlumpf({
   if (!Number.isFinite(poreFraction) || poreFraction<0 || poreFraction>=1) throw Error('Invalid ash pore fraction');
   rail = rail && Object.freeze({...rail});
   const railU = (rail?.length ?? 0) / 2, railV = (rail?.radius ?? 0) * Math.PI / 2;
-  const footprints = receivers.map(receiver=>createFootprintSurface(receiver,poreFraction));
+  const footprints = receivers.map(receiver=>(receiver.createSurface??createFootprintSurface)(receiver,poreFraction));
   const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
     Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
   const measuredHeight = (support, node, u, v, size) => {

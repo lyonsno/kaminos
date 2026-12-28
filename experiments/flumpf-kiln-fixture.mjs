@@ -81,6 +81,23 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
       }
       return y;
     },
+    // Use the same frozen receiver frame even after Workbench places the fixture.
+    visitGeometry(visit){
+      for(const {tree,frame,material} of meshes)visit(tree.geometry,frame,material);
+    },
+    // For layered receivers the back of the casting must not count twice.
+    heights(x,z){
+      worldRay.origin.set(x,bounds.max.y+pitch,z);
+      const heights=new Set();
+      for(const {tree,inverse,frame,normals} of meshes){
+        localRay.copy(worldRay).applyMatrix4(inverse);
+        for(const hit of tree.raycast(localRay,DoubleSide)){
+          if(localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y>.08)
+            heights.add(point.copy(hit.point).applyMatrix4(frame).y);
+        }
+      }
+      return [...heights].sort((a,b)=>b-a);
+    },
   };
 }
 
@@ -117,8 +134,8 @@ function crucibleStandIn(){
   return root;
 }
 
-export async function makeKilnFixture(group, yard=false) {
-  const layout=yard ? yardPlacements : placements;
+export async function makeKilnFixture(group, yard=false, {grateOnly=false}={}) {
+  const layout=grateOnly ? yardPlacements.filter(row=>row[0]===grate) : yard ? yardPlacements : placements;
   const sourceMeshes = new Map(), trees = new Map();
   const receivers = [], emission = [];
   const loader = new GLTFLoader();
@@ -150,7 +167,7 @@ export async function makeKilnFixture(group, yard=false) {
       });
       group.add(root);
     }
-    if(yard){
+    if(yard && !grateOnly){
       const root=crucibleStandIn();root.updateMatrixWorld(true);
       const bounds=new Box3().setFromObject(root);
       receivers.push(receivingSurface(root,root.name,bounds,.035,trees));
