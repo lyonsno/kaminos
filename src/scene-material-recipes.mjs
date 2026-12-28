@@ -107,13 +107,14 @@ export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,ma
     const previous=active.get(id);
     const definition=registry.get(recipe.implementation);
     if(previous?.slot.mesh===slot.mesh&&previous.recipe.implementation===recipe.implementation&&previous.recipe.version===recipe.version&&definition.resourceKey?.(previous.recipe.parameters)===definition.resourceKey?.(recipe.parameters)){
-     staged.set(id,previous);if(JSON.stringify(previous.recipe.parameters)!==JSON.stringify(recipe.parameters))updates.set(previous,recipe);
+     staged.set(id,previous);if(programSources.get(previous.program.material).parameterKey!==JSON.stringify(recipe.parameters))updates.set(previous,recipe);
     }else{
      const base=previous?.slot.mesh===slot.mesh?previous.base:slot.base??slot.material,definition=registry.get(recipe.implementation);
      if(!definition.create)throw Error('Material runtime unavailable: '+recipe.implementation);
      const program=definition.create({base,parameters:copy(recipe.parameters),slot});
      if(!program?.material||typeof program.update!=='function'||typeof program.dispose!=='function')throw Error('Invalid material program: '+recipe.implementation);
-     programSources.set(program.material,{source:base,preservesMaps:definition.preservesSourceMaps===true,edit:0});
+     programSources.set(program.material,{source:base,preservesMaps:definition.preservesSourceMaps===true,
+      sharedReceiverUniforms:program.sharedReceiverUniforms===true,parameterKey:JSON.stringify(recipe.parameters)});
      staged.set(id,{slot,base,program,recipe,owner:entry.object,ownerEntry:entry});
     }
    }
@@ -126,9 +127,9 @@ export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,ma
   for(const {id,entry,slot,recipe} of targets){
    const runtime=staged.get(id);
    const {program}=runtime;
-   // Node uniforms can change without changing the Three material version.
-   // Publish the edit only once the entire update transaction succeeds.
-   if(updates.has(runtime))programSources.get(program.material).edit++;
+   // Publish only accepted inputs. Escape can restore the exact values of
+   // an earlier failed request without changing the Three material version.
+   if(updates.has(runtime))programSources.get(program.material).parameterKey=JSON.stringify(recipe.parameters);
    if(active.get(id)!==runtime||(!entry.burnable?.enabled&&sourceMaterial(slot.material)!==program.material)){
     runtime.slot.set(program.material);
    }else if(!entry.burnable?.enabled&&updates.has(runtime)&&slot.material!==program.material&&!program.sharedReceiverUniforms){

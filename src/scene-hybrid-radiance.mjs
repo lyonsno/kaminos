@@ -375,7 +375,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     }
     // Suppress only the rejected view. A new edit can change the actual
     // inputs without changing a Three material identity or version.
-    if(failedArrivals?.count===arrivals.size&&sameLights(failedArrivals.lights,lights)&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.()))return;
+    if(failedArrivals?.count===arrivals.size&&sameLights(failedArrivals.lights,lights)&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.({rejection:true})))return;
     // Also cover rejection before detail loading reaches the compiler.
     const matches=new WeakMap();
     for(const [mesh,list] of arrivals)matches.set(mesh,receiverCheck(mesh,list));
@@ -384,13 +384,16 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   function receiverCheck(mesh,list){
     const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow;
     const slots=list.map(m=>{
-      const program=materialProgramSource(sceneRadianceSourceMaterial(m)),edit=program?.edit;
+      const program=materialProgramSource(sceneRadianceSourceMaterial(m)),parameterKey=program?.parameterKey;
       const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
-      return current=>current===m&&program?.edit===edit&&props.every(([key,v])=>Object.is(m[key],v)||
+      // Glaze clones observe the very same uniforms throughout compilation.
+      // Only a rejection must still belong to the values we started with.
+      return (current,rejection)=>current===m&&
+        (program?.parameterKey===parameterKey||(!rejection&&program.sharedReceiverUniforms))&&props.every(([key,v])=>Object.is(m[key],v)||
         ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key])));
     });
-    return ()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&
-      list.length===slots.length&&slots.every((check,i)=>check(list[i]));
+    return ({rejection=false}={})=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&
+      list.length===slots.length&&slots.every((check,i)=>check(list[i],rejection));
   }
   function buildReceivers(remember){
     const rows=new Map(),materials=new Map(),checks=[],changed=new Set();
@@ -425,17 +428,17 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         materials.set(mesh,rows.get(mesh)?.installed??source);
       }
     }
-    function readView(initial=false){
+    function readView({initial=false,rejection=false}={}){
       const view=new Map();
       const current=visitView((mesh,list)=>view.set(mesh,list));
       if(initial)lights=current;
       else if(!sameLights(lights,current))return null;
-      return checks.every(check=>check())?view:null;
+      return checks.every(check=>check({rejection}))?view:null;
     }
-    try{collect(readView(true));}catch(error){discard();throw error;}
+    try{collect(readView({initial:true}));}catch(error){discard();throw error;}
     return {materials,changed,lights:surfacesInstalled?lights:null,enter:bindings.enter,discard,
-      matches(){
-        const view=readView();
+      matches({rejection=false}={}){
+        const view=readView({rejection});
         return view!==null&&view.size===materials.size&&[...view.keys()].every(mesh=>materials.has(mesh));
       },
       refresh(){
