@@ -107,41 +107,6 @@ export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned,mesh)
   else eachRegion(cell,u,v,at,mesh,assign);
 }
 
-// A coarse outline can miss a narrow cut found by its finer neighbor.
-// Insert the neighbor's edge knots into the landing faces only, so both
-// sides agree on exactly how much of the seam they share.
-function landingMesh(cell,at,mesh){
-  if(cell.landingMesh)return cell.landingMesh;
-  let {triangles}=mesh(cell);
-  for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1]]){
-    const other=at(cell.i+di,cell.j+dj);
-    if(!outline(other))continue;
-    const axis=di?'u':'v',along=di?'v':'u',edge=(1+di+dj)/2;
-    const knots=new Set();
-    for(const tri of other.contour.triangles)
-      for(const q of tri)if(q[axis]===1-edge)knots.add(q[along]);
-    if(!knots.size)continue;
-    const forward=[...knots].sort((a,b)=>a-b),backward=forward.slice().reverse();
-    const split=[];
-    for(const tri of triangles){
-      const k=tri.findIndex((p,i)=>p[axis]===edge && tri[(i+1)%3][axis]===edge);
-      if(k<0){split.push(tri);continue;}
-      let a=tri[k];
-      const b=tri[(k+1)%3],c=tri[(k+2)%3],sign=Math.sign(b[along]-a[along]);
-      for(const t of sign>0 ? forward : backward){
-        if(sign*(t-a[along])<=0 || sign*(b[along]-t)<=0)continue;
-        const p={[axis]:edge,[along]:t};
-        split.push([a,p,c]);
-        a=p;
-      }
-      split.push([a,b,c]);
-    }
-    triangles=split;
-  }
-  cell.landingMesh={triangles};
-  return cell.landingMesh;
-}
-
 // Starting on the hit face, follow supported edges incident on this
 // vertex. At a junction there can be four cells, or fewer beside a cut.
 // Touching at a point across air never connects two sheets.
@@ -154,7 +119,7 @@ function sharedVertex(cell,p,acrossU,acrossV,at,mesh){
   function ends(c,axis,along){
     const origin={u:U-c.i,v:V-c.j};
     const result=[];
-    for(const tri of landingMesh(c,at,mesh).triangles){
+    for(const tri of mesh(c).triangles){
       if(!tri.some(q=>q.u===origin.u && q.v===origin.v))continue;
       for(const q of tri)
         if(q[axis]===origin[axis] && q[along]!==origin[along])
@@ -194,23 +159,14 @@ function eachRegion(cell,u,v,at,mesh,add){
   const su=seam(u),sv=seam(v);
   if(!su && !sv)return add(null,1);
   const sideU=u>0?1:0,sideV=v>0?1:0;
-  // Partition the entire dose on the matched hit face first. As a
-  // landing crosses a join only the common vertices retain weight.
-  // The seam blend controls how far into each cell the sharing goes.
-  // Give each face the same inner strip as the cell. At grazing
-  // incidence the opposing vertex owns no separate pile. Its share
-  // grows continuously as the point moves into the face.
-  let local=0,total=0;
-  const weights=[];
-  triangleShares(landingMesh(cell,at,mesh),u+.5,v+.5,(p,w)=>{
-    const t=Math.max(0,(128*w-1)/127);
-    if(!t)return;
-    const weight=t*t*(3-2*t);
-    total+=weight;
-    weights.push({p,weight});
-  });
-  for(const {p,weight} of weights){
-    const share=weight/total;
+  // Project the support query onto the seam over a physical strip.
+  // A clipped triangle can be arbitrarily thin compared with that
+  // strip. Its width must not control how soon the hit becomes local.
+  // Stop at the first rim. Keep the unprojected impact for moments.
+  const a=u+.5,b=v+.5,du=(sideU-a)*su,dv=(sideV-b)*sv;
+  const t=Math.min(1,firstRim(cell,cell.i+a,cell.j+b,du,dv));
+  let local=0;
+  triangleShares(mesh(cell),a+t*du,b+t*dv,(p,share)=>{
     const x=p.u===sideU ? su : 0,z=p.v===sideV ? sv : 0;
     function give(acrossU,acrossV,w){
       if(!w)return;
@@ -222,7 +178,7 @@ function eachRegion(cell,u,v,at,mesh,add){
     give(true,false,x*(1-z));
     give(false,true,z*(1-x));
     local+=share*(1-x)*(1-z);
-  }
+  });
   if(local)add(null,local);
 }
 

@@ -48,10 +48,27 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
   // with contradictory samples pay for the finer coating triangles.
   function missedFeature(){
     const steps=8/side;
+    // Even a square already known to contain a rim can hide a second
+    // crossing on a shared edge. A single bisection is valid only when
+    // the cached eighth-pitch probes agree on at most one transition.
+    function recrosses(a,b){
+      let previous=a.inside;
+      for(let k=1;k<steps;k++){
+        const next=point(a.u+(b.u-a.u)*k/steps,a.v+(b.v-a.v)*k/steps).inside;
+        // Moving away from the end state requires another crossing.
+        if(previous===b.inside && next!==previous)return true;
+        previous=next;
+      }
+      return false;
+    }
     for(let j=0;j<side;j++)for(let i=0;i<side;i++){
       const k=i+(side+1)*j, centre=centres[i+j*side];
       const ring=[grid[k],grid[k+1],grid[k+side+1],grid[k+side+2]];
-      if(!ring.every(p=>p.inside===centre.inside))continue;
+      if(!ring.every(p=>p.inside===centre.inside)){
+        if((i===0 && recrosses(ring[0],ring[2])) || (i===side-1 && recrosses(ring[1],ring[3])) ||
+           (j===0 && recrosses(ring[0],ring[1])) || (j===side-1 && recrosses(ring[2],ring[3])))return true;
+        continue;
+      }
       for(let v=0;v<=steps;v++)for(let u=0;u<=steps;u++){
         const p=point((i*steps+u)/8,(j*steps+v)/8);
         if(p.inside!==centre.inside)return true;

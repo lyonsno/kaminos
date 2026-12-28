@@ -2950,9 +2950,11 @@ test('simultaneous slot loads settle the same stock and shed the same packed ash
   }
 });
 
+const cornerCut=(x,z)=>x+z>12.01 && x>7.6 && x<8.4 && z<4.31;
 for(const [name,cut,v,z,y] of [
   ['a square cut',(x,z)=>x>8.01 && x<8.6 && z>5.01 && z<5.6,5.005,4.75,.2604],
-  ['a diagonal cut',(x,z)=>x+z>12.01 && x>7.6 && x<8.4 && z<4.31,4.000001,3.75,.26038],
+  ['a diagonal cut',cornerCut,4.000001,3.75,.26038],
+  ['the short span of a diagonal cut',cornerCut,4.008,3.75,.26038],
 ]){
   test('a metal junction beside '+name+' shares the whole impact across the seam',()=>{
     const p=platePitch;
@@ -2975,20 +2977,64 @@ for(const [name,cut,v,z,y] of [
       }
       close(f.volume(),plateDose*(1.2*n+(pressed?4:0)));
       const spill=f.settlement().footprintShedVolume;
-      const probe=slotProbe(f,7.75,z,y+(pressed ? .0004 : 0),false,draw,'footprint');
-      if(n===1){
-        for(let i=0;i<2;i++)pressPlate(f,8*p,.25,v*p);
-        assert.equal(f.footprints[0].occupied().length,0);
-      }
-      return {...probe,release,spill};
+      const r=f.footprints[0],cell=r.neighbors(8,Math.floor(v));
+      const top=f.column(7.75*p,z*p).y;
+      return {top,release,spill,bulk:cell.thickness*r.cellArea(cell),closed:cell.closed,
+        probe(start){
+          assert.ok(start>top);
+          const {falls}=slotProbe(f,7.75,z,start,false,draw,'footprint');
+          for(let i=0;i<2;i++)pressPlate(f,8*p,.25,v*p);
+          assert.equal(r.occupied().length,0);
+          return falls;
+        }};
     }
-    for(const [delta,n,pressed] of [[1e-6,1,false],[.001,1,false],[1e-6,1,true],[1e-6,56,false]]){
+    for(const [delta,n,pressed] of [[1e-6,1,false],[.001,1,false],[1e-5,1,false],[1e-5,1,true],[1e-6,1,true],[1e-6,56,false],[1e-5,56,false]]){
       const a=settle(-delta,n,pressed),b=settle(delta,n,pressed);
+      // Both probes start above the ash. A probe born inside a heavy
+      // deposit would skip the crest and compare the bare metal twice.
+      const start=n>1 ? Math.max(a.top,b.top)+.005 : y+(pressed ? .0004 : 0);
+      const falls=a.probe(start);
+      assert.equal(falls,b.probe(start),JSON.stringify({start,delta,n,pressed,a,b}));
+      if(n>1)assert.equal(falls,false);
       assert.ok(Math.abs(a.top-b.top)<2*p*delta,JSON.stringify({delta,n,pressed,a,b}));
-      assert.equal(a.falls,b.falls);
-      for(const key of ['release','spill'])
+      for(const key of ['release','spill','bulk','closed'])
         assert.ok(Math.abs(a[key]-b[key])<n*plateDose*delta*128,JSON.stringify({a,b}));
     }
+  });
+}
+
+for(const [name,cut,impact,v,y] of [
+  ['diagonal',cornerCut,4.000001,4.005,.26026],
+  ['rectangular',(x,z)=>x>7.92 && x<8.4 && z>4.07 && z<4.27,4.05,4.05,.26075],
+]){
+  test('moving only the probe across a '+name+' rim keeps both copies of the seam together',()=>{
+    const p=platePitch;
+    for(const side of [-1e-6,1e-6]){
+      const [a,b]=[-1e-6,1e-6].map(t=>{
+        const f=workedPlate((x,z)=>cut(x/p,z/p) ? -Infinity : .25);
+        const draw=createSupportPatchSurface();
+        draw.update(f);
+        shower(f,[[8+side,impact,1,.2]]);
+        const result=slotProbe(f,8+t,v,y,false,draw,'footprint');
+        assert.ok(result.top>.25 && result.top<y);
+        return result;
+      });
+      assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({a,b}));
+      assert.equal(a.falls,b.falls);
+    }
+  });
+  test('the '+name+' opening remains open before coating, with ash and after clearing',()=>{
+    const p=platePitch;
+    const f=workedPlate((x,z)=>cut(x/p,z/p) ? -Infinity : .25);
+    function open(){
+      for(const t of [-1e-6,1e-6])assert.equal(f.column((8+t)*p,4.125*p).support,'floor');
+    }
+    open();
+    shower(f,[[8-1e-6,impact,1,.2]]);
+    open();
+    for(let i=0;i<2;i++)pressPlate(f,8*p,.25,v*p);
+    assert.equal(f.footprints[0].occupied().length,0);
+    open();
   });
 }
 
