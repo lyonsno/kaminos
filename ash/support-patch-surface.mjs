@@ -6,7 +6,7 @@ import {createFloorHistoryMaterials} from './floor-history-material.mjs';
 import {createSurfaceInspection} from './surface-inspection.mjs';
 import {applyPacking,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 import {contourSubcell} from './receiver-contour.mjs';
-import {queueUpload,updateCoatingDraw,overwriteCoatingRegion} from './coating-draw.mjs';
+import {copyFloorRange,queueUpload,updateCoatingDraw,overwriteCoatingRegion} from './coating-draw.mjs';
 import {coatingBlockSide} from './support-footprint.mjs';
 import {supportPatchTile} from './support-patch-geometry.mjs';
 
@@ -393,8 +393,7 @@ function floorDraws(root) {
       for(const [name,attr] of Object.entries(geometry.attributes)){
         const dest=packed.attributes[name],offset=span.vertex*attr.itemSize;
         for(const {start,count} of attr.updateRanges){
-          dest.array.set(attr.array.subarray(start,start+count),offset+start);
-          queueUpload(dest,offset+start,offset+start+count);
+          copyFloorRange(dest,offset+start,attr.array.subarray(start,start+count));
         }
         attr.clearUpdateRanges();
       }
@@ -408,7 +407,7 @@ function floorDraws(root) {
   function flush(material){
     for(const [id,changes] of pending){
       const mesh=groups.get(id);
-      const next=updateCoatingDraw(mesh?.geometry,changes);
+      const next=updateCoatingDraw(mesh?.geometry,changes,{batchFloor:true});
       if(mesh && next!==mesh.geometry)mesh.geometry.dispose();
       if(!next){
         if(mesh){root.remove(mesh);groups.delete(id);}

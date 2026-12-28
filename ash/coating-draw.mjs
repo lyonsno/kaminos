@@ -1,6 +1,6 @@
-// One indexed draw per receiver. Render blocks own spans in a packed vertex
-// and index buffer; only changed or shifted spans have to reach the GPU.
-import {BufferGeometry,BufferAttribute,Sphere} from '../lib/three.core.js';
+// Render blocks share a draw with dense indices. Only changed or shifted
+// spans have to reach the GPU.
+import {Box3,BufferGeometry,BufferAttribute,Sphere} from '../lib/three.core.js';
 
 export function queueUpload(attribute,first,end) {
   if(end<=first)return;
@@ -60,11 +60,30 @@ function sameLayout(target,span,block) {
     sameAttributes(target,block);
 }
 
-function overwriteBlock(target,span,block) {
+// A new center can leave the entire grid unchanged. Compare the two CPU
+// arrays before copying, including signed zero. Coverage is four bytes
+// per vertex, so keep the ends on WebGPU word boundaries.
+export function copyFloorRange(attr,start,source) {
+  const dest=attr.array;
+  let lo=0,hi=source.length;
+  while(lo<hi && Object.is(dest[start+lo],source[lo]))lo++;
+  if(lo===hi)return;
+  while(hi>lo+1 && Object.is(dest[start+hi-1],source[hi-1]))hi--;
+  const word=4/dest.BYTES_PER_ELEMENT;
+  lo=Math.floor(lo/word)*word;
+  hi=Math.ceil(hi/word)*word;
+  dest.set(source.subarray(lo,hi),start+lo);
+  queueUpload(attr,start+lo,start+hi);
+}
+
+function overwriteBlock(target,span,block,batchFloor) {
   for(const [name,source] of Object.entries(block.attributes)){
     const attr=target.attributes[name],start=span.vertex*attr.itemSize;
-    attr.array.set(source.array,start);
-    queueUpload(attr,start,start+source.array.length);
+    if(batchFloor)copyFloorRange(attr,start,source.array);
+    else {
+      attr.array.set(source.array,start);
+      queueUpload(attr,start,start+source.array.length);
+    }
   }
   const index=target.index,local=block.index.array;
   let changed=false;
@@ -114,10 +133,37 @@ export function overwriteCoatingRegion(target,span,patch,bounds) {
   return true;
 }
 
-export function updateCoatingDraw(previous,changes) {
+// Floor tiles add and remove center vertices as narrow ridges form. Share
+// the spare capacity across the tiles on allocation. Later, keep each
+// address unless it overlaps the preceding tile or crowds out the suffix.
+// Keeping key order also keeps in-place moves safe in both directions.
+function spaceFloorVertices(rows,spare,replace) {
+  let end=0;
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i],packed=row.vertex;
+    const preferred=replace || !row.old ? packed+Math.floor(spare*i/rows.length) : row.old.vertex;
+    row.vertex=Math.max(end,Math.min(preferred,packed+spare));
+    row.span.vertex=row.vertex;
+    end=row.vertex+row.vertexCount;
+  }
+  return end;
+}
+
+// Bounds requested by the scene must skip unused slots, just as the
+// draw indices and the union of live tile spheres do.
+function computeFloorBox() {
+  const positions=this.attributes.position.array,box=new Box3();
+  this.boundingBox??=new Box3();
+  this.boundingBox.makeEmpty();
+  for(const {vertex,vertexCount} of this.userData.coatingSpans.values()){
+    this.boundingBox.union(box.setFromArray(positions.subarray(3*vertex,3*(vertex+vertexCount))));
+  }
+}
+
+export function updateCoatingDraw(previous,changes,{batchFloor=false}={}) {
   const oldRows=previous?.userData.coatingSpans??new Map();
   if(previous && [...changes].every(([key,block])=>sameLayout(previous,oldRows.get(key),block))){
-    for(const [key,block] of changes)overwriteBlock(previous,oldRows.get(key),block);
+    for(const [key,block] of changes)overwriteBlock(previous,oldRows.get(key),block,batchFloor);
     return previous;
   }
   const live=new Set(oldRows.keys());
@@ -131,7 +177,7 @@ export function updateCoatingDraw(previous,changes) {
     const indexCount=block?.index.count??old.indexCount;
     const row={vertex:vertices,index:indices,vertexCount,indexCount,cells:block?.userData.cells??old?.cells,sphere:block?.boundingSphere??old.sphere};
     spans.set(key,row);
-    const move={...row,old,block};
+    const move={...row,span:row,old,block};
     rows.push(move);
     if(!block)retained.push(move);
     vertices+=vertexCount;indices+=indexCount;
@@ -144,11 +190,16 @@ export function updateCoatingDraw(previous,changes) {
   const use32=vertexCapacity>=65535 || previous?.index.array instanceof Uint32Array;
   const replace=!previous || vertexCapacity!==oldVertexCapacity || indexCapacity!==oldIndexCapacity ||
     !sameAttributes(previous,example);
+  if(batchFloor)vertices=spaceFloorVertices(rows,vertexCapacity-vertices,replace);
   const result=replace ? allocate(example,vertexCapacity,indexCapacity,use32) : previous;
   for(const [name,attr] of Object.entries(result.attributes)){
     const n=attr.itemSize,source=previous?.getAttribute(name);
     if(source)moveSpans(attr.array,source.array,retained,'vertex','vertexCount',n);
     for(const row of rows){
+      if(row.block && batchFloor && !replace){
+        copyFloorRange(attr,row.vertex*n,row.block.getAttribute(name).array);
+        continue;
+      }
       if(row.block)attr.array.set(row.block.getAttribute(name).array,row.vertex*n);
       if(!replace && (row.block || row.vertex!==row.old.vertex))queueUpload(attr,row.vertex*n,(row.vertex+row.vertexCount)*n);
     }
@@ -172,7 +223,8 @@ export function updateCoatingDraw(previous,changes) {
   result.setDrawRange(0,indices);
   result.boundingSphere=new Sphere();
   for(const row of rows)result.boundingSphere.union(row.sphere);
-  if(result.boundingBox)result.computeBoundingBox();
   result.userData.coatingSpans=spans;
+  if(batchFloor)result.computeBoundingBox=computeFloorBox;
+  if(result.boundingBox)result.computeBoundingBox();
   return result;
 }

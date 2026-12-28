@@ -254,6 +254,56 @@ function triangles(draw) {
   return result.sort();
 }
 
+test('a new ridge can grow between settled tiles without streaming those tiles again',()=>{
+  const field=createFlumpf({rail:null,tileSize:1,depth:3,poreFraction:.25});
+  const draw=createSupportPatchSurface({batchFloor:true}),fresh=createSupportPatchSurface();
+  function land(x){
+    field.add('floor',8+x,.44,.00001);
+    draw.update(field);
+    return draw.root.children[0].geometry;
+  }
+  try {
+    land(.44);land(1.44);
+    const g=land(2.44),before=g.userData.coatingSpans;
+    g.computeBoundingBox();
+    assert.equal(g.boundingBox.min.x,8,'unused vertex space extended the floor back to the origin');
+    const buffers=[g.index,...Object.values(g.attributes)];
+    const uploaded=buffers.map(a=>a.array.slice());
+    for(const a of buffers)a.clearUpdateRanges();
+    assert.equal(land(.56),g);
+    const after=g.userData.coatingSpans;
+    assert.ok(after.get(0).vertexCount>before.get(0).vertexCount);
+    assert.equal(g.attributes.ashPacking.updateRanges.length,0,'unchanged packing was queued');
+    assert.equal(g.attributes.position.updateRanges.length,1);
+    assert.ok(g.attributes.position.updateRanges[0].start>=before.get(0).vertexCount*3,
+      'flat grid was queued along with the new center');
+    for(const key of [1,2]){
+      const span=after.get(key);
+      assert.equal(span.vertex,before.get(key).vertex,'unrelated vertices shifted');
+      for(const a of Object.values(g.attributes)){
+        const start=span.vertex*a.itemSize,end=start+span.vertexCount*a.itemSize;
+        assert.ok(a.updateRanges.every(r=>r.start+r.count<=start || r.start>=end));
+      }
+    }
+    // Skip a draw, edit in place, then grow again before consuming the pending writes.
+    assert.equal(land(.44),g);
+    assert.equal(land(.32),g);
+    assert.equal(g.attributes.ashPacking.updateRanges.length,0);
+    for(const [i,a] of buffers.entries()){
+      for(const {start,count} of a.updateRanges){
+        assert.equal(start*a.array.BYTES_PER_ELEMENT%4,0);
+        assert.equal(count*a.array.BYTES_PER_ELEMENT%4,0);
+        uploaded[i].set(a.array.subarray(start,start+count),start);
+      }
+      assert.deepEqual(uploaded[i],a.array);
+    }
+    assert.equal(g.drawRange.count,g.index.count);
+    assert.ok(g.index.array.subarray(0,g.index.count).every(v=>v<g.attributes.position.count));
+    fresh.update(field);
+    assert.deepEqual(triangles(draw),triangles(fresh));
+  } finally {draw.dispose();fresh.dispose();}
+});
+
 test('yard batches retain the actual lit triangles through sleep, new landings, motion and reset',t=>{
   const field=createFlumpf({rail:null,tileSize:1,depth:4,poreFraction:.25});
   for(let i=-4;i<4;i++)for(let j=-2;j<2;j++)field.add('floor',i+.5,j+.5,.02,0);
