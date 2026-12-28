@@ -1,6 +1,7 @@
 export {authoredSourceRegions} from './scene-source-regions.mjs';
 import * as THREE from '../lib/three.webgpu.js';
-import {cloneSceneRadianceMaterial} from './scene-radiance.mjs';
+import {cloneSceneRadianceMaterial,sceneRadianceSourceMaterial} from './scene-radiance.mjs';
+import {materialProgramSource} from './scene-material-recipes.mjs';
 import {createFireLightFieldShadow,renderFireShadowBatch} from './fire-light-field-shadow.mjs';
 import {createLocalSceneVisibility} from './scene-local-visibility.mjs';
 import {createVolumeGather,volumeGatherPlan,lightingDirections} from './scene-volume-gather.mjs';
@@ -337,7 +338,8 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
   // Inspect the same mounted representation and camera used for drawing.
   // Loaded alternatives outside this view remain ordinary materials.
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4();
-  function visitView(receive,light,arrivalsOnly=false){
+  function visitView(receive,arrivalsOnly=false){
+    const lights=new Map();
     const camera=surfaceLighting.camera;
     // The beauty frame just updated both matrices. Off-frame collection and
     // validation also run during edits, so refresh them in that case.
@@ -346,7 +348,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       camera.coordinateSystem,camera.reversedDepth);
     scene.traverseVisible(object=>{
       if(!object.layers.test(camera.layers))return;
-      if(object.isLight){light?.(object);return;}
+      if(object.isLight){lights.set(object,object.castShadow);return;}
       if(!object.isMesh)return;
       if(arrivalsOnly){
         const prior=originals.get(object);
@@ -356,35 +358,43 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
       const list=receiverMaterials(object.material);
       if(list&&list.some(m=>m.visible))receive(object,list);
     });
+    return lights;
+  }
+  function sameLights(previous,current){
+    if(previous.size!==current.size)return false;
+    for(const [light,shadow] of current)if(!previous.has(light)||previous.get(light)!==shadow)return false;
+    return true;
   }
   function prepareVisibleReceivers(){
     if(!rebuild?.stage||!surfacesInstalled||disposed||!wantsSurfaces()||receiverRequest||rebuildTask||rejectedSurfaces)return;
     let arrivals;
-    visitView((mesh,list)=>(arrivals??=new Map()).set(mesh,list),null,true);
+    const lights=visitView((mesh,list)=>(arrivals??=new Map()).set(mesh,list),true);
     if(!arrivals){
       if(receiverError)cancelReceivers();
       return;
     }
     // Suppress only the rejected view. A new edit can change the actual
     // inputs without changing a Three material identity or version.
-    if(failedArrivals?.count===arrivals.size&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.()))return;
+    if(failedArrivals?.count===arrivals.size&&sameLights(failedArrivals.lights,lights)&&[...arrivals.keys()].every(mesh=>failedArrivals.matches.get(mesh)?.()))return;
     // Also cover rejection before detail loading reaches the compiler.
     const matches=new WeakMap();
     for(const [mesh,list] of arrivals)matches.set(mesh,receiverCheck(mesh,list));
-    stageReceivers({matches,count:arrivals.size});
+    stageReceivers({matches,count:arrivals.size,lights});
   }
   function receiverCheck(mesh,list){
     const geometry=mesh.geometry,source=mesh.material,shadow=mesh.receiveShadow;
     const slots=list.map(m=>{
+      const program=materialProgramSource(sceneRadianceSourceMaterial(m)),edit=program?.edit;
       const props=Object.entries(m).map(([k,v])=>[k,v?.isColor||v?.isVector2||v?.isVector3?v.clone():v]);
-      return current=>current===m&&props.every(([key,v])=>Object.is(m[key],v)||
+      return current=>current===m&&program?.edit===edit&&props.every(([key,v])=>Object.is(m[key],v)||
         ((v?.isColor||v?.isVector2||v?.isVector3)&&m[key]!=null&&v.equals(m[key])));
     });
     return ()=>mesh.material===source&&mesh.geometry===geometry&&mesh.receiveShadow===shadow&&
       list.length===slots.length&&slots.every((check,i)=>check(list[i]));
   }
   function buildReceivers(remember){
-    const rows=new Map(),materials=new Map(),checks=[],lights=new Map(),changed=new Set();
+    const rows=new Map(),materials=new Map(),checks=[],changed=new Set();
+    let lights;
     const bindings=surfaceLighting.prepareBindings(renderer);
     const discard=()=>{
       bindings?.discard();
@@ -408,7 +418,7 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
         }
       }
       // Refresh may have replaced the entire set of arriving receivers.
-      if(surfacesInstalled)remember({matches,count:changed.size});
+      if(surfacesInstalled)remember({matches,count:changed.size,lights});
       for(const [mesh,list] of view){
         const source=mesh.material,prior=originals.get(mesh);
         if(!rows.has(mesh)&&!installed(prior,source))rows.set(mesh,cloneReceivers(source,list,bindings,prior));
@@ -417,13 +427,10 @@ export function mountDistributedSceneRadiance({renderer,scene,prototype,device,d
     }
     function readView(initial=false){
       const view=new Map();
-      let lightCount=0,valid=true;
-      visitView((mesh,list)=>view.set(mesh,list),light=>{
-        if(initial)lights.set(light,light.castShadow);
-        else if(!lights.has(light)||lights.get(light)!==light.castShadow)valid=false;
-        lightCount++;
-      });
-      return valid&&lightCount===lights.size&&checks.every(check=>check())?view:null;
+      const current=visitView((mesh,list)=>view.set(mesh,list));
+      if(initial)lights=current;
+      else if(!sameLights(lights,current))return null;
+      return checks.every(check=>check())?view:null;
     }
     try{collect(readView(true));}catch(error){discard();throw error;}
     return {materials,changed,lights:surfacesInstalled?lights:null,enter:bindings.enter,discard,

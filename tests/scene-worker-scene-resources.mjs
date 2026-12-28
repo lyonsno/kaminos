@@ -853,8 +853,9 @@ test('saved meshes can draw and pick the nearest object before indexing complete
 });
 
 
-for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
- const live=scenario.startsWith('live-'),next=live?scenario.slice(5):scenario;
+for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
+ const live=scenario.startsWith('live-'),glaze=scenario.startsWith('live-glaze-');
+ const next=glaze?scenario.slice('live-glaze-'.length):live?scenario.slice(5):scenario;
  const {mountDistributedSceneRadiance}=await import('../src/scene-hybrid-radiance.mjs');
  globalThis.self=globalThis;
  const undo=next==='undo-lit'||next==='undo-unlit',deviceRestore=next.startsWith('device-'),restore=undo||deviceRestore;
@@ -967,7 +968,7 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
     }
     const {materialSlots}=await import('../src/scene-material-recipes.mjs');
     slot=materialSlots(root)[0].key;
-    ({recipeId}=await call('materialCreate',{objectId:box.objectId,slot,implementation:'standard-surface'}));
+    ({recipeId}=await call('materialCreate',{objectId:box.objectId,slot,implementation:glaze?'kiln-glaze':'standard-surface'}));
    }
    fire=await call('addObject',{kind:'flame-emitter',camera:view,presetId:'vsp-'+'a'.repeat(64)});
    if(next==='hidden'){
@@ -1172,6 +1173,39 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
        assert.ok(mesh.material[1]===second);
       };
       const gesture=(name,input)=>f.shell.foregroundCommands['scene.material'+name](input,f.ctx);
+      if(glaze){
+       // Sample the actual foreground slot, before settling any background work.
+       const pipeline=f.renderResources.lighting.renderPipeline,render=pipeline.render;
+       const draws=[];
+       let roughness;
+       first.roughnessNode.traverse(node=>{if(node.isUniformNode&&node.value===.2)roughness=node;});
+       assert.ok(roughness);
+       pipeline.render=()=>{
+        draws.push({slots:mesh.material.slice(),value:roughness.value});
+        render();
+       };
+       const inspect=async value=>{
+        const before=draws.length;
+        await solve(true);assert.equal(draw(),true);
+        assert.equal(draws.length,before+1);
+        const last=draws.at(-1);
+        assert.equal(last.value,value);
+        assert.ok(last.slots[0]===first&&last.slots[1]===second,'foreground glaze draw lost its installed receivers');
+        await lamp.whenRebuilt();
+        assert.equal(attempts,2,'uniform edit repeated preparation');
+        for(const pass of projected)assert.ok(pass.receivers.get(mesh)===mesh.material);
+       };
+       const {gestureId}=gesture('Begin',{recipeId,label:'Edit glaze'});
+       gesture('Preview',{recipeId,gestureId,patch:{parameters:{roughness:.26}}});
+       await inspect(.26);
+       gesture('Cancel',{gestureId});await inspect(.2);
+       await call('materialEdit',{recipeId,patch:{parameters:{roughness:.26}}});await inspect(.26);
+       await call('undo');await inspect(.2);
+       await call('redo');await inspect(.26);
+       await call('remove',{id:fire.objectId});lamp=null;
+       assert.equal(mesh.material[0].roughnessNode,first.roughnessNode);
+       return;
+      }
       const previous=first.roughness;
       const {gestureId}=gesture('Begin',{recipeId,label:'Edit finish'});
       gesture('Preview',{recipeId,gestureId,patch:{parameters:{roughness:.26,color:'#1a2b3c',metalness:.3}}});
@@ -1225,10 +1259,11 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
      }
      fail=true;
      const added=await add();
+     if(next==='shadow-arrival')f.scene.add(light=new THREE.SpotLight());
      if(next==='edited-arrival'){
       const {materialSlots}=await import('../src/scene-material-recipes.mjs');
       const slot=materialSlots(f.shell.ordinary.workingScene.find(added).object)[0].key;
-      ({recipeId}=await call('materialCreate',{objectId:added,slot,implementation:'asset-surface'}));
+      ({recipeId}=await call('materialCreate',{objectId:added,slot,implementation:glaze?'kiln-glaze':'asset-surface'}));
      }
      assert.equal(draw(),true);
      await assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
@@ -1241,7 +1276,24 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
       const prior=mesh.material,version=prior.version;
       await call('materialEdit',{recipeId,patch:{parameters:{roughness:.26}}});
       assert.ok(mesh.material===prior&&prior.version===version);
+      if(glaze){
+       fail=true;
+       for(const [change,count] of [['edit',6],['undo',8]]){
+        if(change==='undo')await call(change);
+        assert.equal(draw(),true);await assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
+        assert.equal(attempts,count,change+' did not retry the rejected glaze');
+        assert.equal(draw(),true);await owner.whenIdle();
+        assert.equal(attempts,count,'same rejected inputs repeated');
+       }
+       fail=false;await call('redo');
+      }
       assert.equal(draw(),true);
+     }
+     if(next==='light-arrival'){
+      await call('addObject',{kind:'spot-light',camera:view});assert.equal(draw(),true);
+     }
+     if(next==='shadow-arrival'){
+      light.castShadow=true;assert.equal(draw(),true);
      }
      if(next==='retry-arrival')await lamp.retryRebuild();
      if(next==='reapply-arrival')setSurfaces(true);
@@ -1249,10 +1301,18 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
       await call('remove',{id:added});await add();assert.equal(draw(),true);
      }
      await lamp.whenRebuilt();
-     assert.equal(attempts,6);
+     const expectedAttempts=glaze?10:6;
+     assert.equal(attempts,expectedAttempts);
      assert.ok(wall.material===original&&mesh.material.sceneRadianceNode);
      for(const pass of projected.slice(-2))assert.ok(pass.receivers.get(mesh)===mesh.material);
      assert.equal(lamp.liveLightingState().error,null);
+     if(glaze){
+      const installed=mesh.material;
+      for(const action of ['undo','redo']){
+       await call(action);assert.equal(draw(),true);await owner.whenIdle();
+       assert.ok(mesh.material===installed);assert.equal(attempts,expectedAttempts);
+      }
+     }
      return;
     }
     if(next==='snapshot'||next==='arrival'){

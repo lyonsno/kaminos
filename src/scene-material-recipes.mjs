@@ -113,7 +113,7 @@ export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,ma
      if(!definition.create)throw Error('Material runtime unavailable: '+recipe.implementation);
      const program=definition.create({base,parameters:copy(recipe.parameters),slot});
      if(!program?.material||typeof program.update!=='function'||typeof program.dispose!=='function')throw Error('Invalid material program: '+recipe.implementation);
-     programSources.set(program.material,{source:base,preservesMaps:definition.preservesSourceMaps===true});
+     programSources.set(program.material,{source:base,preservesMaps:definition.preservesSourceMaps===true,edit:0});
      staged.set(id,{slot,base,program,recipe,owner:entry.object,ownerEntry:entry});
     }
    }
@@ -126,9 +126,12 @@ export function createSceneMaterials({entries,definitions,sourceMaterial=m=>m,ma
   for(const {id,entry,slot,recipe} of targets){
    const runtime=staged.get(id);
    const {program}=runtime;
+   // Node uniforms can change without changing the Three material version.
+   // Publish the edit only once the entire update transaction succeeds.
+   if(updates.has(runtime))programSources.get(program.material).edit++;
    if(active.get(id)!==runtime||(!entry.burnable?.enabled&&sourceMaterial(slot.material)!==program.material)){
     runtime.slot.set(program.material);
-   }else if(!entry.burnable?.enabled&&updates.has(runtime)&&slot.material!==program.material){
+   }else if(!entry.burnable?.enabled&&updates.has(runtime)&&slot.material!==program.material&&!program.sharedReceiverUniforms){
     // Keep illumination and texture residency throughout a finish gesture,
     // including intermediate adapters that can become visible on teardown.
     if(program.updateReceiver){
