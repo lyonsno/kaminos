@@ -853,9 +853,11 @@ test('saved meshes can draw and pick the nearest object before indexing complete
 });
 
 
-for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
+for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-failed-arrival','live-glaze-during-failed-full','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
  const live=scenario.startsWith('live-'),glaze=scenario.startsWith('live-glaze-');
  const during=glaze&&scenario.startsWith('live-glaze-during-')?scenario.slice('live-glaze-during-'.length):null;
+ const fullArrival=during==='failed-full',failedArrival=fullArrival||during==='failed-arrival';
+ const duringArrival=failedArrival||during==='arrival';
  let onYield;
  const next=during?'slots':glaze?scenario.slice('live-glaze-'.length):live?scenario.slice(5):scenario;
  const {mountDistributedSceneRadiance}=await import('../src/scene-hybrid-radiance.mjs');
@@ -897,7 +899,7 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
  let fail=!live||restore,lamp,retried=false,secondary=false,turnOff;
  let commits=0,discards=0,switchDetail;
  if(live)f.renderer.beginLightingPreparation=(scene,expected)=>({
-  node:{},shared:commits>0&&expected instanceof Map,commit(){commits++;},discard(){discards++;}
+  node:{},shared:!fullArrival&&commits>0&&expected instanceof Map,commit(){commits++;},discard(){discards++;}
  });
  Object.assign(f.renderer,{library:new THREE.StandardNodeLibrary(),contextNode:THREE.TSL.context({}),
   getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},
@@ -1037,8 +1039,9 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
   let preview;
   if(during){
    onYield=({preparedMaterials,prepareOnly})=>{
-    if(attempts!==(during==='arrival'?4:2))return;
-    if(during==='arrival')assert.equal(prepareOnly.has(mesh),false);
+    if(attempts!==(duringArrival?4:2))return;
+    if(fullArrival)assert.equal(prepareOnly,null);
+    else if(duringArrival)assert.equal(prepareOnly.has(mesh),false);
     const slot=preparedMaterials.get(mesh)[0];
     assert.ok(slot.roughnessNode===mesh.material[0].roughnessNode);
     preview=gesture('Begin',{recipeId,label:'Edit pending glaze'});
@@ -1168,12 +1171,36 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
      return;
     }
     if(during){
-     if(during==='arrival'){
+     if(duringArrival){
       const added=await call('addObject',{kind:'box',camera:view});
       const root=f.shell.ordinary.workingScene.find(added.objectId).object;
       let arriving;
       root.traverseVisible(m=>{if(m.isMesh)arriving??=m;});arriving.frustumCulled=false;
-      await solve(true);assert.equal(draw(),true);await lamp.whenRebuilt();
+      fail=failedArrival;
+      await solve(true);assert.equal(draw(),true);
+      if(failedArrival){
+       await assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
+       assert.ok(preview?.gestureId);
+       assert.match(lamp.liveLightingState().error,/receiving pipeline failed/);
+       assert.equal(attempts,fullArrival?6:4,'an edit invalidates only a failure that included the glaze');
+       assert.equal(discards,fullArrival?2:1);
+       for(const {only} of projected.slice(2)){
+        if(fullArrival)assert.equal(only,null);
+        else assert.ok(only.size===1&&only.has(arriving));
+       }
+       assert.equal(draw(),true);await owner.whenIdle();
+       assert.equal(attempts,fullArrival?6:4,'unchanged rejection must stay suppressed');
+       gesture('Preview',{recipeId,gestureId:preview.gestureId,patch:{parameters:{roughness:.28}}});
+       fail=false;
+       assert.equal(draw(),true);
+       if(fullArrival)await lamp.whenRebuilt();
+       else await assert.rejects(lamp.whenRebuilt(),/receiving pipeline failed/);
+       assert.equal(attempts,fullArrival?8:4,'retry only when a failed input changed');
+       assert.equal(!!arriving.material.sceneRadianceNode,fullArrival);
+       gesture('Cancel',{gestureId:preview.gestureId});
+       return;
+      }
+      await lamp.whenRebuilt();
       assert.ok(arriving.material.sceneRadianceNode);
      }
      assert.ok(preview?.gestureId);
