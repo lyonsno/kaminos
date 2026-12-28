@@ -6,18 +6,58 @@ const atlases=new WeakMap();
 function acquireAtlas(bundle){
  const resident=atlases.get(bundle);
  if(resident){resident.users++;return resident;}
+ const entry={...packNeuralAppearanceAtlas(bundle),users:1};
+ atlases.set(bundle,entry);return entry;
+}
+export function packNeuralAppearanceAtlas(bundle){
  const model=bundle.decoder,blocks=Math.ceil(model.numLatents/4),width=Math.max(...bundle.levels.map(l=>l.width));
  let height=0;const levels=bundle.levels.map(l=>{const result={...l,y:height};height+=l.height*blocks;return result;});
  const guide=bundle.specularGuide;
  if(guide)for(const level of levels){level.guideY=height;height+=level.height;}
+ if(guide?.mode==='height'){levels[0].depthY=height;height+=levels[0].height;}
  const packed=new Float32Array(width*height*4);
+ if(guide?.mode==='height'){
+  const {depthY,width:w,height:h}=levels[0];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)packed[4*((depthY+y)*width+x)]=guide.depth.data[y*w+x];
+ }
  if(guide)levels.forEach(({guideY,width:w,height:h},i)=>{
   const data=guide.levels[i].data;
   for(let y=0;y<h;y++)packed.set(data.subarray(y*w*4,(y+1)*w*4),(guideY+y)*width*4);
  });
  for(const level of levels)for(let y=0;y<level.height;y++)for(let x=0;x<level.width;x++)for(let c=0;c<model.numLatents;c++)packed[((level.y+Math.floor(c/4)*level.height+y)*width+x)*4+c%4]=level.data[(y*level.width+x)*model.numLatents+c];
  const atlas=new DataTexture(packed,width,height,RGBAFormat,FloatType);atlas.colorSpace=NoColorSpace;atlas.minFilter=atlas.magFilter=NearestFilter;atlas.generateMipmaps=false;atlas.needsUpdate=true;
- const residentAtlas={atlas,levels,users:1};atlases.set(bundle,residentAtlas);return residentAtlas;
+ return {atlas,levels};
+}
+
+// Follow the ray from the reference plane to the visible grain. Both
+// estimates start from the same UV. Leaving the finite specimen restores
+// the frontal guide, and the original footprint still selects the mip.
+export function buildAppearanceGuideWGSL(levels,guide){
+ const shift=guide.mode==='height',n=levels.length,base=levels[0];
+ return `fn appearanceGuide(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32${shift?',eye:vec3<f32>':''})->vec4<f32>{
+  let mip=u32(clamp(floor(level+.5),0.,${n-1}.));
+  ${guide.mode==='flat'?`
+  let flat=array<vec4<f32>,${n}>(${guide.flat.map(a=>'vec4<f32>('+a.join(',')+')').join(',')});
+  return flat[mip];`:`
+  let offsets=array<i32,${n}>(${levels.map(l=>l.guideY).join(',')});
+  let sizes=array<vec2<i32>,${n}>(${levels.map(l=>'vec2<i32>('+l.width+','+l.height+')').join(',')});
+  let extent=sizes[mip];
+  let origin=fract(coords);
+  var at=origin;
+  ${shift?`
+  if(eye.z>0.00001){
+   let ray=-eye.xy/eye.z;
+   for(var i=0;i<2;i++){
+    let cell=min(vec2<i32>(at*vec2<f32>(sizes[0])),sizes[0]-1);
+    let depth=textureLoad(atlas,cell+vec2<i32>(0,${base.depthY}),0).r;
+    let hit=origin+ray*depth;
+    if(any(hit<vec2<f32>(0.))||any(hit>=vec2<f32>(1.))){at=origin;break;}
+    at=hit;
+   }
+  }`:''}
+  let p=min(vec2<i32>(at*vec2<f32>(extent)),extent-1);
+  return textureLoad(atlas,p+vec2<i32>(0,offsets[mip]),0);`}
+ }`;
 }
 
 export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflectionColor="#777777",reflectionRoughness=.24}={}){
@@ -94,18 +134,8 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  const material=new NeuralAppearanceMaterial();material.side=DoubleSide;material.name='NVIDIA compact neural appearance';material.isMeshStandardNodeMaterial=false;material.isNeuralAppearanceMaterial=true;
  material.colorNode=glossColor;material.roughnessNode=glossRoughness;material.metalness=1;
  if(guide){
-  const read=wgslFn(`fn appearanceGuide(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32)->vec4<f32>{
-   let mip=u32(clamp(floor(level+.5),0.,${levels.length-1}.));
-   ${guide.mode==='flat'?
-    `let flat=array<vec4<f32>,${levels.length}>(${guide.flat.map(a=>'vec4<f32>('+a.join(',')+')').join(',')});
-     return flat[mip];`:
-    `let offsets=array<i32,${levels.length}>(${levels.map(l=>l.guideY).join(',')});
-     let sizes=array<vec2<i32>,${levels.length}>(${levels.map(l=>'vec2<i32>('+l.width+','+l.height+')').join(',')});
-     let extent=sizes[mip];
-     let p=min(vec2<i32>(fract(coords)*vec2<f32>(extent)),extent-1);
-     return textureLoad(atlas,p+vec2<i32>(0,offsets[mip]),0);`}
-  }`);
-  const g=read(texture(atlas),coords,lod).toVar();
+  const read=wgslFn(buildAppearanceGuideWGSL(levels,guide));
+  const g=read(texture(atlas),coords,lod,...(guide.mode==='height'?[view]:[])).toVar();
   material.normalNode=frame.mul(vec3(g.xy,1)).normalize();
   material.colorNode=glossColor.mul(g.w);
   material.roughnessNode=g.z.add(glossRoughness.sub(.5)).clamp(0,1);

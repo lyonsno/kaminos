@@ -25,7 +25,7 @@ export function readNeuralAppearanceBundle(raw){
  if(guide!==undefined){
   if(guide?.schema!=='kaminos.specular-guide.v1'||!Array.isArray(guide.levels)||!Array.isArray(guide.flat)||
     guide.levels.length!==levels.length||guide.flat.length!==levels.length||
-    (guide.mode!==undefined&&!['fitted','flat'].includes(guide.mode)))throw Error('Invalid specular guide layout');
+    (guide.mode!==undefined&&!['fitted','flat','height'].includes(guide.mode)))throw Error('Invalid specular guide layout');
   specularGuide={mode:guide.mode??'fitted',flat:structuredClone(guide.flat),levels:guide.levels.map((g,i)=>{
    const {width,height}=levels[i],v=guide.flat[i];
    if(!Array.isArray(v)||v.length!==4||v[0]!==0||v[1]!==0)throw Error('Invalid flat guide');
@@ -33,6 +33,12 @@ export function readNeuralAppearanceBundle(raw){
    if(typeof g?.url!=='string'||!g.url||typeof g.sha256!=='string'||! /^[a-f0-9]{64}$/.test(g.sha256))throw Error('Invalid guide payload reference');
    return {url:g.url,sha256:g.sha256,width,height,byteLength:width*height*16};
   })};
+  if(guide.mode==='height'){
+   const d=guide.depth,{width,height}=levels[0];
+   if(d?.encoding!=='reference-minus-hit-in-tiles-f32le'||typeof d.url!=='string'||!d.url||
+      typeof d.sha256!=='string'||! /^[a-f0-9]{64}$/.test(d.sha256))throw Error('Invalid guide depth reference');
+   specularGuide.depth={url:d.url,sha256:d.sha256,encoding:d.encoding,width,height,byteLength:width*height*4};
+  }else if(guide.depth!==undefined)throw Error('Guide depth requires height mode');
  }
  return {decoder,levels,specularGuide,response:meta.response,filtering:meta.filtering,provenance:structuredClone(meta.provenance??null)};
 }
@@ -60,6 +66,11 @@ export async function loadNeuralAppearanceBundle(url,{sha256,fetcher=fetch}={}){
   return {...level,data};
  };
  const g=bundle.specularGuide;
- const [levels,guideLevels]=await Promise.all([Promise.all(bundle.levels.map(l=>load(l,'latent'))),g&&Promise.all(g.levels.map(l=>load(l,'guide')))]);
- return {...bundle,levels,specularGuide:g&&{...g,levels:guideLevels},source:{url,sha256},checkpoint:raw};
+ const [levels,guideLevels,depth]=await Promise.all([
+  Promise.all(bundle.levels.map(l=>load(l,'latent'))),
+  g&&Promise.all(g.levels.map(l=>load(l,'guide'))),
+  g?.depth&&load(g.depth,'guide depth')
+ ]);
+ if(depth?.data.some(x=>x<0))throw Error('Negative guide depth');
+ return {...bundle,levels,specularGuide:g&&{...g,levels:guideLevels,...(depth&&{depth})},source:{url,sha256},checkpoint:raw};
 }

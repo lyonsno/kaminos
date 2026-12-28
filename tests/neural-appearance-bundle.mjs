@@ -48,3 +48,33 @@ assert.ok(a.material.normalNode,'fitted guide must supply a reflection normal');
 assert.equal(b.material.normalNode,null);
 assert.equal(a.material.userData.neuralAppearance.specularGuide,'fitted');
 a.dispose();b.dispose();
+
+// Height is a separate first-hit field in units of one tile. A malformed
+// height bundle must never silently become the old static frontal guide.
+guide[3]=.05;
+const depth=new Float32Array([0,.125,.25,.5]);
+const hg=wet.kaminos.specularGuide;
+hg.levels[0].sha256=await hash(guide);
+hg.mode='height';
+hg.depth={url:'depth.f32',sha256:await hash(depth),encoding:'reference-minus-hit-in-tiles-f32le'};
+async function loadHeight(data=depth){
+ const json=new TextEncoder().encode(JSON.stringify(wet));
+ return loadNeuralAppearanceBundle('/api/read?root=image-inbox&path=wet%2Fmodel.json',{sha256:await hash(json),fetcher:async url=>{
+  const path=new URL(url,'http://localhost').searchParams.get('path');
+  return new Response({'wet/model.json':json,'wet/guide.f32':guide,'wet/depth.f32':data,'wet/latents.f32':payload}[path]??null);
+ }});
+}
+const raised=await loadHeight();
+assert.deepEqual(raised.specularGuide.depth.data,depth);
+assert.equal(raised.specularGuide.mode,'height');
+const c=createNeuralAppearanceMaterial(raised);
+assert.equal(c.material.userData.neuralAppearance.specularGuide,'height');
+c.dispose();
+for(const change of [{depth:undefined},{depth:{...hg.depth,encoding:'world'}},{depth:{...hg.depth,sha256:'bad'}},{mode:'fitted'}])
+ assert.throws(()=>readNeuralAppearanceBundle({...wet,kaminos:{...wet.kaminos,specularGuide:{...hg,...change}}}),/depth/i);
+await assert.rejects(loadHeight(depth.slice(1)),/byte count/);
+await assert.rejects(loadHeight(new Float32Array(4)),/digest/);
+for(const invalid of [-.01,Infinity]){
+ const badDepth=new Float32Array([0,invalid,0,0]);hg.depth.sha256=await hash(badDepth);
+ await assert.rejects(loadHeight(badDepth),/depth/i);
+}
