@@ -153,7 +153,7 @@ export function createFireLightFieldShadow({renderer,scene,sourceNode,receiverNo
   const direction=delta.div(distance.max(.00001));
   // Bias follows the radial texel footprint, not viewer depth or light gain.
   const bias=distance.mul(float(2).div(resolutionNode)).max(.001);
-  const sampleDepth=ray=>{
+  const sampleCube=ray=>{
   // Explicit LOD is necessary inside spatially divergent source branches.
   // These radial depth cubes have exactly one mip level.
   const shadowSample=cubeTexture(target.texture,ray).level(0);
@@ -162,11 +162,14 @@ export function createFireLightFieldShadow({renderer,scene,sourceNode,receiverNo
   // materialEnvRotation (otherwise rotating the HDR rotates solid shadows).
   shadowSample.setupUV=(builder,uvNode)=>builder.renderer.coordinateSystem===THREE.WebGPUCoordinateSystem
     ?vec3(uvNode.x.negate(),uvNode.yz):uvNode;
-  return shadowSample.r;
+  return shadowSample;
   };
-  const shadowDistance=sampleDepth(direction),hardVisibility=step(distance.sub(bias),shadowDistance);
+  const sampleDepth=ray=>sampleCube(ray).r;
+  const center=sampleCube(direction),shadowDistance=center.r,hardVisibility=step(distance.sub(bias),shadowDistance);
   const filterDifferential=screenAligned?THREE.TSL.dFdx(direction).toVar():null;
-  const filtered=sourceSizeNode===null?hardVisibility:radialSoftVisibility({sampleDepth,delta,normal:normalNode,distance,bias,sourceRadius:sourceSizeNode,softness,hardVisibility,complementary,filterCoordinates,filterDifferential,screenAligned,blockerSamples,filterSamples,filterPattern,edgeFilter,resolution:resolutionNode,runtimeQuality:qualityNodes});
+  const depthCube=renderer.backend?.isWebGPUBackend&&renderer.coordinateSystem===THREE.WebGPUCoordinateSystem
+    ?center:null;
+  const filtered=sourceSizeNode===null?hardVisibility:radialSoftVisibility({sampleDepth,depthCube,delta,normal:normalNode,distance,bias,sourceRadius:sourceSizeNode,softness,hardVisibility,complementary,filterCoordinates,filterDifferential,screenAligned,blockerSamples,filterSamples,filterPattern,edgeFilter,resolution:resolutionNode,runtimeQuality:qualityNodes});
   const visibility=mix(float(1),filtered,enabled.mul(effective));
   // Hard visibility of the same cube from any world point (no screen
   // derivatives), for world-point light probes such as creature senses.
