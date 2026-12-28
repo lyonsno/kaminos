@@ -122,6 +122,37 @@ await assert.rejects(compileSceneLighting(renderer,[pass],{live:true}),/pending 
 assert.equal(committed,1);assert.equal(discarded,1);
 console.log('PASS live preparation restores drawing context at yields and promotes only complete lighting');
 
+// Simulate a worker where a scheduler.yield continuation outranks pending
+// frame messages. Exercise the default wait used between actual build stages.
+{
+  const savedSelf=globalThis.self,savedScheduler=globalThis.scheduler;
+  try{
+    globalThis.self=globalThis;
+    for(const hasTasks of [true,false]){
+      const order=[];
+      globalThis.scheduler={yield:()=>Promise.resolve()};
+      if(hasTasks)globalThis.scheduler.postTask=fn=>new Promise(resolve=>setTimeout(()=>resolve(fn()),0));
+      const host={...renderer,async compileAsync(s,c,target,options){
+        const frame=new Promise(resolve=>setTimeout(()=>{
+          order.push('frame');
+          resolve([this.target,this.mrt,this.contextNode,c.layers.mask,s.overrideMaterial]);
+        },0));
+        await options.yieldToMain();
+        order.push('build');
+        assert.equal(this.target,pass.renderTarget);
+        assert.deepEqual(await frame,[initial.target,initial.mrt,initial.contextNode,1,null],
+          'queued frame must see the active scene during graph construction');
+      }};
+      await compileSceneLighting(host,[pass],{live:true});
+      assert.deepEqual(order,['frame','build']);
+    }
+  }finally{
+    if(savedSelf===undefined)delete globalThis.self;else globalThis.self=savedSelf;
+    if(savedScheduler===undefined)delete globalThis.scheduler;else globalThis.scheduler=savedScheduler;
+  }
+}
+console.log('PASS live build admits a queued frame before the next stage');
+
 // Exercise the effective renderer API, not only the pass-coordinator fake.
 const {WebGPURenderer,Scene,SpotLight}=await import('../lib/three.webgpu.js');
 assert.equal(typeof WebGPURenderer.prototype.beginLightingPreparation,'function','live preparation is an API on the native renderer');
