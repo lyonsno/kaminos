@@ -51,7 +51,7 @@ const area=tri=>Math.abs(cross(...tri));
 // Retain the true incoming moments. Trace support from the vertex,
 // just inside its largest incident face. A lattice corner may
 // coincide with a rim on one of the other faces.
-function rimShares(contour,u,v,weight,add){
+export function triangleShares(contour,u,v,add){
   const p={u,v};
   let face,shares,best=-Infinity;
   for(const tri of contour.triangles){
@@ -66,15 +66,20 @@ function rimShares(contour,u,v,weight,add){
   }
   const sum=shares[0]+shares[1]+shares[2];
   for(let i=0;i<3;i++)if(shares[i]){
-    const vertex=face[i];
+    add(face[i],shares[i]/sum);
+  }
+}
+
+function rimShares(contour,u,v,weight,add){
+  triangleShares(contour,u,v,(vertex,share)=>{
     if(!vertex.anchor){
       const tri=contour.triangles.filter(t=>t.includes(vertex)).reduce((a,b)=>area(a)>=area(b)?a:b);
       const inside=axis=>vertex[axis]+1e-6*
         (tri[0][axis]+tri[1][axis]+tri[2][axis]-3*vertex[axis]);
       vertex.anchor={u:inside('u'),v:inside('v')};
     }
-    add(vertex,weight*(shares[i]/sum),u-.5,v-.5);
-  }
+    add(vertex,weight*share,u-.5,v-.5);
+  });
 }
 
 function build(contour){

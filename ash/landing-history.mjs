@@ -1,5 +1,5 @@
 import {contourAt} from './receiver-contour.mjs';
-import {distributeLanding} from './landing-regions.mjs';
+import {distributeLanding,triangleShares} from './landing-regions.mjs';
 
 // A partial cell can be missing metal far from a landing. Test only the
 // actual clipped outline crossed by a lobe, cached with the static chart.
@@ -79,7 +79,7 @@ function include(m,u,v,share){
 // Weight is the bank's share of the cell stock. Only the live fraction
 // has a moving mean. A cut fixes its surviving shape on the receiver,
 // so even the smallest subsequent dose starts its own distribution.
-export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned){
+export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned,mesh){
   include(cell,u,v,layer/(cell.thickness+layer));
   if(!measured)return;
   const banks=cell.banks??=[];
@@ -105,14 +105,39 @@ export function rememberLanding(cell,u,v,layer,measured,closed,at,assigned){
     else add(0,share,u,v);
   }
   if(assigned!==undefined)assign(assigned,1);
-  else eachRegion(cell,u,v,at,assign);
+  else eachRegion(cell,u,v,at,mesh,assign);
 }
 
-// Near the end of a span return its weight to the continuous local
-// surface as the projected point approaches the lip. If a corner is
-// missing, keep either surviving edge. Favor the closer one at a tie
-// between the two strips.
-function eachRegion(cell,u,v,at,add){
+// At a cut a vertex can be shared only along an edge of actual metal.
+// Two triangles touching at a point across a void cannot exchange ash.
+function sharedVertex(cell,p,di,dj,at,mesh){
+  const other=at(cell.i+di,cell.j+dj);
+  if(!other)return;
+  const [lo,hi]=di+dj>0 ? [cell,other] : [other,cell];
+  const U=cell.i+p.u,V=cell.j+p.v,key='vertex/'+U+'/'+V+'/'+(di?'u':'v');
+  const joints=lo.joints??=new Map();
+  if(joints.has(key))return joints.get(key);
+  const axis=di?'u':'v',along=di?'v':'u';
+  // The matched coating meshes have identical subdivisions on the join.
+  function ends(c,side){
+    const result=[];
+    for(const tri of mesh(c).triangles){
+      if(!tri.some(q=>q[axis]===side && q[along]===p[along]))continue;
+      for(const q of tri)if(q[axis]===side && q[along]!==p[along])result.push(q[along]);
+    }
+    return result;
+  }
+  const right=ends(hi,0),end=ends(lo,1).find(t=>right.includes(t));
+  if(end===undefined)return;
+  // Trace from just inside this span even when its endpoint is on a rim.
+  const inset=(end-p[along])*1e-6;
+  const region={members:[[lo.i,lo.j],[hi.i,hi.j]],edgeU:!!di,edgeV:!!dj,
+    x:di?U:lo.i+.5,z:dj?V:lo.j+.5,traceU:di?U:U+inset,traceV:dj?V:V+inset};
+  joints.set(key,region);
+  return region;
+}
+
+function eachRegion(cell,u,v,at,mesh,add){
   const su=seam(u),sv=seam(v);
   if(!su && !sv)return add(null,1);
   const di=Math.sign(u),dj=Math.sign(v);
@@ -131,13 +156,29 @@ function eachRegion(cell,u,v,at,add){
   const wz=scale*(z*(1-x)+(x*z-joint)*(1-alongU));
   if(wx)add(a.region,wx);
   if(wz)add(b.region,wz);
-  if(scale && x<1 && z<1)add(null,scale*(1-x)*(1-z));
+  const rest=scale*(1-x)*(1-z);
+  if(!rest)return;
+  // The long span fades at its ends. Put its remaining dose on the
+  // vertices of the hit face, so crossing a cut cell boundary cannot
+  // flip the entire remainder between owners. Interior vertices stay local.
+  if(!outline(cell) && !(su && outline(at(cell.i+di,cell.j))) &&
+     !(sv && outline(at(cell.i,cell.j+dj))))return add(null,rest);
+  let local=0;
+  triangleShares(mesh(cell),u+.5,v+.5,(p,share)=>{
+    const a=su && p.u===(1+di)/2 && sharedVertex(cell,p,di,0,at,mesh);
+    const b=sv && p.v===(1+dj)/2 && sharedVertex(cell,p,0,dj,at,mesh);
+    const wu=a ? su*(b ? alongU : 1) : 0,wv=b ? sv*(a ? 1-alongU : 1) : 0;
+    if(wu)add(a,rest*share*wu);
+    if(wv)add(b,rest*share*wv);
+    local+=share*(1-wu-wv);
+  });
+  if(local>0)add(null,rest*local);
 }
 
 // Split the actual volume before reserving clearance. In the inner
 // half of a strip the stock approaches equal shares on the incident
 // metal. The fractions follow the same regions as the visible crest.
-export function impactShares(cell,x,z,pitch,at){
+export function impactShares(cell,x,z,pitch,at,mesh){
   const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
   if(Math.max(Math.abs(u),Math.abs(v))<=.5-1/128)return;
   const across=d=>{
@@ -145,7 +186,7 @@ export function impactShares(cell,x,z,pitch,at){
     return .5*(1-t)*(1-t)*(1+2*t);
   };
   const a=across(u),b=across(v),parts=[];
-  eachRegion(cell,u,v,at,(region,share)=>{
+  eachRegion(cell,u,v,at,mesh,(region,share)=>{
     if(!region){parts.push({cell,weight:share,region});return;}
     let sum=0;
     const first=parts.length;
@@ -241,6 +282,7 @@ function jointLobe(bank,neighbors){
     return offset*(.6+.4*t*t*(3-2*t));
   }
   return {...shape,i:bank.i,j:bank.j,depth,bank,overlap:0,
+    hitU:joint.traceU??shape.hitU,hitV:joint.traceV??shape.hitV,
     u:joint.x+along(m.offsetU),v:joint.z+along(m.offsetV)};
 }
 

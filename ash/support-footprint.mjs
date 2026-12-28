@@ -383,7 +383,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       const u=centre ? cell.anchorU-.5 : (x-cell.x)/pitch;
       const v=centre ? cell.anchorV-.5 : (z-cell.z)/pitch;
       const packed=closed*(retained/volume);
-      rememberLanding(cell,u,v,retained/area,measuredContour,packed,incident,region);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed,incident,region,metalMesh);
       change(cell,retained/area,packed);
     }
     return retained;
@@ -457,37 +457,56 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   function relax(spill) {
     const work = unstable;
+    if (!work.size) return;
     unstable = new Set();
+    // Read the whole active front at the same instant. A neighbor that
+    // receives material this tick can pass it on only on the next tick.
+    const donors=[],receivers=new Map(),runoff=[];
     for (const cell of work) {
+      if(!cell.thickness)continue;
+      let sum=0,depth=0;
+      let downhill;
       for (const [di,dj] of cardinal) {
         const neighbor = neighbors(cell.i+di,cell.j+dj);
         if (!neighbor || Math.abs(neighbor.y-cell.y) > ashRepose*pitch) continue;
         const excess = cell.y+cell.thickness-neighbor.y-neighbor.thickness-ashRepose*pitch;
         if (excess <= .001) continue;
-        const depth = Math.min(cell.thickness,excess*.5);
-        const share=depth/cell.thickness,closed=cell.closed*share;
-        const volume=depth*cellArea(cell);
-        // Debit every contributing bank by the same fraction. Preserve
-        // its own packing and origin when the metal is disconnected.
-        const moves=cell.banks?.map(b=>{
+        sum+=excess;
+        depth=Math.max(depth,excess*.5);
+        (downhill??=[]).push({neighbor,excess});
+      }
+      if(!sum)continue;
+      // Share the steepest pair's half-step among all downhill faces.
+      // Four exits cannot each withdraw half of the same deposit.
+      depth=Math.min(depth,cell.thickness);
+      const share=depth/cell.thickness;
+      donors.push({cell,depth,closed:cell.closed*share});
+      const volume=depth*cellArea(cell);
+      for(const {neighbor,excess} of downhill){
+        const fraction=excess/sum;
+        function route(amount,packed,point){
+          if(point.shed){runoff.push({cell,amount,packed,point});return;}
+          let group=receivers.get(neighbor);
+          if(!group)receivers.set(neighbor,group={volume:0,moves:[]});
+          group.volume+=amount;
+          group.moves.push({amount,packed,point});
+        }
+        if(cell.banks)for(const b of cell.banks){
           const x=cell.x+pitch*(b.region.anchor ? b.region.anchor.u-.5 : b.offsetU);
           const z=cell.z+pitch*(b.region.anchor ? b.region.anchor.v-.5 : b.offsetV);
-          return {amount:volume*(b.weight/cell.thickness),packed:(b.liveClosed+b.bedClosed)*share,
-            point:transfer(cell,neighbor,x,z)};
-        })??[{amount:volume,packed:closed,point:neighbor}];
-        change(cell,-depth,-closed);
-        let incoming=0;
-        for(const m of moves)if(!m.point.shed)incoming+=m.amount;
-        const keep=incoming ? Math.min(1,room(neighbor)/incoming) : 0;
-        for(const {amount,packed,point} of moves){
-          if(point.shed)spill(cell,amount,packed,point);
-          else {
-            const retained=land(neighbor,amount,packed,point.x,point.z,amount*keep);
-            if(amount>retained)spill(neighbor,amount-retained,packed*((amount-retained)/amount),point);
-          }
-        }
+          route(volume*fraction*(b.weight/cell.thickness),
+            (b.liveClosed+b.bedClosed)*fraction*share,transfer(cell,neighbor,x,z));
+        }else route(volume*fraction,cell.closed*fraction*share,neighbor);
       }
     }
+    for(const {cell,depth,closed} of donors)change(cell,-depth,-closed);
+    // Reserve clearance for competing moves together, before any credit.
+    for(const [cell,group] of receivers)group.keep=Math.min(1,room(cell)/group.volume);
+    for(const [cell,{moves,keep}] of receivers)for(const {amount,packed,point} of moves){
+      const retained=land(cell,amount,packed,point.x,point.z,amount*keep);
+      if(amount>retained)runoff.push({cell,amount:amount-retained,packed:packed*((amount-retained)/amount),point});
+    }
+    for(const {cell,amount,packed,point} of runoff)spill(cell,amount,packed,point);
   }
 
   function exposedMark(cell,part=0) {
@@ -498,7 +517,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   return {
     id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax, transfer,
-    impactShares:measuredContour ? (cell,x,z)=>impactShares(cell,x,z,pitch,incident) : null,
+    impactShares:measuredContour ? (cell,x,z)=>impactShares(cell,x,z,pitch,incident,metalMesh) : null,
     landingRoom:measuredContour ? room : null,
     press(sweep,from,to,displace,packingRate=null) {
       const lo=(a,b,origin)=>Math.max(0,Math.floor((Math.min(a,b)-sweep.radius-origin)/pitch));

@@ -2871,6 +2871,8 @@ test('a packed grain on the displayed near lip releases on that side of the slot
 });
 
 for(const [name,sample,impact,x] of [
+  ['a transverse crossing near the end of the diagonal cut',
+    (x,z)=>x+z>12.6 && x>7.6 && x<8.4 && z<4.9, t=>[8+t,4.59],7.75],
   ['a shared span ending on a diagonal cut',
     (x,z)=>x+z>12.6 && x>7.6 && x<8.4 && z<4.9, t=>[7.994,4.599609375+t],7.75],
   ['an intact edge beside a missing diagonal cell',
@@ -2914,5 +2916,36 @@ test('sharing a packed impact across a join does not invent a second impact in i
       close(b.covUU+b.covVV,0);
     }
     close(f.volume(),plateDose*1.2);
+  }
+});
+
+test('simultaneous slot loads settle the same stock and shed the same packed ash in either order',()=>{
+  function settle(reverse,split){
+    const f=slottedPlate(),r=f.footprints[0];
+    const hits=[[8,4.5,56],[7.5,5.5,28]].flatMap(([u,v,n])=>
+      Array.from({length:n*split},()=>[u,v,1/split,.2]));
+    const draw=createSupportPatchSurface();
+    draw.update(f);
+    shower(f,reverse ? hits.reverse() : hits);
+    const c=r.neighbors(8,5);
+    const stock=()=>[c.thickness*r.cellArea(c),c.closed,f.settlement().footprintShedVolume];
+    const history=stock();
+    draw.update(f);
+    f.advance(.01);
+    history.push(...stock());
+    for(let i=2;i<120 && f.active();i++)f.advance(.01);
+    assert.equal(f.active(),false);
+    close(f.volume(),84*plateDose*1.2);
+    const floor=f.patches('floor');
+    assert.ok(floor.length);
+    history.push(...stock(),floor.reduce((s,q)=>s+q.volume,0),floor.reduce((s,q)=>s+q.closed,0));
+    const {top,falls}=slotProbe(f,8.5,5.5,.2616,false,draw);
+    return {history,top,falls};
+  }
+  const a=settle(false,1);
+  for(const b of [settle(true,1),settle(true,2)]){
+    a.history.forEach((v,i)=>close(v,b.history[i]));
+    close(a.top,b.top);
+    assert.equal(a.falls,b.falls);
   }
 });
