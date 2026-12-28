@@ -451,7 +451,7 @@ export function createFlumpf({
 
   function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed) {
     const target=surface.transfer(cell,cell.next,x,z);
-    airborne.push({x,z,y:cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
+    airborne.push({x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {
@@ -603,7 +603,7 @@ export function createFlumpf({
     // the first packet emitted while filling the available clearance.
     for(let i=firstSpill;i<airborne.length;i++){
       const q=airborne[i],cell=q.glide?.cell;
-      if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
+      if(cell && groups?.has(cell))q.y=q.glide.target.startY??cell.y+cell.thickness;
     }
     return landed;
   }

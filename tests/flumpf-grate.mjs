@@ -306,3 +306,17 @@ test('a pile in the slot can spread under both banks when the shelf has headroom
   assert.ok(f.column(.05,.066,.2).y>.101 && f.column(.05,.086,.2).y>.101);
   assert.equal(f.column(.05,.0845).y,top);
 });
+
+test('a return to the flank starts sliding at the contact height',()=>{
+  const f=field(plate(0,.105,0,.07));
+  f.emit({x:.055,y:.27,z:.054,volume:12*dose});
+  settle(f);
+  const x=.055,z=.064;
+  const y=f.column(x,z).y;
+  assert.ok(y>top && y<f.column(x,.054).y-.005);
+  f.emit({x,z,y:y+.0005,vy:-1,volume:dose});
+  f.advance(.001);
+  const p=f.parcels[0];
+  assert.ok(p?.glide);
+  assert.ok(Math.abs(p.y-y)<1e-7,'recontact jumped back to the crest');
+});

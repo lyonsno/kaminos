@@ -235,11 +235,11 @@ function along(index,a,b,visit){
 
 function exposeTop(c,index){
   const lip=c.next.via[0];
-  if(!lip || !c.pieces.length)return;
   let sky=true;
   index.trace(c.x,c.z,(_,y)=>{if(y>c.y+1e-8)sky=false;});
   if(!sky)return;
   c.sky=true;
+  if(!lip || !c.pieces.length)return;
   // A shared edge can be hidden under a fold. Raise the spill threshold
   // enough to clear the entire approach to it, including the endpoints.
   const ceiling=c.limit;
@@ -266,9 +266,9 @@ function exposeTop(c,index){
 // segment enters that skin transversely (e.g. at a common edge). Keep
 // the exposed route above each face at both ends of its clipped span.
 // The chord then clears that plane everywhere between those ends.
-function overMetal(index,source,x,z,target){
+function overMetal(index,source,start,target){
+  target.startY=start.y;
   if(!source.sky)return target;
-  const start={x,y:source.y+source.thickness,z};
   const route=[start,...target.via],points=[];
   // The last micron across an open edge selects the air column. Projecting
   // it onto the bank behind that edge can send a release back to its source.
@@ -495,7 +495,8 @@ export function grateSurface(grid,index,poreFraction){
     const outlet=exposed(source.next),via=source.next.via.map(exposed);
     // Interrupt the glide at the first transverse hit. The ordinary
     // vertical contact query then starts just above the intervening shelf.
-    let a={x,y:source.y+source.thickness,z};
+    const start={x,y:source.y+source.thickness-rise(source,{x,z}),z};
+    let a=start;
     for(let j=0;j<=via.length;j++){
       const b=via[j]??outlet;
       let first=1,shelf;
@@ -503,18 +504,20 @@ export function grateSurface(grid,index,poreFraction){
         const s=a.y-planeY(face,a),t=b.y-planeY(face,b);
         if(s<=1e-10 || t>=-1e-10)return;
         const u=s/(s-t);
-        if(u<lo || u>hi || u>=first)return;
+        // At a common ridge the path can just graze both triangles.
+        // Require a sign change inside this face, not on its extension.
+        if(s+(t-s)*lo<=1e-10 || s+(t-s)*hi>=-1e-10 || u>=first)return;
         const p=lerp(a,b,u),hit=contact(p.x,p.z,p.y+1e-6);
         if(hit && hit.cell!==source && Math.abs(hit.y-p.y)<=1e-6){first=u;shelf=face;}
       });
       if(first<1){
         // Resolve the tie at the intersection on the forward side.
         const p=lerp(a,b,shelf.stable ? Math.min(1,first+1e-7/Math.hypot(b.x-a.x,b.z-a.z)) : first);
-        return overMetal(index,source,x,z,{...p,y:planeY(shelf,p)+1e-6,shed:true,via:via.slice(0,j)});
+        return overMetal(index,source,start,{...p,y:planeY(shelf,p)+1e-6,shed:true,via:via.slice(0,j)});
       }
       a=b;
     }
-    return overMetal(index,source,x,z,{...outlet,via});
+    return overMetal(index,source,start,{...outlet,via});
   }
   function landingRoom(c){
     prepare(c,index);
