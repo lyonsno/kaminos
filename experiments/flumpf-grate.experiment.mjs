@@ -99,7 +99,7 @@ export default {
     return {
       read,dispose,
       operations:{
-        replay(method,offset,z,count){replay(method,offset,z,count);return applied('replay');},
+        replay({method,offset,z,count}){replay(method,offset,z,count);return applied('replay');},
         toggleMetal(){grate.visible=!grate.visible;refresh();return applied('metal');},
         focus(wide){focus(wide);refresh();return applied('focus');},
       },
@@ -116,7 +116,10 @@ export default {
             const option=document.createElement('option');
             option.value=value;option.textContent=label;select.append(option);
           }
-          select.addEventListener('change',()=>call('replay',controls[0].value,...controls.slice(1).map(c=>Number(c.value))));
+          select.addEventListener('change',()=>{
+            const [offset,z,count]=controls.slice(1).map(c=>Number(c.value));
+            call('replay',{method:controls[0].value,offset,z,count});
+          });
           return select;
         }
         function button(label,...args){
