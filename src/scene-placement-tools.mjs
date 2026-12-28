@@ -1,3 +1,4 @@
+import {interruptedOutlinePress} from './scene-hierarchy-interaction.mjs';
 import {projectedBoxEdges} from './scene-selection.mjs';
 import { Box3, Vector2, Vector3, Raycaster, Plane } from '../lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
@@ -284,7 +285,20 @@ export function installScenePlacementTools({
     }
   }, true);
   listen(document,'mousedown',event=>{if(modal && continuous?.locked){steal(event);suppressClick=true;finish(event.button!==2);}},true);
-  listen(document,'pointerdown', event => { if (modal && !viewport.contains(event.target)) finish(false); }, true);
+  let outlinePress = null;
+  listen(document,'pointerdown', event => {
+    outlinePress = null;
+    if (!modal || viewport.contains(event.target)) return;
+    const release = interruptedOutlinePress(event);
+    if (release) outlinePress = {pointerId:event.pointerId, release};
+    finish(false);
+  }, true);
+  for (const type of ['pointerup','pointercancel']) listen(document,type,event=>{
+    if (!outlinePress || outlinePress.pointerId !== event.pointerId) return;
+    const {release} = outlinePress;
+    outlinePress = null;
+    if (type === 'pointerup') release(event);
+  }, true);
   listen(viewport,'pointerdown', event => {
     pointerOrigin = { target: event.target, pointerId: event.pointerId, prior: priorControls() };
     if (!modal) return;

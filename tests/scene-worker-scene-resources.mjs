@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../lib/three.webgpu.js';
+import {createSceneWorkerMutationBinding} from '../src/scene-worker-mutation-binding.mjs';
 import {createSceneLightingGraph} from '../src/scene-lighting-graph.mjs';
 registerHooks({resolve(specifier,context,next){
  const local={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
@@ -1816,4 +1817,53 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
   if(savedUsage===undefined)delete globalThis.GPUBufferUsage;else globalThis.GPUBufferUsage=savedUsage;
   if(savedTexture===undefined)delete globalThis.GPUTextureUsage;else globalThis.GPUTextureUsage=savedTexture;
  }
+});
+
+test('worker exclusive lighting holds refuse foreground placement without consuming history',async()=>{
+ globalThis.self=globalThis;
+ const f=fixture(),call=(op,value)=>f.shell.commands['scene.'+op](value,f.ctx);
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id,ui}=await call('addObject',{kind:'spot-light',camera});
+  const light=f.shell.ordinary.lightingPreparation;await light.whenIdle();
+  const before=ui.objects[0].transform,pose={...before,position:[5,2,2]};
+  const service={device:f.device,queue:f.device.queue};
+  const binding=createSceneWorkerMutationBinding({appHost:{...service,activateFrames(){},
+   requester:({run})=>({completion:Promise.resolve().then(()=>({status:'completed',result:run(service)}))})}});
+  const run=async (phase,token)=>(await binding.requestMutation('scene.placement',{},f.ctx,()=>
+   f.shell.foregroundCommands['scene.placement']({id,phase,token,pose,before},f.ctx))).value;
+  const move=async()=>{
+   const {token}=await run('begin');await run('preview',token);return (await run('commit',token)).ui;
+  };
+  assert.deepEqual((await move()).objects[0].transform.position,pose.position);
+  const original=(await call('undo')).ui;
+  const unchanged=async()=>{
+   const {ui}=await call('editorState');
+   assert.deepEqual(ui.objects[0].transform,before);assert.deepEqual(ui.history,original.history);
+  };
+  const {token}=await run('begin');await run('preview',token);
+  await light.setExternalHold(true);
+  await assert.rejects(run('commit',token),/lighting/i);await unchanged();
+  await assert.rejects(run('begin'),/lighting/i);await unchanged();
+  assert.throws(()=>f.shell.foregroundCommands['scene.transform']({id,transform:pose},f.ctx),/lighting/i);
+  assert.throws(()=>f.shell.foregroundCommands['scene.transformComponent']({id,field:'position.x',value:5},f.ctx),/lighting/i);
+  await unchanged();
+  await light.setExternalHold(false);
+  for(const phase of ['preview','cancel']){
+   const active=await run('begin');
+   await light.setExternalHold(true);
+   if(phase==='cancel')await run(phase,active.token);
+   else await assert.rejects(run(phase,active.token),/lighting/i);
+   await unchanged();
+   await light.setExternalHold(false);
+  }
+  await assert.rejects(light.request(()=>{throw Error('failed lighting change');}),/failed lighting change/);
+  assert.equal(light.state().held,true);assert.equal(light.state().compiling,false);
+  await assert.rejects(run('begin'),/lighting/i);await unchanged();
+  Object.assign(f.renderer,{contextNode:THREE.TSL.context({}),getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},async compileAsync(){f.events.push('held.retry');}});
+  await light.request();assert.equal(light.state().held,false);assert.ok(f.events.includes('held.retry'));
+  assert.deepEqual((await move()).objects[0].transform.position,pose.position);
+ }finally{await f.shell.ordinary.lightingPreparation.setExternalHold(false);await f.shell.retire(f.ctx);}
 });

@@ -1,3 +1,4 @@
+import {outlineChoice} from './scene-hierarchy-interaction.mjs';
 import {changeSelection} from './scene-selection.mjs';
 import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
 import {promptForFileName,sanitizeFileStem} from './scene-file-names.mjs';
@@ -20,7 +21,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   try{
    const settlement=readPlacement()?.settled();
    if(settlement)await settlement;
-   request=page.request(name,typeof input==='function'?input():input);
+   if(typeof input==='function'){
+    input=input();
+    if(!input)return;
+   }
+   request=page.request(name,input);
    const reply=await request.completion;
    return reply.output?.value??reply.output;
   }
@@ -60,9 +65,12 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     // and resolve Shift against the selection returned by that cancellation.
     const select=({shiftKey})=>run(()=>call('scene.select',()=>{
      const state=readUi();
+     // The departing copy can itself be the clicked row. Its cancellation
+     // already restored the choice. Never send that retired ID to the worker.
+     if(row.kind==='object'&&!state?.objects?.some(object=>object.id===id))return;
      return changeSelection(state?.selection??{ids:[]},id,{extend:shiftKey,groups:state?.groups});
     }));
-    item.onclick=select;item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
+    item.onclick=outlineChoice(item,id,select);item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
    }
   }
   const selected=selection.ids.length===1?byId.get(selection.activeId):null;

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {bindSceneHierarchyRows} from '../src/scene-hierarchy-interaction.mjs';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createWorkingScene} from '../src/working-scene.mjs';
@@ -407,4 +408,30 @@ test('exclusive lighting holds block new gestures after failure and cancel a ref
  assert.equal(live.edits.state().active,null);
  assert.equal(live.f.tools.start('translate'),false);assert.throws(live.construct,/Lighting/);
  live.lighting.setExternalHold(false);live.construct();assert.equal(live.f.tools.start('rotate'),true);live.key('Escape');
+});
+
+test('a primary outliner release on a replacement row keeps the interrupted selection gesture',()=>{
+ const f=fixture(),actions=[];
+ f.viewport.contains=()=>false;
+ const list={},bind=(id,parent=list)=>{
+  const row=new Element(),input=new Element();
+  row.dataset={sceneObjectId:id};row.querySelector=()=>input;row.parentElement=parent;
+  row.closest=selector=>selector.includes('.scene-object-row')?row:null;
+  bindSceneHierarchyRows({querySelectorAll:()=>[row]},{selectObject:(id,{extend})=>actions.push([id,extend])});
+  return row;
+ };
+ const down=target=>{
+  f.tools.startDuplicate(()=>actions.push('cancel'));
+  emit(f.document,'pointerdown',{button:0,pointerId:1,target});
+ };
+ const up=target=>emit(f.document,'pointerup',{button:0,pointerId:1,target,shiftKey:true});
+ down(bind('cube'));up(bind('cube'));
+ assert.deepEqual(actions,['cancel',['cube',true]]);
+ const same=bind('cube');down(same);up(same);emit(same,'click',{shiftKey:true});
+ assert.deepEqual(actions,['cancel',['cube',true],'cancel',['cube',true]]);
+ down(bind('copy'));up(bind('cube'));
+ down(bind('cube'));up(bind('cube',{}));
+ down(bind('cube'));emit(f.document,'pointercancel',{pointerId:1});up(bind('cube'));
+ down(bind('cube'));const button=bind('cube');button.closest=()=>button;up(button);
+ assert.deepEqual(actions.slice(4),['cancel','cancel','cancel','cancel']);
 });

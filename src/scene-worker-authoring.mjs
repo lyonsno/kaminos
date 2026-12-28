@@ -38,7 +38,15 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    return workflow?workflow.write(apply):apply();
   },
  });
+ // The foreground service can run while drawing is held. Guard placement
+ // itself so an exclusive rebuild can still retire and restore its sources.
+ function assertPlacementAvailable({rollback=false}={}){
+  if(!ordinary.lightingPreparation?.state().held)return;
+  if(rollback)settlePlacement(false);
+  throw Error('Lighting preparation is holding placement');
+ }
  function beginPlacement(id,complete=null,previousSelection=null){
+  assertPlacementAvailable();
   const domain=id==='flame-field'&&domainPlacement;
   edits.begin(domain?domainTarget:id,domain?'Transform fire domain':'Transform '+(entry(id).label??id));
   placement={id,token:crypto.randomUUID(),generation:scene.generation,complete,previousSelection};
@@ -65,6 +73,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    }
    if(!placement||placement.token!==input.token||placement.id!==id||placement.generation!==scene.generation||edits.state().active?.id!==(id==='flame-field'?domainTarget:id))throw Error('Placement has ended');
    if(!selected||phase==='cancel'){settlePlacement(false);return reply();}
+   assertPlacementAvailable({rollback:true});
    if(phase==='commit'){settlePlacement(true);return reply();}
    if(phase!=='preview')throw Error('Unknown placement operation');
    try{
@@ -85,8 +94,8 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    selection.set(ids,activeId);
    return reply();
   },
-  'scene.transform'({id,transform}={},ctx){ctx.assertCurrent();const pose=validate(id,transform);edits.apply(id,pose,'Transform '+(entry(id).label??id));return reply();},
-  'scene.transformComponent'({id,field,value}={},ctx){ctx.assertCurrent();const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;edits.apply(id,validate(id,pose),'Edit '+field);return reply();},
+  'scene.transform'({id,transform}={},ctx){ctx.assertCurrent();assertPlacementAvailable();const pose=validate(id,transform);edits.apply(id,pose,'Transform '+(entry(id).label??id));return reply();},
+  'scene.transformComponent'({id,field,value}={},ctx){ctx.assertCurrent();assertPlacementAvailable();const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;edits.apply(id,validate(id,pose),'Edit '+field);return reply();},
   'scene.undo'(_input,ctx){ctx.assertCurrent();edits.undo();return reply();},
   'scene.redo'(_input,ctx){ctx.assertCurrent();edits.redo();return reply();},
  };

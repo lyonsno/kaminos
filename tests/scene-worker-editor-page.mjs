@@ -179,7 +179,7 @@ test('the worker outliner toggles the assembly before applying Shift to a child'
 });
 
 test('after delayed cancellation the outliner applies the click to the restored selection',async()=>{
- for(const shiftKey of [true,false]){
+ for(const target of ['copy','front'])for(const shiftKey of [true,false]){
   const list=domNode(),errors=[],sent=[];
   const document={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
   const scene=createWorkingScene(),ctx={assertCurrent(){}};
@@ -202,10 +202,15 @@ test('after delayed cancellation the outliner applies the click to the restored 
   },{document,readUi:()=>ui,readPlacement:()=>({settled:()=>cancel.promise}),report:message=>errors.push(message)});
   try{
    editor.render(ui);
-   list.children.find(row=>row.dataset.sceneObjectId==='front').onclick({shiftKey});
+   list.children.find(row=>row.dataset.sceneObjectId===target).onclick({shiftKey});
    await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent,[]);
    scene.forget('copy');scene.select(['light']);ui=projection();cancel.resolve();
    await new Promise(resolve=>setImmediate(resolve));
+   if(target==='copy'){
+    assert.deepEqual(sent,[]);assert.deepEqual(errors,[]);
+    assert.equal(ui.selection.activeId,'light');assert.equal(ui.history.redoCount,1);
+    continue;
+   }
    const expected={ids:shiftKey?['light','@group:burner']:['@group:burner'],activeId:'@group:burner'};
    assert.deepEqual(sent,[expected.ids]);assert.deepEqual(errors,[]);
    assert.deepEqual(ui.selection,expected);assert.equal(ui.history.redoCount,0);
