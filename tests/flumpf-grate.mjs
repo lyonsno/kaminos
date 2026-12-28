@@ -320,3 +320,23 @@ test('a return to the flank starts sliding at the contact height',()=>{
   assert.ok(p?.glide);
   assert.ok(Math.abs(p.y-y)<1e-7,'recontact jumped back to the crest');
 });
+
+test('a second spill reaches the coat on an intervening shelf before passing through it',()=>{
+  const lip=plate(0,.105,0,.07);
+  const bevel=plate(0,.105,.07,.085);
+  for(let i=0;i<bevel.length;i+=3)if(bevel[i+2]>.08)bevel[i+1]=.18;
+  const shelf=plate(0,.105,.072,.11,.215);
+  const f=field([...lip,...bevel,...shelf]);
+  const drop=()=>f.emit({x:.055,y:.27,z:.068,volume:dose});
+  drop();settle(f);
+  const landed=f.footprints[0].occupied().find(c=>Math.abs(c.y-.215)<1e-7);
+  assert.ok(landed && landed.thickness>.004);
+  drop();
+  let contact;
+  while(f.active()){
+    f.advance(.001);
+    const q=f.parcels[0];
+    if(q?.glide && q.glide.cell.y===top)contact=q.glide.target;
+  }
+  assert.ok(contact && contact.y>=landed.y+landed.thickness,'second transfer ends beneath the occupied shelf');
+});

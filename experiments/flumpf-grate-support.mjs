@@ -507,13 +507,14 @@ export function grateSurface(grid,index,poreFraction){
         // At a common ridge the path can just graze both triangles.
         // Require a sign change inside this face, not on its extension.
         if(s+(t-s)*lo<=1e-10 || s+(t-s)*hi>=-1e-10 || u>=first)return;
-        const p=lerp(a,b,u),hit=contact(p.x,p.z,p.y+1e-6);
-        if(hit && hit.cell!==source && Math.abs(hit.y-p.y)<=1e-6){first=u;shelf=face;}
+        const p=exposed(lerp(a,b,u)),hit=contact(p.x,p.z,p.y+1e-6);
+        if(hit && hit.cell!==source && Math.abs(hit.y-p.y)<=1e-6+1e-10){first=u;shelf=face;}
       });
       if(first<1){
         // Resolve the tie at the intersection on the forward side.
         const p=lerp(a,b,shelf.stable ? Math.min(1,first+1e-7/Math.hypot(b.x-a.x,b.z-a.z)) : first);
-        return overMetal(index,source,start,{...p,y:planeY(shelf,p)+1e-6,shed:true,via:via.slice(0,j)});
+        const catchPoint=exposed({...p,y:planeY(shelf,p)+1e-6});
+        return overMetal(index,source,start,{...catchPoint,shed:true,via:via.slice(0,j)});
       }
       a=b;
     }
