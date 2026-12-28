@@ -20,6 +20,7 @@ function glazeProgram({base,parameters}){
  material.clearcoatNode=glazed;material.clearcoatRoughnessNode=roughness.mul(.6);
  material.normalNode=bumpMap(grain.mul(relief).mul(.015));
  const update=p=>{clay.value.set(p.clay);glaze.value.set(p.glaze);coverage.value=p.coverage;scale.value=p.scale;relief.value=p.relief;roughness.value=p.roughness;};update(parameters);
- return {material,update,dispose:()=>material.dispose()};
+ // Radiance clones retain the very same node inputs, including their uniforms.
+ return {material,update,sharedReceiverUniforms:true,dispose:()=>material.dispose()};
 }
 export const sceneMaterialPrograms=materialDefinitions.map(definition=>definition.id==='neumip'?neumipProgram:({...definition,create:definition.id==='kiln-glaze'?glazeProgram:input=>surfaceProgram(input,definition.id==='asset-surface')}));
