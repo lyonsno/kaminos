@@ -15,7 +15,7 @@ except ModuleNotFoundError:
     # and says so as a runner warning, so the skip reaches the report and the run ledger.
     if os.environ.get('CI'):raise
     print('kaminos-test-warning: Pillow is not installed for this python3, so this test was skipped; CI runs it');sys.exit(0)
-from authoring_image_preparation import prepare
+from server.authoring_image_preparation import prepare
 
 with TemporaryDirectory() as directory:
     root=Path(directory);image=Image.new('RGBA',(12,10),(120,80,40,0));image.putpixel((6,5),(140,80,40,200));stream=io.BytesIO();image.save(stream,format='PNG');raw=stream.getvalue()

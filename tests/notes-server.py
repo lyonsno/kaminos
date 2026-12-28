@@ -24,7 +24,7 @@ SOURCE = {"origin": "http://127.0.0.1:1", "branch": "cc/test", "commit": "a" * 4
 
 
 def load_notes():
-    spec = importlib.util.spec_from_file_location("kaminos_notes_under_test", ROOT / "kaminos_notes.py")
+    spec = importlib.util.spec_from_file_location("kaminos_notes_under_test", ROOT / "server/kaminos_notes.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

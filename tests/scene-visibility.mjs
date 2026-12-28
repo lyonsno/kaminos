@@ -61,7 +61,7 @@ test('visibility shortcuts yield to typing, modifiers, consumed events and outsi
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,hover:false}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:inside,hover:false}),'hideSelected');
 });
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 test('hide state survives ordinary scene serialization while physical sources retain their authored settings',()=>{
  const document=buildSceneDocument({objects:[{id:'mesh',type:'glb',source:'/mesh.glb'}],editorDisplay:{hiddenIds:['mesh','water-field','flame-field']}});
  assert.deepEqual(planSceneRestore(document).editorDisplay.hiddenIds,['mesh','water-field','flame-field']);

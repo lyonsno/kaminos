@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const corePath = join(root, 'lerms-finger-juice-core.js');
-const webgpuCorePath = join(root, 'lerms-finger-juice-webgpu-core.js');
-const pagePath = join(root, 'lerms-finger-juice.html');
+const corePath = join(root, 'src/lerms-finger-juice-core.js');
+const webgpuCorePath = join(root, 'src/lerms-finger-juice-webgpu-core.js');
+const pagePath = join(root, 'pages/lerms-finger-juice.html');
 const witnessPath = join(root, 'tools/lerms-finger-juice-witness.mjs');
 const tabWitnessPath = join(root, 'tools/kaminos-finger-juice-tab-witness.mjs');
 const hostPacketCliPath = join(root, 'tools/lerms-finger-juice-host-packet.mjs');

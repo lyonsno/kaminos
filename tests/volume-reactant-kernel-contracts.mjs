@@ -4,11 +4,11 @@ import {assertCalibratedFireNumerics} from './helpers/calibrated-fire-native.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const mainKernel = (() => { const start = source.indexOf('fn cs(@builtin(global_invocation_id) gid: vec3<u32>) {'); return source.slice(start, source.indexOf('\n}\n', start)); })();
 // Every `if (reactantOn) {` block of the main kernel, braces balanced.
 const reactantBlocks = (() => {

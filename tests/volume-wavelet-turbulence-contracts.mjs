@@ -181,7 +181,7 @@ test('estimator calibration: the pinned gains match the filters on unit curl fie
 });
 
 test('parity: the coordinate textures ride the quench parity, which flips once per step; the fluid parity flips again under projection without copying them', () => {
-  const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+  const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
   assert.match(core, /waveletRead: waveletTextures\[quenchIndex\],\s*waveletWrite: waveletTextures\[1 - quenchIndex\],/, 'bind groups key the coordinate ping-pong to the quench index');
   assert.doesNotMatch(core, /waveletRead: waveletTextures\[fluidIndex\]/);
   const encodeSim = core.slice(core.indexOf('function encodeSim('), core.indexOf('\n  }\n', core.indexOf('function encodeSim(')));

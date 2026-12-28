@@ -308,7 +308,7 @@ assert.throws(
 
 // Exercise the same schema the cockpit fetches, so additions cannot leave the
 // synthetic historical fixture passing while the operator's Record button fails.
-const schemaBytes = readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url));
+const schemaBytes = readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url));
 const schemaDocument = JSON.parse(schemaBytes);
 const currentSchema = {
   identity: schemaDocument.identity,

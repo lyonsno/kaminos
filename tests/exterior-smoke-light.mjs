@@ -89,7 +89,7 @@ assert.equal(producer.describe().exterior,null,'disabled world must not retain s
 producer.destroy();
 // The ordinary joined material has both an exterior and a fine scattering
 // site. Execute the native-host production substitution on both sites.
-const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const host=core.split('function renderSceneTransportHost() {')[1].split('function ')[0];
 const substitution=host.match(/code=code(\.replace(?:All)?\('medium\.scattering \* incidentAt\(p\)','medium\.scattering \* distributedMeanIncident\(p\)'\))/)[1];
 const substituted=new Function('code',`return code${substitution}`)('medium.scattering * incidentAt(p); medium.scattering * incidentAt(p)');

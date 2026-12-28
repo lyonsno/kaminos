@@ -194,7 +194,7 @@ class ModelInstallations:
             reason = choice['error']
         elif root is None:
             status = 'not-installed'
-            reason = f'{MODELS[name]["label"]} is not installed. Register an existing package with python3 model_installations.py register {name} --root <package>.'
+            reason = f'{MODELS[name]["label"]} is not installed. Register an existing package with python3 server/model_installations.py register {name} --root <package>.'
         else:
             try:
                 check_package(name, root)

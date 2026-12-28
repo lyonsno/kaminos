@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as fluid from '../finger-fluid-webgpu-core.js';
+import * as fluid from '../src/finger-fluid-webgpu-core.js';
 
 const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
 const device = {};

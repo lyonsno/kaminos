@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import * as core from '../finger-fluid-webgpu-core.js';
+import * as core from '../src/finger-fluid-webgpu-core.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const coreSource = fs.readFileSync(path.join(root, 'finger-fluid-webgpu-core.js'), 'utf8');
+const coreSource = fs.readFileSync(path.join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
 

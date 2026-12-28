@@ -12,7 +12,7 @@ await mkdir(out,{recursive:true});
 try{
  report.source=await(await fetch(origin+'/api/runtime-config')).json();assert.equal(report.source.source.repoRoot,process.cwd());
  report.sourceHashes={};
- for(const name of ['volume-core.js','src/volume-open-boundary.mjs','src/volume-pressure-resolution.mjs','src/volume-world-smoke.mjs','tools/open-world-scene-witness.mjs'])
+ for(const name of ['src/volume-core.js','src/volume-open-boundary.mjs','src/volume-pressure-resolution.mjs','src/volume-world-smoke.mjs','tools/open-world-scene-witness.mjs'])
    report.sourceHashes[name]=createHash('sha256').update(await readFile(name)).digest('hex');
  report.revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
  browser=await chromium.launch({executablePath,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--use-mock-keychain','--password-store=basic']});

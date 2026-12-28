@@ -177,7 +177,7 @@ class Preparation(unittest.TestCase):
         self.assertEqual(result['jobId'], 'job-1')
 
     def test_selected_scene_face_count_agrees_with_producer(self):
-        from mesh_lod_preparation import source_description
+        from server.mesh_lod_preparation import source_description
         cases = [({'nodes':[{'mesh':0},{'mesh':0}]},60000),
                  ({'nodes':[{'children':[1]},{'mesh':0},{'mesh':0}], 'scene':1,
                    'scenes':[{'nodes':[2]},{'nodes':[0]}]},60000)]

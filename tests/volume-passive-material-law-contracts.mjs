@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 
 // The passive material law (emitter report §30, return to Sexy Fireman):
 // the fine kernel's plain cooling of transported smoke and heat, exported so

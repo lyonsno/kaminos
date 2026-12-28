@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {worldWindAcceleration} from '../src/volume-world-smoke.mjs';
-import {resolveImmersedSourceConfig,immersedSourceWeights,immersedBackWallCells,immersedSourceUniformValues} from '../volume-core.js';
+import {resolveImmersedSourceConfig,immersedSourceWeights,immersedBackWallCells,immersedSourceUniformValues} from '../src/volume-core.js';
 import {IMMERSED_COLLECTION_WGSL} from '../src/volume-immersed-source-collection-wgsl.mjs';
 import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
 const reference={calibrationMode:'world',simulationWorldScale:2,calibrationMaterialCells:48,calibrationVelocityCells:24};
@@ -67,7 +67,7 @@ test('underresolved immersed inlet slabs maintain at least one-cell Partition-of
  assert.match(IMMERSED_COLLECTION_WGSL,/let thickness\s*=\s*max\(1\.0,\s*c\.x\s*\/\s*materialPerCell\);/);
 });
 test('separated pressure projection preserves zero-Neumann delta on coarse-blocked faces and scales speed bounds by world calibration',()=>{
- const code=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const code=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const cal=readFileSync(new URL('../src/volume-world-calibration.mjs',import.meta.url),'utf8');
  const proj=code.slice(code.indexOf('fn csProjectPressureConverged('),code.indexOf('fn pressureResidualReduce('));
  assert.match(proj,/if \(!sceneFaceOpen\(c, 0u\)\) \{ correctedVelocity\.x = select\(0\.0, velocityDensity\.x, SEPARATED_PRESSURE\); \}/);
@@ -79,7 +79,7 @@ test('separated pressure projection preserves zero-Neumann delta on coarse-block
  assert.match(cal,/return select\(VELOCITY_UNIT_SCALE,f32\(GRID\)\*u\.world_calibration\.y\/max\(1\.0,u\.world_calibration\.w\),u\.world_calibration\.w>0\.0\);/);
 });
 test('material predictor caches oxidizer and turbulent characteristic while optical medium seeds gate Hamburger quadrature',()=>{
- const code=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const code=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const sceneSource=readFileSync(new URL('../src/scene-volume-source.mjs',import.meta.url),'utf8');
  const worldOptics=readFileSync(new URL('../src/volume-world-smoke-optics.mjs',import.meta.url),'utf8');
  const predOx=code.slice(code.indexOf('fn reactantPredictedOxidizer('),code.indexOf('fn sampleReactantPredicted('));
@@ -110,7 +110,7 @@ test('capture preserves the baseline and its reference survives subsequent detai
  assert.throws(()=>resolveWorldCalibration({...saved,calibrationMaterialCells:0}),/reference/);
 });
 test('normal scene and basin settings retain all calibration references',()=>{
- const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+ const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  for(const id of ['volume-calibration-mode','volume-simulation-world-scale','volume-calibration-material-cells','volume-calibration-velocity-cells']){
   assert.ok(schema.controls.some(c=>c.key===id),`schema missing ${id}`);
@@ -118,7 +118,7 @@ test('normal scene and basin settings retain all calibration references',()=>{
  }
 });
 test('same-step following pose owns world calibration uniforms',()=>{
- const code=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const code=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const at=code.indexOf('  function updateUniforms(now) {'),end=code.indexOf('    viewProj.multiplyMatrices(',at);
  const context={controlsSnapshot:reference,gridSize:48,productTransform:{scale:1,translate:[0,0,0]},state:{},uniforms:new Float32Array(8),WORLD_CALIBRATION_UNIFORM_OFFSET:0,resolveWorldCalibration,
   resize(){},sceneSourceFrameConsumer:true,camera:{updateMatrixWorld(){}},normalizeLookFreeze:()=>false,lookFreezeCanPin:()=>false};
@@ -180,7 +180,7 @@ test('world buoyancy acceleration and diffusivity respect simulation world scale
   const b=worldSmokeModule.worldBuoyancyAcceleration({buoyancy:.002,fineWidth,scale,calibration:{...cal,simulationDomainScale:scale}});
   close(b,.002*(4/2)*(32/24));
  }
- const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  assert.doesNotMatch(core,/let heatExpansion = thermalExpansionForce\([^\n]+\) \* calibrationCellGain\(\);/);
 });
 

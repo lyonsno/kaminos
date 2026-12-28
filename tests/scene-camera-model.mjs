@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 const camera={id:'camera-hero',type:'camera',source:'kaminos:camera',label:'Kiln hero',transform:{position:[2,3,5],rotation:[0,.3,0],scale:[1,1,1]},camera:{projection:'perspective',lens:50,sensorWidth:36,sensorHeight:24,sensorFit:'auto',near:.01,far:1000}};
 const sceneCamera={schema:'kaminos.scene-camera.v1',activeId:camera.id,aspect:[16,9]};
 test('authored camera data and scene active camera survive the same scene document',()=>{

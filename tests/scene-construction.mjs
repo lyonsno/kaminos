@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getSceneObjectRecords,getSceneGroupRecords,buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {getSceneObjectRecords,getSceneGroupRecords,buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {BURNER_DEFAULTS} from '../src/annular-burner.mjs';
 const pose={position:[1,2,3],rotation:[0,0,0],scale:[1,1,1]};
 test('legacy burner geometry becomes ordinary procedural mesh data without losing its recipe',()=>{
@@ -20,7 +20,7 @@ test('procedural geometry is preserved in the same saved object list as imported
  const doc=buildSceneDocument({objects:[{id:'cube',type:'procedural-mesh',source:'kaminos:geometry',geometry,transform:pose}]});
  assert.deepEqual(planSceneRestore(doc).objects[0].geometry,geometry);
 });
-import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 test('an authored spot light owns its data in the ordinary object record',()=>{
  const light={kind:'spot',enabled:true,color:'#ffffff',intensity:2,target:[0,0,0],azimuth:0,elevation:30,distance:3,angle:20,penumbra:.3};
  const record={id:'@rim-light',type:'light',source:'kaminos:scene-spot-light',light,transform:pose};

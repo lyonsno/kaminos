@@ -1,4 +1,4 @@
-import {resolveFingerFluidParticleCount} from '../../finger-fluid-webgpu-core.js';
+import {resolveFingerFluidParticleCount} from '../../src/finger-fluid-webgpu-core.js';
 import {createFingerFluidBoxReference,describeFingerFluidBoxReference} from '../../src/finger-fluid-box-fixtures.mjs';
 import {viscosityScale} from '../../src/finger-fluid-viscosity-scale.mjs';
 import {validateMaterialControls} from '../../src/finger-fluid-material-controls.mjs';

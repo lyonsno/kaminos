@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomInt } from 'node:crypto';
-import { retiredRaymarchControlReceiptPayload } from '../volume-core.js';
+import { retiredRaymarchControlReceiptPayload } from '../src/volume-core.js';
 import { assessControlledStepSequence } from '../src/volume-controlled-step-sequence-contract.mjs';
 import { admitFrameOnlySource, verifyFrameOnlyReadback } from './volume-frame-only-contract.mjs';
 import { pressureTierDispatchEvidence } from '../src/volume-pressure-tier-witness-contract.mjs';

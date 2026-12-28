@@ -6,9 +6,9 @@ import vm from 'node:vm';
 import {worldSmokePlan,worldSmokeMapping} from '../src/volume-world-smoke.mjs';
 import {resolveWorldRegions} from '../src/volume-region-controls.mjs';
 import {resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
-import {WORLD_CALIBRATION_UNIFORM_OFFSET} from '../volume-core.js';
+import {WORLD_CALIBRATION_UNIFORM_OFFSET} from '../src/volume-core.js';
 import {pressureResolutionPlan} from '../src/volume-pressure-resolution.mjs';
-const source=fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 function grab(name){const start=source.indexOf(`  function ${name}(`);return start<0?'':source.slice(start,source.indexOf('\n  }',start)+4);}
 test('world resize never destroys a texture referenced by the pending fine frame',()=>{
   const textures=[],bound=[],anchor={translate:[0,0,0],scale:1};

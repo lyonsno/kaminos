@@ -31,7 +31,7 @@ test('visible emitter helper can be picked through nearer kiln geometry; hidden 
  emitter.object.visible=true;hiddenIds.add('emitter');assert.equal(ctx.pickSceneObjectFromViewportPointer(pointer),mesh,'hidden scene item stays unpickable');
 
 });
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 test('viewport display preferences round-trip independently of authored fire settings',()=>{
  const editorDisplay={overlays:true,outlines:false,domains:true,emitters:false,outlineWidth:3,outlineOpacity:.4,domainWidth:2,domainOpacity:.5,emitterWidth:4,emitterOpacity:.3};
  const doc=buildSceneDocument({objects:[{id:'kiln',type:'glb',source:'/kiln.glb'}],editorDisplay});

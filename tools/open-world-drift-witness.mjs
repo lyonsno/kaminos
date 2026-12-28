@@ -12,7 +12,7 @@ try{
  report.runtime=await(await fetch(origin+'/api/runtime-config')).json();
  report.sourceHashes={};
  report.witnessHash=createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex');
- for(const file of ['volume-core.js','src/volume-pressure-resolution.mjs','src/volume-open-boundary.mjs']){
+ for(const file of ['src/volume-core.js','src/volume-pressure-resolution.mjs','src/volume-open-boundary.mjs']){
   const response=await fetch(origin+'/'+file);assert.ok(response.ok);
   report.sourceHashes[file]=createHash('sha256').update(await response.text()).digest('hex');
  }

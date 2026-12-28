@@ -4,7 +4,8 @@ import pathlib
 import tempfile
 import unittest
 
-MODULE = pathlib.Path(__file__).resolve().parents[1] / 'workbench_experiments.py'
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MODULE = ROOT / 'server/workbench_experiments.py'
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class CatalogueTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('discovery', MODULE)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        root = MODULE.parent
+        root = ROOT
         rows = module.experiment_catalogue(root, module.discover_experiments(root, 'experiments'))
         matches = [row for row in rows if row['moduleUrl'] == '/experiments/material-hierarchy.experiment.mjs']
         self.assertEqual(len(matches), 1)

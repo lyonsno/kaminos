@@ -1,7 +1,7 @@
 // kaminos-test: node
 import {sceneContext} from './helpers/scene-context.mjs';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
-import {createInferenceKiln} from '../src/inference-kiln.mjs';import {buildSceneDocument,isReloadableSceneObjectRecord,planSceneRestore} from '../scene-persistence-core.js';
+import {createInferenceKiln} from '../src/inference-kiln.mjs';import {buildSceneDocument,isReloadableSceneObjectRecord,planSceneRestore} from '../src/scene-persistence-core.js';
 const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('the actual kiln record retains reloadable lettering geometry and source after prompt replacement',async()=>{
  const canvas={getContext:()=>ctx},ctx={measureText:s=>({width:s.length*30}),clearRect(){},fillText(){},getImageData(){const data=new Uint8ClampedArray(canvas.width*canvas.height*4);for(let y=40;y<120;y++)for(let x=200;x<700;x++)data[(y*canvas.width+x)*4+3]=255;return {data,width:canvas.width,height:canvas.height};}};
@@ -17,7 +17,7 @@ test('the actual kiln record retains reloadable lettering geometry and source af
 
 test('Save rejects an unretained scene object before sending or overwriting a file',async()=>{
  let sent=false;const messages=[];const c={fetch:async()=>{sent=true;return {ok:true,json:async()=>({saved:'bad.kaminos.json'})};},setInfo:s=>messages.push(s),compositionRestoreUrl:()=>'',readOwnerExperimentAddress:()=>({}),authoringWorkspace:null,location:{origin:'http://test',href:'http://test'},history:{replaceState(){}},savedSceneLocation:()=>'',grBrowseScenes(){}};
- const core=await import('../scene-persistence-core.js');Object.assign(c,core);
+ const core=await import('../src/scene-persistence-core.js');Object.assign(c,core);
  sceneContext(c);vm.runInContext(source.slice(source.indexOf('async function saveToServer('),source.indexOf('function sceneIsEmpty()',source.indexOf('async function saveToServer('))),c);
  const result=await c.saveToServer({version:8,objects:[{id:'lost',type:'pbr',source:null}]},'existing.kaminos.json',{result:true});assert.equal(sent,false,'unreloadable source must never overwrite the existing document');assert.equal(result.ok,false);assert.match(result.error,/reloadable|source/i);
 });
@@ -30,7 +30,7 @@ test('saved lettering rejects missing and non-finite geometry and invalid triang
 });
 
 test('saved-source guard checks the effective float and index decoder before overwrite',async()=>{
- const {checkedPromptRelief,PROMPT_RELIEF_SOURCE}=await import('../src/inference-kiln-record.mjs');const {assertSceneSourcesReloadable}=await import('../scene-persistence-core.js');
+ const {checkedPromptRelief,PROMPT_RELIEF_SOURCE}=await import('../src/inference-kiln-record.mjs');const {assertSceneSourcesReloadable}=await import('../src/scene-persistence-core.js');
  const base={schema:'kaminos.prompt-relief.v1',prompt:'A',appearance:'incineration',geometry:{data:{attributes:{position:{itemSize:3,type:'Float32Array',array:[0,0,0,1,0,0,0,1,0]}}}}};
  const interleaved=structuredClone(base);Object.assign(interleaved.geometry.data.attributes.position,{isInterleavedBufferAttribute:true,data:'missing'});
  const overflow=structuredClone(base);overflow.geometry.data.attributes.position.array[0]=1e40;
@@ -40,7 +40,7 @@ test('saved-source guard checks the effective float and index decoder before ove
 
 
 test('pre-overwrite validation rejects explicit null decoder fields and unsupported legacy groups',async()=>{
- const {PROMPT_RELIEF_SOURCE}=await import('../src/inference-kiln-record.mjs');const core=await import('../scene-persistence-core.js');
+ const {PROMPT_RELIEF_SOURCE}=await import('../src/inference-kiln-record.mjs');const core=await import('../src/scene-persistence-core.js');
  const base={schema:'kaminos.prompt-relief.v1',prompt:'A',appearance:'incineration',geometry:{data:{attributes:{position:{itemSize:3,type:'Float32Array',array:[0,0,0,1,0,0,0,1,0]}}}}};
  for(const patch of [{index:null},{boundingSphere:null},{drawcalls:[{start:-3,count:99,materialIndex:0}]},{offsets:[{start:-3,count:99,materialIndex:0}]}]){
   const promptRelief=structuredClone(base);Object.assign(promptRelief.geometry.data,patch);let sent=false;

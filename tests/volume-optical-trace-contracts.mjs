@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { thermalRadianceRGB } from '../src/volume-emissive-transport.mjs';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 assert.match(core, /async function sampleOpticalTraceChunk\(/,
   'mode-2 camera coefficients need an explicit held-state trace API');
 const { constantTransfer, composeTransfers, integrateProbes, estimateProbeError,

@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore,isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 const descriptor=value=>({value,rawValue:String(value)});
 const settings={domControls:{'volume-immersed-fuel':descriptor(.7),'volume-immersed-speed':descriptor(.2),'volume-resolution':descriptor(32)},rendererControls:{},presentationControls:{}};
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:`vsp-${'a'.repeat(64)}`,stationary:true},lightGainStops:0,route:{volume_light_field:'1'}};

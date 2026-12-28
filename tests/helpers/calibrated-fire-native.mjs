@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {evalWgslBatch,extractWgslFunction,withKaminosGpu} from '../../tools/shader-herder.mjs';
 import {AMBIENT_BOUNDARY_WGSL} from '../../src/volume-ambient-boundary.mjs';
-const core=readFileSync(new URL('../../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../../src/volume-core.js',import.meta.url),'utf8');
 const fn=name=>extractWgslFunction(core,name);
 const between=(start,end)=>{const a=core.indexOf(start),b=core.indexOf(end,a);assert.ok(a>=0&&b>a,`Missing production block: ${start} -> ${end}`);return core.slice(a,b);};
 const near=(rows,expected)=>rows.forEach((row,i)=>{const a=Array.isArray(row)?row:[row],b=Array.isArray(expected[i])?expected[i]:[expected[i]];a.forEach((x,j)=>assert.ok(Math.abs(x-b[j])<2e-6,`${a} != ${b}`));});

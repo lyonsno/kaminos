@@ -4,7 +4,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import serve
 fixture=runpy.run_path(str(Path(__file__).with_name('volume-settings-store-contracts.py')))
 root=Path(__file__).resolve().parents[1]
-schema=json.loads((root/'volume-settings-preset-schema-v2.json').read_text())
+schema=json.loads((root/'schemas/volume-settings-preset-schema-v2.json').read_text())
 payload,_=serve.normalize_volume_settings_preset_payload(json.loads((root/'artifacts/default-basin/cheap-blast-furnace.json').read_text())['preset'],schema)
 class Request:
  def __init__(self,body):

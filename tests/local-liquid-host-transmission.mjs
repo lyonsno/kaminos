@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 // Execute the production shader's final transmission selection. Current main supplies a camera depth/radiance
 // query for the host as well as the standalone world query. Valid exits use
 // that result; absent exits retain the bound scene image.
-const source=readFileSync(new URL('../finger-fluid-webgpu-core.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/finger-fluid-webgpu-core.js',import.meta.url),'utf8');
 const start=source.indexOf('  let refractedRadiance = mix('),end=source.indexOf('\n  );',start)+5;
 assert.ok(start>0&&end>start);
 const selection=source.slice(start,end).replace('let refractedRadiance','const refractedRadiance')+'\nrefractedRadiance;';

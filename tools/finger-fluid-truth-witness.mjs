@@ -12,7 +12,7 @@ import {
   validateFingerFluidLiveInletCohortTrajectory as validateFingerFluidLiveInletCohortTrajectoryContract,
   validateFingerFluidLiveInletRuntimeReceipt,
   validateFingerFluidTruthRendererState,
-} from '../finger-fluid-webgpu-core.js';
+} from '../src/finger-fluid-webgpu-core.js';
 
 const args = new Map();
 for (let index = 2; index < process.argv.length; index += 2) args.set(process.argv[index], process.argv[index + 1]);
@@ -96,9 +96,9 @@ async function bindServedSourceIdentity() {
   const sources = [
     ['index.html', new URL('./index.html', requestedUrlObject), new URL('../index.html', import.meta.url)],
     [
-      'finger-fluid-webgpu-core.js',
-      new URL('./finger-fluid-webgpu-core.js', requestedUrlObject),
-      new URL('../finger-fluid-webgpu-core.js', import.meta.url),
+      'src/finger-fluid-webgpu-core.js',
+      new URL('./src/finger-fluid-webgpu-core.js', requestedUrlObject),
+      new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
     ],
   ];
   const identity = {};

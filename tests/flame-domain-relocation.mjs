@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { flameDomainTranslationForPose, flameDomainTranslationForAcceptedPose,
   flamePoseInDomain, flamePoseToDomain, defaultFlameEmitterPose } from '../src/scene-flame-emitter.mjs';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
-import { buildSceneDocument, planSceneRestore } from '../scene-persistence-core.js';
+import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
 
 const pose = position => ({ ...defaultFlameEmitterPose(), position });
 assert.deepEqual(flameDomainTranslationForPose(pose([0.3, -0.76, 0])), [0, 0, 0]);

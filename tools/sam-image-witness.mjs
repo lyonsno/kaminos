@@ -6,11 +6,11 @@ import { resolve, join, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { validateSamConsumerInteraction, validateSamApplicationForeground, validateSamMaskControls } from '../sam-image-witness-checks.js';
+import { validateSamConsumerInteraction, validateSamApplicationForeground, validateSamMaskControls } from '../src/sam-image-witness-checks.js';
 import { persistSamCaptureObservation, persistSamEvidenceArtifact, writeSamTerminalFailure } from './sam-image-witness-report.mjs';
 export { validateSamConsumerInteraction, validateSamConsumerExport, validateSamApplicationForeground,
   validateSamExportProvenance, validateSamNativeSourceHandoff, validateSamApplicationFrame,
-  validateSamMaskControls } from '../sam-image-witness-checks.js';
+  validateSamMaskControls } from '../src/sam-image-witness-checks.js';
 
 export function resolveSamWitnessBrowser(requestedPath) {
   const requested = resolve(requestedPath), effective = realpathSync(requested);
@@ -182,7 +182,7 @@ async function main() {
 
     async function capture(name) {
       const pixels = await checked(page.evaluate(async () => {
-        const { samControlIsFullyVisible } = await import('../sam-image-witness-checks.js');
+        const { samControlIsFullyVisible } = await import('../src/sam-image-witness-checks.js');
         window.kaminosSamImageTools.setActive(true);
         const source = document.getElementById('sam-image-canvas');
         const copy = document.createElement('canvas'); copy.width = source.width; copy.height = source.height;
@@ -355,7 +355,7 @@ async function main() {
         download = { path: downloadedPath, filename: saved.suggestedFilename() };
       }
       const inspection = await checked(page.evaluate(async ({ entry, kind, appHost }) => {
-        const { validateSamConsumerExport, validateSamExportProvenance } = await import('../sam-image-witness-checks.js');
+        const { validateSamConsumerExport, validateSamExportProvenance } = await import('../src/sam-image-witness-checks.js');
         const { readPngProvenance } = await import('../src/authoring-image-generation.mjs');
         const { createSam3SourceMask } = await import('../webgpu-inference-kit/src/sam.js');
         const tools = window.kaminosSamImageTools, output = tools.output(), source = tools.progress().source;
@@ -459,7 +459,7 @@ async function main() {
         && !window.kaminosSamImageTools.progress().busy));
       await assertMaskControls('selected-image-mask-entry');
       report.nativeSourceHandoff = await checked(page.evaluate(async sha256 => {
-        const { validateSamNativeSourceHandoff } = await import('../sam-image-witness-checks.js');
+        const { validateSamNativeSourceHandoff } = await import('../src/sam-image-witness-checks.js');
         return validateSamNativeSourceHandoff({ selected: window.kaminosAssets.read().selected,
           source: window.kaminosSamImageTools.progress().source, mode: window.kaminosWorkspace.state().mode,
           maskPanelActive: document.querySelector('.tab.active')?.dataset.tab === 'masks' }, sha256);
@@ -540,7 +540,7 @@ async function main() {
       await checked(page.waitForFunction(() => !window.kaminosSamImageTools.progress().busy));
       assert.equal(await page.locator('#sam-image-status').innerText(), 'Model unloaded');
       report.applicationAfterUnload = await checked(page.evaluate(async () => {
-        const { validateSamApplicationFrame } = await import('../sam-image-witness-checks.js');
+        const { validateSamApplicationFrame } = await import('../src/sam-image-witness-checks.js');
         const app = await window.kaminosAppGpu(), session = await app.session();
         if (app !== window.__samWitnessApplicationHost || session !== window.__samWitnessApplicationSession) {
           throw new Error('SAM unload replaced the application host or session');

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const liquid = readFileSync(new URL('../src/liquid-fire-contact-consumer.mjs', import.meta.url), 'utf8');
 const mainKernel = (() => { const start = source.indexOf('fn cs(@builtin(global_invocation_id) gid: vec3<u32>) {'); return source.slice(start, source.indexOf('\n}\n', start)); })();
 const fnBody = name => { const at = source.indexOf(`fn ${name}(`); return source.slice(at, source.indexOf('\n}\n', at)); };

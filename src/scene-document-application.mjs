@@ -1,4 +1,4 @@
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneDocumentSession} from './scene-document-session.mjs';
 
 export function createSceneDocumentApplication({runtime,assertSupported,prepareDocument,beforeReplace,afterReplace,documentServices={}}={}){

@@ -41,7 +41,7 @@ test('canonical stale-recipe recovery carries explicit Workbench through the act
  vm.runInNewContext('(function(){'+code+'})()',{sceneWorkerRequested:false,plan:{composition:comp},sceneFile:'tuned.kaminos.json',compositionRestoreUrl,readOwnerExperimentAddress,startupSceneRedirect,hash:new URLSearchParams(),URLSearchParams,setInfo(){},location:{origin:'http://localhost',search,replace:url=>recovery=url}});
  assert.equal(new URL(recovery).searchParams.get('workspace'),null,'workspace must not enter the canonical recipe parameter channel');
  assert.equal(new URLSearchParams(new URL(recovery).hash.slice(1)).get('workspace'),'workbench');
- const wrapper=readFileSync(new URL('../volume-settings-preset.html',import.meta.url),'utf8');
+ const wrapper=readFileSync(new URL('../pages/volume-settings-preset.html',import.meta.url),'utf8');
  const match=wrapper.match(/location.replace\((forwardCompositionHash\(target, location.hash[^;]+)\);/);assert.ok(match);
  const destination=new URL(recovery);
  const forwarded=vm.runInNewContext(match[1],{forwardCompositionHash,target:'http://localhost/index.html?settings_preset='+comp.flame.presetId,location:{hash:destination.hash,search:destination.search}});

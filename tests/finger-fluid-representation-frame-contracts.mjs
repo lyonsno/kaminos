@@ -7,7 +7,7 @@ import {
 } from '@kaminos/fluid-webgpu';
 
 const root = new URL('..', import.meta.url).pathname;
-const webgpuCore = await import(`${root}/finger-fluid-webgpu-core.js`);
+const webgpuCore = await import(`${root}/src/finger-fluid-webgpu-core.js`);
 const producerRevision = '854c57ee7086783c0b0d099058a2c985b71168cd';
 const representationRoute = 'kaminos/fluid/representation-frame';
 const packageUrl = 'https://raw.githubusercontent.com/lyonsno/kaminos/9a119c12778f34bb691df301addc89973913390e/artifacts/fluid/kaminos-fluid-webgpu-0.3.0.tgz';

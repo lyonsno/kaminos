@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {evalWgslBatch,withKaminosGpu} from '../../tools/shader-herder.mjs';
-const core=readFileSync(new URL('../../volume-core.js',import.meta.url),'utf8');
+const core=readFileSync(new URL('../../src/volume-core.js',import.meta.url),'utf8');
 const start=core.indexOf('    let flowKernelReconstructionActive ='),end=core.indexOf('    let state = reconstructed.velocityDensity;',start),block=core.slice(start,end);
 const preamble=`
 struct Params {reconstruction_kernel_controls:vec4<f32>,occupancy_controls:vec4<f32>};var<private> u:Params;

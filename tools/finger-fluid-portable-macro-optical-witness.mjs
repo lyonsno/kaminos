@@ -97,15 +97,15 @@ function writeReport(extra = {}) {
 
 async function bindServedSourceIdentity() {
   const sources = [
-    'finger-fluid-portable-macro-optical-witness.html',
-    'finger-fluid-portable-macro-optical-witness.js',
-    'finger-fluid-portable-macro-optical-renderer.js',
-    'finger-fluid-webgpu-core.js',
+    'pages/finger-fluid-portable-macro-optical-witness.html',
+    'src/finger-fluid-portable-macro-optical-witness.js',
+    'src/finger-fluid-portable-macro-optical-renderer.js',
+    'src/finger-fluid-webgpu-core.js',
   ];
   const identity = {};
   for (const name of sources) {
     const localBytes = readFileSync(new URL(`../${name}`, import.meta.url));
-    const servedUrl = new URL(`./${name}`, requestedUrlObject);
+    const servedUrl = name.endsWith('.html') ? requestedUrlObject : new URL(`/${name}`, requestedUrlObject);
     const response = await fetch(servedUrl);
     if (!response.ok) {
       throw new Error(`served source ${servedUrl.href} failed with ${response.status}`);

@@ -59,7 +59,7 @@ test('camera indexing consumes exact material dimensions instead of deriving str
 
 test('shared scene consumers prepare resident World optics and record stepping receipts when canvas draw is suppressed',async()=>{
  const {readFileSync}=await import('node:fs');
- const core=readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const shared=core.slice(core.indexOf('  function prepareSharedSceneConsumers('),core.indexOf('  function prepareRayStepCounters('));
  assert.match(shared,/prepareVolumeRenderResources\(encoder\)/,'shared scene consumers must prepare World and display render resources before encoding scene source or host transport');
  const host=core.slice(core.indexOf('  function renderSceneTransportHost('),core.indexOf('  function prepareSharedSceneConsumers('));

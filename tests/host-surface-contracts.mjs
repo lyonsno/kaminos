@@ -3,10 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
-const hostSurfaceCorePath = join(root, 'host-surface-core.js');
+const hostSurfaceCorePath = join(root, 'src/host-surface-core.js');
 const hostSurfaceWitnessPath = join(root, 'tools/host-surface-witness.mjs');
-const fingerJuiceCorePath = join(root, 'finger-juice-host-core.js');
-const lermsHostCorePath = join(root, 'lerms-timeline-host-core.js');
+const fingerJuiceCorePath = join(root, 'src/finger-juice-host-core.js');
+const lermsHostCorePath = join(root, 'src/lerms-timeline-host-core.js');
 const indexPath = join(root, 'index.html');
 
 assert.ok(existsSync(hostSurfaceCorePath), 'generic Kaminos host-surface core exists');

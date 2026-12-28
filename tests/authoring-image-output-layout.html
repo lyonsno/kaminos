@@ -14,7 +14,7 @@ button:disabled{opacity:.45}h1{font-size:18px}#fixture{container-type:inline-siz
 <div id="fixture"><div id="asset-generate"><div id="asset-results"></div></div></div>
 <script type="module">
 try{
- const styles=document.createElement('style');styles.textContent=await(await fetch('../authoring-workspace.css')).text();document.head.append(styles);
+ const styles=document.createElement('style');styles.textContent=await(await fetch('../src/authoring-workspace.css')).text();document.head.append(styles);
  const {installKleinImageGeneration}=await import('../src/authoring-image-generation.mjs');
  const {installGenerateLayout}=await import('../src/authoring-generate-layout.mjs');
  const image=new Image();image.src='../models/flux2-klein/assets/jank-engine.jpg';await image.decode();

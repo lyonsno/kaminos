@@ -109,14 +109,14 @@ function writeReport(extra = {}) {
 
 async function bindServedSourceIdentity(url) {
   const names = [
-    'finger-fluid-moving-hill-support-witness.html',
-    'finger-fluid-moving-hill-support-witness.js',
-    'finger-fluid-webgpu-core.js',
+    'pages/finger-fluid-moving-hill-support-witness.html',
+    'src/finger-fluid-moving-hill-support-witness.js',
+    'src/finger-fluid-webgpu-core.js',
   ];
   const identity = {};
   for (const name of names) {
     const localBytes = readFileSync(new URL(`../${name}`, import.meta.url));
-    const servedUrl = new URL(`./${name}`, url);
+    const servedUrl = name.endsWith('.html') ? url : new URL(`/${name}`, url);
     const response = await fetch(servedUrl);
     if (!response.ok) {
       throw new Error(`served source ${servedUrl.href} failed with ${response.status}`);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as camera from '../src/scene-camera.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {createCameraViews} from '../src/scene-camera-views.mjs';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const record={id:'hero',type:'camera',source:'kaminos:camera',transform:{position:[0,0,3],rotation:[0,0,0],scale:[1,1,1]},camera:{lens:50,lensUnit:'fov',sensorWidth:36,sensorHeight:24,sensorFit:'auto',projection:'perspective',near:.1,far:1000}};

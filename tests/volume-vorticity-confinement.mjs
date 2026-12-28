@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const core = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const body = core.match(/fn vorticityConfinement\([^]*?\{([^]*?)\n\}/)?.[1];
 assert.ok(body, 'the production confinement function must exist');
 // Execute the arithmetic tail of the actual production helper, with its sampled

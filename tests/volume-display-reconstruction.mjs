@@ -1,6 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import * as core from '../volume-core.js';
+import * as core from '../src/volume-core.js';
 import {positiveCubicWeights, displayReconstructionShapes, createDisplayReconstruction} from '../src/volume-display-reconstruction.mjs';
 import * as display from '../src/volume-display-reconstruction.mjs';
 

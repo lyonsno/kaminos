@@ -29,7 +29,7 @@ assert.equal(step(sooty).heat, step(base).heat, 'soot yield does not change the 
 // A debug model override still wins over the control.
 assert.equal(resolveReactantCombustionConfig({ ...admit, reactantSootYield: 4, reactantModelOverrides: { sootYield: 1 } }).effective.model.sootYield, 1);
 
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const control = schema.controls.find(entry => entry.key === 'volume-reactant-soot-yield');
 assert.ok(control, 'the schema declares the soot yield control');
 assert.equal(control.param, 'volume_reactant_soot_yield');

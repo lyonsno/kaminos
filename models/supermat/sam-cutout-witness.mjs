@@ -25,7 +25,7 @@ try {
   }
   const root = values['repo-root'];
   report.source = { commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-    dirty: execFileSync('git', ['status', '--porcelain', '--', 'sam-image-tools.js', 'index.html', 'webgpu-inference-kit/src'],
+    dirty: execFileSync('git', ['status', '--porcelain', '--', 'src/sam-image-tools.js', 'index.html', 'webgpu-inference-kit/src'],
       { cwd: root, encoding: 'utf8' }) };
   report.packet = { root: values['sam-packet-root'],
     manifestBytes: (await fs.stat(path.join(values['sam-packet-root'], 'tensor-manifest.json'))).size };

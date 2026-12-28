@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function checkOpticalStepGpu(page, onObserved = async () => {}) {
   const observations=await page.evaluate(async()=>{
     const {OPTICAL_STEPPING_WGSL}=await import('/src/volume-optical-native.mjs');
-    const core=await (await fetch('/volume-core.js')).text();
+    const core=await (await fetch('/src/volume-core.js')).text();
     const boxStart=core.indexOf('fn slabAxis('), boxEnd=core.indexOf('${PHYSICAL_COLOR_WGSL}',boxStart);
     if(boxStart<0||boxEnd<=boxStart)throw Error('native slab/box functions missing');
     const adapter=await navigator.gpu.requestAdapter();

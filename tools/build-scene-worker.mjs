@@ -37,7 +37,7 @@ export async function buildSceneWorkerBundle({repoRoot,out,reportPath}={}){
   report.warnings=built.warnings;
 
   if(report.inputs.some(path=>/node_modules\/three\/(src|build)\//.test(path)))throw Error('Worker bundle resolved an installed second Three core');
-  for(const name of ['src/scene-worker-runtime.mjs','src/scene-worker-scene-resources.mjs','src/scene-worker-fire-resources.mjs','volume-core.js','src/shared-device-requirements.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
+  for(const name of ['src/scene-worker-runtime.mjs','src/scene-worker-scene-resources.mjs','src/scene-worker-fire-resources.mjs','src/volume-core.js','src/shared-device-requirements.mjs'])if(!report.inputs.some(path=>path.endsWith(name)))throw Error('Worker bundle omitted actual owner '+name);
   const bytes=await readFile(out);if(!bytes.length)throw Error('Worker bundle output is empty');
   report.outputSha256=hash(bytes);report.outputBytes=bytes.length;report.status='built';report.failurePhase=null;await save();return report;
  }catch(error){report.status='failed';report.error=String(error?.message??error);await save();throw error;}

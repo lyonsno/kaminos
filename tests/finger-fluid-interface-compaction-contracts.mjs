@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const source = await readFile(new URL('../finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
 const start = source.indexOf('fn compact_interface_records(');
 assert.notEqual(start, -1, 'the GPU interface-record compaction shader exists');
 const end = source.indexOf('@compute', start + 1);

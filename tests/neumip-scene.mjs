@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneDocument,planSceneRestore} from '../scene-persistence-core.js';
+import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
 import {Mesh,MeshStandardMaterial,PlaneGeometry} from '../lib/three.webgpu.js';

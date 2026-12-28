@@ -3,7 +3,7 @@ import {opticalParticleSettings} from './volume-optical-particles.mjs';
 import {prepareFirstFlame,newWaterSource,checkWaterInsertion} from './scene-worker-sources.mjs';
 import {GRID_TUNING_FIELDS} from './volume-grid-tuning.mjs';
 import {FLAME_PROPERTY_GROUPS,FLAME_EMITTER_QUICK_GROUPS} from './flame-authoring.mjs';
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from './scene-persistence-core.js';
 import {createSceneWorkerFireSettingsLoader} from './scene-worker-fire-settings.mjs';
 import {fireControlOwner,flameSourceInputs,checkedFireSourceRecord} from './scene-fire-domain.mjs';
 import {FLAME_EMITTER_TYPE,createFlameEmitterHandle,normalizeFlameDomainScale} from './scene-flame-emitter.mjs';

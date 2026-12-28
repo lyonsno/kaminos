@@ -10,7 +10,7 @@
 // hash), so a replay at the same seed and step count is the same inlet. The
 // correlation times are simulated seconds: under the uniform time step they
 // scale with Speed through the time step's dtScale.
-import { resolveTimeStepConfig } from '../volume-core.js';
+import { resolveTimeStepConfig } from './volume-core.js';
 
 function clampFinite(value, min, max, fallback) {
   const n = Number(value);

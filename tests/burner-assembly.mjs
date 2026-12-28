@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
+import {buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {BURNER_DEFAULTS} from '../src/annular-burner.mjs';
 const pose={position:[1,-.8,2],rotation:[0,.3,0],scale:[1,1,1]};
 const bed={id:'bed-one',type:'burner-bed',source:'kaminos:annular-bed',label:'Copper bed',transform:pose,burner:{...BURNER_DEFAULTS,outerRadius:.6}};

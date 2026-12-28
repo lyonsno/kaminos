@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {THERMAL_LUT_COUNT} from '../src/volume-physical-color.mjs';
 import {extractWgslBlock,withKaminosGpu} from '../tools/shader-herder.mjs';
-import {EMPTY_SPACE_UNIFORM_OFFSET,SHARED_ASH_UNIFORM_OFFSET,WORLD_CALIBRATION_UNIFORM_OFFSET,REACTANT_COMBUSTION_UNIFORM_OFFSET,JOINED_BOUNDARY_UNIFORM_OFFSET,VOLUME_UNIFORM_FLOATS} from '../volume-core.js';
-const uniformStruct=extractWgslBlock(readFileSync(new URL('../volume-core.js',import.meta.url),'utf8'),'struct Uniforms').replaceAll('${THERMAL_LUT_COUNT}',String(THERMAL_LUT_COUNT));
+import {EMPTY_SPACE_UNIFORM_OFFSET,SHARED_ASH_UNIFORM_OFFSET,WORLD_CALIBRATION_UNIFORM_OFFSET,REACTANT_COMBUSTION_UNIFORM_OFFSET,JOINED_BOUNDARY_UNIFORM_OFFSET,VOLUME_UNIFORM_FLOATS} from '../src/volume-core.js';
+const uniformStruct=extractWgslBlock(readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8'),'struct Uniforms').replaceAll('${THERMAL_LUT_COUNT}',String(THERMAL_LUT_COUNT));
 const code=`${uniformStruct}
 @group(0) @binding(0) var<uniform> u:Uniforms;
 @group(0) @binding(1) var<storage,read_write> output:array<vec4<f32>>;

@@ -8,7 +8,7 @@ import { VOLUME_CONTROL_DESCRIPTIONS } from '../src/volume-control-descriptions.
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from '../src/volume-physics-appearance.mjs';
 
 const RETIRED = ['volume-smoke', 'volume-absorption', 'volume-fire', 'volume-pyro-carrier-view', 'volume-detail-scale'];
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const inspector = readFileSync(new URL('../src/flame-authoring.mjs', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');

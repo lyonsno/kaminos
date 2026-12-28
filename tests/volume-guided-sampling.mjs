@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
-import {resolveBoundaryFieldExecutionPlan} from '../volume-core.js';
+import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {OPTICAL_STEPPING_WGSL} from '../src/volume-optical-native.mjs';
 import {RAY_START_WGSL} from '../src/volume-ray-start.mjs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 test('Quality offers saved animation and flame guidance, preserving older basins',()=>{
  const fields=FLAME_PROPERTY_GROUPS.find(g=>g.name==='Ray marching').fields;
- const schema=JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json',import.meta.url)));
+ const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
  for(const [id,value] of [['volume-ray-noise-animated',true],['volume-quadrature-jitter',true],['volume-flame-priority',0]]){
   assert.equal(fields.filter(([key])=>key===id).length,1,id);
   assert.equal(schema.rendererControls.find(c=>c.key===id)?.additiveDefault,value);

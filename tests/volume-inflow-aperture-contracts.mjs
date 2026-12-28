@@ -9,10 +9,10 @@ import { test } from 'node:test';
 // floor cell from a storage buffer.
 
 const aperture = await import('../src/volume-inflow-aperture.mjs');
-const core = await import('../volume-core.js');
-const source = readFileSync(new URL('../volume-core.js', import.meta.url), 'utf8');
+const core = await import('../src/volume-core.js');
+const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const schema = JSON.parse(readFileSync(new URL('../volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {
   const start = source.indexOf(`\nfn ${name}(`);

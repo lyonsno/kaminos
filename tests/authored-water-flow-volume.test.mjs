@@ -25,6 +25,6 @@ assert.equal(reopened.emitters[1].localLiquidEmitter.volumeRate,saved.emitters[1
 assert.throws(()=>normalizeLocalLiquidEmitter({...flow.localLiquidEmitter,volumeRate:-1}),/volume|flow/i);
 console.log('Physical source flow survives initial sampling changes and legacy save/reopen');
 
-const {planSceneRestore,SCENE_SCHEMA,SCENE_VERSION}=await import('../scene-persistence-core.js');
+const {planSceneRestore,SCENE_SCHEMA,SCENE_VERSION}=await import('../src/scene-persistence-core.js');
 const restored=planSceneRestore({schema:SCENE_SCHEMA,version:SCENE_VERSION,objects:[initial,legacy],localLiquid:options(1000)});
 assert(Math.abs(restored.objects.find(r=>r.id==='stream').localLiquidEmitter.volumeRate-expected)<1e-12,'Actual editor restore must migrate before source construction');

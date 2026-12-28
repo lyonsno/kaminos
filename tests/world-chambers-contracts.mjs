@@ -31,8 +31,8 @@ assert.match(previewBenchDocs, /preview_bench_payload_root/, 'Preview Bench adap
 assert.match(previewBenchDocs, /source owns payload semantics/i, 'Preview Bench adapter docs preserve source-lane ownership');
 assert.match(previewBenchDocs, /Kaminos owns host display/i, 'Preview Bench adapter docs preserve Kaminos host ownership');
 
-const corePath = join(root, 'world-chambers-core.js');
-assert.ok(existsSync(corePath), 'world-chambers-core.js exists');
+const corePath = join(root, 'src/world-chambers-core.js');
+assert.ok(existsSync(corePath), 'src/world-chambers-core.js exists');
 
 const coreSource = readFileSync(corePath, 'utf8');
 assert.match(coreSource, /kaminos\.world-chambers\.registry\.v0/, 'world chamber registry names a stable schema');
@@ -73,7 +73,7 @@ const {
   normalizeWorldChamberReceipt,
   selectLermsPreviewTimelineFrame,
   worldChamberDebugState,
-} = await import('../world-chambers-core.js');
+} = await import('../src/world-chambers-core.js');
 
 assert.equal(WORLD_CHAMBER_REGISTRY_SCHEMA, 'kaminos.world-chambers.registry.v0');
 assert.equal(WORLD_CHAMBER_DESCRIPTOR_SCHEMA, 'kaminos.world-chamber.descriptor.v0');

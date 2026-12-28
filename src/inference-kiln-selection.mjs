@@ -1,4 +1,4 @@
-import {planSceneRestore} from '../scene-persistence-core.js';
+import {planSceneRestore} from './scene-persistence-core.js';
 import {PROMPT_RELIEF_SOURCE} from './inference-kiln-record.mjs';
 export const KILN_SELECTION_SCHEMA='kaminos.inference-kiln-selection.v1';
 export function checkedKilnSelection(value){

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as material from '../src/volume-emissive-transport.mjs';
-import {VOLUME_WGSL} from '../volume-core.js';
+import {VOLUME_WGSL} from '../src/volume-core.js';
 import {SCENE_POINT_SMOKE_WGSL} from '../src/scene-point-light.mjs';
 import {COMPOSED_SMOKE_WGSL} from '../src/scene-smoke-reconstruction.mjs';
 import {evalWgslBatch,extractWgslFunction,withKaminosGpu} from '../tools/shader-herder.mjs';

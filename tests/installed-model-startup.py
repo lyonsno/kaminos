@@ -107,7 +107,7 @@ with patch.object(serve, 'volume_settings_server_source', return_value={'commit'
 
 class InstallationOperations(ModelFixture):
     def register(self, name, root, config=None):
-        return subprocess.run([sys.executable, str(ROOT / 'model_installations.py'), 'register', name,
+        return subprocess.run([sys.executable, str(ROOT / 'server/model_installations.py'), 'register', name,
                                '--root', str(root), '--config', str(config or self.config)],
                               env=self.env, capture_output=True, text=True)
 
@@ -142,7 +142,7 @@ class InstallationOperations(ModelFixture):
     def test_registration_writers_preserve_each_others_models(self):
         checkpoint=self.home/'trellis';checkpoint.mkdir();(checkpoint/'manifest.json').write_text(json.dumps({'schema':'trellis2.generation-inputs.v0'}))
         self.config.write_text(json.dumps({'schema':'kaminos.model-installations.v1','models':{},'note':'keep'}))
-        children=[subprocess.Popen([sys.executable,str(ROOT/'model_installations.py'),'register',name,'--root',str(root),'--config',str(self.config)],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for name,root in [('flux3',self.package),('trellisPage',checkpoint)]]
+        children=[subprocess.Popen([sys.executable,str(ROOT/'server/model_installations.py'),'register',name,'--root',str(root),'--config',str(self.config)],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for name,root in [('flux3',self.package),('trellisPage',checkpoint)]]
         for child in children:
             out,error=child.communicate();self.assertEqual(child.returncode,0,error)
         saved=json.loads(self.config.read_text());self.assertEqual(saved['note'],'keep');self.assertEqual(set(saved['models']),{'flux3','trellisPage'})

@@ -27,7 +27,7 @@ test('unsupported grid rotation and nonuniform scale fail before a partial move'
 
 test('whole-unit movement retains gas resources and does not enter the Fine remap path',async()=>{
  const fs=await import('node:fs'),vm=await import('node:vm');
- const source=process.env.FIRE_UNIT_CORE_SOURCE?fs.readFileSync(process.env.FIRE_UNIT_CORE_SOURCE,'utf8'):fs.readFileSync(new URL('../volume-core.js',import.meta.url),'utf8');
+ const source=process.env.FIRE_UNIT_CORE_SOURCE?fs.readFileSync(process.env.FIRE_UNIT_CORE_SOURCE,'utf8'):fs.readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
  const start=source.indexOf('    repositionOrdinaryUnit(');
  assert.ok(start>=0,'runtime has no whole-unit transform; Fine relocation would remap and leave World anchored');
  const body=source.slice(start,source.indexOf('\n    },',start)+6).trim().replace(/^repositionOrdinaryUnit\(/,'function repositionOrdinaryUnit(');
