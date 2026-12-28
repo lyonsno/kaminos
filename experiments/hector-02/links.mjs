@@ -66,7 +66,12 @@ export function layout(q,v) {
     mass(point(top,r,0,-b.rib/2),b.mass.rib,r,b.rib);
     contact('F'+i,b.skin);
     if(i===0) {
-      nodes.M=point(top,r,q[index('bow')],-b.rib/2,'bow');
+      // A belongs to the last lumbar link, F0 to the hinged first rib.
+      // Start at their midpoint and bow towards the chest in the rib frame.
+      // Both moving anchors contribute to M's Jacobian and acceleration.
+      nodes.A=point(top,spine[k],-b.diaphragmOffset,0);
+      const half=point(top,spine[k],-b.diaphragmOffset/2,0);
+      nodes.M=point(half,r,q[index('bow')],-b.rib/2,'bow');
       mass(nodes.M,b.mass.bow,r);
     }
   }

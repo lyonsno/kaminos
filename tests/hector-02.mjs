@@ -229,3 +229,22 @@ test('snapshots reject invalid contact readings and inconsistent generator state
   for(const bad of [{contacts:[null]},{contacts:[{...s.contacts[0],normal:-1}]},{rng:null},{seed:-1},{strength:'1'}])
     assert.throws(()=>restore({...s,...bad}),/snapshot/i);
 });
+
+test('fixed bow still transmits diaphragm tension between the spine and first rib',()=>{
+  for(const stance of ['low','high']){
+    const s=create({stance}),i=drives.findIndex(d=>d.name==='diaphragm');
+    s.activation[i]=.5;
+    const at=angle=>{
+      const trial=fork(s);
+      trial.q[joints.rib0.index]+=angle;
+      return inspect(trial).cables[i];
+    };
+    const t=at(0);
+    const derivative=(at(1e-6).length-at(-1e-6).length)/2e-6;
+    const arm=t.arms[joints.rib0.index];
+    assert.ok(Math.abs(derivative)>.01,stance+' angle must change cable length with bow held');
+    assert.ok(Math.abs(arm+derivative)<1e-8);
+    assert.ok(t.tension*arm<-.001,stance+' contraction must apply direct rib torque');
+    assert.ok(t.arms.slice(0,3).every(x=>Math.abs(x)<1e-12));
+  }
+});

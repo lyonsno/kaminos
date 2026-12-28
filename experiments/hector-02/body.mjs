@@ -5,7 +5,7 @@ export const shape={
   schema:'hector.body/02.1', pelvis:.18, spine:[.135,.135,.1375,.1375,.1375,.1375],
   neck:[.09,.09], head:.12, thigh:.47, shank:.45, ankle:.08, foot:.24,
   upper:.38, forearm:.37, hand:.12, shoulder:[-.02,-.16],
-  hipBelly:.13, rib:.26, ribStations:[2,4,6], belly:.20, bow:.073,
+  hipBelly:.13, rib:.26, diaphragmOffset:.04, ribStations:[2,4,6], belly:.20, bow:.073,
   soleRadius:.025, heel:-.065, handRadius:.02, skin:.027, bone:.025,
   mass:{pelvis:.14,spine:.25,neck:.025,head:.065,rib:.028,belly:.018,bow:.018,
     thigh:.068,shank:.045,foot:.017,upper:.035,forearm:.026,hand:.009},
@@ -55,12 +55,12 @@ drives.push(
   {name:'diagonal',path:['V','D4'],k:26,c:.16,shortening:.24,limit:6},
   {name:'liftRear',path:['D1','F0'],k:24,c:.14,shortening:.35,limit:5},
   {name:'liftFront',path:['D3','F2'],k:22,c:.14,shortening:.32,limit:5},
-  {name:'diaphragm',path:['D2','M','F0'],k:65,c:.24,shortening:.26,limit:4},
+  {name:'diaphragm',path:['A','M','F0'],k:65,c:.24,shortening:.26,limit:4},
   {name:'compress',path:['D1','B'],k:52,c:.2,shortening:.26,limit:4},
 );
 export const sternum=[['F0','F1'],['F1','F2']];
-export const thorax=['F0','F1','F2','D6','D5','D4','D3','D2','M'];
-export const abdomen=['V','B','F0','M','D2','D1','D0'];
+export const thorax=['F0','F1','F2','D6','D5','D4','D3','D2','A','M'];
+export const abdomen=['V','B','F0','M','A','D1','D0'];
 export const restQ=()=>[0,0,0,...Object.values(joints).map(j=>j.rest)];
 
 // Geometry initialization only. No fixed point or orientation survives

@@ -132,7 +132,8 @@ export function paint(c,s,[first=[],second=[]]=[]) {
       }
       line(path([b,d]),'#c6f8df',.016*u);
     }
-    line(path(['D2','M','F0']),ink,.04*u);line(path(['D2','M','F0']),pink,.026*u);
+    line(path(['D2','F0']),'#c6f8df',.014*u);
+    line(path(['A','M','F0']),ink,.04*u);line(path(['A','M','F0']),pink,.026*u);
     dot(p('M'),.018*u,pink,ink,3);
     for (const [a,z] of [['P','D0'],['D6','N'],['N','H']]) bone(p(a),p(z),u*.065,cream);
     for(let i=0;i<6;i++) {
@@ -142,6 +143,7 @@ export function paint(c,s,[first=[],second=[]]=[]) {
       joint(a,.034*u,i<2?gold:cyan);
     }
     joint(p('D6'),.035*u,cyan);
+    for(const id of ['A','F0']) dot(p(id),.015*u,pink,ink,2);
     line(path(['D6','yoke']),cream,.018*u);
     limbs('left',gold);joint(p('D0'),.049*u,gold);
     const head=p('H'),r=u*shape.head;
