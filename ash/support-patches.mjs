@@ -1,4 +1,3 @@
-import {planLandingBanks} from './landing-history.mjs';
 import {partitionCut,strokePackingRate} from './packing.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
@@ -424,9 +423,9 @@ export function createFlumpf({
     };
   }
 
-  function landOnFootprint(hit, parcel, capacity, target) {
+  function landOnFootprint(hit, parcel, capacity) {
     const {surface, cell, x, z} = hit;
-    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity,target);
+    const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity);
     const ratio=(parcel.closed??0)/parcel.volume;
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
@@ -524,24 +523,21 @@ export function createFlumpf({
       groups??=new Map();
       let group=groups.get(hit.cell);
       if(!group){
-        group={room:hit.surface.landingRoom(hit.cell),volume:0,first:landing};
+        group={room:hit.surface.landingRoom(hit.cell),volume:0};
         groups.set(hit.cell,group);
-      }else if(hit.cell.contour?.fraction<1){
-        (group.hits??=[group.first]).push(landing);
       }
       group.volume+=parcel.volume;
     }
     const firstSpill=airborne.length;
     for (const landing of landings) {
       const group=groups?.get(landing.hit.cell);
-      if(group?.hits && group.room>0 && group.first===landing)planLandingBanks(group.hits);
       const {hit,parcel}=landing;
       if (hit.support === 'rail') {
         landed += landOnRail(hit, parcel);
       } else if (hit.support === 'footprint') {
         const capacity=group && group.volume>group.room ? parcel.volume*(group.room/group.volume)
           : group ? parcel.volume : undefined;
-        landed += landOnFootprint(hit, parcel, capacity, landing.target);
+        landed += landOnFootprint(hit, parcel, capacity);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
         if (history && parcel.fromScrape) markLip(hit,parcel);

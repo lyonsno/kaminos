@@ -361,14 +361,18 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     return Math.max(0,limit-cell.thickness)*cellArea(cell);
   }
 
-  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell), target) {
+  function land(cell, volume, closed=0, x=cell.x, z=cell.z, capacity=room(cell)) {
     const area=cellArea(cell);
     if(!area || !volume)return 0;
     const retained=Math.min(volume,capacity);
     if(retained>0){
-      const u=(x-cell.x)/pitch,v=(z-cell.z)/pitch;
+      // Bulk slides and relaxation have only a destination cell.
+      // Its nominal centre can sit inside a hole.
+      const centre=x===cell.x && z===cell.z;
+      const u=centre ? cell.anchorU-.5 : (x-cell.x)/pitch;
+      const v=centre ? cell.anchorV-.5 : (z-cell.z)/pitch;
       const packed=closed*(retained/volume);
-      rememberLanding(cell,u,v,retained/area,measuredContour,packed,target);
+      rememberLanding(cell,u,v,retained/area,measuredContour,packed);
       change(cell,retained/area,packed);
     }
     return retained;
