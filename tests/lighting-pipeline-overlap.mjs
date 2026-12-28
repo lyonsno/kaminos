@@ -1,5 +1,6 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
+import {compileSceneLighting} from '../src/scene-lighting-compile.mjs';
 import {WebGPURenderer,Scene,PerspectiveCamera} from '../lib/three.webgpu.js';
 // Exercise the shipped compiler itself: shader graph construction remains
 // ordered, but independent native pipeline promises must overlap.
@@ -77,6 +78,42 @@ await WebGPURenderer.prototype.compileAsync.call(renderer,liveScene,new Perspect
 assert.equal(native.lighting.getNode(liveScene),activeLights,'preparation does not replace the active generation');
 candidate.commit();assert.equal(native.lighting.getNode(liveScene),candidate.node);
 
+// A late addition to the lit view only needs its own pair of graphs.
+const visits=[];
+await WebGPURenderer.prototype.compileAsync.call({...renderer,
+ _projectObject(s,c,group,list){list.opaque.push(...objects);},
+ _geometries:{updateForRender(o){visits.push(o.object.id);}},
+},liveScene,new PerspectiveCamera(),null,{lightsNode:candidate.node,prepareOnly:new Set([objects[1]])});
+assert.deepEqual(visits,[1],'unchanged neighbours should not enter incremental compilation');
+
+// Stop at the first cooperative yield after withdrawal, even within a graph.
+// An already submitted pipeline can settle independently and reject safely.
+for(const midBuild of [false,true]){
+ const abort=new AbortController(),cancelled=Promise.withResolvers();
+ const scene=new Scene(),camera=new PerspectiveCamera(),steps=[];
+ const pass={scene,camera,renderTarget:null,_mrt:null,contextNode:null,overrideMaterial:null,opaque:true,transparent:false};
+ const cancel=()=>{abort.abort();cancelled.resolve([]);};
+ const r={...renderer,backend:{},
+  getRenderTarget:()=>null,getMRT:()=>null,setMRT(){},setRenderTarget(){},
+  compileAsync:WebGPURenderer.prototype.compileAsync,
+  _geometries:{updateForRender(){}},
+  _projectObject(s,c,group,list){list.opaque.push(...objects);},
+  beginLightingPreparation:()=>({node:native.lighting.getNode(scene),commit(){steps.push('promoted');},discard(){steps.push('discarded');}}),
+  _nodes:{...renderer._nodes,async getForRenderAsync(o,pause){
+   steps.push('graph '+o.object.id);
+   if(midBuild){await pause(cancel);steps.push('continued');}
+   return {};
+  }},
+  _pipelines:{getForRender(o,promises){
+   steps.push('submitted '+o.object.id);
+   promises.push(Promise.resolve());
+   cancel();
+  }},
+ };
+ await compileSceneLighting(r,[pass],{live:true,signal:abort.signal,cancelled:cancelled.promise,isCurrent:()=>false}).catch(e=>{if(e.name!=='AbortError')throw e;});
+ assert.deepEqual(steps,midBuild?['graph 0','discarded']:['graph 0','submitted 0','discarded']);
+}
+
 // A color-only offscreen target has no depth attachment even when the
 // renderer's canvas uses one. Precompiling with canvas depth creates a
 // different native pipeline from the one the target's first draw needs.
@@ -91,3 +128,43 @@ const offscreen={
 };
 await WebGPURenderer.prototype.compileAsync.call(offscreen,new Scene(),new PerspectiveCamera());
 assert.deepEqual(compiledAttachments,[false,false],'offscreen precompile must use the draw target attachment flags');
+
+// An ordinary first draw can resize the target while live compilation lends
+// it back. The resize destroys all four textures, but that draw re-creates
+// only the three active outputs. Test both ways the foreground can interrupt.
+for(const duringGraph of [true,false]){
+ const scene=new Scene(),camera=new PerspectiveCamera(),context={};
+ const ordinary=[{},{},{}],irradiance={},prepared=[...ordinary,irradiance];
+ const rt={textures:prepared,depthBuffer:true,stencilBuffer:false};
+ let depth={},data,interrupted=false;
+ const formats=new Map(),submitted=[];
+ const textures={
+  updateRenderTarget(target){
+   data={textures:target.textures,depthTexture:depth};
+   for(const texture of data.textures)formats.set(texture,'rgba16float');
+  },
+  get:()=>data,
+ };
+ function frame(){
+  if(interrupted)return;
+  interrupted=true;
+  formats.clear();depth={};
+  rt.textures=ordinary;textures.updateRenderTarget(rt);
+  assert.equal(formats.has(irradiance),false);
+  rt.textures=prepared;
+ }
+ const host={...renderer,_renderTarget:rt,_textures:textures,_renderContexts:{get:()=>context},
+  _projectObject(s,c,group,list){list.opaque.push(...objects);},
+  _nodes:{...renderer._nodes,async getForRenderAsync(o,pause){
+   if(duringGraph)await pause();
+   assert.equal(formats.get(context.textures[3]),'rgba16float','resumed graph lost the private irradiance format');
+   assert.equal(context.depthTexture,depth,'resumed graph kept the disposed depth texture');
+   return {};
+  }},
+  _geometries:{updateForRender(){}},
+  _pipelines:{getForRender(o){submitted.push(o.object.id);}},
+ };
+ await WebGPURenderer.prototype.compileAsync.call(host,scene,camera,null,{lightsNode:native.lighting.getNode(scene),yieldToMain:frame});
+ assert.deepEqual(submitted,[0,1]);
+}
+console.log('PASS live preparation restores its private attachments after a foreground resize');

@@ -297,19 +297,41 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const wanted=Boolean(water||standalone);
   if(wanted!==transport){volume.setSceneTransportConsumer(wanted?frame=>ordinary.frames.consumeTransport(frame):null);transport=wanted;}
  }
+ function prepareSurfaceMaterials(){
+  if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareSurfaceMaterials?.();
+ }
+ let receiverPreparation=null;
+ function prepareReceivers(change){
+  const owner=ordinary.lightingPreparation,task=owner.request(change);
+  receiverPreparation={owner,revision:owner.state().revision};
+  return task;
+ }
  async function releaseRadiance(){
   lightingStatus=null;
   if(volume&&transport){volume.setSceneTransportConsumer(null);transport=false;}
   if(radiance){await radiance.dispose();radiance=null;}
   if(hdr){await hdr.dispose();hdr=null;}
+  const outgoing=receiverPreparation;receiverPreparation=null;
+  return outgoing;
  }
- async function mount(ctx,startupPhase){
+ // Saved particles can turn off a lit route. Device recovery can override
+ // them in turn. Admit only the final request, on every way into a field.
+ async function mount(ctx,{startupPhase,particles,liveParticles,lighting}={}){
+  await mountLighting(ctx,startupPhase);check(ctx);
+  if(particles){
+   startupPhase?.('Restoring particle settings');
+   restoreParticles(particles);
+  }else if(liveParticles)volume.setOpticalParticles(liveParticles);
+  if(lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(lighting);
+  prepareSurfaceMaterials();
+ }
+ async function mountLighting(ctx,startupPhase){
   check(ctx);await releaseRadiance();check(ctx);
   const params=route();if(!present()||params.get('volume_light_field')!=='1'){refreshOrdinaryLighting();return;}
   startupPhase?.('Preparing flame lighting');
   radiance=await mountRadiance({params,readResources:()=>({renderer:renderResources.renderer,scene,prototype:volume,device:readGpu().device,
    surfaceLighting:ordinary.surfaceLighting,giProxies:ordinary.giProxies,shadowSettings:params.get('volume_light_field_hybrid')==='1'?readFireShadowSceneSettings(params):undefined,
-   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:change=>ordinary.lightingPreparation.request(change)},
+   rebuild:{hold:value=>ordinary.lightingPreparation.setExternalHold(value),prepare:prepareReceivers,stage:ordinary.lightingPreparation.stageReceivers},
    readSourceRecords:sourceRecords,readControls:readFlameControls,
    getSourceGuide:()=>{const c=readFlameControls();return {position:sourceRecords()[0]?.transform.position??[0,0,0],radius:c.inputRadius,height:c.plumeHeight,depth:c.emitterSourceDepth};},
    onStatus:state=>{lightingStatus=structuredClone(state);}})});
@@ -400,7 +422,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   const dormant=priorFire??{plan:null,prepared:null,documentData:null,rendering:checkedFireRendering()};
   releaseParticles();
   await volume.setActive(false);
-  await releaseRadiance();
+  const outgoing=await releaseRadiance();
   colliders.clear();
   for(const row of ordinary.workingScene.objects)if(row.collision)row.collision=null;
   volume.setSceneCompositionPresentation(false);
@@ -408,6 +430,13 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   if(dormant.controls)applyFlameControls(dormant.controls,ctx);
   priorFire=null;configured=null;sourceSignature=null;
   setSources([]);configure();refreshOrdinaryLighting();syncTransport();
+  // Deletion and undo retire a field in place, without document replacement.
+  // A failed retry stays visible on the owner. Finish removing the source
+  // even then, so history and the field cannot disagree about its lifetime.
+  if(outgoing&&outgoing.owner===ordinary.lightingPreparation){
+   const {revision,held,error}=outgoing.owner.state();
+   if(held&&error&&revision===outgoing.revision)await outgoing.owner.retry().catch(()=>{});
+  }
  }
  const sources={
   capture(type){
@@ -450,7 +479,8 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
       if(!row)throw Error('Missing fire obstacle: '+member.id);
       row.collision=structuredClone(member.collision);
      }
-     configure();await prepareCollision(ctx);await volume.setActive(ordinary.visible('flame-field'));check(ctx);await mount(ctx);restoreParticles(field.opticalParticleSetup);
+     configure();await prepareCollision(ctx);await volume.setActive(ordinary.visible('flame-field'));check(ctx);
+     await mount(ctx,{particles:field.opticalParticleSetup});
     }
    }catch(error){await stopField(record.type,ctx);throw error;}
    finally{startingSource=null;}
@@ -493,16 +523,14 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
    check(context);if(next!==volume)throw Error('Prepare the replacement volume before reattachment');
    configure();
    if(recoveryState?.world)volume.restoreWorldFrame(recoveryState.world);
-   await mount(context);check(context);
-   const setup=recoveryState?.particles??documentData?.opticalParticleSetup;
-   if(setup)restoreParticles(setup);
-   else if(recoveryState?.liveParticles)volume.setOpticalParticles(recoveryState.liveParticles);
-   if(recoveryState?.lighting&&radiance?.configureLiveLighting)radiance.configureLiveLighting(recoveryState.lighting);
+   await mount(context,{particles:recoveryState?.particles??documentData?.opticalParticleSetup,
+    liveParticles:recoveryState?.liveParticles,lighting:recoveryState?.lighting});
    if(recoveryState?.water)await waterOperation(context,()=>waterFeature.recover(recoveryState.waterPaused));
    syncTransport();check(context);recoveryState=null;
   },
+  prepareVisibleReceivers(){if(volume?.isActive()&&ordinary.visible('flame-field'))radiance?.prepareVisibleReceivers?.();},
   prepareFrame(){syncSources();syncWaterSources();syncTransport();syncWaterPreview();},
-  readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
+  readFrameState(){syncTransport();const params=route(),waterState=waterFeature.host?.state();return {transportRequired:transport,radianceReady:!radiance||!volume?.isActive()||!ordinary.visible('flame-field')||radiance.canRender(),fireLightFieldRoute:present()&&params.get('volume_light_field')==='1',distributed:present()&&params.get('volume_light_field_distributed')==='1',
    simInputs:{flame:{active:Boolean(volume?.isActive()&&ordinary.visible('flame-field'))},water:{active:Boolean(waterFeature.active&&ordinary.visible('water-field')),pending:Boolean(waterState?.solver?.pending),backlogSeconds:waterState?.clock?.backlogSeconds},ash:{active:false,due:false}}};},
   readDrawSettings(){return {waterVisible:ordinary.visible('water-field'),flameHDRActive:transport,customToneMapping:readFlameControls().toneMapping==='custom',matchFlameCamera:present()&&rendering['rendering-match-flame-camera']};},
   readRouteParams:route,
@@ -542,9 +570,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
      const active=present()&&ordinary.visible('flame-field');
      if(active)startupPhase?.('Starting fire simulation');
      await volume.setActive(active);check(ctx);
-     await mount(ctx,startupPhase);
-     if(data.opticalParticleSetup)startupPhase?.('Restoring particle settings');
-     restoreParticles(data.opticalParticleSetup);
+     await mount(ctx,{startupPhase,particles:data.opticalParticleSetup});
     }
     if(waterFeature.setup){
      startupPhase?.('Restoring water setup');
@@ -576,7 +602,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   foregroundCommands:{
    'fire.configureLighting'(patch,ctx){
     check(ctx);if(!radiance?.configureLiveLighting)throw Error('Distributed flame lighting is unavailable in this scene');
-    radiance.configureLiveLighting(scenePatch(patch));return radiance.liveLightingState();
+    radiance.configureLiveLighting(scenePatch(patch));prepareSurfaceMaterials();return radiance.liveLightingState();
    },
    'fire.setOpticalParticles'(settings,ctx){
     check(ctx);if(!volume?.isActive())throw Error('An active flame is required');

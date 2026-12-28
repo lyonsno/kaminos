@@ -1,11 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
+import {mountDistributedSceneRadiance} from '../src/scene-hybrid-radiance.mjs';
 import * as THREE from '../lib/three.webgpu.js';
 import {createSceneBurnBody,originalBurnMaterial} from '../src/scene-burn-body.mjs';
-import {cloneSceneRadianceMaterial} from '../src/scene-radiance.mjs';
+import {cloneSceneRadianceMaterial,sceneRadianceMaterialChain,sceneRadianceSourceMaterial} from '../src/scene-radiance.mjs';
 import {createRepetitionView} from '../src/scene-repetition.mjs';
 import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
 import {sceneMaterialPrograms} from '../src/scene-material-programs.mjs';
@@ -48,24 +47,32 @@ test('ordinary repetition copies keep selected maps after actual lighting instal
   const {root,residency,variants}=await fixture(),view=createRepetitionView();
   const settings={mode:'line',count:2,step:[2,0,0]},frame={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
   residency.request(root,variants[0],{});await residency.whenIdle();view.sync(root,settings,frame);
-  const source=fs.readFileSync(new URL('../src/scene-hybrid-radiance.mjs',import.meta.url),'utf8'),start=source.indexOf('  function installMaterials('),end=source.indexOf('  function releaseProxyMaterials',start);
-  assert.ok(start>=0&&end>start);
-  const originals=new Map();
-  const install=vm.runInNewContext('('+source.slice(start,end).trim()+')',{scene:root,originals,cloneSceneRadianceMaterial,renderer:{library},THREE,irradiance:THREE.TSL.vec3(0),surfaceLighting:null,prepareSurfaceSampling:()=>{}});
-  install(root);view.sync(root,settings,frame);install(root);
+  const scene=new THREE.Scene();scene.add(root);
+  const renderer=rendererStub(),device=renderer.backend.device;
+  Object.assign(device.limits,{maxTextureDimension3D:256,maxStorageBufferBindingSize:1e9,maxComputeWorkgroupsPerDimension:65535});
+  device.createComputePipeline=()=>({getBindGroupLayout:()=>({})});
+  const source={status:'encoded',texture:device.createTexture({}),dimensions:[4,8,4],localMax:[1,3,1],generation:1,frame:1};
+  const lamp=mountDistributedSceneRadiance({renderer,scene,device,volumeGrid:2,smokeRefinement:1,pointCount:1,
+   prototype:{setSceneMediumSource(){},setSceneSourceFrameConsumer(){},setSceneDistributedLightFrame(){},sceneVolumeSourceField:()=>source},
+   createShadow:()=>({visibility:THREE.TSL.float(1),dispose(){},debugState:()=>({})}),
+   rebuild:{hold(){},prepare:apply=>apply()}});
+  lamp.prepareSurfaceMaterials();await lamp.whenRebuilt();
+  view.sync(root,settings,frame);await lamp.retryRebuild();
   const hero=root.children.find(n=>n.isMesh),copy=root.children.find(n=>n.userData.kaminosRepetitionCopy).children[0];
   const installed=copy.material;assert.notEqual(installed,hero.material);
+  assert.ok(installed.sceneRadianceNode&&hero.material.sceneRadianceNode);
   view.sync(root,settings,frame);
   residency.request(root,variants[1],{});await residency.whenIdle();view.sync(root,settings,frame);
   const currentCopy=root.children.find(n=>n.userData.kaminosRepetitionCopy).children[0];
   assert.equal(currentCopy.material.map,hero.material.map,'lighting clones must share the newly selected map');
   assert.equal(currentCopy.material,installed,'appearance does not discard lighting adaptation');
-  residency.dispose();view.clear(root);
+  await lamp.dispose();residency.dispose();view.clear(root);
 });
 
 for(const implementation of ['asset-surface','standard-surface'])test('texture residency preserves source and '+implementation+' map policy during assignment',async()=>{
  const {root,residency,variants}=await fixture(),base=root.children[0].material;
- const entry={id:'asset',object:root},materials=createSceneMaterials({entries:()=>[entry],definitions:sceneMaterialPrograms});
+ const entry={id:'asset',object:root},materials=createSceneMaterials({entries:()=>[entry],definitions:sceneMaterialPrograms,
+  sourceMaterial:sceneRadianceSourceMaterial,materialChain:sceneRadianceMaterialChain});
  const recipe={id:'finish',name:'Finish',implementation,version:1,parameters:{color:'#aa5533',roughness:.23,metalness:.8}};
  try{
   materials.write({recipes:[recipe],bindings:[{objectId:entry.id,slot:'0:0',recipeId:recipe.id}]});
@@ -74,6 +81,15 @@ for(const implementation of ['asset-surface','standard-surface'])test('texture r
   assert.notEqual(base.map,prior,'resident source receives selected maps while a recipe is assigned');
   assert.equal(authored.map,implementation==='asset-surface'?base.map:null,'program map policy survives automatic residency');
   const selected=base.map;
+  const lit=cloneSceneRadianceMaterial(library,authored);
+  const outer=root.children[0].material=cloneSceneRadianceMaterial(library,lit);
+  const edit=materials.read();edit.recipes[0].parameters.roughness=.72;
+  materials.write(edit);
+  assert.ok(root.children[0].material===outer,'editing the finish removed the lighting adapter');
+  for(const layer of [outer,lit,authored]){
+   assert.equal(layer.roughness,.72);
+   assert.ok(layer.map===(implementation==='asset-surface'?selected:null));
+  }
   materials.write({recipes:[recipe],bindings:[]});
   assert.equal(root.children[0].material,base);assert.equal(base.map,selected);
   assert.equal(residency.state(root).displayedSha,variants[0].sha256);

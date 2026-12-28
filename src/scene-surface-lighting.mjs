@@ -7,7 +7,7 @@ const {Fn,mrt,vec4,vec3,uniform,screenUV,positionView,normalView,positionViewDir
 export default class SceneSurfaceLighting {
   constructor(source,camera,{enabled=true}={}){
     this.source=source;this.camera=camera;this.enabled=uniform(enabled,'bool');
-    this.bindings=new WeakMap();this.materials=new Set();this.capture=null;
+    this.bindings=new WeakMap();this.materials=new Set();this.capture=null;this.ordinaryMRT=null;
     this.proxyRoots=new Set();this.proxyMaterialAdapter=null;
   }
   registerProxyRoot(root){
@@ -22,10 +22,64 @@ export default class SceneSurfaceLighting {
     try{for(const root of this.proxyRoots)adapter.install(root);}catch(error){for(const root of this.proxyRoots)adapter.release(root);this.proxyMaterialAdapter=null;throw error;}
     return()=>{if(this.proxyMaterialAdapter!==adapter)return;for(const root of this.proxyRoots)adapter.release(root);this.proxyMaterialAdapter=null;};
   }
-  bind(material,raw,prepare=()=>{}){
-    const value=raw.toVar('flameSurfaceIrradiance');
-    this.bindings.set(material,{value,prepare});this.materials.add(material);
-    if(!this.capture){
+  // Make the extra attachment with PassNode itself, but on private lists.
+  // During preparation the compiler borrows these lists only within each
+  // synchronous build slice. A frame always sees the old MRT and materials.
+  prepareBindings(renderer){
+    const source=this.source,target=source.renderTarget,added=new Set();
+    const current=()=>({textures:target.textures,names:source._textures,nodes:source._textureNodes,
+      outputs:source.getMRT(),capture:this.capture});
+    const apply=state=>{
+      target.textures=state.textures;source._textures=state.names;source._textureNodes=state.nodes;
+      source.setMRT(state.outputs);this.capture=state.capture;
+    };
+    let pending=null;
+    const enter=()=>{
+      if(!pending)return;
+      const prior=current();apply(pending);
+      return ()=>apply(prior);
+    };
+    return {
+      bind:(material,raw,prepare)=>{
+        if(!this.capture&&!pending){
+          const prior=current();
+          try{
+            target.textures=target.textures.slice();
+            source._textures={...source._textures};source._textureNodes={...source._textureNodes};
+            this.attachCapture();
+            pending=current();
+          }finally{apply(prior);}
+        }
+        this.bindings.set(material,{value:raw.toVar('flameSurfaceIrradiance'),prepare});
+        added.add(material);
+      },
+      unbind:material=>{if(added.delete(material))this.bindings.delete(material);},
+      enter,
+      commit:()=>{
+        if(pending){
+          target.dispose();
+          // Preserve any other outputs requested during preparation.
+          const texture=pending.capture.value;
+          target.textures.push(texture);source._textures.surfaceIrradiance=texture;
+          this.capture=source._textureNodes.surfaceIrradiance=pending.capture;
+          this.ordinaryMRT=source.getMRT();
+          source.setMRT(pending.outputs);source.needsUpdate=true;
+          // Only the output attachment changed. Keep the exact context the
+          // prepared render objects used across this version bump.
+          if(source._contextNodeCache)source._contextNodeCache.version=source.version;
+        }
+        for(const material of added)this.materials.add(material);
+      },
+      discard:()=>{
+        for(const material of added)this.bindings.delete(material);
+        if(pending){
+          renderer?.releaseLightingMRT?.(pending.outputs);
+          pending.capture.value.dispose();
+        }
+      },
+    };
+  }
+  attachCapture(){
       const exported=Fn(([],builder)=>{
         const entry=this.bindings.get(builder.material);
         return entry?vec4(entry.value,1):vec4(0);
@@ -36,6 +90,13 @@ export default class SceneSurfaceLighting {
       // This cache is read at the same full-resolution pixel that produced it.
       // Point reads retain that value and leave filtering slots to materials.
       this.capture.value.minFilter=this.capture.value.magFilter=NearestFilter;
+  }
+  bind(material,raw,prepare=()=>{}){
+    const value=raw.toVar('flameSurfaceIrradiance');
+    this.bindings.set(material,{value,prepare});this.materials.add(material);
+    if(!this.capture){
+      this.ordinaryMRT=this.source.getMRT();
+      this.attachCapture();
       // Mounting a flame can happen after the ordinary scene has drawn. Its
       // existing target must rebuild its attachment set before the next draw.
       this.source.renderTarget.dispose();this.source.needsUpdate=true;
@@ -43,6 +104,29 @@ export default class SceneSurfaceLighting {
     return value;
   }
   unbind(material){this.bindings.delete(material);this.materials.delete(material);}
+  // A failed first use may have rejected the extra MRT attachment itself.
+  // Drop it only after all receivers have retired and the renderer is held.
+  discardUnusedCapture(renderer){
+    if(!this.capture||this.materials.size)return;
+    const source=this.source,target=source.renderTarget,texture=this.capture.value;
+    const outputs={...source.getMRT().outputNodes};
+    delete outputs.surfaceIrradiance;
+    renderer?.releaseLightingMRT?.(source.getMRT());
+    target.dispose();
+    const index=target.textures.indexOf(texture);
+    if(index!==-1)target.textures.splice(index,1);
+    // PassNode caches both the attachment and its sampling node by name.
+    delete source._textures.surfaceIrradiance;
+    delete source._textureNodes.surfaceIrradiance;
+    // Returning to the same pass should use the same context across cycles.
+    const ordinary=this.ordinaryMRT;
+    const reuse=ordinary&&Object.keys(ordinary.outputNodes).length===Object.keys(outputs).length&&
+      Object.entries(outputs).every(([key,value])=>ordinary.outputNodes[key]===value);
+    if(ordinary&&!reuse)renderer?.releaseLightingMRT?.(ordinary);
+    source.setMRT(reuse?ordinary:mrt(outputs));source.needsUpdate=true;
+    this.ordinaryMRT=null;
+    this.capture=null;
+  }
   forMaterial(builder,material,raw){
     const entry=this.bindings.get(material),node=entry?.value??raw;
     if(builder.context.sceneSurfaceLighting!==this||builder.camera!==this.camera||
