@@ -420,7 +420,7 @@ export function createSceneWorkerFireResources(input,{definitions,fetch:request=
   },
   async prepare(input,ctx){
    check(ctx);
-   if(input.kind!=='flame-emitter')return newWaterSource(input,waterRecords(),waterFeature.setup);
+   if(input.kind!=='flame-emitter')return newWaterSource(input,waterRecords(),waterFeature.setup,ordinary.workingScene);
    if(!present())return prepareFirstFlame(input.presetId,loader,ctx);
    const live=records(),parent=live.find(row=>row.id===input.fromId)??live[0];
    if(!parent||!prepared)throw Error('This scene has no placeable flame source to copy');

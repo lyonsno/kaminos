@@ -2,8 +2,8 @@ import {COMPOSITION_SCHEMA,normalizeComposition} from './scene-authoring.mjs';
 import {authorFireObjects} from './scene-fire-domain.mjs';
 import {FLAME_EMITTER_ID,FLAME_EMITTER_SOURCE,FLAME_EMITTER_TYPE,flamePoseFromImmersedControls} from './scene-flame-emitter.mjs';
 import {checkedCameraView} from './scene-camera-views.mjs';
-import {defaultLocalLiquidSetup,localLiquidInletPacket,LOCAL_LIQUID_EMITTER_SCHEMA,normalizeLocalLiquidSetup} from './local-liquid-setup.mjs';
-import {createLocalLiquidEmitterSceneRecord} from './local-liquid-scene-object.mjs';
+import {defaultLocalLiquidSetup,localLiquidInletPacket,normalizeLocalLiquidSetup} from './local-liquid-setup.mjs';
+import {planWaterSource} from './local-liquid-scene-object.mjs';
 import {resolveAuthoredWaterSampling} from './authored-water-drop.mjs';
 
 export async function prepareFirstFlame(presetId,loader,ctx){
@@ -25,11 +25,9 @@ export async function prepareFirstFlame(presetId,loader,ctx){
  return {record,field:{composition,values:{...values,source:{presetId}}}};
 }
 
-export function newWaterSource({kind,camera},existing,setup){
- const finite=kind==='water-volume',target=checkedCameraView(camera).target;
- const transform={position:[target[0],target[1]+1,target[2]],rotation:[finite?0:Math.PI/2,0,0],scale:[1,1,1]};
- const record=createLocalLiquidEmitterSceneRecord({id:'water:'+crypto.randomUUID(),transform,
-  ...(finite?{label:'Water volume',settings:{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.5,samplesPerUnit:48}}}:{})});
+export function newWaterSource({kind,camera},existing,setup,scene){
+ const record=planWaterSource({id:'water:'+crypto.randomUUID(),mode:kind==='water-volume'?'finite_drop':'continuous',
+  target:checkedCameraView(camera).target,sources:existing,selectedId:scene.activeObjectId,objects:scene.objects});
  if(setup)return {record};
  const defaults=defaultLocalLiquidSetup();
  return {record,field:{setup:normalizeLocalLiquidSetup({...defaults,waterSampling:resolveAuthoredWaterSampling([...existing,record],defaults)})}};
