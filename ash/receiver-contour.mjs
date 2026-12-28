@@ -112,8 +112,12 @@ export function sampleReceiverContour(cell,pitch,sample,sampleGrid,corners) {
       // A chord cuts across the actual curved lip when metal occupies both
       // sides of its midpoint (or neither). Refine only that boundary face.
       const [a,b]=rim, du=b.u-a.u,dv=b.v-a.v,len=Math.hypot(du,dv);
-      if(len>1/16 && Math.abs(signedArea(...face))>len/1024){
-        const u=(a.u+b.u)/2,v=(a.v+b.v)/2,epsilon=1/(256*len);
+      // Even a short chord can bridge a corner of a hole. Stop when
+      // the chord is as short as the gap between the two probes, or
+      // the triangle is thinner than the rim search precision.
+      const offset=1/256;
+      if(len>2*offset && Math.abs(signedArea(...face))>len/1024){
+        const u=(a.u+b.u)/2,v=(a.v+b.v)/2,epsilon=offset/len;
         if(point(u-dv*epsilon,v+du*epsilon).inside===point(u+dv*epsilon,v-du*epsilon).inside){
           // Split from inside the face. Splitting its outside edges would
           // introduce height samples that the adjacent face does not share.

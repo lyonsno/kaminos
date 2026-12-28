@@ -37,17 +37,20 @@ export function firstRim(cell,u,v,x,z){
 
 // A direct crossing admits no load. Near a tangent, pinch the shoulder
 // smoothly as its path squeezes past a rim vertex. The path has zero
-// width at both ends and at most 1/32 pitch halfway along it.
+// width at both ends and at most 1/32 pitch halfway along it. Inside
+// half a cell, scale that width with the run so a short path beside a
+// newly resolved corner has the same grazing angle as a longer path.
 function transmission(edges,u,v,x,z){
   const length2=x*x+z*z;
+  const spread2=length2*Math.min(1,4*length2);
   let weight=1;
   function graze(dx,dz){
     const along=dx*x+dz*z;
     if(along<=0 || along>=length2)return;
     const t=along/length2,width=.125*t*(1-t);
     const cross=dx*z-dz*x;
-    if(cross*cross<length2*width*width){
-      const f=Math.abs(cross)/(Math.sqrt(length2)*width);
+    if(cross*cross<spread2*width*width){
+      const f=Math.abs(cross)/(Math.sqrt(spread2)*width);
       weight=Math.min(weight,f*f*(3-2*f));
     }
   }

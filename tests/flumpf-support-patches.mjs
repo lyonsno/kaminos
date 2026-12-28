@@ -2951,6 +2951,7 @@ test('simultaneous slot loads settle the same stock and shed the same packed ash
 });
 
 const cornerCut=(x,z)=>x+z>12.01 && x>7.6 && x<8.4 && z<4.31;
+const rectangleCut=(x,z)=>x>7.92 && x<8.4 && z>4.07 && z<4.27;
 for(const [name,cut,v,z,y] of [
   ['a square cut',(x,z)=>x>8.01 && x<8.6 && z>5.01 && z<5.6,5.005,4.75,.2604],
   ['a diagonal cut',cornerCut,4.000001,3.75,.26038],
@@ -3005,7 +3006,7 @@ for(const [name,cut,v,z,y] of [
 
 for(const [name,cut,impact,v,y] of [
   ['diagonal',cornerCut,4.000001,4.005,.26026],
-  ['rectangular',(x,z)=>x>7.92 && x<8.4 && z>4.07 && z<4.27,4.05,4.05,.26075],
+  ['rectangular',rectangleCut,4.05,4.05,.26075],
 ]){
   test('moving only the probe across a '+name+' rim keeps both copies of the seam together',()=>{
     const p=platePitch;
@@ -3037,6 +3038,48 @@ for(const [name,cut,impact,v,y] of [
     open();
   });
 }
+
+test('a short chord across an open corner cannot catch or support a coating',()=>{
+  const p=platePitch,x=8.39*p,z=4.08*p;
+  const f=workedPlate((u,v)=>rectangleCut(u/p,v/p) ? -Infinity : .25);
+  const draw=createSupportPatchSurface();
+  function passage(){
+    assert.equal(f.column(x,z).support,'floor');
+    assert.equal(f.column(8.41*p,z).support,'footprint');
+    assert.equal(f.column(x,4.06*p).support,'footprint');
+    const rebuilt=createSupportPatchSurface();
+    try{
+      for(const mesh of [draw,rebuilt]){
+        mesh.update(f);
+        mesh.root.updateMatrixWorld(true);
+        const hit=new Raycaster(new Vector3(x,1,z),new Vector3(0,-1,0)).intersectObject(mesh.root,true);
+        assert.ok(hit.every(h=>h.point.y<.25));
+      }
+    }finally{rebuilt.dispose();}
+    const floor=()=>f.patches('floor').reduce(([v,c],q)=>[v+q.volume,c+q.closed],[0,0]);
+    const [v,c]=floor(),before=f.volume();
+    f.emit({x,z,y:.259,vy:-1,volume:plateDose,closed:.2*plateDose});
+    close(f.advance(.01),0);
+    assert.equal(f.parcels.length,1);
+    while(f.active())f.advance(.01);
+    const [after,closed]=floor();
+    close(after-v,plateDose);
+    close(closed-c,.2*plateDose);
+    close(f.volume()-before,1.2*plateDose);
+  }
+  try{
+    passage();
+    shower(f,[[8-1e-6,4.05,1,.2],[8.45,4.05,1,.2]]);
+    assert.ok(f.column(8.45*p,4.05*p).y>.25);
+    draw.update(f);
+    assertDrawnHeight(draw,f,8.45*p,4.05*p);
+    passage();
+    for(let n=0;n<2;n++)pressPlate(f,8*p,.25,4.05*p);
+    assert.equal(f.footprints[0].occupied().length,0);
+    while(f.active())f.advance(.01);
+    passage();
+  }finally{draw.dispose();}
+});
 
 for(const [depth,count,v,x,z,y] of [[5,42,5.5,.31,.17,.0165],[4,84,6.5,.30,.18,.012]]){
   test('the floor after competing slot releases is independent of arrival order at depth '+depth,()=>{
