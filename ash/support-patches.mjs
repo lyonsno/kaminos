@@ -504,7 +504,7 @@ export function createFlumpf({
     }
   }
 
-  function advance(dt) {
+  function advance(dt,exitPlane) {
     if (!(dt > 0 && Number.isFinite(dt))) throw Error('Invalid ash timestep');
     if (!active()) return 0;
     const pending = [];
@@ -527,7 +527,11 @@ export function createFlumpf({
         if(parts)landings.push(...parts);
         else landings.push({hit,parcel});
       } else {
-        pending.push({...parcel, x, y, z, vy});
+        const next={...parcel,x,y,z,vy};
+        // An optional thin screen can deflect grains that cleared it.
+        // Use the crossing, so a falling grain gets exactly one impulse.
+        if(exitPlane && parcel.y>=exitPlane.y && y<exitPlane.y)exitPlane.deflect(next);
+        pending.push(next);
       }
     }
     airborne = pending;
