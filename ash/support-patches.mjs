@@ -446,7 +446,7 @@ export function createFlumpf({
     const dx = target.x - parcel.x, dz = target.z - parcel.z;
     const remaining = Math.hypot(dx,dz);
     const stride = .8 * dt;
-    const y = target.shed || cell.drop || next.i === undefined ? cell.y : next.y + next.thickness;
+    const y = target.shed ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
     if (remaining > stride) {
       const fraction = stride / remaining;
       pending.push({
@@ -456,7 +456,7 @@ export function createFlumpf({
     } else if (target.shed || cell.drop) {
       if(target.shed)footprintShedVolume+=parcel.volume;
       pending.push({
-        x:target.x, z:target.z, y:cell.y - 1e-7,
+        x:target.x, z:target.z, y:y - 1e-7,
         vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
       });
     } else if (next.i !== undefined) {
@@ -557,7 +557,7 @@ export function createFlumpf({
       settledVolume -= volume+closed;
       if(point.shed){
         footprintShedVolume+=volume;
-        airborne.push({x:point.x,z:point.z,y:cell.y-1e-7,vx:0,vy:-.08,vz:0,volume,closed,floorLevel:depth});
+        airborne.push({x:point.x,z:point.z,y:point.y-1e-7,vx:0,vy:-.08,vz:0,volume,closed,floorLevel:depth});
       }else startFootprintGlide(surface,cell,point.x,point.z,volume,depth,closed);
     });
     relaxSlopes();
