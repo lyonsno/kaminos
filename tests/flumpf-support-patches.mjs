@@ -2349,9 +2349,13 @@ test('clearing one corner retires the old bed even when fresh ash survives in th
       draw.update(f);
       assertDrawnHeight(draw,f,x,z);
     }finally{draw.dispose();}
-    f.emit({x,z,y:.2612,vy:-1,volume:probe});
+    // A corner landing now centres on the shared seam. Bracket its
+    // shoulder, including the old probe that now passes above it.
+    f.emit({x,z,y:.2612,vy:-1,volume:probe*2});
+    f.emit({x,z,y:.2609,vy:-1,volume:probe});
     f.advance(.01);
-    close(f.volume(),1.6*d+probe);
+    close(f.volume(),1.6*d+3*probe);
+    assert.ok(f.parcels.some(q=>q.volume===2*probe));
     assert.ok(!f.parcels.some(q=>q.volume===probe),'exhausted bed changed the next catch');
     assert.ok(!bank.bed?.size);
     return h;
@@ -2563,7 +2567,7 @@ test('a transfer into a pierced cell and an exact lip hit both leave reachable a
   for(const u of [null,8.2890625,8.7109375]){
     const f=slottedPlate(),r=f.footprints[0],c=r.neighbors(8,4);
     if(u===null){
-      // Relaxation has a destination cell but no impact coordinates.
+      // A direct bulk seed has a destination but no incoming side.
       close(r.land(c,plateDose,.2*plateDose),plateDose);
     }else{
       assert.equal(f.column(u*p,4.5*p).support,'footprint');
@@ -2575,5 +2579,86 @@ test('a transfer into a pierced cell and an exact lip hit both leave reachable a
     pressPlate(f,8.5*p,.25,4.5*p);
     close(c.thickness,0);
     close(c.closed,0);
+  }
+});
+
+test('drawing first or querying either side of a clipped neighbour preserves both catches and the cut',()=>{
+  const p=platePitch,probe=1.377e-8;
+  let reference;
+  for(const first of ['none','draw',7.95,8.05])for(const reverse of [false,true]){
+    const f=workedPlate((x,z)=>x/p>8.01 && x/p<8.31 && z/p>4.57 && z/p<4.83 ? -Infinity : .25);
+    shower(f,[[7.999,4.91]]);
+    if(first==='draw'){
+      const draw=createSupportPatchSurface();
+      try{draw.update(f);}finally{draw.dispose();}
+    }else if(first!=='none')f.column(first*p,4.5*p);
+    const probes=[[7.99,probe],[8.01,2*probe]];
+    for(const [u,volume] of reverse ? probes.reverse() : probes)
+      f.emit({x:u*p,z:4.5*p,y:.2605,vy:-1,volume});
+    close(f.advance(.01),3*probe);
+    const top=f.column(8*p,4.5*p).y;
+    const cut=pressPlate(f,8*p,.2502,4.5*p);
+    assert.ok(cut>0);
+    const packed=f.footprints[0].neighbors(7,4).closed;
+    reference??={top,cut,packed};
+    for(const [key,value] of Object.entries({top,cut,packed}))close(value,reference[key]);
+    close(f.volume(),plateDose+3*probe);
+  }
+});
+
+test('converging impacts beside a sharp rim corner agree on the shoulder above a live or pressed tip',()=>{
+  const p=platePitch;
+  for(const pressed of [false,true])for(const size of [1e-6,.001]){
+    const [a,b]=[-size,size].map(shift=>{
+      const f=slottedPlate(pressed);
+      f.depositColumn(8.04*p,4.5*p,plateDose);
+      shower(f,[[8.2890625-.5*size,4.4765625+shift]]);
+      const result=slotProbe(f,8.25,4.75,pressed ? .262 : .2616);
+      assert.ok(result.top>.2508);
+      for(let i=0;i<2;i++)pressPlate(f,8.5*p,.25,4.5*p);
+      close(f.footprints[0].neighbors(8,4).thickness,0);
+      return result;
+    });
+    assert.ok(Math.abs(a.top-b.top)<2*p*size,JSON.stringify({pressed,size,a,b}));
+    assert.equal(a.falls,b.falls);
+  }
+});
+
+test('relaxation and overflow stay on the incoming side of a through-slot or fall through it',()=>{
+  const p=platePitch;
+  for(const offset of [1,-1,.3,-.3])for(const count of [28,40]){
+    const f=workedPlate((u,v)=>Math.abs(u/p-8.5)<.1 ? -Infinity : .25);
+    for(let n=0;n<count;n++)f.depositColumn((8.5+offset)*p,4.5*p,plateDose);
+    const r=f.footprints[0];
+    for(let n=0;n<12;n++){
+      f.advance(.01);
+      close(f.volume(),count*plateDose);
+      for(let j=0;j<r.depth;j++){
+        for(const b of r.neighbors(8,j).banks??[])
+          assert.ok(offset*b.offsetU>0,JSON.stringify({offset,count,j,n,u:b.offsetU}));
+        close(r.neighbors(8-Math.sign(offset),j).thickness,0);
+      }
+    }
+    assert.ok(r.neighbors(8,4).thickness>0);
+    const opposite=8.5-.25*Math.sign(offset);
+    close(f.column(opposite*p,4.25*p).y,.25);
+    const probe=1.377e-8;
+    f.emit({x:opposite*p,z:4.25*p,y:.262,vy:-1,volume:probe});
+    f.advance(.01);
+    assert.ok(f.parcels.some(q=>q.volume===probe));
+  }
+});
+
+test('a single grain crossing an intact chart edge beside a slot or on a plain plate keeps its shoulder',()=>{
+  for(const intact of [false,true]){
+    const [a,b]=[-1e-6,1e-6].map(shift=>{
+      const f=intact ? workedPlate() : slottedPlate();
+      shower(f,[[8+shift,4.5]]);
+      const result=slotProbe(f,8.25,4.75,.2609,false,undefined,intact ? 'footprint' : 'floor');
+      assert.ok(result.top>.2503);
+      return result;
+    });
+    assert.ok(Math.abs(a.top-b.top)<1e-7,JSON.stringify({intact,a,b}));
+    assert.equal(a.falls,b.falls);
   }
 });

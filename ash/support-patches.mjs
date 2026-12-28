@@ -436,29 +436,31 @@ export function createFlumpf({
   }
 
   function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed) {
-    airborne.push({x,z,y:cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell}});
+    const target=surface.transfer(cell,cell.next,x,z);
+    airborne.push({x,z,y:cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {
-    const {surface,cell} = parcel.glide;
+    const {surface,cell,target} = parcel.glide;
     const next = cell.next;
-    const dx = next.x - parcel.x, dz = next.z - parcel.z;
+    const dx = target.x - parcel.x, dz = target.z - parcel.z;
     const remaining = Math.hypot(dx,dz);
     const stride = .8 * dt;
-    const y = cell.drop || next.i === undefined ? cell.y : next.y + next.thickness;
+    const y = target.shed || cell.drop || next.i === undefined ? cell.y : next.y + next.thickness;
     if (remaining > stride) {
       const fraction = stride / remaining;
       pending.push({
         ...parcel, x:parcel.x + dx * fraction, z:parcel.z + dz * fraction,
         y:parcel.y + (y - parcel.y) * fraction,
       });
-    } else if (cell.drop) {
+    } else if (target.shed || cell.drop) {
+      if(target.shed)footprintShedVolume+=parcel.volume;
       pending.push({
-        x:next.x, z:next.z, y:cell.y - 1e-7,
+        x:target.x, z:target.z, y:cell.y - 1e-7,
         vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
       });
     } else if (next.i !== undefined) {
-      landings.push({hit:{support:'footprint',surface,cell:next,x:next.x,z:next.z}, parcel});
+      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z}, parcel});
     } else {
       const exitX = next.x - cell.x, exitZ = next.z - cell.z;
       footprintShedVolume += parcel.volume;
@@ -551,9 +553,12 @@ export function createFlumpf({
       const q=airborne[i],cell=q.glide?.cell;
       if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
     }
-    for (const surface of footprints) surface.relax((cell,volume,closed)=>{
+    for (const surface of footprints) surface.relax((cell,volume,closed,point)=>{
       settledVolume -= volume+closed;
-      startFootprintGlide(surface,cell,cell.x,cell.z,volume,depth,closed);
+      if(point.shed){
+        footprintShedVolume+=volume;
+        airborne.push({x:point.x,z:point.z,y:cell.y-1e-7,vx:0,vy:-.08,vz:0,volume,closed,floorLevel:depth});
+      }else startFootprintGlide(surface,cell,point.x,point.z,volume,depth,closed);
     });
     relaxSlopes();
     return landed;

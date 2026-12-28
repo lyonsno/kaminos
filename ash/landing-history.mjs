@@ -4,7 +4,7 @@ import {distributeLanding} from './landing-regions.mjs';
 // actual clipped outline crossed by a lobe, cached with the static chart.
 const outlines=new WeakMap();
 function outline(cell) {
-  const contour=cell.contour;
+  const contour=cell?.contour;
   if(!contour || contour.fraction>=1-1e-8)return null;
   if(!outlines.has(contour)){
     const edges=[];
@@ -15,6 +15,22 @@ function outline(cell) {
     outlines.set(contour,edges);
   }
   return outlines.get(contour);
+}
+
+// A slide stops at the first cut in the measured metal. Coordinates
+// run forward from a supported starting point, in chart pitches.
+export function firstRim(cell,u,v,x,z){
+  const edges=outline(cell);
+  let first=Infinity;
+  if(edges)for(const [a,b,du,dv] of edges){
+    const det=x*dv-z*du;
+    if(!det)continue;
+    const t=((a-u)*dv-(b-v)*du)/det;
+    if(t<0 || t>1 || t>=first || (t===0 && det>0))continue;
+    const s=((a-u)*z-(b-v)*x)/det;
+    if(s>=0 && s<=1)first=t;
+  }
+  return first;
 }
 
 // A direct crossing admits no load. Near a tangent, pinch the shoulder
@@ -90,10 +106,20 @@ export function coverageFraction(depth) {
   return t*(2-t);
 }
 
+// Across a chart boundary the same impact can be owned by either
+// cell. Ease out the pull to the cell centre on the crossing axis and
+// use the common nominal area there, even if one cell has a distant cut.
+function seam(offset){
+  const t=Math.max(0,1-32*(.5-Math.abs(offset)));
+  return t*t*(3-2*t);
+}
+
 // A single hit starts round. Add the measured spread to the squared
 // radius, then invert the 2x2 matrix once for the whole footprint. Keep
 // the longest radius within one pitch, the reach of the dirty stencil.
-function landingLobe(cell,i,j,depth,clipped) {
+function landingLobe(cell,i,j,depth,clipped,fraction) {
+  const su=seam(cell.offsetU),sv=seam(cell.offsetV);
+  depth*=1-Math.max(su,sv)*(1-fraction);
   // Continue growing beyond a first opaque centre. The shoulder approaches
   // one pitch gradually, leaving room for the measured axis of spread.
   const t=depth/opaqueDepth;
@@ -105,8 +131,10 @@ function landingLobe(cell,i,j,depth,clipped) {
   const spread=Math.min(2.7,(1-radius2)/(cell.covUU+cell.covVV || 1e-12));
   const a=radius2+spread*cell.covUU, b=spread*cell.covUV, c=radius2+spread*cell.covVV;
   const det=a*c-b*b;
-  return {i,j,bank:cell,u:i+.5+(.6+.4*trace)*cell.offsetU,v:j+.5+(.6+.4*trace)*cell.offsetV,
-    hitU:i+.5+cell.offsetU,hitV:j+.5+cell.offsetV,
+  return {i,j,bank:cell,u:i+.5+(1-.4*(1-trace)*(1-su))*cell.offsetU,
+    v:j+.5+(1-.4*(1-trace)*(1-sv))*cell.offsetV,
+    hitU:i+(cell.region.anchor?.u??.5+cell.offsetU),
+    hitV:j+(cell.region.anchor?.v??.5+cell.offsetV),
     // A thin share at an internal join must tend to zero in the
     // overlap divisor too, or simply appearing can lower the surface.
     overlap:clipped ? coverageFraction(depth) : 1,
@@ -121,7 +149,7 @@ export function landingSources(neighbors,cell){
   for(let j=cell.j-1;j<=cell.j+1;j++)for(let i=cell.i-1;i<=cell.i+1;i++){
     const donor=neighbors(i,j);
     if(!donor?.thickness)continue;
-    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live,outline(donor)) : {bank:b,i,j});
+    donor.lobes??=donor.banks.map(b=>b.live ? landingLobe(b,i,j,b.live,outline(donor),donor.contour?.fraction??1) : {bank:b,i,j});
     for(const l of donor.lobes){
       if(!l.bank.bed && (l.u+l.extentU<=cell.i || l.u-l.extentU>=cell.i+1 ||
          l.v+l.extentV<=cell.j || l.v-l.extentV>=cell.j+1))continue;
@@ -141,7 +169,7 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
     if(lobe.bank.bed)beds.push(lobe.bank);
     if(!lobe.depth)continue;
     const i=lobe.i-cell.i,j=lobe.j-cell.j;
-    const edges=i || j ? outline(sheet(i,j)) : null;
+    const edges=outline(sheet(i,j));
     let corner=null;
     if(i && j){
       const across=sheet(i,0),along=sheet(0,j);
@@ -194,10 +222,15 @@ export function landingProfile(neighbors,pitch,cell,sources,repose) {
       // Softening the footprint can put its centre across a bore.
       // Trace the support path to the retained mean, including at corners.
       const x=U-lobe.hitU,z=V-lobe.hitV;
-      let pass=local ? transmission(local,U,V,x,z) : 1;
-      if(pass && edges)pass=Math.min(pass,transmission(edges,U,V,x,z));
+      // A knot on the boundary is shared. A path ending there never
+      // enters the cell on the other side. Only trace the cells between
+      // the landing and the knot, regardless of who fills the cache.
+      let pass=edges ? transmission(edges,U,V,x,z) : 1;
+      const crossU=U<lobe.i || U>lobe.i+1,crossV=V<lobe.j || V>lobe.j+1;
+      if(local && (lobe.i===cell.i || crossU) && (lobe.j===cell.j || crossV) && local!==edges)
+        pass=Math.min(pass,transmission(local,U,V,x,z));
       if(!pass)continue;
-      if(corner && (u!==corner.u || v!==corner.v)){
+      if(corner && (crossU || crossV)){
         // For travel exactly along a seam, start on the landing's
         // side of that axis. Both copies then trace the same metal.
         const tx=x===0 ? 0 : (u-corner.u)/x,tz=z===0 ? 0 : (v-corner.v)/z;
