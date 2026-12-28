@@ -46,23 +46,26 @@ export function cubeComparisonFootprint(ray,resolution){
     const length=Math.hypot(...d);return {direction:d.map(v=>v/length),weight:(x?f[0]:1-f[0])*(y?f[1]:1-f[1])};}));
 }
 export function cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,resolution}){
-  const {Fn,vec2,vec3,float}=THREE.TSL;
+  const {Fn,Loop,uint,vec2,vec3,float}=THREE.TSL;
   return Fn(()=>{
     const a=ray.abs().toVar(),isX=a.x.greaterThanEqual(a.y).and(a.x.greaterThanEqual(a.z)),isY=isX.not().and(a.y.greaterThanEqual(a.z));
     const major=a.x.max(a.y).max(a.z).max(1e-8).toVar();
     const uv=isX.select(ray.yz,isY.select(vec2(ray.x,ray.z),ray.xy)).div(major).toVar();
     const p=uv.add(1).mul(float(resolution).div(2)).sub(.5).toVar(),base=p.floor().toVar(),f=p.sub(base).toVar();
-    const sign=isX.select(ray.x,isY.select(ray.y,ray.z)).greaterThanEqual(0).select(1,-1);
+    const sign=isX.select(ray.x,isY.select(ray.y,ray.z)).greaterThanEqual(0).select(1,-1).toVar();
     const plane=normal.dot(delta).toVar(),lit=float(0).toVar(),weight=float(0).toVar();
-    for(const y of [0,1])for(const x of [0,1]){
-      const q=base.add(vec2(x+.5,y+.5)).mul(float(2).div(resolution)).sub(1).toVar();
+    // Keep one comparison body in the shader, including inside the PCSS loop.
+    // Visit the four corners in the same x-fast order as cubeComparisonFootprint.
+    Loop({name:'corner',type:'uint',start:uint(0),end:uint(4),condition:'<'},({corner})=>{
+      const x=corner.bitAnd(uint(1)).toFloat(),y=corner.shiftRight(uint(1)).toFloat();
+      const q=base.add(vec2(x,y).add(.5)).mul(float(2).div(resolution)).sub(1).toVar();
       const d=isX.select(vec3(sign,q.x,q.y),isY.select(vec3(q.x,sign,q.y),vec3(q.x,q.y,sign))).normalize().toVar();
       const denominator=normal.dot(d),valid=plane.mul(denominator).greaterThan(0);
       const receiver=plane.abs().div(denominator.abs().max(1e-6));
-      const w=(x?f.x:float(1).sub(f.x)).mul(y?f.y:float(1).sub(f.y));
+      const w=x.equal(1).select(f.x,float(1).sub(f.x)).mul(y.equal(1).select(f.y,float(1).sub(f.y))).toVar();
       lit.addAssign(valid.select(sampleDepth(d).greaterThanEqual(receiver.sub(bias)).select(w,0),0));
       weight.addAssign(valid.select(w,0));
-    }
+    });
     return weight.greaterThan(0).select(lit.div(weight.max(1e-8)),0);
   })();
 }
@@ -77,8 +80,7 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
   return Fn(()=>{
     const direction=delta.div(distance.max(1e-5));
     const compare=ray=>cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,resolution});
-    const result=hardVisibility.toVar();
-    if(edgeFilter)If(edgeFilter.and(softness.lessThanEqual(0)),()=>result.assign(compare(direction)));
+    const result=hardVisibility.toVar(),blockerCount=float(0).toVar();
     If(softness.greaterThan(0),()=>{
     const radius=sourceRadius.max(0).mul(softness);
     const axis=direction.y.abs().lessThan(.9).select(vec3(0,1,0),vec3(1,0,0));
@@ -99,16 +101,13 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
       const receiver=plane.abs().div(denominator.abs().max(1e-6));
       return {depth:sampleDepth(ray),receiver,valid,ray};
     };
-    const blockerSum=float(0).toVar(),blockerCount=float(0).toVar(),searchRadius=radius.div(distance.max(1e-5));
+    const blockerSum=float(0).toVar(),searchRadius=radius.div(distance.max(1e-5));
     const visitBlocker=xy=>{const p=tap(xy,searchRadius),blocked=p.valid.and(p.depth.lessThan(p.receiver.sub(bias)));blockerSum.addAssign(blocked.select(p.depth,0));blockerCount.addAssign(blocked.select(1,0));};
     if(runtimeQuality)Loop({start:int(0),end:runtimeQuality.blockerSamples,type:'int',condition:'<'},({i})=>{
       const n=float(runtimeQuality.blockerSamples).sub(1).max(1),j=float(i).sub(1),r=j.add(.5).div(n).max(0).sqrt(),a=j.mul(2.399963229728653);
       visitBlocker(i.equal(0).select(vec2(0),vec2(r.mul(a.cos()),r.mul(a.sin()))));
     });else for(const xy of blockers)visitBlocker(xy);
     result.assign(1);
-    // No detected blocker is the lit side of the same texel edge. Filter it
-    // too, otherwise that side jumps from one to the first fractional tap.
-    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>result.assign(compare(direction)));
     If(blockerCount.greaterThan(0),()=>{
     const blocker=blockerSum.div(blockerCount.max(1)).max(1e-5);
     const width=radius.mul(distance.sub(blocker).max(0)).div(blocker.mul(distance.max(1e-5)));
@@ -135,6 +134,9 @@ export function radialSoftVisibility({sampleDepth,delta,normal,distance,bias,sou
     result.assign(weight.greaterThan(0).select(lit.div(weight.max(1)),hardVisibility));
     });
     });
+    // Hard shadows skip the blocker search. They need the same center
+    // comparison as the lit side of a soft edge where no blocker was found.
+    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>result.assign(compare(direction)));
     return result;
   })();
 }
