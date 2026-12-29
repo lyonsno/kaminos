@@ -10,7 +10,7 @@ export const surfaceViews = Object.freeze({
   sliding:'Exposed sliding',
 });
 
-export function createSurfaceInspection() {
+export function createSurfaceInspection(workedFloor=false) {
   const live=new Map();
   let mode='material';
 
@@ -35,6 +35,7 @@ export function createSurfaceInspection() {
     target.removeEventListener('dispose',release);
   }
   return {
+    facetWork:workedFloor,
     get mode() {return mode;},
     track(material,packed=false,moment=null) {
       const signals={packed,moment};

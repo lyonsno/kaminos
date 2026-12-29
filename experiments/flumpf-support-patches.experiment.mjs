@@ -130,7 +130,8 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard});
+    const workedFloor=shoes && !packing && inputs.workedFloor!==false;
+    const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard,workedFloor});
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
     let flakes = null, flakeCapacity = 0;
@@ -176,7 +177,7 @@ export default {
       settling: field.active(), ...field.settlement(),
       ...(yard && {packetCm3}),
       ...(packing && {packing:comparison.read()}),
-      ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
+      ...(shoes && {workedFloor,selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
         timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].cellArea(c),0)}),
       ...(crossings && !shoes && {crossings:readCrossings(field)}),

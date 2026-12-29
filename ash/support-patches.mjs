@@ -315,16 +315,19 @@ export function createFlumpf({
       if (contact.distance >= radius + (shoe ? size*Math.SQRT1_2 : 0)) return node;
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
+      let pressed;
       if (shoe) {
-        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
+        pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
         if (!pressed) return node;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
         contact.cutVolume=pressed.removed*area;
-        history?.impress(u,v,pressed.mean,pressed.imprint);
       }
       const volume = shoe ? Math.min(node.volume,contact.cutVolume) : Math.max(0,node.volume-contact.bottom*size*size);
       const retained = node.volume-volume;
+      // Anchor cover to the same volume/area used by the next height
+      // query. Rounding the mean separately can split one optical layer.
+      if (pressed) history?.impress(u,v,retained/area,pressed.imprint,pressed.surface);
       if (!shoe && history && contact.bottom <= thickness(node,size) + 1e-8) {
         const h = retained / (size*size);
         if (volume > 0) history.erode(u,v,h);
@@ -547,7 +550,7 @@ export function createFlumpf({
     let landed=0;
     // Every hit saw the same surface. Reserve its share of that clearance
     // before any landing can change the stock here or at the outlet.
-    let groups;
+    let groups,lips;
     for(const landing of landings){
       const {hit,parcel}=landing;
       if(!hit.surface?.landingRoom)continue;
@@ -571,7 +574,7 @@ export function createFlumpf({
         landed += landOnFootprint(hit, parcel, capacity);
       } else {
         addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
-        if (history && parcel.fromScrape) markLip(hit,parcel);
+        if (history && parcel.fromScrape) markLip(hit,parcel,lips??=new Map());
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
         landed += parcel.volume;
       }
@@ -582,21 +585,35 @@ export function createFlumpf({
       const q=airborne[i],cell=q.glide?.cell;
       if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
     }
+    // All hits saw the same surface. Cover it once at the final height,
+    // with the work-weighted axis of the material landing in this step.
+    if (lips) for (const {x,z,mx,mz,work} of lips.values()) {
+      history.recordMoment(x,z,height('floor',x,z),mx/work,mz/work,work);
+    }
     return landed;
   }
 
   // Scrape ejecta only span one or two floor cells on each axis. Their
   // horizontal landing velocity gives the lip a new direction of its own.
-  function markLip(hit,parcel) {
+  function markLip(hit,parcel,lips) {
     const speed = Math.hypot(parcel.vx,parcel.vz);
     if (!speed) return;
     const size = tileSize / 2**parcel.floorLevel;
     const count = Math.round(size/pitch);
     const work = (parcel.volume/(size*size))/.012 * speed/.09;
-    const ux = Math.floor(hit.u/size)*size, uz = Math.floor(hit.v/size)*size;
+    if (!(work>0)) return;
+    const dx=parcel.vx/speed,dz=parcel.vz/speed;
+    const ux = Math.floor(hit.u/size)*count, uz = Math.floor(hit.v/size)*count;
     for (let j=0;j<count;j++) for (let i=0;i<count;i++) {
-      const x = ux + (i+.5)*pitch, z = uz + (j+.5)*pitch;
-      history.record(x,z,height('floor',x,z),parcel.vx/speed,parcel.vz/speed,work);
+      const key=tileId(ux+i,uz+j);
+      let lip=lips.get(key);
+      if (!lip) {
+        lip={x:(ux+i+.5)*pitch,z:(uz+j+.5)*pitch,mx:0,mz:0,work:0};
+        lips.set(key,lip);
+      }
+      lip.mx+=work*(dx*dx-dz*dz);
+      lip.mz+=work*2*dx*dz;
+      lip.work+=work;
     }
   }
 
