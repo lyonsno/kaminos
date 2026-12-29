@@ -48,6 +48,46 @@ test('retained shell builds actual appearance, SSGI, display and ordinary frames
  assert.deepEqual(f.inputs,[{now:1}]);assert(f.events.indexOf('domain.prepareVolume')<f.events.indexOf('domain.attachVolume'));
  await f.shell.retire(f.ctx);assert.equal(f.shell.ordinary.appearance,null);
 });
+test('admitted worker draws refresh both SSGI passes once even on a stalled Three tick',async()=>{
+ const f=fixture(),{shell,ctx,renderer}=f;
+ const clock=new THREE.NodeFrame();
+ clock.update();
+ renderer._nodes={nodeFrame:clock};
+ renderer.inspector=new THREE.InspectorBase().setRenderer(renderer);
+ renderer.info={frame:clock.frameId};
+ await shell.initialize(ctx);
+ try{
+  const {sceneGI,renderPipeline}=f.renderResources.lighting;
+  const calls=[];
+  for(const pass of [sceneGI.source,sceneGI.beauty])pass.updateBefore=frame=>{calls.push([pass.name,frame.frameId]);};
+  renderPipeline.render=()=>{
+   // Two consumers of each pass must see the same texture within a draw.
+   for(const pass of [sceneGI.source,sceneGI.beauty,sceneGI.source,sceneGI.beauty])clock.updateBeforeNode(pass);
+  };
+  await shell.prepareVolume({volume:{},context:ctx});
+  await shell.attachVolume({volume:{},appHost:{},context:ctx});
+  shell.frames.setForegroundServiceActive(true);
+  const draw=()=>shell.frames.runForegroundFrame(()=>({})).sceneDrawn;
+  const expectDraw=id=>{
+   calls.length=0;
+   assert.equal(draw(),true);
+   assert.deepEqual(calls,[[sceneGI.source.name,id],[sceneGI.beauty.name,id]]);
+   assert.equal(renderer.info.frame,id);
+  };
+  expectDraw(1);
+  const frameState=f.domain.readFrameState;
+  f.domain.readFrameState=()=>({...frameState(),radianceReady:false});
+  assert.equal(draw(),false);
+  assert.equal(clock.frameId,1);
+  f.domain.readFrameState=frameState;
+  expectDraw(2);
+  expectDraw(3);
+  clock.update(); // Three's own animation callback got there first.
+  renderer.info.frame=clock.frameId;
+  expectDraw(4);
+  expectDraw(5);
+ }finally{await shell.retire(ctx);}
+});
 test('saved GLB reaches actual parser, registry, transform/material restore and lighting before applied marker',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});
  try{
