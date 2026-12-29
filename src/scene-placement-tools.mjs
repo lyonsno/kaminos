@@ -25,7 +25,7 @@ export function getPivotViewState(camera, point, width, height) {
 
 export function installScenePlacementTools({
   placementEdits=null, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
-  allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {},
+  allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {}, withView = action => action(),
   domainGuide = () => null, viewReference = () => null, overlaysVisible = () => true,
   settled = () => {}, captureContext = () => null, historyScopes = [], prepare=()=>{}, transformSettings=()=>({orientation:'world'}),localOrientation=()=>read(selected())?.rotation||[0,0,0],
 }) {
@@ -101,8 +101,10 @@ export function installScenePlacementTools({
       const a = previous.rect, b = view.rect;
       if (previous.width === view.width && previous.height === view.height
         && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height) return previous;
-      view.camera = prior;
-    } else view.camera = camera.clone(false);
+      if (prior !== camera) { view.camera = prior; return view; }
+    }
+    // Capture the viewport now and the pose in camera input order.
+    withView(() => { view.camera = camera.clone(false); });
     return view;
   }
   function retain(input) {

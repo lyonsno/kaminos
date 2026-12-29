@@ -32,6 +32,9 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
   contains(child){return child===this||this.children.includes(child);}
   closest(){return null;}
   setAttribute(){}remove(){}
+  setPointerCapture(id){this.captured=id;}
+  hasPointerCapture(id){return id===this.captured;}
+  releasePointerCapture(){this.captured=null;}
   getBoundingClientRect(){return {left:0,top:0,right:800,bottom:this.clientHeight,width:800,height:this.clientHeight};}
  }
  const document=new Element(),window=new Element(),viewport=new Element(),list=new Element();
@@ -85,7 +88,8 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
  const resize=height=>{viewport.clientHeight=height;config.beforeFrame();};
  if(enter){send(canvas,'pointerenter');move(300,160);}
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
- return {app,calls,errors,key,click,reply,recover,move,resize,blur:()=>send(window,'blur'),phase:config.onPhase,
+ const navigate=(type,values)=>send(canvas,type,{button:1,pointerId:2,clientX:400,clientY:300,...values});
+ return {app,calls,errors,key,click,reply,recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:()=>f.meshes[0].position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -259,10 +263,11 @@ test('framing a pending choice uses its own bounds and a hold cancels an outstan
  key('Escape');key('f','KeyF');recover();
  reply.resolve();await delivered();
  assert.deepEqual(app.controls.target.toArray(),[0,0,0]);
+ assert.deepEqual(app.camera.position.toArray(),[0,0,10]);
  const select=app.editor.select(['front']);
  key('.','NumpadDecimal');await select;await delivered();
  assert.deepEqual(app.controls.target.toArray(),[0,0,1]);
- const undo=app.editor.edits.undo();await Promise.resolve();key('f','KeyF');
+ const undo=app.editor.edits.undo();key('f','KeyF');
  await undo;await delivered();
  assert.deepEqual(app.controls.target.toArray(),[0,0,0]);
 });
@@ -293,6 +298,118 @@ for(const settled of [true,false]){
   assert.deepEqual(selection(),ids);assert.equal(app.read().ui.objects.length,2);
   assert.deepEqual(errors,['Select one object to duplicate']);
   await app.editor.edits.undo();assert.deepEqual(selection(),[]);
+ });
+}
+
+for(const timing of ['settled','delayed','outliner']){
+ test('F excludes a later placement, leaving the other cube under the center pick: '+timing,async t=>{
+  const {app,key,reply,errors,x,click,selection}=interactivePage(t,{enter:timing!=='outliner'});
+  key('Escape');
+  if(timing==='settled'){reply.resolve();await delivered();}
+  key('f','KeyF');key('g');key('x');key('3');key('Enter');
+  reply.resolve();await delivered();
+  const framed=app.controls.target.toArray();
+  click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(errors,[]);assert.deepEqual(framed,[0,0,0]);
+  const front=()=>app.read().ui.objects.find(o=>o.id==='front').transform.position[0];
+  assert.deepEqual(selection(),['front']);assert.equal(front(),2);assert.equal(x(),3);
+  await app.editor.edits.undo();assert.equal(front(),0);assert.equal(x(),3);assert.deepEqual(selection(),['front']);
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);
+ });
+}
+
+for(const timing of ['settled','delayed','immediate']){
+ test('zoom and the next pick use the frame requested before them: '+timing,async t=>{
+  const {app,key,reply,click,errors,x,selection,calls}=interactivePage(t);
+  key('3');key('Enter');
+  if(timing==='settled'){reply.resolve();await delivered();}
+  key('f','KeyF');
+  for(let i=0;i<3;i++)key('+','NumpadAdd');
+  if(timing!=='immediate'){reply.resolve();await delivered();}
+  click(630,300);key('g');key('x');key('2');key('Enter');
+  reply.resolve();await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(app.controls.target.toArray(),[3,0,0]);
+  assert.deepEqual(selection(),['back']);assert.equal(x(),5);
+  assert.deepEqual(calls.find(c=>c.name==='scene.pick').camera.position,app.camera.position.toArray());
+  await app.editor.edits.undo();assert.equal(x(),3);
+ });
+}
+
+for(const input of ['wheel','pan','cancel','axis','held']){
+ test('navigation after a pending frame uses the framed view: '+input,async t=>{
+  const {app,key,reply,navigate,recover}=interactivePage(t);
+  key('3');key('Enter');key('f','KeyF');
+  if(input==='wheel')navigate('wheel',{ctrlKey:true,deltaY:-200});
+  else if(input==='axis'||input==='held')key('3','Numpad3');
+  else{
+   navigate('pointerdown',{shiftKey:true});
+   navigate('pointermove',{shiftKey:true,clientX:520});
+   if(input==='cancel')key('Escape');
+   else navigate('pointerup',{clientX:520});
+  }
+  if(input==='held')recover();
+  reply.resolve();await delivered();
+  const distance=Math.sqrt(3)/2/Math.sin(20*Math.PI/180)*1.12;
+  const dx=120*2*distance*Math.tan(20*Math.PI/180)/600;
+  const target=input==='held'?0:input==='pan'?3-dx:3;
+  const camera=input==='axis'?[3+distance,0,0]:[target,0,input==='held'?10:input==='wheel'?distance*Math.exp(-.3):distance];
+  assert.ok(app.controls.target.distanceTo(new THREE.Vector3(target,0,0))<1e-10,app.controls.target.toArray().join(','));
+  assert.ok(app.camera.position.distanceTo(new THREE.Vector3(...camera))<1e-10,app.camera.position.toArray().join(','));
+ });
+}
+
+test('navigation after the pick cannot change its requested frame or the view used by G',async t=>{
+ const {app,key,reply,x,click,selection,position}=interactivePage(t);
+ key('3');key('Enter');key('f','KeyF');
+ click(400,300);key('3','Numpad3');key('g');key('2');key('Enter');key('1','Numpad1');
+ reply.resolve();await delivered();
+ assert.deepEqual(selection(),['back']);
+ assert.ok(Math.abs(x()-3)<1e-10);
+ assert.ok(Math.abs(position()[2]+2)<1e-10,position().join(','));
+ assert.ok(app.camera.position.z>0);
+ await app.editor.edits.undo();assert.deepEqual(position(),[3,0,0]);
+});
+
+for(const timing of ['settled','delayed','settling']){
+ test('a frame between two confirmed moves preserves both on the same object: '+timing,async t=>{
+  const {app,key,reply,x,selection,errors}=interactivePage(t);
+  if(timing!=='delayed'){reply.resolve();await delivered();}
+  key('3');key('Enter');
+  if(timing==='settled')await delivered();
+  key('f','KeyF');key('g');key('x');key('2');key('Enter');reply.resolve();await delivered();
+  assert.deepEqual(errors,[]);assert.deepEqual(app.controls.target.toArray(),[3,0,0]);assert.equal(x(),5);assert.deepEqual(selection(),['back']);
+  await app.editor.edits.undo();assert.equal(x(),3);await app.editor.edits.undo();assert.equal(x(),0);
+ });
+}
+
+for(const frame of [false,true]){
+ test('an overlapping shortcut cannot move the previous selection on rejection, frame='+frame,async t=>{
+  const {app,calls,key,reply,errors,selection}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  const failed=app.editor.select(['missing']);
+  key('g');key('x');key('3');key('Enter');
+  if(frame)key('f','KeyF');
+  key('g');key('x');key('2');key('Enter');
+  await assert.rejects(failed,/absent scene item/);await delivered();
+  assert.deepEqual(errors,[]);assert.deepEqual(selection(),['back']);
+  assert.deepEqual(calls.map(c=>c.name),['scene.selectItem','scene.select']);
+ });
+}
+
+for(const delayed of [false,true]){
+ test('framing and picking before a resize keep their input projection, delayed='+delayed,async t=>{
+  const {app,key,reply,click,resize,calls,selection}=interactivePage(t);
+  key('3');key('Enter');
+  if(!delayed){reply.resolve();await delivered();}
+  key('f','KeyF');click(530,300);
+  resize(1200);reply.resolve();await delivered();
+  const pick=calls.find(c=>c.name==='scene.pick');
+  assert.equal(pick.camera.aspect,800/600);
+  assert.equal(app.camera.aspect,800/1200);
+  const distance=Math.sqrt(3)/2/Math.sin(20*Math.PI/180)*1.12;
+  assert.ok(Math.abs(app.camera.position.z-distance)<1e-10);
+  assert.deepEqual(selection(),['back']);
  });
 }
 

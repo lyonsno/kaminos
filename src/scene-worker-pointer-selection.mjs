@@ -1,6 +1,6 @@
 // Only click intent, canvas measurements and the view cross the boundary.
 // Geometry queries and canonical selection run in the worker foreground service.
-export function installSceneWorkerPointerSelection({canvases,page,readCamera,pick=input=>page.request('scene.pick',input).completion,report=()=>{}}){
+export function installSceneWorkerPointerSelection({canvases,page,readCamera,withView=action=>action(),pick=input=>page.request('scene.pick',input).completion,report=()=>{}}){
  let start=null,closed=false;
  const stops=[];
  for(const canvas of Object.values(canvases)){
@@ -14,7 +14,8 @@ export function installSceneWorkerPointerSelection({canvases,page,readCamera,pic
    if(Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)return;
    // Capture the view at release, even if a confirmed edit delays dispatch.
    try{
-    const input={ndc,viewport:{width:rect.width,height:rect.height},camera:readCamera(),extend:!!event.shiftKey};
+    const input={ndc,viewport:{width:rect.width,height:rect.height},extend:!!event.shiftKey};
+    withView(()=>{input.camera=readCamera();});
     pick(input).catch(error=>{if(!closed)report('Selection: '+error.message);});
    }
    catch(error){report('Selection: '+error.message);}
