@@ -26,3 +26,23 @@ test('an assembly scope keeps native member selection and exits to its owner wit
  selected='outlet';assert.equal(edit.active(),true);edit.toggle(selected);
  assert.equal(edit.active(),false);assert.equal(selected,'@group:burner');
 });
+test('a simulation may enter its own selected component mode directly without stealing another selection',()=>{
+ let selected='other',events=[];
+ const edit=createSceneComponentEdit({selected:()=>selected,cancel(){},refresh(){}});
+ const seat=edit.register('rig',{target:()=>null,enter(){events.push('enter');},exit(){events.push('exit');}});
+ assert.equal(typeof seat.enter,'function','a registered object cannot yet request native edit mode');
+ assert.equal(seat.enter(),false);
+ selected='rig';assert.equal(seat.enter(),true);assert.equal(seat.enter(),true);
+ assert.deepEqual(events,['enter']);assert.equal(edit.ownsTransforms(),true);
+ selected='other';assert.equal(edit.active(),false);assert.deepEqual(events,['enter','exit']);
+ seat.dispose();selected='rig';assert.equal(seat.enter(),false);
+});
+test('a live component with no transform proxy can expose selection to the native inspector',()=>{
+ const edit=createSceneComponentEdit({selected:()=>'rig',cancel(){},refresh(){}});
+ const seat=edit.register('rig',{target:()=>null,inspect:()=>({part:'H'}),enter(){},exit(){}});
+ seat.enter();
+ assert.equal(edit.target(),null);
+ assert.equal(typeof edit.inspection,'function','missing inspection-only component selection');
+ assert.deepEqual(edit.inspection(),{ownerId:'rig',part:'H'});
+ edit.exit();assert.equal(edit.inspection(),null);
+});

@@ -7,8 +7,9 @@ export function createSceneComponentEdit({selected,cancel,refresh}){
  }
  function active(){if(current&&!(current.adapter.isCurrent?.()??(selected()===current.id)))exit();return !!current;}
  function target(){if(!active())return null;const value=current.adapter.target();return value?{...value,ownerId:current.id}:null;}
- return {
+ const api={
   active,target,exit,
+  inspection(){return active()&&current.adapter.inspect?{...current.adapter.inspect(),ownerId:current.id}:null;},
   scope(){return active()?current.adapter.scope?.()??null:null;},
   ownsTransforms(){return active()&&!current.adapter.scope;},
   resolve(id){const value=target();return value?.id===id?value:null;},
@@ -23,9 +24,11 @@ export function createSceneComponentEdit({selected,cancel,refresh}){
    if(!id||owners.has(id)||!['target','enter','exit'].every(k=>typeof adapter?.[k]==='function'))throw Error('Component editing requires one adapter per scene object');
    owners.set(id,adapter);let disposed=false;
    return {
+    enter(){if(disposed||selected()!==id)return false;return active()?current.id===id:api.toggle(id);},
     changed(change=()=>{}){if(disposed)throw Error('Component adapter disposed');cancel();change();refresh();},
     dispose(){if(disposed)return;if(current?.id===id)exit();owners.delete(id);disposed=true;},
    };
   },
  };
+ return api;
 }

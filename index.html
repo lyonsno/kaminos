@@ -13228,7 +13228,7 @@ function installSharedWorkbench() {
 }
 async function installOwnerWorkbenchEntry() {
   if(ownerExperimentEntry)return;
-  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
+  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:()=>selectedPlacementEntry()??sceneComponents?.inspection(),onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   const host={controls:{document,installNumberDrag:installRelativeNumberDrag,mountObject:sceneOwnerControls.mount,transformSettings:()=>({...transformPreferences}),components:{register:(id,adapter)=>sceneComponents.register(id,adapter)}},fluid:{
     async open(setup){
       await workbenchViewerReady;
@@ -25129,7 +25129,7 @@ async function mountAuthoredFireUnit(raw,{activate=true,loadRequestId=null}={}) 
  try {
   if(!arrival.isCurrent()||(loadRequestId!==null&&!sceneLoadRequests.isCurrent(loadRequestId)))throw Error('Fire scene load superseded');
   scene.add(owner.root);registerSceneObject(owner.root,record,{activate});
-  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
+  sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:()=>selectedPlacementEntry()??sceneComponents?.inspection(),onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   const panel=mountFireUnitControls({document,owner,asset:{id:record.id,root:owner.root},edits:scenePlacementTools.edits,components:sceneComponents,
    mountObject:sceneOwnerControls.mount,select:id=>window.selectSceneObject(id),redraw:()=>window._kaminosDirty?.(),onError:error=>setInfo(error.message),
    mountTuning:({root,owner,target})=>mountFireUnitAuthoring({document,root,owner,edits:scenePlacementTools.edits,target,seedSettings:buildVolumeSettingsPreset(),

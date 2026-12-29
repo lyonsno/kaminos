@@ -1,110 +1,182 @@
-import {abdomen,thorax,shape} from './body.mjs';
-import {trials} from './feasibility.mjs';
+import {abdomen,thorax,shape,drives} from './body.mjs';
 import {task} from './task.mjs';
 
-export const width=1440,height=1240;
-const cream='#fff0ce',cyan='#74f3df',pink='#ff9382',gold='#ffc76a';
-const ink='#08212a',dim='#b3cccb',grid='#34535b',floor=922;
+const cream='#fff1d0',cyan='#57ead8',pink='#ff8c87',gold='#ffc268';
+const ink='#061c26',dim='#9bbfc1';
 const mix=(a,b,t)=>a.map((x,i)=>x+t*(b[i]-x));
-const pct=x=>Math.round(100*x)+'%';
-const f=x=>x.toFixed(2);
+const side=id=>id.startsWith('left')?'left':id.startsWith('right')?'right':null;
+const tint=id=>side(id)==='left'?gold:side(id)==='right'?cyan:cream;
+const matches=(id,choice)=>choice==='both'||!side(id)||choice===side(id);
+const delta=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+const axis=(a,b)=>{const r=delta(a,b)||1;return [(b[0]-a[0])/r,(b[1]-a[1])/r];};
+const offset=(p,n,x)=>p.map((v,i)=>v+x*n[i]);
+const perp=([x,y])=>[-y,x];
+const clip=x=>Math.min(1,Math.max(0,x));
+const guides={
+  Hip:['D0','Knee'],Knee:['Knee','Ankle'],Ankle:['Ankle','Toe'],
+  Shoulder:['Slide','Elbow'],Elbow:['Elbow','Wrist'],
+  lumbar:['D0','D2'],thorax:['D2','D6'],neck:['D6','H'],
+};
 
-export function paint(c,s,[first=[],second=[]]=[]) {
+// Guide pairs have constant moment arms in the solver. Their two painted
+// paths identify the opposing drives, not anatomical cable lengths.
+function strand(nodes,d,i,unit) {
+  const name=d.name;
+  if(d.path){
+    const points=d.path.map(k=>nodes[k]);
+    const handle=name==='diaphragm'?nodes.M:mix(points[0],points[1],.6);
+    return {name,i,points,handle};
+  }
+  const s=side(name)??'',key=name.slice(s.length,-1);
+  const [a,b]=guides[key].map(k=>nodes[k==='D0'?k:s+k]);
+  const norm=perp(axis(a,b)),dir=Math.sign(d.r);
+  const gap=(s==='right'?.064:.045)*unit;
+  const points=[mix(a,b,.02),offset(mix(a,b,.32),norm,gap*dir),
+    offset(mix(a,b,.64),norm,gap*dir),mix(a,b,.9)];
+  return {name,i,points,handle:mix(points[1],points[2],.5)};
+}
+
+export function section(s,width,height,last=null,seconds=0) {
+  const bodies=s.reference?[s.reference,s]:[s],span=width/bodies.length;
+  const pts=bodies.flatMap(b=>[...Object.values(b.nodes),...b.pulls]);
+  const lo=Math.min(...pts.map(p=>p.x)),hi=Math.max(...pts.map(p=>p.x));
+  const roof=Math.max(1.09,...pts.map(p=>p.y))+.215;
+  const floor=height-(width<670?149:119);
+  const top=width<670?133:105;
+  const goal=Math.max(1,Math.min((floor-top)/roof,(span-54)/(hi-lo+.42)));
+  const center=(lo+hi)/2;
+  // Follow one world even when one animal is far behind. Zoom out more
+  // quickly than we zoom in so the antennae clear the toolbar during a rise.
+  const follow=(a,b,k)=>a+(b-a)*(-Math.expm1(-seconds*k));
+  const x=last?follow(last.x,center,6):center;
+  const unit=last?follow(last.unit,goal,goal<last.unit?15:3):goal;
+  const panes=bodies.map((body,i)=>{
+    const left=i*span;
+    const point=p=>[left+span/2+(p.x-x)*unit,floor-p.y*unit];
+    const nodes=Object.fromEntries(Object.entries(body.nodes).map(([k,p])=>[k,point(p)]));
+    return {left,span,floor,unit,point,nodes,body,lane:i===0&&s.reference?'A':'B',
+      strands:drives.map((d,j)=>strand(nodes,d,j,unit))};
+  });
+  return {width,height,panes,unit,x};
+}
+
+const grabs=['H','B','leftToe','leftHeel','leftPalm','leftTip','leftAnkle','leftKnee','leftSlide',
+  'leftElbow','leftWrist','rightToe','rightHeel','rightPalm','rightTip','rightAnkle','rightKnee',
+  'rightSlide','rightElbow','rightWrist','D0','D1','D2','D3','D4','D5','D6','F0','F1','F2','N','V','P'];
+function distanceToSegment(p,a,b) {
+  const dir=axis(a,b),len=delta(a,b);
+  return delta(p,offset(a,dir,Math.max(0,Math.min(len,(p[0]-a[0])*dir[0]+(p[1]-a[1])*dir[1]))));
+}
+export function pick(view,x,y,mode,choice='both') {
+  const pane=view.panes.find(p=>x>=p.left&&x<p.left+p.span);
+  if(!pane)return null;
+  const point=[x,y],{lane,nodes,unit,strands}=pane;
+  let dist=Infinity,hit=null;
+  const offer=(value,radius,d)=>{if(d<dist&&d<=radius){dist=d;hit={lane,...value};}};
+  if(mode==='drive'){
+    // Prefer visible handles where the chest paths cross.
+    for(const {name,handle} of strands)if(matches(name,choice))
+      offer({drive:name},11,delta(point,handle));
+    if(hit)return hit;
+    for(const {name,points} of strands)if(matches(name,choice))
+      for(let i=1;i<points.length;i++)offer({drive:name},10,distanceToSegment(point,points[i-1],points[i]));
+  }else{
+    for(const node of grabs)if(matches(node,choice))
+      offer({node},Math.max(15,unit*(node==='H'?.14:node==='B'?.116:.06)),delta(point,nodes[node]));
+    for(const key of ['left','right'])if(matches(key,choice)){
+      for(const [a,b] of [['Heel','Toe'],['Palm','Tip']]){
+        const p=nodes[key+a],q=nodes[key+b];
+        offer({node:key+(delta(point,p)<delta(point,q)?a:b)},14,distanceToSegment(point,p,q));
+      }
+    }
+    if(!hit&&delta(point,nodes.M)<12)hit={lane,drive:'diaphragm'};
+  }
+  return hit;
+}
+
+export function paint(c,view,tracks,{mode,choice,hover,part,focusedDrive}) {
+  const {width,height,panes}=view;
   c.save();c.lineCap='round';c.lineJoin='round';
   const bg=c.createLinearGradient(0,0,0,height);
-  bg.addColorStop(0,'#102b33');bg.addColorStop(.72,'#081f2a');bg.addColorStop(1,'#102b33');
+  bg.addColorStop(0,'#102833');bg.addColorStop(.8,'#06202c');bg.addColorStop(1,'#08171f');
   c.fillStyle=bg;c.fillRect(0,0,width,height);
   function line(ps,color,w=2,dash=[]) {
     c.strokeStyle=color;c.lineWidth=w;c.setLineDash(dash);
-    c.beginPath();for(const p of ps) c.lineTo(...p);c.stroke();c.setLineDash([]);
+    c.beginPath();for(const p of ps)c.lineTo(...p);c.stroke();c.setLineDash([]);
   }
   function dot([x,y],r,color,edge,w=2) {
     c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill();
-    if(edge) {c.lineWidth=w;c.strokeStyle=edge;c.stroke();}
+    if(edge){c.lineWidth=w;c.strokeStyle=edge;c.stroke();}
   }
-  function text(value,x,y,size=26,color=cream,align='left',font='mono') {
-    c.textAlign=align;c.fillStyle=color;
-    c.font=font==='title'?'italic bold '+size+'px Georgia,serif':
-      font==='mono'?'500 '+size+'px Menlo,monospace':'600 '+size+'px system-ui';
-    c.fillText(value,x,y);
+  function text(value,x,y,size=12,color=cream,align='left') {
+    c.textAlign=align;c.fillStyle=color;c.font='600 '+size+'px system-ui';c.fillText(value,x,y);
   }
   function loop(ps,fill,edge,w) {
-    c.beginPath();for (const p of ps)c.lineTo(...p);c.closePath();
+    c.beginPath();for(const p of ps)c.lineTo(...p);c.closePath();
     c.fillStyle=fill;c.fill();c.strokeStyle=edge;c.lineWidth=w;c.stroke();
   }
-
-  text('Hector',42,92,84,cream,'left','title');
-  text('02',361,64,38,gold);
-  const title=s.failure?'SOLVER STOP':s.sandbox?trials[s.sandbox].toUpperCase():s.demo?'STEP & FALL':s.stance==='high'?'HIND FEET':'FOUR PADS';
-  text(title,482,54,27,s.failure?pink:cyan);
-  text((s.playing?'LIVE  ':'HOLD  ')+f(s.tick/task.hz)+' s',482,101,32);
-  const reserve=s.reserve/s.capacity,gasColor=reserve<.25?pink:cyan;
-  text('RESERVE',845,54,25,dim);
-  text(pct(reserve),845,103,41,gasColor,'left','sans');
-  line([[963,89],[1103,89]],grid,17);
-  if(reserve>0)line([[963,89],[963+140*reserve,89]],gasColor,17);
-  text('BREATHS',1190,54,25,dim);
-  text(String(s.cycles),1190,103,41,cream,'left','sans');
-  text('CPU',1397,99,23,dim,'right');
-  line([[44,139],[1396,139]],grid);
-
-  const bounds=body=>{
-    const xs=Object.values(body.nodes).map(p=>p.x),ys=Object.values(body.nodes).map(p=>p.y);
-    return {lo:Math.min(...xs)-.16,hi:Math.max(...xs)+.16,ceiling:Math.max(...ys)+.18};
-  };
-  const fit=(body,w)=>{
-    const b=bounds(body);
-    return Math.min((w-80)/(b.hi-b.lo), (floor-211)/Math.max(b.ceiling,body.stance==='high'||(body.sandbox&&body.sandbox!=='crawl')?2.2:1.12));
-  };
-  const twin=!!s.reference,panel=twin?720:1440;
-  const scale=Math.min(fit(s,panel),twin?fit(s.reference,panel):Infinity);
-  if(twin) {
-    draw(s.reference,first,0,'A   ORIGINAL');
-    line([[720,159],[720,1207]],grid);
+  function glow(p,r,col,squeeze=1) {
+    c.save();c.translate(...p);c.scale(1,squeeze);
+    const g=c.createRadialGradient(0,0,0,0,0,r);
+    g.addColorStop(0,col+'bb');g.addColorStop(1,col+'00');dot([0,0],r,g);c.restore();
   }
-  draw(s,second,twin?720:0,twin?'B   EDITABLE':'');
-  c.restore();
-
-  function draw(body,history,left,label) {
-    c.save();c.translate(left,0);c.beginPath();c.rect(0,145,panel,1095);c.clip();
-    const n=body.nodes,b=bounds(body),u=scale;
-    // An unchanging ruler in the single-step diagnostic until the specimen
-    // reaches the edge. In split view both animals use the same scale.
-    const target=body.sandbox?body.com.x+.23:body.stance==='low'?.45:.47;
-    const center=Math.min(b.lo+(panel/2-40)/u,Math.max(b.hi-(panel/2-40)/u,target));
-    const X=x=>panel/2+(x-center)*u, Y=y=>floor-y*u;
-    const pt=({x,y})=>[X(x),Y(y)],p=id=>pt(n[id]),path=ids=>ids.map(p);
-    const start=Math.floor((center-panel/2/u)*2),stop=Math.ceil((center+panel/2/u)*2);
-    for(let i=start;i<=stop;i++) {
-      const x=X(i/2);
-      line([[x,215],[x,floor]],'#1e3942',1.4);
-      for(let y=floor-u/2;y>232;y-=u/2) {
-        line([[x-5,y],[x+5,y]],grid);line([[x,y-5],[x,y+5]],grid);
-      }
-      line([[x,floor],[x,floor+15]],i?dim:gold,3);
-      for(let j=1;j<5;j++)line([[x+j*u/10,floor],[x+j*u/10,floor+7]],dim,1.5);
-      if(x>36&&x<panel-35 && i%2===0) text(i/2+'',x,floor+47,23,i?dim:gold,'center');
+  for(const {left,span,floor,unit:u,point:pt,nodes:n,body,lane,strands} of panes) {
+    c.save();c.beginPath();c.rect(left,0,span,height);c.clip();
+    const p=id=>n[id],path=ids=>ids.map(p),history=tracks[lane==='A'?0:1]??[];
+    const origin=pt({x:0,y:0})[0],step=u*.5;
+    const spacing=step*Math.max(1,Math.ceil(32/step));
+    for(let x=origin+Math.ceil((left-origin)/spacing)*spacing;x<left+span;x+=spacing) {
+      line([[x,68],[x,floor]],'#8fe0da0c',1);
+      for(let y=floor-spacing;y>78;y-=spacing)dot([x,y],1.25,'#7fbdbc45');
+      line([[x,floor],[x,floor+10]],dim,1.4);
+      for(let i=1;i<5;i++)line([[x-spacing*i/5,floor],[x-spacing*i/5,floor+4]],'#92b4b6',1);
     }
-    line([[0,floor],[panel,floor]],dim,3);
-    if(label) {
-      text(label,42,191,26,left?gold:cyan);
-      text(pct(body.reserve/body.capacity)+' reserve',panel-42,191,25,dim,'right');
-    } else {
-      text('L',45,193,29,gold);text('LEFT',83,192,25,dim);
-      text('R',195,193,29,cyan);text('RIGHT',232,192,25,dim);
-      text('CENTER OF MASS',panel-45,192,25,pink,'right');
-      dot([panel-289,183],10,pink);
+    line([[left,floor],[left+span,floor]],'#628e94',1.6);
+    if(origin>left+12&&origin<left+span-12){
+      line([[origin,floor],[origin,floor+13]],gold,2);text('0',origin,floor+27,10,gold,'center');
+    }
+    const m=pt(body.com),supports=body.contacts.map(r=>p(r.name)[0]);
+    if(supports.length)line([[Math.min(...supports),floor+1],[Math.max(...supports),floor+1]],'#c4eee788',5);
+    for(const contact of body.contacts) {
+      const x=p(contact.name)[0],col=contact.pad?tint(contact.name):pink;
+      const load=Math.sqrt(contact.normal*task.hz/shape.timeScale);
+      const r=5+load*35;
+      glow([x,floor],r*1.65,col,.32);
+      line([[x-r*.65,floor+1],[x+r*.65,floor+1]],col,2+load*5);
+      if(Math.abs(contact.slip)>.006) {
+        const dx=-Math.sign(contact.slip)*Math.min(75,Math.sqrt(Math.abs(contact.slip))*65);
+        for(let j=0;j<3;j++)line([[x,floor-3-j*3],[x+dx*(1-j*.23),floor-3-j*3]],col+'c4',1.5);
+      }
+    }
+    if(history.length>1)line(history.map(pt),pink+'69',2,[1,6]);
+    line([m,[m[0],floor]],pink+'bc',1.4,[3,6]);
+    glow([m[0],floor+3],23,pink,.28);
+    line([[m[0]-6,floor+12],[m[0],floor+4],[m[0]+6,floor+12]],pink,3);
+    if(panes.length>1){
+      const x=left+16,y=83;
+      const label=lane==='A'?'A   ORIGINAL':'B   YOUR TAKE';
+      text(label,x,y,13,lane==='A'?dim:gold);
+      const pins=[...Object.keys(body.overrides),...body.pulls.map(p=>p.node)];
+      const active=body.held?.drive??body.held?.node;
+      const summary=active?'Holding '+active:pins.length?pins.length+' pinned · '+pins[0]+(pins.length>1?' …':''):'Free';
+      text(summary,x,y+18,11,dim);
+      if(lane==='B'){
+        const gap=body.com.x-panes[0].body.com.x;
+        if(Math.abs(gap)>.01)text(Math.abs(gap).toFixed(2)+' L '+(gap>0?'ahead':'behind'),x,y+36,11,gold);
+      }
+      line([[left,62],[left,floor+30]],'#4f797d',1);
     }
     const joint=(a,r,color)=>{
-      dot(a,r,cream,ink,4);dot(a,.54*r,ink);dot(a,.29*r,color);
+      dot(a,r,cream,ink,1.9);dot(a,.57*r,ink);dot(a,.28*r,color);
     };
     const bone=(a,z,r,color)=>{
       const axis=[a,z];
-      line(axis,ink,r+7);line(axis,color,r);line(axis,'#16343b',r*.53);
+      line(axis,ink,r+4);line(axis,color,r);line(axis,'#16343b',r*.53);
       line([mix(a,z,.22),mix(a,z,.78)],color,r*.16);
     };
-    function limbs(side,color) {
-      const near=side==='left',point=id=>p(side+id);
+    function limbs(s,color) {
+      c.save();if(!matches(s,choice))c.globalAlpha=.26;
+      const near=s==='left',point=id=>p(s+id);
       const bar=(a,z,r)=>bone(a,z,r*u*(near?.81:1.36),color);
       const ankle=point('Ankle'),knee=point('Knee'),wrist=point('Wrist'),elbow=point('Elbow'),shoulder=point('Slide');
       bar(p('D0'),knee,.068);bar(knee,ankle,.052);
@@ -112,44 +184,85 @@ export function paint(c,s,[first=[],second=[]]=[]) {
       for(const [a,ids,r] of [[ankle,['Heel','Toe'],.025],[wrist,['Palm','Tip'],.02]]) {
         const ends=ids.map(point);
         loop([a,...ends],'#21404a',color,.011*u);
-        line(ends,ink,r*u*2+5);line(ends,color,2*r*u);
+        line(ends,ink,r*u*2+3);line(ends,color,2*r*u);
         for(let i=1;i<7;i++)dot(mix(...ends,i/7),.005*u,ink);
       }
       for(const a of [ankle,knee,shoulder,wrist,elbow])joint(a,.035*u,color);
+      c.restore();
     }
     limbs('right',cyan);
     function cavity(ids,lo,hi,edge) {
       const ps=path(ids),g=c.createLinearGradient(0,Math.min(...ps.map(p=>p[1])),0,Math.max(...ps.map(p=>p[1])));
       g.addColorStop(0,lo);g.addColorStop(1,hi);
-      loop(ps,g,ink,12);line([...ps,ps[0]],edge,5);
+      loop(ps,g,ink,6);line([...ps,ps[0]],edge,2);
     }
-    cavity(abdomen,'#fcbd69','#a54b2c',gold);
-    cavity(thorax,'#5ce7c4','#126976',cyan);
-    for (const [a,z,b,d] of [['D2','F0','D4','F1'],['D4','F1','D6','F2']]) {
+    cavity(abdomen,'#f3ad5b','#85452d',gold);
+    cavity(thorax,'#277073','#113140',cyan);
+    // The reservoir is clipped to the actual thorax. It encodes available
+    // reserve, which can stay empty despite a nonzero instantaneous flow.
+    const chest=path(thorax),reserve=body.reserve/body.capacity;
+    const gasColor=reserve<.25?pink:cyan;
+    const top=Math.min(...chest.map(p=>p[1])),bottom=Math.max(...chest.map(p=>p[1]));
+    const level=bottom-reserve*(bottom-top);
+    c.save();c.beginPath();for(const q of chest)c.lineTo(...q);c.closePath();c.clip();
+    const liquid=c.createLinearGradient(0,level,0,bottom+1);
+    liquid.addColorStop(0,gasColor+'bf');liquid.addColorStop(1,gasColor+'36');
+    c.fillStyle=liquid;c.fillRect(left,level,span,bottom-level);
+    line([[left,level],[left+span,level]],cream,2);c.restore();
+    for(const [a,z,b,d] of [['D2','F0','D4','F1'],['D4','F1','D6','F2']]) {
       for(const t of [.33,.66]) {
         const from=mix(p(a),p(b),t),to=mix(p(z),p(d),t);
-        line([from,to],'#e1fff746',.016*u);
-        line([from,to],'#f6fff674',.005*u,[1,.025*u]);
+        line([from,to],'#e1fff74a',.016*u);
       }
       line(path([b,d]),'#c6f8df',.016*u);
     }
     line(path(['D2','F0']),'#c6f8df',.014*u);
-    line(path(['A','M','F0']),ink,.04*u);line(path(['A','M','F0']),pink,.026*u);
-    dot(p('M'),.018*u,pink,ink,3);
-    for (const [a,z] of [['P','D0'],['D6','N'],['N','H']]) bone(p(a),p(z),u*.065,cream);
-    for(let i=0;i<6;i++) {
+    for(const [a,z] of [['P','D0'],['D6','N'],['N','H']])bone(p(a),p(z),u*.065,cream);
+    for(let i=0;i<6;i++){
       const a=p('D'+i),z=p('D'+(i+1));
       line([a,z],ink,.075*u);line([a,z],cream,.053*u);
       line([mix(a,z,.24),mix(a,z,.76)],'#bac8b2',.024*u);
       joint(a,.034*u,i<2?gold:cyan);
     }
-    joint(p('D6'),.035*u,cyan);
-    for(const id of ['A','F0']) dot(p(id),.015*u,pink,ink,2);
-    line(path(['D6','yoke']),cream,.018*u);
+    joint(p('D6'),.035*u,cyan);line(path(['D6','yoke']),cream,.018*u);
     limbs('left',gold);joint(p('D0'),.049*u,gold);
+    const focus=hover?.lane===lane?hover:part?.lane===lane?part:null;
+    for(const {points,handle,name,i} of strands){
+      const marked=focus?.drive===name||body.held?.drive===name||focusedDrive===name;
+      const diaphragm=name==='diaphragm';
+      const {slack,tension}=body.cables[i],act=body.activation[i],health=body.strength;
+      const extent=1-Math.exp(-tension*(i>=26?4:1.4));
+      const col=diaphragm?pink:tint(name);
+      const r=(diaphragm?3:1.1)+u*.032*act*health;
+      c.save();c.globalAlpha=marked?1:matches(name,choice)?(mode==='drive'||diaphragm?.95:.58):.09;
+      const strand=[];
+      for(let j=0;j<points.length;j++){
+        if(j&&slack){
+          const mid=mix(points[j-1],points[j],.5);
+          mid[1]+=Math.min(.034*u,delta(points[j-1],points[j])*.22);strand.push(mid);
+        }
+        strand.push(points[j]);
+      }
+      if(marked||diaphragm)line(strand,ink,r+4);
+      line(strand,'#7e9290',r);
+      c.globalAlpha*=health*(.42+extent*.58);
+      line(strand,col,r);
+      if(!slack){c.globalAlpha*=extent;line(strand,'#fffff0',Math.max(1,r*.48));}
+      c.restore();
+      const pinned=Object.hasOwn(body.overrides,name);
+      if(marked||pinned||diaphragm||(mode==='drive'&&matches(name,choice))) {
+        const size=marked?7:diaphragm?5:3.5;
+        dot(handle,size,pinned?pink:col,ink,1.8);
+        if(pinned||marked)dot(handle,size+3,'#00000000',cream,1.3);
+        if(marked) {
+          const target=body.action[i];
+          c.beginPath();c.arc(...handle,13,-Math.PI/2,Math.PI*(2*target-.5));c.strokeStyle=col;c.lineWidth=3;c.stroke();
+        }
+      }
+    }
     const head=p('H'),r=u*shape.head;
     c.save();c.translate(...head);c.scale(r,r);
-    c.rotate(Math.atan2(n.N.y-n.H.y,n.H.x-n.N.x)+(body.sandbox?Math.min(Math.PI/2,Math.max(0,body.q[2])):body.stance==='high'?Math.PI/2:0));
+    c.rotate(Math.atan2(n.H[1]-n.N[1],n.H[0]-n.N[0])+(body.sandbox?Math.min(Math.PI/2,Math.max(0,body.q[2])):body.stance==='high'?Math.PI/2:0));
     for(const [x,y,col] of [[-.34,-1.36,gold],[.4,-1.27,pink]]) {
       line([[0,-.73],[x,y]],cream,.07);dot([x,y],.14,col,ink,.05);
     }
@@ -158,44 +271,43 @@ export function paint(c,s,[first=[],second=[]]=[]) {
     dot([-.42,.28],.13,pink);
     c.beginPath();c.arc(.27,.3,.3,.42,2.39);c.lineWidth=.066;c.strokeStyle=ink;c.stroke();
     c.restore();
-    for(const contact of body.contacts) {
-      const x=p(contact.name)[0],color=contact.pad?.startsWith('left')?gold:contact.pad?cyan:pink;
-      line([[x-14,floor],[x+14,floor]],color,9);
-      const y=floor-16-100*contact.normal*task.hz/shape.timeScale;
-      line([[x,floor],[x,y]],color,5);line([[x-7,y+11],[x,y],[x+7,y+11]],color,4);
+    // Phase follows integrated net exchange. Still air never produces motion.
+    const flow=body.flow,intensity=clip(Math.sqrt(Math.abs(flow)*23));
+    if(intensity>.015){
+      const outlet=offset(head,axis(p('N'),head),1.6*r);
+      const throat=mix(p('D6'),p('F2'),.65),end=mix(p('D4'),p('F1'),.65);
+      const route=[offset(head,[1,0],1.42*r),offset(head,[1,0],.84*r),throat,end];
+      if(head[0]>p('N')[0]+r*.5)route[0]=outlet;
+      const phase=(body.gas*210)%1;
+      for(let j=0;j<10;j++) {
+        const d=(j+phase)*.3,i=Math.floor(d),q=mix(route[i],route[i+1],d-i);
+        if(delta(q,head)<r*.87)continue;
+        const col=flow>0?'#c2fffa':'#ffc5b5';
+        glow(q,5*intensity,col);dot(q,1.15+1.75*intensity,col);
+      }
     }
-    const m=pt(body.com);
-    if(history.length) line(history.map(pt),pink,4,[3,9]);
-    line([m,[m[0],floor]],pink,2.4,[5,8]);
-    dot(m,13,ink,cream,3);dot(m,7,pink);
-    line([[m[0]-10,floor],[m[0]+10,floor]],pink,6);
-    line([[36,991],[panel-36,991]],grid);
-    const {loads}=body,values=[loads.leftFoot,loads.rightFoot,loads.leftHand+loads.rightHand,loads.other];
-    text('LOAD  /  Mg',42,1035,24,dim);
-    for(const [i,name] of ['L FOOT','R FOOT','HANDS','BODY'].entries()) {
-      const y=1075+i*41,color=[gold,cyan,cream,pink][i],value=values[i];
-      text(name,42,y,23,color);
-      line([[166,y-8],[321,y-8]],grid,13);
-      if(value>0)line([[166,y-8],[166+155*Math.min(1,value),y-8]],color,13);
-      text(f(value),431,y,23,cream,'right');
+    dot(m,6,ink,cream,1.4);dot(m,3.5,pink);
+    if(focus?.node)dot(p(focus.node),focus.node==='H'?r+6:12,'#fff1d00c',cream,1.7);
+    const held=body.held?.node?body.held:null;
+    for(const pull of [...body.pulls.filter(p=>p.node!==held?.node),...held?[held]:[]]){
+      const a=p(pull.node),z=pt(pull),weight=clip(delta(a,z)/(.21*u));
+      line([a,z],ink,5+weight*3);line([a,z],pull===held?cream:pink,1.5+weight*3);
+      dot(a,6,ink,cream);dot(z,7,pull===held?cream:pink,ink,2);
+      dot(z,12,'#00000000',pull===held?cream:pink,1.5);
     }
-    const x=twin?477:539,span=twin?195:402;
-    text(twin?'P / AREA':'PRESSURE  /  AREA',x,1035,24,dim);
-    const area=body.dead/task.deadSpace;
-    const coord=s=>[x+span*(.5+(s.area/area-1)*8),1130-1200*(s.pressure-1)];
-    c.save();c.beginPath();c.rect(x,1053,span,152);c.clip();
-    line([[x,1130],[x+span,1130]],grid,2,[5,5]);line([[x+span/2,1053],[x+span/2,1205]],grid);
-    if(history.length)line(history.map(coord),cyan,4);
-    dot(coord(body),8,cream);
-    c.restore();
-    if(!twin) {
-      for(const [i,[name,v,color]] of [
-        ['LUNG P/P₀',body.pressure.toFixed(3),cyan],['WORK',f(body.work)+' MgL',cream],
-        ['EFFORT',f(body.effort)+' s',cream],['STRENGTH',pct(body.strength),gold],
-      ].entries()) {
-        text(name,1036,1050+49*i,24,dim);text(v,1393,1050+49*i,26,color,'right');
+    const cx=left+span/2;
+    const y=floor+42;
+    // Individual physiology remains visible even with overlapping limbs.
+    if(span>265){
+      const meters=[['RESERVE',reserve,gasColor],['STRENGTH',body.strength,cream]];
+      for(const [i,[label,value,col]] of meters.entries()){
+        const x=cx-128+129*i;
+        text(label,x,y,10,dim);
+        line([[x+66,y-4],[x+116,y-4]],'#294853',5);
+        if(value>0)line([[x+66,y-4],[x+66+50*value,y-4]],col,5);
       }
     }
     c.restore();
   }
+  c.restore();
 }

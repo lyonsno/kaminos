@@ -1,107 +1,266 @@
-import {CanvasTexture, DoubleSide, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace} from '../../lib/three.core.js';
+import {CanvasTexture,DoubleSide,LinearFilter,Mesh,MeshBasicMaterial,PlaneGeometry,SRGBColorSpace,Raycaster,Vector2,Vector3} from '../../lib/three.core.js';
 import {diagnostic} from './diagnostic.mjs';
+import {drives} from './body.mjs';
 import {task} from './task.mjs';
-import {paint,width,height} from './plate.mjs';
+import {paint,pick,section} from './plate.mjs';
 import {instruments} from './panel.mjs';
 
-// A page-local, headless trial can outlive its transient scene and controls.
-// Reopening with explicit inputs starts a separate requested setup.
 const parked=new WeakMap();
+const ids=drives.map(d=>d.name);
+const defaults={mode:'hand',side:'both',drive:null,pin:false,inspect:false,tools:false};
+function settings(current,patch){
+  const t={...current,...patch};
+  if(!['hand','drive'].includes(t.mode)||!['left','right','both'].includes(t.side)||
+    ![t.pin,t.inspect,t.tools].every(v=>typeof v==='boolean')||
+    (t.drive!==null&&!ids.includes(t.drive))||Object.keys(t).some(k=>!(k in defaults)))throw Error('Invalid Hector tool');
+  return t;
+}
+
 export default {
   id:'hector-02',title:'Hector 02 · Will he stand up?',
   async create({host,inputs,record}) {
-    const key=host.controls.document;
-    const trial=(!Object.keys(inputs).length && parked.get(key))||diagnostic(inputs);
-    const session=await host.scene.open(), document=host.controls.document;
-    const canvas=document.createElement('canvas');
-    canvas.width=width; canvas.height=height;
-    const ctx=canvas.getContext('2d',{alpha:false});
-    const map=new CanvasTexture(canvas);
-    map.colorSpace=SRGBColorSpace;
-    map.generateMipmaps=false;
-    map.minFilter=LinearFilter;
-    // The unprinted edge of the plate extends under the editor's HUD.
-    map.repeat.set(2,2);map.offset.set(-.5,-.5);
-    const mesh=new Mesh(new PlaneGeometry(17.6,17.6*height/width),
-      new MeshBasicMaterial({map,side:DoubleSide,toneMapped:false}));
-    mesh.name='Hector 02 · sagittal section';
-    mesh.position.y=8;
-    let asset,stop,ui,resize,elapsed=0,skipFrame=true;
+    const {document}=host.controls,win=document.defaultView;
+    const retained=!Object.keys(inputs).length&&parked.get(document);
+    const trial=retained?.trial||diagnostic(inputs);
+    let tool=settings(defaults,retained?.tool??inputs.tool);
+    const session=await host.scene.open(),canvas=document.createElement('canvas');
+    const ctx=canvas.getContext('2d',{alpha:false}),map=new CanvasTexture(canvas);
+    map.colorSpace=SRGBColorSpace;map.generateMipmaps=false;map.minFilter=LinearFilter;
+    const mesh=new Mesh(new PlaneGeometry(1,1),new MeshBasicMaterial({map,side:DoubleSide,toneMapped:false}));
+    mesh.name='Hector 02';mesh.position.y=8;
     const viewCanvas=host.scene.renderer().domElement;
-    const fit=()=>{
+    const {camera}=host.scene.rendering(),ray=new Raycaster();
+    const info=document.getElementById('info-bar');
+    const checkInfo=()=>info?.toggleAttribute('data-hector-idle',/^(No asset loaded|Selected: Hector 02|Hector 02)$/.test(info.textContent.trim()));
+    const status=new MutationObserver(checkInfo);
+    if(info){status.observe(info,{childList:true,subtree:true,characterData:true});checkInfo();}
+    let asset,stop,ui,resize,seat,elapsed=0,skipFrame=true,editing=false,disposed=false;
+    let state,view,part=null,hover=null,drag=null,pointer=null,scale=1;
+    const listeners=new AbortController();
+    const on=(target,name,fn)=>target.addEventListener(name,fn,{capture:true,signal:listeners.signal,passive:false});
+
+    function fit(zoom=1){
       const {clientWidth:w,clientHeight:h}=viewCanvas;
-      if (!w||!h) return;
-      const span=8.84*Math.max(height/width/Math.max(.6,1-198/h),h/w);
-      const distance=.5*span/Math.tan(Math.PI/9);
-      const p=mesh.position, y=p.y-span*Math.min(.05,32/h);
-      session.setView({position:[p.x,y,p.z+distance],target:[p.x,y,p.z],zoom:1,fov:40});
+      if(!w||!h)return;
+      scale=win.devicePixelRatio||1;
+      if(canvas.width!==Math.round(w*scale)||canvas.height!==Math.round(h*scale)){
+        map.dispose();canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
+        ctx.setTransform(scale,0,0,scale,0,0);
+      }
+      mesh.scale.set(w/100,h/100,1);mesh.updateMatrixWorld(true);
+      const p=mesh.position,d=h/200/Math.tan(Math.PI/9);
+      session.setView({position:[p.x,p.y,p.z+d],target:[p.x,p.y,p.z],zoom,fov:40});
+      view=null;
+    }
+    function zoom(factor,anchor){
+      if(!Number.isFinite(factor)||factor<=0)throw Error('Invalid zoom');
+      const prev=session.readView(),next=Math.max(1,prev.zoom*factor);
+      if(!Number.isFinite(next))throw Error('Invalid zoom');
+      if(next===1){fit();return;}
+      const pos=prev.position.slice(),target=prev.target.slice();
+      if(anchor){
+        const world=mesh.localToWorld(new Vector3(anchor[0]/view.width-.5,.5-anchor[1]/view.height,0));
+        for(const [i,x] of world.toArray().entries()){
+          const change=(x-target[i])*(1-prev.zoom/next);pos[i]+=change;target[i]+=change;
+        }
+      }
+      session.setView({...prev,position:pos,target,zoom:next});
+    }
+    // Use the live scene camera for every pick, including after pan and zoom.
+    const rawRaycast=mesh.raycast.bind(mesh);
+    function local(event) {
+      const r=viewCanvas.getBoundingClientRect();
+      ray.setFromCamera(new Vector2(2*(event.clientX-r.left)/r.width-1,1-2*(event.clientY-r.top)/r.height),camera);
+      const hits=[];rawRaycast(ray,hits);
+      const uv=hits[0]?.uv;
+      return uv&&view?[uv.x*view.width,(1-uv.y)*view.height]:null;
+    }
+    function hitAt(pos) {
+      if(!pos||!view)return null;
+      const pane=view.panes.find(p=>pos[0]>=p.left&&pos[0]<p.left+p.span);
+      if(pane&&tool.mode==='drive'&&tool.drive)return {lane:pane.lane,drive:tool.drive};
+      return pick(view,...pos,tool.mode,tool.side);
+    }
+    // In object mode only the animal belongs to the scene selection.
+    mesh.raycast=(raycaster,hits)=>{
+      if(!view)return;
+      const candidates=[];rawRaycast(raycaster,candidates);
+      for(const hit of candidates) {
+        const pos=[hit.uv.x*view.width,(1-hit.uv.y)*view.height];
+        if(pick(view,...pos,'hand')||pick(view,...pos,'drive'))hits.push(hit);
+      }
     };
-    const visibility=()=>{skipFrame=true;};
-    document.addEventListener('visibilitychange',visibility);
-    let state;
-    function read() {
-      return {...trial.read(),objectId:asset?.id,hz:task.hz};
+    function screen([x,y]){
+      const ndc=mesh.localToWorld(new Vector3(x/view.width-.5,.5-y/view.height,0)).project(camera);
+      const r=viewCanvas.getBoundingClientRect();
+      return {x:r.left+(1+ndc.x)*r.width/2,y:r.top+(1-ndc.y)*r.height/2};
     }
-    function draw() {
+    async function targets(){
+      // Resolve against the presented camera after layout and ResizeObserver.
+      await new Promise(resolve=>win.requestAnimationFrame(()=>win.requestAnimationFrame(resolve)));
+      if(disposed)throw Error('Hector is unmounted');
+      return view.panes.map(p=>({lane:p.lane,
+        nodes:Object.fromEntries(Object.entries(p.nodes).map(([id,point])=>[id,screen(point)])),
+        drives:Object.fromEntries(p.strands.map(d=>[d.name,screen(d.handle)]))}));
+    }
+    function read(){
+      return {...trial.read(),objectId:asset?.id,hz:task.hz,editing,grabbing:!!drag,part:part&&{...part},tool:{...tool},view:session.readView()};
+    }
+    function feedback(){
+      hover=editing&&pointer?drag?.hit??hitAt(local(pointer)):null;
+      viewCanvas.style.cursor=hover?(hover.lane==='A'?'help':hover.drive?'ns-resize':drag?'grabbing':'grab'):'';
+      const rect=viewCanvas.getBoundingClientRect();
+      ui?.tooltip(hover,(pointer?.clientX??0)-rect.left,(pointer?.clientY??0)-rect.top,!!drag);
+    }
+    function draw(seconds=0) {
+      if(disposed||!canvas.width)return;
       state=read();
-      paint(ctx,state,trial.tracks());
-      map.needsUpdate=true;
-      ui?.sync(state);
-      session.redraw();
+      const tracks=trial.tracks();
+      view=section(state,canvas.width/scale,canvas.height/scale,view,drag?0:seconds);
+      feedback();
+      paint(ctx,view,tracks,{mode:tool.mode,choice:tool.side,hover,part,focusedDrive:tool.drive});
+      map.needsUpdate=true;ui?.sync(state,tracks);session.redraw();
     }
-    function failure(error) {
-      if(!trial.read().failure) throw error;
+    function failure(error){
+      if(!trial.read().failure)throw error;
       draw();
       record({kind:'hector-02.failure',phase:'failed',target:asset.id,effective:state.failure});
     }
+    function select(input){
+      if(input&&(!['A','B'].includes(input.lane)||(input.lane==='A'&&!state.reference)||
+        (input.drive?!ids.includes(input.drive):!Object.hasOwn(state.nodes,input.node))))throw Error('Unknown body component');
+      seat.changed(()=>{part=input&&{...input};});
+    }
+    function enter(){
+      if(!editing)host.scene.select(asset.id);
+      if(!seat.enter())throw Error('Select Hector before entering component mode');
+    }
     function invoke(name,input) {
-      if(name==='inspect') return read();
+      if(name==='inspect')return read();
+      if(name==='targets')return targets();
+      if(name==='exportRun')return trial.invoke(name);
       let result;
-      try {
-        if(name==='frame') fit();
-        else result=trial.invoke(name,input);
-      } catch(error) {failure(error);throw error;}
-      if(['step','reset','sandbox','play','replay','fork','restore'].includes(name)) {elapsed=0;skipFrame=true;}
+      try{
+        if(name==='enter')enter();
+        else if(name==='frame')fit();
+        else if(name==='zoom')zoom(typeof input==='number'?input:input.factor,input?.anchor);
+        else if(name==='select')select(input);
+        else if(name==='tool'){
+          tool=settings(tool,input);
+          if(tool.drive&&tool.mode==='drive')select({lane:'B',drive:tool.drive});
+        }else{
+          if(drag&&!['hold','release','step','rate','play'].includes(name))finish(false);
+          result=trial.invoke(name,input);
+        }
+      }catch(error){failure(error);throw error;}
+      if(['step','reset','fresh','sandbox','play','replay','fork','restore','seek','loadRun','restart','rate'].includes(name)){elapsed=0;skipFrame=true;}
+      if(['reset','fresh','sandbox','replay','restore','loadRun','solo','fork','seek','restart','step'].includes(name))view=null;
+      if(['reset','fresh','sandbox','replay','restore','loadRun','solo'].includes(name)){part=null;tool.pin=false;}
+      if(['fresh','reset','sandbox','replay','fork','loadRun','restore'].includes(name))fit();
       draw();
-      const {tick,playing,automatic,action,mark,stance,demo,sandbox}=state;
+      const {tick,playing,automatic,action,mark,stance,demo,sandbox,held,rate}=state;
       record({kind:'hector-02.'+name,phase:'applied',target:asset.id,requested:input,
-        effective:{tick,playing,automatic,action,mark,stance,demo,sandbox,fork:!!state.reference}});
+        effective:{tick,playing,automatic,action,mark,stance,demo,sandbox,held,rate,fork:!!state.reference,tool:{...tool},part}});
       return name==='snapshot'?result:state;
     }
-    async function dispose() {
-      document.removeEventListener('visibilitychange',visibility);
-      if(state) parked.set(key,trial);
-      stop?.(); resize?.disconnect(); ui?.dispose();
-      if (!asset) {map.dispose();mesh.material.dispose();mesh.geometry.dispose();}
+    function finish(pin) {
+      if(!drag)return;
+      const id=drag.id;drag=null;
+      if(viewCanvas.hasPointerCapture(id))viewCanvas.releasePointerCapture(id);
+      tool.pin=false;
+      invoke('release',{pin});
+    }
+    function consume(e){e.stopImmediatePropagation();e.preventDefault();}
+    function update(e,pos) {
+      const {hit,start,node,unit,value}=drag;
+      if(hit.node&&pos)invoke('hold',{node:hit.node,x:node.x+(pos[0]-start[0])/unit,y:node.y-(pos[1]-start[1])/unit});
+      if(hit.drive)invoke('hold',{drive:hit.drive,value:Math.min(1,Math.max(0,value+(drag.y-e.clientY)/145))});
+    }
+    function enabled(){return editing&&!disposed&&document.body.dataset.workspace==='workbench'&&host.scene.isVisible(asset.id);}
+    on(viewCanvas,'pointerdown',e=>{
+      if(!enabled()||drag||e.button!==0||e.altKey||e.ctrlKey||e.metaKey)return;
+      const pos=local(e),hit=hitAt(pos);if(!hit)return;
+      consume(e);pointer=e;invoke('select',hit);
+      if(hit.lane==='A'||state.failure)return;
+      drag={id:e.pointerId,start:pos,hit,node:state.nodes[hit.node],unit:view.unit,y:e.clientY,value:state.action[ids.indexOf(hit.drive)]};
+      viewCanvas.setPointerCapture(e.pointerId);
+      update(e,pos);
+    });
+    on(viewCanvas,'pointermove',e=>{
+      if(!enabled()||drag&&drag.id!==e.pointerId)return;
+      pointer=e;
+      if(drag){consume(e);update(e,local(e));}
+      else draw();
+    });
+    on(viewCanvas,'pointerup',e=>{
+      if(drag?.id!==e.pointerId)return;
+      consume(e);finish(e.shiftKey||tool.pin);
+    });
+    for(const name of ['lostpointercapture','pointercancel'])on(viewCanvas,name,e=>{
+      if(drag?.id===e.pointerId)finish(false);
+    });
+    on(viewCanvas,'pointerleave',()=>{if(!drag&&pointer){pointer=null;draw();}});
+    on(win,'blur',()=>{pointer=null;finish(false);});
+    on(document,'visibilitychange',()=>{skipFrame=true;if(document.hidden)finish(false);});
+    on(viewCanvas,'wheel',e=>{
+      if(!enabled()||e.shiftKey||e.altKey||!e.deltaY)return;
+      const anchor=local(e);if(!anchor)return;
+      consume(e);
+      if(!drag)invoke('zoom',{factor:Math.exp(-e.deltaY*(e.deltaMode?.06:.002)),anchor});
+    });
+    on(win,'keydown',e=>{
+      if(!enabled()||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target.closest?.('input,select,textarea,[contenteditable=true],dialog'))return;
+      if(e.code==='Escape'&&drag){consume(e);finish(false);}
+      if(e.code==='Space'&&!e.target.closest?.('button,summary')){consume(e);invoke('play',!state.playing);}
+    });
+    async function dispose(){
+      if(disposed)return;
+      finish(false);disposed=true;
+      listeners.abort();viewCanvas.style.cursor='';status.disconnect();info?.removeAttribute('data-hector-idle');
+      if(state)parked.set(document,{trial,tool:{...tool,pin:false}});
+      stop?.();resize?.disconnect();seat?.dispose();ui?.dispose();
+      if(!asset){map.dispose();mesh.material.dispose();mesh.geometry.dispose();}
       await session.dispose();
     }
-    try {
+    try{
       asset=await session.attach(mesh,{owned:true,metadata:{type:'experiment',label:mesh.name,source:'experiment:hector-02'}});
-      const selection=document.defaultView.kaminosSelection;
-      if (selection?.read().activeId===asset.id) selection.clear();
-      fit();
+      fit();draw();
+      seat=host.controls.components.register(asset.id,{
+        target:()=>null,inspect:()=>({part}),
+        enter(){editing=true;draw();},
+        exit(){editing=false;pointer=null;finish(false);draw();},
+        pick(event){
+          if(!enabled()||drag)return;
+          const hit=hitAt(local(event));
+          if(hit&&!part)invoke('select',hit);
+        },
+        selectAll(action){if(action==='deselect')invoke('select',null);},
+      });
+      enter();
       resize=new ResizeObserver(()=>{
-        const {position,target}=session.readView();
-        if (position[0]===target[0] && Math.abs(position[1]-target[1])<1e-6 && position[2]>target[2]) fit();
+        if(!viewCanvas.clientWidth||!viewCanvas.clientHeight)return;
+        if(Math.round(viewCanvas.clientWidth*scale)===canvas.width&&Math.round(viewCanvas.clientHeight*scale)===canvas.height)return;
+        finish(false);fit();draw();
       });
       resize.observe(viewCanvas);
       stop=session.onFrame(({deltaSeconds})=>{
-        if(!state.playing||document.hidden||skipFrame) {skipFrame=false;return;}
-        elapsed+=deltaSeconds*task.hz;
+        if(!state.playing||document.hidden||skipFrame){skipFrame=false;return;}
+        elapsed+=deltaSeconds*task.hz*state.rate;
         const ticks=Math.floor(elapsed);
-        if(ticks>0) {
+        if(ticks>0){
           elapsed-=ticks;
-          try {trial.advance(ticks);}catch(error){failure(error);return;}
-          draw();
+          try{trial.advance(ticks);}catch(error){failure(error);return;}
+          draw(deltaSeconds);
         }
       });
       draw();
-    } catch(error) {await dispose();throw error;}
-    const names=['play','step','reset','frame','snapshot','restore','fork','solo','inspect','applyAction','automatic','replay','sandbox'];
-    const operations=Object.fromEntries(names.map(name=>[name,input=>invoke(name,input)]));
-    return {read,dispose,operations,mount({root,invoke}) {
-      ui=instruments(root,invoke,host.controls.installNumberDrag);
-      ui.sync(read());
-    }};
+    }catch(error){await dispose();throw error;}
+    const names=['play','step','reset','fresh','frame','snapshot','restore','fork','solo','inspect','applyAction','automatic',
+      'replay','sandbox','tool','select','targets','enter','hold','release','unpin','rate','seek','restart','loadRun','exportRun','zoom'];
+    return {read,dispose,operations:Object.fromEntries(names.map(name=>[name,input=>invoke(name,input)])),
+      mount({root,invoke}){
+        ui=instruments({controls:host.controls,asset,root,invoke,initial:state});
+        draw();
+      }};
   },
 };

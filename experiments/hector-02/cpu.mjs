@@ -117,7 +117,14 @@ function cable(s,nodes,t,i) {
   return {name:t.name,length,gradient,rate,rest,tension,slack:tension===0,limit};
 }
 
-function dynamics(s,g) {
+// Optional external hand forces. A soft, saturating spring in each world
+// direction pulls through the node Jacobian. The same implicit solve handles
+// resistance, inertia and floor contact. No hand is present in an ordinary run.
+export function handForce(delta,velocity) {
+  const t=Math.tanh(delta/.16);
+  return {force:2.4*t-.56*velocity,k:15*(1-t*t),d:.56};
+}
+function dynamics(s,g,pulls) {
   const {nodes}=g,system=inertia(g,s.v,h);
   const {A,f,force}=system;
   for(const [,j] of jointList) {
@@ -143,12 +150,20 @@ function dynamics(s,g) {
     const loaded=tension>0&&tension<limit;
     force(gradient,-tension,loaded?t.k:0,loaded?t.c:0);
   }
+  if(pulls) for(const pull of pulls) {
+    const node=nodes[pull.node];
+    for(const axis of ['x','y']) {
+      const j=node['j'+axis];
+      const hand=handForce(pull[axis]-node[axis],dot(j,s.v));
+      force(j,hand.force,hand.k,hand.d);
+    }
+  }
   integrate(s,g,system,h);
 }
 
-function tick(s) {
+function tick(s,pulls) {
   const before=s.work;
-  dynamics(s,layout(s.q,s.v));
+  dynamics(s,layout(s.q,s.v),pulls);
   const nodes=layout(s.q,s.v).nodes,lung=polygon(nodes,thorax);
   polygon(nodes,abdomen);
   const next=updateGas(s.gas,lung.area,dt),exchange=next-s.gas;
@@ -161,10 +176,10 @@ function tick(s) {
   s.tick++;
 }
 function dotActivation(a) {return a.reduce((sum,x)=>sum+x*x,0)/a.length;}
-export function step(s,ticks=1) {
+export function step(s,ticks=1,pulls=null) {
   if(!Number.isSafeInteger(ticks)||ticks<0) throw Error('Expected whole physics ticks');
   if(s.failure) throw Error(s.failure.message);
-  try {for(let i=0;i<ticks;i++) tick(s);}
+  try {for(let i=0;i<ticks;i++) tick(s,pulls);}
   catch(error) {s.failure={tick:s.tick,message:error.message};throw error;}
   return s;
 }
