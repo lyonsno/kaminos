@@ -6,7 +6,7 @@ import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits,checkedPose} from '../src/scene-edit-session.mjs';
-import {checkedSelection} from '../src/scene-selection.mjs';
+import {checkedSelection,createSelectionHistory} from '../src/scene-selection.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
 import {isReloadableSceneObjectRecord} from '../scene-persistence-core.js';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
@@ -55,6 +55,32 @@ test('compound remove/Undo/Redo leaves live experiment identity and evolved stat
  assert.equal(live.object.position.x,9);assert.equal(live.object.userData.evolved,17);
  await f.edits.redo();assert.equal(f.workingScene.find('a'),undefined);assert.equal(f.workingScene.find('experiment'),live);
  assert.deepEqual(f.disposed,[]);assert.deepEqual(f.loaded,[]);
+});
+
+test('Undo of a compound removal keeps a continuing experiment in its original group slot',async()=>{
+ const f=fixture(),old=f.add('old','experiment');f.add('a');f.add('b');
+ const {workingScene:scene,edits}=f;
+ const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+ scene.setGroups([{id:'mixed',objectIds:['old','a'],transform:pose}]);
+ scene.select(['a','b']);f.h.removeSelectedSceneObjects();
+ const next=f.add('next','experiment');
+ selection.replace('old','next');
+ f.h.sceneMembership.removeOwned({id:'old',root:old.object});
+ assert.ok(await edits.undo());
+ assert.deepEqual(scene.groups[0].objectIds,['next','a']);
+ assert.equal(scene.find('next'),next);
+ assert.ok(await edits.redo());
+ assert.deepEqual(scene.groups[0].objectIds,['next']);
+});
+
+test('A group with only current live members keeps its live metadata across compound replay',async()=>{
+ const f=fixture();f.add('actor','experiment');f.add('a');
+ const group={id:'pair',objectIds:['actor'],label:'First',transform:pose};
+ f.workingScene.setGroups([group]);
+ f.workingScene.select(['a']);f.h.removeSelectedSceneObjects();
+ f.workingScene.updateGroup('pair',{label:'Current'});
+ assert.ok(await f.edits.undo());
+ assert.equal(f.workingScene.groups[0].label,'Current');
 });
 
 test('retired experiment references do not resurrect; replacement experiment survives replay',async()=>{

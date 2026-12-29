@@ -139,6 +139,50 @@ test('Retiring a group’s last member also retires selection of that group',()=
   assert.equal(edits.undo(),false);
 });
 
+test('An accepted successor keeps its group slot through grouping, selection and movement history',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pair',objectIds:['actor','cube']}]});
+  selection.set(['@group:pair']);
+  let x=0;
+  edits.register('@group:pair',{check:v=>v,read:()=>({members:Object.fromEntries(scene.groups[0].objectIds.map(id=>[id,{x}]))}),
+    write:v=>{assert.deepEqual(Object.keys(v.members).sort(),[...scene.groups[0].objectIds].sort());x=v.members.cube.x;}});
+  edits.apply('@group:pair',{members:{actor:{x:2},cube:{x:2}}});
+  const next=add('next');
+  selection.replace('actor','next');
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
+  assert.equal(next.object.userData.kaminosSceneObject.groupId,'pair');
+  assert.ok(edits.undo());assert.equal(x,0);
+  assert.ok(edits.undo());assert.deepEqual(scene.selection.ids,[]);
+  assert.ok(edits.undo());assert.equal(scene.groups.length,0);
+  add('last');
+  selection.replace('next','last');
+  assert.ok(operations.removeOwned({id:'next',root:next.object}));
+  assert.ok(edits.redo());assert.deepEqual(scene.groups[0].objectIds,['last','cube']);
+  assert.ok(edits.redo());assert.equal(scene.activeGroupId,'pair');
+  assert.ok(edits.redo());assert.equal(x,2);
+});
+
+test('Undoing removal of a companion restores the group order around the replacement',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor','live',null);add('cube');
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  scene.select(['actor']);
+  operations.remove('cube');
+  add('next');
+  selection.replace('actor','next');
+  operations.removeOwned({id:'actor',root:actor.object});
+  assert.ok(await edits.undo());
+  assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
+  assert.equal(scene.activeObjectId,'next');
+  assert.ok(await edits.redo());
+  assert.deepEqual(scene.groups[0].objectIds,['next']);
+});
+
 test('A surviving group can still replay its placement and grouping after an owner closes',()=>{
   const {scene,edits,operations,add}=fixture();
   const actor=add('actor');add('cube');

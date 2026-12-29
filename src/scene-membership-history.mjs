@@ -28,8 +28,14 @@ export function resolveSceneMembershipTopology(value, current) {
     const objectIds = group.objectIds.filter(id => live.has(id));
     if (!objectIds.length) continue;
     const restored = groups.find(row => row.id === group.id);
-    if (restored) restored.objectIds.push(...objectIds);
-    else groups.push({...structuredClone(group), objectIds});
+    if (restored) {
+      // Keep continuing registrations in their saved slots. Only the current
+      // owner decides which live members still belong here.
+      const order = value.groups.find(row => row.id === group.id).objectIds;
+      const currentIds = new Set(objectIds);
+      restored.objectIds = order.filter(id => authored.has(id) || currentIds.delete(id));
+      restored.objectIds.push(...currentIds);
+    } else groups.push({...structuredClone(group), objectIds});
   }
   const valid = new Set([...ids, ...groups.map(group => '@group:' + group.id), 'flame-field', 'water-field']);
   const selected = value.selection.ids.filter(id => valid.has(id));

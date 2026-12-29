@@ -264,6 +264,50 @@ test('Hiding two creatures during Open keeps the returned animal hidden through 
  assert.deepEqual(hidden,[copy]);
  assert.ok(edits.undo());assert.deepEqual(hidden,[]);
 });
+for(const pair of [false,true])test('Open preserves the group eye and its pending Redo with '+(pair?'a companion':'one member'),async t=>{
+ const {working,room,edits,original,change,load,zone}=await replacementRoom(t);
+ const copy=room.read().actors[1].state.host.id;
+ const current=()=>room.read().actors[0].state.host.id;
+ const members=id=>pair?[id,copy]:[id];
+ let hidden=[];
+ const eye=installSceneVisibility({document:new EventTarget(),edits,
+  scene:()=>({objects:working.objects,groups:working.groups,fields:[]}),
+  readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},
+  selection:()=>working.selection,setSelection:(ids,active)=>working.select(ids,active)});
+ eye.set(zone,false);
+ load.intervene=()=>{
+  load.intervene=null;
+  working.setGroups([{id:'pack',objectIds:members(original)}]);
+  working.select(['@group:pack']);
+  eye.set('@group:pack',false);
+ };
+ await change();
+ function check(show){
+  assert.equal(eye.visible(current()),show);
+  assert.equal(eye.visible(copy),pair?show:true);
+  assert.equal(eye.visible(zone),false);
+  assert.deepEqual(working.groups[0]?.objectIds,members(current()));
+  assert.deepEqual(hidden,show?[zone]:[zone,'@group:pack']);
+ }
+ assert.notEqual(current(),original);
+ check(false);
+ const next=current();
+ load.fail=true;
+ await assert.rejects(change(),/Presentation failed after registration/);
+ assert.equal(current(),next);
+ check(false);
+ assert.ok(edits.undo());check(true);
+ assert.equal(working.activeGroupId,'pack');
+ const history=edits.state();
+ await change();
+ assert.notEqual(current(),next);
+ assert.deepEqual(edits.state(),history);check(true);
+ assert.ok(edits.redo());check(false);
+ eye.set('@group:pack',true);check(true);
+ await room.operations.remove({id:'one'});
+ assert.deepEqual(working.groups.map(group=>group.objectIds),pair?[[copy]]:[]);
+});
+
 test('A rejected replacement preserves even a later selection',async t=>{
  const {working,load,selected,original,zone,saved,change,saveSetup}=await replacementRoom(t);
  assert.equal(working.activeObjectId,original);

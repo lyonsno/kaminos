@@ -16,13 +16,31 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fiel
 // records its successor for snapshots that use live IDs, such as visibility.
 const selectionKeys=new WeakMap();
 
-export function discardSceneMemberHistory(edits,member) {
+// Owner removal runs after the current interaction finishes, while both
+// registrations are still present. Only an accepted replacement has a
+// successor. Group commands follow its slot, individual pose edits expire.
+export function retireSceneMember(scene,edits,member) {
   const key=selectionKeys.get(edits)?.get(member);
   const id=member.id;
   const successor=key?.replacement;
   const retarget=items=>successor?items.map(item=>item===id?successor:item):items.filter(item=>item!==id);
+  if(successor&&scene.groups.some(group=>group.objectIds.includes(id))){
+    scene.setGroups(scene.groups.map(group=>({...group,objectIds:retarget(group.objectIds)})));
+  }
   edits.retireMember(id,retarget);
+  function updateGroups(groups){
+    for(const group of groups){
+      group.objectIds=retarget(group.objectIds);
+      if(group.assembly)delete group.assembly.roles[id];
+    }
+    return groups.filter(group=>group.objectIds.length);
+  }
+  function updateSelection(selection){
+    selection.ids=retarget(selection.ids);
+    if(selection.activeId===id)selection.activeId=successor??selection.ids.at(-1)??null;
+  }
   function keepMembers(pose){
+    if(successor&&Object.hasOwn(pose.members,id))pose.members[successor]=pose.members[id];
     delete pose.members[id];
     return Object.keys(pose.members).length>0;
   }
@@ -30,31 +48,32 @@ export function discardSceneMemberHistory(edits,member) {
     if(entry.id===id)return null;
     const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
     if(entry.id==='@scene-selection'){
-      // Only selections follow a same-item replacement to a new registration.
+      // Selections already have a stable key. Group dependencies use live IDs.
       for(const value of snapshots){
         if(!successor&&value.ids.includes(key??id))return null;
         for(const group of value.groups??[]){
-          group.objectIds=group.objectIds.filter(item=>item!==id);
+          group.objectIds=retarget(group.objectIds);
           if(!group.objectIds.length)return null;
         }
       }
     }else if(entry.id==='@scene-visibility'){
       for(const value of snapshots){
-        const selection=value.selection;
-        selection.ids=retarget(selection.ids);
-        if(selection.activeId===id)selection.activeId=successor??selection.ids.at(-1)??null;
+        updateSelection(value.selection);
         value.hiddenIds=retarget(value.hiddenIds);
       }
       if(JSON.stringify(entry.before)===JSON.stringify(entry.after))return null;
     }else if(entry.id==='@scene-groups'){
-      for(const value of snapshots){
-        value.groups=value.groups.filter(group=>{
-          group.objectIds=group.objectIds.filter(item=>item!==id);
-          if(group.assembly)delete group.assembly.roles[id];
-          return group.objectIds.length>0;
-        });
-      }
+      for(const value of snapshots)value.groups=updateGroups(value.groups);
       if(JSON.stringify(entry.before.groups)===JSON.stringify(entry.after.groups))return null;
+    }else if(successor&&(entry.id==='@selection-membership'||entry.id.startsWith('@scene-membership:'))){
+      // A temporarily removed companion remembers the ordered group it left.
+      for(const value of snapshots){
+        if(!value)continue;
+        if(value.groups)value.groups=updateGroups(value.groups);
+        if(value.liveIds)value.liveIds=retarget(value.liveIds);
+        if(value.selection?.ids)updateSelection(value.selection);
+        else if(value.selection?.objectId===id)value.selection.objectId=successor;
+      }
     }else if(entry.id==='@selection-transform'){
       // Preserve the original frame and the absolute poses on both sides.
       // Recomputing a pivot from the survivors would change the authored move.

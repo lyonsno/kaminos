@@ -1,5 +1,5 @@
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
-import {discardSceneMemberHistory} from './scene-selection.mjs';
+import {retireSceneMember} from './scene-selection.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
 
@@ -191,7 +191,7 @@ export function createSceneMembershipOperations({
     }
     // A detach inside another operation (including Undo) can be temporary.
     if (edits && retireHistory && !editId && !preserveForMembershipHistory && !hasHistory(id)) {
-      discardSceneMemberHistory(edits,scene.objects[index]);
+      retireSceneMember(scene,edits,scene.objects[index]);
     }
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
@@ -227,7 +227,7 @@ export function createSceneMembershipOperations({
       roots.detach(suspended);domain(suspended).removed?.(suspended);
       if(hasHistory(handle.id))scene.retain(suspended,disposeTree);
       else {
-        if(edits)discardSceneMemberHistory(edits,suspended);
+        if(edits)retireSceneMember(scene,edits,suspended);
         if(disposeTree&&!domain(suspended).dispose)disposeTree(suspended.object);
         else dispose(suspended);
       }
