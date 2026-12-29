@@ -15,7 +15,7 @@ const directions=Array.from({length:sides},(_,i)=>{
 // faster than the base. Beyond there the packet slides down the bevel.
 const stableY=1/Math.hypot(1,ashRepose*Math.cos(Math.PI/sides));
 
-function collectFaces(grid,add) {
+function collectFaces(grid,add,casting) {
   grid.visitGeometry((geometry,matrixWorld,material)=>{
     if(Array.isArray(material) || material.side===BackSide || matrixWorld.determinant()<=0)
       throw Error('Grate trial requires a single front or double-sided material and positive scale');
@@ -25,8 +25,9 @@ function collectFaces(grid,add) {
     const point=i=>vertices[index ? index.getX(i) : i];
     for(let i=0;i<(index?.count??points.count);i+=3){
       const a=point(i),b=point(i+1),c=point(i+2);
-      if(material.side===DoubleSide && cross(a,b,c)>0)add(a,c,b);
-      else add(a,b,c);
+      const shell=casting && material.side===DoubleSide;
+      if(material.side===DoubleSide && cross(a,b,c)>0)add(a,c,b,undefined,shell);
+      else add(a,b,c,undefined,shell);
     }
   });
 }
@@ -93,7 +94,7 @@ export function grateIndex(grid,method) {
     return vertices.get(id);
   }
   const u=new Vector3(),v=new Vector3();
-  function add(a,b,c,column){
+  function add(a,b,c,column,shell=false){
     // Even a near-vertical bevel can intercept a packet. Only a surface
     // with no projected area can be omitted from the vertical lookup.
     const normal=u.subVectors(b,a).cross(v.subVectors(c,a)).normalize();
@@ -101,6 +102,7 @@ export function grateIndex(grid,method) {
     const points=[a,b,c],ids=points.map(vertex);
     const face={points,next:[],stable:normal.y>=stableY};
     if(!face.stable)face.downhill={x:normal.x,z:normal.z};
+    if(shell)face.shell=true;
     stats.faces++;
     for(let k=0;k<3;k++){
       const from=ids[k],to=ids[(k+1)%3];
@@ -121,7 +123,7 @@ export function grateIndex(grid,method) {
         bins[j*width+i].push(face);stats.refs++;
       }
   }
-  if(method==='faces')collectFaces(grid,add);
+  if(method==='faces' || method==='casting')collectFaces(grid,add,method==='casting');
   else if(method==='layers' || method==='layers5')collectLayers(grid,subdivisions,stats,add);
   else throw Error('Unknown grate method');
   stats.vertices=vertices.size;
@@ -145,7 +147,22 @@ export function grateIndex(grid,method) {
         for(const face of bins[j*width+i])faces.add(face);
     return faces;
   }
-  return {trace,stats,near,sampled:method!=='faces'};
+  function inMetal(x,y,z){
+    let inside=false;
+    // Count a shared edge on just one triangle. The inclusive hit test
+    // for landing deliberately visits both sides of the same diagonal.
+    trace(x,z,(face,h)=>{
+      if(!face.shell || h<=y)return;
+      for(let i=0;i<3;i++){
+        const a=face.points[i],b=face.points[(i+1)%3];
+        const side=(a.x-x)*(b.z-z)-(b.x-x)*(a.z-z);
+        if(side>0 || (side===0 && (a.z>b.z || (a.z===b.z && a.x>b.x))))return;
+      }
+      inside=!inside;
+    });
+    return inside;
+  }
+  return {trace,stats,near,inMetal,sampled:method==='layers'||method==='layers5'};
 }
 
 const dot=(d,c,p)=>d.x*(p.x-c.x)+d.z*(p.z-c.z);
@@ -658,6 +675,15 @@ function freeBase(index,f,tri,depth) {
     pieces=next;
     if(!pieces.length)break;
   }
+  // A closed casting can have crossed skins. Clipping has separated
+  // intersections with the supporting plane. Crossing a projected edge
+  // of an unrelated cover changes the count above by zero or two, so one
+  // interior point per surviving convex piece determines its side.
+  if(f.shell)pieces=pieces.filter(poly=>{
+    let x=0,y=0,z=0;
+    for(const p of poly){x+=p.x;y+=p.y;z+=p.z;}
+    return !index.inMetal(x/poly.length,y/poly.length+1e-10,z/poly.length);
+  });
   return {pieces,clearance};
 }
 
@@ -672,7 +698,11 @@ function contourExit(face,p,dir){
     const level=lerp(a,b,(p.y-a.y)/(b.y-a.y));
     const low=a.y<b.y ? a:b;
     const run=Math.hypot(level.x-p.x,level.z-p.z);
-    const end=lerp(level,low,Math.min(1,ashRepose*run/Math.max(1e-10,p.y-low.y)));
+    // On a nearly vertical face, moving downhill from the contour can
+    // put the exit behind the incoming grain. Keep the level exit in that
+    // case. Rejecting both would send the grain straight up the wall.
+    const lower=lerp(level,low,Math.min(1,ashRepose*run/Math.max(1e-10,p.y-low.y)));
+    const end=dot(dir,p,lower)>1e-9 ? lower : level;
     const d=dot(dir,p,end);
     if(d>best){
       best=d;
@@ -713,7 +743,7 @@ function firstCrossing(index,a,b){
 const yardIndices=new WeakMap();
 export function yardGrateSurface(receiver,poreFraction){
   if(!yardIndices.has(receiver)){
-    const index=grateIndex(receiver,'faces');
+    const index=grateIndex(receiver,'casting');
     index.freeBase=(face,tri,depth)=>freeBase(index,face,tri,depth);
     index.exit=triangleExit;
     index.crossing=(a,b)=>firstCrossing(index,a,b);

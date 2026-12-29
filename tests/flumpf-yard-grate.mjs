@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,Box3,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
+import {Group,Box3,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
 import yard from '../experiments/flumpf-firing-yard.experiment.mjs';
@@ -203,4 +203,73 @@ test('a single level triangle spills over its open edge after the centre fills',
   assert.ok(stock.length>0 && f.patchCount('floor')>0);
   assert.ok(stock.every(c=>c.thickness<.03));
   assert.ok(Math.abs(f.volume()-12*1.8e-6)<1e-14);
+});
+
+test('landing on one bar leaves a coated bar 11 cm away out of the rebuild',()=>{
+  const f=rain([...plate(0,0,.026,.05,.1),...plate(.11,0,.026,.05,.1)]);
+  const s=f.footprints[0];
+  function drop(x){f.emit({x,y:.18,z:.024,volume:.3e-6});}
+  drop(.012);drop(.122);
+  drain(f);
+  const rebuilt=()=>s.takeDirtyBlocks(false).flatMap(([k])=>
+    s.coatingTriangles(k).positions.filter((_,i)=>i%3===0));
+  const xs=rebuilt();
+  assert.ok(xs.some(x=>x<.03) && xs.some(x=>x>.1));
+  drop(.012);
+  drain(f);
+  const touched=rebuilt();
+  assert.ok(touched.length && touched.every(x=>x<.03),'rebuilt the untouched bar');
+});
+test('falling from a lip onto a steep ramp redirects the spill along the ramp',()=>{
+  const f=rain([
+    -.012,.14,.08, 0,.14,.16, 0,.14,0,
+    -.002,.04,0, -.002,.06,.16, .004,.13,.08,
+  ]);
+  for(let n=0;n<5;n++)f.emit({x:-.001,y:.16,z:.08,volume:1.5e-6});
+  let reached=false;
+  for(let t=0;t<100&&f.active();t++){
+    f.advance(1/30);
+    for(const p of f.parcels)if(p.glide && p.y<.09){
+      reached=true;
+      assert.ok(p.glide.target.y<=p.y+1e-7,'runoff climbed the steep side of the ramp');
+    }
+  }
+  assert.ok(reached && !f.active() && f.patchCount('floor')>0);
+  assert.ok(Math.abs(f.volume()-7.5e-6)<1e-13);
+});
+
+test('a raised rib separates the coating on both sides of a single clipped fan',()=>{
+  const strip=(z,y,d,h)=>[0,y,z, 0,h,d, .105,h,d, .105,h,d, .105,y,z, 0,y,z];
+  const f=rain([...plate(0,0,.105,.175,.249),...strip(.075,.249,.0825,.26),...strip(.0825,.26,.09,.249)]);
+  const before=f.column(.04,.095).y;
+  f.emit({x:.04,y:.35,z:.07,volume:1.5e-6});
+  drain(f);
+  assert.equal(f.column(.04,.095).y,before,'a single dose crossed a dry ridge');
+  assert.ok(f.column(.04,.07).y>before);
+  const s=f.footprints[0];
+  let near=0,far=0;
+  for(const [k] of s.takeDirtyBlocks(true)){
+    const {positions:p,indices}=s.coatingTriangles(k);
+    for(let i=0;i<indices.length;i+=3){
+      const [a,b,c]=indices.slice(i,i+3).map(index=>index*3);
+      const area=((p[b+2]-p[a+2])*(p[c]-p[a])-(p[b]-p[a])*(p[c+2]-p[a+2]))/2;
+      const amount=area*((p[a+1]+p[b+1]+p[c+1])/3-before);
+      if(Math.min(p[a+2],p[b+2],p[c+2])>.089)far+=amount;
+      else near+=amount;
+    }
+  }
+  assert.ok(Math.abs(near-1.5e-6)<1e-12 && Math.abs(far)<1e-13);
+  f.emit({x:.04,y:.35,z:.095,volume:1.5e-6});
+  drain(f);
+  assert.ok(f.column(.04,.095).y>before);
+});
+test('a closed casting does not catch ash on the inner side of its lid',()=>{
+  const g=metal([...plate(0,0,.11,.18,.2),0,.15,0, .11,.15,.18, 0,.15,.18, 0,.15,0, .11,.15,0, .11,.15,.18]);
+  g.children[0].material.side=DoubleSide;
+  const r=receivingSurface(g,'plate',new Box3().setFromObject(g),.035,new Map());
+  const s=support.yardGrateSurface(r,.25);
+  assert.ok(s.contact(.05,.05,.25));
+  assert.equal(s.contact(.05,.05,.18),null);
+  const x=Math.fround(.11)/2,z=Math.fround(.18)/2;
+  assert.ok(!s.contact(x,z,.18),'a ray on the lid diagonal counted both triangles');
 });

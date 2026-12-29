@@ -456,14 +456,19 @@ export function createFlumpf({
     settledVolume += retained+stored;
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region);
+      return retained+startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region);
     }
     return retained;
   }
 
   function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region) {
-    const target=surface.transfer(cell,cell.next,x,z,fromY,region);
+    const target=surface.transfer(cell,cell.next,x,z,fromY,region,volume,closed);
+    if(target.retained){
+      settledVolume+=volume+closed;
+      return volume;
+    }
     airborne.push({x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
+    return 0;
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {

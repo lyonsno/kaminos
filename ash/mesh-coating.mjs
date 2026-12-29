@@ -1,7 +1,7 @@
 // Live fallout on a fixed casting. Subdivide each projected metal triangle
 // into six triangles using its corners, edge midpoints and centre. The linear depth
 // integrates to the amount held, including on partially covered triangles.
-import {ashRepose,coatingBlockSide} from './support-footprint.mjs';
+import {ashRepose} from './support-footprint.mjs';
 import {depthCoverage} from './deposit-fringe.mjs';
 
 const area=f=>{
@@ -10,7 +10,21 @@ const area=f=>{
 };
 const top=c=>c.y+c.thickness;
 const run=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-const wet=f=>f.some(c=>c.volume>0);
+// A clipped edge can match only part of another one. A single common
+// point cannot carry a deposit across a rib. Work in the support plane.
+function joined(a,b){
+  for(let i=0;i<3;i++){
+    const p=a[i].p,q=a[(i+1)%3].p;
+    const dx=q.x-p.x,dz=q.z-p.z,len=Math.hypot(dx,dz);
+    const onLine=r=>Math.abs(dx*(r.z-p.z)-dz*(r.x-p.x))<=1e-10*len;
+    const along=r=>((r.x-p.x)*dx+(r.z-p.z)*dz)/len;
+    for(let j=0;j<3;j++){
+      const r=b[j].p,s=b[(j+1)%3].p;
+      if(onLine(r) && onLine(s) && Math.min(len,along(r))-Math.max(0,along(s))>1e-10)return true;
+    }
+  }
+  return false;
+}
 
 // Only share a knot through a common edge. Two banks touching at a single
 // point, or two metal layers at the same XZ, must have independent stock.
@@ -21,7 +35,10 @@ function across(f,k){
 
 export function meshCoating(grid,index,poreFraction) {
   const patches=new Map(),stock=new Set(),dirty=new Set(),blocks=new Map();
-  const blockWidth=grid.pitch*coatingBlockSide,cols=Math.ceil(grid.width/coatingBlockSide);
+  // A cast face already emits six triangles before clipping. Group their
+  // centres two bins across so a hit doesn't rebuild the neighbouring bars.
+  // All groups still share one draw and every incident face is invalidated.
+  const blockWidth=2*grid.pitch,cols=Math.ceil(grid.width/2);
   let highest=grid.bareMaxY;
 
   function slots(face) {
@@ -81,20 +98,24 @@ export function meshCoating(grid,index,poreFraction) {
     ];
     const j=(2*first+((first+1)%3===middle ? 0 : 5))%6;
     const el=slots(f).elements?.[j];
-    const open=!el || contains(el,x,z);
+    const open=!el || localize(el,shares,x,z);
     return {shares,j,open,face:f};
   }
-  function contains(el,x,z){
-    return el.whole || el.triangles.some(tri=>tri.every(({p:a},i)=>{
+  function localize(el,shares,x,z){
+    const tri=el.whole ? el.triangles[0] : el.triangles.find(tri=>tri.every(({p:a},i)=>{
       const b=tri[(i+1)%3].p;
       return (b.x-a.x)*(z-a.z)-(b.z-a.z)*(x-a.x)<=1e-14;
     }));
+    if(!tri)return false;
+    if(tri.local)for(const share of shares)share.cell=tri.local.get(share.cell)??share.cell;
+    return true;
   }
   function contact(x,z,ceiling=Infinity,bottom=-Infinity){
     if(bottom>highest)return null;
     let hit=null;
     index.trace(x,z,(face,base)=>{
       if(base>ceiling || (!patches.has(face) && base<bottom))return;
+      if(face.shell && index.inMetal(x,base+1e-10,z))return;
       const hitPoint=sample(face,x,z);
       const y=base+(hitPoint.open ? hitPoint.shares.reduce((h,s)=>h+s.weight*s.cell.thickness,0) : 0);
       // A falling packet can start the step inside new stock. The bare
@@ -107,6 +128,8 @@ export function meshCoating(grid,index,poreFraction) {
   function impactShares({shares,face,j},x,z,{dir}={}){
     // Open rims only carry runoff. Start the deposit on the adjacent
     // interior metal and let the repose limit determine the excess.
+    for(const {cell} of shares)if(!cell.rim)prepare(cell);
+    const open=localize(element(face,j),shares,x,z);
     let live=shares.filter(({cell,weight})=>weight>0 && !cell.rim);
     if(!live.length)live.push({cell:shares[2].cell,weight:1});
     if(dir && live.length>1){
@@ -114,7 +137,6 @@ export function meshCoating(grid,index,poreFraction) {
       // the original impact only, never each leg of the same spill.
       live=[live.reduce((a,b)=>a.weight>=b.weight ? a:b)];
     }
-    const open=contains(element(face,j),x,z);
     const total=live.reduce((n,s)=>n+s.weight,0);
     const edge=shares[1];
     return live.map(({cell,weight})=>({cell,weight:weight/total,
@@ -142,7 +164,7 @@ export function meshCoating(grid,index,poreFraction) {
       const w=((b.z-a.z)*(p.x-a.x)-(b.x-a.x)*(p.z-a.z))/det;
       return {p,weights:[1-v-w,v,w]};
     }
-    const areas=[0,0,0];
+
     for(const polygon of pieces){
       const vertices=polygon.map(vertex);
       for(let i=2;i<vertices.length;i++){
@@ -150,24 +172,39 @@ export function meshCoating(grid,index,poreFraction) {
         const [a,b,c]=tri.map(v=>v.p);
         const part=((b.z-a.z)*(c.x-a.x)-(b.x-a.x)*(c.z-a.z))/6;
         if(part<=1e-18)continue;
+        tri.part=part;
         triangles.push(tri);
-        for(const v of tri)for(let j=0;j<3;j++)areas[j]+=part*v.weights[j];
       }
     }
-    return fan.elements[j]={triangles,areas,cells,depth:clearance,whole:pieces[0]===cells};
+    return fan.elements[j]={triangles,cells,depth:clearance,whole:pieces[0]===cells};
   }
   function prepare(cell){
     if(cell.clearance!==undefined)return;
     cell.clearance=Infinity;
-    cell.area=0;
+    const pieces=[];
+    let cut=false;
     for(const {f,i} of cell.incident){
       for(const j of (i===6 ? [0,1,2,3,4,5] : [i,(i+5)%6])){
-        const el=element(f,j),a=el.areas[el.cells.indexOf(cell)];
-        if(a>0){
-          cell.area+=a;
-          cell.clearance=Math.min(cell.clearance,el.depth);
-        }
+        const el=element(f,j),k=el.cells.indexOf(cell);
+        if(!el.whole)cut=true;
+        for(const tri of el.triangles)pieces.push({tri,k,depth:el.depth,cells:el.cells});
       }
+    }
+    // Only a cut can disconnect the fan. Split the basis before the
+    // first hit so the drawn thickness and the next catch stay local.
+    let local=cell;
+    while(pieces.length){
+      const group=cut ? [pieces.pop()] : pieces.splice(0);
+      if(cut)for(const a of group)for(let j=pieces.length-1;j>=0;j--){
+        if(joined(a.tri,pieces[j].tri))group.push(pieces.splice(j,1)[0]);
+      }
+      local.faces=group;
+      for(const {tri,k,depth} of group){
+        if(local!==cell)(tri.local??=new Map()).set(cell,local);
+        for(const v of tri)local.area+=tri.part*v.weights[k];
+        local.clearance=Math.min(local.clearance,depth);
+      }
+      if(pieces.length)local={...node(cell),incident:cell.incident,clearance:Infinity};
     }
   }
   // The lowest neighbouring crest bounds the pile and picks the initial
@@ -209,7 +246,53 @@ export function meshCoating(grid,index,poreFraction) {
     }
     return amount;
   }
-  function transfer(cell,next,x,z,fromY,region){
+  // At an impassable wall pressure builds in the connected area the
+  // grain has actually reached. Expand through adjacent exposed triangles
+  // only if the reached knots cannot take the excess at the repose slope.
+  function backfill(trail,volume,closed,confined=false){
+    const found=new Set(trail);
+    let depth=0;
+    const room=c=>Math.max(0,Math.min(c.clearance,depth)-c.thickness);
+    function enough(){
+      let area=0;
+      for(const c of found)area+=c.area;
+      depth=ashRepose*Math.sqrt(area);
+      let capacity=0;
+      for(const c of found)capacity+=room(c)*c.area;
+      return capacity>=volume;
+    }
+    let fringe=trail;
+    while(!enough()){
+      const adjacent=new Set();
+      for(const c of fringe)for(const {tri,cells} of c.faces)for(const root of cells){
+        if(root.rim)continue;
+        prepare(root);
+        const n=tri.local?.get(root)??root;
+        if(found.has(n) || n.y>top(c)+ashRepose*run(c,n))continue;
+        found.add(n);
+        adjacent.add(n);
+      }
+      if(!adjacent.size){
+        if(!confined)return false;
+        depth=Infinity;
+        if([...found].reduce((s,c)=>s+room(c)*c.area,0)<volume)return false;
+        break;
+      }
+      fringe=adjacent;
+    }
+    const cells=[...found].filter(c=>room(c)>0).sort((a,b)=>room(a)-room(b));
+    let area=cells.reduce((s,c)=>s+c.area,0);
+    for(const c of cells){
+      const amount=c===cells.at(-1) ? volume : Math.min(volume,room(c)*c.area,volume*c.area/area);
+      if(!amount)continue;
+      const space=closed*(amount/volume);
+      land(c,amount,space,c.x,c.z,amount);
+      volume-=amount;closed-=space;area-=c.area;
+    }
+    return true;
+  }
+
+  function transfer(cell,next,x,z,fromY,region,volume,closed){
     const {face,shares}=region;
     // At a crossing, the incoming segment already supplies the height.
     // Snapping up to an unrelated fold's coating relaunches the same grain.
@@ -227,37 +310,64 @@ export function meshCoating(grid,index,poreFraction) {
       const length=Math.hypot(dx,dz);
       dir={x:dx/length,z:dz/length};
     }
-    const {end,side}=index.exit(face,start,dir);
-    const h=sample(face,end.x,end.z);
-    if(h.open)end.y=h.shares.reduce((s,v)=>s+v.weight*top(v.cell),0);
-    const crossing=index.crossing(start,end);
-    const other=crossing?.face??across(face,side);
-    if(!other)return {x:end.x+dir.x*1e-7,z:end.z+dir.z*1e-7,y:end.y,via:[end],startY:y,shed:true,dir};
-    const q=crossing??end;
-    const at=sample(other,q.x,q.z);
-    const part=impactShares(at,q.x,q.z,{dir})[0];
-    return {x:q.x,y:q.y,z:q.z,destination:part.cell,region:part.region,via:[],startY:y};
+    dir.trail??=new Set();
+    if(region.open)for(const v of shares)if(!v.cell.rim&&v.cell.area)dir.trail.add(v.cell);
+    function outlet(bearing){
+      const {end,side}=index.exit(face,start,bearing);
+      const h=sample(face,end.x,end.z);
+      if(h.open)end.y=h.shares.reduce((s,v)=>s+v.weight*top(v.cell),0);
+      const crossing=index.crossing(start,end);
+      const q=crossing??end;
+      if(q.y>start.y+ashRepose*run(q,start)+1e-9)return null;
+      const other=crossing?.face??across(face,side);
+      if(!other){
+        const x=end.x+bearing.x*1e-7,z=end.z+bearing.z*1e-7;
+        if(face.shell && index.inMetal(x,end.y-1e-7,z))return null;
+        return {x,z,y:end.y,via:[end],startY:y,shed:true,dir:bearing};
+      }
+      const at=sample(other,q.x,q.z);
+      const part=impactShares(at,q.x,q.z,{dir:bearing})[0];
+      return {x:q.x,y:q.y,z:q.z,destination:part.cell,region:part.region,via:[],startY:y};
+    }
+    const straight=outlet(dir);
+    if(straight)return straight;
+    if(backfill(dir.trail,volume,closed))return {retained:true};
+    if(!dir.turned){
+      const options=[];
+      for(const [u,v] of [[0,1],[0,-1],[-1,0]]){
+        const target=outlet({x:u*dir.x-v*dir.z,z:u*dir.z+v*dir.x,trail:dir.trail,turned:true});
+        if(target)options.push(target);
+      }
+      if(options.length)return options.sort((a,b)=>a.y-b.y)[0];
+    }
+    if(backfill(dir.trail,volume,closed,true))return {retained:true};
+    throw Error('casting pocket has no available volume at '+[x,y,z]);
   }
   function coatingTriangles(block){
     const positions=[],indices=[],coverage=[],packing=[],vertices=new Map();
     for(const f of blocks.get(block)){
       for(let i=0;i<6;i++){
-        if(!wet([knot(f,i),knot(f,(i+1)%6),knot(f,6)]))continue;
-        const {triangles,cells}=element(f,i);
-        for(const tri of triangles)for(const {p,weights} of tri){
-          if(!vertices.has(p)){
-            vertices.set(p,positions.length/3);
-            let depth=0,ratio=0;
-            for(let j=0;j<3;j++){
-              const c=cells[j];
-              depth+=weights[j]*c.thickness;
-              if(c.volume)ratio+=weights[j]*(c.closed/c.volume);
+        const el=slots(f).elements?.[i];
+        if(!el)continue;
+        for(const tri of el.triangles){
+          const cells=tri.local ? el.cells.map(c=>tri.local.get(c)??c) : el.cells;
+          if(!cells.some(c=>c.volume>0))continue;
+          for(const v of tri){
+            const {p,weights}=v,key=tri.local ? v : p;
+            if(!vertices.has(key)){
+              vertices.set(key,positions.length/3);
+              let depth=0,ratio=0;
+              for(let j=0;j<3;j++){
+                const c=cells[j];
+                depth+=weights[j]*c.thickness;
+                if(c.volume)ratio+=weights[j]*(c.closed/c.volume);
+              }
+              positions.push(p.x,p.y+depth,p.z);
+              coverage.push(depthCoverage(depth),0,0,0);
+              packing.push(poreFraction ? ratio*(1-poreFraction)/poreFraction : 0);
             }
-            positions.push(p.x,p.y+depth,p.z);
-            coverage.push(depthCoverage(depth),0,0,0);
-            packing.push(poreFraction ? ratio*(1-poreFraction)/poreFraction : 0);
+            indices.push(vertices.get(key));
           }
-          indices.push(vertices.get(p));
         }
       }
     }
