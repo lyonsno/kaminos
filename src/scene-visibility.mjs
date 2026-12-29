@@ -43,7 +43,10 @@ export function installSceneVisibility({document,viewport,outliner,edits,scene,r
   return result;
  };
  const targets=()=>{const s=scene();return [...s.fields.map(f=>f.id),...s.groups.map(g=>'@group:'+g.id),...s.objects.map(o=>o.id)];};
- edits.register(id,{read,check,write:value=>{
+ edits.register(id,{read,check,retireMember(key,retarget){
+  const hidden=readHidden();
+  if(hidden.includes(key))writeHidden(retarget(hidden));
+ },write:value=>{
   // Visibility restores a selection as part of its own edit. A group in it
   // may have lost its last member even when the item being shown survives.
   const present=new Set(targets());

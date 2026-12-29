@@ -20,6 +20,8 @@ export function discardSceneMemberHistory(edits,member) {
   const key=selectionKeys.get(edits)?.get(member);
   const id=member.id;
   const successor=key?.replacement;
+  const retarget=items=>successor?items.map(item=>item===id?successor:item):items.filter(item=>item!==id);
+  edits.retireMember(id,retarget);
   function keepMembers(pose){
     delete pose.members[id];
     return Object.keys(pose.members).length>0;
@@ -37,7 +39,6 @@ export function discardSceneMemberHistory(edits,member) {
         }
       }
     }else if(entry.id==='@scene-visibility'){
-      const retarget=items=>successor?items.map(item=>item===id?successor:item):items.filter(item=>item!==id);
       for(const value of snapshots){
         const selection=value.selection;
         selection.ids=retarget(selection.ids);

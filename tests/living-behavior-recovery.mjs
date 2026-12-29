@@ -7,6 +7,7 @@ import * as api from '../experiments/creature-motion/living-scene.experiment.mjs
 import {installOwnerExperimentEntry} from '../src/owner-experiment-entry.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {createSelectionHistory} from '../src/scene-selection.mjs';
+import {installSceneVisibility} from '../src/scene-visibility.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
 import {registerAuthoredSceneObject} from '../src/scene-authored-runtime.mjs';
@@ -229,6 +230,40 @@ async function replacementRoom(t,panels){
  const saved=saveSetup(),change=()=>replace({id:'one',creature:f.setup.actors[0].creature});
  return {working,room,edits,load,selected,original,zone,saved,change,saveSetup,selection};
 }
+test('Hiding two creatures during Open keeps the returned animal hidden through Undo of its neighbor',async t=>{
+ const {working,room,edits,load,original,change}=await replacementRoom(t);
+ let hidden=[];
+ const visibility=installSceneVisibility({document:new EventTarget(),edits,
+  scene:()=>({objects:working.objects,groups:working.groups,fields:[]}),
+  readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},
+  selection:()=>working.selection,setSelection:(ids,active)=>working.select(ids,active)});
+ const copy=room.read().actors[1].state.host.id;
+ const before=edits.state().undoCount;
+ load.intervene=()=>{
+  load.intervene=null;
+  visibility.set(original,false);
+  visibility.set(copy,false);
+ };
+ await change();
+ const next=room.read().actors[0].state.host.id;
+ assert.notEqual(next,original);
+ assert.equal(edits.state().undoCount,before+2);
+ assert.deepEqual(hidden,[next,copy]);
+ load.fail=true;
+ await assert.rejects(change(),/Presentation failed after registration/);
+ assert.deepEqual(hidden,[next,copy]);
+ assert.equal(edits.state().undoCount,before+2);
+ assert.ok(edits.undo());assert.deepEqual(hidden,[next]);
+ assert.ok(edits.undo());assert.deepEqual(hidden,[]);
+ assert.equal(working.activeObjectId,next);
+ await change();
+ const latest=room.read().actors[0].state.host.id;
+ assert.ok(edits.redo());assert.deepEqual(hidden,[latest]);
+ assert.ok(edits.redo());assert.deepEqual(hidden,[latest,copy]);
+ await room.operations.remove({id:'one'});
+ assert.deepEqual(hidden,[copy]);
+ assert.ok(edits.undo());assert.deepEqual(hidden,[]);
+});
 test('A rejected replacement preserves even a later selection',async t=>{
  const {working,load,selected,original,zone,saved,change,saveSetup}=await replacementRoom(t);
  assert.equal(working.activeObjectId,original);

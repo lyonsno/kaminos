@@ -262,6 +262,11 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     begin, preview, commit, cancel, apply, applySettled, state, isSettling:()=>Boolean(settling), waitForReplay, hasHistoryEntry, subscribe,
     // Only single-member controls can opt in to surviving a peer's disposal.
     activeOwnerId: () => targets.get(active?.id)?.ownerId ?? null,
+    // Owners that retain live references must follow the same change as
+    // their snapshots, without recording a new edit or consuming Redo.
+    retireMember(id, retarget) {
+      for (const target of targets.values()) target.retireMember?.(id, retarget);
+    },
     register(id, target) {
       if (!id.startsWith('@') || targets.has(id)) throw new Error('Duplicate or invalid edit target');
       if (!target || typeof target.read !== 'function' || typeof target.write !== 'function') {
