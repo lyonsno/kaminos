@@ -1,18 +1,20 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.webgpu.js';
 import {installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 import {createSceneWorkerPage,captureSceneWorkerCamera,applySceneWorkerSurfaces,mergeSceneWorkerUi} from '../src/scene-worker-page.mjs';
 const tick=()=>new Promise(r=>setImmediate(r));
 const gate=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
-async function fixture(t,{holdFrame=null,onFirstDraw,frameResult,retire=()=>true,commandsOverride={}}={}){
+async function fixture(t,{holdFrame=null,onFirstDraw,frameResult,retire=()=>true,commandsOverride={},foreground={}}={}){
  const {port1,port2}=new MessageChannel(),frames=[],commands=[],raf=new Map(),surfaces=[],progress=[];let serial=0,terminated=0,x=1;
  const worker=port1;worker.terminate=()=>terminated++;
  const host=installSceneWorkerHost({port:port2,createRuntime:({payload})=>({initialize:async ctx=>{ctx.report({ui:{surfaces:{volume:{active:true,transparent:true}}}});assert.equal(payload.flameControls.resolution,16);},
   commands:{read:()=>({value:x}),load:(_,ctx)=>{ctx.advanceEpoch('load');ctx.activate();return {loaded:true};},...commandsOverride},
-  foregroundCommands:{'flame.controls':patch=>{commands.push(patch);return {acceptedControls:{resolution:16,...patch}};}},
+  foregroundCommands:{...foreground,'flame.controls':patch=>{commands.push(patch);return {acceptedControls:{resolution:16,...patch}};}},
   requestMutation:async(_,payload,ctx,apply)=>apply(),requestFrame:async(_,ctx,draw)=>{if(holdFrame)await holdFrame.promise;return draw();},
   frame:input=>{frames.push(input);return frameResult?.()??{ui:{surfaces:{volume:{active:true,transparent:true}}},drawn:true};},retire,
  })});
@@ -34,6 +36,24 @@ test('page bridge transfers once, observes actual initialization/progress, and s
  await f.page.start();assert.equal(f.page.read().initializations,1);
  const edit=await f.page.request('flame.controls',{strength:2}).completion;assert.deepEqual(edit.output.acceptedControls,{resolution:16,strength:2});
  assert.deepEqual(f.commands,[{strength:2}]);await f.page.retire();assert.equal(f.terminated(),1);assert.equal(f.raf.size,0);
+});
+test('missing or malformed row choices leave selection and history intact across the page transport',async t=>{
+ const scene=createWorkingScene();
+ for(const id of ['cube','light'])scene.put({id,type:'glb',object:new THREE.Object3D()});
+ scene.select(['light']);
+ const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({selection:scene.selection})}};
+ const {commands,projection}=createSceneWorkerAuthoring({THREE,ordinary});
+ const {page}=await fixture(t,{foreground:{'scene.selectItem':commands['scene.selectItem']}});
+ await page.start();
+ const before=projection().history;
+ for(const args of [[],[null],[{}],[{id:'',extend:false}],[{id:'cube',extend:1}],[{id:1,extend:false}]]){
+  await assert.rejects(page.request('scene.selectItem',...args).completion,/Row selection requires an ID and a Boolean extension/);
+  assert.deepEqual(scene.selection.ids,['light']);assert.deepEqual(projection().history,before);
+ }
+ await assert.rejects(page.request('scene.selectItem',{id:'retired',extend:true}).completion,/absent/);
+ const {output}=await page.request('scene.selectItem',{id:'cube',extend:false}).completion;
+ assert.deepEqual(output.ui.selection.ids,['cube']);assert.equal(output.ui.history.undoCount,1);
+ await page.retire();
 });
 test('one outstanding frame preserves responsive input updates and samples the latest view next',async t=>{
  const held=gate(),f=await fixture(t,{holdFrame:held});await f.page.start();await f.step();f.setX(7);await f.step();await f.step();

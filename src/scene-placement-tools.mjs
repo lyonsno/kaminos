@@ -307,6 +307,29 @@ export function installScenePlacementTools({
   for (const type of ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) listen(viewport,type, event => {
     if (modal || suppressClick) { steal(event); if (type === 'click' || type === 'contextmenu') suppressClick = false; }
   }, true);
+  function modalKey(event) {
+    const key = event.key.toLowerCase();
+    if (placementEdits && (event.metaKey || event.ctrlKey) && key === 'z') return;
+    if (event.key === 'Escape') { finish(false); return; }
+    if (event.key === 'Enter') { finish(true); return; }
+    if (['g', 'r', 's'].includes(key)) {
+      // A refused mode change must not reinterpret the next number in the old mode.
+      if (!start({ g: 'translate', r: 'rotate', s: 'scale' }[key])) finish(false);
+      return;
+    }
+    if (['x', 'y', 'z'].includes(key)) {
+      if (modal.axis === key && modal.plane === event.shiftKey) {
+        if(transformSettings().explicit){
+          const first=transformSettings().orientation;
+          if(modal.frame===first)modal.frame=first==='world'?'local':'world';
+          else {modal.axis=null;modal.plane=false;modal.frame=first;}
+        }else if (modal.frame === 'world' && modal.operation !== 'scale') modal.frame = 'local';
+        else { modal.axis = null; modal.plane = false; modal.frame = 'world'; }
+      } else { modal.axis = key; modal.plane = event.shiftKey; modal.frame = transformSettings().explicit?transformSettings().orientation:modal.operation === 'scale' ? 'local' : 'world'; }
+    } else if (event.key === 'Backspace') modal.numeric = modal.numeric.slice(0, -1);
+    else if (/^[0-9.\-]$/.test(event.key)) modal.numeric += event.key;
+    modal.snap = event.ctrlKey; modal.precise = event.shiftKey; try { preview(); } catch (error) { finish(false); hud.textContent = error.message; }
+  }
   listen(document,'keydown', event => {
     if (gizmoEditing && event.key === 'Escape') { steal(event); finish(false); return; }
     if (field && event.key === 'Escape') { steal(event); const input = field.input; finish(false); input.blur(); refresh(); return; }
@@ -321,29 +344,7 @@ export function installScenePlacementTools({
     }
     if (isText(event.target)) return;
     if(placementEdits && !modal && (event.ctrlKey||event.metaKey))return;
-    if (modal) {
-      steal(event);
-      if (placementEdits && (event.metaKey || event.ctrlKey) && key === 'z') return;
-      if (event.key === 'Escape') { finish(false); return; }
-      if (event.key === 'Enter') { finish(true); return; }
-      if (['g', 'r', 's'].includes(key)) {
-        // A refused mode change must not reinterpret the next number in the old mode.
-        if (!start({ g: 'translate', r: 'rotate', s: 'scale' }[key])) finish(false);
-        return;
-      }
-      if (['x', 'y', 'z'].includes(key)) {
-        if (modal.axis === key && modal.plane === event.shiftKey) {
-          if(transformSettings().explicit){
-            const first=transformSettings().orientation;
-            if(modal.frame===first)modal.frame=first==='world'?'local':'world';
-            else {modal.axis=null;modal.plane=false;modal.frame=first;}
-          }else if (modal.frame === 'world' && modal.operation !== 'scale') modal.frame = 'local';
-          else { modal.axis = null; modal.plane = false; modal.frame = 'world'; }
-        } else { modal.axis = key; modal.plane = event.shiftKey; modal.frame = transformSettings().explicit?transformSettings().orientation:modal.operation === 'scale' ? 'local' : 'world'; }
-      } else if (event.key === 'Backspace') modal.numeric = modal.numeric.slice(0, -1);
-      else if (/^[0-9.\-]$/.test(event.key)) modal.numeric += event.key;
-      modal.snap = event.ctrlKey; modal.precise = event.shiftKey; try { preview(); } catch (error) { finish(false); hud.textContent = error.message; } return;
-    }
+    if (modal) { steal(event); modalKey(event); return; }
     // Selecting an object from the scene list leaves focus on the document
     // body. Its transform keys should work without a second viewport hover;
     // focused sidebar controls still retain their own keyboard input.
@@ -400,7 +401,7 @@ export function installScenePlacementTools({
     statusResizeObserver.observe(statusBar);cleanup.push(()=>statusResizeObserver.disconnect());
   }
   return {
-    edits, state, start, finish, selectionChanged, draw,
+    edits, state, start, finish, selectionChanged, draw, modalKey,
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),

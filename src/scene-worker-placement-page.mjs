@@ -55,5 +55,14 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   domainGuide:()=>{const ui=readUi(),guide=ui?.domainGuide;return guide?.visible?{...guide,selected:ui.selection?.ids.includes(guide.id)}:null;},
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
- return {duplicate,active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
+ // Use the ordinary placement interpreter once the selected row has a pose.
+ function startFromChoice([first,...keys]){
+  if(first.key.toLowerCase()==='d')duplicate();
+  else if(!tools.start({g:'translate',r:'rotate',s:'scale'}[first.key.toLowerCase()]))return;
+  for(const key of keys){
+   if(!gesture)break;
+   tools.modalKey(key);
+  }
+ }
+ return {duplicate,startFromChoice,active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
 }

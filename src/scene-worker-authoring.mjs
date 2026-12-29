@@ -92,8 +92,9 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input,domainGuide});
    if(id||!input.extend)selectItem(id,input.extend);
    return {...reply(),pickedId:id};},
-  'scene.selectItem'({id,extend}={},ctx){
+  'scene.selectItem'(input,ctx){
    ctx.assertCurrent();
+   const {id,extend}=input??{};
    if(typeof id!=='string'||!id||typeof extend!=='boolean')throw Error('Row selection requires an ID and a Boolean extension');
    selectItem(id,extend);
    return reply();

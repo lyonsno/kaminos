@@ -418,6 +418,62 @@ function outlineRow(id,list,selectObject){
  return row;
 }
 
+test('a transform typed before the outliner reply uses only the accepted choice',async()=>{
+ const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
+ const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
+ for(const action of ['move','duplicate','undo','escape','reject','blur','dispose']){
+  const viewport=new Element(),document=new Element(),window=new Element(),camera=new PerspectiveCamera(50,1,.1,50);
+  const node=()=>Object.assign(new Element(),{appendChild(child){this.append(child);},replaceChildren(){this.children=[];},remove(){}});
+  camera.position.z=10;document.body=document.activeElement=node();document.createElement=document.createElementNS=node;
+  const list=node();document.getElementById=id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?node():null;
+  document.querySelectorAll=()=>[];
+  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  const ui={objects:[{id:'light',type:'light',transform:pose(2)},{id:'cube',type:'glb',transform:pose(0)}],selection:{ids:['light'],activeId:'light'}};
+  const reply=Promise.withResolvers(),calls=[],errors=[],readUi=()=>ui,report=error=>errors.push(error);
+  const page={read:()=>({phase:'active'}),request(name,input){
+   if(name==='scene.selectItem')return {completion:reply.promise};
+   calls.push({name,...input});
+   return {completion:Promise.resolve({output:{token:'t',objectId:name==='scene.duplicate'?'copy':input?.id}})};
+  }};
+  let placement;
+  const editor=mountSceneWorkerEditor({document,window,page,readUi,readPlacement:()=>placement,report});
+  placement=installWorkerPlacement({page,readUi,controls:new EventDispatcher(),camera,viewport,report});
+  try{
+   editor.render(ui);
+   const cube=list.children.find(row=>row.dataset.sceneObjectId==='cube');
+   emit(cube,'click');
+   await new Promise(resolve=>setImmediate(resolve));
+   const key=(key,shiftKey=false,metaKey=false)=>{
+    const input={key,shiftKey,metaKey,target:document.body};
+    if(!emit(window,'keydown',input).defaultPrevented)emit(document,'keydown',input);
+   };
+   if(action==='duplicate')key('D',true);else key('g');
+   key('x');key('3');
+   if(action==='escape')key('Escape');
+   else if(action==='blur')emit(window,'blur');
+   else if(action==='dispose')editor.dispose();
+   else key('Enter');
+   if(action==='undo')key('z',false,true);
+   const early=calls.slice();
+   if(action==='reject')reply.reject(Error('Row removed'));
+   else{ui.selection={ids:['cube'],activeId:'cube'};reply.resolve({output:{ui}});}
+   await new Promise(resolve=>setImmediate(resolve));await placement.settled();
+   assert.deepEqual(early,[],action+' must not start on the light');
+   assert.deepEqual(errors,action==='reject'?['Row removed']:[]);
+   if(action==='undo'){
+    assert.deepEqual(calls.map(c=>c.phase??c.name),['begin','preview','commit','scene.undo']);
+   }else if(action==='move'||action==='duplicate'){
+    assert.equal(calls[0].name,action==='move'?'scene.placement':'scene.duplicate');
+    assert.equal(calls[0].id,'cube');assert.deepEqual(calls[0].before,pose(0));
+    assert.equal(calls.at(-2).id,action==='move'?'cube':'copy');
+    assert.equal(calls.at(-2).pose.position[0],3);
+    assert.equal(calls.at(-1).phase,'commit');
+   }else assert.deepEqual(calls,[],action);
+  }finally{editor.dispose();placement.dispose();}
+ }
+});
+
 test('an outliner press spanning the worker reply after Escape or Enter selects once',async()=>{
  const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
  for(const key of ['Escape','Enter'])for(const shiftKey of [false,true]){

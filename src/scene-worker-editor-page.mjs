@@ -13,7 +13,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
  const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
+ let pendingChoice=null,confirmedChoice=null;
  const call=async(name,input,{gesture=false,readOnly=false}={})=>{
+  // Enter can confirm a queued transform before the choice has returned.
+  // Later commands (including Undo) follow that start and its settlement.
+  if(confirmedChoice)await confirmedChoice.done;
   if(closed)throw Error('Scene editor is closed');
   if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
   let request;
@@ -62,11 +66,27 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
     // The worker may already have handled another choice that this page
     // hasn't rendered. Send the gesture and let it resolve Shift in order.
-    const select=({extend})=>run(()=>call('scene.selectItem',()=>{
-     // Canceling Duplicate may have removed the clicked copy.
-     if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
-     return {id,extend};
-    }));
+    const select=({extend})=>{
+     const request=call('scene.selectItem',()=>{
+      // Canceling Duplicate may have removed the clicked copy.
+      if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
+      return {id,extend};
+     });
+     const choice={keys:[]};
+     pendingChoice=choice;
+     choice.done=run(async()=>{
+      try{
+       const result=await request;
+       if(result&&!closed&&choice.keys.length&&(choice===pendingChoice||choice.confirmed)){
+        readPlacement().startFromChoice(choice.keys);
+       }
+      }finally{
+       if(choice===pendingChoice)pendingChoice=null;
+       if(choice===confirmedChoice)confirmedChoice=null;
+      }
+     });
+     return choice.done;
+    };
     bindOutlineChoice(item,id,select);
     list.appendChild(item);
    }
@@ -128,9 +148,30 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const duplicate=async input=>input?.interactive===true?readPlacement().duplicate(input):call('scene.duplicate',input??{});
  const selection=Object.freeze({duplicate:input=>run(()=>duplicate(input)),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
+ // A transform needs the pose from the accepted selection. Keep its keys
+ // together through the reply, including an early axis, amount and Enter.
+ listen(window,'blur',()=>{pendingChoice=null;});
+ listen(window,'pointerdown',()=>{if(pendingChoice)pendingChoice.keys.length=0;},true);
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+  if(pendingChoice){
+   const {key,shiftKey,ctrlKey,metaKey,altKey}=event;
+   const keys=pendingChoice.keys;
+   const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
+   const start=!ctrlKey&&!metaKey&&!altKey&&((scope&&['g','r','s'].includes(key.toLowerCase()))||(shiftKey&&key.toLowerCase()==='d'));
+   if(keys.length||start){
+    event.preventDefault();event.stopImmediatePropagation();
+    if(key==='Escape')keys.length=0;
+    else keys.push({key,shiftKey,ctrlKey,metaKey});
+    if(key==='Enter'){
+     pendingChoice.confirmed=true;
+     confirmedChoice=pendingChoice;
+     pendingChoice=null;
+    }
+    return;
+   }
+  }
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
