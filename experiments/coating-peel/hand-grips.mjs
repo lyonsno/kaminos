@@ -9,14 +9,16 @@ function offset(uv,lip){
 }
 
 export function gripMap(sheet){
-  const lips=sheet.cells.filter(sheet.canGrab);
-  const regions=sheet.cells.map(c=>{
-    if(c.removed)return [];
-    if(sheet.canGrab(c))return [c];
-    if(c.bonded)return [];
-    const radius=Math.max(...c.rest.map(p=>Math.hypot(c.c.x-p.x,c.c.z-p.z)));
-    return lips.filter(lip=>Math.hypot(lip.c.x-c.c.x,lip.c.z-c.c.z)<reach+radius);
-  });
+  const regions=sheet.cells.map(()=>[]);
+  for(const lip of sheet.cells.filter(sheet.canGrab)){
+    regions[lip.id].push(lip);
+    // Across a tear the nearest edge may carry a different strip.
+    for(const c of sheet.gripPatch(lip)){
+      if(sheet.canGrab(c))continue;
+      const radius=Math.max(...c.rest.map(p=>Math.hypot(c.c.x-p.x,c.c.z-p.z)));
+      if(Math.hypot(lip.c.x-c.c.x,lip.c.z-c.c.z)<reach+radius)regions[c.id].push(lip);
+    }
+  }
   function pick(id,uv){
     let best=null,distance=1;
     for(const lip of regions[id]){

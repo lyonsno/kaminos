@@ -128,7 +128,7 @@ test('grips agree with direct facets and the partial loose area on either side o
   const s=createSheet(),lip=s.nearestLip(0,.53);
   for(const torn of [false,true]){
     if(torn){s.grab(lip);s.pull([-.63,.85,-.56]);s.release();}
-    const map=gripMap(s);
+    const map=gripMap(s),patches=s.cells.filter(s.canGrab).map(lip=>[lip,s.gripPatch(lip)]);
     let partial=0;
     for(const c of s.cells){
       const results=[c.c,...c.rest].map(({x,z})=>{
@@ -136,8 +136,12 @@ test('grips agree with direct facets and the partial loose area on either side o
         let expected=null;
         if(s.canGrab(c))expected=c.id;
         else if(!c.removed&&!c.bonded){
-          const other=s.cells[s.nearestLip(x,z)];
-          if(other&&Math.hypot(other.c.x-x,other.c.z-z)<.066)expected=other.id;
+          let distance=.066;
+          for(const [other,patch] of patches){
+            if(!patch.has(c))continue;
+            const d=Math.hypot(other.c.x-x,other.c.z-z);
+            if(d<distance){expected=other.id;distance=d;}
+          }
         }
         assert.equal(picked,expected,'material pick on facet '+c.id);
         return picked;
@@ -146,6 +150,23 @@ test('grips agree with direct facets and the partial loose area on either side o
     }
     assert.ok(partial>0,'the grab area cuts across loose triangles');
   }
+});
+
+test('a catch beside a crack carries the paint under the pointer on the next pull',async()=>{
+  const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+  const {gripMap}=await import('../experiments/coating-peel/hand-grips.mjs');
+  const s=createSheet(),delta=[-.63,.85,-.56];
+  assert.ok(s.grab(s.nearestLip(0,.53)));
+  s.pull(delta);s.release();
+  // The nearest lip to this point on the loose skin is across a broken weld.
+  const c=s.cells[1117],weights=[.1,.3,.6];
+  const at=key=>c.rest.reduce((v,p,i)=>v+p[key]*weights[i],0);
+  const lip=gripMap(s).pick(c.id,{x:(at('x')+1.03)/2.06,y:(at('z')+.76)/1.52});
+  assert.notEqual(lip,null,'there is a reachable lip on this side of the crack');
+  const y=c.p[0].y;
+  assert.ok(s.grab(lip));s.pull(delta);
+  assert.ok(c.p[0].y-y>.8,'the indicated paint should move with the hand');
+  assert.ok(s.release().includes(c.id));
 });
 
 test('an inspection keeps grips hidden in this tab without changing the saved panel',async()=>{
@@ -231,9 +252,26 @@ test('opaque foreground and clipped enamel cannot take a pull, including at the 
       cover.visible=false;frames.tick(32);
       assert.equal(study.read().grips.hovered,lip);
       assert.equal(send('pointerdown',p),true);assert.equal(study.read().held,lip);
-      send('pointermove',end);send('pointerup',end);assert.ok(study.read().removed>0);
+      const removed=study.read().removed;
+      send('pointermove',end);send('pointerup',end);assert.ok(study.read().removed>removed);
     }
   }finally{await study.dispose();cover.geometry.dispose();cover.material.dispose();}
+});
+
+test('a fixed pointer loses and regains its grip across a suspended panel',async()=>{
+  const {scene,rows,frames,canvas,open,point,send}=await paintViewport(),study=await open();
+  try{
+    const p=point(study),[root]=rows;
+    send('pointermove',p);frames.tick(0);
+    const lip=study.read().grips.hovered;assert.notEqual(lip,null);
+    scene.remove(root);frames.tick(16);
+    assert.equal(study.read().grips.hovered,null);assert.equal(canvas.style.cursor,'default');
+    assert.equal(send('pointerdown',p),false);
+    send('pointermove',p);frames.tick(32);
+    scene.add(root);frames.tick(48);
+    assert.equal(study.read().grips.hovered,lip);assert.equal(canvas.style.cursor,'grab');
+    assert.ok(send('pointerdown',p));assert.equal(study.read().held,lip);send('pointerup',p);
+  }finally{await study.dispose();}
 });
 
 test('a fixed pointer loses the grip as soon as the panel moves away',async()=>{

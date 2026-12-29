@@ -152,10 +152,11 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     const rect=canvas.getBoundingClientRect();
     camera.updateMatrixWorld(true);display.root.updateWorldMatrix(true,false);
     view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(display.root.matrixWorld);
+    const visible=!!display.root.parent&&display.root.visible;
     if(!view.equals(previous)||pointer.width!==rect.width||pointer.height!==rect.height||
-       pointer.left!==rect.left||pointer.top!==rect.top||pointer.visible!==display.root.visible){
+       pointer.left!==rect.left||pointer.top!==rect.top||pointer.visible!==visible){
       previous.copy(view);
-      Object.assign(pointer,{width:rect.width,height:rect.height,left:rect.left,top:rect.top,visible:display.root.visible});
+      Object.assign(pointer,{width:rect.width,height:rect.height,left:rect.left,top:rect.top,visible});
       refreshHover();
     }else if(pointer.candidate)refreshHover(false); // A foreground object can move over a stationary hand.
   });

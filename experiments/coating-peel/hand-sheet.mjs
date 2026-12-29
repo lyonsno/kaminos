@@ -72,15 +72,21 @@ export function createSheet(bondAt=weatheredBond){
     }
     return closest;
   }
-  function grab(id){
-    const start=cells[id];
-    if(hand||!canGrab(start))return false;
+  // The guide and the hand must agree on which paint the lip can carry.
+  function gripPatch(start){
+    if(!canGrab(start))return null;
     const group=new Set([start]);
     for(const c of group)for(const edge of c.edges){
       if(!edge||edge.broken)continue;
       const n=adjacent(c,edge);
       if(!n.removed&&!n.bonded&&Math.hypot(n.c.x-start.c.x,n.c.z-start.c.z)<.16)group.add(n);
     }
+    return group;
+  }
+  function grab(id){
+    if(hand)return false;
+    const start=cells[id],group=gripPatch(start);
+    if(!group)return false;
     for(const c of group)active.add(c);
     hand={start,delta:[0,0,0],carry:0,grips:[...group].map(c=>({c,origin:c.p.map(p=>({...p}))}))};
     return true;
@@ -178,5 +184,5 @@ export function createSheet(bondAt=weatheredBond){
     unload();
     return removed;
   }
-  return {cells,seams,pin,nearestLip,grab,pull,release,unload,canGrab,get held(){return hand?.start.id??null;}};
+  return {cells,seams,pin,nearestLip,grab,pull,release,unload,canGrab,gripPatch,get held(){return hand?.start.id??null;}};
 }
