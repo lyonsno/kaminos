@@ -2,6 +2,19 @@ import { Vector3, Quaternion, Euler, Matrix4 } from '../lib/three.core.js';
 
 const clone = value => structuredClone(value);
 
+// Replay still owns the two stacks until it moves the entry. An owner can
+// release its scene objects now and retire their history at the first idle
+// notification, without waiting on another owner's async edit.
+export function whenSceneHistoryAvailable(edits, release) {
+  const busy = () => edits.state().replaying || edits.isSettling?.();
+  if (!busy()) return release();
+  const stop = edits.subscribe(() => {
+    if (busy()) return;
+    stop();
+    release();
+  });
+}
+
 export function checkedPose(pose) {
   const result = {};
   for (const key of ['position', 'rotation', 'scale']) {
@@ -223,8 +236,24 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     if (typeof predicate !== 'function') throw new Error('History discard requires an entry predicate');
     if (active && (!preserveUnrelatedActive || predicate(clone(active)))) cancel();
-    past = past.filter(entry => !predicate(clone(entry)));
-    future = future.filter(entry => !predicate(clone(entry)));
+    return reviseHistory(entry => predicate(entry) ? null : entry);
+  }
+
+  // Visit in replay order, so a topology change can affect the following
+  // entries on that stack. Publish both revisions together.
+  function reviseHistory(project) {
+    assertAvailable();
+    const revise = (stack, key) => {
+      const kept = [];
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const next = project(clone(stack[i]), key);
+        if (next) kept.push(next);
+      }
+      return kept.reverse();
+    };
+    const undo = revise(past, 'before'), redo = revise(future, 'after');
+    past = undo;
+    future = redo;
     notify();
     return state();
   }
@@ -252,7 +281,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     redo: () => replay(future, past, 'after'),
     recordApplied, recordAppliedWhenAvailable,
     assertCanRecordApplied,
-    discard,
+    discard, reviseHistory,
     unregister,
     clear() { assertAvailable(); if (active) cancel(); past = []; future = []; notify(); },
   };

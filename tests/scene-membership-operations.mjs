@@ -115,14 +115,69 @@ for(const undone of [false,true])test('Permanent owner closure removes only depe
   transform.apply({position:[4,0,0]});
   selection.set(['cube']);
   edits.apply('actor',pose(3));
-  const x=values.cube.position[0];
+  assert.equal(values.cube.position[0],6.5);
   if(undone)while(edits.state().undoCount)assert.ok(await edits.undo());
   assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
   assert.throws(()=>selection.set(['actor']),/absent/);
-  assert.equal(edits.state()[undone?'redoCount':'undoCount'],1);
-  assert.equal(values.cube.position[0],undone?0:x);
-  assert.ok(await (undone?edits.redo():edits.undo()));
-  assert.equal(values.cube.position[0],undone?5:0);
+  assert.equal(edits.state()[undone?'redoCount':'undoCount'],2);
+  assert.equal(values.cube.position[0],undone?0:6.5);
+  for(const [action,x] of (undone?[['redo',5],['redo',6.5],['undo',5],['undo',0]]
+                                 :[['undo',5],['undo',0],['redo',5],['redo',6.5]])){
+    assert.ok(await edits[action]());
+    assert.equal(values.cube.position[0],x);
+  }
+});
+
+test('Retiring a group’s last member also retires selection of that group',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  scene.setGroups([{id:'pack',objectIds:['actor']}]);scene.select(['cube']);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(['@group:pack']);selection.set(['cube']);
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.equal(edits.undo(),false);
+});
+
+test('A surviving group can still replay its placement and grouping after an owner closes',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pair',objectIds:['actor','cube']}]});
+  let x=0;
+  edits.register('@group:pair',{check:v=>v,read:()=>({members:Object.fromEntries(scene.groups[0].objectIds.map(id=>[id,{x}]))}),
+    write:v=>{assert.deepEqual(Object.keys(v.members),scene.groups[0].objectIds);x=v.members.cube.x;}});
+  edits.apply('@group:pair',{members:{actor:{x:1},cube:{x:1}}});
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.ok(edits.undo());assert.equal(x,0);
+  assert.ok(edits.undo());assert.equal(scene.groups.length,0);
+  assert.ok(edits.redo());assert.deepEqual(scene.groups[0].objectIds,['cube']);
+  assert.ok(edits.redo());assert.equal(x,1);
+});
+
+test('Replaying a mixed move after ungrouping forgets an expired group at the time it was selected',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  scene.select(['cube']);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pack',objectIds:['actor']}]});
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  let cube=pose(0);
+  const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>scene.groups,
+    preferences:()=>({pivot:'median',orientation:'world'}),check(){},
+    read:id=>{
+      if(id==='cube')return cube;
+      assert.equal(scene.groups[0]?.id,'pack');
+      return {...pose(0),members:{actor:pose(0)}};
+    },write:(id,value)=>{if(id==='cube')cube=value;}});
+  selection.set(['@group:pack','cube']);
+  transform.apply({position:[3,0,0]});
+  selection.set(['cube']);
+  edits.apply('@scene-groups',{groups:[]});
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.equal(edits.state().undoCount,1);
+  assert.ok(edits.undo());assert.equal(cube.position[0],0);
+  assert.ok(edits.redo());assert.equal(cube.position[0],3);
 });
 
 test('A temporary detach during an asynchronous history operation does not discard the replaying stack',async()=>{

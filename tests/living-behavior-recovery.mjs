@@ -362,6 +362,20 @@ test('Open creatures setup yields to two completed choices ending on the origina
  assert.equal(await open(),1);
 });
 
+test('Closing the room during an unrelated asynchronous Undo preserves that Redo',async t=>{
+ const {room,edits,working}=await replacementRoom(t);
+ let x=5,release;
+ const pending=new Promise(resolve=>{release=resolve;});
+ edits.register('@pending',{read:()=>x,check:v=>v,async write(v){await pending;x=v;}});
+ edits.recordApplied('@pending',0,5);
+ const undo=edits.undo();
+ assert.equal(edits.state().replaying,true);
+ try{await room.dispose();}finally{release();await undo;}
+ assert.equal(working.objects.length,0);
+ assert.equal(edits.state().undoCount,0);
+ assert.equal(x,0);assert.ok(await edits.redo());assert.equal(x,5);
+});
+
 test('Closing the room retires earlier selections even after replacing the same animal twice',async t=>{
  const {room,working,edits,selected,change}=await replacementRoom(t);
  working.put({id:'cube',object:new THREE.Group()});

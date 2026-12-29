@@ -1,4 +1,5 @@
 import {installRelativeNumberDrag,installSceneControlHistory} from '../../src/scene-control-history.mjs';
+import {whenSceneHistoryAvailable} from '../../src/scene-edit-session.mjs';
 // Authored offset of limb/body log odds, not sharpening of every influence.
 // Unknown/head/tail/fixed channels keep their original share. Within each of
 // the two groups relative influences stay intact, including left/right limbs.
@@ -77,5 +78,11 @@ export function registerLimbAttachmentReach({edits,runtime,ownerId,changed=()=>{
   };
  }
  edits?.register(id,{ownerId,read:()=>({value:runtime.read().binding.limbAttachmentReach}),check,write});
- return {id,edits,guardReplacement,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose(){edits?.discard(e=>e.id===id,{preserveUnrelatedActive:true});edits?.unregister(id);}};
+ function dispose(){
+  if(edits)whenSceneHistoryAvailable(edits,()=>{
+   edits.discard(e=>e.id===id,{preserveUnrelatedActive:true});
+   edits.unregister(id);
+  });
+ }
+ return {id,edits,guardReplacement,heatmap(value){if(runtime.read().binding.heatmap!==value){runtime.setAttachmentHeatmap(value);changed();}},async set(value){const state=check({value});if(edits)await edits.applySettled(id,state,'Change limb attachment reach');else write(state);},dispose};
 }

@@ -1,5 +1,5 @@
 import { Box3, Vector3 } from '../lib/three.core.js';
-import { checkedPose } from './scene-edit-session.mjs';
+import { checkedPose, whenSceneHistoryAvailable } from './scene-edit-session.mjs';
 import { moveGroupMembers } from './scene-group.mjs';
 
 export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fields=[]} = {}) {
@@ -16,17 +16,52 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fiel
 // key marks the outgoing registration until the owner finishes detaching it.
 const selectionKeys=new WeakMap();
 
-export function discardSceneMemberHistory(edits,member) {
+export function discardSceneMemberHistory(edits,member,objects) {
   const key=selectionKeys.get(edits)?.get(member);
-  const selected=value=>key!==null&&value?.ids.includes(key??member.id);
-  const transformed=value=>value&&Object.hasOwn(value.roots,member.id);
-  // Placements and transform roots name physical registrations. Only
-  // selections can follow a replacement to a different registration.
-  edits.discard(entry=>{
-    if(entry.id==='@scene-selection')return selected(entry.before)||selected(entry.after);
-    if(entry.id==='@selection-transform')return transformed(entry.before)||transformed(entry.after);
-    return entry.id===member.id;
-  },{preserveUnrelatedActive:true});
+  const id=member.id;
+  const lost=member.groupId&&!objects.some(row=>row!==member&&row.groupId===member.groupId)
+    ? '@group:'+member.groupId : null;
+  // A member can be the last object in a different group at each point
+  // in history. Start each direction from the current scene.
+  const missingGroup={before:lost,after:lost};
+  function keepMembers(pose){
+    delete pose.members[id];
+    return Object.keys(pose.members).length>0;
+  }
+  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory((entry,direction)=>{
+    if(entry.id===id)return null;
+    if(entry.id==='@scene-selection'){
+      // Only selections follow a same-item replacement to a new registration.
+      const stale=value=>value.ids.some(item=>item===missingGroup[direction]||(key!==null&&item===(key??id)));
+      return stale(entry.before)||stale(entry.after)?null:entry;
+    }
+    const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
+    if(entry.id==='@scene-groups'){
+      const last=entry[direction].groups.find(group=>group.objectIds.length===1&&group.objectIds[0]===id);
+      missingGroup[direction]=last?'@group:'+last.id:null;
+      for(const value of snapshots){
+        value.groups=value.groups.filter(group=>{
+          group.objectIds=group.objectIds.filter(item=>item!==id);
+          if(group.assembly)delete group.assembly.roles[id];
+          return group.objectIds.length>0;
+        });
+      }
+      if(JSON.stringify(entry.before.groups)===JSON.stringify(entry.after.groups))return null;
+    }else if(entry.id==='@selection-transform'){
+      // Preserve the original frame and the absolute poses on both sides.
+      // Recomputing a pivot from the survivors would change the authored move.
+      for(const {roots} of snapshots){
+        delete roots[id];
+        for(const [root,pose] of Object.entries(roots)){
+          if(root.startsWith('@group:')&&!keepMembers(pose))delete roots[root];
+        }
+        if(!Object.keys(roots).length)return null;
+      }
+    }else if(entry.id.startsWith('@group:')||entry.id.startsWith('@assembly:')){
+      if(!snapshots.every(keepMembers))return null;
+    }
+    return entry;
+  }));
 }
 
 export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeChange=()=>{}}) {
