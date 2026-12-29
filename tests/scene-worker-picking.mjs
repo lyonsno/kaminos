@@ -57,7 +57,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   createPage(options){
    config=options;
    return {read:()=>({phase:'active'}),readDrawnView:()=>drawn?{camera:options.readCamera(),
-    pickScene:{objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
+    pickScene:{generation:f.scene.generation,objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
@@ -601,6 +601,24 @@ for(const delayed of [false,true]){
  });
 }
 
+for(const redo of [false,true])for(const settle of [false,true]){
+ test('history restores a single target without changing the active ID, redo='+redo+', settled='+settle,async t=>{
+  const {app,reply,key,history,selection,position,errors}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  await app.editor.select(['front']);await app.editor.select(['back','front']);
+  if(redo){await app.editor.select(['front']);await app.editor.edits.undo();}
+  assert.deepEqual(selection(),['back','front']);
+  await assert.rejects(app.editor.select(['missing']),/absent scene item/);
+  history(redo);
+  if(settle)await delivered();
+  key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[2,0,1]);
+  assert.deepEqual(position(),[0,0,0]);assert.deepEqual(errors,[]);
+  assert.equal(app.editor.edits.state().redoCount,0);
+  await app.editor.edits.undo();assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[0,0,1]);
+ });
+}
+
 test('a later additive miss cannot resurrect a refusal retired by two queued Undo steps',async t=>{
  const undo=Promise.withResolvers(),{app,reply,key,click,history,position}=interactivePage(t,{undo});
  key('Escape');reply.resolve();await delivered();
@@ -614,9 +632,9 @@ test('a stale click cannot pass through a removed foreground object or hit a new
  const f=fixture();
  try{
   const objects=f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}));
-  assert.equal(pick(f,{pickScene:{objects:[objects[0]]}}).pickedId,'back');
+  assert.equal(pick(f,{pickScene:{generation:f.scene.generation,objects:[objects[0]]}}).pickedId,'back');
   f.hidden.add('front');
-  assert.throws(()=>pick(f,{pickScene:{objects}}),/no longer available/);
+  assert.throws(()=>pick(f,{pickScene:{generation:f.scene.generation,objects}}),/no longer available/);
   assert.deepEqual(f.scene.selection.ids,['back']);
  }finally{f.dispose();}
 });
@@ -627,7 +645,7 @@ test('a delayed pick uses the drawn world transform without editing the live hie
   const root=f.scene.find('front').object,parent=new THREE.Group();parent.add(root);
   const objects=f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}));
   parent.position.x=3;parent.scale.set(2,1,1);parent.updateMatrixWorld(true);
-  const live=root.matrixWorld.clone(),pickScene={objects};
+  const live=root.matrixWorld.clone(),pickScene={generation:f.scene.generation,objects};
   assert.equal(pick(f,{pickScene}).pickedId,'front');
   assert.deepEqual(root.matrixWorld,live);assert.equal(parent.position.x,3);
   assert.equal(pick(f).pickedId,'back');

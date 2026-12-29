@@ -16,7 +16,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  let pendingPose=null,barrier=null,pendingView=null,sceneGeneration=0;
  // A scene update supplies bounds. Only a choice can say whether the
  // user obtained the target they asked for.
- let projection=null,lastChoice=null,activeTarget={id:null};
+ let projection=null,lastChoice=null,activeTarget={activeId:null,ids:[]};
  function trackProjection(done){
   projection=done;
   const clear=()=>{if(projection===done)projection=null;};
@@ -160,10 +160,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function render(ui){
   if(closed)return;
   const objects=ui?.objects??[],selection=ui?.selection??{ids:[],activeId:null};
-  // Restoring Back and then Front gives Front a new turn as the target.
-  // Already queued gestures must not inherit a refusal from its previous turn.
-  if(activeTarget.id!==selection.activeId){
-   activeTarget={id:selection.activeId};
+  // History can restore a different selection with the same active object.
+  // Keep the refusal only while the full selection is unchanged.
+  if(activeTarget.activeId!==selection.activeId||activeTarget.ids.length!==selection.ids.length||
+   selection.ids.some((id,i)=>activeTarget.ids[i]!==id)){
+   activeTarget={activeId:selection.activeId,ids:[...selection.ids]};
    if(lastChoice?.refused)lastChoice=null;
   }
   if(empty)empty.style.display=objects.length?'none':'';

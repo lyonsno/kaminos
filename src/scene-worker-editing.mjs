@@ -22,6 +22,10 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    insideCommit=true;try{return run();}finally{insideCommit=false;}
   });
   lastReceipt=receipt;
+  // Ordered operations consume the foreground receipt here. Forward each
+  // draw as it happens, even when another commit or preparation follows.
+  const draw=receipt.foregroundReceipt?.result;
+  if(draw?.sceneDrawn)context.report({sceneDraw:draw,domainGuide:receipt.ui?.domainGuide});
   return receipt.value;
  }
  const write=run=>context&&!insideCommit?commit(run):run();

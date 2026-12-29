@@ -84,14 +84,18 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   const next=mergeSceneWorkerUi(state.ui,ui);applyUi(copy(ui),meta);state.ui=next;
   if(ui.camera!=null)invalidateView();
  }
- function progress(event){
+ function progress(event,generation){
   epochChanged();
+  recordEdit(event.value?.sceneDraw,event.value,generation);
   try{project(event.value?.ui,{kind:'progress',requestId:event.requestId,epoch:event.epoch});observe(onProgress,event);}
   catch(error){projectionError=error;fail(error);}
  }
+ function recordEdit(draw,ui,generation){
+  if(draw?.sceneDrawn===true&&drawnView&&generation===viewGeneration)recordDraw(drawnView.camera,draw,ui);
+ }
  function recordDraw(camera,result,ui){
   const objects=result.pickObjects??drawnView?.pickScene?.objects;
-  drawnView={camera,viewGeneration,pickScene:objects?{objects,domainGuide:ui?.domainGuide}:undefined};
+  drawnView={camera:result.drawnCamera??camera,viewGeneration,pickScene:objects?{generation:result.sceneGeneration,objects,domainGuide:ui?.domainGuide}:undefined};
  }
  function track(handle,kind,operation){
   const generation=viewGeneration;
@@ -100,8 +104,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    if(result.output?.applied===true&&['scene.applyDocument','scene.loadFile','scene.openSaved'].includes(operation))invalidateView();
    try{project(result.output?.ui??result.output?.value?.ui??result.output?.result?.ui,{kind,requestId:handle.requestId,epoch:result.epoch});}
    catch(error){error.workerResult=result;fail(error);throw error;}
-   const edit=result.output?.foregroundReceipt?.result;
-   if(edit?.sceneDrawn===true&&drawnView&&generation===viewGeneration)recordDraw(drawnView.camera,edit,result.output.ui);
+   recordEdit(result.output?.foregroundReceipt?.result,result.output?.ui,generation);
    return result;
   }).finally(()=>pending.delete(handle.requestId));
   // The owner may observe later; keep transport failures from becoming global
@@ -161,8 +164,8 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  function request(operation,payload=null,options={}){
   if(!client||!state.initialized||!['active','held'].includes(state.phase))throw Error('Worker page is not initialized for commands');
   if(operation==='scene.pick'&&payload?.viewGeneration!=null&&payload.viewGeneration!==viewGeneration)throw Error('The clicked scene was replaced');
-  const observer=options.onProgress;
-  return track(client.request(operation,payload,{...options,onProgress:event=>{progress(event);observer?.(event);}}),'command',operation);
+  const observer=options.onProgress,generation=viewGeneration;
+  return track(client.request(operation,payload,{...options,onProgress:event=>{progress(event,generation);observer?.(event);}}),'command',operation);
  }
  function recoverDevice(){
   if(recovering)return recovering;

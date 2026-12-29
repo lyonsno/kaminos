@@ -53,12 +53,14 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
   let acquireDevice,createHost,createVolume,recovery,playback=null;
   let retiring=false,held=false,recoveredUi=null,pickObjects;
-  let appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
+  let appliedCamera=payload.camera,appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
   const surfaceState={active:false,transparent:false};
   const viewport=()=>appliedViewport;
   function applyFrameInputs(input,context){
    if(Object.hasOwn(input,'flameControls'))throw Error('authored flame settings require the flame.controls command');
    view.apply(input,context);
+   // An edit can be the first draw through this camera if the frame skips.
+   if(input.camera)appliedCamera=input.camera;
    return sceneResources.applyFrameInputs(input,context);
   }
   function applyFlameControls(input,context){
@@ -177,9 +179,9 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
       const result=sceneFrames.runForegroundFrame(run);
       if(!result.sceneDrawn||!sceneResources.ordinary?.workingScene)return result;
       const next=drawnPickObjects(sceneResources.ordinary,pickObjects);
-      if(next===pickObjects&&!result.needPickObjects)return result;
+      const changed=next!==pickObjects||result.needPickObjects;
       pickObjects=next;
-      return {...result,pickObjects};
+      return {...result,drawnCamera:appliedCamera,sceneGeneration:sceneResources.ordinary.workingScene.generation,...(changed?{pickObjects}:{})};
      }
     };
     createHost=()=>createAppGpuHost({sharedGpu:shared,host,kit,frameOwner:()=>frames});

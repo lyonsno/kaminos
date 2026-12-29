@@ -53,6 +53,8 @@ export function pickSceneWorkerObject({THREE,ordinary,input,domainGuide=()=>null
  const {ndc,viewport,camera:cameraSnapshot}=input??{};
  if(!ndc||![ndc.x,ndc.y].every(value=>Number.isFinite(value)&&Math.abs(value)<=1)
   ||!viewport||![viewport.width,viewport.height].every(value=>Number.isFinite(value)&&value>0))throw Error('Picking requires finite canvas coordinates and a positive CSS extent');
+ // A document can finish loading ahead of a queued click and reuse its IDs.
+ if(input.pickScene&&input.pickScene.generation!==ordinary.workingScene.generation)throw Error('The clicked scene was replaced');
  const camera=ordinary.camera.clone();applySceneWorkerCameraSnapshot(camera,cameraSnapshot);
  const drawn=input.pickScene&&new Map(input.pickScene.objects.map(row=>[row.id,row]));
  const rows=ordinary.workingScene.objects.filter(row=>(!drawn||drawn.has(row.id))&&ordinary.visible(row.id)&&row.object.visible);

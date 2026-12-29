@@ -2,6 +2,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
+import {createSceneLifecycle} from '../src/scene-lifecycle.mjs';
+import {createWorkingScene} from '../src/working-scene.mjs';
+import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
+import {captureSceneWorkerCamera,createSceneWorkerPage} from '../src/scene-worker-page.mjs';
 import {createSceneRenderObjects} from '../src/scene-render-bootstrap.mjs';
 import {createSceneWorkerClient,installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
 import * as realKit from '../webgpu-inference-kit/src/core.js';
@@ -36,6 +40,95 @@ function fixture({failInitialize=false,failCleanup=false}={}){
  const payload={sceneCanvas:{},volumeCanvas:{getContext(){}},viewport:{width:32,height:32,pixelRatio:1},flameControls:{resolution:16}};
  return {options,payload,context,calls,device,sceneResources,objects:()=>objects,volumeOptions:()=>volumeOptions};
 }
+// Use the real ordered edit, foreground mutation and page transport together.
+// Rendering is controlled here so a skipped frame and a later edit draw can
+// be distinguished without GPU or browser scheduling.
+async function drawnScene(t){
+ const f=fixture(),scene=createWorkingScene(),camera=new THREE.PerspectiveCamera(50,1,.1,100),target=new THREE.Vector3();
+ camera.position.z=5;camera.updateProjectionMatrix();
+ for(const [id,z] of [['back',0],['front',1]]){
+  const object=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());
+  object.position.z=z;object.updateMatrixWorld();scene.put({id,object,type:'glb'});
+  t.after(()=>{object.geometry.dispose();object.material.dispose();});
+ }
+ const ordinary={workingScene:scene,get camera(){return f.objects().camera;},visible:()=>true,readBounds:()=>null,
+  materials:{read:()=>({}),check:x=>x,document:()=>({}),slots:()=>[]},
+  authored:{membership:{attachHistory(){},clearHistoryTargets(){}},snapshot:()=>({selection:scene.selection,objects:scene.objects.map(({id,object})=>({id,x:object.position.x}))})}};
+ const authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true});
+ let drawn=true,next;
+ const lifecycle=createSceneLifecycle({scene,roots:{detach(){},dispose(){}}});
+ const commands={...authoring.asyncCommands,async 'scene.applyDocument'({saved,reject},ctx){
+  if(reject)throw Error('invalid document');
+  const rows=scene.objects.map(row=>({...row,object:row.object.clone()}));
+  await lifecycle.clear();scene.replaceObjects(rows);
+  const front=scene.find('front').object;front.position.x=3;front.updateMatrixWorld();
+  authoring.commands['scene.select']({ids:['back']},ctx);authoring.clear();
+  return {applied:true,ui:{...authoring.projection(),...(saved?{camera:captureSceneWorkerCamera(camera,target)}:{})}};
+ }};
+ Object.assign(f.sceneResources,{ordinary,commands,foregroundCommands:authoring.commands});
+ f.sceneResources.frames.runForegroundFrame=run=>({...run(),sceneDrawn:drawn});
+ const {port1,port2}=new MessageChannel(),make=factory(f.options);
+ const host=installSceneWorkerHost({port:port2,createRuntime:input=>make({...input,payload:{...input.payload,sceneCanvas:f.payload.sceneCanvas,volumeCanvas:f.payload.volumeCanvas}})});
+ port1.terminate=()=>{};
+ const canvas=()=>({transferControlToOffscreen:()=>new ArrayBuffer(8)});
+ const page=createSceneWorkerPage({entryUrl:'/worker',createWorker:()=>port1,sceneCanvas:canvas(),volumeCanvas:canvas(),
+  readViewport:()=>f.payload.viewport,readCamera:()=>captureSceneWorkerCamera(camera,target),readFlameControls:()=>f.payload.flameControls,
+  requestAnimationFrame:fn=>{next=fn;return 1;},cancelAnimationFrame:()=>{}});
+ t.after(()=>{page.disconnect();host.disconnect();port1.close();port2.close();});
+ await page.start();
+ const send=async(name,input)=>(await page.request(name,input).completion).output;
+ async function draw(x=0,render=true){
+  drawn=render;camera.position.x=target.x=x;camera.lookAt(target);
+  next();await send('scene.editorState');drawn=true;
+  assert.equal(page.read().lastFrame.output.result.sceneDrawn,render);
+ }
+ const pick=async()=> (await send('scene.pick',{...page.readDrawnView(),ndc:{x:0,y:0},viewport:f.payload.viewport,extend:false})).value.pickedId;
+ await draw();
+ return {scene,draw,pick,send,page};
+}
+
+test('Undo and Redo drawings reach the click before and after subsequent unchanged frames',async t=>{
+ const {draw,pick,send,page,scene}=await drawnScene(t);
+ assert.equal(await pick(),'front');
+ await send('scene.transformComponent',{id:'front',field:'position.x',value:3});
+ const x=()=>page.readDrawnView().pickScene.objects.find(row=>row.id==='front').world[12];
+ assert.equal(x(),3);
+ await send('scene.undo');assert.equal(scene.find('front').object.position.x,0);
+ const restored=x();await draw();await draw();
+ assert.equal(await pick(),'front');assert.equal(restored,0);
+ await send('scene.redo');assert.equal(x(),3);assert.equal(await pick(),'back');
+ await page.retire();
+});
+
+test('a foreground edit drawing after a skipped frame supplies its actual camera',async t=>{
+ const {draw,pick,send,page}=await drawnScene(t);
+ await draw(3,false);assert.equal(page.readDrawnView().camera.position[0],0);
+ await send('scene.transformComponent',{id:'front',field:'position.x',value:3});
+ assert.equal(await pick(),'front');
+ assert.equal(page.readDrawnView().camera.position[0],3);
+ await page.retire();
+});
+
+for(const saved of [true,false]){
+ test('a click queued after load cannot select reused IDs from the old drawing, saved camera='+saved,async t=>{
+  const {page,scene,send,pick,draw}=await drawnScene(t);
+  const replacement=send('scene.applyDocument',{saved});
+  const stale=pick();
+  await replacement;
+  await assert.rejects(stale,/clicked scene was replaced/);
+  assert.deepEqual(scene.selection.ids,['back']);assert.equal(page.read().ui.history.undoCount,0);
+  await draw();assert.equal(await pick(),'back');
+  await page.retire();
+ });
+}
+
+test('a rejected document leaves the queued click on the unchanged drawing',async t=>{
+ const {page,send,pick}=await drawnScene(t);
+ const failure=assert.rejects(send('scene.applyDocument',{reject:true}),/invalid document/);
+ const click=pick();await failure;assert.equal(await click,'front');
+ await page.retire();
+});
+
 test('foreground edit receipts carry the transforms from the synchronous draw',async()=>{
  const f=fixture(),root=new THREE.Group();
  f.sceneResources.ordinary={workingScene:{objects:[{id:'cube',object:root}],selection:{ids:[]}},visible:()=>true};
