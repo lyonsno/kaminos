@@ -1,11 +1,12 @@
-import {Mesh,Plane,Raycaster,Vector2,Vector3} from '../lib/three.webgpu.js';
+import {Matrix4,Mesh,Plane,Raycaster,Vector2,Vector3} from '../lib/three.webgpu.js';
 import {invalidateNavigationGeometry} from '../scene-navigation.mjs';
 import {createSheet} from './coating-peel/hand-sheet.mjs';
 import {createHandMesh} from './coating-peel/hand-mesh.mjs';
+import {createGripGuide} from './coating-peel/hand-grips.mjs';
 
 const id='enamel-hand-peel',title='Hand-peel weathered enamel';
 const initialView={position:[.20,2.25,1.93],target:[0,.01,.04],fov:43};
-const hint='Drag a lifted enamel edge to peel. Release to take away a free piece.';
+const hint=shown=>shown?'Drag a gold edge to peel. Free pieces come away on release.':'Drag a loose edge to peel. Free pieces come away on release.';
 const pack=flags=>btoa(String.fromCharCode(...flags.reduce((bytes,flag,i)=>{
   if(flag)bytes[i>>3]|=1<<(i%8);return bytes;
 },new Uint8Array(Math.ceil(flags.length/8)))));
@@ -32,16 +33,31 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   const display=createHandMesh(sheet),session=await host.scene.open(),{camera,renderer}=host.scene.rendering();
   const canvas=renderer.domElement,ray=new Raycaster(),abort=new AbortController();
   const asset=await session.attach(display.root,{owned:true,metadata:{label:display.root.name,source:'experiment:enamel-hand-peel'}});
-  session.setView(inputs.view??initialView);
-  const read=()=>({objectId:asset.id,held:sheet.held,removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
+  const guide=createGripGuide(sheet,display);
+  await session.attach(guide.mesh,{owned:true,presentation:true});
+  let enabled=true,toggle,hovered=null,pointer=null;
+  const sync=()=>guide.sync(enabled&&sheet.held===null);
+  session.setView(inputs.view??initialView);sync();
+  const read=()=>({objectId:asset.id,held:sheet.held,grips:{enabled,visible:guide.mesh.visible,hovered},removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
     loose:sheet.cells.filter(c=>!c.bonded&&!c.removed).length,tears:sheet.seams.filter(e=>e.broken).length,view:session.readView()});
   const snapshotInputs=()=>{
     if(sheet.held!==null)throw Error('Release the enamel edge before switching panels.');
     return {damage:damage(sheet),view:session.readView()};
   };
-  function update(){display.update(sheet);session.redraw();}
+  function showGrips(value){
+    if(status?.textContent===hint(enabled))status.textContent=hint(!!value);
+    enabled=!!value;sync();
+    if(toggle)toggle.textContent=enabled?'Hide grips':'Show grips';
+    session.redraw();return enabled;
+  }
+  function update(){
+    display.update(sheet);
+    if(sheet.held===null){guide.rebuild(sheet);sync();}
+    session.redraw();
+  }
   function grab(i){
     if(!sheet.grab(i))return false;
+    clearHover();sync();session.redraw();
     path=[];if(status)status.textContent='Pull sideways or back across the sheet.';return true;
   }
   function pull(d){sheet.pull(d);path.push([...d]);update();}
@@ -55,8 +71,8 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   function reset(){
     host.controls?.beforeFreshSpecimen?.(id);
     if(gesture)finishPointer();
-    sheet=createSheet();path=[];lastTaken=0;update();void invalidateNavigationGeometry(display.root);updateInputs(snapshotInputs());
-    record({kind:'enamel.reset'});if(status)status.textContent=hint;return read();
+    clearHover();sheet=createSheet();path=[];lastTaken=0;update();void invalidateNavigationGeometry(display.root);updateInputs(snapshotInputs());
+    record({kind:'enamel.reset'});if(status)status.textContent=hint(enabled);return read();
   }
   function pick(event){
     const rect=canvas.getBoundingClientRect();
@@ -67,14 +83,9 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     const hits=[];
     for(const m of [display.top,display.back,display.rim,display.oxide,display.steel])Mesh.prototype.raycast.call(m,ray,hits);
     const h=hits.sort((a,b)=>a.distance-b.distance)[0];if(!h||h.object===display.oxide||h.object===display.steel)return null;
-    const c=sheet.cells[(h.object===display.rim?display.rimIds:display.faceIds)[h.faceIndex]];
-    if(!c)return null;
-    if(sheet.canGrab(c))return {id:c.id,point:h.point};
-    // Give the thin physical lip a little purchase from the upper face.
-    if(c.bonded)return null;
-    const x=h.uv.x*2.06-1.03,z=h.uv.y*1.52-.76;
-    const i=sheet.nearestLip(x,z);
-    return i>=0&&Math.hypot(sheet.cells[i].c.x-x,sheet.cells[i].c.z-z)<.066?{id:i,point:h.point}:null;
+    const id=(h.object===display.rim?display.rimIds:display.faceIds)[h.faceIndex];
+    const lip=guide.pick(id,h.uv);
+    return lip===null?null:{id:lip,point:h.point};
   }
   const oldCursor=canvas.style.cursor;
   const consume=e=>{e.preventDefault();e.stopImmediatePropagation();};
@@ -82,8 +93,36 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     const g=gesture;gesture=null;canvas.style.cursor=oldCursor;
     if(g&&canvas.hasPointerCapture(g.id))canvas.releasePointerCapture(g.id);
   }
+  function clearHover(){
+    pointer=null;
+    if(hovered===null)return;
+    hovered=null;guide.focus(null);canvas.style.cursor=oldCursor;session.redraw();
+  }
+  const view=new Matrix4(),previous=new Matrix4();
+  function refreshHover(){
+    pick(pointer);const h=hit();
+    if(!h&&hovered===null)return;
+    hovered=h?.id??null;
+    guide.focus(h&&display.root.worldToLocal(h.point));
+    canvas.style.cursor=h?'grab':oldCursor;session.redraw();
+  }
+  session.onFrame?.(()=>{
+    sync();
+    if(!pointer)return;
+    const rect=canvas.getBoundingClientRect();
+    view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(display.root.matrixWorld);
+    if(!view.equals(previous)||pointer.width!==rect.width||pointer.height!==rect.height||
+       pointer.left!==rect.left||pointer.top!==rect.top||pointer.visible!==display.root.visible){
+      previous.copy(view);
+      Object.assign(pointer,{width:rect.width,height:rect.height,left:rect.left,top:rect.top,visible:display.root.visible});
+      refreshHover();
+    }
+  });
+  const modified=e=>e.shiftKey||e.ctrlKey||e.metaKey||e.altKey;
   function down(e){
-    if(gesture||e.button!==0||e.isPrimary===false||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||e.target!==canvas)return;
+    if(gesture||sheet.held!==null)return;
+    clearHover();
+    if(e.button!==0||e.isPrimary===false||modified(e)||e.target!==canvas)return;
     pick(e);const h=hit();if(!h||!grab(h.id))return;
     const normal=camera.getWorldDirection(new Vector3());
     gesture={id:e.pointerId,plane:new Plane().setFromNormalAndCoplanarPoint(normal,h.point),origin:display.root.worldToLocal(h.point.clone())};
@@ -91,7 +130,9 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   }
   function move(e){
     if(!gesture){
-      if(e.target===canvas&&!e.buttons){pick(e);canvas.style.cursor=hit()?'grab':oldCursor;}
+      if(e.target!==canvas||e.buttons||modified(e)||sheet.held!==null)return clearHover();
+      pointer={clientX:e.clientX,clientY:e.clientY};
+      refreshHover();
       return;
     }
     if(gesture.id!==e.pointerId)return;
@@ -115,13 +156,20 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     display.root.localToWorld(p).project(camera);
     return {id:i,ndc:[p.x,p.y],material:[c.c.x,c.c.z]};
   }
-  return {read,snapshotInputs,operations:{grab,pull,release,reset,locate},mount({root,document}){
-    status=document.createElement('p');status.textContent=hint;status.setAttribute('role','status');
+  return {read,snapshotInputs,operations:{grab,pull,release,reset,locate,showGrips},mount({root,document}){
+    status=document.createElement('p');status.textContent=hint(enabled);status.setAttribute('role','status');
     const button=document.createElement('button');button.type='button';button.textContent='Fresh specimen';
     button.onclick=()=>{try{reset();}catch(error){status.textContent=error.message;}};
-    root.append(status,button);
+    toggle=document.createElement('button');toggle.type='button';
+    toggle.onclick=()=>showGrips(!enabled);
+    toggle.title='Gold marks the edges you can catch. Hover to see where the pull starts.';
+    toggle.style.marginRight='6px';
+    showGrips(enabled);
+    root.append(status,toggle,button);
+    canvas.addEventListener('pointerleave',clearHover,{signal:abort.signal});
+    document.addEventListener('keydown',e=>{if(modified(e))clearHover();},{signal:abort.signal});
     for(const [event,fn] of Object.entries({pointerdown:down,pointermove:move,pointerup:up,pointercancel:up,lostpointercapture:up})){
       document.addEventListener(event,fn,{capture:true,signal:abort.signal});
     }
-  },async dispose(){abort.abort();finishPointer();await session.dispose();}};
+  },async dispose(){abort.abort();clearHover();finishPointer();await session.dispose();}};
 }};

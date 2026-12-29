@@ -78,3 +78,72 @@ test('fresh specimen checkpoints a released tear before replacing it and respect
     assert.equal(study.read().removed,0);
   }finally{await study.dispose();}
 });
+
+test('Paint shows catchable edges as a separate guide, following the panel and the next tear',async()=>{
+  const {default:hand}=await import('../experiments/enamel-hand-peel.experiment.mjs');
+  const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+  const {Scene}=await import('../lib/three.webgpu.js');
+  const scene=new Scene();
+  let specimen,guide,tick;
+  const session={
+    attach(root,{presentation}){scene.add(root);if(presentation)guide=root;else specimen=root;return {id:root.uuid};},
+    setView(){},readView:()=>({fov:43}),redraw(){},dispose(){scene.clear();},onFrame(fn){tick=fn;},
+  };
+  const host={scene:{open:()=>session,rendering:()=>({renderer:{domElement:{style:{}}}})}};
+  const start=inputs=>hand.create({host,inputs,record(){},updateInputs(){}});
+  let study=await start();
+  try{
+    assert.ok(guide?.visible,'the first pull needs a visible hint before any pointer event');
+    assert.equal(guide.parent,scene);
+    assert.equal(guide.material.depthTest,true);
+    assert.equal(guide.material.depthWrite,false);
+    const outline=()=>Array.from(guide.geometry.attributes.position.array);
+    const initial=outline();
+    assert.ok(initial.length>0);
+    specimen.position.x=.25;specimen.rotation.y=.45;tick();scene.updateMatrixWorld();
+    assert.ok(guide.matrixWorld.equals(specimen.matrixWorld));
+    specimen.visible=false;tick();assert.equal(guide.visible,false);
+    specimen.visible=true;tick();assert.equal(guide.visible,true);
+    const first=study.snapshotInputs();
+    study.operations.showGrips(false);
+    assert.equal(guide.visible,false);
+    assert.deepEqual(study.snapshotInputs(),first);
+    study.operations.showGrips(true);
+    assert.ok(study.operations.grab(createSheet().nearestLip(0,.53)));
+    assert.equal(guide.visible,false);
+    study.operations.pull([-.63,.85,-.56]);study.operations.release();
+    assert.ok(guide.visible);
+    const worked=outline();
+    assert.notDeepEqual(worked,initial);
+    const inputs=study.snapshotInputs();
+    await study.dispose();study=await start(inputs);
+    assert.deepEqual(outline(),worked);
+    study.operations.reset();assert.deepEqual(outline(),initial);
+  }finally{await study.dispose();}
+});
+
+test('grips agree with direct facets and the partial loose area on either side of a tear',async()=>{
+  const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+  const {gripMap}=await import('../experiments/coating-peel/hand-grips.mjs');
+  const s=createSheet(),lip=s.nearestLip(0,.53);
+  for(const torn of [false,true]){
+    if(torn){s.grab(lip);s.pull([-.63,.85,-.56]);s.release();}
+    const map=gripMap(s);
+    let partial=0;
+    for(const c of s.cells){
+      const results=[c.c,...c.rest].map(({x,z})=>{
+        const picked=map.pick(c.id,{x:(x+1.03)/2.06,y:(z+.76)/1.52});
+        let expected=null;
+        if(s.canGrab(c))expected=c.id;
+        else if(!c.removed&&!c.bonded){
+          const other=s.cells[s.nearestLip(x,z)];
+          if(other&&Math.hypot(other.c.x-x,other.c.z-z)<.066)expected=other.id;
+        }
+        assert.equal(picked,expected,'material pick on facet '+c.id);
+        return picked;
+      });
+      if(results.includes(null)&&results.some(i=>i!==null))partial++;
+    }
+    assert.ok(partial>0,'the grab area cuts across loose triangles');
+  }
+});

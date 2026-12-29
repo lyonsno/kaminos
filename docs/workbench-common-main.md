@@ -51,6 +51,14 @@ domain-state or recording service, and state the continuation actually supported
 Choose flexibility that serves the next useful interaction; a generic framework
 is a separate investment.
 
+## Showing where a material can be pulled
+
+In Paint, open **Hand peel**. A gold seam marks each exposed lip you can catch. Move over it to see the starting point. **Hide grips** clears the guide for inspection and leaves the pull available. Release a strip and look for the next catch along the torn edge.
+
+For a new material, start with the author's grab test and the visible faces it applies to. In the [enamel example](../experiments/coating-peel/hand-grips.mjs), the same map supplies the pointer target and the extent of the guide, including the small area of loose paint behind a lip. The [experiment](../experiments/enamel-hand-peel.experiment.mjs) attaches the guide as a separate, depth-tested presentation. It follows the specimen and clears during the pull. Rebuild it from the material returned by release or restore. Check a first grab, a miss on the backing and another grab after a tear and reload.
+
+Decide what the hand leaves behind with the material author. The current enamel solver removes a detached piece and relaxes attached paint from its rest shape. To keep a peel where it lands, the material needs to retain its released pose, torn connections and detached pieces, and expose removal or reseating as deliberate operations. The bench should save and restore that state through the experiment inputs. Cursor position and guide visibility belong to the view.
+
 ## Authored water source controls
 
 Select the water emitter to edit its pose, flow, aperture and launch speed in
