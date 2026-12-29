@@ -244,7 +244,8 @@ test('opaque foreground and clipped enamel cannot take a pull, including at the 
       }
       cover.visible=true;scene.updateMatrixWorld(true);miss('covered');
       cover.visible=false;camera.far=2;camera.updateProjectionMatrix();miss('beyond the far plane');
-      camera.far=100;camera.updateProjectionMatrix();
+      camera.far=100;camera.near=4;camera.updateProjectionMatrix();miss('behind the near plane');
+      camera.near=.01;camera.updateProjectionMatrix();
       study.operations.showGrips(!worked);
       send('pointermove',p);const lip=study.read().grips.hovered;assert.notEqual(lip,null);
       frames.tick(0);cover.visible=true;frames.tick(16);
@@ -266,11 +267,18 @@ test('a fixed pointer loses and regains its grip across a suspended panel',async
     const lip=study.read().grips.hovered;assert.notEqual(lip,null);
     scene.remove(root);frames.tick(16);
     assert.equal(study.read().grips.hovered,null);assert.equal(canvas.style.cursor,'default');
-    assert.equal(send('pointerdown',p),false);
-    send('pointermove',p);frames.tick(32);
-    scene.add(root);frames.tick(48);
+    scene.add(root);frames.tick(32);
     assert.equal(study.read().grips.hovered,lip);assert.equal(canvas.style.cursor,'grab');
+    scene.remove(root);frames.tick(48);
+    assert.equal(send('pointerdown',p),false);assert.equal(send('pointerup',p),false);
+    assert.equal(study.read().grips.hovered,null);
+    scene.add(root);frames.tick(64);
+    assert.equal(study.read().grips.hovered,lip,'restore after a rejected click');
+    assert.equal(canvas.style.cursor,'grab');
     assert.ok(send('pointerdown',p));assert.equal(study.read().held,lip);send('pointerup',p);
+    frames.tick(80);
+    assert.equal(study.read().grips.hovered,lip,'the same lip is still catchable after a click');
+    assert.equal(canvas.style.cursor,'grab');
   }finally{await study.dispose();}
 });
 

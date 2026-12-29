@@ -188,9 +188,16 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     pull(d.toArray());
   }
   function up(e){
-    if(!gesture||gesture.id!==e.pointerId)return;
-    if(e.type==='pointerup')move(e);
-    consume(e);finishPointer();release();
+    if(gesture){
+      if(gesture.id!==e.pointerId)return;
+      if(e.type==='pointerup')move(e);
+      consume(e);finishPointer();release();
+    }
+    // A stationary click need not send another move, even if the panel
+    // was suspended during the click. Capture can also end off the canvas.
+    if(e.type!=='pointerup'||e.target!==canvas||e.button!==0||e.isPrimary===false||e.pointerType==='touch')return;
+    const {left,top,width,height}=canvas.getBoundingClientRect();
+    if(e.clientX>=left&&e.clientX<left+width&&e.clientY>=top&&e.clientY<top+height)move(e);
   }
   function locate({x=0,z=.55}={}){
     const i=sheet.nearestLip(x,z);if(i<0)return null;
