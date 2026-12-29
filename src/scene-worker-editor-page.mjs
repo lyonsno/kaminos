@@ -14,9 +14,9 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
  let pendingPose=null,barrier=null,pendingView=null,sceneGeneration=0;
- // A frame depends on the last submitted edit. Only a deferred frame or
- // a confirmed placement awaiting its pose holds up subsequent commands.
- let projection=null;
+ // A scene update supplies bounds. Only a choice can say whether the
+ // user obtained the target they asked for.
+ let projection=null,lastChoice=null;
  function trackProjection(done){
   projection=done;
   const clear=()=>{if(projection===done)projection=null;};
@@ -27,11 +27,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   const done=send(name,input,options);
   return options?.readOnly?done:trackProjection(done);
  }
- const send=async(name,input,{gesture=false,readOnly=false}={})=>{
+ const send=async(name,input,{gesture=false,readOnly=false,after=barrier}={})=>{
   const generation=sceneGeneration;
   // The original caller handles a rejected choice. Later commands only
   // depend on it having finished.
-  if(barrier)await barrier.done.catch(()=>{});
+  if(after)await after.done.catch(()=>{});
   if(closed||generation!==sceneGeneration)throw Error('Scene editor is closed');
   if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
   let request;
@@ -62,17 +62,18 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   catch(error){report(prefix+(error.mutationApplied===true?'Change applied; ':'')+error.message);render(readUi());}
  }
  function listen(target,type,fn,options){target?.addEventListener(type,fn,options);stops.push(()=>target?.removeEventListener(type,fn,options));}
- // Each choice or deferred frame supplies a pose for the next gesture.
- // A confirmed gesture retains that pose when a later choice arrives.
+ // A shortcut belongs to the most recent choice, frame or history step.
+ // Confirmation pins it there even if the user makes another choice.
  function expectPose(request){
-  const generation=sceneGeneration;
+  const generation=sceneGeneration,choice=lastChoice;
   pendingPose?.placement?.cancel();
   const pose={};
   pendingPose=pose;
   pose.done=trackProjection((async()=>{
    try{
     const result=await request;
-    if(result&&!closed&&generation===sceneGeneration){
+    if(choice)await choice.settled;
+    if(result&&targetAvailable(choice)&&!closed&&generation===sceneGeneration){
      // The selection already succeeded. A later placement can fail on
      // its own, for example Duplicate on a multi-selection.
      try{pose.placement?.accept();}catch(error){report(error.message);}
@@ -86,38 +87,53 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   })());
   return pose;
  }
+ // A rejection leaves the old selection visible. Preserve that outcome
+ // through unrelated updates, but allow Undo to restore another target.
+ function targetAvailable(choice){
+  return !choice?.rejectedId||choice.rejectedId!==readUi()?.selection?.activeId;
+ }
  function choose(name,readInput){
-  const {done}=expectPose(send(name,readInput));
+  const request=send(name,readInput),choice={};
+  lastChoice=choice;
+  choice.settled=request.then(Boolean,()=>false).then(accepted=>{
+   if(!accepted)choice.rejectedId=readUi()?.selection?.activeId;
+   if(accepted&&lastChoice===choice)lastChoice=null;
+  });
+  const {done}=expectPose(request);
   if(name==='scene.select')return done;
   return run(()=>done,name==='scene.pick'?'Selection: ':'');
  }
- // Only a frame waiting for authored bounds delays the camera. Preserve
- // navigation and snapshots in input order, including a pick before a zoom.
+ // History both consumes and supplies a pose. A later G must start from
+ // the replayed state, including when Undo changes the selected object.
+ function replay(name){
+  const request=send(name,undefined,{after:pendingPose??barrier});
+  barrier=expectPose(request);
+  return barrier.done;
+ }
+ // Only a frame waiting for authored bounds delays navigation. A physical
+ // click captures the drawn camera separately at pointer release.
  function withView(action){
   if(pendingView)pendingView.push(action);
   else action();
  }
  function withSceneBounds(frame){
-  const edit=projection,priorPose=pendingPose??barrier,generation=sceneGeneration;
+  const edit=projection,choice=lastChoice,generation=sceneGeneration;
   if(!edit&&!readPlacement()?.settled())return frame();
   const actions=[];
   pendingView=actions;
   async function apply(){
    // A frame ends the interval in which a shortcut can attach to the
    // previous choice. Only a placement confirmed before F can start here.
+   if(choice)await choice.settled;
    let accepted=true;
-   if(edit){
-    try{
-     const result=await edit;
-     if(edit===priorPose?.done&&!result)accepted=false;
-    }catch{accepted=false;} // The original command reports the error.
-   }
+   try{if(edit)await edit;}
+   catch{accepted=false;} // The original command reports the error.
    if(closed||generation!==sceneGeneration)return false;
    const settlement=readPlacement()?.settled();
    if(settlement)await settlement;
    if(closed||generation!==sceneGeneration)return false;
    if(pendingView===actions)pendingView=null;
-   if(accepted)frame();
+   if(accepted&&targetAvailable(choice))frame();
    for(const action of actions)action();
    return accepted;
   }
@@ -129,7 +145,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  // A held or retired page may return with a different worker. Discard
  // its pending input and invalidate commands still waiting to be sent.
  function clearInteraction(){
-  sceneGeneration++;projection=pendingView=null;
+  sceneGeneration++;lastChoice=projection=pendingView=null;
   pendingPose?.placement?.cancel();barrier?.placement?.cancel();
   pendingPose=barrier=null;
  }
@@ -139,6 +155,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function render(ui){
   if(closed)return;
   const objects=ui?.objects??[],selection=ui?.selection??{ids:[],activeId:null};
+  if(lastChoice?.rejectedId&&targetAvailable(lastChoice))lastChoice=null;
   if(empty)empty.style.display=objects.length?'none':'';
   if(objectRows!==objects){
    objectRows=objects;byId=new Map(objects.map(row=>[row.id,row]));
@@ -226,22 +243,25 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
-  if((pendingPose||barrier)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+  if((pendingPose||barrier||lastChoice?.rejectedId)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
    const key=event.key.toLowerCase();
    const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
    if((scope&&['g','r','s'].includes(key))||(event.shiftKey&&key==='d')){
     event.preventDefault();event.stopImmediatePropagation();
     // A second shortcut alone cannot displace a confirmed gesture.
-    const choice=pendingPose;
-    if(!choice)return;
-    choice.placement=readPlacement()?.startAfterChoice(key,()=>{
-     barrier=choice;
+    const pose=pendingPose;
+    if(!pose){
+     if(lastChoice?.rejectedId)report('Select an object before starting placement');
+     return;
+    }
+    pose.placement=readPlacement()?.startAfterChoice(key,()=>{
+     barrier=pose;
      pendingPose=null;
     });
     return;
    }
   }
-  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>call(event.shiftKey?'scene.redo':'scene.undo'));}
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();void run(()=>replay(event.shiftKey?'scene.redo':'scene.undo'));}
   else if(!event.metaKey&&!event.ctrlKey&&['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();void selection.remove();}
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
@@ -251,6 +271,6 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
   async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>choose('scene.select',{ids,activeId:ids.at(-1)??null}),
-  edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>call('scene.undo')),redo:()=>run(()=>call('scene.redo'))}),
+  edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>replay('scene.undo')),redo:()=>run(()=>replay('scene.redo'))}),
   dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;clearInteraction();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
 }

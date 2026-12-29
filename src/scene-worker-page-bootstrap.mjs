@@ -120,7 +120,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
  if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
  placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,withView,report});
- pointerSelection=installSceneWorkerPointerSelection({canvases,page,withView,pick:editor?.pick,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
+ pointerSelection=installSceneWorkerPointerSelection({canvases,page,pick:editor?.pick,report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
  function detach(){if(closed)return;closed=true;recoveryButton?.removeEventListener('click',recover);placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}

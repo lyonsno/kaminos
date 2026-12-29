@@ -57,6 +57,10 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  now=()=>performance.now(),timeOrigin=globalThis.performance?.timeOrigin,sessionId}={}){
  if([readViewport,readCamera,readFlameControls,createWorker,raf,caf].some(value=>typeof value!=='function'))throw Error('Worker page requires input readers and scheduling callbacks');
  const canvases={scene:sceneCanvas,volume:volumeCanvas,...(telemetryCanvas?{telemetry:telemetryCanvas}:{})};
+ // The page camera can run ahead of the canvas. Keep the snapshot that
+ // accompanied the last confirmed scene draw, including its projection.
+ let drawnCamera=null,viewGeneration=0;
+ function invalidateView(){drawnCamera=null;viewGeneration++;}
  let deviceEpoch=0,recovering=null;
  let worker=null,client=null,startPromise=null,retirePromise=null,rafId=null,pendingFrame=null,epoch=null,projectionError=null;
  const pending=new Map(),listeners=[];
@@ -64,7 +68,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  function detach(){for(const [type,callback] of listeners)worker?.removeEventListener(type,callback);listeners.length=0;}
  const state={phase:'new',firstDraw:null,deviceRecoveryPending:false,initialized:false,entryUrl,initializations:0,frameRequests:0,frameCompletions:0,error:null,lastFrame:null,ui:null,observerErrors:[]};
  function observe(callback,...args){try{callback(...args);}catch(error){state.observerErrors.push(String(error?.message??error));}}
- const phase=value=>{state.phase=value;observe(onPhase,value);};
+ const phase=value=>{if(value!=='active')invalidateView();state.phase=value;observe(onPhase,value);};
  function stopFrames(){if(rafId!==null){caf(rafId);rafId=null;}}
  function fail(error){state.error=String(error?.message??error);if(!['retiring','closed','retired'].includes(state.phase))phase('held');stopFrames();observe(onError,error);}
  function epochChanged(){
@@ -78,6 +82,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   if(ui==null)return;
   if(typeof ui!=='object'||Array.isArray(ui))throw Error('Worker UI projection must be an object');
   const next=mergeSceneWorkerUi(state.ui,ui);applyUi(copy(ui),meta);state.ui=next;
+  if(ui.camera!=null)invalidateView();
  }
  function progress(event){
   epochChanged();
@@ -104,13 +109,16 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    beforeFrame();
    if(pendingFrame)return;
    const stamp=now();if(!Number.isFinite(stamp)||!Number.isFinite(timeOrigin))throw Error('Worker page frame clock must be finite');
+   const generation=viewGeneration;
    const input={now:stamp,timeOrigin,viewport:viewport(readViewport()),camera:copy(readCamera())};
    const handle=track(client.request('frame',input),'frame');pendingFrame=handle;state.frameRequests++;
    handle.completion.then(result=>{
     state.lastFrame=result;state.frameCompletions++;
     // A successful request can skip rendering while lighting is held. Only
     // record a confirmed scene draw. This does not time GPU presentation.
-    if(!state.firstDraw&&state.phase==='active'&&result.output?.result?.sceneDrawn===true){
+    if(generation!==viewGeneration||state.phase!=='active'||result.output?.result?.sceneDrawn!==true)return;
+    drawnCamera=input.camera;
+    if(!state.firstDraw){
      state.firstDraw=Object.freeze({requestedAt:stamp,completedAt:now(),attempts:state.frameRequests});
      observe(onFirstDraw,state.firstDraw);
     }
@@ -170,6 +178,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   retirePromise.catch(()=>{});return retirePromise;
  }
  return Object.freeze({start,request,retire,recoverDevice,
+  readDrawnCamera:()=>copy(drawnCamera),
   holdFrames(reason='Worker frame requests held'){if(['retiring','retired','closed'].includes(state.phase))return;stopFrames();state.error=reason;phase('held');},
   resumeFrames(){if(!client||client.read().closed||!state.initialized||state.phase!=='held')throw Error('Worker page cannot resume frame requests');state.error=null;phase('active');schedule();},
   disconnect(){stopFrames();client?.disconnect();detach();phase('closed');},

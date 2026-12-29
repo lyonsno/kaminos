@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
+import {installSceneWorkerPointerSelection} from '../src/scene-worker-pointer-selection.mjs';
 import {MessageChannel} from 'node:worker_threads';
 import * as THREE from '../lib/three.webgpu.js';
 import {installSceneWorkerHost} from '../src/scene-worker-handoff.mjs';
@@ -152,6 +153,50 @@ test('Retry GPU resumes the same worker only after confirmed replacement',async 
  await f.page.recoverDevice();await f.step();
  assert.equal(f.page.read().phase,'active');assert.equal(f.page.read().initializations,1);
  assert.deepEqual(f.page.read().ui.objects,[{id:'edited'}]);assert.equal(f.frames.length,1);
+ await f.page.retire();
+});
+
+// Exercise the actual release listener while frame and input cameras diverge.
+function clickCamera(t,page){
+ const canvas=new EventTarget();
+ canvas.getBoundingClientRect=()=>({left:0,top:0,width:32,height:24});
+ let picked;
+ const selection=installSceneWorkerPointerSelection({canvases:{scene:canvas},page,
+  pick:async input=>{picked=input.camera;}});
+ t.after(()=>selection.dispose());
+ return ()=>{
+  picked=null;
+  for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(Object.assign(new Event(type),{clientX:16,clientY:12,button:0,pointerId:1}));
+  return picked;
+ };
+}
+
+test('picking follows the camera of completed draws across skipped frames and holds',async t=>{
+ let sceneDrawn=true;
+ const held=gate(),f=await fixture(t,{holdFrame:held,frameResult:()=>({result:{sceneDrawn}})});
+ await f.page.start();await f.step();
+ const click=clickCamera(t,f.page);
+ f.setX(7);held.resolve();await tick();await tick();
+ assert.equal(f.frames[0].camera.value,1);
+ assert.deepEqual(click(),{value:1});
+ sceneDrawn=false;await f.step();
+ assert.equal(f.frames.at(-1).camera.value,7);
+ assert.deepEqual(click(),{value:1});
+ sceneDrawn=true;await f.step();
+ const captured=click();assert.deepEqual(captured,{value:7});
+ f.setX(9);await f.step();assert.deepEqual(click(),{value:9});
+ assert.deepEqual(captured,{value:7});
+ f.page.holdFrames();f.page.resumeFrames();assert.equal(click(),null);
+ await f.page.retire();
+});
+
+test('a reply from before a hold cannot supply a camera after resume',async t=>{
+ const held=gate(),f=await fixture(t,{holdFrame:held,frameResult:()=>({result:{sceneDrawn:true}})});
+ await f.page.start();await f.step();
+ const click=clickCamera(t,f.page);
+ f.page.holdFrames();f.page.resumeFrames();held.resolve();await tick();await tick();
+ assert.equal(f.page.read().frameCompletions,1);assert.equal(click(),null);
+ f.setX(4);await f.step();assert.deepEqual(click(),{value:4});
  await f.page.retire();
 });
 

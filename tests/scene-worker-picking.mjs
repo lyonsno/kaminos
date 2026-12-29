@@ -22,7 +22,7 @@ function fixture(domainGuide=()=>null){
 
 // Delay delivery, not execution. Selection and undo still run against the
 // actual working scene while the page is displaying the previous selection.
-function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
+function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit}={}){
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
@@ -46,7 +46,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
  const prior={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
  let config,app;
- t.after(async()=>{reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
+ t.after(async()=>{commit?.resolve();reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
  app=mountSceneWorkerPage({document,window,THREE,frameBox,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
   report:message=>errors.push(message),
   createControls(camera){
@@ -55,13 +55,14 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
   },
   createPage(options){
    config=options;
-   return {read:()=>({phase:'active'}),retire(){},request(name,input){
+   return {read:()=>({phase:'active'}),readDrawnCamera:options.readCamera,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
      if(name==='scene.selectItem')await reply.promise;
      else if(name==='scene.select')await delivered();
      else if(begin&&input?.phase==='begin')await begin.promise;
+     else if(commit&&input?.phase==='commit')await commit.promise;
      else await Promise.resolve();
      config.applyUi(output.ui);
      return {output};
@@ -75,6 +76,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
   return node.dispatchEvent(event);
  }
  const canvas=app.canvases.scene;
+ const history=(shiftKey=false)=>send(window,'keydown',{key:'z',code:'KeyZ',metaKey:true,shiftKey,target:document.body});
  const key=(key,code,shiftKey=false)=>[window,document].every(node=>send(node,'keydown',{key,code,shiftKey,target:document.body}));
  function click(clientX=60,clientY=120,shiftKey=false){
   for(const type of ['pointerdown','pointerup','click']){
@@ -89,8 +91,8 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
  if(enter){send(canvas,'pointerenter');move(300,160);}
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
  const navigate=(type,values)=>send(canvas,type,{button:1,pointerId:2,clientX:400,clientY:300,...values});
- return {app,calls,errors,key,click,reply,recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
-  position:()=>f.meshes[0].position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
+ return {app,calls,errors,key,history,click,reply,recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+  position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -318,20 +320,138 @@ for(const timing of ['settled','delayed','outliner']){
  });
 }
 
+// The preview is visible and the worker has committed it. Hold just the
+// reply, so the next inputs arrive on the previous page history.
+async function afterFirstMove(t){
+ const commit=Promise.withResolvers(),p=interactivePage(t,{commit});
+ p.reply.resolve();await delivered();
+ p.key('3');p.key('Enter');await delivered();
+ assert.equal(p.calls.at(-1).phase,'commit');
+ assert.equal(p.x(),3);assert.equal(p.app.editor.edits.state().undoCount,2);
+ return {...p,commit};
+}
+
+for(const settled of [false,true]){
+ test('center pick uses the view at release on either side of F, settled='+settled,async t=>{
+  const {app,calls,errors,key,click,commit,position,selection}=await afterFirstMove(t);
+  key('f','KeyF');
+  if(settled){commit.resolve();await delivered();}
+  const visible=captureSceneWorkerCamera(app.camera,app.controls.target);
+  assert.equal(visible.target[0],settled?3:0);
+  click(400,300);key('g');key('x');key('2');key('Enter');
+  commit.resolve();await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(calls.find(c=>c.name==='scene.pick').camera,visible);
+  assert.deepEqual(app.controls.target.toArray(),[3,0,0]);
+  assert.deepEqual(selection(),[settled?'back':'front']);
+  assert.deepEqual(position(),[settled?5:3,0,0]);
+  assert.deepEqual(position('front'),[settled?0:2,0,1]);
+  await app.editor.edits.undo();
+  assert.deepEqual(position(),[3,0,0]);assert.deepEqual(position('front'),[0,0,1]);
+  assert.deepEqual(selection(),[settled?'back':'front']);
+ });
+}
+
+for(const enter of ['early','late']){
+ test('Undo between F and the next move supplies the starting pose, Enter '+enter,async t=>{
+  const {app,calls,key,history,errors,commit,x,selection}=await afterFirstMove(t);
+  key('f','KeyF');history();key('g');key('x');key('2');
+  if(enter==='early')key('Enter');
+  commit.resolve();await delivered();
+  if(enter==='late'){key('Enter');await delivered();}
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(calls.slice(calls.findIndex(c=>c.phase==='commit')+1).filter(c=>c.phase!=='preview').map(c=>c.phase??c.name),
+   ['scene.undo','begin','commit']);
+  assert.deepEqual(app.controls.target.toArray(),[3,0,0]);
+  assert.deepEqual(selection(),['back']);assert.equal(x(),2);
+  assert.equal(app.editor.edits.state().redoCount,0);
+  await app.editor.edits.redo();assert.equal(x(),2);
+  await app.editor.edits.undo();assert.equal(x(),0);
+  await app.editor.edits.redo();assert.equal(x(),2);
+ });
+}
+
+for(const replacement of [false,true]){
+ test('empty Redo cannot validate a rejected selection, replacement='+replacement,async t=>{
+  const {app,calls,key,history,errors,commit,position,selection}=await afterFirstMove(t);
+  const failed=app.editor.select(['missing']);
+  history(true);
+  const accepted=replacement?app.editor.select(['front']):null;
+  key('f','KeyF');key('g');key('x');key('2');key('Enter');
+  commit.resolve();
+  await assert.rejects(failed,/absent scene item/);await accepted;await delivered();
+  assert.deepEqual(errors,[]);
+  assert.equal(calls.filter(c=>c.name==='scene.redo').length,1);
+  assert.deepEqual(calls.filter(c=>c.phase==='begin').map(c=>c.id),replacement?['back','front']:['back']);
+  assert.deepEqual(selection(),[replacement?'front':'back']);
+  assert.deepEqual(position(),[3,0,0]);assert.deepEqual(position('front'),[replacement?2:0,0,1]);
+  assert.equal(app.editor.edits.state().undoCount,replacement?5:3);
+  await app.editor.edits.undo();
+  assert.deepEqual(position(),[replacement?3:0,0,0]);assert.deepEqual(position('front'),[0,0,1]);
+ });
+}
+
+for(const frame of [false,true]){
+ test('Undo restoring another selection supersedes a failed choice, frame='+frame,async t=>{
+  const {app,reply,key,position,selection,errors}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  const failed=app.editor.select(['missing']),undo=app.editor.edits.undo();
+  if(frame)key('f','KeyF');
+  key('g');key('x');key('2');key('Enter');
+  await assert.rejects(failed,/absent scene item/);await undo;await delivered();
+  assert.deepEqual(errors,[]);assert.deepEqual(selection(),['front']);
+  assert.deepEqual(position('front'),[2,0,1]);assert.deepEqual(position(),[0,0,0]);
+  if(frame)assert.deepEqual(app.controls.target.toArray(),[0,0,1]);
+ });
+}
+
+for(const settle of [false,true]){
+ test('a rejected choice stays rejected across empty Redo until a real choice, settled='+settle,async t=>{
+  const {app,reply,key,history,calls,position,selection}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  const failed=app.editor.select(['missing']);
+  if(settle)await assert.rejects(failed,/absent scene item/);
+  history(true);
+  if(settle)await delivered();
+  key('f','KeyF');key('g');key('x');key('2');key('Enter');
+  if(!settle)await assert.rejects(failed,/absent scene item/);
+  await delivered();
+  assert.deepEqual(selection(),['back']);assert.equal(app.editor.edits.state().undoCount,2);
+  assert.deepEqual(position(),[0,0,0]);
+  assert.ok(!calls.some(c=>c.phase==='begin'));
+  const accepted=app.editor.select(['back']);
+  key('g');key('x');key('2');key('Enter');
+  await accepted;await delivered();
+  assert.deepEqual(position(),[2,0,0]);assert.equal(app.editor.edits.state().undoCount,3);
+ });
+}
+
+test('Undo of a choice supplies the restored object to an immediate move',async t=>{
+ const {app,reply,key,history,position,selection,errors}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();
+ history();key('g');key('x');key('2');key('Enter');await delivered();
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[2,0,1]);
+ assert.deepEqual(position(),[0,0,0]);assert.equal(app.editor.edits.state().redoCount,0);
+ await app.editor.edits.undo();assert.deepEqual(position('front'),[0,0,1]);
+});
+
 for(const timing of ['settled','delayed','immediate']){
- test('zoom and the next pick use the frame requested before them: '+timing,async t=>{
+ test('zoom follows F while the next pick uses the visible camera: '+timing,async t=>{
   const {app,key,reply,click,errors,x,selection,calls}=interactivePage(t);
   key('3');key('Enter');
   if(timing==='settled'){reply.resolve();await delivered();}
   key('f','KeyF');
   for(let i=0;i<3;i++)key('+','NumpadAdd');
   if(timing!=='immediate'){reply.resolve();await delivered();}
+  const visible=captureSceneWorkerCamera(app.camera,app.controls.target);
   click(630,300);key('g');key('x');key('2');key('Enter');
   reply.resolve();await delivered();
   assert.deepEqual(errors,[]);
   assert.deepEqual(app.controls.target.toArray(),[3,0,0]);
   assert.deepEqual(selection(),['back']);assert.equal(x(),5);
-  assert.deepEqual(calls.find(c=>c.name==='scene.pick').camera.position,app.camera.position.toArray());
+  assert.deepEqual(calls.find(c=>c.name==='scene.pick').camera,visible);
+  assert.ok(Math.abs(app.camera.position.z-Math.sqrt(3)/2/Math.sin(20*Math.PI/180)*1.12/1.2**3)<1e-10);
   await app.editor.edits.undo();assert.equal(x(),3);
  });
 }
@@ -359,16 +479,16 @@ for(const input of ['wheel','pan','cancel','axis','held']){
  });
 }
 
-test('navigation after the pick cannot change its requested frame or the view used by G',async t=>{
+test('the click uses its release view and a later G uses the intervening navigation',async t=>{
  const {app,key,reply,x,click,selection,position}=interactivePage(t);
  key('3');key('Enter');key('f','KeyF');
  click(400,300);key('3','Numpad3');key('g');key('2');key('Enter');key('1','Numpad1');
  reply.resolve();await delivered();
- assert.deepEqual(selection(),['back']);
- assert.ok(Math.abs(x()-3)<1e-10);
- assert.ok(Math.abs(position()[2]+2)<1e-10,position().join(','));
+ assert.deepEqual(selection(),['front']);
+ assert.equal(x(),3);
+ assert.ok(Math.abs(position('front')[2]+1)<1e-10,position('front').join(','));
  assert.ok(app.camera.position.z>0);
- await app.editor.edits.undo();assert.deepEqual(position(),[3,0,0]);
+ await app.editor.edits.undo();assert.deepEqual(position('front'),[0,0,1]);
 });
 
 for(const timing of ['settled','delayed','settling']){
@@ -409,7 +529,8 @@ for(const delayed of [false,true]){
   assert.equal(app.camera.aspect,800/1200);
   const distance=Math.sqrt(3)/2/Math.sin(20*Math.PI/180)*1.12;
   assert.ok(Math.abs(app.camera.position.z-distance)<1e-10);
-  assert.deepEqual(selection(),['back']);
+  assert.equal(pick.camera.target[0],delayed?0:3);
+  assert.deepEqual(selection(),delayed?[]:['back']);
  });
 }
 
