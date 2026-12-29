@@ -12,33 +12,40 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fiel
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
 }
-// Only a same-item replacement transfers the original selection key. A null
-// key marks the outgoing registration until the owner finishes detaching it.
+// A replacement inherits the selection key. The outgoing registration also
+// records its successor for snapshots that use live IDs, such as visibility.
 const selectionKeys=new WeakMap();
 
-export function discardSceneMemberHistory(edits,member,objects) {
+export function discardSceneMemberHistory(edits,member) {
   const key=selectionKeys.get(edits)?.get(member);
   const id=member.id;
-  const lost=member.groupId&&!objects.some(row=>row!==member&&row.groupId===member.groupId)
-    ? '@group:'+member.groupId : null;
-  // A member can be the last object in a different group at each point
-  // in history. Start each direction from the current scene.
-  const missingGroup={before:lost,after:lost};
+  const successor=key?.replacement;
   function keepMembers(pose){
     delete pose.members[id];
     return Object.keys(pose.members).length>0;
   }
-  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory((entry,direction)=>{
+  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory(entry=>{
     if(entry.id===id)return null;
+    const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
     if(entry.id==='@scene-selection'){
       // Only selections follow a same-item replacement to a new registration.
-      const stale=value=>value.ids.some(item=>item===missingGroup[direction]||(key!==null&&item===(key??id)));
-      return stale(entry.before)||stale(entry.after)?null:entry;
-    }
-    const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
-    if(entry.id==='@scene-groups'){
-      const last=entry[direction].groups.find(group=>group.objectIds.length===1&&group.objectIds[0]===id);
-      missingGroup[direction]=last?'@group:'+last.id:null;
+      for(const value of snapshots){
+        if(!successor&&value.ids.includes(key??id))return null;
+        for(const group of value.groups??[]){
+          group.objectIds=group.objectIds.filter(item=>item!==id);
+          if(!group.objectIds.length)return null;
+        }
+      }
+    }else if(entry.id==='@scene-visibility'){
+      const retarget=items=>successor?items.map(item=>item===id?successor:item):items.filter(item=>item!==id);
+      for(const value of snapshots){
+        const selection=value.selection;
+        selection.ids=retarget(selection.ids);
+        if(selection.activeId===id)selection.activeId=successor??selection.ids.at(-1)??null;
+        value.hiddenIds=retarget(value.hiddenIds);
+      }
+      if(JSON.stringify(entry.before)===JSON.stringify(entry.after))return null;
+    }else if(entry.id==='@scene-groups'){
       for(const value of snapshots){
         value.groups=value.groups.filter(group=>{
           group.objectIds=group.objectIds.filter(item=>item!==id);
@@ -73,12 +80,20 @@ export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeCh
     const ids=new Map();
     for(const item of scene.objects) {
       const key=keys.get(item);
-      if(key)ids.set(restore?key:item.id,restore?item.id:key);
+      if(typeof key==='string')ids.set(restore?key:item.id,restore?item.id:key);
     }
     const resolve=item=>ids.get(item)??item;
     return checkedSelection(value.ids.map(resolve),resolve(value.activeId));
   }
-  edits.register(id,{check,read:()=>translate(scene.selection),write:value=>write(translate(value,true))});
+  // A reversible removal can empty a group without a grouping command.
+  // Capture only the selected groups' dependencies at the time of the edit.
+  function snapshot(value){
+    const current=check(value);
+    const groups=scene.groups.filter(group=>current.ids.includes('@group:'+group.id));
+    if(groups.length)current.groups=groups.map(({objectIds})=>({objectIds:[...objectIds]}));
+    return current;
+  }
+  edits.register(id,{check:snapshot,read:()=>translate(scene.selection),write:value=>write(translate(value,true))});
   return {
     set(ids,activeId) {
       // A fresh command must name current members. Validate before closing
@@ -98,7 +113,7 @@ export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeCh
       if(ids.includes(from))write(checkedSelection(ids.map(item=>item===from?to:item),activeId===from?to:activeId));
       if(!keys){keys=new WeakMap();selectionKeys.set(edits,keys);}
       keys.set(current,keys.get(previous)??from);
-      keys.set(previous,null);
+      keys.set(previous,{replacement:to});
     },
   };
 }

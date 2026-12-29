@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {installSceneVisibility} from '../src/scene-visibility.mjs';
 import {createSelectionHistory,createSelectionTransformTarget} from '../src/scene-selection.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
@@ -178,6 +179,69 @@ test('Replaying a mixed move after ungrouping forgets an expired group at the ti
   assert.equal(edits.state().undoCount,1);
   assert.ok(edits.undo());assert.equal(cube.position[0],0);
   assert.ok(edits.redo());assert.equal(cube.position[0],3);
+});
+
+for(const undone of [false,true])test('A reversible removal can leave a creature alone in a group during '+(undone?'Redo':'Undo'),async()=>{
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  let box=pose(0);
+  const {scene,edits,operations,add}=fixture({poses:{read:()=>box,write:(_,v)=>{box=v;}}});
+  const actor=add('actor');add('cube');add('other');
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  scene.select(['other']);
+  selection.set(['@group:pair']);
+  selection.set(['other']);
+  assert.ok(operations.remove('cube'));
+  selection.set(['@group:pair']);
+  selection.set(['other']);
+  edits.apply('other',pose(9));
+  if(undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  if(!undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.equal(box.position[0],0);
+  assert.deepEqual(scene.groups[0].objectIds,['cube']);
+  assert.ok(await edits.redo());
+  assert.equal(scene.activeGroupId,'pair','the earlier selection still has a Cube');
+  while(edits.state().redoCount)assert.ok(await edits.redo());
+  assert.equal(scene.groups.length,0);
+  assert.equal(box.position[0],9);
+});
+
+for(const mode of ['group','direct','replacement'])test('Visibility replay retains the Cube edit after '+mode+' retirement',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');add('other');add('hidden');
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  if(mode==='group')scene.setGroups([{id:'pair',objectIds:['actor']}]);
+  scene.select(['other',mode==='group'?'@group:pair':'actor']);
+  let hidden=['hidden'];
+  const api=installSceneVisibility({document:new EventTarget(),edits,scene:()=>({objects:scene.objects,groups:scene.groups,fields:[]}),
+    readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},selection:()=>scene.selection,setSelection:(ids,id)=>scene.select(ids,id)});
+  api.set('cube',false);
+  if(mode==='replacement'){add('next');selection.replace('actor','next');}
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  scene.select([]);
+  const selected=mode==='replacement'?['other','next']:['other'];
+  assert.ok(edits.undo());
+  assert.deepEqual(hidden,['hidden']);assert.deepEqual(scene.selection.ids,selected);
+  assert.equal(scene.selection.activeId,selected.at(-1));
+  assert.ok(edits.redo());
+  assert.deepEqual(hidden,['hidden','cube']);assert.deepEqual(scene.selection.ids,selected);
+});
+
+test('A rejected visibility selection leaves the previous hidden set and Undo intact',()=>{
+  const {scene,edits,add}=fixture();
+  add('cube');add('other');scene.select(['other']);
+  let hidden=[],reject=false;
+  const api=installSceneVisibility({document:new EventTarget(),edits,scene:()=>({objects:scene.objects,groups:scene.groups,fields:[]}),
+    readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},selection:()=>scene.selection,
+    setSelection:(ids,id)=>{if(reject)throw Error('selection unavailable');scene.select(ids,id);}});
+  api.set('cube',false);
+  reject=true;
+  assert.throws(()=>edits.undo(),/selection unavailable/);
+  assert.deepEqual(hidden,['cube']);
+  assert.equal(edits.state().undoCount,1);
+  reject=false;
+  assert.ok(edits.undo());assert.deepEqual(hidden,[]);
 });
 
 test('A temporary detach during an asynchronous history operation does not discard the replaying stack',async()=>{

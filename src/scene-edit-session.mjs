@@ -239,19 +239,11 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     return reviseHistory(entry => predicate(entry) ? null : entry);
   }
 
-  // Visit in replay order, so a topology change can affect the following
-  // entries on that stack. Publish both revisions together.
+  // Keep the two stacks in sync even if revising a snapshot fails.
   function reviseHistory(project) {
     assertAvailable();
-    const revise = (stack, key) => {
-      const kept = [];
-      for (let i = stack.length - 1; i >= 0; i--) {
-        const next = project(clone(stack[i]), key);
-        if (next) kept.push(next);
-      }
-      return kept.reverse();
-    };
-    const undo = revise(past, 'before'), redo = revise(future, 'after');
+    const revise = stack => stack.map(entry => project(clone(entry))).filter(Boolean);
+    const undo = revise(past), redo = revise(future);
     past = undo;
     future = redo;
     notify();
