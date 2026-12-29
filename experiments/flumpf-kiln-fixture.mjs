@@ -139,6 +139,7 @@ export async function makeKilnFixture(group, yard=false, {grateOnly=false}={}) {
   const layout=grateOnly ? yardPlacements.filter(row=>row[0]===grate) : yard ? yardPlacements : placements;
   const sourceMeshes = new Map(), trees = new Map();
   const receivers = [], emission = [];
+  let grateReceiver;
   const loader = new GLTFLoader();
   try {
     for (const asset of new Set(layout.map(row=>row[0]))) {
@@ -161,6 +162,7 @@ export async function makeKilnFixture(group, yard=false, {grateOnly=false}={}) {
       root.updateMatrixWorld(true);
       const bounds = new Box3().setFromObject(root);
       receivers.push(receivingSurface(root,id,bounds,.035,trees));
+      if(asset===grate)grateReceiver=receivers.at(-1);
       emission.push({
         minX:bounds.min.x, minZ:bounds.min.z, y:bounds.max.y+.35,
         minRoofHeight:bounds.min.y+.65*(bounds.max.y-bounds.min.y),
@@ -179,5 +181,5 @@ export async function makeKilnFixture(group, yard=false, {grateOnly=false}={}) {
     throw error;
   }
   const kilnCount = layout.filter(([asset]) => asset === kiln).length;
-  return {receivers, emission, kilnCount, partCount:receivers.length-kilnCount, kilnAsset:kiln};
+  return {receivers, emission, grateReceiver, kilnCount, partCount:receivers.length-kilnCount, kilnAsset:kiln};
 }

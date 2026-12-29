@@ -1,6 +1,7 @@
 // The grate trial asks what one stationary stream can retain. Use the same
 // repose envelope on the original metal and on reconstructed height layers.
 import {BackSide,DoubleSide,Vector3} from '../lib/three.core.js';
+import {meshCoating} from '../ash/mesh-coating.mjs';
 import {ashRepose} from '../ash/support-footprint.mjs';
 
 const cross=(a,b,p)=>(b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
@@ -623,4 +624,11 @@ export function grateSurface(grid,index,poreFraction){
       return {positions,indices,coverage,packing};
     },
   };
+}
+
+// A reset drops the live coat and keeps the immutable casting in receiver space.
+const yardIndices=new WeakMap();
+export function yardGrateSurface(receiver,poreFraction){
+  if(!yardIndices.has(receiver))yardIndices.set(receiver,grateIndex(receiver,'faces'));
+  return meshCoating(receiver,yardIndices.get(receiver),poreFraction);
 }

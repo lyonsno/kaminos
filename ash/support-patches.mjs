@@ -432,7 +432,7 @@ export function createFlumpf({
     const {surface,cell,x,z}=hit;
     const parts=surface.impactShares?.(cell,x,z);
     return parts?.map(({cell,weight,region})=>({
-      hit:{support:'footprint',surface,cell,x,z,region},
+      hit:{support:'footprint',surface,cell,x,z,region,y:hit.y},
       parcel:{volume:parcel.volume*weight,closed:(parcel.closed??0)*weight,floorLevel:parcel.floorLevel},
     }));
   }
@@ -444,13 +444,13 @@ export function createFlumpf({
     settledVolume += retained*(1+ratio);
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,excess*ratio);
+      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,excess*ratio,hit.y,hit.region);
     }
     return retained;
   }
 
-  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed) {
-    const target=surface.transfer(cell,cell.next,x,z);
+  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region) {
+    const target=surface.transfer(cell,cell.next,x,z,fromY,region);
     airborne.push({x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
   }
 
@@ -476,10 +476,12 @@ export function createFlumpf({
       }
       parcel.glide={...parcel.glide,cursor};
     }
-    const next = cell.next;
+    // Neighbouring deposits can redirect a later landing. Keep the
+    // destination chosen for this glide until the packet arrives.
+    const next = target.destination ?? cell.next;
     const dx = target.x - parcel.x, dz = target.z - parcel.z;
     const remaining = target.via ? Math.hypot(dx,target.y-parcel.y,dz) : Math.hypot(dx,dz);
-    const y = target.shed ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
+    const y = target.shed || target.destination ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
     if (remaining > stride) {
       const fraction = stride / remaining;
       pending.push({
@@ -492,8 +494,8 @@ export function createFlumpf({
         x:target.x, z:target.z, y:y - 1e-7,
         vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
       });
-    } else if (next.i !== undefined) {
-      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z}, parcel});
+    } else if (target.destination || next.i !== undefined) {
+      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z,y}, parcel});
     } else {
       const exitX = next.x - cell.x, exitZ = next.z - cell.z;
       footprintShedVolume += parcel.volume;
