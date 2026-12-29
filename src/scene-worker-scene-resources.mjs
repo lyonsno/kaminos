@@ -247,7 +247,7 @@ export function createSceneWorkerSceneResources(context){
   setArrival(patch){arrival={...arrival,...structuredClone(patch)};replanAppearance();},
  });
  const coordinator=createSimFrameCoordinator();
- const shell={ordinary,
+ const shell={ordinary,projection,
   readUi(){const contributed=domains?.readUi?.()??{};return {...contributed,
    environmentLoading:appearance?.environment.read()??null,lightingPreparation:lightingPreparation?.state()??null,loading:telemetry.read(),
    surfaces:{...contributed.surfaces,scene:{...contributed.surfaces?.scene,active:attached&&!presentationHeld}},
@@ -403,10 +403,25 @@ export function createSceneWorkerSceneResources(context){
      'scene.beginSave'(_input,ctx){current(ctx);authoring.assertSettled();const intent=document.session.beginSave();intent.assertCurrent();return {saveIntent:intent.token,filename:intent.filename};},
      async 'scene.save'(input={},ctx){current(ctx);authoring.assertSettled();const intent=document.session.beginSave(input.saveIntent);intent.assertCurrent();const data=captureDocument(input);const result=await document.session.save(data,input.saveAs?null:intent.filename,{result:true,saveAsName:input.name??null,overwrite:input.overwrite===true});current(ctx);return {...result,ui:{document:document.session.state()}};},
      async 'scene.applyDocument'(input,context){
-     current(context);documentHolds++;const previousContext=activeContext;activeContext=context;
-     try{await syncVolumeHold();current(context);const result=await document.commands['scene.applyDocument'](input,context);current(context);
-      return {...result,ui:{...projection(),...(input.document?.camera?{camera:checkedCameraView({...input.document.camera,position:camera.position.toArray(),up:camera.up.toArray(),fov:camera.fov,near:camera.near,far:camera.far})}:{})}};}
-     finally{activeContext=previousContext;documentHolds--;await syncVolumeHold();}
+      current(context);
+      const previousContext=activeContext,generation=workingScene.generation;
+      function appliedUi(){
+       const ui=projection();
+       if(input.document?.camera)ui.camera=checkedCameraView({...input.document.camera,
+        position:camera.position.toArray(),up:camera.up.toArray(),fov:camera.fov,near:camera.near,far:camera.far});
+       return ui;
+      }
+      documentHolds++;activeContext=context;
+      try{
+       await syncVolumeHold();current(context);
+       const result=await document.commands['scene.applyDocument'](input,context);current(context);
+       return {...result,ui:appliedUi()};
+      }catch(error){
+       // A refused file leaves the drawing intact. A later failure can
+       // leave empty or partially restored membership and a blocked save.
+       if(workingScene.generation!==generation&&!context.signal?.aborted)report(context,appliedUi());
+       throw error;
+      }finally{activeContext=previousContext;documentHolds--;await syncVolumeHold();}
     }},domains.commands);
     current(ctx);return shell;
    }finally{activeContext=null;}

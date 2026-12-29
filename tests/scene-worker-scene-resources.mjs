@@ -15,7 +15,7 @@ const context=()=>{const signal=new AbortController().signal;const ctx={signal,a
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
  environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
-function fixture({proxyOptions,createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+function fixture({proxyOptions,createDomain,readAssetBytes,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
  const renderer={toneMappingExposure:1,samples:4,getOutputBufferType:()=>THREE.HalfFloatType,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
@@ -35,7 +35,7 @@ function fixture({proxyOptions,createDomain,document=null,failInit=false,failRet
  let shared={device,queue:device.queue};
  const cameraTarget=new THREE.Vector3();
  const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,cameraTarget,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
-  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:readAssetBytes??(async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength))}});
  return {shell,scene,camera,cameraTarget,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
@@ -234,6 +234,37 @@ test('document result projects its applied camera and final restored selection f
  assert.equal(f.shell.readUi().camera,undefined,'per-frame metadata does not replay a document camera');await f.shell.retire(f.ctx);
  }finally{delete globalThis.self;}
 });
+
+for(const failure of ['invalid glb','afterReplace']){
+ test('a failed load publishes the surviving scene after '+failure,async()=>{
+  globalThis.self=globalThis;
+  let broken=false;
+  const f=fixture({document:saved(),readAssetBytes:async()=>broken?new ArrayBuffer(16):bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)});
+  try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const scene=f.shell.ordinary.workingScene,old=scene.generation;
+   assert.ok(scene.find('mesh'));
+   const load=data=>f.shell.commands['scene.loadFile']({file:new Blob([JSON.stringify(data)])},f.ctx);
+   const next=saved('new');
+   next.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
+   await assert.rejects(load({...next,camera:{...next.camera,near:121}}),/camera|clipping/i);
+   assert.equal(scene.generation,old);assert.ok(scene.find('mesh'));
+   const remains=failure==='afterReplace';
+   if(remains)f.domain.document.afterReplace=()=>{throw Error('failed after replacement');};
+   else broken=true;
+   f.ctx.reports.length=0;
+   await assert.rejects(load(next),remains?/failed after replacement/:/JSON|GLTF|glTF|glb|parse|token/i);
+   assert.notEqual(scene.generation,old);
+   const ids=remains?['new']:[];
+   assert.deepEqual(scene.objects.map(row=>row.id),ids);
+   const ui=f.ctx.reports.findLast(r=>r.ui?.objects)?.ui;
+   assert.equal(ui?.sceneGeneration,scene.generation);
+   assert.deepEqual(ui.objects.map(row=>row.id),ids);assert.deepEqual(ui.selection.ids,scene.selection.ids);
+   assert.equal(ui.history.undoCount,0);assert.equal(ui.document.blocked,true);
+   assert.deepEqual(ui.camera,next.camera);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
 
 test('a deferred interactive copy cannot begin against a reloaded ID',async()=>{
  globalThis.self=globalThis;const f=fixture();try{

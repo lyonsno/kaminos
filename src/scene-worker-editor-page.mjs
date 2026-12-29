@@ -24,6 +24,9 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   return done;
  }
  function call(name,input,options){
+  // Exact choices (including the emitter inspector) can wait behind
+  // history or placement. Bind to the document at activation.
+  if(name==='scene.select')return choose(name,{...input,sceneGeneration:readUi()?.sceneGeneration});
   const done=send(name,input,options);
   return options?.readOnly?done:trackProjection(done);
  }
@@ -92,8 +95,8 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function targetAvailable(choice){
   return choice?.refused!==activeTarget;
  }
- function choose(name,readInput,extend=false){
-  const previous=lastChoice,request=send(name,readInput),choice={};
+ function choose(name,input,extend=false){
+  const previous=lastChoice,request=send(name,input),choice={};
   lastChoice=choice;
   choice.settled=request.catch(()=>null).then(async result=>{
    if(!result)choice.refused=activeTarget;
@@ -189,7 +192,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     bindOutlineChoice(item,id,({extend})=>choose('scene.selectItem',()=>{
      // Canceling Duplicate may have removed the clicked copy.
      if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
-     return {id,extend};
+     return {id,extend,sceneGeneration:ui.sceneGeneration};
     }));
     list.appendChild(item);
    }
@@ -281,7 +284,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
-  async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>choose('scene.select',{ids,activeId:ids.at(-1)??null}),
+  async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>call('scene.select',{ids:[...ids],activeId:ids.at(-1)??null}),
   edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>replay('scene.undo')),redo:()=>run(()=>replay('scene.redo'))}),
   dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;clearInteraction();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
 }

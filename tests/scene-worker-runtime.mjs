@@ -58,7 +58,7 @@ async function drawnScene(t){
  const authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true});
  let drawn=true,next;
  const lifecycle=createSceneLifecycle({scene,roots:{detach(){},dispose(){}}});
- const commands={...authoring.asyncCommands,async 'scene.applyDocument'({saved,reject,frontX=3,viewX=0},ctx){
+ const commands={...authoring.asyncCommands,async 'scene.applyDocument'({saved,reject,lost,frontX=3,viewX=0},ctx){
   if(reject)throw Error('invalid document');
   const rows=scene.objects.map(row=>({...row,object:row.object.clone()}));
   await lifecycle.clear();scene.replaceObjects(rows);
@@ -68,9 +68,10 @@ async function drawnScene(t){
    cameraTarget.set(viewX,0,0);live.position.x=viewX;live.lookAt(viewX,0,0);live.updateProjectionMatrix();live.updateMatrixWorld(true);
   }
   authoring.commands['scene.select']({ids:['back']},ctx);authoring.clear();
+  if(lost)throw Error('replacement reply lost');
   return {applied:true,ui:{...authoring.projection(),...(saved?{camera:captureSceneWorkerCamera(ordinary.camera,new THREE.Vector3(viewX,0,0))}:{})}};
  }};
- Object.assign(f.sceneResources,{ordinary,commands,foregroundCommands:authoring.commands});
+ Object.assign(f.sceneResources,{ordinary,commands:{...commands,...f.sceneResources.commands},foregroundCommands:authoring.commands,projection:authoring.projection});
  f.sceneResources.frames.runForegroundFrame=run=>({...run(),sceneDrawn:drawn});
  let cameraTarget;
  const {port1,port2}=new MessageChannel(),make=factory({...f.options,createSceneResources(input){
@@ -89,7 +90,8 @@ async function drawnScene(t){
  async function draw(x=0,render=true){
   drawn=render;camera.position.x=target.x=x;camera.lookAt(target);
   const prior=page.read().frameCompletions;
-  next();await send('scene.editorState');drawn=true;
+  // Drain the transport without asking for fresh selection or document state.
+  next();await send('scene.read');drawn=true;
   assert.equal(page.read().frameCompletions,prior+1);
   assert.equal(page.read().lastFrame.output.result.sceneDrawn,render);
  }
@@ -176,6 +178,45 @@ for(const saved of [false,true])for(const first of ['selection','undo','queued f
   assert.equal(scene.find(id).object.position.x,x+2);
   await send('scene.undo');assert.equal(scene.find(id).object.position.x,x);
   assert.deepEqual(scene.selection.ids,[id]);await page.retire();
+ });
+}
+
+test('a lost replacement reply cannot strand old selection and roots across later draws',async t=>{
+ const {page,draw,send,pick,scene}=await drawnScene(t);
+ await send('scene.select',{ids:['front']});
+ const old=page.readDrawnView();
+ await assert.rejects(send('scene.applyDocument',{lost:true}),/replacement reply lost/);
+ await draw();await draw();
+ assert.equal(page.read().ui.sceneGeneration,scene.generation);
+ assert.deepEqual(page.read().ui.selection.ids,['back']);
+ assert.equal(page.read().ui.history.undoCount,0);
+ assert.equal(page.readDrawnView()?.pickScene.generation,scene.generation);
+ assert.throws(()=>page.request('scene.pick',old),/scene was replaced/);
+ assert.equal(await pick(),'back');
+ await page.retire();
+});
+
+for(const first of ['select','undo'])for(const skipped of [false,true]){
+ test('first '+first+' draw after a hold is usable before an ordinary frame, skipped='+skipped,async t=>{
+  const {page,draw,send,pick,scene,setDrawing}=await drawnScene(t);
+  const loading=send('scene.applyDocument',{});
+  const queued=draw();
+  page.holdFrames();await loading;await queued;
+  assert.equal(page.readDrawnView(),null);
+  page.resumeFrames();
+  if(skipped)await draw(0,false);
+  if(first==='undo'){
+   setDrawing(false);await send('scene.select',{ids:['front']});setDrawing(true);
+   assert.equal(page.readDrawnView(),null);
+   await send('scene.undo');
+  }else await send('scene.select',{ids:['back']});
+  const view=page.readDrawnView();
+  assert.equal(view?.pickScene.generation,scene.generation);
+  assert.equal(await pick(),'back');
+  await send('scene.transformComponent',{id:'back',field:'position.x',value:2});
+  assert.equal(scene.find('back').object.position.x,2);
+  await send('scene.undo');assert.equal(scene.find('back').object.position.x,0);
+  assert.deepEqual(scene.selection.ids,['back']);await page.retire();
  });
 }
 
