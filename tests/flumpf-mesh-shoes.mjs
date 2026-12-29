@@ -408,8 +408,18 @@ function besideMark(bed,passY,pressY){
   assert.ok(during.mean<before.mean && Math.abs(during.top-before.top)<1e-8);
   moveDisk(above);
   const lifted=read();
-  settle();
-  return {x,z,before,during,lifted,settled:read(),pass,read};
+  function settledSample(){
+    // Keep the original one-second observation, then check the last slope updates too.
+    settle();
+    const oneSecond=read();
+    for(let i=0;i<360 && field.active();i++)field.advance(1/30);
+    assert.equal(field.active(),false,'pending slope cells '+field.settlement().queuedSlopeCells);
+    const terminal=read();
+    assert.deepEqual(terminal.rgba,oneSecond.rgba);
+    assert.ok(Math.abs(terminal.top-oneSecond.top)<1e-8 && Math.abs(terminal.mean-oneSecond.mean)<1e-8);
+    return terminal;
+  }
+  return {x,z,before,during,lifted,settled:settledSample(),pass,read,settledSample};
 }
 
 for(const passY of [.037,null])test('pressing beside a '+(passY?'mixed':'fully buried')+' track preserves its exposure',()=>{
@@ -432,8 +442,8 @@ test('a trace landing after neighboring compaction preserves the remaining cover
     const dust=(b,h)=>b.field.add('floor',trace.x,trace.z,h*b.field.pitch**2);
     const prior=trace.settled;
     assert.ok(prior.rgba[1]>170);
-    trace.pass(.0339995);bed.settle();
-    const added=trace.read().mean-prior.mean;
+    trace.pass(.0339995);
+    const added=trace.settledSample().mean-prior.mean;
     assert.ok(added>0 && added<.000002);
     dust(control,added);
     for(const h of [0,.006,.0065]){
