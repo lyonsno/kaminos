@@ -7,7 +7,7 @@ import {createGripGuide} from './coating-peel/hand-grips.mjs';
 const id='enamel-hand-peel',title='Hand-peel weathered enamel';
 const gripPreference='kaminos.enamel-hand-peel.grips';
 const initialView={position:[.20,2.25,1.93],target:[0,.01,.04],fov:43};
-const hint=shown=>shown?'Drag a gold edge to peel. Free pieces come away on release.':'Drag a loose edge to peel. Free pieces come away on release.';
+const hint=shown=>shown?'Hover along a gold edge to see your grip. Drag to peel. Free pieces come away on release.':'Drag a loose edge to peel. Free pieces come away on release.';
 const pack=flags=>btoa(String.fromCharCode(...flags.reduce((bytes,flag,i)=>{
   if(flag)bytes[i>>3]|=1<<(i%8);return bytes;
 },new Uint8Array(Math.ceil(flags.length/8)))));
@@ -49,7 +49,7 @@ async function createPanel({host,inputs={},record,updateInputs},session){
   let enabled=true,toggle,preferences,hovered=null,pointer=null;
   const sync=()=>guide.sync(enabled&&sheet.held===null);
   session.setView(inputs.view??initialView);sync();
-  const read=()=>({objectId:asset.id,held:sheet.held,grips:{enabled,visible:guide.mesh.visible,hovered},removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
+  const read=()=>({objectId:asset.id,held:sheet.held,grips:{enabled,visible:guide.mesh.visible,hovered,footprint:guide.footprint()},removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
     loose:sheet.cells.filter(c=>!c.bonded&&!c.removed).length,tears:sheet.seams.filter(e=>e.broken).length,view:session.readView()});
   const snapshotInputs=()=>{
     if(sheet.held!==null)throw Error('Release the enamel edge before switching panels.');
@@ -143,7 +143,7 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     const h=exposed(pointer.candidate);
     if((h?.id??null)===hovered&&(!moved||!h))return;
     hovered=h?.id??null;
-    guide.focus(h&&display.root.worldToLocal(h.point.clone()));
+    guide.focus(h&&display.root.worldToLocal(h.point.clone()),hovered);
     canvas.style.cursor=h?'grab':oldCursor;session.redraw();
   }
   session.onFrame?.(()=>{
@@ -216,7 +216,7 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     button.onclick=()=>{try{reset();}catch(error){status.textContent=error.message;}};
     toggle=document.createElement('button');toggle.type='button';
     toggle.onclick=()=>showGrips(!enabled);
-    toggle.title='Gold marks the edges you can catch. Hover to see where the pull starts.';
+    toggle.title='Gold marks a catch. The lit patch moves with your hand at first. Your pull shapes the tear.';
     toggle.style.marginRight='6px';
     showGrips(enabled);
     root.append(status,toggle,button);

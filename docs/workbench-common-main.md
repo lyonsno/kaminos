@@ -53,9 +53,11 @@ is a separate investment.
 
 ## Showing where a material can be pulled
 
-In Paint, open **Hand peel**. A gold seam marks each exposed lip you can catch. Move over it to see the starting point. **Hide grips** clears the guide for inspection and leaves the pull available. The tab remembers this preference when session storage is available. Release a strip and look for the next catch along the torn edge.
+In Paint, open **Hand peel**. Slide along the gold seam before pressing. The bright spot marks the catch and the amber patch shows what will move with your hand at first. Try the corner, then the middle. A corner, a tear or a strip still stuck to the metal can narrow your grip. The hand has a fixed reach, so pressing harder or waiting longer has no effect. Your drag determines how the tear travels.
 
-For a new material, start with the author's grab test and the visible faces it applies to. In the [enamel example](../experiments/coating-peel/hand-grips.mjs), the same map supplies the pointer target and the extent of the guide. It asks the [solver](../experiments/coating-peel/hand-sheet.mjs) which loose paint each lip will carry. A nearby lip across a crack may move a different strip.
+**Hide grips** clears the guide for inspection and leaves the pull available. The tab remembers this preference when session storage is available. Release a strip and look for the next catch along the torn edge.
+
+For a new material, start with the author's grab test and the visible faces it applies to. In the [enamel example](../experiments/coating-peel/hand-grips.mjs), the same map supplies the pointer target and the extent of the guide. It asks the [solver](../experiments/coating-peel/hand-sheet.mjs) which loose paint each lip will carry. A nearby lip across a crack may move a different strip. Draw the entire initial hold on the current skin, including its back and sides. Some of that paint can only be lifted by starting at the edge. The experiment exposes the highlighted facet IDs in `read().grips.footprint` for comparison with the next grab.
 
 The [experiment](../experiments/enamel-hand-peel.experiment.mjs) attaches the guide as a separate, depth-tested presentation. It follows the specimen and clears during the pull. Rebuild it from the material returned by release or restore. Check a first grab, a miss on the backing and another grab after a tear and reload. Pull the second time and verify that the patch under the pointer moves with the hand.
 

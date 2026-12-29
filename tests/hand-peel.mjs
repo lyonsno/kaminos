@@ -219,8 +219,8 @@ async function paintViewport(){
     const study=await hand.create({host,inputs,record(){},updateInputs(){}});
     study.mount({document:canvas,root:{append(){}}});scene.updateMatrixWorld(true);return study;
   }
-  function point(study){
-    const {ndc:[x,y]}=study.operations.locate({x:0,z:.53});return [(x+1)*600,(1-y)*400];
+  function point(study,at={x:0,z:.53}){
+    const {ndc:[x,y]}=study.operations.locate(at);return [(x+1)*600,(1-y)*400];
   }
   function send(type,[clientX,clientY]){
     const e=Object.assign(new Event(type,{cancelable:true}),{clientX,clientY,pointerId:1,button:0});
@@ -228,6 +228,45 @@ async function paintViewport(){
   }
   return {scene,rows,camera,frames,canvas,open,point,send};
 }
+
+test('hover previews the connected grip before a pull and follows the new tear on return',async()=>{
+  const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+  const sheet=createSheet(),{open,point,send}=await paintViewport();
+  let study=await open();
+  function preview(p){
+    const before=study.snapshotInputs();
+    send('pointermove',p);
+    const {hovered,footprint}=study.read().grips;
+    assert.notEqual(hovered,null);
+    const group=sheet.gripPatch(sheet.cells[hovered]);
+    assert.deepEqual(new Set(footprint),new Set([...group].map(c=>c.id)),'show all the loose paint the hand will carry');
+    assert.deepEqual(study.snapshotInputs(),before,'exploring a grip must leave the panel alone');
+    return footprint;
+  }
+  try{
+    const small=preview(point(study,{x:.93,z:.54}));
+    const p=point(study),wide=preview(p);
+    assert.ok(wide.length>small.length);
+    assert.ok(wide.some(i=>!sheet.canGrab(sheet.cells[i])),'the hold extends inland of the catchable lip');
+    study.operations.showGrips(false);assert.deepEqual(study.read().grips.footprint,[]);
+    study.operations.showGrips(true);assert.deepEqual(study.read().grips.footprint,wide);
+    send('pointerleave',p);assert.deepEqual(study.read().grips.footprint,[]);
+    preview(p);
+    const {hovered}=study.read().grips;
+    assert.ok(send('pointerdown',p));assert.equal(study.read().held,hovered);
+    assert.deepEqual(study.read().grips.footprint,[]);
+    // Replay the same stroke in material coordinates on an independent sheet.
+    const delta=[-.63,.85,-.56];
+    sheet.grab(hovered);sheet.pull(delta);sheet.release();
+    study.operations.pull(delta);send('pointercancel',p);
+    const next=preview(point(study));
+    assert.notDeepEqual(next,wide);
+    const saved=study.snapshotInputs();
+    await study.dispose();study=await open(saved);
+    assert.deepEqual(study.read().grips.footprint,[]);
+    assert.deepEqual(preview(point(study)),next);
+  }finally{await study.dispose();}
+});
 
 test('opaque foreground and clipped enamel cannot take a pull, including at the next exposed lip',async()=>{
   const {BoxGeometry,Mesh,MeshStandardMaterial}=await import('../lib/three.webgpu.js');
