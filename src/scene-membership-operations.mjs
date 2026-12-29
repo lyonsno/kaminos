@@ -1,4 +1,4 @@
-import {checkedSelection,survivingSelection} from './scene-selection.mjs';
+import {checkedSelection,survivingSelection,retireSceneMember} from './scene-selection.mjs';
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
@@ -180,7 +180,7 @@ export function createSceneMembershipOperations({
       `Add ${after.record.label || after.record.fileName || id}`);
   }
 
-  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree, insertionContext, restoreSelection} = {}) {
+  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, retireHistory = recordHistory, disposeTree, insertionContext, restoreSelection} = {}) {
     const existing = scene.find(id);
     // A user deletion can be a compound domain edit. Rollback and replay
     // only detach the member and synchronize its resources.
@@ -189,7 +189,8 @@ export function createSceneMembershipOperations({
       status('Wait for the current scene history action to finish');
       return false;
     }
-    finishInteraction();
+    const owner = edits?.activeOwnerId?.();
+    if (recordHistory || !owner || owner === id || !scene.find(owner)) finishInteraction();
     const index = scene.objects.findIndex(entry => entry.id === id);
     if (index < 0) return;
     const before = recordHistory ? snapshot(id) : null;
@@ -198,7 +199,10 @@ export function createSceneMembershipOperations({
       try { edits.assertCanRecordApplied(editId); }
       catch (error) { status(error.message); return false; }
     }
-    if (recordHistory && !editId) edits?.discard(entry => entry.id === id);
+    // A detach inside another operation (including Undo) can be temporary.
+    if (edits && retireHistory && !editId && !preserveForMembershipHistory && !hasHistory(id)) {
+      retireSceneMember(scene,edits,scene.objects[index]);
+    }
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
     scene.pruneGroups();
@@ -237,12 +241,15 @@ export function createSceneMembershipOperations({
     if(suspended){
       roots.detach(suspended);domain(suspended).removed?.(suspended);
       if(hasHistory(handle.id))scene.retain(suspended,disposeTree);
-      else if(disposeTree&&!domain(suspended).dispose)disposeTree(suspended.object);
-      else dispose(suspended);
+      else {
+        if(edits)retireSceneMember(scene,edits,suspended);
+        if(disposeTree&&!domain(suspended).dispose)disposeTree(suspended.object);
+        else dispose(suspended);
+      }
       return true;
     }
     if (scene.find(handle.id)?.object !== handle.root) return false;
-    return remove(handle.id, {recordHistory:false, preserveForMembershipHistory:hasHistory(handle.id), disposeTree});
+    return remove(handle.id, {recordHistory:false, retireHistory:true, preserveForMembershipHistory:hasHistory(handle.id), disposeTree});
   }
 
   return Object.freeze({

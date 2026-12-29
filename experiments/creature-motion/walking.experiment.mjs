@@ -1,11 +1,11 @@
-import {createWanderPath} from './wander-path.mjs';
-import {sessionMotions,skeletonMotionKey} from './motion-collection.mjs';
+import {checkLimbAttachmentReach,limbAttachmentGroups,registerLimbAttachmentReach} from './limb-attachment-reach.mjs';
+import {motionDigest,motionText,sessionMotions,skeletonMotionKey} from './motion-collection.mjs';
 import {mountMotionWorkspace} from './motion-workspace.mjs';
 import {createEngagement} from './engagement.mjs';
 import {createPoseOverlay} from './pose-overlay.mjs';
 import {loadCreatureFlesh,createCreatureFleshDeformer,validateCreatureFleshPoses} from '../creature-flesh/creature.mjs';
 import * as THREE from '../../lib/three.core.js';
-import {loadFullBodySources} from './full-body-source.mjs';
+import {loadFullBodySources,loadMotionPayload} from './full-body-source.mjs';
 import {createFullBodyRuntime} from './full-body-runtime.mjs';
 import {createGivenPaletteMotion} from './given-palette-motion.mjs';
 import {attachGivenPalettePlayback} from './given-palette-playback.mjs';
@@ -15,7 +15,8 @@ import {createWorkbenchSceneHost} from '../../src/workbench-scene-host.mjs';
 import {createSkinCaseSelection,validateSkinCaseChoices} from './skin-case-selection.mjs';
 import {loadFullBodySkin} from './full-body-source.mjs';
 import {mountCreatureProperties} from './creature-properties.mjs';
-import {createWanderMotion,wanderAreaInPlacement} from './wander-motion.mjs';
+import {createWanderMotion,wanderAreaInPlacement,readWanderPath} from './wander-motion.mjs';
+import {groundedLegNames} from './grounded-walk.mjs';
 import {createLiveActorRoot} from './live-actor-root.mjs';
 import {registerSceneObjectPoseHistory} from '../../src/scene-object-pose-history.mjs';
 import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInterests,lightSamplePoints} from './creature-attention.mjs';
@@ -23,8 +24,15 @@ import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInte
 function checkAuthoredTransform(t){
  if(t!==undefined&&(t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5))throw Error('Invalid authored creature transform or scale');
 }
+function groundHeightInPlacement(height,transform){
+ const m=transform?new THREE.Matrix4().compose(new THREE.Vector3(...transform.position),new THREE.Quaternion(...transform.quaternion),new THREE.Vector3(...transform.scale)):new THREE.Matrix4();
+ if(Math.abs(m.elements[1])+Math.abs(m.elements[9])>1e-8)throw Error('Grounded walk currently requires an upright authored placement');
+ return new THREE.Vector3(0,height,0).applyMatrix4(m.invert()).y;
+}
 function checkRecipeInputs(inputs){
  checkAuthoredTransform(inputs.transform);
+ checkAuthoredTransform(inputs.held_wander_area);
+ checkLimbAttachmentReach(inputs.limb_attachment_reach);
  if(inputs.actor_root!==undefined&&!['spawn','live'].includes(inputs.actor_root))throw Error('Unknown creature scene-root mode');
  if(inputs.label!==undefined&&(typeof inputs.label!=='string'||!inputs.label.trim()))throw Error('Creature label must be nonempty');
  if(inputs.deformation!==undefined&&!['cpu','gpu'].includes(inputs.deformation))throw Error('Unknown creature deformation backend');
@@ -34,6 +42,8 @@ function checkRecipeInputs(inputs){
  if(inputs.wander!==undefined){checkAuthoredTransform(inputs.wander?.area);if(!inputs.wander?.area||!inputs.wander?.motion)throw Error('Wander setup requires the actual area transform and motion state');}
  if(inputs.attention!==undefined){const a=inputs.attention;if(!a||typeof a!=='object'||!Array.isArray(a.interests))throw Error('Attention setup requires an interests array');if(a.engage!==undefined&&typeof a.engage!=='boolean')throw Error('Attention engagement must be boolean');if(a.enabled!==undefined&&typeof a.enabled!=='boolean')throw Error('Attention enabled must be boolean');if(a.flame!==undefined&&(!a.flame||typeof a.flame!=='object'||a.flame.interest!==undefined&&(!Number.isFinite(a.flame.interest)||a.flame.interest<0)))throw Error('Attention flame setup must be an object with a finite nonnegative interest');}
  if(inputs.choices!==undefined){if(!Array.isArray(inputs.choices))throw Error('Skin choices must be an array');if(inputs.choices.length)validateSkinCaseChoices({choices:inputs.choices,currentCaseSha256:inputs.case_sha256});}
+ if(inputs.grounded_walk===true&&!Number.isFinite(inputs.grounded_ground_height))throw Error('Grounded walk needs an explicit scene support height');
+ if(inputs.grounded_walk!==undefined&&typeof inputs.grounded_walk!=='boolean')throw Error('Grounded walk must be boolean');
  if(inputs.rate!==undefined&&(!Number.isFinite(inputs.rate)||inputs.rate<=0))throw Error('Playback rate must be finite and positive');
  if(inputs.mode!==undefined&&!['source','cycle','path'].includes(inputs.mode))throw Error('Unknown walking mode');
  if(inputs.cycle!==undefined&&(!Number.isSafeInteger(inputs.cycle)||inputs.cycle<0))throw Error('Invalid authored repeat cycle');
@@ -41,9 +51,11 @@ function checkRecipeInputs(inputs){
  if(inputs.gizmos!==undefined&&typeof inputs.gizmos!=='boolean')throw Error('Gizmo visibility must be boolean');
  if(inputs.ground==='source-start'){const size=inputs.floor_size??5*(inputs.radius??10);if(!Number.isFinite(size)||size<=0)throw Error('Reference floor size must be positive');}
  const choices=inputs.motions??[];if(!Array.isArray(choices))throw Error('Motion choices must be an array');
- const ids=new Set();for(const choice of choices){
+ const ids=new Set(),digests=new Map();for(const choice of choices){
   if(typeof choice?.id!=='string'||!choice.id.trim()||typeof choice.label!=='string'||!choice.label.trim()||typeof choice.motion!=='string'||!choice.motion.trim()||!/^[a-f0-9]{64}$/i.test(choice.motion_sha256??''))throw Error('Motion choice requires id, label, source URL and digest');
   if(ids.has(choice.id))throw Error('Duplicate motion choice id');ids.add(choice.id);
+  if(digests.has(choice.motion)&&digests.get(choice.motion)!==choice.motion_sha256)throw Error('Assigned motion digest mismatch between retained choices');
+  digests.set(choice.motion,choice.motion_sha256);
  }
  return choices;
 }
@@ -56,46 +68,180 @@ async function checkRecipeView(view,current){
  try{if(current&&Object.keys(current).length)checker.setView(current);checker.setView(view);}finally{await checker.dispose();}
 }
 
-// Validate every source consumed by construction before Open disposes the
-// current scene. The room and selected-object file controls share this path.
-export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources}={}){
- checkRecipeInputs(recipe);
- const loaded=await loadCreatureFlesh(recipe.flesh,await loadSources(recipe)),check=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:loaded.frame});
- const walking=createWalkingPoseAdapter({THREE,adapter:check,radius:recipe.radius??10,blendFrames:recipe.blend_frames??6});if(recipe.sample!==undefined)check.frame(recipe.sample);
- const wander=recipe.wander?createWanderMotion({THREE,adapter:check,walking,travel:recipe.wander_travel??'source',sourceKey:loaded.source.motionSha256+':'+loaded.source.frameSha256,snapshot:recipe.wander.motion}):null;
- validateCreatureFleshPoses(loaded,[check.frame(0),wander?wander.frame(wander.read().frame):walking.frame(recipe.sample??0,{mode:recipe.action==='wander'?'cycle':recipe.mode??'source',cycle:recipe.cycle??0})]);
+// The assigned take is suspended while the audition can travel. Put a fresh
+// snapshot of that step in the new horizontal frame. An anchor is a point,
+// while release offsets and predicted velocities only follow the turn.
+function resumeStep(step,path){
+ const from=step.path,grounding=step.grounding;
+ const yaw=p=>Math.atan2(p.direction[0],p.direction[1]),angle=yaw(path)-yaw(from);
+ if(grounding&&(angle||path.position.some((x,i)=>x!==from.position[i]))){
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const rotate=(x,z)=>[c*x+s*z,c*z-s*x];
+  const point=([x,y,z])=>{
+   const [u,v]=rotate(x-from.position[0],z-from.position[1]);
+   return [path.position[0]+u,y,path.position[1]+v];
+  };
+  for(const name of groundedLegNames){
+   const foot=grounding.feet[name];
+   foot.target=point(foot.target);
+   if(foot.anchor)foot.anchor=point(foot.anchor);
+   if(foot.release)[foot.release[0],foot.release[2]]=rotate(foot.release[0],foot.release[2]);
+   if(foot.step){
+    foot.step.start=point(foot.step.start);
+    foot.step.landing=point(foot.step.landing);
+    foot.step.velocity=rotate(...foot.step.velocity);
+   }
+  }
+  for(const velocities of [grounding.velocities,grounding.phaseVelocities]){
+   for(const name of groundedLegNames)if(velocities?.[name])velocities[name]=rotate(...velocities[name]);
+  }
+ }
+ // The destination and random state follow the animal. Pace belongs to the take.
+ return {...step,path:{...path,referenceSpeed:from.referenceSpeed}};
+}
+
+function placedGroup(transform){
+ const group=new THREE.Group();
+ if(transform){
+  group.position.fromArray(transform.position);
+  group.quaternion.fromArray(transform.quaternion);
+  group.scale.fromArray(transform.scale);
+ }
+ return group;
+}
+
+// Verify all rows that would become the opening source on the next Save.
+// Other clips remain lazy. File bytes and decoded workspace IDs are distinct.
+async function verifyMatchingChoices(choices,inputs,data){
+ for(const choice of choices){
+  if(choice.motion!==inputs.motion)continue;
+  if(choice.motion_sha256!==data.source.motionSha256)throw Error('Assigned motion digest mismatch between setup and retained choice');
+  if(choice.motion_data!==undefined&&choice.motion_data!==inputs.motion_data){
+   if(inputs.motion_data!==undefined||typeof choice.motion_data!=='string'||await motionDigest(choice.motion_data)!==choice.motion_sha256)
+    throw Error('Assigned motion digest mismatch between setup and retained choice');
+  }
+  if(choice.prompt!==undefined&&choice.prompt!==data.motion.prompt||choice.seed!==undefined&&choice.seed!==data.motion.seed||
+     choice.prefix!==undefined&&choice.prefix!==inputs.prefix||choice.prefix_sha256!==undefined&&choice.prefix_sha256!==inputs.prefix_sha256)
+   throw Error('Assigned motion metadata differs from retained source');
+ }
+}
+
+function transformOf(root){
+ return {position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()};
+}
+
+// The live pelvis factors travel out of the authored placement.
+// Project in that same frame on Open, including when the room forces live roots.
+export function prepareWalkingPlacement(inputs,areas,getGuide){
+ const placement=placedGroup(inputs.transform);
+ const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide}):null;
+ const authoredPlacement=()=>liveRoot?liveRoot.sync():placement;
+ const authoredTransform=()=>transformOf(authoredPlacement());
+ function checkAreas(transforms){
+  for(const area of transforms)if(area)wanderAreaInPlacement({THREE,areaRoot:placedGroup(area),placement:authoredPlacement()});
+ }
+ checkAreas(areas);
+ return {placement,liveRoot,authoredPlacement,authoredTransform,checkAreas};
+}
+
+// Open and direct construction must agree before the current scene is removed.
+async function loadWalkingSetup(inputs,loadSources,sharedZones,getGuide){
+ const choices=checkRecipeInputs(inputs).map(choice=>({...choice}));
+ const frame=prepareWalkingPlacement(inputs,sharedZones?[]:[inputs.wander?.area,inputs.held_wander_area],getGuide);
+ const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs));
+ await verifyMatchingChoices(choices,inputs,data);
+ for(const choice of choices){
+  if(choice.motion!==inputs.motion)continue;
+  choice.motion_data??=inputs.motion_data;
+  choice.prefix=inputs.prefix;choice.prefix_sha256=inputs.prefix_sha256;
+ }
+ const opening=choices.find(c=>c.motion===inputs.motion)??null;
+ let openingId=opening?.id??'initial';
+ if(!opening&&inputs.motion_generation){
+  const ids=new Set(choices.map(c=>c.id));
+  for(let i=2;ids.has(openingId);i++)openingId='initial-'+i;
+ }
+ const adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
+ const walking=createWalkingPoseAdapter({THREE,adapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
+ // The take can change after mounting. Resolve its source and the current
+ // support plane each time, using the same controller for both restore paths.
+ function journey({adapter,walking,source},options){
+  const grounded=inputs.grounded_walk===true?{groundHeight:groundHeightInPlacement(inputs.grounded_ground_height,frame.authoredTransform())}:false;
+  return createWanderMotion({THREE,adapter,walking,locomotion:true,grounded,travel:inputs.wander_travel??'source',
+   sourceKey:source.motionSha256+':'+source.frameSha256,...options});
+ }
+ const take={adapter,walking,source:data.source};
+ const wander=inputs.wander?journey(take,{snapshot:inputs.wander.motion}):null;
+ const heldWander=inputs.held_wander===undefined?null:journey(take,{snapshot:inputs.held_wander});
+ return {choices,data,...frame,opening,openingId,adapter,walking,journey,wander,heldWander};
+}
+// Starting Wander can fail even on a valid clip, for example when the rig
+// has no grounded leg chains. Stage the same controller before replacing a room.
+function startJourney(makeWander,adapter,area,point,sample,seed=1){
+ const root=i=>adapter.frame(i).bones.find(b=>b.parent===null).worldMatrix;
+ const first=root(0),last=root(adapter.frames-1);
+ const motion=makeWander({area,position:[point.x,point.z],direction:[last[12]-first[12],last[14]-first[14]],seed});
+ motion.seek(sample);
+ return motion;
+}
+export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false}={}){
+ const setup=await loadWalkingSetup(recipe,loadSources,sharedZones);
+ return checkWalkingStart(recipe,setup,initialZone,autoWander);
+}
+function checkWalkingStart(recipe,setup,initialZone,autoWander){
+ const {data:loaded,adapter:check,walking,wander,heldWander}=setup;
+ if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
+ if(recipe.sample!==undefined)check.frame(recipe.sample);
+ const sample=recipe.sample??0;
+ const pose=walking.frame(sample,{mode:recipe.mode??'source',cycle:recipe.cycle??0});
+ let motion=wander;
+ if(!motion&&(autoWander||recipe.action==='wander')){
+  motion=heldWander;
+  if(!motion){
+   const root=pose.bones.find(b=>b.parent===null);
+   const point=new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(root.localMatrix))
+    .applyMatrix4(new THREE.Matrix4().fromArray(pose.actorMatrix));
+   const placement=setup.authoredPlacement(),transform=initialZone??recipe.held_wander_area;
+   const areaRoot=placedGroup(transform);
+   if(!transform){
+    const radius=recipe.radius??10;
+    areaRoot.position.copy(point).applyMatrix4(placement.matrixWorld);
+    areaRoot.scale.set(radius,1,radius);
+   }
+   const area=wanderAreaInPlacement({THREE,areaRoot,placement});
+   const makeWander=options=>setup.journey({adapter:check,walking,source:loaded.source},options);
+   motion=startJourney(makeWander,check,area,point,sample);
+  }
+ }
+ validateCreatureFleshPoses(loaded,[check.frame(0),motion?motion.frame(motion.read().frame):pose]);
  return loaded;
 }
 
-export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,mountProperties=mountCreatureProperties,zoneProvider=null,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
+export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,replacing=false,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
- const choices=[...checkRecipeInputs(inputs)];
- const data=await loadCreatureFlesh(inputs.flesh,await loadSources(inputs)),document=host.controls.document;
- let workspace=null,assigned=null;const sessionChoices=new Map();
+ let pathGuide;
+ const setup=await loadWalkingSetup(inputs,loadSources,!!zoneProvider,()=>pathGuide);
+ if(replacing&&zoneProvider){
+  // Use the loaded take and current places before registering an incoming body.
+  const areas=zoneProvider.roots().map(zone=>transformOf(zone.root));
+  setup.checkAreas(areas);
+  checkWalkingStart(inputs,setup,areas[0],zoneProvider.autoWander);
+ }
+ const {choices,data,placement,liveRoot,authoredPlacement,authoredTransform,opening,openingId,journey}=setup;
+ const document=host.controls.document;
+ let workspace=null,assigned=null,previewOrigin=null;
  const deformation=inputs.deformation??(inputs.flesh?'gpu':'cpu'),deformerFactory=inputs.flesh?createCreatureFleshDeformer(inputs.flesh):deformation==='gpu'?await loadGpuDeformer():null;
  if(deformation==='gpu'&&typeof deformerFactory!=='function')throw Error('GPU deformation factory is unavailable');
- let adapter=createGivenPaletteMotion({THREE,motion:data.motion,rigFrame:data.frame});
- let walking=createWalkingPoseAdapter({THREE,adapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
+ let {adapter,walking,wander,heldWander}=setup;
  const source={...data.source,prompt:data.motion.prompt??null,seed:data.motion.seed??null,presentation:{mode:'source',...walking.identity}};
- let chosen=choices.find(c=>c.motion===inputs.motion&&c.motion_sha256===data.source.motionSha256)??null,chosenInputs={...inputs,deformation};
- const placement=new THREE.Group();placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
- if(inputs.transform!==undefined){
-  const t=inputs.transform;
-  checkAuthoredTransform(t);
-  placement.position.fromArray(t.position);placement.quaternion.fromArray(t.quaternion);placement.scale.fromArray(t.scale);
- }
- let session,runtime,asset,floor,floorAsset,pathGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
- const liveRoot=inputs.actor_root==='live'?createLiveActorRoot({THREE,placement,getGuide:()=>pathGuide}):null;
+ let chosen=opening,chosenInputs={...inputs,deformation};
+ placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
+ let reachEdit,session,runtime,asset,floor,floorAsset,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
  const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,liveRoot.history):()=>{};
- const authoredTransform=()=>liveRoot?liveRoot.read():transformOf(placement);
- const authoredPlacement=()=>liveRoot?liveRoot.sync():placement;
- const makeWander=options=>createWanderMotion({THREE,adapter,walking,travel:chosenInputs.wander_travel??'source',sourceKey:source.motionSha256+':'+source.frameSha256,...options});
+ const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
- let wander=inputs.wander?makeWander({snapshot:inputs.wander.motion}):null;
- let heldWander=inputs.held_wander?makeWander({snapshot:inputs.held_wander}):null;
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;
  const relatedAssets=[];
- const transformOf=root=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
  const instruments=document.createElement('div');
  let releaseEncounter=()=>{},frameStamp=0;
@@ -107,43 +253,70 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   // Authored regions can change while all domain clocks are held. Resolve that
   // edit before publishing a state/recipe, never on a later preview or reopen.
   // syncArea refreshes presentation, so guard its nested state reads.
-  if(zoneProvider&&wander&&!readingZoneState){readingZoneState=true;try{syncArea();}finally{readingZoneState=false;}}
+  if(zoneProvider&&(wander||heldWander)&&!readingZoneState){readingZoneState=true;try{syncArea();}finally{readingZoneState=false;}}
   const playback=player.read();return {mode,cycle,rate,currentSkin:skinSelection?.read()??null,source:structuredClone(source),host:{id:playback.status==='removed'?null:asset.id,route:'shared-owner-scene',scene:globalThis.window?.kaminosWorkbenchSceneState?.()??null},
   motionWorkspace:workspace?.read()??null,assignedMotion:assigned?{id:assigned.id,sha256:assigned.motion_sha256}:null,skin:runtime.read(),deformation:{requested:deformation,effective:runtime.read().deformation.backend},playback,view:session.readView(),motion:chosen?Object.fromEntries(Object.entries(chosen).filter(([k])=>k!=='motion_data')):null,motions:choices.map(({motion_data,...c})=>c),
   transform:transformOf(placement),actorRoot:{requested:inputs.actor_root??'spawn',effective:liveRoot?'live-pelvis':'authored-spawn',authoredTransform:authoredTransform()},
-  action:{engagement:{...engagement.read(),enabled:chosenInputs.attention?.engage===true},kind:wander?'wander':'preview',error:actionError,motion:wander?.read()??null,area:areaRoot?{id:areaAsset?.id,transform:transformOf(areaRoot),mounted:Boolean(areaRoot.parent)}:null,support:'authored flat plane; no foot/contact solver'},
-  recipe:{...structuredClone(Object.fromEntries(Object.entries(chosenInputs).filter(([k])=>k!=='motion_data'))),motions:choices.map(({motion_data,...c})=>c),transform:authoredTransform(),mode,cycle,rate,sample:player.read().frame??0,play:player.read().status==='playing',view:session.readView(),action:wander?'wander':'preview',wander:wander?{area:transformOf(areaRoot),motion:wander.snapshot()}:undefined,held_wander:heldWander?.snapshot(),held_wander_area:heldWander&&areaRoot?transformOf(areaRoot):inputs.held_wander_area},
+  action:{engagement:{...engagement.read(),enabled:chosenInputs.attention?.engage===true},kind:wander?'wander':'preview',error:actionError,motion:wander?.read()??null,area:areaRoot?{id:areaAsset?.id,transform:transformOf(areaRoot),mounted:Boolean(areaRoot.parent)}:null,support:wander?.read().grounding?'clip-derived flat-ground foot targets':'authored flat plane; no foot/contact solver'},
+  recipe:{...structuredClone(Object.fromEntries(Object.entries(chosenInputs).filter(([k])=>k!=='motion_data'))),limb_attachment_reach:runtime.read().binding.limbAttachmentReach,motions:choices.map(({motion_data,...c})=>c),transform:authoredTransform(),mode,cycle,rate,sample:player.read().frame??0,play:player.read().status==='playing',view:session.readView(),action:wander?'wander':'preview',wander:wander?{area:transformOf(areaRoot),motion:wander.snapshot()}:undefined,held_wander:heldWander?.snapshot(),held_wander_area:heldWander&&areaRoot?transformOf(areaRoot):inputs.held_wander_area},
 
 
   display:{castsShadows:runtime.mesh.castShadow,receivesShadows:runtime.mesh.receiveShadow,boneMarkers:[...runtime.bones.values()].flatMap(b=>b.children.filter(c=>c.userData.kaminosHelperKind==='bones')).map(c=>({visible:c.visible}))},
   attention:attention?{...attention.read(),interests:structuredClone(chosenInputs.attention.interests),profileCaseSha256:attentionSkin}:null,flesh:runtime.flesh.read(),
-  pathGuide:pathGuide?{mode,kind:wander?'wander-current-segment':mode==='path'?'complete-circular-rail':'source-root-travel',visible:pathGuide.visible,points:pathGuide.geometry.attributes.position.count,bounds:{min:pathGuide.geometry.boundingBox.min.toArray(),max:pathGuide.geometry.boundingBox.max.toArray()},radius:walking.identity.radius,sourceDistance:walking.identity.sourceDistance,sourceUnitsPerSecond:walking.identity.sourceDistance/((adapter.frames-1)/adapter.fps)}:null,
+  pathGuide:pathGuide?{mode,kind:wander?(wander.read().path.navigation?'locomotion-destination':'wander-current-segment'):mode==='path'?'complete-circular-rail':'source-root-travel',visible:pathGuide.visible,points:pathGuide.geometry.attributes.position.count,bounds:{min:pathGuide.geometry.boundingBox.min.toArray(),max:pathGuide.geometry.boundingBox.max.toArray()},radius:walking.identity.radius,sourceDistance:walking.identity.sourceDistance,sourceUnitsPerSecond:walking.identity.sourceDistance/((adapter.frames-1)/adapter.fps)}:null,
   referenceFloor:floor?{id:floorAsset.id,visible:floor.visible,size:floor.geometry.parameters.width,height:floor.position.y,contactSolver:false}:null};}
  function refreshGuide(){
   const y=(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.025;
   let points=walking.guidePoints(mode);
-  if(wander){const [a,b,c]=wander.snapshot().path.points;points=Array.from({length:65},(_,i)=>{const t=i/64,u=1-t;return [u*u*a[0]+2*u*t*b[0]+t*t*c[0],y,u*u*a[1]+2*u*t*b[1]+t*t*c[1]];});guideSegment=wander.read().path.segments;}
+  if(wander){const path=wander.read().path;
+   if(path.navigation)points=[path.position,path.target].map(p=>[p[0],y,p[1]]);
+   else{const [a,b,c]=wander.snapshot().path.points;points=Array.from({length:65},(_,i)=>{const t=i/64,u=1-t;return [u*u*a[0]+2*u*t*b[0]+t*t*c[0],y,u*u*a[1]+2*u*t*b[1]+t*t*c[1]];});}
+   guideSegment=path.segments;}
   const geometry=new THREE.BufferGeometry().setFromPoints(points.map(p=>new THREE.Vector3(p[0],y,p[2])));
   geometry.computeBoundingBox();
   if(!pathGuide){pathGuide=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:0x55cbd7,depthTest:true}));pathGuide.name='Creature motion path';Object.assign(pathGuide.userData,{kaminosEditorHelper:true,kaminosEditorOnly:true,kaminosHelperKind:'paths'});pathGuide.visible=false;placement.add(pathGuide);}
   else{const old=pathGuide.geometry;pathGuide.geometry=geometry;old.dispose();}
+  if(wander?.read().grounding){
+   const state=wander.read(),pose=wander.frame(state.frame),vertices=[],colors=[];
+   for(const name of groundedLegNames){
+    const foot=state.grounding.feet[name];
+    const solved=pose.grounding.feet[name],p=foot.target,color=solved.residual>.01?[1,.2,.12]:foot.stance?[.2,1,.4]:[.2,.7,1];
+    const mark=.05;vertices.push(p[0]-mark,p[1],p[2],p[0]+mark,p[1],p[2],p[0],p[1],p[2]-mark,p[0],p[1],p[2]+mark,...p,...solved.reached);
+    for(let i=0;i<6;i++)colors.push(...color);
+   }
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+   if(!footGuide){footGuide=new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,depthTest:false}));footGuide.name='Foot contacts';Object.assign(footGuide.userData,{kaminosEditorHelper:true,kaminosEditorOnly:true,kaminosHelperKind:'paths'});pathGuide.add(footGuide);}
+   else{footGuide.geometry.dispose();footGuide.geometry=g;}
+   footGuide.visible=true;
+  }else if(footGuide)footGuide.visible=false;
   liveRoot?.guide();
  }
  async function ensureArea(transform){
   if(zoneProvider){const row=zoneProvider.roots()[0];if(row){areaRoot=row.root;areaAsset=row.asset;return;}if(areaRoot)return;
    // Reconstruct a held journey even if every membership is disabled. This
    // transform is retained data, not a mounted or implicitly enabled zone.
-   if(transform){checkAuthoredTransform(transform);areaRoot=new THREE.Group();areaRoot.position.fromArray(transform.position);areaRoot.quaternion.fromArray(transform.quaternion);areaRoot.scale.fromArray(transform.scale);return;}
+   if(transform){areaRoot=placedGroup(transform);return;}
    throw Error('No active Wander zone');}
   if(areaRoot?.parent)return;
-  areaRoot=new THREE.Group();areaRoot.name='Wander area';areaRoot.userData.kaminosEditorOnly=true;
+  areaRoot=placedGroup(transform);areaRoot.name='Wander area';areaRoot.userData.kaminosEditorOnly=true;
   const disk=new THREE.Mesh(new THREE.CircleGeometry(1,64).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x4bc9d8,side:THREE.DoubleSide,transparent:true,opacity:.09,depthWrite:false}));
   const edge=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({length:64},(_,i)=>new THREE.Vector3(Math.cos(i/64*Math.PI*2),.002,Math.sin(i/64*Math.PI*2)))),new THREE.LineBasicMaterial({color:0x55cbd7}));areaRoot.add(disk,edge);
-  if(transform){checkAuthoredTransform(transform);areaRoot.position.fromArray(transform.position);areaRoot.quaternion.fromArray(transform.quaternion);areaRoot.scale.fromArray(transform.scale);}
-  else{placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
-  areaAsset=await session.attach(areaRoot,{owned:true,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
+  if(!transform){placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
+  areaAsset=await session.attach(areaRoot,{owned:true,activate:!replacing,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
  }
  function syncArea(){
+  if(chosenInputs.grounded_walk===true&&(wander||heldWander)){
+   let height;
+   try{height=groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform());}
+   catch(error){actionError=error.message;unsubscribe();player.pause();return false;}
+   heldWander?.setGroundHeight(height);
+   // A paused room has no future tick to apply the translated foot targets.
+   // Present exactly this step, without seeking or taking over the room clock.
+   if(wander?.setGroundHeight(height)&&zoneProvider&&placement.parent&&!disposed){
+    player.represent();
+    refreshGuide();
+   }
+  }
   if(!wander)return true;
   if(zoneProvider){try{
    const frame=authoredPlacement(),rows=zoneProvider.roots();if(!rows.length){actionError=null;unsubscribe();player.pause();return false;}
@@ -190,18 +363,18 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     if(body.movementCores?.length)nextBody=contactState(wander.frame(wander.read().frame,to));
     return encounterContext.limit({time:frameStamp,body,nextBody,turnOnly,motion:{pivot:pivot.toArray(),translation:end.sub(pivot).toArray(),angle,axis}}).fraction;}};
   }
-  if(encounterContext?.response==='physical')constraint={...constraint,gaitScale:wander.read().contactRate};
+  if(encounterContext?.response==='physical')constraint={...constraint,gaitScale:wander.read().contactRate,awaitContact:physicalSeconds>0};
   const before=wander.snapshot();let state;
   try{state=wander.advance(moving,constraint);}catch(error){resolvedOverlay=null;wander=makeWander({snapshot:before});player.seek(wander.read().frame);throw error;}
   const present=()=>{try{cycle=state.cycle;source.presentation.cycle=cycle;player.seek(state.frame);attention?.positionReticle(placement);if(playing)player.play();}finally{resolvedOverlay=null;}};
-  const after=()=>{stepFlesh(physicalSeconds);if(guideSegment!==state.path.segments)refreshGuide();refresh();};
+  const after=()=>{stepFlesh(physicalSeconds);if(guideSegment!==state.path.segments||state.path.navigation)refreshGuide();refresh();};
   if(encounterContext?.response==='physical'&&physicalSeconds>0){
-   const frame=authoredPlacement();frame.updateMatrixWorld(true);const matrix=frame.matrixWorld.clone(),inverse=matrix.clone().invert(),from=createWanderPath({snapshot:before.path}).read(),to=state.path;
+   const frame=authoredPlacement();frame.updateMatrixWorld(true);const matrix=frame.matrixWorld.clone(),inverse=matrix.clone().invert(),from=readWanderPath(before.path),to=state.path;
    const point=p=>new THREE.Vector3(p[0],0,p[1]).applyMatrix4(matrix),pivot=point(from.position),end=point(to.position),axis=new THREE.Vector3(0,-1,0).transformDirection(matrix).toArray();
    const a=from.direction,b=to.direction,angle=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
    encounterContext.stage({time:frameStamp,seconds:physicalSeconds,nextBody:contactState(wander.frame(state.frame)),motion:{pivot:pivot.toArray(),translation:end.sub(pivot).toArray(),angle,axis},accept:motion=>{
-    const position=pivot.clone().add(new THREE.Vector3(...motion.translation)).applyMatrix4(inverse),worldDirection=new THREE.Vector3(from.direction[0],0,from.direction[1]).transformDirection(matrix).applyAxisAngle(new THREE.Vector3(0,-1,0),motion.angle).transformDirection(inverse);
-    state=wander.contact(before,{position:[position.x,position.z],direction:[worldDirection.x,worldDirection.z]});present();
+    const localMotion=motion=>{const position=pivot.clone().add(new THREE.Vector3(...motion.translation)).applyMatrix4(inverse),direction=new THREE.Vector3(from.direction[0],0,from.direction[1]).transformDirection(matrix).applyAxisAngle(new THREE.Vector3(0,-1,0),motion.angle).transformDirection(inverse);return {position:[position.x,position.z],direction:[direction.x,direction.z],seconds:motion.seconds};};
+    state=wander.contact(before,{...localMotion(motion),journey:motion.journey?.map(localMotion)});present();
    },after});return read();
   }
   present();encounterContext?.commit(frameStamp,contactState());after();return read();
@@ -232,7 +405,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(disposal)return disposal;disposed=true;motionRequest++;
   disposal=Promise.resolve().then(async()=>{
    const errors=[],attempt=action=>{try{action();}catch(e){errors.push(e);}};
-   attempt(()=>workspace?.dispose());attempt(unsubscribe);attempt(releaseEncounter);refresh=()=>{};attempt(()=>seating?.dispose());attempt(()=>presentation?.dispose());attempt(()=>skinSelection?.dispose());attempt(()=>player?.dispose());attempt(()=>clearInterval(lightTimer));attempt(()=>attention?.dispose());attempt(()=>flames?.dispose());attempt(releaseHistory);attempt(()=>instruments.remove());attempt(restoreGround);attempt(restoreGizmos);
+   attempt(()=>presentation?.dispose());attempt(()=>reachEdit?.dispose());attempt(()=>workspace?.dispose());attempt(unsubscribe);attempt(releaseEncounter);refresh=()=>{};attempt(()=>seating?.dispose());attempt(()=>skinSelection?.dispose());attempt(()=>player?.dispose());attempt(()=>clearInterval(lightTimer));attempt(()=>attention?.dispose());attempt(()=>flames?.dispose());attempt(releaseHistory);attempt(()=>instruments.remove());attempt(restoreGround);attempt(restoreGizmos);
    try{if(session)await session.dispose();}catch(e){errors.push(e);}attempt(()=>{if(runtime&&!asset)runtime.dispose();});attempt(()=>{if(floor&&!floorAsset){floor.geometry.dispose();floor.material.dispose();}});
    if(globalThis.window?.kaminosWalkingCreature===inspect)delete globalThis.window.kaminosWalkingCreature;
    if(errors.length)throw new AggregateError(errors,'Walking creature cleanup failed');
@@ -275,7 +448,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   runtime.flesh.setContacts(contacts.map(c=>({a:new THREE.Vector3(...c.a).applyMatrix4(inverse).toArray(),b:new THREE.Vector3(...c.b).applyMatrix4(inverse).toArray(),radius:c.radius/scale.x})));runtime.flesh.advance(seconds);session.redraw();
  }
  try{
-  session=await host.scene.open();runtime=createFullBodyRuntime({THREE,...data,deformerFactory});
+  session=await host.scene.open();runtime=createFullBodyRuntime({THREE,...data,deformerFactory,limbAttachmentReach:inputs.limb_attachment_reach??0});
   placement.add(runtime.group);
   if(inputs.attention){
    // Interests resolve from the live scene this creature stands in; the
@@ -315,7 +488,8 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    lightTimer=setInterval(senseLight,250);
   }
   placement.name=inputs.label??'Creature';
-  asset=await session.attach(placement,{owned:true,metadata:{fileName:placement.name,source:inputs.case,label:placement.name}});
+  asset=await session.attach(placement,{owned:true,activate:!replacing,metadata:{fileName:placement.name,source:inputs.case,label:placement.name}});
+  reachEdit=registerLimbAttachmentReach({ownerId:asset.id,edits:document.defaultView?.kaminosSceneEdits,runtime,changed(){chosenInputs={...chosenInputs,limb_attachment_reach:runtime.read().binding.limbAttachmentReach};session.redraw();host.scene.refreshPresentation?.(asset);refresh();}});
   player=makePlayer();
   if(encounterContext)releaseEncounter=encounterContext.register(contactState);
   // Keep each loaded skin with its own request so a superseded load that
@@ -348,7 +522,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const previous=toggle.checked;toggle.checked=inputs.gizmos;toggle.dispatchEvent(new Event('change'));
    restoreGizmos=()=>{if(toggle.checked===inputs.gizmos){toggle.checked=previous;toggle.dispatchEvent(new Event('change'));}};
   }
-  globalThis.window?.selectSceneObject?.(asset.id);
+  if(!replacing)globalThis.window?.selectSceneObject?.(asset.id);
   const active=()=>{if(disposed)throw Error('Walking creature experiment is disposed');if(!placement.parent)throw Error('Walking creature has been removed');};
   const operation=(name,action)=>input=>{
    active();record({kind:`walking.${name}`,phase:'requested',requested:input??null});
@@ -356,18 +530,73 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const failed=error=>{record({kind:`walking.${name}`,phase:'failed',error:error.message,motionSha256:source.motionSha256});throw error;};
    try{const result=action(input);return result?.then?result.then(applied,failed):applied(result);}catch(error){return failed(error);}
   };
+  // Both the selector and the workspace start a motion request before
+  // awaiting source bytes. A later preview can supersede that request.
+  let assigning=null,assignmentRevision=0;
+  const motionOperation=(name,action)=>operation(name,async input=>{
+   const before=motionRequest,task=action(input),request=motionRequest;
+   if(input?.preview||request===before)return task;
+   assigning=request;
+   try{return await task;}finally{if(assigning===request)assigning=null;}
+  });
+  function guardReplacement(){
+   // Returning to a prior take starts a new step, even with identical bytes.
+   const checkReach=reachEdit.guardReplacement(),revision=assignmentRevision,parent=placement.parent;
+   return ()=>{
+    if(disposed||placement.parent!==parent)throw Error('The creature changed during Open. Open the setup again to replace it.');
+    checkReach();
+    if(assigning===motionRequest)throw Error('A motion is still loading. Open the setup again after it finishes.');
+    if(assignmentRevision!==revision)throw Error('Motion changed during Open. Your choice is intact. Open the setup again to replace it.');
+   };
+  }
+  function assignedJourney(snapshot){
+   // A vertical placement edit leaves the horizontal route unchanged. Move
+   // the suspended take's foot anchors and swing endpoints with its ground.
+   const origin=previewOrigin.journey;
+   if(zoneProvider&&chosenInputs.grounded_walk===true)origin?.setGroundHeight(groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform()));
+   if(origin)return resumeStep(origin.snapshot(),snapshot.path);
+   // Wander was first started on the audition. No assigned step was suspended.
+   return makeWander({
+    adapter:previewOrigin.adapter,walking:previewOrigin.walking,
+    sourceKey:assigned.motion_sha256+':'+source.frameSha256,pathSnapshot:snapshot.path
+   }).snapshot();
+  }
+  // Only serialize session clip bytes on an explicit save or duplication.
+  function saveSetup(){
+   active();
+   const recipe=read().recipe;
+   recipe.motions=structuredClone(choices);
+   if(!assigned)return {...recipe,motion_data:chosenInputs.motion_data};
+   // Keep the assigned take and its journey together while auditioning a clip.
+   if(previewOrigin){
+    if(recipe.wander)recipe.wander.motion=assignedJourney(recipe.wander.motion);
+    if(recipe.held_wander)recipe.held_wander=assignedJourney(recipe.held_wander);
+   }
+   return {...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,
+    prefix:assigned.prefix,prefix_sha256:assigned.prefix_sha256,sample:recipe.wander?.motion.heldFrame??0,play:false};
+  }
+  function previewMode(next){
+   unsubscribe();player.pause();
+   if(wander)heldWander=wander;
+   wander=null;actionError=null;mode=next;cycle=0;
+   Object.assign(source.presentation,{mode,action:'preview',cycle});
+   player.seek(0);refreshGuide();host.scene.refreshPresentation?.(asset);
+   return read();
+  }
   const operations={
+   saveSetup,
+   attachmentHeatmap:operation('attachmentHeatmap',input=>{reachEdit.heatmap(input?.visible);return read();}),
+   limbAttachmentReach:operation('limbAttachmentReach',async input=>{await reachEdit.set(input?.value);return read();}),
    action:operation('action',async input=>{
     if(!['preview','wander'].includes(input?.kind))throw Error('Unknown creature action');
+    if(input.kind==='preview')return previewMode('source');
     unsubscribe();player.pause();
-    if(input.kind==='preview'){if(wander)heldWander=wander;wander=null;actionError=null;mode='source';cycle=0;source.presentation.mode=mode;source.presentation.action='preview';player.seek(0);refreshGuide();host.scene.refreshPresentation?.(asset);return read();}
     await ensureArea(inputs.wander?.area??inputs.held_wander_area);active();
     if(heldWander){wander=heldWander;heldWander=null;}
     const frame=authoredPlacement(),area=wanderAreaInPlacement({THREE,areaRoot,placement:frame});
     if(!wander){
      placement.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),point=frame.worldToLocal(root.getWorldPosition(new THREE.Vector3()));
-     const first=adapter.frame(0).bones.find(b=>b.parent===null).worldMatrix,last=adapter.frame(adapter.frames-1).bones.find(b=>b.parent===null).worldMatrix;
-     wander=makeWander({area,position:[point.x,point.z],direction:[last[12]-first[12],last[14]-first[14]],seed:input.seed??1});wander.seek(player.read().frame??0);
+     wander=startJourney(makeWander,adapter,area,point,player.read().frame??0,input.seed??1);
     }
     areaKey=zoneProvider?JSON.stringify(wander.snapshot().path.areas??null):JSON.stringify(area);actionError=null;mode='cycle';source.presentation.mode=mode;source.presentation.action='wander';const canRun=!zoneProvider||syncArea();refreshGuide();player.seek(wander.read().frame);if(canRun){player.play();startClock();}host.scene.refreshPresentation?.(asset);return read();
    }),
@@ -382,27 +611,58 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    pause:operation('pause',()=>{unsubscribe();player.pause();host.scene.refreshPresentation?.(asset);return read();}),
    replay:operation('replay',()=>{unsubscribe();if(wander){if(!syncArea())return read();wander.seek(0);}cycle=wander?.read().cycle??0;source.presentation.cycle=cycle;player.replay();host.scene.refreshPresentation?.(asset);startClock();return read();}),
    seek:operation('seek',input=>{unsubscribe();if(wander)wander.seek(input?.frame);player.seek(input?.frame);host.scene.refreshPresentation?.(asset);return read();}),
-   mode:operation('mode',input=>{if(!['source','cycle','path'].includes(input?.mode))throw Error('Unknown walking mode');unsubscribe();player.pause();wander=null;actionError=null;mode=input.mode;cycle=0;source.presentation.mode=mode;source.presentation.action='preview';source.presentation.cycle=0;player.seek(0);refreshGuide();host.scene.refreshPresentation?.(asset);return read();}),
-   motion:operation('motion',async input=>{
+   mode:operation('mode',input=>{if(!['source','cycle','path'].includes(input?.mode))throw Error('Unknown walking mode');return previewMode(input.mode);}),
+   motion:motionOperation('motion',async input=>{
     const requestId=++motionRequest;
     const next=choices.find(c=>c.id===input?.id);if(!next)throw Error('Unknown retained motion');
     const request={...chosenInputs,motion:next.motion,motion_sha256:next.motion_sha256,motion_data:next.motion_data,prefix:next.prefix,prefix_sha256:next.prefix_sha256};
-    let loaded;try{loaded=await loadSources(request);}catch(error){active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};throw error;}
+    let loaded;try{
+     loaded=await loadSources(request);
+     await verifyMatchingChoices(choices,request,loaded);
+    }catch(error){active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};throw error;}
     active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
-    if(next.prompt!==undefined&&next.prompt!==loaded.motion.prompt||next.seed!==undefined&&next.seed!==loaded.motion.seed)throw Error('Motion choice prompt or seed differs from retained source');
+    // Follow what Save will keep. An audition can become the assignment
+    // without another player swap, and Restore can swap players without an edit.
+    const previous=assigned??chosen;
+    function accepted(){
+     const state=read();
+     if((assigned??chosen)!==previous)assignmentRevision++;
+     return state;
+    }
+    // Restoring the same take must also preserve a paused step outside a room.
+    if(next===chosen){
+     if(assigned&&!input.preview){assigned=next;previewOrigin=null;}
+     return accepted();
+    }
     const nextAdapter=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:data.frame}),nextWalking=createWalkingPoseAdapter({THREE,adapter:nextAdapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
-    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,cycle,frame:player.read().frame,status:player.read().status};
+    const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,previewOrigin,cycle,frame:player.read().frame,status:player.read().status};
     const replaceSource=value=>{for(const key of Object.keys(source))delete source[key];Object.assign(source,value);};
     try{
      unsubscribe();player.dispose();adapter=nextAdapter;walking=nextWalking;cycle=0;
      replaceSource({...loaded.source,prompt:loaded.motion.prompt??null,seed:loaded.motion.seed??null,groundReference:prior.source.groundReference,presentation:{mode,cycle,...walking.identity}});
-     if(wander)wander=makeWander({pathSnapshot:prior.wander.snapshot().path});
-     if(heldWander)heldWander=makeWander({pathSnapshot:prior.heldWander.snapshot().path});
-     player=makePlayer();chosen=next;chosenInputs=request;refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);if(assigned&&!input.preview)assigned=next;return read();
+     const rebind=snapshot=>previewOrigin&&next===assigned
+      ?makeWander({snapshot:assignedJourney(snapshot)})
+      :makeWander({pathSnapshot:snapshot.path});
+     if(wander)wander=rebind(prior.wander.snapshot());
+     if(heldWander)heldWander=rebind(prior.heldWander.snapshot());
+     player=makePlayer();
+     if(wander){
+      const step=wander.read();cycle=step.cycle;source.presentation.cycle=cycle;
+      source.presentation.action='wander';player.seek(step.frame);
+     }
+     chosen=next;chosenInputs=request;refreshGuide();
+     if(prior.status==='playing'){player.play();startClock();}
+     host.scene.refreshPresentation?.(asset);
+     if(assigned){
+      if(!input.preview)assigned=next;
+      if(assigned===next)previewOrigin=null;
+      else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:prior.wander??prior.heldWander};
+     }
+     return accepted();
     }
     catch(error){
-     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
+     try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;previewOrigin=prior.previewOrigin;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}
      catch(rollback){throw new AggregateError([error,rollback],'Motion switch and prior-state restoration failed');}
      throw error;
     }
@@ -417,19 +677,46 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    floor:operation('floor',input=>{if(!floor)throw Error('No walking reference floor is mounted');if(typeof input?.visible!=='boolean')throw Error('Reference floor visibility must be boolean');floor.visible=input.visible;session.redraw();return read();}),
   };
   if(inputs.motion_generation){
-   const initialChoice=chosen??{id:'initial',label:data.motion.prompt??'Initial motion',motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data};
+   const takeLabel=row=>{
+    const {prompt,seed}=row.motion;
+    return [prompt?.trim()||'Retained motion',seed!=null?'seed '+seed:null,row.id.slice(0,8)].filter(Boolean).join(' · ');
+   };
+   const openingRow=await sessionMotions.add(data.motion);
+   const initialChoice=chosen??{id:openingId,label:takeLabel(openingRow),seed:data.motion.seed,motion:inputs.motion,motion_sha256:inputs.motion_sha256,motion_data:inputs.motion_data,prefix:inputs.prefix,prefix_sha256:inputs.prefix_sha256};
    if(!chosen){choices.push(initialChoice);chosen=initialChoice;}assigned=initialChoice;
-   await sessionMotions.add(data.motion);
+   const decoded=new Map([[initialChoice,openingRow.id]]);
    const applyRow=async(row,preview)=>{
     if(row.skeletonKey!==skeletonMotionKey(data.motion))throw Error('Motion belongs to another skeleton');
-    let choice=choices.find(c=>c.motion_sha256===row.id);
-    if(!choice){choice={id:row.id,label:row.motion.prompt??'Session motion',motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};choices.push(choice);sessionChoices.set(row.id,choice);}
+    let choice=choices.find(c=>decoded.get(c)===row.id||c.motion_sha256===row.id);
+    if(!choice){
+     // A saved file may include whitespace and have a different digest. Check
+     // unknown candidates lazily, without loading their skin or trusting names.
+     const lookup=++motionRequest;
+     for(const candidate of choices){
+      if(decoded.has(candidate)||candidate.seed!==undefined&&candidate.seed!==row.motion.seed)continue;
+      let payload;
+      try{payload=await loadMotionPayload(candidate);}
+      catch{continue;} // An unavailable alternative cannot stand in for the imported take.
+      const id=await motionDigest(motionText(payload.motion));
+      decoded.set(candidate,id);
+      if(id===row.id){choice=candidate;break;}
+     }
+     active();if(lookup!==motionRequest)return {status:'superseded',effective:read()};
+    }
+    if(!choice){
+     if(choices.some(c=>c.id===row.id||c.motion==='session:'+row.id))throw Error('Retained motion ID conflicts with the imported take');
+     choice={id:row.id,label:takeLabel(row),motion:'session:'+row.id,motion_sha256:row.id,motion_data:row.text,prompt:row.motion.prompt,seed:row.motion.seed};
+     choices.push(choice);decoded.set(choice,row.id);
+    }
     const requestId=motionRequest+1,result=await operations.motion({id:choice.id,preview});
     if(result.status==='superseded'||requestId!==motionRequest)return {status:'superseded',effective:read()};
-    operations.mode({mode:'source'});operations.replay();return read();
+    // Only explicit clip preview owns a private replay in an authored room.
+    // Otherwise keep the scene clock and the path carried by operations.motion.
+    if(allowClipReplay()){operations.mode({mode:'source'});operations.replay();}
+    return read();
    };
    operations.previewMotion=operation('previewMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,true);});
-   operations.assignMotion=operation('assignMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,false);});
+   operations.assignMotion=motionOperation('assignMotion',async({id})=>{const row=sessionMotions.get(id);if(!row)throw Error('Unknown session motion');return applyRow(row,false);});
    operations.restoreMotion=operation('restoreMotion',async()=>{return operations.motion({id:assigned.id,preview:true});});
   }
   if(inputs.mode!==undefined&&!wander)operations.mode({mode:inputs.mode});
@@ -440,15 +727,15 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(inputs.play===true)operations.play();
   host.scene.refreshPresentation?.(asset);
   if(publishInspector&&globalThis.window)window.kaminosWalkingCreature=inspect;
-  return {read,inspect,pose,operations,dispose,mount({root,invoke,reopen=recipe=>{
-   const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe);
+  return {read,inspect,pose,operations,dispose,guardReplacement,mount({root,invoke,reopen=(recipe,checkCurrent)=>{
+   const entry=globalThis.window?.kaminosWorkbenchExperiments;if(typeof entry?.open!=='function')throw Error('Shared creature setup entry is unavailable');return entry.open('marionette/walking-creature',recipe,{checkCurrent});
   }}){
    seating?.dispose();presentation?.dispose();
-   presentation=mountProperties({document,read,invoke,
-    save(recipe){if(assigned)recipe={...recipe,motion:assigned.motion,motion_sha256:assigned.motion_sha256,motion_data:assigned.motion_data,motions:choices,sample:0,play:false};const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
-    async open(recipe){
+   presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,guardReplacement,
+    save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
+    async open(recipe,checkCurrent=guardReplacement()){
      await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
-     active();await reopen(recipe);
+     active();checkCurrent();await reopen(recipe,checkCurrent);
     }});
    refresh=presentation.update;
    if(inputs.motion_generation){

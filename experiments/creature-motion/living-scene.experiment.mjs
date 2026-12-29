@@ -1,4 +1,4 @@
-import {createWalkingCreature,prepareWalkingSetup} from './walking.experiment.mjs';
+import {createWalkingCreature,prepareWalkingSetup,prepareWalkingPlacement} from './walking.experiment.mjs';
 import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
@@ -6,7 +6,20 @@ import {createEncounterWorld} from './encounters.mjs';
 
 function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5)throw Error('Invalid authored zone');}
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
+const usesZone=p=>p.enabled&&p.preference>0;
+const startsWander=(running,actor,available)=>running&&(actor.active??true)&&!actor.preview&&available;
 function checkActor(spec){if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||!spec.creature||typeof spec.creature!=='object')throw Error('Actor requires stable id, label and creature setup');if(typeof(spec.active??true)!=='boolean'||typeof(spec.preview??false)!=='boolean')throw Error('Invalid actor behavior flags');if(spec.creature.actor_root!==undefined&&spec.creature.actor_root!=='live')throw Error('Unknown living creature root mode; actors require live roots');}
+// The room owns the camera, floor and gizmos. Its actors always use live
+// roots, even when an imported individual recipe omitted the root mode.
+function roomCreature(inputs,spec){
+ const {view,ground,gizmos,...creature}=spec.creature;
+ if(inputs.attention!==undefined&&creature.attention===undefined)creature.attention=structuredClone(inputs.attention);
+ if(inputs.zones!==undefined){
+  creature.play=false;
+  if(!creature.wander&&!(spec.places??[]).some(usesZone))creature.action='preview';
+ }
+ return {...creature,label:spec.label,actor_root:'live'};
+}
 // The same preflight serves factory and file Open. In particular, a bad place
 // reference must be rejected before the shared entry disposes the current room.
 export function validateLivingSetup(inputs){
@@ -14,9 +27,32 @@ export function validateLivingSetup(inputs){
  if(typeof(inputs.running??false)!=='boolean'||inputs.zones!==undefined&&!Array.isArray(inputs.zones))throw Error('Invalid scene run state or zones');
  if(inputs.encounters!==undefined&&(!inputs.encounters||typeof(inputs.encounters.avoidance??true)!=='boolean'))throw Error('Invalid encounter settings');
  const ids=new Set();for(const spec of inputs.actors){checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);}
- if(inputs.zones!==undefined){const zones=new Set();for(const zone of inputs.zones){checkZone(zone);if(zones.has(zone.id))throw Error('Duplicate zone');zones.add(zone.id);}for(const spec of inputs.actors)checkPlaces(spec.places??[],zones);}
+ if(inputs.zones!==undefined){
+  const zones=new Map();
+  for(const zone of inputs.zones){
+   checkZone(zone);
+   if(zones.has(zone.id))throw Error('Duplicate zone');
+   zones.set(zone.id,zone.transform);
+  }
+  // The room supplies the live areas. A legal rotation can still present
+  // a zone edge-on to one animal, even when the saved local copy is fine.
+  for(const actor of inputs.actors){
+   const places=checkPlaces(actor.places??[],zones).filter(usesZone);
+   prepareWalkingPlacement(roomCreature(inputs,actor),places.map(p=>zones.get(p.zoneId)));
+  }
+ }
 }
-export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{}}){validateLivingSetup(inputs);for(const actor of inputs.actors)await prepareWalkingSetup(actor.creature,{loadSources});await prepare(inputs);return entry.open('mushfinger/living-scene',inputs);}
+export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{},checkCurrent}){
+ validateLivingSetup(inputs);
+ for(const actor of inputs.actors){
+  const first=inputs.zones&&actor.places?.find(usesZone);
+  const initialZone=inputs.zones?.find(zone=>zone.id===first?.zoneId)?.transform;
+  await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,
+   initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone)});
+ }
+ await prepare(inputs);
+ return entry.open('mushfinger/living-scene',inputs,{checkCurrent});
+}
 
 // A composition of the ordinary creature consumer, not another motion engine.
 // Shared source data is read-only; Bone palettes, bodies, controls and clocks
@@ -26,7 +62,30 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  const actors=new Map(),pending=new Set(),sourceCache=new Map(),skinCache=new Map(),zones=new Map();
  const encounters=inputs.encounters?createEncounterWorld(inputs.encounters):null;
  const frameCallbacks=new Set();let frameSession=null,stopFrame=null,bodyGuide=null;
- const onCreatureFrame=fn=>{frameCallbacks.add(fn);if(!stopFrame)stopFrame=frameSession.onFrame(frame=>{try{const observation=encounters.beginStep();for(const callback of [...frameCallbacks])callback({...frame,observation});encounters.finishStep();refreshBodyGuide();}catch(error){for(const row of actors.values())row.entry.operations.pause();throw error;}});return()=>{frameCallbacks.delete(fn);if(!frameCallbacks.size){stopFrame?.();stopFrame=null;}};};
+ // A physical step can only hand off a goal after the coupled solve. Give
+ // delayed frames another steering opportunity each motor response interval.
+ function physicalParts(seconds){
+  if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');
+  const parts=inputs.encounters?.response==='physical'?Math.max(1,Math.ceil(seconds/.08)):1;
+  if(!Number.isSafeInteger(parts))throw Error('Encounter interval exceeds clock resolution');
+  return parts;
+ }
+ const onCreatureFrame=fn=>{
+  frameCallbacks.add(fn);
+  if(!stopFrame)stopFrame=frameSession.onFrame(frame=>{
+   try{
+    const parts=physicalParts(frame.deltaSeconds),deltaSeconds=frame.deltaSeconds/parts;
+    for(let i=0;i<parts;i++){
+     const observation=encounters.beginStep();
+     const timestampMs=frame.timestampMs==null?frame.timestampMs:frame.timestampMs-(parts-1-i)*deltaSeconds*1000;
+     for(const callback of [...frameCallbacks])callback({...frame,deltaSeconds,timestampMs,observation});
+     encounters.finishStep(i>0);
+    }
+    refreshBodyGuide();
+   }catch(error){for(const row of actors.values())row.entry.operations.pause();throw error;}
+  });
+  return ()=>{frameCallbacks.delete(fn);if(!frameCallbacks.size){stopFrame?.();stopFrame=null;}};
+ };
  if(encounters)frameSession=await host.scene.open();
  function refreshBodyGuide(){
   if(!bodyGuide?.visible)return;const shapes=encounters.read().physics?.shapes??[];
@@ -39,18 +98,24 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  let disposed=false,mountRoot=null,serial=0,tail=Promise.resolve();
  const cache=(store,load)=>input=>{
   const key=JSON.stringify(['case','case_sha256','motion','motion_sha256','frame','frame_sha256','prefix','prefix_sha256'].map(name=>input[name]??null));
-  if(!store.has(key)){const promise=Promise.resolve().then(()=>load(input));store.set(key,promise);promise.catch(()=>{if(store.get(key)===promise)store.delete(key);});}
-  return store.get(key);
+  // A reopened file may claim the same digest for different embedded bytes.
+  // Let the loader verify those bytes before Open can dispose the live room.
+  const cached=store.get(key);
+  if(cached&&cached.bytes===input.motion_data)return cached.promise;
+  const promise=Promise.resolve().then(()=>load(input));
+  store.set(key,{bytes:input.motion_data,promise});
+  promise.catch(()=>{if(store.get(key)?.promise===promise)store.delete(key);});
+  return promise;
  };
  const deps={...dependencies,publishInspector:false,loadSources:cache(sourceCache,dependencies.loadSources??loadFullBodySources),loadSkin:cache(skinCache,dependencies.loadSkin??loadFullBodySkin)};
  const active=()=>{if(disposed)throw Error('Living scene is disposed');};
  const get=id=>{active();const row=actors.get(id);if(!row)throw Error(`Unknown actor: ${id}`);return row;};
  const transformOf=root=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
  const zoneRead=row=>({id:row.id,label:row.root.userData.kaminosSceneObject?.label??row.label,transform:transformOf(row.root),hostId:row.asset.id,mounted:Boolean(row.root.parent)});
- function liveZones(row){return row.places.filter(p=>p.enabled&&p.preference>0).map(p=>{const zone=zones.get(p.zoneId);if(!zone?.root.parent)throw Error('Referenced Wander zone is missing');return {...zone,preference:p.preference};});}
+ function liveZones(row){return row.places.filter(usesZone).map(p=>{const zone=zones.get(p.zoneId);if(!zone?.root.parent)throw Error('Referenced Wander zone is missing');return {...zone,preference:p.preference};});}
  function behavior(row){let available=[],error=null;try{available=liveZones(row);}catch(e){error=e.message;}return {active:row.active,preview:row.preview,sceneRunning:running,status:row.preview?'Motion preview':error??(!row.active?'Held':!available.length?'No active places':!running?'Paused with scene':row.entry.read().playback.status==='playing'?'Wandering':'Held'),error};}
  function refreshAll(){for(const row of actors.values())row.refreshPanel?.();if(sceneControls){sceneControls.button.textContent=running?'Ⅱ Pause scene':'▶ Run scene';sceneControls.status.textContent=running?'Active creatures running':'Scene paused';}}
- async function applyGate(row){if(row.preview)return;let available=[];try{available=liveZones(row);}catch{}if(running&&row.active&&available.length){if(row.entry.read().action.kind!=='wander')await row.entry.operations.action({kind:'wander'});row.entry.operations.play();}else row.entry.operations.pause();}
+ async function applyGate(row){if(row.preview)return;let available=[];try{available=liveZones(row);}catch{}if(startsWander(running,row,available.length)){if(row.entry.read().action.kind!=='wander')await row.entry.operations.action({kind:'wander'});row.entry.operations.play();}else row.entry.operations.pause();}
  function seatZone(row){if(!mountRoot||row.seating||!host.controls.mountObject)return;const document=host.controls.document,properties=document.createElement('section'),title=document.createElement('strong'),description=document.createElement('p');properties.className='creature-zone-properties';title.textContent=row.label;description.textContent='Shared Wander zone. Move, rotate or scale it with the ordinary scene controls. Each creature chooses its own enabled places and preferences.';properties.append(title,description);row.seating=host.controls.mountObject({asset:row.asset,properties});}
  async function addZone(spec){checkZone(spec);if(zones.has(spec.id))throw Error('Duplicate zone');const root=new THREE.Group();root.name=spec.label;root.userData.kaminosEditorOnly=true;
   // WebGPU rejects LineLoop. Repeat the first point in a supported Line so the
@@ -61,15 +126,25 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  }
  const serialEdit=fn=>{const operation=tail.then(()=>{active();return fn();});tail=operation.catch(()=>{});return operation;};
  function read(){active();return {schema:'kaminos.living-scene.v1',encounters:encounters?.read()??null,...(authored?{running,zones:[...zones.values()].map(zoneRead)}:{}),actors:[...actors.values()].map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,places:structuredClone(row.places),behavior:behavior(row)}:{}),state:row.entry.read()})),recipe:{...structuredClone(inputs),...(encounters?{encounters:{avoidance:encounters.read().avoidance,response:encounters.read().response}}:{}),...(authored?{running,zones:[...zones.values()].filter(row=>row.root.parent).map(row=>{const {hostId,mounted,...spec}=zoneRead(row);return spec;})}:{}),actors:[...actors.values()].filter(row=>row.entry.read().playback.status!=='removed').map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,preview:row.preview,places:structuredClone(row.places)}:{}),creature:row.entry.read().recipe}))}};}
- async function construct(spec){
+ function guardRoom(){
+  // Logical IDs survive replacement. Keep the actual bodies and their
+  // checks from file selection until the owner is about to close the room.
+  const checks=Array.from(actors.values(),row=>({row,check:row.entry.guardReplacement()}));
+  return ()=>{
+   active();
+   if(pending.size||actors.size!==checks.length||checks.some(({row})=>actors.get(row.id)!==row))
+    throw Error('Creatures changed during Open. The current room is intact. Open the setup again to replace it.');
+   for(const {check} of checks)check();
+  };
+ }
+ function showOpenError(message){
+  // The author may be inspecting a different animal by the time Open finishes.
+  for(const row of actors.values())if(row.setupError)row.setupError.textContent=message;
+ }
+ async function construct(spec,{replacing=false}={}){
   checkActor(spec);if(pending.has(spec.id))throw Error(`Actor is being constructed: ${spec.id}`);
   const row={id:spec.id,label:spec.label,entry:null,mounted:null,active:spec.active??true,preview:spec.preview??false,places:authored?checkPlaces(spec.places??[],new Set(zones.keys())):[]};
   pending.add(spec.id);
-  // Global camera/floor/gizmo settings are room state, never actor disposal state.
-  const {view,ground,gizmos,...creature}=spec.creature;
-  // Scene-wide authored interests reach every actor unless one carries its own.
-  if(inputs.attention!==undefined&&creature.attention===undefined)creature.attention=structuredClone(inputs.attention);
-  if(creature.actor_root!==undefined&&creature.actor_root!=='live'){pending.delete(spec.id);throw Error('Unknown living creature root mode; actors require live roots');}
   const scopedHost={...host,controls:{...host.controls}};
   if(encounters)scopedHost.scene={...host.scene,open:async()=>{const session=await host.scene.open();const releases=[];return {...session,onFrame:fn=>{const release=onCreatureFrame(fn);releases.push(release);return release;},async dispose(){for(const release of releases)release();await session.dispose();}};}};
   if(host.controls.mountObject)scopedHost.controls.mountObject=options=>{
@@ -79,14 +154,23 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    duplicate.onclick=()=>call(()=>operations.duplicate({id:spec.id}));remove.onclick=()=>call(()=>operations.remove({id:spec.id}));
    bar.style.cssText='display:grid;gap:6px';bar.append(title,duplicate,remove,error);options.properties.prepend(bar);
    const setup=document.createElement('details'),summary=document.createElement('summary'),save=document.createElement('button'),open=document.createElement('input');summary.textContent='Save / open creatures';save.textContent='Save creatures';open.type='file';open.accept='.json,application/json';open.setAttribute('aria-label','Open creatures setup');
-   save.onclick=()=>call(async()=>{const recipe=read().recipe;if(authored){const ids=new Set(recipe.zones.map(z=>z.id));for(const actor of recipe.actors)checkPlaces(actor.places,ids);}const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
-   open.onchange=()=>call(async()=>{const file=open.files?.[0];if(!file)return;const entry=globalThis.window?.kaminosWorkbenchExperiments;if(!entry?.open)throw Error('Shared creature entry is unavailable');await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources});});
+   save.onclick=()=>call(async()=>{const recipe=operations.saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='creatures.setup.json';link.click();URL.revokeObjectURL(url);});
+   row.setupError=error;
+   open.onchange=async()=>{
+    const file=open.files?.[0];if(!file)return;
+    open.value='';showOpenError('');
+    try{
+     const entry=globalThis.window?.kaminosWorkbenchExperiments;
+     if(!entry?.open)throw Error('Shared creature entry is unavailable');
+     const checkCurrent=guardRoom();
+     await openLivingSetup({entry,inputs:JSON.parse(await file.text()),loadSources:deps.loadSources,checkCurrent});
+    }catch(e){showOpenError(e.message);}
+   };
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };
-  const extra=authored?{zoneProvider:{roots:()=>liveZones(row)},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
-  const safe=authored?{play:false,...(!creature.wander&&!row.places.some(p=>p.enabled&&p.preference>0)?{action:'preview'}:{})}:{};
-  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:{...creature,...safe,label:spec.label,actor_root:'live'},record:event=>record({...event,actor:spec.id})},{...deps,...extra,encounterContext:encounters?.actor(spec.id)});active();return row;}
+  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row),autoWander:startsWander(running,row,row.places.some(usesZone))},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
+  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,replacing,encounterContext:encounters?.actor(spec.id)});active();return row;}
   catch(error){await row.entry?.dispose();throw error;}finally{pending.delete(spec.id);}
  }
  function seat(row){
@@ -99,9 +183,26 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  async function add(spec){checkActor(spec);if(actors.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);const row=await construct(spec);try{actors.set(row.id,row);seat(row);if(authored)await applyGate(row);refreshAll();return read();}catch(error){actors.delete(row.id);await row.entry.dispose();throw error;}}
  async function remove(id){const row=get(id);await row.entry.dispose();actors.delete(id);return read();}
  const operations={
+  saveSetup(){
+   // Keep clip bytes out of frequent scene reads. Only the walking owner
+   // knows which take is assigned when the editor displays a preview.
+   const recipe=read().recipe;
+   for(const actor of recipe.actors)actor.creature=get(actor.id).entry.operations.saveSetup();
+   validateLivingSetup(recipe);
+   return recipe;
+  },
   contactBodies:async({visible}={})=>{if(!encounters||typeof visible!=='boolean')throw Error('Encounter bodies require boolean visibility');if(!bodyGuide){bodyGuide=new THREE.Group();bodyGuide.name='Physical contact bodies';bodyGuide.userData.kaminosEditorOnly=true;await frameSession.attach(bodyGuide,{owned:true,metadata:{fileName:bodyGuide.name}});}bodyGuide.visible=visible;refreshBodyGuide();frameSession.redraw();return read();},
   avoidance:({enabled}={})=>{if(!encounters)throw Error('This room has no encounter settings');encounters.setAvoidance(enabled);sceneControls?.avoidance&&(sceneControls.avoidance.checked=enabled);return read();},
-  advance:async({seconds}={})=>{if(running)throw Error('Pause scene before exact encounter advance');if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');const observation=encounters?.beginStep();for(const row of actors.values())if(row.active&&!row.preview&&row.entry.read().action.kind==='wander')await row.entry.operations.advance({seconds,observation});encounters?.finishStep();refreshBodyGuide();return read();},
+  advance:async({seconds}={})=>{
+   if(running)throw Error('Pause scene before exact encounter advance');
+   const parts=physicalParts(seconds);
+   for(let i=0;i<parts;i++){
+    const observation=encounters?.beginStep();
+    for(const row of actors.values())if(row.active&&!row.preview&&row.entry.read().action.kind==='wander')await row.entry.operations.advance({seconds:seconds/parts,observation});
+    encounters?.finishStep(i>0);
+   }
+   refreshBodyGuide();return read();
+  },
   actor:async({id,operation,input}={})=>{const row=get(id);if(!Object.hasOwn(row.entry.operations,operation))throw Error(`Unknown actor operation: ${operation}`);if(authored&&operation==='action'){if(!['preview','wander'].includes(input?.kind))throw Error('Unknown creature action');return operations.setPreview({id,preview:input.kind==='preview'});}if(authored&&!row.preview){if(operation==='play'||operation==='pause')return operations.setActive({id,active:operation==='play'});if(['replay','seek','mode'].includes(operation))throw Error('Enter explicit motion preview before clip playback');}return row.entry.operations[operation](input);},
   setRunning:({running:value}={})=>serialEdit(async()=>{if(!authored||typeof value!=='boolean')throw Error('Scene behavior requires an explicit running flag');running=value;for(const row of actors.values()){if(!running)row.entry.operations.pause();else await applyGate(row);}refreshAll();record({kind:'living.run',running});return read();}),
   setActive:({id,active:value}={})=>serialEdit(async()=>{if(typeof value!=='boolean')throw Error('Behavior active must be boolean');const row=get(id);row.active=value;await applyGate(row);refreshAll();record({kind:'living.active',id,active:value});return read();}),
@@ -111,13 +212,28 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   addZone:({actorId,spec}={})=>serialEdit(async()=>{if(!authored)throw Error('Shared zones are unavailable');const row=actorId?get(actorId):null;if(!spec){const p=row?.entry.read().transform.position??[0,0,0];let id;do{id=`zone-${++serial}`;}while(zones.has(id));spec={id,label:`Wander zone ${serial}`,transform:{position:[p[0],inputs.zoneHeight??p[1],p[2]],quaternion:[0,0,0,1],scale:[1,1,1]}};}const result=await addZone(spec);if(row){row.places.push({zoneId:spec.id,enabled:true,preference:1});await applyGate(row);}refreshAll();return result;}),
   add:spec=>serialEdit(()=>add(spec)),
   remove:({id}={})=>serialEdit(()=>remove(id)),
-  replace:({id,creature}={})=>serialEdit(async()=>{
-   const old=get(id),next=await construct({id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature});
-   try{seat(next);}catch(error){await next.entry.dispose();throw error;}
-   await old.entry.dispose();actors.set(id,next);if(authored)await applyGate(next);refreshAll();return read();
-  }),
+  replace:({id,creature}={})=>{
+   // Authored choices can change outside the serialized scene commands,
+   // including while this request is waiting for another scene command.
+   const requested=actors.get(id),checkRequested=requested?.entry.guardReplacement();
+   return serialEdit(async()=>{
+    const old=get(id),spec={id,label:old.label,active:old.active,preview:old.preview,places:old.places,creature};
+    const check=old===requested?checkRequested:old.entry.guardReplacement();
+    check();
+    const next=await construct(spec,{replacing:true});
+    try{
+     if(authored)await applyGate(next);
+     check();
+     seat(next);
+     // Transfer the existing selection only after acceptance, while both
+     // registrations are live. A click during the load still wins.
+     host.scene.replaceSelection?.(old.entry.read().host.id,next.entry.read().host.id);
+    }catch(error){await next.entry.dispose();throw error;}
+    await old.entry.dispose();actors.set(id,next);refreshAll();return read();
+   });
+  },
   duplicate:({id}={})=>serialEdit(async()=>{
-   const old=get(id),creature=structuredClone(old.entry.read().recipe);creature.transform.position[0]+=3*creature.transform.scale[0];
+   const old=get(id),creature=structuredClone(old.entry.operations.saveSetup());creature.transform.position[0]+=3*creature.transform.scale[0];
    let next;do{next=`creature-${++serial}`;}while(actors.has(next));
    return add({id:next,label:`${old.label} copy`,active:old.active,preview:old.preview,places:old.places,creature});
   }),

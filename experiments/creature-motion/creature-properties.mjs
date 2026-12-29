@@ -1,11 +1,13 @@
+import {mountLimbAttachmentReach} from './limb-attachment-reach.mjs';
 import {mountPlaybackControls} from '../../src/playback-controls.mjs';
 
-export function mountCreatureProperties({document,read,invoke,save,open,behaviorContext=null}) {
+export function mountCreatureProperties({document,read,invoke,save,open,behaviorContext=null,attachmentEdit,guardReplacement}) {
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
  const properties=el('section');properties.className='creature-properties';
  const style=el('style',`.creature-properties{display:grid;gap:12px;border-top:1px solid #41494e;padding-top:12px;margin-top:8px;color:#d9e2e5;font:12px system-ui}.creature-properties[hidden]{display:none}.creature-properties h3{margin:0}.creature-properties label{display:grid;gap:5px}.creature-properties select{width:100%;min-width:0;background:#292e32;color:inherit;padding:7px;border:1px solid #505d64;border-radius:4px}.creature-properties details{font-size:11px}.creature-properties details>div{display:grid;gap:10px;margin-top:10px}.creature-properties button{padding:6px;background:#303b41;color:inherit;border:1px solid #56666d;border-radius:4px}.creature-properties [role=alert]{color:#ffb7ac;overflow-wrap:anywhere}.creature-properties .creature-identity{font:10px ui-monospace,monospace;overflow-wrap:anywhere;color:#95a7ad}.scene-owner-playback{position:absolute;bottom:0;left:0;right:0;z-index:35}.creature-properties input[type=file]{max-width:100%}`);
  properties.append(style,el('h3','Creature'));
- const error=el('div');error.setAttribute('role','alert');error.textContent='';
+ const reach=mountLimbAttachmentReach({document,edit:attachmentEdit,read:()=>read().skin?.binding,invoke:input=>invoke('limbAttachmentReach',input)});properties.append(reach.node);
+ const error=el('div');error.setAttribute('role','alert');error.setAttribute('aria-label','Creature setup error');error.textContent='';
  const select=(name,items,parent=properties)=>{const label=el('label',name),control=el('select');control.setAttribute('aria-label','Creature '+name.toLowerCase());for(const [value,text]of items){const option=el('option',text);option.value=value;control.append(option);}label.append(control);parent.append(label);return control;};
  const action=select('Action',[['preview','Motion preview'],['wander','Wander here']]);
  const actionNote=el('p');actionNote.style.cssText='margin:0;color:#a5b7bd;font-size:11px';properties.append(actionNote);
@@ -15,6 +17,8 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  const casts=[...new Map(skins.map(c=>[c.cast,c])).values()];
  const cast=select('Cast',casts.map(c=>[c.cast,c.label]));cast.hidden=!casts.length;
  const motion=select('Motion',initial.motions.map(c=>[c.id,c.label]));motion.hidden=!initial.motions.length;
+ const assignment=el('p');assignment.setAttribute('role','status');assignment.setAttribute('aria-label','Motion assignment');
+ assignment.style.cssText='margin:0;white-space:pre-line;overflow-wrap:anywhere;color:#ffd58a';properties.append(assignment);
  const mode=select('Playback',[['source','One pass'],['cycle','Repeat · straight travel'],['path','Follow curved path']]);
  const travel=el('p');travel.style.cssText='margin:0;color:#a5b7bd;font-size:11px';properties.append(travel);
  // Attention: what the creature is looking at and why, plus recent looks.
@@ -37,7 +41,14 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  cast.onchange=()=>{const current=read().currentSkin.current,variants=skins.filter(c=>c.cast===cast.value),choice=variants.find(c=>c.attachment===current.attachment)??variants.find(c=>c.attachment==='distributed')??variants[0];return call('skin',{cast:choice.cast,attachment:choice.attachment});};
  attachment.onchange=()=>call('skin',{cast:read().currentSkin.current.cast,attachment:attachment.value});
  motion.onchange=()=>call('motion',{id:motion.value});mode.onchange=()=>call('mode',{mode:mode.value});
- file.onchange=async()=>{const chosen=file.files?.[0];if(!chosen||disposed)return;await perform('open',async()=>open(JSON.parse(await chosen.text())));file.value='';};
+ file.onchange=async()=>{
+  const chosen=file.files?.[0];if(!chosen||disposed)return;
+  await perform('open',async()=>{
+   const checkCurrent=guardReplacement?.();
+   await open(JSON.parse(await chosen.text()),checkCurrent);
+  });
+  file.value='';
+ };
  const playbackRoot=el('div');
  const playback=mountPlaybackControls({document,root:playbackRoot,label:'Creature playback',
   read(){const r=read(),p=r.playback;return {playing:p.status==='playing',time:p.time??0,duration:(p.frames-1)/p.fps,stepSeconds:1/p.fps,rate:r.rate};},
@@ -81,6 +92,11 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
    if(key!==lastVariants){for(const child of [...attachment.children])child.remove();for(const c of variants){const o=el('option',c.attachmentLabel??c.attachment);o.value=c.attachment;attachment.append(o);}lastVariants=key;}attachment.value=s.current.attachment;
   }
   const nextKey=JSON.stringify(r.motions.map(c=>[c.id,c.label]));if(nextKey!==motionKey){motionKey=nextKey;for(const child of [...motion.children])child.remove();for(const c of r.motions){const o=el('option',c.label);o.value=c.id;motion.append(o);}motion.hidden=!r.motions.length;}motion.value=r.motion?.id??'';mode.value=r.mode;
+  const saved=r.assignedMotion&&r.motions.find(c=>c.id===r.assignedMotion.id);
+  assignment.hidden=!saved||saved.id===r.motion?.id;
+  const message=assignment.hidden?'':'Previewing '+r.motion.label+'\nSave keeps '+saved.label+
+   (wandering||r.recipe?.held_wander?'\nSave and Restore keep the current Wander position, destination and future goal sequence.':'');
+  if(assignment.textContent!==message)assignment.textContent=message;
   travel.hidden=r.mode!=='path';travel.textContent=r.pathGuide?`Radius ${r.pathGuide.radius} · ${r.pathGuide.sourceDistance.toFixed(3)} scene units per cycle · source-paced travel`:'';
   const a=r.attention;attentionBox.hidden=!a;
   if(a){
@@ -90,8 +106,8 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
    if(attentionRecent.dataset.key!==key){attentionRecent.dataset.key=key;for(const child of [...attentionRecent.children])child.remove();for(const e of looks)attentionRecent.append(el('li',`${e.time.toFixed(1)} s · ${e.cause} · ${e.label??e.id}`));}
   }
   identity.textContent=`${r.source.prompt??'Retained motion'}\nMotion ${r.source.motionSha256}\nSkin ${r.source.caseSha256}`;
-  playback.update();behaviorUI?.update();
+  reach.update();playback.update();behaviorUI?.update();
  }
  update();
- return {properties,playback:behaviorContext?null:playback.node,update,dispose(){disposed=true;playback.dispose();properties.remove();}};
+ return {properties,playback:behaviorContext?null:playback.node,update,dispose(){disposed=true;reach.dispose();playback.dispose();properties.remove();}};
 }

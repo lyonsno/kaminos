@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {installSceneVisibility} from '../src/scene-visibility.mjs';
+import {createSceneSelectionHistory,createSelectionTransformTarget} from '../src/scene-selection.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
-function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}} = {}) {
+function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}, poses={}} = {}) {
   const scene = createWorkingScene(), calls = [], messages = [];
-  const edits = createSceneEdits({read:() => null, write(){}, admit});
+  const edits = createSceneEdits({read:() => null, write(){}, admit,...poses});
   const add = (id, type = 'fixture', source = id) => {
     const entry = {id, type, source, label:id, object:{mounted:true, disposed:false, userData:{kaminosSceneObject:{id}}}};
     scene.put(entry);
@@ -140,6 +142,224 @@ test('compound history keeps an owner-closed root through unrelated ledger notif
   f.edits.register('@other',{read:() => 0,write(){},check:value => value});
   f.edits.begin('@other');f.edits.cancel();assert.equal(disposed,0);
   f.edits.clear();assert.equal(disposed,1);
+});
+
+for(const undone of [false,true])test('Permanent owner closure removes only dependent '+(undone?'Redo':'Undo')+' entries',async()=>{
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  const values={actor:pose(0),cube:pose(0)};
+  const poses={read:id=>scene.find(id)&&values[id],write:(id,v)=>{values[id]=v;}};
+  const {scene,edits,operations,add}=fixture({poses});
+  const actor=add('actor');add('cube');
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>[],
+    preferences:()=>({pivot:'median',orientation:'world'}),...poses,check(){}});
+  scene.select(['cube']);
+  edits.apply('cube',pose(5));
+  selection.set(['actor','cube'],'cube');
+  transform.apply({position:[4,0,0]});
+  selection.set(['cube']);
+  edits.apply('actor',pose(3));
+  assert.equal(values.cube.position[0],6.5);
+  if(undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.throws(()=>selection.set(['actor']),/absent/);
+  assert.equal(edits.state()[undone?'redoCount':'undoCount'],2);
+  assert.equal(values.cube.position[0],undone?0:6.5);
+  for(const [action,x] of (undone?[['redo',5],['redo',6.5],['undo',5],['undo',0]]
+                                 :[['undo',5],['undo',0],['redo',5],['redo',6.5]])){
+    assert.ok(await edits[action]());
+    assert.equal(values.cube.position[0],x);
+  }
+});
+
+test('Retiring a group’s last member also retires selection of that group',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  scene.setGroups([{id:'pack',objectIds:['actor']}]);scene.select(['cube']);
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(['@group:pack']);selection.set(['cube']);
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.equal(edits.undo(),false);
+});
+
+test('An accepted successor keeps its group slot through grouping, selection and movement history',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pair',objectIds:['actor','cube']}]});
+  selection.set(['@group:pair']);
+  let x=0;
+  edits.register('@group:pair',{check:v=>v,read:()=>({members:Object.fromEntries(scene.groups[0].objectIds.map(id=>[id,{x}]))}),
+    write:v=>{assert.deepEqual(Object.keys(v.members).sort(),[...scene.groups[0].objectIds].sort());x=v.members.cube.x;}});
+  edits.apply('@group:pair',{members:{actor:{x:2},cube:{x:2}}});
+  const next=add('next');
+  selection.replace('actor','next');
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
+  assert.equal(next.object.userData.kaminosSceneObject.groupId,'pair');
+  assert.ok(edits.undo());assert.equal(x,0);
+  assert.ok(edits.undo());assert.deepEqual(scene.selection.ids,[]);
+  assert.ok(edits.undo());assert.equal(scene.groups.length,0);
+  add('last');
+  selection.replace('next','last');
+  assert.ok(operations.removeOwned({id:'next',root:next.object}));
+  assert.ok(edits.redo());assert.deepEqual(scene.groups[0].objectIds,['last','cube']);
+  assert.ok(edits.redo());assert.equal(scene.activeGroupId,'pair');
+  assert.ok(edits.redo());assert.equal(x,2);
+});
+
+test('Undoing removal of a companion restores the group order around the replacement',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor','live',null);add('cube');
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  scene.select(['actor']);
+  operations.remove('cube');
+  add('next');
+  selection.replace('actor','next');
+  operations.removeOwned({id:'actor',root:actor.object});
+  assert.ok(await edits.undo());
+  assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
+  assert.equal(scene.activeObjectId,'next');
+  assert.ok(await edits.redo());
+  assert.deepEqual(scene.groups[0].objectIds,['next']);
+});
+
+test('A surviving group can still replay its placement and grouping after an owner closes',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pair',objectIds:['actor','cube']}]});
+  let x=0;
+  edits.register('@group:pair',{check:v=>v,read:()=>({members:Object.fromEntries(scene.groups[0].objectIds.map(id=>[id,{x}]))}),
+    write:v=>{assert.deepEqual(Object.keys(v.members),scene.groups[0].objectIds);x=v.members.cube.x;}});
+  edits.apply('@group:pair',{members:{actor:{x:1},cube:{x:1}}});
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.ok(edits.undo());assert.equal(x,0);
+  assert.ok(edits.undo());assert.equal(scene.groups.length,0);
+  assert.ok(edits.redo());assert.deepEqual(scene.groups[0].objectIds,['cube']);
+  assert.ok(edits.redo());assert.equal(x,1);
+});
+
+test('Replaying a mixed move after ungrouping forgets an expired group at the time it was selected',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');
+  scene.select(['cube']);
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
+  edits.apply('@scene-groups',{groups:[{id:'pack',objectIds:['actor']}]});
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  let cube=pose(0);
+  const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>scene.groups,
+    preferences:()=>({pivot:'median',orientation:'world'}),check(){},
+    read:id=>{
+      if(id==='cube')return cube;
+      assert.equal(scene.groups[0]?.id,'pack');
+      return {...pose(0),members:{actor:pose(0)}};
+    },write:(id,value)=>{if(id==='cube')cube=value;}});
+  selection.set(['@group:pack','cube']);
+  transform.apply({position:[3,0,0]});
+  selection.set(['cube']);
+  edits.apply('@scene-groups',{groups:[]});
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.equal(edits.state().undoCount,1);
+  assert.ok(edits.undo());assert.equal(cube.position[0],0);
+  assert.ok(edits.redo());assert.equal(cube.position[0],3);
+});
+
+for(const undone of [false,true])test('A reversible removal can leave a creature alone in a group during '+(undone?'Redo':'Undo'),async()=>{
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  let box=pose(0);
+  const {scene,edits,operations,add}=fixture({poses:{read:()=>box,write:(_,v)=>{box=v;}}});
+  const actor=add('actor');add('cube');add('other');
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  scene.select(['other']);
+  selection.set(['@group:pair']);
+  selection.set(['other']);
+  assert.ok(operations.remove('cube'));
+  selection.set(['@group:pair']);
+  selection.set(['other']);
+  edits.apply('other',pose(9));
+  if(undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  if(!undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.equal(box.position[0],0);
+  assert.deepEqual(scene.groups[0].objectIds,['cube']);
+  assert.ok(await edits.redo());
+  assert.equal(scene.activeGroupId,'pair','the earlier selection still has a Cube');
+  while(edits.state().redoCount)assert.ok(await edits.redo());
+  assert.equal(scene.groups.length,0);
+  assert.equal(box.position[0],9);
+});
+
+for(const mode of ['group','direct','replacement'])test('Visibility replay retains the Cube edit after '+mode+' retirement',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=add('actor');add('cube');add('other');add('hidden');
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  if(mode==='group')scene.setGroups([{id:'pair',objectIds:['actor']}]);
+  scene.select(['other',mode==='group'?'@group:pair':'actor']);
+  let hidden=['hidden'];
+  const api=installSceneVisibility({document:new EventTarget(),edits,scene:()=>({objects:scene.objects,groups:scene.groups,fields:[]}),
+    readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},selection:()=>scene.selection,setSelection:(ids,id)=>scene.select(ids,id)});
+  api.set('cube',false);
+  if(mode==='replacement'){add('next');selection.replace('actor','next');}
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  scene.select([]);
+  const selected=mode==='replacement'?['other','next']:['other'];
+  assert.ok(edits.undo());
+  assert.deepEqual(hidden,['hidden']);assert.deepEqual(scene.selection.ids,selected);
+  assert.equal(scene.selection.activeId,selected.at(-1));
+  assert.ok(edits.redo());
+  assert.deepEqual(hidden,['hidden','cube']);assert.deepEqual(scene.selection.ids,selected);
+});
+
+test('A rejected visibility selection leaves the previous hidden set and Undo intact',()=>{
+  const {scene,edits,add}=fixture();
+  add('cube');add('other');scene.select(['other']);
+  let hidden=[],reject=false;
+  const api=installSceneVisibility({document:new EventTarget(),edits,scene:()=>({objects:scene.objects,groups:scene.groups,fields:[]}),
+    readHidden:()=>hidden,writeHidden:ids=>{hidden=ids;},selection:()=>scene.selection,
+    setSelection:(ids,id)=>{if(reject)throw Error('selection unavailable');scene.select(ids,id);}});
+  api.set('cube',false);
+  reject=true;
+  assert.throws(()=>edits.undo(),/selection unavailable/);
+  assert.deepEqual(hidden,['cube']);
+  assert.equal(edits.state().undoCount,1);
+  reject=false;
+  assert.ok(edits.undo());assert.deepEqual(hidden,[]);
+});
+
+test('A temporary detach during an asynchronous history operation does not discard the replaying stack',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  add('temporary');
+  let present=true;
+  edits.register('@rebuild',{read:()=>present,check:value=>value,async write(value){
+    await Promise.resolve();
+    if(!value)operations.remove('temporary',{recordHistory:false});
+    else add('temporary');
+    present=value;
+  }});
+  edits.recordApplied('@rebuild',false,true);
+  assert.ok(await edits.undo());
+  assert.equal(scene.find('temporary'),undefined);
+  assert.ok(await edits.redo());
+  assert.ok(scene.find('temporary'));
+});
+
+test('Reversible removal keeps selection history until the member returns',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  add('cube');add('actor');scene.select(['cube']);
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(['actor']);
+  operations.remove('actor');
+  assert.ok(await edits.undo());
+  assert.equal(scene.activeObjectId,'actor');
+  assert.ok(await edits.undo());
+  assert.equal(scene.activeObjectId,'cube');
+  assert.ok(await edits.redo());
+  assert.equal(scene.activeObjectId,'actor');
 });
 
 test('owner closure rejects a stale handle for a replacement with the same ID', () => {

@@ -81,3 +81,29 @@ for(const ids of [['flame-field','mesh'],['mesh','flame-field']])test('interrupt
  edits.undo();assert.deepEqual(Array.from(c.readSceneSelection().ids),['source']);
  edits.redo();assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field']);
 });
+
+test('Only replay can resolve retired registrations, including in a mixed selection',()=>{
+ const c=context();vm.runInContext(grab('setupSelectionHistory'),c);c.setupSelectionHistory();
+ const {edits}=c.scenePlacementTools;
+ c.window.selectSceneObject('source');
+ for(const [old,id] of [['source','second'],['second','third']]){
+  c.workingScene.put({id,object:{}});
+  c.sceneSelectionHistory.replace(old,id);
+  c.workingScene.forget(old);
+ }
+ c.window.selectSceneObject('mesh');
+ assert.ok(edits.undo());
+ assert.equal(c.activeSceneObjectId,'third');
+ let interrupted=0;
+ c.scenePlacementTools.selectionChanged=()=>{interrupted++;};
+ const before=edits.state();
+ for(const absent of ['source','second','unknown']){
+  assert.throws(()=>c.window.selectSceneObject(absent),/absent scene item/);
+  assert.throws(()=>c.sceneSelectionHistory.set(['mesh',absent],'mesh'),/absent scene item/);
+ }
+ assert.equal(interrupted,0);
+ assert.deepEqual(edits.state(),before);
+ assert.deepEqual(Array.from(c.readSceneSelection().ids),['third']);
+ assert.ok(edits.redo());assert.equal(c.activeSceneObjectId,'mesh');
+ assert.ok(edits.undo());assert.equal(c.activeSceneObjectId,'third');
+});

@@ -42,7 +42,22 @@ export function installSceneVisibility({document,viewport,outliner,edits,scene,r
   if(!Array.isArray(result.selection?.ids)||result.selection.ids.some(key=>typeof key!=='string')||result.selection.activeId!==null&&!result.selection.ids.includes(result.selection.activeId))throw Error('Visibility requires a valid selection');
   return result;
  };
- edits.register(id,{read,check,write:value=>{writeHidden(value.hiddenIds);setSelection(value.selection.ids,value.selection.activeId);changed();}});
+ const targets=()=>{const s=scene();return [...s.fields.map(f=>f.id),...s.groups.map(g=>'@group:'+g.id),...s.objects.map(o=>o.id)];};
+ edits.register(id,{read,check,retireMember(key,retarget){
+  const hidden=readHidden();
+  if(hidden.includes(key))writeHidden(retarget(hidden));
+ },write:value=>{
+  // Visibility restores a selection as part of its own edit. A group in it
+  // may have lost its last member even when the item being shown survives.
+  const present=new Set(targets());
+  const ids=value.selection.ids.filter(key=>present.has(key));
+  const active=ids.includes(value.selection.activeId)?value.selection.activeId:ids.at(-1)??null;
+  const before=readHidden();
+  writeHidden(value.hiddenIds);
+  try{setSelection(ids,active);}
+  catch(error){writeHidden(before);throw error;}
+  changed();
+ }});
  function apply(hiddenIds,label) {
   const reason=blocked();if(reason)throw Error(reason);
   const value=read();value.hiddenIds=checkedHiddenIds(hiddenIds);
@@ -50,7 +65,6 @@ export function installSceneVisibility({document,viewport,outliner,edits,scene,r
   if(!value.selection.ids.includes(value.selection.activeId))value.selection.activeId=value.selection.ids.at(-1)??null;
   edits.apply(id,value,label);return read();
  }
- const targets=()=>{const s=scene();return [...s.fields.map(f=>f.id),...s.groups.map(g=>'@group:'+g.id),...s.objects.map(o=>o.id)];};
  const api={read,visible,
   set(key,show){if(!targets().includes(key))throw Error('Unknown visibility target');if(typeof show!=='boolean')throw Error('Visibility must be Boolean');
    const keys=show?[key,...visibilityParents(key,scene())]:[key],hidden=new Set(readHidden());for(const item of keys)show?hidden.delete(item):hidden.add(item);

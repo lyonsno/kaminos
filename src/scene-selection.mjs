@@ -1,5 +1,5 @@
 import { Box3, Vector3 } from '../lib/three.core.js';
-import { checkedPose } from './scene-edit-session.mjs';
+import { checkedPose, whenSceneHistoryAvailable } from './scene-edit-session.mjs';
 import { assemblySelection } from './scene-assembly.mjs';
 import { moveGroupMembers } from './scene-group.mjs';
 
@@ -14,17 +14,115 @@ export function survivingSelection(selection,valid) {
   return {ids,activeId:ids.includes(selection.activeId)?selection.activeId:ids.at(-1)??null};
 }
 
+// A replacement inherits the selection key. The outgoing registration also
+// records its successor for snapshots that use live IDs, such as visibility.
+const selectionKeys=new WeakMap();
+
+// Owner removal runs after the current interaction finishes, while both
+// registrations are still present. Only an accepted replacement has a
+// successor. Group commands follow its slot, individual pose edits expire.
+export function retireSceneMember(scene,edits,member) {
+  const key=selectionKeys.get(edits)?.get(member);
+  const id=member.id;
+  const successor=key?.replacement;
+  const retarget=items=>successor?items.map(item=>item===id?successor:item):items.filter(item=>item!==id);
+  if(successor&&scene.groups.some(group=>group.objectIds.includes(id))){
+    scene.setGroups(scene.groups.map(group=>({...group,objectIds:retarget(group.objectIds)})));
+  }
+  edits.retireMember(id,retarget);
+  function updateGroups(groups){
+    for(const group of groups){
+      group.objectIds=retarget(group.objectIds);
+      if(group.assembly)delete group.assembly.roles[id];
+    }
+    return groups.filter(group=>group.objectIds.length);
+  }
+  function updateSelection(selection){
+    selection.ids=retarget(selection.ids);
+    if(selection.activeId===id)selection.activeId=successor??selection.ids.at(-1)??null;
+  }
+  function keepMembers(pose){
+    if(successor&&Object.hasOwn(pose.members,id))pose.members[successor]=pose.members[id];
+    delete pose.members[id];
+    return Object.keys(pose.members).length>0;
+  }
+  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory(entry=>{
+    if(entry.id===id)return null;
+    const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
+    if(entry.id==='@scene-selection'){
+      // Selections already have a stable key. Group dependencies use live IDs.
+      for(const value of snapshots){
+        if(!successor&&value.ids.includes(key??id))return null;
+        for(const group of value.groups??[]){
+          group.objectIds=retarget(group.objectIds);
+          if(!group.objectIds.length)return null;
+        }
+      }
+    }else if(entry.id==='@scene-visibility'){
+      for(const value of snapshots){
+        updateSelection(value.selection);
+        value.hiddenIds=retarget(value.hiddenIds);
+      }
+      if(JSON.stringify(entry.before)===JSON.stringify(entry.after))return null;
+    }else if(entry.id==='@scene-groups'){
+      for(const value of snapshots)value.groups=updateGroups(value.groups);
+      if(JSON.stringify(entry.before.groups)===JSON.stringify(entry.after.groups))return null;
+    }else if(successor&&(entry.id==='@selection-membership'||entry.id.startsWith('@scene-membership:'))){
+      // A temporarily removed companion remembers the ordered group it left.
+      for(const value of snapshots){
+        if(!value)continue;
+        if(value.groups)value.groups=updateGroups(value.groups);
+        if(value.liveIds)value.liveIds=retarget(value.liveIds);
+        if(value.selection?.ids)updateSelection(value.selection);
+        else if(value.selection?.objectId===id)value.selection.objectId=successor;
+      }
+    }else if(entry.id==='@selection-transform'){
+      // Preserve the original frame and the absolute poses on both sides.
+      // Recomputing a pivot from the survivors would change the authored move.
+      for(const {roots} of snapshots){
+        delete roots[id];
+        for(const [root,pose] of Object.entries(roots)){
+          if(root.startsWith('@group:')&&!keepMembers(pose))delete roots[root];
+        }
+        if(!Object.keys(roots).length)return null;
+      }
+    }else if(entry.id.startsWith('@group:')||entry.id.startsWith('@assembly:')){
+      if(!snapshots.every(keepMembers))return null;
+    }
+    return entry;
+  }));
+}
+
 // Only deliberate choices enter the edit stream. Admission, removal and replay
 // write the selection directly as part of the edit that owns them.
 export function createSceneSelectionHistory({
-  scene, edits, fields, write, scope=()=>null, prepare=()=>{}, pendingCopy=()=>null,
+  scene, edits, fields=()=>[], write, scope=()=>null, prepare=()=>{}, pendingCopy=()=>null,
 }) {
   const id='@scene-selection';
+  let keys;
   const check=value=>checkedSelection(value.ids,value.activeId);
+  function translate(value,restore=false) {
+    if(!keys)return check(value);
+    const ids=new Map();
+    for(const item of scene.objects) {
+      const key=keys.get(item);
+      if(typeof key==='string')ids.set(restore?key:item.id,restore?item.id:key);
+    }
+    const resolve=item=>ids.get(item)??item;
+    return checkedSelection(value.ids.map(resolve),resolve(value.activeId));
+  }
+  // A reversible removal can empty a group without a grouping command.
+  // Capture only the selected groups' dependencies at the time of the edit.
+  function snapshot(value){
+    const current=translate(value);
+    const groups=scene.groups.filter(group=>current.ids.includes('@group:'+group.id));
+    if(groups.length)current.groups=groups.map(({objectIds})=>({objectIds:[...objectIds]}));
+    return current;
+  }
   const read=()=>check(scene.selection);
   const available=()=>scene.selectableIds(fields());
-  const restore=value=>write(survivingSelection(value,available()));
-  edits.register(id,{read,check,write:restore});
+  const restore=value=>write(survivingSelection(translate(value,true),available()));
+  edits.register(id,{read,check:snapshot,write:restore});
 
   function set(ids,activeId=ids.at(-1)??null) {
     const next=assemblySelection(checkedSelection(ids,activeId),scene.groups,scope());
@@ -47,7 +145,18 @@ export function createSceneSelectionHistory({
     edits.recordApplied(id,survivingSelection(before,live),after,after.ids.length?'Change selection':'Clear selection');
     return after;
   }
-  return {set};
+  return {
+    set,
+    replace(from,to) {
+      const previous=scene.find(from),current=scene.find(to);
+      if(!previous||!current||previous===current)throw Error('Selection replacement requires two distinct scene members');
+      const {ids,activeId}=scene.selection;
+      if(ids.includes(from))write(checkedSelection(ids.map(item=>item===from?to:item),activeId===from?to:activeId));
+      if(!keys){keys=new WeakMap();selectionKeys.set(edits,keys);}
+      keys.set(current,keys.get(previous)??from);
+      keys.set(previous,{replacement:to});
+    },
+  };
 }
 
 export function changeSelection(previous,id,{extend=false,groups=[],scope=null}={}) {

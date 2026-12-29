@@ -2,6 +2,19 @@ import { Vector3, Quaternion, Euler, Matrix4 } from '../lib/three.core.js';
 
 const clone = value => structuredClone(value);
 
+// Replay still owns the two stacks until it moves the entry. An owner can
+// release its scene objects now and retire their history at the first idle
+// notification, without waiting on another owner's async edit.
+export function whenSceneHistoryAvailable(edits, release) {
+  const busy = () => edits.state().replaying || edits.isSettling?.();
+  if (!busy()) return release();
+  const stop = edits.subscribe(() => {
+    if (busy()) return;
+    stop();
+    release();
+  });
+}
+
 export function checkedPose(pose) {
   const result = {};
   for (const key of ['position', 'rotation', 'scale']) {
@@ -241,8 +254,16 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     if (typeof predicate !== 'function') throw new Error('History discard requires an entry predicate');
     if (active && (!preserveUnrelatedActive || predicate(clone(active)))) cancel();
-    past = past.filter(entry => !predicate(clone(entry)));
-    future = future.filter(entry => !predicate(clone(entry)));
+    return reviseHistory(entry => predicate(entry) ? null : entry);
+  }
+
+  // Keep the two stacks in sync even if revising a snapshot fails.
+  function reviseHistory(project) {
+    assertAvailable();
+    const revise = stack => stack.map(entry => project(clone(entry))).filter(Boolean);
+    const undo = revise(past), redo = revise(future);
+    past = undo;
+    future = redo;
     notify();
     return state();
   }
@@ -257,6 +278,13 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
 
   return {
     begin, preview, commit, cancel, apply, applySettled, state, isSettling:()=>Boolean(settling), waitForReplay, hasHistoryEntry, subscribe,
+    // Only single-member controls can opt in to surviving a peer's disposal.
+    activeOwnerId: () => targets.get(active?.id)?.ownerId ?? null,
+    // Owners that retain live references must follow the same change as
+    // their snapshots, without recording a new edit or consuming Redo.
+    retireMember(id, retarget) {
+      for (const target of targets.values()) target.retireMember?.(id, retarget);
+    },
     register(id, target) {
       if (!id.startsWith('@') || targets.has(id)) throw new Error('Duplicate or invalid edit target');
       if (!target || typeof target.read !== 'function' || typeof target.write !== 'function') {
@@ -268,7 +296,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     redo: () => replay(future, past, 'after'),
     recordApplied, recordAppliedWhenAvailable,
     assertCanRecordApplied,
-    discard,
+    discard, reviseHistory,
     unregister,
     clear() { assertAvailable(); if (active) cancel(); past = []; future = []; notify(); },
   };
