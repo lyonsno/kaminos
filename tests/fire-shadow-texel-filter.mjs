@@ -24,18 +24,26 @@ const renderer=new THREE.WebGPURenderer({canvas:{width:1,height:1}});
 const builder=renderer.backend.createNodeBuilder(new THREE.Mesh(),renderer);
 builder.camera=new THREE.PerspectiveCamera();
 builder.scene=new THREE.Scene();
-builder.setBuildStage('setup');
 builder.setShaderStage('fragment');
+// Count operations requested during graph construction, before backend optimization.
+let normalizations=0;
+const getMethod=builder.getMethod;
+builder.getMethod=function(method,...args){
+ if(method===THREE.MathNode.NORMALIZE)normalizations++;
+ return getMethod.call(this,method,...args);
+};
 let depthSites=0;
 const delta=vec3(.2,.1,1);
 const depthCube=THREE.TSL.cubeTexture(new THREE.CubeTexture(),delta).level(0);
 depthCube.setupUV=(_builder,uv)=>uv;
-filter.radialSoftVisibility({
+const graph=filter.radialSoftVisibility({
   depthCube,
   sampleDepth:ray=>{depthSites++;return ray.y.add(1);},
   delta,normal:vec3(0,0,1),distance:delta.length(),bias:float(.001),sourceRadius:float(.1),
   softness:uniform(1),hardVisibility:float(1),complementary:uniform(false,'bool'),
   edgeFilter:uniform(true,'bool'),screenAligned:false,
   runtimeQuality:{blockerSamples:uniform(9,'int'),filterSamples:uniform(16,'int'),bands:uniform(4,'int'),sectors:uniform(4,'int')},
-}).build(builder);
+});
+builder.flowStagesNode(graph,'float');
 assert.equal(depthSites,2,'only blocker and nearest samples should expand in each live shadow graph');
+assert.equal(normalizations,3,'one tangent, one blocker ray and one filter ray shared across lookup and validity branches');

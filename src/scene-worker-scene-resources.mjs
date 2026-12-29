@@ -96,6 +96,9 @@ export function createSceneWorkerSceneResources(context){
   const active=renderer(),frame=active.inspector?.nodeFrame;
   if(!frame)return;
   if(lastDrawIds.get(frame)===frame.frameId)frame.update();
+  // Both a stalled animation tick and compileAsync can leave Info one
+  // frame behind. Preserve work already counted on a fresh animation tick.
+  if(active.info.autoReset&&active.info.frame!==frame.frameId)active.info.reset();
   active.info.frame=frame.frameId;
   lastDrawIds.set(frame,frame.frameId);
  }

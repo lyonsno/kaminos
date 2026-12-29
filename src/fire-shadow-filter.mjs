@@ -130,7 +130,9 @@ export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,di
     const phaseX=filterCoordinates.x.floor().mod(4),phaseY=filterCoordinates.y.floor().mod(4);
     const tap=(xy,width,basis=tangent)=>{
       const bitangent=direction.cross(basis);
-      const ray=direction.add(basis.mul(width.mul(xy.x??xy[0]))).add(bitangent.mul(width.mul(xy.y??xy[1]))).normalize();
+      // Compute the direction once per tap, before the lookup branches.
+      // Otherwise Three expands the disk sampling math again for validity.
+      const ray=direction.add(basis.mul(width.mul(xy.x??xy[0]))).add(bitangent.mul(width.mul(xy.y??xy[1]))).normalize().toVar();
       const denominator=normal.dot(ray),valid=plane.mul(denominator).greaterThan(0);
       const receiver=plane.abs().div(denominator.abs().max(1e-6));
       return {depth:sampleDepth(ray),receiver,valid,ray};
@@ -158,8 +160,8 @@ export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,di
       }
       const sample=complementary.select(complementaryOffset,Array.isArray(xy)?vec2(...xy):xy);
       const p=tap(sample,width,filterTangent);
-      const visibility=float(0).toVar(),nearest=()=>visibility.assign(p.depth.greaterThanEqual(p.receiver.sub(bias)).select(1,0));
-      if(edgeFilter)If(edgeFilter,()=>visibility.assign(compare(p.ray))).Else(nearest);else nearest();
+      const visibility=float(0).toVar(),nearest=()=>{visibility.assign(p.depth.greaterThanEqual(p.receiver.sub(bias)).select(1,0));};
+      if(edgeFilter)If(edgeFilter,()=>{visibility.assign(compare(p.ray));}).Else(nearest);else nearest();
       lit.addAssign(p.valid.select(visibility,0));weight.addAssign(p.valid.select(1,0));
     };
     if(runtimeQuality)Loop({start:int(0),end:runtimeQuality.filterSamples,type:'int',condition:'<'},({i})=>{
@@ -170,7 +172,7 @@ export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,di
     });
     // Hard shadows skip the blocker search. They need the same center
     // comparison as the lit side of a soft edge where no blocker was found.
-    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>result.assign(compare(direction)));
+    if(edgeFilter)If(edgeFilter.and(blockerCount.equal(0)),()=>{result.assign(compare(direction));});
     return result;
   })();
 }
