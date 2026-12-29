@@ -395,6 +395,17 @@ assert.equal(
 
 const output = await execution.run(async cooperative => {
   const gpu = cooperative.startBoundary('spn-window-tiles');
+  async function rejectUnissued() {
+    const before = calls.length;
+    await assert.rejects(gpu.runGpuDuty({ rangeId: null }, {
+      encode() {
+        calls.push('unissued-encode');
+        return {};
+      },
+    }), /not pending/);
+    assert.equal(calls.length, before, 'an empty adaptive planner must reject before preparation');
+  }
+  await rejectUnissued();
   let range;
   while ((range = gpu.nextRange()) != null) {
     await gpu.runGpuDuty(range, {
@@ -404,6 +415,7 @@ const output = await execution.run(async cooperative => {
         return { rangeId: exactRange.rangeId };
       },
     });
+    await rejectUnissued();
   }
 
   const cpu = cooperative.startBoundary('ply-compose');
@@ -427,6 +439,8 @@ assert.equal(report.maxInFlightGpuDuties, 1);
 assert.equal(report.queueCompletionAuthority, 'per-gpu-duty-prefix-fence');
 assert.equal(report.progress.progress, 1);
 assert.equal(report.progress.percent, 100);
+assert.equal(report.submittedGpuDutyCount, 2);
+assert.equal(report.observedPrefixFenceCount, 2);
 assert.equal(report.boundaries[0].actualRangeCount, 2);
 assert.equal(report.boundaries[1].actualRangeCount, 3);
 assert.equal(report.boundaries[0].rangeCountAuthority, 'actual');
@@ -854,6 +868,43 @@ const boundedManifest = defineWebGpuCooperativeBoundaryManifest({
     }],
   }],
 });
+// Count actual serialized history records, not elapsed time. Explicit snapshots
+// and terminal reports are allowed to materialize the whole history.
+for (const schedulingMode of ['cooperative', 'disabled']) {
+  const calls = [];
+  const execution = createWebGpuCooperativeExecution({
+    runtime: createFakeRuntime({ calls, now: () => 1 }),
+    manifest: boundedManifest,
+    invocationId: 'fixed-history',
+    schedulingMode,
+    now: () => 1,
+  });
+  let copied = 0;
+  await execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    const stringify = JSON.stringify;
+    function countHistory(value, ...args) {
+      if (Array.isArray(value?.ranges)) copied += value.ranges.length;
+      return stringify(value, ...args);
+    }
+    JSON.stringify = countHistory;
+    try {
+      for (let i = 0; i < 3; ++i) {
+        const range = gpu.nextRange();
+        await gpu.runGpuDuty(range, { encode: () => ({ rangeId: range.rangeId }) });
+      }
+    } finally {
+      JSON.stringify = stringify;
+    }
+    assert.equal(copied, 0, schedulingMode);
+    assert.equal(gpu.nextRange(), null);
+  });
+  const completed = execution.finish().boundaries[0];
+  assert.deepEqual(completed.planner.ranges, completed.ranges);
+  assert.deepEqual(completed.ranges.map(range => range.status), Array(3).fill('completed'));
+  assert.ok(Object.isFrozen(completed.ranges[0]));
+}
+
 const boundedCalls = [];
 const boundedFences = [];
 const boundedProgress = [];
@@ -913,11 +964,18 @@ await bounded.run(async cooperative => {
   );
   assert.equal(cooperative.progress().completedItems, 0);
   assert.equal(boundedProgress.length, 0);
+  const issued = bounded.snapshot().boundaries[0];
+  assert.deepEqual(issued.planner.pendingRangeIds, [first.rangeId, second.rangeId]);
+  assert.deepEqual(issued.planner.ranges, issued.ranges);
   boundedFences[0].resolve();
   const secondReceipt = await secondAdmission;
   assert.equal(secondReceipt.settledRangeId, first.rangeId);
   assert.equal(cooperative.progress().completedItems, 1);
   assert.equal(boundedProgress.length, 1);
+  assert.deepEqual(issued.ranges.map(range => range.status), ['pending-completion', 'pending-completion']);
+  const retired = bounded.snapshot().boundaries[0];
+  assert.deepEqual(retired.planner.pendingRangeIds, [second.rangeId]);
+  assert.deepEqual(retired.ranges.map(range => range.status), ['completed', 'pending-completion']);
 
   const third = gpu.nextRange();
   const thirdAdmission = gpu.runGpuDuty(third, {
