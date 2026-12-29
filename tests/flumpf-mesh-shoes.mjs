@@ -1,5 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';
+import {moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
 import assert from 'node:assert/strict';
 import {BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
@@ -19,7 +20,10 @@ function workedFloor(inspection=null) {
   }
   const bar=new Mesh(new BoxGeometry(.157,.023,.044));bar.position.y=.044;feet.add(bar);
   const disk=new Mesh(new CylinderGeometry(.055,.055,.04,24));disk.position.y=.02;
-  const pad=bakeUnderside(new Group().add(disk));
+  const root=new Group().add(disk), pad=bakeUnderside(root);
+  const pose={position:[-.12,.047,-.08],pitch:0,roll:0,scale:[1,1,1],yaw:0};
+  const shoe={id:'disk',root,pose,reference:pad,map:pad};
+  function moveDisk(position){root.position.fromArray(position);return moveShoe(field,shoe,0);}
   function stroke(map,from,to){return field.sweep(from,to,map.radius,shoeSweep(map,from,to,0));}
   function settle(){for(let i=0;i<30;i++)field.advance(1/30);}
   const tool=bakeUnderside(feet);
@@ -33,7 +37,7 @@ function workedFloor(inspection=null) {
     const k=4*(Math.floor((x/field.tileSize-i)*width)+Math.floor((z/field.tileSize-j)*width)*width);
     return Array.from(data.subarray(k,k+4));
   }
-  return {field,settle,pixel,feet:(a,b)=>stroke(tool,a,b),sweep:(a,b)=>stroke(pad,a,b),close:()=>floor.clear()};
+  return {field,settle,pixel,moveDisk,feet:(a,b)=>stroke(tool,a,b),sweep:(a,b)=>stroke(pad,a,b),close:()=>floor.clear()};
 }
 
 test('a trace of lateral ejecta preserves the track as ordinary cover does until buried',()=>{
@@ -367,6 +371,79 @@ test('a second trace of ejecta does not redate the older lip under a half cover'
     for(const b of [bed,control])dust(b,.0065);
     assert.deepEqual(control.pixel(x,z),[255,128,128,0]);
     assert.deepEqual(bed.pixel(x,z),control.pixel(x,z));
+  }finally{bed.close();control.close();}
+});
+
+test('rubbing again at the same level keeps one exposure plane per contacted area',()=>{
+  const bed=workedFloor(createFacetInspection());
+  try{
+    bed.feet([.055,.031,.085],[-.19,.031,.085]);bed.settle();
+    bed.feet([-.19,.031,.085],[.005,.031,.085]);bed.settle();
+    const mark=bed.field.floorHistory.sample(-.01,.05);
+    const parts=mark.surface.samples.flat();
+    assert.ok(parts.some(p=>p.layers.some(l=>l.work>0)));
+    for(const {layers} of parts)for(let i=1;i<layers.length;i++){
+      assert.ok(layers[i-1].at-layers[i].at>1e-15,'a round trip through bulk volume must not split a layer');
+    }
+  }finally{bed.close();}
+});
+
+function besideMark(bed,passY,pressY){
+  const {field,moveDisk,settle,pixel}=bed;
+  const x=-.01375,z=-.03125, above=[.047,.11,z];
+  moveDisk([-.12,.11,-.08]);
+  function pass(y){
+    for(const point of [[-.09,.11,-.18],[-.09,y,-.18],[-.09,y,.08],[-.09,.11,.08]])moveDisk(point);
+  }
+  if(passY!==null)pass(passY);
+  else field.add('floor',x,z,.0125*field.pitch**2);
+  moveDisk(above);settle();
+  function read(){
+    const mark=field.floorHistory.sample(x,z);
+    return {rgba:pixel(x,z),mean:mark.height,top:mark.height+mark.strength*mark.imprint.relief[5]};
+  }
+  const before=read();
+  const press=moveDisk([above[0],pressY,z]),during=read();
+  assert.ok(press.compacted>0 && press.removed===0 && press.packets===0);
+  assert.ok(during.mean<before.mean && Math.abs(during.top-before.top)<1e-8);
+  moveDisk(above);
+  const lifted=read();
+  settle();
+  return {x,z,before,during,lifted,settled:read(),pass,read};
+}
+
+for(const passY of [.037,null])test('pressing beside a '+(passY?'mixed':'fully buried')+' track preserves its exposure',()=>{
+  const bed=workedFloor(createFacetInspection());
+  try{
+    const {before,during,lifted,settled}=besideMark(bed,passY,passY ? .034 : .036);
+    if(passY)assert.ok(before.rgba[1]>128 && before.rgba[0]<255);
+    else assert.deepEqual(before.rgba,[255,128,128,0]);
+    for(const sample of [during,lifted,settled]){
+      assert.ok(Math.abs(sample.top-before.top)<1e-8);
+      assert.deepEqual(sample.rgba,before.rgba);
+    }
+  }finally{bed.close();}
+});
+
+test('a trace landing after neighboring compaction preserves the remaining cover on the lip',()=>{
+  const bed=workedFloor(createFacetInspection()), control=workedFloor(createFacetInspection());
+  try{
+    const trace=besideMark(bed,.034,.036), plain=besideMark(control,.034,.036);
+    const dust=(b,h)=>b.field.add('floor',trace.x,trace.z,h*b.field.pitch**2);
+    const prior=trace.settled;
+    assert.ok(prior.rgba[1]>170);
+    trace.pass(.0339995);bed.settle();
+    const added=trace.read().mean-prior.mean;
+    assert.ok(added>0 && added<.000002);
+    dust(control,added);
+    for(const h of [0,.006,.0065]){
+      if(h)for(const b of [bed,control])dust(b,h);
+      const a=trace.read(), b=plain.read();
+      assert.ok(Math.abs(a.mean-b.mean)<1e-8);
+      assert.deepEqual(a.rgba,b.rgba,'trace and equal ordinary cover after '+h);
+      if(h===.006)assert.ok(a.rgba[1]>128 && a.rgba[1]<prior.rgba[1]);
+      if(h===.0065)assert.deepEqual(a.rgba,[255,128,128,0]);
+    }
   }finally{bed.close();control.close();}
 });
 

@@ -71,7 +71,7 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
           // byte for 1 − work. The regular material still gets its tint.
           const parts=surface?.samples?.[sk]??surface?.uniform;
           if(parts)for(const part of parts){
-            const v=exposed(part.layers,mark.height);
+            const v=exposed(part.layers,mark.cover);
             const printed=Math.round(255*v.print)>0;
             if(!printed && !(inspection?.facetWork ? Math.round(255*v.work)
               : Math.round(127*v.x) || Math.round(127*v.z)))continue;

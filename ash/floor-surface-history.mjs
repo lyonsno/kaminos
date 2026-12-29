@@ -1,7 +1,12 @@
 import {depositWork,erodeWork,exposed,skinDepth,uncovered} from './floor-work.mjs';
 
-// Records only contacted floor cells. The depth of each imprint is measured
-// from the same support as the settled mass, so cover has units of length.
+// A shoe reshapes the cell. The sweep accounts for cuts at each probe,
+// so its effect on mean thickness must leave the cover plane in place.
+// Between sweeps, deposits and erosion move that plane uniformly by the
+// change in thickness relative to the last recorded top.
+function coverHeight(mark,h) {
+  return mark ? mark.surface.plane+(h-mark.top) : h;
+}
 export function createFloorHistory(tileSize, pitch, height) {
   const tiles = new Map(), changed = new Map();
   const cells = Math.round(tileSize / pitch);
@@ -17,15 +22,15 @@ export function createFloorHistory(tileSize, pitch, height) {
   function sample(x,z) {
     const {key,index} = where(x,z), mark = tiles.get(key)?.get(index);
     if (!mark) return null;
-    const h=height('floor',x,z);
+    const h=height('floor',x,z), cover=coverHeight(mark,h);
     if(mark.imprint){
       const strength=mark.strength*uncovered(mark.elevation,h);
-      return {...mark,strength,height:h};
+      return {...mark,strength,height:h,cover};
     }
-    const {x:mx,z:mz,work}=exposed(mark.surface.uniform[0].layers,h);
+    const {x:mx,z:mz,work}=exposed(mark.surface.uniform[0].layers,cover);
     const angle=.5*Math.atan2(mz,mx);
     const direction=mz===0 ? (mx<0 ? [0,1] : [1,0]) : [Math.cos(angle),Math.sin(angle)];
-    return {...mark,direction,strength:Math.hypot(mx,mz),work,height:h};
+    return {...mark,direction,strength:Math.hypot(mx,mz),work,height:h,cover};
   }
   function clear(tile,key,index) {
     if (!tile?.delete(index)) return;
@@ -44,7 +49,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     const previous = tile.get(index);
     // A deposit works both the sole print and the gaps around it. Only
     // its new contribution starts at h. The older print stays underneath.
-    const surface=depositWork(previous?.surface,h,mx,mz,work);
+    const surface=depositWork(previous?.surface,coverHeight(previous,h),mx,mz,work);
     const mark=previous?.imprint ? {...previous,surface,strength:previous.strength*Math.exp(-work)} : {surface};
     mark.top=h;
     mark.bottom=Math.min(previous?.bottom??Infinity,Math.max(0,h-skinDepth));
@@ -66,7 +71,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     if (!mark) return;
     if (heightAfter <= mark.bottom || heightAfter <= 0) {clear(tile,key,index); return;}
     if (heightAfter < mark.top) {
-      mark.surface=erodeWork(mark.surface,heightAfter);
+      mark.surface=erodeWork(mark.surface,coverHeight(mark,heightAfter));
       mark.top=heightAfter;
     }
     if (mark.strength>0 && heightAfter < mark.elevation) {

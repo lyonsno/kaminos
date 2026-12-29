@@ -204,7 +204,7 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       }
     }
     const priorMask=k=>previous?.surface?.samples
-      ? printMask(previous.surface.samples[k],thickness)
+      ? printMask(previous.surface.samples[k],previous.cover)
       : prev?.mask[k] && Math.round(prev.strength[k]*exposure)>0 ? prev.mask[k] : 0;
     let any=false,line;
     const retainLine=(k,bytes)=>{line??=new Uint8Array(4*mask.length);line.set(bytes,4*k);};

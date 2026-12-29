@@ -37,7 +37,7 @@ function apply(layers,h,keep,work,x,z,contact){
     if(!keep || !uncovered(old.at,h))continue;
     const print=contact ? 0 : old.print*keep;
     if(!print && !old.work)continue;
-    if(old.at>=h){
+    if(old.at===h && old.bottom===fresh.bottom){
       fresh.work+=keep*old.work;
       fresh.x+=keep*old.x;
       fresh.z+=keep*old.z;
@@ -47,25 +47,25 @@ function apply(layers,h,keep,work,x,z,contact){
   return next;
 }
 
-function mapParts(surface,change){
-  if(!surface?.samples)return {uniform:change(surface?.uniform??clean)};
+function mapParts(surface,plane,change){
+  if(!surface?.samples)return {plane,uniform:change(surface?.uniform??clean)};
   const shared=new Map();
   const samples=surface.samples.map(parts=>{
     if(!shared.has(parts))shared.set(parts,change(parts));
     return shared.get(parts);
   });
-  return {samples};
+  return {plane,samples};
 }
 
 export function depositWork(surface,h,mx,mz,work){
   const keep=Math.exp(-work), w=-Math.expm1(-work);
-  return mapParts(surface,parts=>parts.map(({mask,layers})=>({
+  return mapParts(surface,h,parts=>parts.map(({mask,layers})=>({
     mask,layers:apply(layers,h,keep,w,w*mx,w*mz,false),
   })));
 }
 
 export function erodeWork(surface,h){
-  return mapParts(surface,parts=>parts.map(({mask,layers})=>{
+  return mapParts(surface,h,parts=>parts.map(({mask,layers})=>{
     const next=[];
     for(const layer of layers){
       if(h>=layer.at)next.push(layer);
@@ -102,5 +102,5 @@ export function pressWork(surface,h,masks,side,n,retained,fresh){
       samples[k]=result;
     }
   }
-  return {samples};
+  return {plane:h,samples};
 }

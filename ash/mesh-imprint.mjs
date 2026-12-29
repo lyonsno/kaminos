@@ -111,7 +111,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   }
   const imprint={relief:Float32Array.from(depths),worked:worked.slice(),depression,peak};
   if (skin) imprint.skin=skin;
-  const surface=skin ? pressWork(previous?.surface,mean,contactMask,skinSide,n,retained,fresh) : null;
+  const surface=skin ? pressWork(previous?.surface,previous?.cover??mean,contactMask,skinSide,n,retained,fresh) : null;
   if (shear) imprint.shear=shear;
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,

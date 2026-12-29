@@ -289,16 +289,19 @@ export function createFlumpf({
       if (contact.distance >= radius + (shoe ? size*Math.SQRT1_2 : 0)) return node;
       const area=size*size, ratio=(node.closed??0)/node.volume;
       let collapsed=0, carried=0;
+      let pressed;
       if (shoe) {
-        const pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
+        pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
         if (!pressed) return node;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
         contact.cutVolume=pressed.removed*area;
-        history?.impress(u,v,pressed.mean,pressed.imprint,pressed.surface);
       }
       const volume = shoe ? Math.min(node.volume,contact.cutVolume) : Math.max(0,node.volume-contact.bottom*size*size);
       const retained = node.volume-volume;
+      // Anchor cover to the same volume/area used by the next height
+      // query. Rounding the mean separately can split one optical layer.
+      if (pressed) history?.impress(u,v,retained/area,pressed.imprint,pressed.surface);
       if (!shoe && history && contact.bottom <= thickness(node,size) + 1e-8) {
         const h = retained / (size*size);
         if (volume > 0) history.erode(u,v,h);
