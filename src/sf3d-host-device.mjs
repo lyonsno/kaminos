@@ -55,8 +55,11 @@ export function connectSf3dForeground(producer, prototype, host, onReceipt = () 
   const context = prototype?.foregroundGpuContext?.();
   // Frame owners: the fire scene's volume prototype, or the ordinary scene itself
   // (src/app-frame-source.mjs). Both render the host scene inside the model's window.
-  const owner = `${context?.renderer}/${context?.productFrameOwner}`;
-  if (owner !== 'ordinary-volume/prototype' && owner !== 'kaminos-app/app') {
+  // The current prototype retired its renderer marker. Reject explicit foreign markers.
+  const volume = context?.productFrameOwner === 'prototype'
+    && (context.renderer === undefined || context.renderer === 'ordinary-volume');
+  const app = context?.productFrameOwner === 'app' && context.renderer === 'kaminos-app';
+  if (!volume && !app) {
     throw new Error('SF3D foreground service requires the actual ordinary renderer');
   }
   if (!host || host.device !== producer.device || context.device !== producer.device || context.queue !== producer.device.queue) {
