@@ -70,9 +70,9 @@ test('Add sends current camera and kind to the worker and returns accepted ident
 });
 
 function domNode(){
- return {style:{},children:[],dataset:{},attributes:{},append(...items){this.children.push(...items);},
+ return Object.assign(new EventTarget(),{style:{},children:[],dataset:{},attributes:{},append(...items){this.children.push(...items);},
   appendChild(item){this.append(item);return item;},replaceChildren(...items){this.children=items;},
-  setAttribute(name,value){this.attributes[name]=value;},remove(){}};
+  setAttribute(name,value){this.attributes[name]=value;},remove(){}});
 }
 test('worker status and pending edits keep outliner focus while actual scene and collapse changes refresh rows',()=>{
  const list=domNode(),group=domNode();
@@ -140,7 +140,7 @@ test('Shift-clicking a nonactive outliner member preserves the active target',as
  const {editor}=fixture((op,input)=>{calls.push({op,input});return {completion:Promise.resolve({output:{ui}})};},{document,readUi:()=>ui});
  try{
   editor.render(ui);
-  list.children.find(row=>row.dataset.sceneObjectId==='b').onclick({shiftKey:true});
+  list.children.find(row=>row.dataset.sceneObjectId==='b').dispatchEvent(Object.assign(new Event('click'),{shiftKey:true}));
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls[0].op,'scene.select');
   assert.deepEqual(calls[0].input.ids,['a','c']);
@@ -163,7 +163,7 @@ test('the worker outliner toggles the assembly before applying Shift to a child'
   return {completion:Promise.resolve({output:{ui}})};
  },{document:doc,readUi:()=>ui});
  const click=async (id,shiftKey=false)=>{
-  editor.render(ui);list.children.find(row=>row.dataset.sceneObjectId===id).onclick({shiftKey});
+  editor.render(ui);list.children.find(row=>row.dataset.sceneObjectId===id).dispatchEvent(Object.assign(new Event('click'),{shiftKey}));
   await new Promise(resolve=>setImmediate(resolve));
  };
  try{
@@ -178,7 +178,7 @@ test('the worker outliner toggles the assembly before applying Shift to a child'
  }finally{editor.dispose();}
 });
 
-test('after delayed cancellation the outliner applies the click to the restored selection',async()=>{
+for(const key of [null,'Enter',' '])test('after delayed cancellation the outliner applies '+(key===' '?'Space':key??'click')+' to the restored selection',async()=>{
  for(const target of ['copy','front'])for(const shiftKey of [true,false]){
   const list=domNode(),errors=[],sent=[];
   const document={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
@@ -202,7 +202,10 @@ test('after delayed cancellation the outliner applies the click to the restored 
   },{document,readUi:()=>ui,readPlacement:()=>({settled:()=>cancel.promise}),report:message=>errors.push(message)});
   try{
    editor.render(ui);
-   list.children.find(row=>row.dataset.sceneObjectId===target).onclick({shiftKey});
+   const row=list.children.find(row=>row.dataset.sceneObjectId===target);
+   const activation=Object.assign(new Event(key?'keydown':'click',{cancelable:true}),{key,shiftKey});
+   row.dispatchEvent(activation);
+   if(key)assert.equal(activation.defaultPrevented,true);
    await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent,[]);
    scene.forget('copy');scene.select(['light']);ui=projection();cancel.resolve();
    await new Promise(resolve=>setImmediate(resolve));

@@ -1,10 +1,21 @@
-// A placement cancellation can replace every row between pointerdown and
+// Finishing a placement can replace every row between pointerdown and
 // pointerup. Only recover a choice if the browser lost the original row
 // and the pointer is released over the same item in the same outliner.
 const choices = new WeakMap();
-export function outlineChoice(row, id, select) {
-  choices.set(row, {id, select});
-  return select;
+export function bindOutlineChoice(row, id, select, rename) {
+  const activate = event => select({extend: !!event.shiftKey});
+  choices.set(row, {id, activate});
+  row.addEventListener('click', event => {
+    if (event.target.closest?.('button,input')) return;
+    if (event.detail === 2 && rename) rename();
+    else activate(event);
+  });
+  row.addEventListener('keydown', event => {
+    if (event.target !== row || event.defaultPrevented) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    activate(event);
+  });
 }
 
 function choiceRow(target) {
@@ -21,13 +32,18 @@ export function interruptedOutlinePress(event) {
     const next = choiceRow(release.target);
     if (row === next || row.isConnected || next?.parentElement !== list) return;
     const current = choices.get(next);
-    if (current?.id === choice.id) current.select(release);
+    if (current?.id === choice.id) current.activate(release);
   };
 }
 
 // Selection owns the row; naming is an explicit second gesture.
-export function bindSceneHierarchyRows(list,{selectObject,selectGroup,renameObject,renameGroup}) {
-  for(const row of list.querySelectorAll('[data-scene-object-id], [data-scene-group-id]')) {
+export function bindSceneHierarchyRows(list,{selectObject,selectGroup,selectField,renameObject,renameGroup}) {
+  for(const row of list.querySelectorAll('[data-scene-object-id], [data-scene-group-id], [data-scene-field-id]')) {
+    const field = row.dataset.sceneFieldId;
+    if (field) {
+      bindOutlineChoice(row, field, options => selectField(field, options));
+      continue;
+    }
     const group=!!row.dataset.sceneGroupId,id=row.dataset.sceneGroupId || row.dataset.sceneObjectId;
     const input=row.querySelector('.scene-name-input');
     input.readOnly=true;input.tabIndex=-1;
@@ -38,18 +54,16 @@ export function bindSceneHierarchyRows(list,{selectObject,selectGroup,renameObje
       else if(input.value!==original)(group?renameGroup:renameObject)(id,input.value);
       input.blur();
     }
-    row.addEventListener('click',outlineChoice(row,group?'@group:'+id:id,event=>{
-      if(event.target.closest('button') || editing)return;
-      if(event.detail===2){edit();return;}
-      (group?selectGroup:selectObject)(id,{extend:!!event.shiftKey});
-    }));
     row.addEventListener('dblclick',event=>{if(!event.target.closest('button'))edit();});
     row.addEventListener('keydown',event=>{
       if(editing){if(event.key==='Escape'||event.key==='Enter'){event.preventDefault();event.stopPropagation();end(event.key==='Escape');}return;}
       if(event.target!==row)return;
       if(event.key==='F2'){event.preventDefault();edit();}
-      if(event.key==='Enter'||event.key===' '){event.preventDefault();(group?selectGroup:selectObject)(id);}
     });
+    const select = group ? selectGroup : selectObject;
+    bindOutlineChoice(row, group ? '@group:'+id : id, options => {
+      if (!editing) select(id, options);
+    }, edit);
     input.addEventListener('blur',()=>end());
   }
 }

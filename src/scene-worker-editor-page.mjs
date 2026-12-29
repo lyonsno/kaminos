@@ -1,4 +1,4 @@
-import {outlineChoice} from './scene-hierarchy-interaction.mjs';
+import {bindOutlineChoice} from './scene-hierarchy-interaction.mjs';
 import {changeSelection} from './scene-selection.mjs';
 import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
 import {promptForFileName,sanitizeFileStem} from './scene-file-names.mjs';
@@ -63,14 +63,15 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
     // Pointerdown can already be canceling Duplicate. Keep the click intent
     // and resolve Shift against the selection returned by that cancellation.
-    const select=({shiftKey})=>run(()=>call('scene.select',()=>{
+    const select=({extend})=>run(()=>call('scene.select',()=>{
      const state=readUi();
      // The departing copy can itself be the clicked row. Its cancellation
      // already restored the choice. Never send that retired ID to the worker.
      if(row.kind==='object'&&!state?.objects?.some(object=>object.id===id))return;
-     return changeSelection(state?.selection??{ids:[]},id,{extend:shiftKey,groups:state?.groups});
+     return changeSelection(state?.selection??{ids:[]},id,{extend,groups:state?.groups});
     }));
-    item.onclick=outlineChoice(item,id,select);item.onkeydown=event=>{if(event.target===item&&['Enter',' '].includes(event.key)){event.preventDefault();select(event);}};list.appendChild(item);
+    bindOutlineChoice(item,id,select);
+    list.appendChild(item);
    }
   }
   const selected=selection.ids.length===1?byId.get(selection.activeId):null;

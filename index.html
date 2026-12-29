@@ -3404,7 +3404,7 @@ import {checkedAssembly,assemblyForMembers,assemblySelection,createAssemblyEditi
 import {createSceneComponentEdit} from './src/scene-component-edit.mjs';
 import { installSceneControlHistory, installRelativeNumberDrag } from './src/scene-control-history.mjs';
 import { installLegacyRangeFields } from './src/legacy-range-field.mjs';
-import { bindSceneHierarchyRows, outlineChoice } from './src/scene-hierarchy-interaction.mjs';
+import { bindSceneHierarchyRows } from './src/scene-hierarchy-interaction.mjs';
 import { installAuthoringWorkspace } from './src/authoring-workspace.mjs';
 import {installSceneVisibility,sceneItemVisible as itemVisible,withViewportVisibility,withViewportVisibilityAsync,borrowViewportVisibility} from './src/scene-visibility.mjs';
 import {checkedRepetition,repetitionDefaults,repetitionMatrices,repetitionCount,withoutRepetitionCopies,disposeRepetitionCopy} from './src/scene-repetition.mjs';
@@ -7015,8 +7015,7 @@ function renderSceneObjectList() {
     renderSceneObjectList();
     list.querySelector(`[data-outline-toggle="${CSS.escape(key)}"]`)?.focus();
   }));
-  list.querySelectorAll('[data-scene-field-id]').forEach(row=>{row.onclick=outlineChoice(row,row.dataset.sceneFieldId,e=>window.selectSceneField(row.dataset.sceneFieldId,{extend:!!e.shiftKey}));row.onkeydown=e=>{if(e.target!==row)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();window.selectSceneField(row.dataset.sceneFieldId,{extend:!!e.shiftKey});}};});
-  bindSceneHierarchyRows(list,{selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
+  bindSceneHierarchyRows(list,{selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,selectField:window.selectSceneField,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
   list.querySelectorAll('[data-scene-object-remove-id]').forEach(button => {
     button.addEventListener('click', event => {
       event.stopPropagation();

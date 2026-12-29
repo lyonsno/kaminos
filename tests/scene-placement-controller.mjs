@@ -410,16 +410,56 @@ test('exclusive lighting holds block new gestures after failure and cancel a ref
  live.lighting.setExternalHold(false);live.construct();assert.equal(live.f.tools.start('rotate'),true);live.key('Escape');
 });
 
+function outlineRow(id,list,selectObject){
+ const row=new Element(),input=new Element();
+ row.dataset.sceneObjectId=id;row.parentElement=list;row.querySelector=()=>input;
+ row.closest=selector=>selector.includes('.scene-object-row')?row:null;
+ bindSceneHierarchyRows({querySelectorAll:()=>[row]},{selectObject});
+ return row;
+}
+
+test('an outliner press spanning the worker reply after Escape or Enter selects once',async()=>{
+ const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
+ for(const key of ['Escape','Enter'])for(const shiftKey of [false,true]){
+  const viewport=new Element(),document=new Element(),camera=new PerspectiveCamera(50,1,.1,50);
+  viewport.contains=()=>false;
+  camera.position.z=10;document.body=new Element();document.createElement=document.createElementNS=()=>Object.assign(new Element(),{remove(){}});
+  document.getElementById=()=>null;
+  Object.assign(globalThis,{document,window:new Element(),ResizeObserver:class{observe(){}disconnect(){}}});
+  const controls=new EventDispatcher(),reply=Promise.withResolvers(),requested=Promise.withResolvers();
+  const light={id:'light',transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}};
+  const readUi=()=>({objects:[light],selection:{ids:['light'],activeId:'light'}});
+  const phases=[],selections=[],list={};
+  const page={read:()=>({phase:'active'}),request(name,input){
+   if(name==='scene.duplicate')return {completion:Promise.resolve({output:{objectId:'copy',token:'token'}})};
+   if(input.phase==='preview')return {completion:Promise.resolve({output:{}})};
+   phases.push(input.phase);requested.resolve();
+   return {completion:reply.promise};
+  }};
+  const cube=()=>outlineRow('cube',list,(id,options)=>selections.push([id,options.extend]));
+  const placement=installWorkerPlacement({page,readUi,controls,camera,viewport,report:assert.fail});
+  try{
+   placement.duplicate();
+   emit(document,'keydown',{key});
+   await requested.promise;
+   const settling=placement.settled();assert.ok(settling);assert.equal(placement.active(),false);
+   const pressed=cube();pressed.isConnected=true;
+   emit(document,'pointerdown',{button:0,pointerId:1,target:pressed,shiftKey});
+   assert.deepEqual(selections,[]);
+   pressed.isConnected=false;
+   reply.resolve({output:{}});await settling;
+   assert.deepEqual(phases,[key==='Enter'?'commit':'cancel']);
+   const up=()=>emit(document,'pointerup',{button:0,pointerId:1,target:cube(),shiftKey});
+   up();up();
+   assert.deepEqual(selections,[['cube',shiftKey]]);
+  }finally{placement.dispose();}
+ }
+});
+
 test('a primary outliner release on a replacement row keeps the interrupted selection gesture',()=>{
  const f=fixture(),actions=[];
  f.viewport.contains=()=>false;
- const list={},bind=(id,parent=list)=>{
-  const row=new Element(),input=new Element();
-  row.dataset={sceneObjectId:id};row.querySelector=()=>input;row.parentElement=parent;
-  row.closest=selector=>selector.includes('.scene-object-row')?row:null;
-  bindSceneHierarchyRows({querySelectorAll:()=>[row]},{selectObject:(id,{extend})=>actions.push([id,extend])});
-  return row;
- };
+ const list={},bind=(id,parent=list)=>outlineRow(id,parent,(id,{extend})=>actions.push([id,extend]));
  const down=target=>{
   f.tools.startDuplicate(()=>actions.push('cancel'));
   emit(f.document,'pointerdown',{button:0,pointerId:1,target});
