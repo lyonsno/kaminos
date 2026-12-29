@@ -101,18 +101,61 @@ const radialCubeComparison=THREE.TSL.wgslFn(`fn radialCubeComparison(depthCube:t
   return total.x / max(total.y,1e-8);
 }`,[radialTap]);
 
+const radialDepth=THREE.TSL.wgslFn(`fn radialDepth(depthCube:texture_cube<f32>, depthSampler:sampler, ray:vec3<f32>) -> f32 {
+  return textureSampleLevel(depthCube,depthSampler,vec3<f32>(-ray.x,ray.yz),0.0).r;
+}`);
+
+// A layout makes Three emit one function for all sources. Pass every live
+// value through the call so no light or material owns the cached body.
+const sharedRadialFilter=THREE.TSL.Fn((inputs,builder)=>{
+  // Three caches this function per backend. Its native callees must also
+  // be available to subsequent materials that skip building the body.
+  builder.addInclude(radialDepth);
+  builder.addInclude(radialCubeComparison);
+  // Layouts require the WGSL spelling. Nested calls expect Three's
+  // texture reference type or they cast the cube to a color.
+  const depthCube=THREE.TSL.parameter('cubeTexture',inputs.depthCube.name);
+  const {depthSampler,blockerSamples,filterSamples,bands,sectors}=inputs;
+  return filterVisibility({...inputs,depthCube,
+    sampleDepth:ray=>radialDepth({depthCube,depthSampler,ray}),
+    runtimeQuality:{blockerSamples,filterSamples,bands,sectors},
+  });
+},{
+  return:'float',depthCube:'texture_cube<f32>',depthSampler:'sampler',
+  delta:'vec3',normal:'vec3',distance:'float',bias:'float',sourceRadius:'float',
+  softness:'float',hardVisibility:'float',complementary:'bool',edgeFilter:'bool',
+  filterCoordinates:'vec2',filterDifferential:'vec3',resolution:'float',
+  blockerSamples:'int',filterSamples:'int',bands:'int',sectors:'int',
+});
+
 // Fixed sample pattern, no temporal history or additional cube rendering.
 // Compare taps against the receiver plane: using the center's radial distance
 // at every tap would treat a tilted floor as a sphere and cause grazing acne.
-export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,distance,bias,sourceRadius,softness,hardVisibility,complementary,filterCoordinates=THREE.TSL.screenCoordinate,filterDifferential=null,screenAligned=true,blockerSamples=9,filterSamples=16,filterPattern=null,edgeFilter=null,resolution=256,runtimeQuality=null}) {
+export function radialSoftVisibility({sampleDepth,depthCube=null,filterCoordinates=THREE.TSL.screenCoordinate,
+  filterDifferential=null,screenAligned=true,blockerSamples=9,filterSamples=16,filterPattern=null,
+  edgeFilter=null,resolution=256,runtimeQuality=null,...light}) {
+  const {vec3,dFdx,float,sampler}=THREE.TSL;
+  const {delta,distance}=light;
+  // Keep derivatives at the call site. A zero differential selects the
+  // same world-space tangent without asking for a screen derivative.
+  const differential=screenAligned?(filterDifferential??dFdx(delta.div(distance.max(1e-5)))):null;
+  const common={...light,depthCube,depthSampler:depthCube?sampler(depthCube):null,filterCoordinates,edgeFilter,resolution:float(resolution)};
+  if(depthCube&&runtimeQuality&&edgeFilter){
+    return sharedRadialFilter({...common,filterDifferential:differential??vec3(0),...runtimeQuality});
+  }
+  return filterVisibility({...common,filterDifferential:differential,sampleDepth,blockerSamples,filterSamples,filterPattern,runtimeQuality});
+}
+
+function filterVisibility({sampleDepth,depthCube,depthSampler,delta,normal,distance,bias,sourceRadius,softness,hardVisibility,
+  complementary,filterCoordinates,filterDifferential,blockerSamples,filterSamples,filterPattern,edgeFilter,resolution,runtimeQuality}) {
   if(!runtimeQuality&&filterPattern&&filterPattern.count!==filterSamples)throw Error('shadow filter pattern count mismatch');
-  const blockers=runtimeQuality?null:shadowDisk(blockerSamples,true),samples=runtimeQuality?null:shadowDisk(filterSamples),{bands,sectors}=shadowStrata(filterSamples);
-  const {Fn,If,Loop,int,float,vec2,vec3,dFdx,screenCoordinate}=THREE.TSL;
+  const blockers=runtimeQuality?null:shadowDisk(blockerSamples,true),samples=runtimeQuality?null:shadowDisk(filterSamples),{bands,sectors}=runtimeQuality??shadowStrata(filterSamples);
+  const {Fn,If,Loop,int,float,vec2,vec3}=THREE.TSL;
   return Fn(()=>{
     const direction=delta.div(distance.max(1e-5));
     // Analytic depth callbacks and other backends retain the TSL path.
     const compare=ray=>depthCube
-      ?radialCubeComparison({depthCube,depthSampler:THREE.TSL.sampler(depthCube),ray,delta,normal,bias,resolution:float(resolution)})
+      ?radialCubeComparison({depthCube,depthSampler,ray,delta,normal,bias,resolution})
       :cubeComparisonVisibility({sampleDepth,ray,delta,normal,bias,resolution});
     const result=hardVisibility.toVar(),blockerCount=float(0).toVar();
     If(softness.greaterThan(0),()=>{
@@ -122,8 +165,8 @@ export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,di
     // Align filter strata with the receiver-to-screen differential, while the
     // circular angular support and blocker search stay exactly the same.
     let filterTangent=tangent;
-    if(screenAligned){
-      const differential=filterDifferential??dFdx(direction),projected=differential.sub(direction.mul(direction.dot(differential)));
+    if(filterDifferential){
+      const projected=filterDifferential.sub(direction.mul(direction.dot(filterDifferential)));
       const magnitude2=projected.dot(projected);
       filterTangent=complementary.and(magnitude2.greaterThan(1e-12)).select(projected.div(magnitude2.max(1e-12).sqrt()),tangent);
     }
@@ -152,7 +195,7 @@ export function radialSoftVisibility({sampleDepth,depthCube=null,delta,normal,di
       let complementaryOffset;
       if(!runtimeQuality&&filterPattern?.node)complementaryOffset=filterPattern.node.element(phaseY.mul(4).add(phaseX).mul(filterSamples).add(index).toUint()).xy;
       else {
-        const sectorsNode=runtimeQuality?float(runtimeQuality.sectors):float(sectors),bandsNode=runtimeQuality?float(runtimeQuality.bands):float(bands);
+        const sectorsNode=float(sectors),bandsNode=float(bands);
         const band=runtimeQuality?float(index).div(sectorsNode).floor():float(Math.floor(index/sectors)),sector=runtimeQuality?float(index).mod(sectorsNode):float(index%sectors);
         const area=phaseY.add(sector.mul(3)).add(band).mod(4).add(.5).div(4).add(band).div(bandsNode);
         const angle=phaseX.add(band.mul(3)).add(sector).mod(4).add(.5).div(4).add(sector).mul(float(2*Math.PI).div(sectorsNode));
