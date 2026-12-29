@@ -63,14 +63,19 @@ export function createGripGuide(sheet,display){
   const focus=uniform(new Vector3(0,-100,0));
   const r=length(attribute('purchase','vec2')),b=attribute('edgeDistance','vec3');
   const d=min(min(b.x,b.y),b.z);
-  const glint=smoothstep(0,.14,d).oneMinus();
-  const warm=smoothstep(.02,.23,length(positionLocal.sub(focus))).oneMinus();
-  const fill=smoothstep(.28,1,r).oneMinus().mul(.26).add(.12);
+  const glint=smoothstep(.02,.18,d).oneMinus();
+  const distance=length(positionLocal.sub(focus));
+  const warm=smoothstep(0,.16,distance).oneMinus();
+  const spark=smoothstep(.005,.035,distance).oneMinus();
+  const fill=smoothstep(.24,1,r).oneMinus().mul(.27).add(.035);
   const material=new MeshBasicNodeMaterial({transparent:true,depthWrite:false,toneMapped:false,
     polygonOffset:true,polygonOffsetUnits:-1});
   material.maskNode=r.lessThan(1);
-  material.colorNode=mix(mix(vec3(1,.34,.036),vec3(1,.79,.24),glint),vec3(1,.98,.76),warm);
-  material.opacityNode=fill.add(glint.mul(.48)).add(warm.mul(.5)).min(1);
+  // The studio pass also tone maps presentation geometry. Keep the
+  // highlight luminous over both the warm oxide and the pale enamel.
+  const amber=mix(vec3(1.4,.42,.01),vec3(3.4,1.05,.012),glint);
+  material.colorNode=mix(amber,vec3(5,3,.52),warm).add(spark.mul(4));
+  material.opacityNode=fill.add(glint.mul(.68)).add(warm.mul(.61)).min(1);
   const mesh=new Mesh(map.geometry(display),material);
   mesh.name='Peel grips';mesh.userData.kaminosDocumentTransient=true;
   mesh.raycast=()=>{};mesh.matrixAutoUpdate=false;mesh.frustumCulled=false;

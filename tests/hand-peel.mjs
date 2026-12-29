@@ -147,3 +147,124 @@ test('grips agree with direct facets and the partial loose area on either side o
     assert.ok(partial>0,'the grab area cuts across loose triangles');
   }
 });
+
+test('an inspection keeps grips hidden in this tab without changing the saved panel',async()=>{
+  const {default:hand}=await import('../experiments/enamel-hand-peel.experiment.mjs');
+  const session={attach:()=>({id:'hand'}),setView(){},readView:()=>({fov:43}),redraw(){},dispose(){}};
+  const canvas=Object.assign(new EventTarget(),{style:{}});
+  const host={scene:{open:()=>session,rendering:()=>({renderer:{domElement:canvas}})}};
+  const data=new Map(),tab={sessionStorage:{getItem:key=>data.get(key),setItem:(k,v)=>data.set(k,v)}};
+  async function open(defaultView,inputs){
+    const document=Object.assign(new EventTarget(),{defaultView,createElement:()=>({style:{},setAttribute(){}})});
+    const study=await hand.create({host,inputs,record(){},updateInputs(){assert.fail('guide edited the panel');}});
+    study.mount({document,root:{append(){}}});
+    return study;
+  }
+  let study=await open(tab);
+  try{
+    const saved=study.snapshotInputs();
+    assert.ok(study.read().grips.enabled);
+    study.operations.showGrips(false);
+    assert.deepEqual(study.snapshotInputs(),saved);
+    await study.dispose();study=await open(tab,saved);
+    assert.equal(study.read().grips.enabled,false,'a return to inspection should keep the fracture clear');
+    await study.dispose();study=await open({get sessionStorage(){throw Error('disabled');}},saved);
+    assert.ok(study.read().grips.enabled);
+    assert.equal(study.operations.showGrips(false),false);
+  }finally{await study.dispose();}
+});
+
+async function paintViewport(){
+  const {default:hand}=await import('../experiments/enamel-hand-peel.experiment.mjs');
+  const {Scene,PerspectiveCamera,Vector3}=await import('../lib/three.webgpu.js');
+  const {createWorkbenchSceneHost,createWorkbenchFrameService}=await import('../workbench-scene-host.mjs');
+  const scene=new Scene(),camera=new PerspectiveCamera(43,1.5,.01,100);
+  const frames=createWorkbenchFrameService({onError:error=>{throw error;}});
+  const controls={target:new Vector3(),update(){camera.lookAt(this.target);}};
+  // Deliver the canvas event directly to the experiment's capture listener.
+  let captured=null;
+  const canvas=Object.assign(new EventTarget(),{
+    createElement:()=>({style:{},setAttribute(){}}),style:{cursor:'default'},
+    getBoundingClientRect:()=>({left:0,top:0,width:1200,height:800}),
+    setPointerCapture(id){captured=id;},hasPointerCapture:id=>captured===id,releasePointerCapture(){captured=null;},
+  });
+  const rows=new Set();
+  const host={scene:createWorkbenchSceneHost({scene,camera,controls,onFrame:frames.onFrame,redraw(){},
+    renderContext:()=>({renderer:{domElement:canvas,backend:{device:{}}}}),
+    registerObject(root){rows.add(root);return {id:root.uuid};},findObject:root=>rows.has(root),
+    removeObject({root}){rows.delete(root);scene.remove(root);},
+  })};
+  async function open(inputs){
+    const study=await hand.create({host,inputs,record(){},updateInputs(){}});
+    study.mount({document:canvas,root:{append(){}}});scene.updateMatrixWorld(true);return study;
+  }
+  function point(study){
+    const {ndc:[x,y]}=study.operations.locate({x:0,z:.53});return [(x+1)*600,(1-y)*400];
+  }
+  function send(type,[clientX,clientY]){
+    const e=Object.assign(new Event(type,{cancelable:true}),{clientX,clientY,pointerId:1,button:0});
+    canvas.dispatchEvent(e);return e.defaultPrevented;
+  }
+  return {scene,rows,camera,frames,canvas,open,point,send};
+}
+
+test('opaque foreground and clipped enamel cannot take a pull, including at the next exposed lip',async()=>{
+  const {BoxGeometry,Mesh,MeshStandardMaterial}=await import('../lib/three.webgpu.js');
+  const {scene,camera,frames,open,point,send}=await paintViewport();
+  const study=await open(),cover=new Mesh(new BoxGeometry(1,.05,1),new MeshStandardMaterial());
+  cover.position.set(.04,.48,.8);scene.add(cover);
+  try{
+    for(const worked of [false,true]){
+      const p=point(study),end=[p[0]-180,p[1]-140],before=study.snapshotInputs().damage;
+      function miss(reason){
+        send('pointermove',p);assert.equal(study.read().grips.hovered,null,reason);
+        assert.equal(send('pointerdown',p),false,reason);send('pointermove',end);send('pointerup',end);
+        assert.equal(study.read().held,null);assert.deepEqual(study.snapshotInputs().damage,before);
+      }
+      cover.visible=true;scene.updateMatrixWorld(true);miss('covered');
+      cover.visible=false;camera.far=2;camera.updateProjectionMatrix();miss('beyond the far plane');
+      camera.far=100;camera.updateProjectionMatrix();
+      study.operations.showGrips(!worked);
+      send('pointermove',p);const lip=study.read().grips.hovered;assert.notEqual(lip,null);
+      frames.tick(0);cover.visible=true;frames.tick(16);
+      assert.equal(study.read().grips.hovered,null,'another object moved in front of a fixed hand');
+      cover.visible=false;frames.tick(32);
+      assert.equal(study.read().grips.hovered,lip);
+      assert.equal(send('pointerdown',p),true);assert.equal(study.read().held,lip);
+      send('pointermove',end);send('pointerup',end);assert.ok(study.read().removed>0);
+    }
+  }finally{await study.dispose();cover.geometry.dispose();cover.material.dispose();}
+});
+
+test('a fixed pointer loses the grip as soon as the panel moves away',async()=>{
+  const {scene,rows,frames,canvas,open,point,send}=await paintViewport(),study=await open();
+  try{
+    const p=point(study);
+    send('pointermove',p);frames.tick(0);assert.equal(canvas.style.cursor,'grab');
+    const [root]=rows;root.position.x=1.2;
+    frames.tick(16);scene.updateMatrixWorld();frames.tick(32);
+    assert.equal(study.read().grips.hovered,null);assert.equal(canvas.style.cursor,'default');
+    assert.equal(send('pointerdown',p),false);
+  }finally{await study.dispose();}
+});
+
+test('rejecting a saved lens releases the panel and its guide before another inspection',async()=>{
+  const {scene,rows,frames,open}=await paintViewport();
+  const disposed=[];
+  scene.addEventListener('childadded',({child})=>{
+    if(child.isMesh)for(const resource of [child.material,child.geometry])
+      resource.addEventListener('dispose',()=>disposed.push(resource));
+  });
+  function empty(){
+    assert.equal(rows.size,0);assert.equal(scene.children.length,0);
+    assert.equal(frames.state().activeSubscriptions,0);
+  }
+  await assert.rejects(open({view:{near:0}}),/Invalid scene view/);
+  empty();assert.equal(disposed.length,2);
+  const study=await open();
+  try{
+    study.operations.showGrips(false);
+    assert.equal(scene.children.length,2);assert.ok(!scene.children.some(c=>c.isMesh&&c.visible));
+  }finally{await study.dispose();}
+  empty();assert.equal(disposed.length,4);
+});

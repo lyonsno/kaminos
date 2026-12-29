@@ -53,7 +53,7 @@ is a separate investment.
 
 ## Showing where a material can be pulled
 
-In Paint, open **Hand peel**. A gold seam marks each exposed lip you can catch. Move over it to see the starting point. **Hide grips** clears the guide for inspection and leaves the pull available. Release a strip and look for the next catch along the torn edge.
+In Paint, open **Hand peel**. A gold seam marks each exposed lip you can catch. Move over it to see the starting point. **Hide grips** clears the guide for inspection and leaves the pull available. The tab remembers this preference when session storage is available. Release a strip and look for the next catch along the torn edge.
 
 For a new material, start with the author's grab test and the visible faces it applies to. In the [enamel example](../experiments/coating-peel/hand-grips.mjs), the same map supplies the pointer target and the extent of the guide, including the small area of loose paint behind a lip. The [experiment](../experiments/enamel-hand-peel.experiment.mjs) attaches the guide as a separate, depth-tested presentation. It follows the specimen and clears during the pull. Rebuild it from the material returned by release or restore. Check a first grab, a miss on the backing and another grab after a tear and reload.
 
