@@ -21,7 +21,7 @@ function fixture(domainGuide=()=>null){
 
 // Delay delivery, not execution. Selection and undo still run against the
 // actual working scene while the page is displaying the previous selection.
-function interactivePage(t,enabled=true){
+function interactivePage(t,{enabled=true,axis=true,begin}={}){
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
@@ -56,6 +56,8 @@ function interactivePage(t,enabled=true){
     return {completion:(async()=>{
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
      if(name==='scene.selectItem')await reply.promise;
+     else if(name==='scene.select')await delivered();
+     else if(begin&&input?.phase==='begin')await begin.promise;
      else await Promise.resolve();
      config.applyUi(output.ui);
      return {output};
@@ -77,11 +79,12 @@ function interactivePage(t,enabled=true){
  }
  send(document,'pointermove',{clientX:900,clientY:20});
  send(list.children.find(row=>row.dataset.sceneObjectId==='back'),'click');
- key('g');key('x');
+ key('g');if(axis)key('x');
  send(canvas,'pointerenter');
  send(document,'pointermove',{target:canvas,clientX:300,clientY:160});
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
- return {app,calls,errors,key,click,reply,recover,blur:()=>send(window,'blur'),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
+ return {app,calls,errors,key,click,reply,recover,blur:()=>send(window,'blur'),phase:config.onPhase,
+  position:()=>f.meshes[0].position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
 
@@ -103,7 +106,7 @@ for(const timing of ['before','across','after']){
 
 for(const exit of ['Escape','blur','rejection','disabled']){
  test('pending placement releases only its own navigation block on '+exit,async t=>{
-  const {app,key,reply,errors,blur,x}=interactivePage(t,exit!=='disabled');
+  const {app,key,reply,errors,blur,x}=interactivePage(t,{enabled:exit!=='disabled'});
   if(exit==='rejection')reply.reject(Error('Missing row'));
   else{
    if(exit==='blur')blur();else key('Escape');
@@ -156,6 +159,81 @@ test('a pick and Undo waiting on a move cannot leak into a recovered worker scen
  recover();reply.resolve();await undo;await delivered();
  assert.deepEqual(calls.map(c=>c.name),['scene.selectItem']);
 });
+
+for(const timing of ['delayed','settled','second-live','second-canceled']){
+ test('a second choice owns its own placement after confirmation: '+timing,async t=>{
+  const {app,calls,errors,key,click,reply,x,selection}=interactivePage(t);
+  key('3');key('Enter');
+  if(timing==='settled'){reply.resolve();await delivered();}
+  click(400,300);key('g');key('x');
+  if(timing==='second-live'){reply.resolve();await delivered();}
+  key('3','Numpad3');key(timing==='second-canceled'?'Escape':'Enter');
+  reply.resolve();await delivered();
+  const canceled=timing==='second-canceled';
+  assert.deepEqual(errors,[]);
+  assert.equal(x(),3);
+  assert.deepEqual(selection(),['front']);
+  assert.equal(app.read().ui.objects.find(o=>o.id==='front').transform.position[0],canceled?0:3);
+  assert.deepEqual(app.camera.position.toArray(),[0,0,10]);
+  assert.deepEqual(calls.filter(c=>c.phase!=='preview').map(c=>c.phase??c.name),
+   ['scene.selectItem','begin','commit','scene.pick',...(canceled?[]:['begin','commit'])]);
+  if(!canceled){
+   await app.editor.edits.undo();
+   assert.deepEqual(selection(),['front']);assert.equal(app.read().ui.objects.find(o=>o.id==='front').transform.position[0],0);
+  }
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);assert.equal(x(),3);
+  await app.editor.edits.undo();assert.equal(x(),0);
+ });
+}
+
+for(const rejected of [false,true]){
+ test('an exact selection supersedes a pick before the next placement, rejected='+rejected,async t=>{
+  const {app,click,key,reply,calls,x,selection,errors}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  click(400,300);
+  const selected=app.editor.select([rejected?'missing':'back']);
+  key('g');key('x');key('3');key('Enter');
+  if(rejected)await assert.rejects(selected,/absent scene item/);
+  else assert.deepEqual((await selected).ui.selection.ids,['back']);
+  await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(calls.filter(c=>c.phase==='begin').map(c=>c.id),rejected?[]:['back']);
+  assert.equal(x(),rejected?0:3);
+  assert.deepEqual(selection(),rejected?['front']:['back']);
+  await app.editor.edits.undo();assert.equal(x(),0);assert.deepEqual(selection(),['back']);
+ });
+}
+
+for(const settled of [true,false]){
+ test('changing view after confirmation preserves a free move, settled='+settled,async t=>{
+  const {app,key,reply,errors,position}=interactivePage(t,{axis:false});
+  if(settled){reply.resolve();await delivered();}
+  key('3');key('Enter');key('3','Numpad3');
+  reply.resolve();await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(app.camera.position.toArray(),[10,0,0]);
+  assert.deepEqual(position(),[3,0,0]);
+  await app.editor.edits.undo();assert.deepEqual(position(),[0,0,0]);
+ });
+}
+
+for(const resumed of [true,false]){
+ test('a page hold releases a move awaiting begin, resumed before delivery='+resumed,async t=>{
+  const begin=Promise.withResolvers();
+  const {app,reply,calls,key,phase,x}=interactivePage(t,{begin});
+  reply.resolve();await delivered();key('3');
+  assert.equal(calls.at(-1).phase,'begin');assert.equal(app.controls.enabled,false);
+  phase('held');const released=app.controls.enabled;
+  if(resumed)phase('active');
+  begin.resolve();await delivered();
+  if(!resumed)phase('active');
+  key('3','Numpad3');key('Enter');await delivered();
+  assert.equal(released,true);
+  assert.deepEqual(calls.map(c=>c.phase??c.name),['scene.selectItem','begin','cancel']);
+  assert.equal(x(),0);assert.equal(app.camera.position.x,10);
+  assert.equal(app.editor.edits.state().active,null);
+ });
+}
 
 function pick(f,patch={}){assert.equal(typeof f.authoring.commands['scene.pick'],'function','worker must pick actual registered geometry inside foreground admission');return f.authoring.commands['scene.pick']({...f.input,...patch},ctx);}
 test('foreground picking selects the nearest actual visible root and updates canonical selection',()=>{

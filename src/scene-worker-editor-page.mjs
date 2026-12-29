@@ -18,7 +18,9 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   // A transform can be confirmed before the choice has returned.
   // Later commands (including Undo) follow that start and its settlement.
   const generation=sceneGeneration;
-  if(confirmedChoice)await confirmedChoice.done;
+  // The original caller handles a rejected choice. Later commands only
+  // depend on it having finished.
+  if(confirmedChoice)await confirmedChoice.done.catch(()=>{});
   if(closed||generation!==sceneGeneration)throw Error('Scene editor is closed');
   if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
   let request;
@@ -48,20 +50,24 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  // Rows and canvas clicks are choices on the same worker selection. A
  // following transform needs the chosen pose, even if the reply is late.
  function choose(name,readInput){
+  const generation=sceneGeneration;
   const request=call(name,readInput);
+  pendingChoice?.placement?.cancel();
   const choice={};
   pendingChoice=choice;
-  choice.done=run(async()=>{
+  choice.done=(async()=>{
    try{
     const result=await request;
-    if(result&&!closed&&(choice===pendingChoice||choice===confirmedChoice))choice.placement?.accept();
+    if(result&&!closed&&generation===sceneGeneration)choice.placement?.accept();
+    return result;
    }finally{
     choice.placement?.cancel();
     if(choice===pendingChoice)pendingChoice=null;
     if(choice===confirmedChoice)confirmedChoice=null;
    }
-  },name==='scene.pick'?'Selection: ':'');
-  return choice.done;
+  })();
+  if(name==='scene.select')return choice.done;
+  return run(()=>choice.done,name==='scene.pick'?'Selection: ':'');
  }
  // A held or retired page may return with a different worker. Discard
  // its pending input and invalidate commands still waiting to be sent.
@@ -168,8 +174,10 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
    if((scope&&['g','r','s'].includes(key))||(event.shiftKey&&key==='d')){
     event.preventDefault();event.stopImmediatePropagation();
-    if(confirmedChoice)return;
+    // A later choice is already ordered after the last confirmation.
+    // It can capture its own gesture while the earlier one settles.
     const choice=pendingChoice;
+    if(!choice)return;
     choice.placement=readPlacement()?.startAfterChoice(key,()=>{
      confirmedChoice=choice;
      pendingChoice=null;
@@ -186,7 +194,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
-  async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>call('scene.select',{ids,activeId:ids.at(-1)??null}),
+  async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>choose('scene.select',{ids,activeId:ids.at(-1)??null}),
   edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>call('scene.undo')),redo:()=>run(()=>call('scene.redo'))}),
   dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;clearInteraction();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
 }

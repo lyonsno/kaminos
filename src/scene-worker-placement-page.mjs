@@ -61,5 +61,12 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
    else tools.start({g:'translate',r:'rotate',s:'scale'}[key]);
   },confirm);
  }
- return {duplicate,startAfterChoice,active:()=>!!gesture||tools.capturing(),settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
+ function sync(){
+  // A hold invalidates the modal even before begin returns a token.
+  // end(false) drops the preview and cancels the token on delivery.
+  if(!readUi()){tools.clearPending();if(gesture)tools.finish(false);}
+  else if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);
+  tools.draw();
+ }
+ return {duplicate,startAfterChoice,active:()=>!!gesture||tools.capturing(),settled:()=>settlement,sync,dispose:tools.dispose};
 }
