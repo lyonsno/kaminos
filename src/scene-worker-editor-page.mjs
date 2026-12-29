@@ -1,5 +1,4 @@
 import {bindOutlineChoice} from './scene-hierarchy-interaction.mjs';
-import {changeSelection} from './scene-selection.mjs';
 import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
 import {promptForFileName,sanitizeFileStem} from './scene-file-names.mjs';
 import {savedSceneLocation} from './scene-authoring.mjs';
@@ -61,14 +60,12 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     if(row.childCount){const toggle=document.createElement('button');toggle.type='button';toggle.className='scene-outline-toggle';toggle.textContent=row.collapsed?'▸':'▾';toggle.setAttribute('aria-label',(row.collapsed?'Expand ':'Collapse ')+(record?.label??id));toggle.setAttribute('aria-expanded',String(!row.collapsed));toggle.onclick=event=>{event.stopPropagation();collapsed.has(row.key)?collapsed.delete(row.key):collapsed.add(row.key);outline=null;render(readUi());};leading.appendChild(toggle);}
     else {const spacer=document.createElement('span');spacer.className='scene-outline-toggle-space';spacer.setAttribute('aria-hidden','true');leading.appendChild(spacer);}
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
-    // Pointerdown can already be canceling Duplicate. Keep the click intent
-    // and resolve Shift against the selection returned by that cancellation.
-    const select=({extend})=>run(()=>call('scene.select',()=>{
-     const state=readUi();
-     // The departing copy can itself be the clicked row. Its cancellation
-     // already restored the choice. Never send that retired ID to the worker.
-     if(row.kind==='object'&&!state?.objects?.some(object=>object.id===id))return;
-     return changeSelection(state?.selection??{ids:[]},id,{extend,groups:state?.groups});
+    // The worker may already have handled another choice that this page
+    // hasn't rendered. Send the gesture and let it resolve Shift in order.
+    const select=({extend})=>run(()=>call('scene.selectItem',()=>{
+     // Canceling Duplicate may have removed the clicked copy.
+     if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
+     return {id,extend};
     }));
     bindOutlineChoice(item,id,select);
     list.appendChild(item);

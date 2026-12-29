@@ -288,8 +288,7 @@ export function installScenePlacementTools({
   let outlinePress = null;
   listen(document,'pointerdown', event => {
     outlinePress = null;
-    // Escape and Enter close the modal before the worker replaces its rows.
-    if ((!modal && !placementEdits?.state().settling) || viewport.contains(event.target)) return;
+    if (viewport.contains(event.target)) return;
     const release = interruptedOutlinePress(event);
     if (release) outlinePress = {pointerId:event.pointerId, release};
     if (modal) finish(false);

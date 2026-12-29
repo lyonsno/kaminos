@@ -132,36 +132,71 @@ test('Shift+D and the toolbar start placement while direct Duplicate remains imm
  }finally{f.editor.dispose();}
 });
 
+function outlinerFixture(ids){
+ const list=domNode(),errors=[],ctx={assertCurrent(){}};
+ const document={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
+ const scene=createWorkingScene();
+ const put=id=>scene.put({id,type:'glb',label:id,object:new THREE.Object3D()});
+ for(const id of ids)put(id);
+ const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({
+  objects:scene.objects.map(({id,type,label})=>({id,type,label})),selection:scene.selection,groups:scene.groups,
+ })}};
+ const {commands,projection}=createSceneWorkerAuthoring({THREE,ordinary});
+ const mount=(request,options)=>fixture(request,{document,report:message=>errors.push(message),...options}).editor;
+ return {list,scene,put,commands,projection,ctx,mount,errors};
+}
+
 test('Shift-clicking a nonactive outliner member preserves the active target',async()=>{
- const list=domNode(),calls=[];
- const document={getElementById:id=>id==='scene-object-list'?list:null,createElement:domNode,querySelectorAll:()=>[]};
- const ids=['a','b','c'];
- const ui={objects:ids.map(id=>({id,label:id,type:'glb'})),selection:{ids,activeId:'a'}};
- const {editor}=fixture((op,input)=>{calls.push({op,input});return {completion:Promise.resolve({output:{ui}})};},{document,readUi:()=>ui});
+ const {list,scene,commands,projection,ctx,mount,errors}=outlinerFixture(['a','b','c']);
+ scene.select(['a','b','c'],'a');
+ let ui=projection();
+ const editor=mount((op,input)=>{
+  const output=commands[op](input,ctx);ui=output.ui;
+  return {completion:Promise.resolve({output})};
+ },{readUi:()=>ui});
  try{
   editor.render(ui);
   list.children.find(row=>row.dataset.sceneObjectId==='b').dispatchEvent(Object.assign(new Event('click'),{shiftKey:true}));
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(calls[0].op,'scene.select');
-  assert.deepEqual(calls[0].input.ids,['a','c']);
-  assert.equal(calls[0].input.activeId,'a');
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(ui.selection,{ids:['a','c'],activeId:'a'});
+ }finally{editor.dispose();}
+});
+
+test('outliner choices compose in order while the first selection reply is outstanding',async()=>{
+ const {list,scene,commands,projection,ctx,mount,errors}=outlinerFixture(['cube','light']);
+ scene.select(['light']);
+ const replies=[];
+ let ui=projection();
+ const editor=mount((op,input)=>{
+  const output=commands[op](input,ctx),pending=Promise.withResolvers();
+  replies.push(()=>{ui=output.ui;pending.resolve({output});});
+  return {completion:pending.promise};
+ },{readUi:()=>ui});
+ try{
+  editor.render(ui);
+  const click=(id,shiftKey)=>list.children.find(row=>row.dataset.sceneObjectId===id)
+   .dispatchEvent(Object.assign(new Event('click'),{shiftKey}));
+  click('cube',false);await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(scene.selection.ids,['cube']);assert.deepEqual(ui.selection.ids,['light']);
+  click('light',true);await new Promise(resolve=>setImmediate(resolve));
+  for(const deliver of replies)deliver();
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(errors,[]);
+  assert.deepEqual(ui.selection,{ids:['cube','light'],activeId:'light'});
+  assert.equal(ui.history.undoCount,2);
+  assert.deepEqual(commands['scene.undo']({},ctx).ui.selection.ids,['cube']);
+  assert.deepEqual(commands['scene.undo']({},ctx).ui.selection.ids,['light']);
  }finally{editor.dispose();}
 });
 
 test('the worker outliner toggles the assembly before applying Shift to a child',async()=>{
- const list=domNode(),doc={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
- const scene=createWorkingScene();
- for(const id of ['front','other'])scene.put({id,type:'glb',label:id,object:new THREE.Object3D()});
+ const {list,scene,commands,projection,ctx,mount}=outlinerFixture(['front','other']);
  scene.setGroups([{id:'burner',objectIds:['front'],assembly:{kind:'burner',roles:{front:'body'}}}]);
- const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({
-  objects:scene.objects.map(({id,type,label})=>({id,type,label})),selection:scene.selection,groups:scene.groups,
- })}};
- const editorState=createSceneWorkerAuthoring({THREE,ordinary});
- let ui=editorState.projection();
- const {editor}=fixture((op,input)=>{
-  ui=editorState.commands[op](input,{assertCurrent(){}}).ui;
+ let ui=projection();
+ const editor=mount((op,input)=>{
+  ui=commands[op](input,ctx).ui;
   return {completion:Promise.resolve({output:{ui}})};
- },{document:doc,readUi:()=>ui});
+ },{readUi:()=>ui});
  const click=async (id,shiftKey=false)=>{
   editor.render(ui);list.children.find(row=>row.dataset.sceneObjectId===id).dispatchEvent(Object.assign(new Event('click'),{shiftKey}));
   await new Promise(resolve=>setImmediate(resolve));
@@ -172,34 +207,27 @@ test('the worker outliner toggles the assembly before applying Shift to a child'
   assert.deepEqual(ui.selection,both);
   await click('front',true);assert.deepEqual(ui.selection,{ids:['other'],activeId:'other'});
   assert.equal(ui.history.undoCount,3);
-  assert.deepEqual(editorState.commands['scene.undo']({}, {assertCurrent(){}}).ui.selection,both);
-  assert.deepEqual(editorState.commands['scene.redo']({}, {assertCurrent(){}}).ui.selection,ui.selection);
+  assert.deepEqual(commands['scene.undo']({}, ctx).ui.selection,both);
+  assert.deepEqual(commands['scene.redo']({}, ctx).ui.selection,ui.selection);
   await click('front');await click('front',true);assert.deepEqual(ui.selection.ids,[]);
  }finally{editor.dispose();}
 });
 
 for(const key of [null,'Enter',' '])test('after delayed cancellation the outliner applies '+(key===' '?'Space':key??'click')+' to the restored selection',async()=>{
  for(const target of ['copy','front'])for(const shiftKey of [true,false]){
-  const list=domNode(),errors=[],sent=[];
-  const document={getElementById:id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?domNode():null,createElement:domNode,querySelectorAll:()=>[]};
-  const scene=createWorkingScene(),ctx={assertCurrent(){}};
-  const put=id=>scene.put({id,type:'glb',label:id,object:new THREE.Object3D()});
-  put('light');put('front');
+  const {list,scene,commands,projection,ctx,mount,errors,put}=outlinerFixture(['light','front']);
+  const sent=[];
   scene.setGroups([{id:'burner',objectIds:['front'],assembly:{kind:'burner',roles:{front:'body'}}}]);
-  const ordinary={workingScene:scene,readBounds:()=>null,authored:{snapshot:()=>({
-   objects:scene.objects.map(({id,type,label})=>({id,type,label})),selection:scene.selection,groups:scene.groups,
-  })}};
-  const {commands,projection}=createSceneWorkerAuthoring({THREE,ordinary});
   commands['scene.select']({ids:['light']},ctx);
   commands['scene.select']({ids:[]},ctx);
   assert.equal(commands['scene.undo']({},ctx).ui.history.redoCount,1);
   put('copy');scene.select(['copy']);
   let ui=projection();
   const cancel=Promise.withResolvers();
-  const {editor}=fixture((op,input)=>{
-   sent.push(input.ids);ui=commands[op](input,ctx).ui;
+  const editor=mount((op,input)=>{
+   ui=commands[op](input,ctx).ui;sent.push(ui.selection.ids);
    return {completion:Promise.resolve({output:{ui}})};
-  },{document,readUi:()=>ui,readPlacement:()=>({settled:()=>cancel.promise}),report:message=>errors.push(message)});
+  },{readUi:()=>ui,readPlacement:()=>({settled:()=>cancel.promise})});
   try{
    editor.render(ui);
    const row=list.children.find(row=>row.dataset.sceneObjectId===target);

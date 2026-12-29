@@ -59,6 +59,10 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   if(!placement)return;
   settleScenePlacement(edits,commit,placement.complete,()=>{placement=null;});
  }
+ function selectItem(id,extend){
+  const next=changeSelection(scene.selection,id,{extend,groups:scene.groups});
+  selection.set(next.ids,next.activeId);
+ }
  const commands={
   'scene.placement'(input,ctx){
    ctx.assertCurrent();const {id,phase}=input;
@@ -86,8 +90,14 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    return reply();
   },
   'scene.pick'(input,ctx){ctx.assertCurrent();if(typeof input?.extend!=='boolean')throw Error('Picking extension must be Boolean');const id=pickSceneWorkerObject({THREE,ordinary,input,domainGuide});
-   const selected=!id&&input.extend?scene.selection:changeSelection(scene.selection,id,{extend:input.extend,groups:scene.groups});
-   selection.set(selected.ids,selected.activeId);return {...reply(),pickedId:id};},
+   if(id||!input.extend)selectItem(id,input.extend);
+   return {...reply(),pickedId:id};},
+  'scene.selectItem'({id,extend}={},ctx){
+   ctx.assertCurrent();
+   if(typeof id!=='string'||!id||typeof extend!=='boolean')throw Error('Row selection requires an ID and a Boolean extension');
+   selectItem(id,extend);
+   return reply();
+  },
   'scene.select'({ids,activeId}={},ctx){
    ctx.assertCurrent();
    if(!Array.isArray(ids))throw Error('Selection requires scene IDs');

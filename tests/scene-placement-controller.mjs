@@ -474,4 +474,8 @@ test('a primary outliner release on a replacement row keeps the interrupted sele
  down(bind('cube'));emit(f.document,'pointercancel',{pointerId:1});up(bind('cube'));
  down(bind('cube'));const button=bind('cube');button.closest=()=>button;up(button);
  assert.deepEqual(actions.slice(4),['cancel','cancel','cancel','cancel']);
+ const idle=bind('light');
+ emit(f.document,'pointerdown',{button:0,pointerId:1,target:idle});
+ up(bind('light'));
+ assert.deepEqual(actions.slice(8),[['light',true]],'a selection reply can replace a row outside placement');
 });

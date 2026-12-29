@@ -1,6 +1,5 @@
-// Finishing a placement can replace every row between pointerdown and
-// pointerup. Only recover a choice if the browser lost the original row
-// and the pointer is released over the same item in the same outliner.
+// A reply to a previous selection or placement can replace the pressed row.
+// Recover only a lost click on the same item in the same outliner.
 const choices = new WeakMap();
 export function bindOutlineChoice(row, id, select, rename) {
   const activate = event => select({extend: !!event.shiftKey});
