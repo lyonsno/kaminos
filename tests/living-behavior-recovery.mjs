@@ -197,7 +197,10 @@ async function replacementRoom(t,panels){
  globalThis.window={selectSceneObject:selected};
  if(panels){
   const motion_sha256='d'.repeat(64);
-  f.setup.actors[0].creature.motions=[{id:'walk',label:'Walk',motion:'walk.json',motion_sha256}];
+  f.setup.actors[0].creature.motions=[
+   {id:'run',label:'Run',motion:'motion',motion_sha256:f.data.source.motionSha256},
+   {id:'walk',label:'Walk',motion:'walk.json',motion_sha256}
+  ];
   f.deps.loadSources=async input=>input.motion==='walk.json'?{...f.data,source:{...f.data.source,motionSha256:motion_sha256}}:f.data;
   const doc=f.host.controls.document=controlDocument(),make=doc.createElement;
   doc.createElement=tag=>Object.assign(make(tag),{tag,
@@ -344,6 +347,39 @@ async function sharedFile(t){
  }
  return {...fixture,open,panels,nodes};
 }
+
+test('Open creatures setup yields to two completed choices ending on the original Run and accepts a retry',async t=>{
+ const {room,saveSetup,open,panels,nodes}=await sharedFile(t);
+ const id=room.read().actors[1].id;
+ const opened=await open(async()=>{
+  await room.invoke(id,'motion',{id:'walk'});
+  assert.equal(saveSetup().actors[1].creature.motion,'walk.json');
+  await room.invoke(id,'motion',{id:'run'});
+ });
+ assert.equal(saveSetup().actors[1].creature.motion,'motion');
+ assert.equal(opened,0);
+ assert.ok(nodes(panels.at(-1)).some(n=>n.role==='alert'&&/motion.*changed/i.test(n.textContent)));
+ assert.equal(await open(),1);
+});
+
+test('Closing the room retires earlier selections even after replacing the same animal twice',async t=>{
+ const {room,working,edits,selected,change}=await replacementRoom(t);
+ working.put({id:'cube',object:new THREE.Group()});
+ let x=0;
+ edits.register('@cube',{read:()=>({x}),check:v=>v,write:v=>{x=v.x;}});
+ edits.apply('@cube',{x:5});
+ selected('cube');
+ await change();await change();
+ assert.ok(edits.undo());
+ assert.equal(working.activeObjectId,room.read().actors[0].state.host.id);
+ await room.dispose();
+ assert.ok(edits.undo());
+ assert.equal(x,0);
+ assert.equal(edits.state().undoCount,0);
+ assert.ok(edits.redo());
+ assert.equal(x,5);
+ assert.equal(edits.state().redoCount,0);
+});
 
 for(const motion of [true,false])test('Open creatures setup protects a second animal’s '+(motion?'motion':'reach')+' edit while reading the file',async t=>{
  const {room,edits,saveSetup,open,panels,nodes}=await sharedFile(t);

@@ -895,6 +895,30 @@ for(const held of [false,true])test('The physical contact rate of a '+(held?'hel
  }
 });
 
+for(const plain of [true,false])test('Returning to the original take supersedes a pending Open through the '+(plain?'selector':'workspace'),async()=>{
+ const {entry,rows}=await fixture({plain});
+ try{
+  const {motion,previewMotion,assignMotion,restoreMotion,saveSetup}=entry.operations;
+  const check=entry.guardReplacement();
+  await motion({id:rows[0].id});
+  await assert.rejects(motion({id:'missing'}),/unknown retained/i);
+  if(!plain){
+   await previewMotion({id:rows[1].id});
+   await restoreMotion();
+   await previewMotion({id:rows[1].id});
+  }
+  check();
+  const choose=plain?motion:assignMotion;
+  await choose({id:rows[1].id});
+  assert.equal(saveSetup().motion_sha256,rows[1].id);
+  if(!plain)await previewMotion({id:rows[0].id});
+  await choose({id:rows[0].id});
+  assert.equal(saveSetup().motion_sha256,rows[0].id);
+  assert.throws(check,/motion.*changed/i);
+  entry.guardReplacement()();
+ }finally{await entry.dispose();}
+});
+
 test('Open keeps the assigned take even when the new assignment was previously just a preview',async()=>{
  const {entry,rows}=await fixture();
  try{

@@ -532,7 +532,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   };
   // Both the selector and the workspace start a motion request before
   // awaiting source bytes. A later preview can supersede that request.
-  let assigning=null;
+  let assigning=null,assignmentRevision=0;
   const motionOperation=(name,action)=>operation(name,async input=>{
    const before=motionRequest,task=action(input),request=motionRequest;
    if(input?.preview||request===before)return task;
@@ -540,13 +540,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    try{return await task;}finally{if(assigning===request)assigning=null;}
   });
   function guardReplacement(){
-   // Save uses the assignment even when a different take is on screen.
-   const checkReach=reachEdit.guardReplacement(),take=assigned??chosen,parent=placement.parent;
+   // Returning to a prior take starts a new step, even with identical bytes.
+   const checkReach=reachEdit.guardReplacement(),revision=assignmentRevision,parent=placement.parent;
    return ()=>{
     if(disposed||placement.parent!==parent)throw Error('The creature changed during Open. Open the setup again to replace it.');
     checkReach();
     if(assigning===motionRequest)throw Error('A motion is still loading. Open the setup again after it finishes.');
-    if((assigned??chosen)!==take)throw Error('Motion changed during Open. Your choice is intact. Open the setup again to replace it.');
+    if(assignmentRevision!==revision)throw Error('Motion changed during Open. Your choice is intact. Open the setup again to replace it.');
    };
   }
   function assignedJourney(snapshot){
@@ -622,10 +622,18 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     }catch(error){active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};throw error;}
     active();if(requestId!==motionRequest)return {status:'superseded',effective:read()};
     if(loaded.source.motionSha256!==next.motion_sha256||loaded.source.caseSha256!==source.caseSha256||loaded.source.frameSha256!==data.source.frameSha256||loaded.motion.assetCondSha256!==data.motion.assetCondSha256)throw Error('Motion choice changed the source, body, bind frame or rig conditioning');
+    // Follow what Save will keep. An audition can become the assignment
+    // without another player swap, and Restore can swap players without an edit.
+    const previous=assigned??chosen;
+    function accepted(){
+     const state=read();
+     if((assigned??chosen)!==previous)assignmentRevision++;
+     return state;
+    }
     // Restoring the same take must also preserve a paused step outside a room.
     if(next===chosen){
      if(assigned&&!input.preview){assigned=next;previewOrigin=null;}
-     return read();
+     return accepted();
     }
     const nextAdapter=createGivenPaletteMotion({THREE,motion:loaded.motion,rigFrame:data.frame}),nextWalking=createWalkingPoseAdapter({THREE,adapter:nextAdapter,radius:inputs.radius??10,blendFrames:inputs.blend_frames??6});
     const prior={adapter,walking,wander,heldWander,source:structuredClone(source),chosen,chosenInputs,assigned,previewOrigin,cycle,frame:player.read().frame,status:player.read().status};
@@ -651,7 +659,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
       if(assigned===next)previewOrigin=null;
       else if(!previewOrigin)previewOrigin={adapter:prior.adapter,walking:prior.walking,journey:prior.wander??prior.heldWander};
      }
-     return read();
+     return accepted();
     }
     catch(error){
      try{player?.dispose();adapter=prior.adapter;walking=prior.walking;wander=prior.wander;heldWander=prior.heldWander;chosen=prior.chosen;chosenInputs=prior.chosenInputs;assigned=prior.assigned;previewOrigin=prior.previewOrigin;cycle=prior.cycle;replaceSource(prior.source);player=makePlayer();if(prior.frame!==null)player.seek(prior.frame);refreshGuide();if(prior.status==='playing'){player.play();startClock();}host.scene.refreshPresentation?.(asset);}

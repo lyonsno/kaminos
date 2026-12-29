@@ -1,4 +1,5 @@
 import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
+import {discardSceneMemberHistory} from './scene-selection.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
 
@@ -170,7 +171,7 @@ export function createSceneMembershipOperations({
       `Add ${after.record.label || after.record.fileName || id}`);
   }
 
-  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, disposeTree} = {}) {
+  function remove(id, {recordHistory = true, preserveForMembershipHistory = false, retireHistory = recordHistory, disposeTree} = {}) {
     const existing = scene.find(id);
     // Some domains own a compound authored operation, including their history.
     if (existing && domain(existing).remove) return domain(existing).remove(id);
@@ -188,7 +189,10 @@ export function createSceneMembershipOperations({
       try { edits.assertCanRecordApplied(editId); }
       catch (error) { status(error.message); return false; }
     }
-    if (recordHistory && !editId) edits?.discard(entry => entry.id === id);
+    // A detach inside another operation (including Undo) can be temporary.
+    if (edits && retireHistory && !editId && !preserveForMembershipHistory && !hasHistory(id)) {
+      discardSceneMemberHistory(edits,scene.objects[index]);
+    }
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
     scene.pruneGroups();
@@ -222,12 +226,15 @@ export function createSceneMembershipOperations({
     if(suspended){
       roots.detach(suspended);domain(suspended).removed?.(suspended);
       if(hasHistory(handle.id))scene.retain(suspended,disposeTree);
-      else if(disposeTree&&!domain(suspended).dispose)disposeTree(suspended.object);
-      else dispose(suspended);
+      else {
+        if(edits)discardSceneMemberHistory(edits,suspended);
+        if(disposeTree&&!domain(suspended).dispose)disposeTree(suspended.object);
+        else dispose(suspended);
+      }
       return true;
     }
     if (scene.find(handle.id)?.object !== handle.root) return false;
-    return remove(handle.id, {recordHistory:false, preserveForMembershipHistory:hasHistory(handle.id), disposeTree});
+    return remove(handle.id, {recordHistory:false, retireHistory:true, preserveForMembershipHistory:hasHistory(handle.id), disposeTree});
   }
 
   return Object.freeze({

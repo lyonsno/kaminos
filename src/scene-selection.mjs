@@ -12,9 +12,23 @@ export function checkedSelection(ids, activeId = ids.at(-1) ?? null, {scene,fiel
   if(activeId!==null&&!ids.includes(activeId))throw Error('Active item must be selected');
   return {ids,activeId:ids.length?activeId??ids.at(-1):null};
 }
-// A replacement gets a new scene registration, but earlier selections still
-// refer to the same item. Carry its first ID on the live member only. This
-// avoids retaining disposed roots, growing chains or rewriting the Undo stack.
+// Only a same-item replacement transfers the original selection key. A null
+// key marks the outgoing registration until the owner finishes detaching it.
+const selectionKeys=new WeakMap();
+
+export function discardSceneMemberHistory(edits,member) {
+  const key=selectionKeys.get(edits)?.get(member);
+  const selected=value=>key!==null&&value?.ids.includes(key??member.id);
+  const transformed=value=>value&&Object.hasOwn(value.roots,member.id);
+  // Placements and transform roots name physical registrations. Only
+  // selections can follow a replacement to a different registration.
+  edits.discard(entry=>{
+    if(entry.id==='@scene-selection')return selected(entry.before)||selected(entry.after);
+    if(entry.id==='@selection-transform')return transformed(entry.before)||transformed(entry.after);
+    return entry.id===member.id;
+  },{preserveUnrelatedActive:true});
+}
+
 export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeChange=()=>{}}) {
   const id='@scene-selection';
   let keys;
@@ -47,9 +61,9 @@ export function createSelectionHistory({scene,edits,write,fields=()=>[],beforeCh
       if(!previous||!current||previous===current)throw Error('Selection replacement requires two distinct scene members');
       const {ids,activeId}=scene.selection;
       if(ids.includes(from))write(checkedSelection(ids.map(item=>item===from?to:item),activeId===from?to:activeId));
-      keys??=new WeakMap();
+      if(!keys){keys=new WeakMap();selectionKeys.set(edits,keys);}
       keys.set(current,keys.get(previous)??from);
-      keys.delete(previous);
+      keys.set(previous,null);
     },
   };
 }

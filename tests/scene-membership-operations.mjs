@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSelectionHistory,createSelectionTransformTarget} from '../src/scene-selection.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
-function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}} = {}) {
+function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}, poses={}} = {}) {
   const scene = createWorkingScene(), calls = [], messages = [];
-  const edits = createSceneEdits({read:() => null, write(){}, admit});
+  const edits = createSceneEdits({read:() => null, write(){}, admit,...poses});
   const add = (id, type = 'fixture', source = id) => {
     const entry = {id, type, source, label:id, object:{mounted:true, disposed:false, userData:{kaminosSceneObject:{id}}}};
     scene.put(entry);
@@ -97,6 +98,62 @@ test('compound history keeps an owner-closed root through unrelated ledger notif
   f.edits.register('@other',{read:() => 0,write(){},check:value => value});
   f.edits.begin('@other');f.edits.cancel();assert.equal(disposed,0);
   f.edits.clear();assert.equal(disposed,1);
+});
+
+for(const undone of [false,true])test('Permanent owner closure removes only dependent '+(undone?'Redo':'Undo')+' entries',async()=>{
+  const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
+  const values={actor:pose(0),cube:pose(0)};
+  const poses={read:id=>scene.find(id)&&values[id],write:(id,v)=>{values[id]=v;}};
+  const {scene,edits,operations,add}=fixture({poses});
+  const actor=add('actor');add('cube');
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>[],
+    preferences:()=>({pivot:'median',orientation:'world'}),...poses,check(){}});
+  scene.select(['cube']);
+  edits.apply('cube',pose(5));
+  selection.set(['actor','cube'],'cube');
+  transform.apply({position:[4,0,0]});
+  selection.set(['cube']);
+  edits.apply('actor',pose(3));
+  const x=values.cube.position[0];
+  if(undone)while(edits.state().undoCount)assert.ok(await edits.undo());
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.throws(()=>selection.set(['actor']),/absent/);
+  assert.equal(edits.state()[undone?'redoCount':'undoCount'],1);
+  assert.equal(values.cube.position[0],undone?0:x);
+  assert.ok(await (undone?edits.redo():edits.undo()));
+  assert.equal(values.cube.position[0],undone?5:0);
+});
+
+test('A temporary detach during an asynchronous history operation does not discard the replaying stack',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  add('temporary');
+  let present=true;
+  edits.register('@rebuild',{read:()=>present,check:value=>value,async write(value){
+    await Promise.resolve();
+    if(!value)operations.remove('temporary',{recordHistory:false});
+    else add('temporary');
+    present=value;
+  }});
+  edits.recordApplied('@rebuild',false,true);
+  assert.ok(await edits.undo());
+  assert.equal(scene.find('temporary'),undefined);
+  assert.ok(await edits.redo());
+  assert.ok(scene.find('temporary'));
+});
+
+test('Reversible removal keeps selection history until the member returns',async()=>{
+  const {scene,edits,operations,add}=fixture();
+  add('cube');add('actor');scene.select(['cube']);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(['actor']);
+  operations.remove('actor');
+  assert.ok(await edits.undo());
+  assert.equal(scene.activeObjectId,'actor');
+  assert.ok(await edits.undo());
+  assert.equal(scene.activeObjectId,'cube');
+  assert.ok(await edits.redo());
+  assert.equal(scene.activeObjectId,'actor');
 });
 
 test('owner closure rejects a stale handle for a replacement with the same ID', () => {
