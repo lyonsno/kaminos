@@ -69,7 +69,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   return boundsFrame({min:guide.min.map((v,i)=>Math.min(v,objects.min[i])),max:guide.max.map((v,i)=>Math.max(v,objects.max[i]))});
  }
  navigation=installNavigation({canvas:canvases.scene,viewport,camera,controls,roots:()=>[],
-  frameAll:()=>boundsFrame(ui?.bounds),frameSelected,inputMode:()=>navigationInput.value,status:hint,document,window});
+  frameAll:()=>boundsFrame(ui?.bounds),frameSelected,blocked:()=>!!placement?.active(),inputMode:()=>navigationInput.value,status:hint,document,window});
  const navigationChanged=()=>{try{window.localStorage.setItem('kaminos.navigationInput',navigationInput.value);}catch{}hint('');navigationInput.blur();};
  navigationInput.addEventListener('change',navigationChanged);
  const page=createPage({entryUrl,...(createWorker?{createWorker}:{}),sceneCanvas:canvases.scene,volumeCanvas:canvases.volume,
@@ -99,13 +99,13 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
    if(recoveryButton)recoveryButton.hidden=value!=='held'||!page.read().deviceRecoveryPending;
    if(value==='active'){report(ui?.fireSettingsWarning??'Scene initialized');editor?.render(ui);}
-   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
+   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();editor?.clearInteraction();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});
  if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
  placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,report});
- pointerSelection=installSceneWorkerPointerSelection({canvases,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
+ pointerSelection=installSceneWorkerPointerSelection({canvases,page,pick:editor?.pick,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
  function detach(){if(closed)return;closed=true;recoveryButton?.removeEventListener('click',recover);placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}

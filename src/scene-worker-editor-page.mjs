@@ -13,17 +13,21 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
  const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
- let pendingChoice=null,confirmedChoice=null;
+ let pendingChoice=null,confirmedChoice=null,sceneGeneration=0;
  const call=async(name,input,{gesture=false,readOnly=false}={})=>{
   // A transform can be confirmed before the choice has returned.
   // Later commands (including Undo) follow that start and its settlement.
+  const generation=sceneGeneration;
   if(confirmedChoice)await confirmedChoice.done;
-  if(closed)throw Error('Scene editor is closed');
+  if(closed||generation!==sceneGeneration)throw Error('Scene editor is closed');
   if(!readOnly){if(gesture)gesturePending++;else pending++;render(readUi());}
   let request;
   try{
    const settlement=readPlacement()?.settled();
-   if(settlement)await settlement;
+   if(settlement){
+    await settlement;
+    if(closed||generation!==sceneGeneration)throw Error('Scene editor is closed');
+   }
    if(typeof input==='function'){
     input=input();
     if(!input)return;
@@ -39,8 +43,33 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    throw error;
   }finally{if(!readOnly){if(gesture)gesturePending--;else pending--;render(readUi());}}
  };
- const run=action=>Promise.resolve().then(action).catch(error=>{report((error.mutationApplied===true?'Change applied; ':'')+error.message);render(readUi());});
+ const run=(action,prefix='')=>Promise.resolve().then(action).catch(error=>{report(prefix+(error.mutationApplied===true?'Change applied; ':'')+error.message);render(readUi());});
  function listen(target,type,fn,options){target?.addEventListener(type,fn,options);stops.push(()=>target?.removeEventListener(type,fn,options));}
+ // Rows and canvas clicks are choices on the same worker selection. A
+ // following transform needs the chosen pose, even if the reply is late.
+ function choose(name,readInput){
+  const request=call(name,readInput);
+  const choice={};
+  pendingChoice=choice;
+  choice.done=run(async()=>{
+   try{
+    const result=await request;
+    if(result&&!closed&&(choice===pendingChoice||choice===confirmedChoice))choice.placement?.accept();
+   }finally{
+    choice.placement?.cancel();
+    if(choice===pendingChoice)pendingChoice=null;
+    if(choice===confirmedChoice)confirmedChoice=null;
+   }
+  },name==='scene.pick'?'Selection: ':'');
+  return choice.done;
+ }
+ // A held or retired page may return with a different worker. Discard
+ // its pending input and invalidate commands still waiting to be sent.
+ function clearInteraction(){
+  sceneGeneration++;
+  pendingChoice?.placement?.cancel();confirmedChoice?.placement?.cancel();
+  pendingChoice=confirmedChoice=null;
+ }
  // A status or history update retains the last object projection. Keep
  // its rows (and keyboard focus) until the outliner actually changes.
  let outline=null,objectRows,byId=new Map();
@@ -66,27 +95,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     const name=document.createElement('span');name.textContent=record?.label??record?.fileName??id;leading.appendChild(name);
     // The worker may already have handled another choice that this page
     // hasn't rendered. Send the gesture and let it resolve Shift in order.
-    const select=({extend})=>{
-     const request=call('scene.selectItem',()=>{
-      // Canceling Duplicate may have removed the clicked copy.
-      if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
-      return {id,extend};
-     });
-     const choice={};
-     pendingChoice=choice;
-     choice.done=run(async()=>{
-      try{
-       const result=await request;
-       if(result&&!closed&&(choice===pendingChoice||choice.confirmed))choice.placement?.accept();
-      }finally{
-       choice.placement?.cancel();
-       if(choice===pendingChoice)pendingChoice=null;
-       if(choice===confirmedChoice)confirmedChoice=null;
-      }
-     });
-     return choice.done;
-    };
-    bindOutlineChoice(item,id,select);
+    bindOutlineChoice(item,id,({extend})=>choose('scene.selectItem',()=>{
+     // Canceling Duplicate may have removed the clicked copy.
+     if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
+     return {id,extend};
+    }));
     list.appendChild(item);
    }
   }
@@ -158,7 +171,6 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     if(confirmedChoice)return;
     const choice=pendingChoice;
     choice.placement=readPlacement()?.startAfterChoice(key,()=>{
-     choice.confirmed=true;
      confirmedChoice=choice;
      pendingChoice=null;
     });
@@ -170,11 +182,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
- return Object.freeze({render,save,load,addObject,group,particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
+ return Object.freeze({render,clearInteraction,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
   async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>call('scene.select',{ids,activeId:ids.at(-1)??null}),
   edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>call('scene.undo')),redo:()=>run(()=>call('scene.redo'))}),
-  dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;pendingChoice?.placement?.cancel();confirmedChoice?.placement?.cancel();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
+  dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;clearInteraction();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
 }

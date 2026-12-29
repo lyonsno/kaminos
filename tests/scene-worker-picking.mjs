@@ -5,15 +5,158 @@ import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
 import {captureSceneWorkerCamera} from '../src/scene-worker-page.mjs';
 import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
+import {mountSceneWorkerPage} from '../src/scene-worker-page-bootstrap.mjs';
+import {installWorkerPlacement} from '../src/scene-worker-placement-page.mjs';
+import {installSceneNavigation} from '../src/scene-navigation.mjs';
+import {sceneObjectTransformState} from '../src/scene-object-state.mjs';
 const ctx={assertCurrent(){}};
 function fixture(domainGuide=()=>null){
  const scene=createWorkingScene(),hidden=new Set(),camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.z=5;camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const meshes=[];for(const [id,z]of [['back',0],['front',1]]){const object=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());object.position.z=z;object.updateMatrixWorld(true);scene.put({id,type:'glb',object,label:id});meshes.push(object);}
  const ordinary={camera,workingScene:scene,visible:id=>!hidden.has(id),viewport:()=>({width:100,height:100,pixelRatio:1}),readBounds:()=>null,
-  authored:{snapshot:()=>({objects:scene.objects.map(({id,type})=>({id,type})),groups:scene.groups,selection:scene.selection})}};
+  authored:{snapshot:()=>({objects:scene.objects.map(({id,type,object})=>({id,type,transform:sceneObjectTransformState(object)})),groups:scene.groups,selection:scene.selection})}};
  const authoring=createSceneWorkerAuthoring({THREE,ordinary,fields:()=>[{id:'flame-field',label:'Fire & smoke'}],domainGuide}),input={ndc:{x:0,y:0},viewport:{width:100,height:100},camera:captureSceneWorkerCamera(camera,new THREE.Vector3()),extend:false};
  return {scene,hidden,camera,ordinary,authoring,input,meshes,dispose(){for(const mesh of meshes){mesh.geometry.dispose();mesh.material.dispose();}}};
 }
+
+// Delay delivery, not execution. Selection and undo still run against the
+// actual working scene while the page is displaying the previous selection.
+function interactivePage(t,enabled=true){
+ const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
+ class Element extends EventTarget{
+  style={};dataset={};children=[];clientWidth=800;clientHeight=600;
+  append(...children){this.children.push(...children);}
+  appendChild(child){this.append(child);}
+  replaceChildren(){this.children=[];}
+  contains(child){return child===this||this.children.includes(child);}
+  closest(){return null;}
+  setAttribute(){}remove(){}
+  getBoundingClientRect(){return {left:0,top:0,right:800,bottom:600,width:800,height:600};}
+ }
+ const document=new Element(),window=new Element(),viewport=new Element(),list=new Element();
+ const nodes={'scene-object-list':list,viewport,'navigation-input-mode':new Element(),'navigation-hint':new Element(),
+  'transform-inspector-name':new Element(),'transform-inspector-id':new Element()};
+ document.body=document.activeElement=new Element();document.createElement=document.createElementNS=()=>new Element();
+ document.getElementById=id=>nodes[id];document.querySelectorAll=()=>[];
+ Object.assign(window,{location:new URL('http://localhost/?scene_worker=1'),navigator:{platform:'MacIntel'}});
+ const prior={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
+ Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
+ let config,app;
+ t.after(async()=>{reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
+ app=mountSceneWorkerPage({document,window,THREE,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
+  report:message=>errors.push(message),
+  createControls(camera){
+   camera.position.set(0,0,10);
+   return Object.assign(new THREE.EventDispatcher(),{enabled,target:new THREE.Vector3(),update(){camera.lookAt(this.target);},dispose(){}});
+  },
+  createPage(options){
+   config=options;
+   return {read:()=>({phase:'active'}),retire(){},request(name,input){
+    calls.push({name,...input});
+    return {completion:(async()=>{
+     const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
+     if(name==='scene.selectItem')await reply.promise;
+     else await Promise.resolve();
+     config.applyUi(output.ui);
+     return {output};
+    })()};
+   }};
+  }});
+ config.applyUi(f.authoring.commands['scene.select']({ids:['front']},ctx).ui);
+ function send(node,type,values={}){
+  const event=new Event(type,{cancelable:true});
+  for(const [key,value] of Object.entries(values))Object.defineProperty(event,key,{value});
+  return node.dispatchEvent(event);
+ }
+ const canvas=app.canvases.scene;
+ const key=(key,code)=>[window,document].every(node=>send(node,'keydown',{key,code,target:document.body}));
+ function click(clientX=60,clientY=120,shiftKey=false){
+  for(const type of ['pointerdown','pointerup','click']){
+   [window,document,viewport,canvas].every(node=>send(node,type,{button:0,target:canvas,pointerId:1,clientX,clientY,shiftKey}));
+  }
+ }
+ send(document,'pointermove',{clientX:900,clientY:20});
+ send(list.children.find(row=>row.dataset.sceneObjectId==='back'),'click');
+ key('g');key('x');
+ send(canvas,'pointerenter');
+ send(document,'pointermove',{target:canvas,clientX:300,clientY:160});
+ function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
+ return {app,calls,errors,key,click,reply,recover,blur:()=>send(window,'blur'),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
+}
+const delivered=()=>new Promise(resolve=>setImmediate(resolve));
+
+for(const timing of ['before','across','after']){
+ test('placement owns the keypad '+timing+' the outliner reply when the pointer enters the viewport',async t=>{
+  const {app,key,reply,x,errors}=interactivePage(t);
+  if(timing==='after'){reply.resolve();await delivered();}
+  key('5','Numpad5');
+  if(timing==='across'){reply.resolve();await delivered();}
+  key('3','Numpad3');key('Enter');
+  reply.resolve();await delivered();
+  assert.deepEqual(errors,[]);
+  assert.equal(x(),53);
+  assert.deepEqual(app.camera.position.toArray(),[0,0,10]);
+  await app.editor.edits.undo();assert.equal(x(),0);
+  key('3','Numpad3');assert.equal(app.camera.position.x,10);
+ });
+}
+
+for(const exit of ['Escape','blur','rejection','disabled']){
+ test('pending placement releases only its own navigation block on '+exit,async t=>{
+  const {app,key,reply,errors,blur,x}=interactivePage(t,exit!=='disabled');
+  if(exit==='rejection')reply.reject(Error('Missing row'));
+  else{
+   if(exit==='blur')blur();else key('Escape');
+   reply.resolve();
+  }
+  await delivered();key('3','Numpad3');
+  assert.deepEqual(errors,exit==='rejection'?['Missing row']:[]);
+  assert.equal(app.controls.enabled,exit!=='disabled');
+  assert.equal(app.camera.position.x,exit==='disabled'?0:10);
+  assert.equal(x(),0);
+ });
+}
+
+for(const confirm of ['Enter','primary']){
+ test('a separate pick follows '+confirm+' confirmation even before the selection reply',async t=>{
+  const {app,calls,errors,key,click,reply,x,selection}=interactivePage(t);
+  key('3');
+  if(confirm==='Enter')key('Enter');else click();
+  const extend=confirm==='primary';
+  if(extend)click(400,300,true);else click();
+  app.camera.position.set(10,0,0);
+  await delivered();
+  const early=calls.map(c=>c.name);
+  reply.resolve();await delivered();
+  assert.deepEqual(early,['scene.selectItem']);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(calls.map(c=>c.phase??c.name),['scene.selectItem','begin','preview','commit','scene.pick']);
+  const pick=calls.at(-1);
+  assert.deepEqual(pick.camera.position,[0,0,10]);
+  assert.deepEqual(pick.ndc,extend?{x:0,y:0}:{x:-.85,y:.6});
+  assert.deepEqual(selection(),extend?['back','front']:[]);
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);assert.equal(x(),3);
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);assert.equal(x(),0);
+ });
+}
+
+test('a move after a viewport choice follows that choice just like a row',async t=>{
+ const {app,click,key,reply,x,selection,errors}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();
+ click(400,300);key('g');key('x');key('3');key('Enter');
+ await delivered();
+ assert.deepEqual(errors,[]);assert.deepEqual(selection(),['front']);
+ assert.equal(x(),0);assert.equal(app.read().ui.objects.find(o=>o.id==='front').transform.position[0],3);
+});
+
+test('a pick and Undo waiting on a move cannot leak into a recovered worker scene',async t=>{
+ const {app,key,click,calls,reply,recover}=interactivePage(t);
+ key('3');key('Enter');click();
+ const undo=app.editor.edits.undo();await delivered();
+ recover();reply.resolve();await undo;await delivered();
+ assert.deepEqual(calls.map(c=>c.name),['scene.selectItem']);
+});
+
 function pick(f,patch={}){assert.equal(typeof f.authoring.commands['scene.pick'],'function','worker must pick actual registered geometry inside foreground admission');return f.authoring.commands['scene.pick']({...f.input,...patch},ctx);}
 test('foreground picking selects the nearest actual visible root and updates canonical selection',()=>{
  const f=fixture();try{assert.deepEqual(pick(f).ui.selection,{ids:['front'],activeId:'front'});f.hidden.add('front');assert.deepEqual(pick(f).ui.selection,{ids:['back'],activeId:'back'});f.hidden.clear();f.scene.find('front').object.visible=false;assert.equal(pick(f).ui.selection.activeId,'back');}finally{f.dispose();}
