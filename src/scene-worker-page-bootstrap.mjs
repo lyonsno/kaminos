@@ -62,14 +62,16 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   if(![value.min,value.max].every(row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite)))throw Error('Worker scene bounds are malformed');
   return frameBox(new THREE.Box3(new THREE.Vector3(...value.min),new THREE.Vector3(...value.max)),camera,controls);
  }
- function frameSelected(){
+ const withSceneBounds=frame=>editor?editor.withSceneBounds(frame):frame();
+ const frameSelected=()=>withSceneBounds(frameSelection);
+ function frameSelection(){
   const guide=ui?.domainGuide,objects=ui?.selectionBounds;
   if(!guide||!ui?.selection?.ids.includes(guide.id))return boundsFrame(objects);
   if(!objects)return boundsFrame(guide);
   return boundsFrame({min:guide.min.map((v,i)=>Math.min(v,objects.min[i])),max:guide.max.map((v,i)=>Math.max(v,objects.max[i]))});
  }
  navigation=installNavigation({canvas:canvases.scene,viewport,camera,controls,roots:()=>[],
-  frameAll:()=>boundsFrame(ui?.bounds),frameSelected,blocked:()=>!!placement?.active(),inputMode:()=>navigationInput.value,status:hint,document,window});
+  frameAll:()=>withSceneBounds(()=>boundsFrame(ui?.bounds)),frameSelected,blocked:()=>!!placement?.active(),inputMode:()=>navigationInput.value,status:hint,document,window});
  const navigationChanged=()=>{try{window.localStorage.setItem('kaminos.navigationInput',navigationInput.value);}catch{}hint('');navigationInput.blur();};
  navigationInput.addEventListener('change',navigationChanged);
  const page=createPage({entryUrl,...(createWorker?{createWorker}:{}),sceneCanvas:canvases.scene,volumeCanvas:canvases.volume,

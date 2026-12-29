@@ -5,6 +5,7 @@ import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneWorkerAuthoring} from '../src/scene-worker-authoring.mjs';
 import {captureSceneWorkerCamera} from '../src/scene-worker-page.mjs';
 import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
+import {frameBox} from '../src/scene-frame-selected.mjs';
 import {mountSceneWorkerPage} from '../src/scene-worker-page-bootstrap.mjs';
 import {installWorkerPlacement} from '../src/scene-worker-placement-page.mjs';
 import {installSceneNavigation} from '../src/scene-navigation.mjs';
@@ -21,7 +22,7 @@ function fixture(domainGuide=()=>null){
 
 // Delay delivery, not execution. Selection and undo still run against the
 // actual working scene while the page is displaying the previous selection.
-function interactivePage(t,{enabled=true,axis=true,begin}={}){
+function interactivePage(t,{enabled=true,axis=true,enter=true,begin}={}){
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
@@ -31,7 +32,7 @@ function interactivePage(t,{enabled=true,axis=true,begin}={}){
   contains(child){return child===this||this.children.includes(child);}
   closest(){return null;}
   setAttribute(){}remove(){}
-  getBoundingClientRect(){return {left:0,top:0,right:800,bottom:600,width:800,height:600};}
+  getBoundingClientRect(){return {left:0,top:0,right:800,bottom:this.clientHeight,width:800,height:this.clientHeight};}
  }
  const document=new Element(),window=new Element(),viewport=new Element(),list=new Element();
  const nodes={'scene-object-list':list,viewport,'navigation-input-mode':new Element(),'navigation-hint':new Element(),
@@ -43,7 +44,7 @@ function interactivePage(t,{enabled=true,axis=true,begin}={}){
  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
  let config,app;
  t.after(async()=>{reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
- app=mountSceneWorkerPage({document,window,THREE,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
+ app=mountSceneWorkerPage({document,window,THREE,frameBox,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
   report:message=>errors.push(message),
   createControls(camera){
    camera.position.set(0,0,10);
@@ -71,7 +72,7 @@ function interactivePage(t,{enabled=true,axis=true,begin}={}){
   return node.dispatchEvent(event);
  }
  const canvas=app.canvases.scene;
- const key=(key,code)=>[window,document].every(node=>send(node,'keydown',{key,code,target:document.body}));
+ const key=(key,code,shiftKey=false)=>[window,document].every(node=>send(node,'keydown',{key,code,shiftKey,target:document.body}));
  function click(clientX=60,clientY=120,shiftKey=false){
   for(const type of ['pointerdown','pointerup','click']){
    [window,document,viewport,canvas].every(node=>send(node,type,{button:0,target:canvas,pointerId:1,clientX,clientY,shiftKey}));
@@ -80,10 +81,11 @@ function interactivePage(t,{enabled=true,axis=true,begin}={}){
  send(document,'pointermove',{clientX:900,clientY:20});
  send(list.children.find(row=>row.dataset.sceneObjectId==='back'),'click');
  key('g');if(axis)key('x');
- send(canvas,'pointerenter');
- send(document,'pointermove',{target:canvas,clientX:300,clientY:160});
+ const move=(clientX,clientY)=>send(document,'pointermove',{target:canvas,clientX,clientY});
+ const resize=height=>{viewport.clientHeight=height;config.beforeFrame();};
+ if(enter){send(canvas,'pointerenter');move(300,160);}
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
- return {app,calls,errors,key,click,reply,recover,blur:()=>send(window,'blur'),phase:config.onPhase,
+ return {app,calls,errors,key,click,reply,recover,move,resize,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:()=>f.meshes[0].position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -232,6 +234,65 @@ for(const resumed of [true,false]){
   assert.deepEqual(calls.map(c=>c.phase??c.name),['scene.selectItem','begin','cancel']);
   assert.equal(x(),0);assert.equal(app.camera.position.x,10);
   assert.equal(app.editor.edits.state().active,null);
+ });
+}
+
+for(const timing of ['delayed','settling','settled','outliner']){
+ test('Frame Selected follows the confirmed move and the next pick hits that object: '+timing,async t=>{
+  const {app,key,reply,click,errors,x,selection}=interactivePage(t,{enter:timing!=='outliner'});
+  if(timing!=='delayed'){reply.resolve();await delivered();}
+  key('3');key('Enter');
+  if(timing==='settled')await delivered();
+  key('f','KeyF');
+  reply.resolve();await delivered();
+  const framed=app.controls.target.toArray();
+  click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(framed,[3,0,0]);
+  assert.deepEqual(selection(),['back']);assert.equal(x(),5);
+  await app.editor.edits.undo();assert.equal(x(),3);
+ });
+}
+
+test('framing a pending choice uses its own bounds and a hold cancels an outstanding frame',async t=>{
+ const {app,reply,key,recover}=interactivePage(t);
+ key('Escape');key('f','KeyF');recover();
+ reply.resolve();await delivered();
+ assert.deepEqual(app.controls.target.toArray(),[0,0,0]);
+ const select=app.editor.select(['front']);
+ key('.','NumpadDecimal');await select;await delivered();
+ assert.deepEqual(app.controls.target.toArray(),[0,0,1]);
+ const undo=app.editor.edits.undo();await Promise.resolve();key('f','KeyF');
+ await undo;await delivered();
+ assert.deepEqual(app.controls.target.toArray(),[0,0,0]);
+});
+
+for(const height of [900,300])for(const settled of [true,false]){
+ test('placement uses the view when the pointer moved, height='+height+', settled='+settled,async t=>{
+  const {app,key,reply,move,resize,x,selection}=interactivePage(t,{enter:height===300});
+  if(settled){reply.resolve();await delivered();}
+  resize(height);
+  if(height===900)move(300,710);
+  move(420,height===900?710:160);key('Enter');
+  resize(600);reply.resolve();await delivered();
+  const expected=120*2*10*Math.tan(20*Math.PI/180)/height;
+  assert.ok(Math.abs(x()-expected)<1e-10,'Expected '+expected+' on X, got '+x());
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);assert.equal(x(),0);
+ });
+}
+
+for(const settled of [true,false]){
+ test('a refused Duplicate does not reject an accepted exact selection, settled='+settled,async t=>{
+  const {app,key,reply,click,errors,selection}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();click();await delivered();
+  const ids=['front','back'],accepted=app.editor.select(ids);
+  if(settled)await accepted;
+  key('D','KeyD',true);key('Enter');
+  assert.deepEqual((await accepted).ui.selection.ids,ids);
+  await delivered();
+  assert.deepEqual(selection(),ids);assert.equal(app.read().ui.objects.length,2);
+  assert.deepEqual(errors,['Select one object to duplicate']);
+  await app.editor.edits.undo();assert.deepEqual(selection(),[]);
  });
 }
 

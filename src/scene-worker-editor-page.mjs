@@ -14,7 +14,20 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
  let pendingChoice=null,confirmedChoice=null,sceneGeneration=0;
- const call=async(name,input,{gesture=false,readOnly=false}={})=>{
+ // A bounds query needs the projection from the preceding edit. Track
+ // completion without serializing independent commands or camera input.
+ let projection=null;
+ function trackProjection(done){
+  projection=done;
+  const clear=()=>{if(projection===done)projection=null;};
+  done.then(clear,clear);
+  return done;
+ }
+ function call(name,input,options){
+  const done=send(name,input,options);
+  return options?.readOnly?done:trackProjection(done);
+ }
+ const send=async(name,input,{gesture=false,readOnly=false}={})=>{
   // A transform can be confirmed before the choice has returned.
   // Later commands (including Undo) follow that start and its settlement.
   const generation=sceneGeneration;
@@ -51,28 +64,44 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  // following transform needs the chosen pose, even if the reply is late.
  function choose(name,readInput){
   const generation=sceneGeneration;
-  const request=call(name,readInput);
+  const request=send(name,readInput);
   pendingChoice?.placement?.cancel();
   const choice={};
   pendingChoice=choice;
-  choice.done=(async()=>{
+  choice.done=trackProjection((async()=>{
    try{
     const result=await request;
-    if(result&&!closed&&generation===sceneGeneration)choice.placement?.accept();
+    if(result&&!closed&&generation===sceneGeneration){
+     // The selection already succeeded. A later placement can fail on
+     // its own, for example Duplicate on a multi-selection.
+     try{choice.placement?.accept();}catch(error){report(error.message);}
+    }
     return result;
    }finally{
     choice.placement?.cancel();
     if(choice===pendingChoice)pendingChoice=null;
     if(choice===confirmedChoice)confirmedChoice=null;
    }
-  })();
+  })());
   if(name==='scene.select')return choice.done;
   return run(()=>choice.done,name==='scene.pick'?'Selection: ':'');
+ }
+ function withSceneBounds(frame){
+  const edit=projection,generation=sceneGeneration;
+  if(!edit&&!readPlacement()?.settled())return frame();
+  void run(async()=>{
+   if(edit)await edit.catch(()=>{});
+   // Delivering a choice may just have started its confirmed placement.
+   const settlement=readPlacement()?.settled();
+   if(settlement)await settlement;
+   if(!closed&&generation===sceneGeneration)frame();
+  });
+  return true;
  }
  // A held or retired page may return with a different worker. Discard
  // its pending input and invalidate commands still waiting to be sent.
  function clearInteraction(){
-  sceneGeneration++;
+  sceneGeneration++;projection=null;
   pendingChoice?.placement?.cancel();confirmedChoice?.placement?.cancel();
   pendingChoice=confirmedChoice=null;
  }
@@ -190,7 +219,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
- return Object.freeze({render,clearInteraction,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
+ return Object.freeze({render,clearInteraction,withSceneBounds,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

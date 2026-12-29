@@ -92,11 +92,25 @@ export function installScenePlacementTools({
   const confirmed = new Set();
   const capturing = () => !replayView && !!waiting;
   const reserved = () => !replayView && (!!waiting || confirmed.size > 0);
+  // A resize or view change affects the inputs that follow it. Reuse the
+  // snapshot until the viewport, camera pose or projection actually changes.
+  function captureView(previous) {
+    const view = inputView(), prior = previous?.camera;
+    if (prior && prior.position.equals(camera.position) && prior.quaternion.equals(camera.quaternion)
+      && prior.up.equals(camera.up) && prior.projectionMatrix.equals(camera.projectionMatrix)) {
+      const a = previous.rect, b = view.rect;
+      if (previous.width === view.width && previous.height === view.height
+        && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height) return previous;
+      view.camera = prior;
+    } else view.camera = camera.clone(false);
+    return view;
+  }
+  function retain(input) {
+    input.view = captureView(waiting.inputs.at(-1)?.view ?? waiting.view);
+    waiting.inputs.push(input);
+  }
   function waitForPose(start, confirm) {
-    // Navigation can resume at confirmation, before the pose arrives.
-    const view = inputView();
-    view.camera = camera.clone(false);
-    const pending = { anchor:lastPointer, inputs:[], confirm };
+    const pending = { anchor:lastPointer, view:captureView(), inputs:[], confirm };
     waiting = pending;
     return {
       accept() {
@@ -105,11 +119,12 @@ export function installScenePlacementTools({
         if (waiting === pending) waiting = null;
         const current = lastPointer;
         try {
-          replayView = view;
+          replayView = pending.view;
           lastPointer = pending.anchor;
           start();
           for (const input of pending.inputs) {
             if (!modal) break;
+            replayView = input.view;
             if (input.key !== undefined) modalKey(input);
             else {
               lastPointer = { x: input.clientX, y: input.clientY };
@@ -314,7 +329,7 @@ export function installScenePlacementTools({
     lastPointer = { x: event.clientX, y: event.clientY };
     if (capturing()) {
       const {clientX,clientY,ctrlKey,shiftKey} = event;
-      waiting.inputs.push({clientX,clientY,ctrlKey,shiftKey});
+      retain({clientX,clientY,ctrlKey,shiftKey});
     } else if (modal) modalPointer(event);
     if (field?.drag) {
       const delta = (event.clientX - field.startX) * (event.shiftKey ? .1 : 1) * field.step;
@@ -399,7 +414,7 @@ export function installScenePlacementTools({
       if (event.key === 'Escape' || event.key === 'Enter') finish(event.key === 'Enter');
       else {
         const {key,shiftKey,ctrlKey,metaKey} = event;
-        waiting.inputs.push({key,shiftKey,ctrlKey,metaKey});
+        retain({key,shiftKey,ctrlKey,metaKey});
       }
       return;
     }
@@ -411,7 +426,11 @@ export function installScenePlacementTools({
     const neutralPageFocus = document.activeElement === document.body;
     const viewportScoped = hover || viewport.contains(document.activeElement);
     const historyScopedUndo = historyScopeArmed && (event.ctrlKey || event.metaKey) && key === 'z';
-    if (!(viewportScoped || neutralPageFocus || historyScopedUndo || placementEdits && event.target?.closest?.('[data-scene-worker-item-id]')) || !allowed() || busy()) return;
+    if (!(viewportScoped || neutralPageFocus || historyScopedUndo || placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'))) return;
+    // With the pointer still over the outliner, navigation leaves framing
+    // to this handler. The worker can defer it until bounds are current.
+    const framing = key === 'f' || event.code === 'NumpadDecimal';
+    if (placementEdits && framing ? !controls.enabled : !allowed() || busy()) return;
     if ((event.ctrlKey || event.metaKey) && key === 'z') {
       steal(event);
       try {
@@ -422,14 +441,14 @@ export function installScenePlacementTools({
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const held = viewHeld();
-    if (held && (key === 'f' || event.code === 'NumpadDecimal' || ['g', 'r', 's'].includes(key))) { steal(event); hud.textContent = held; return; }
-    if (key === 'f' || event.code === 'NumpadDecimal') { steal(event); frameSelected(); draw(); return; }
+    if (held && (framing || ['g', 'r', 's'].includes(key))) { steal(event); hud.textContent = held; return; }
+    if (framing) { steal(event); frameSelected(); draw(); return; }
     if (['g', 'r', 's'].includes(key)) { steal(event); start({ g: 'translate', r: 'rotate', s: 'scale' }[key]); }
   }, true);
   listen(document,'keyup', event => {
     const {key,shiftKey,ctrlKey,metaKey} = event;
     if (key !== 'Control' && key !== 'Shift') return;
-    if (capturing()) waiting.inputs.push({key,shiftKey,ctrlKey,metaKey});
+    if (capturing()) retain({key,shiftKey,ctrlKey,metaKey});
     else if (modal) modalKey(event);
   }, true);
   listen(window,'blur', () => { if (capturing() || edits.state().active) finish(false); });
