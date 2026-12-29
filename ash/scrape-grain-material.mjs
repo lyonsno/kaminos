@@ -38,7 +38,7 @@ export function applyPacking(material,moment=null,relief=true) {
 
 export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true,inspection=null) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
-  let moment, tone=float(1);
+  let moment, work, tone=float(1);
   if (map) {
     material.map=map;
     material.bumpMap=map;
@@ -64,7 +64,8 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
     // The sampled channels are premultiplied by worked area, so filtering
     // across clean ash cannot wash out the material inside a measured edge.
     const weight=coverage.div(area.max(1/255));
-    tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
+    if(inspection?.facetWork)work=packed.r.oneMinus().mul(weight).clamp(0,1);
+    else tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
     moment=packed.gb.mul(255).sub(128).div(127).mul(weight);
   } else {
     material.vertexColors=true;
@@ -86,6 +87,6 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
   if (packing) applyPacking(material,moment,packingRelief);
-  inspection?.track(material,packing,moment);
+  inspection?.track(material,packing,moment,work);
   return applyDepositFringe(material);
 }

@@ -11,6 +11,7 @@ export const facetParameters = Object.freeze({
   packed:    {label:'Packed slope',initial:.14,min:0,max:3,step:.02},
   alignment: {label:'Scrape alignment',initial:.65,min:0,max:1,step:.02},
   coherence: {label:'Shared slope fraction',initial:.9,min:0,max:1,step:.02},
+  scrub:     {label:'Scrub texture',initial:1,min:0,max:1,step:.02},
   spacing:   {label:'Ridge spacing (scene units)',initial:.012,min:.0001,max:1,step:.001},
   azimuth:   {label:'Ash light azimuth (°)',initial:0,min:-180,max:180,step:2},
   elevation: {label:'Ash light elevation (°)',initial:10,min:0,max:90,step:1},
@@ -54,38 +55,45 @@ const ridgeSlope=Fn(([x,seed])=>{
 // Rotating the profiles themselves would make them jump on stroke reversal.
 // Each contributes the gradient of a height profile, strongest across the
 // stroke. Only the orientation and exposure come from the simulation.
-const neighborhood=Fn(([point,shear,coherence])=>{
-  const strength=shear.length().min(1);
-  const axis=shear.div(strength.max(1e-6));
+const neighborhood=Fn(([point,shear,amount,coherence])=>{
+  // Opposing doubled angles can cancel after hard work. As the axis
+  // vanishes, distribute that work equally over the same eight profiles.
+  const axis=shear.div(amount.max(1e-6));
   const sum=vec2(0).toVar();
   for(let i=0;i<8;i++){
     const angle=(i+.25)*Math.PI/8;
     const direction=vec2(Math.cos(angle),Math.sin(angle));
     const doubled=vec2(Math.cos(2*angle),Math.sin(2*angle));
-    const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² to stroke
+    const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² at full alignment
     const weight=across.mul(across).mul(across);
     const x=point.dot(direction).mul(2.5).add(i*.618);
     const slope=ridgeSlope(x,TSL.uint((i+1)*19349663));
     sum.addAssign(direction.mul(weight.mul(slope)));
   }
-  // For eight equally spaced axes, sum(sin^12) = 8 * 924 / 4096.
-  // Transfer a share of the existing slope variance (1 + strength²) and
-  // return it as the profiles go subpixel.
+  // Sum of squared weights over the eight axes, for r = |axis|².
+  // Normalizing only for perfect alignment would lose most of the
+  // shared variance on a crossed track. Give it back as profiles shrink.
+  const r=axis.dot(axis);
+  const energy=r.mul(5/16).add(45/8).mul(r).add(15/2).mul(r).add(1).div(8);
   const span=fwidth(point);
   const resolved=smoothstep(.16,.4,span.length()).oneMinus();
-  const share=strength.mul(coherence).mul(resolved);
-  const scale=share.mul(strength.mul(strength).add(1)).div((8*924/4096)/18).sqrt();
+  const share=amount.mul(coherence).mul(resolved);
+  const scale=share.mul(shear.dot(shear).add(1)).mul(18).div(energy).sqrt();
   return vec3(sum.mul(scale),share.oneMinus().max(0).sqrt());
 });
 
-function facetNodes(packed,moment,u) {
+function facetNodes(packed,moment,work,u) {
   const p=packed ? attribute('ashPacking','float').clamp(0,1) : float(0);
   const spread=mix(u.loose,u.packed,p);
   // The measured double-angle vector defines a traceless stretch tensor.
   // At zero shear it becomes isotropic without needing a fallback angle.
   const m=moment ?? vec2(0,0);
   const shear=m.mul(u.alignment).div(m.length().max(1));
-  const tilt=moment ? neighborhood(positionLocal.xz.div(u.spacing),shear,u.coherence) : vec3(0,0,1);
+  // Independent byte rounding can put |moment| just above work. Bound
+  // the recovered fraction, and retain the direction-only comparison.
+  const directed=m.length().min(1);
+  const amount=work ? mix(directed,work.max(directed),u.scrub) : directed;
+  const tilt=moment ? neighborhood(positionLocal.xz.div(u.spacing),shear,amount,u.coherence) : vec3(0,0,1);
   const n=normalWorldGeometry.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
@@ -145,9 +153,10 @@ export function createFacetInspection(initial={}) {
     target.removeEventListener('dispose',release);
   }
   return {
+    facetWork:true,
     get mode(){return mode;}, read:()=>({...values}), configure,
-    track(material,packed=false,moment=null){
-      const nodes=facetNodes(packed,moment,u);
+    track(material,packed=false,moment=null,work=null){
+      const nodes=facetNodes(packed,moment,work,u);
       live.set(material,{nodes});material.addEventListener('dispose',release);
       paint(material,nodes);return material;
     },

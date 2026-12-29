@@ -5,9 +5,10 @@ import {BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '..
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
+import {createFacetInspection} from '../ash/facet-response.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
 
-function workedFloor() {
+function workedFloor(inspection=null) {
   const field=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
   const p=field.pitch;
   for(let i=-19;i<19;i++)for(let j=-13;j<13;j++)field.add('floor',(i+.5)*p,(j+.5)*p,.04*p*p);
@@ -21,9 +22,10 @@ function workedFloor() {
   const pad=bakeUnderside(new Group().add(disk));
   function stroke(map,from,to){return field.sweep(from,to,map.radius,shoeSweep(map,from,to,0));}
   function settle(){for(let i=0;i<30;i++)field.advance(1/30);}
-  stroke(bakeUnderside(feet),[.055,.031,-.17],[.055,.031,.085]);
+  const tool=bakeUnderside(feet);
+  stroke(tool,[.055,.031,-.17],[.055,.031,.085]);
   settle();
-  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95}), meshes=new Map();
+  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95},undefined,true,inspection), meshes=new Map();
   function pixel(x,z){
     floor.update(field,meshes,false);
     const i=Math.floor(x/field.tileSize), j=Math.floor(z/field.tileSize);
@@ -31,7 +33,7 @@ function workedFloor() {
     const k=4*(Math.floor((x/field.tileSize-i)*width)+Math.floor((z/field.tileSize-j)*width)*width);
     return Array.from(data.subarray(k,k+4));
   }
-  return {field,settle,pixel,sweep:(a,b)=>stroke(pad,a,b),close:()=>floor.clear()};
+  return {field,settle,pixel,feet:(a,b)=>stroke(tool,a,b),sweep:(a,b)=>stroke(pad,a,b),close:()=>floor.clear()};
 }
 
 test('a trace of lateral ejecta preserves the track as ordinary cover does until buried',()=>{
@@ -217,9 +219,9 @@ test('sliding across half a probe only turns the exposed track inside the disk',
   }finally{bed.close();}
 });
 
-test('cancelling simultaneous landings leave clean coverage in either order',()=>{
+for(const facets of [false,true])test('cancelling simultaneous landings in either order '+(facets?'retain scrub work':'leave clean directional coverage'),()=>{
   for(const grouped of [false,true]){
-    const bed=workedFloor();
+    const bed=workedFloor(facets ? createFacetInspection() : null);
     try{
       const {field,pixel}=bed, dt=1/30, x=-.01,z=-.03,h=field.height('floor',x,z);
       assert.ok(pixel(x,z)[1]<30);
@@ -230,7 +232,11 @@ test('cancelling simultaneous landings leave clean coverage in either order',()=
           floorLevel:5,fromScrape:true,volume:.013*field.pitch**2/26});
       }
       assert.ok(Math.abs(field.advance(dt)-.013*field.pitch**2)<1e-11);
-      assert.deepEqual(pixel(x,z),[255,128,128,0]);
+      if(facets){
+        const [r,...rest]=pixel(x,z);
+        assert.ok(r<200,'the two axes cancel while the deposited work remains');
+        assert.deepEqual(rest,[128,128,255]);
+      }else assert.deepEqual(pixel(x,z),[255,128,128,0]);
     }finally{bed.close();}
   }
 });
@@ -251,6 +257,117 @@ test('a press cutting through a probe only weakens the lip under the measured so
       assert.deepEqual(pixel(x,z),before);
     }
   }finally{bed.close();}
+});
+
+// The facet bench uses red for 1 − exposed work, green/blue for the
+// doubled-angle moment. All three channels are premultiplied by area.
+test('equal travel keeps work when crossing cancels direction, then cover attenuates both',()=>{
+  function scrub(cross){
+    const bed=workedFloor(createFacetInspection());
+    try{
+      let from=[.055,.031,.085];
+      const move=to=>{bed.feet(from,to);from=to;};
+      const x=-.05,z=.09;
+      move([-.19,.031,.085]);bed.settle();
+      move([.005,.031,.085]);bed.settle();
+      const steps=cross ? [[1,0],[1,1],[0,1],[0,0]] : [[1,0],[0,0],[1,0],[0,0]];
+      for(let i=0;i<4;i++)for(const [u,v] of steps)move([.005+.004*u,.031,.085+.004*v]);
+      const contact=bed.pixel(x,z), packing=bed.field.packingAt('floor',x,z);
+      move([.005,.11,.085]);bed.settle();
+      move([.30,.11,.18]);bed.settle();
+      const lifted=bed.pixel(x,z), {field}=bed;
+      field.add('floor',x,z,.006*field.pitch**2);
+      const half=bed.pixel(x,z);
+      field.add('floor',x,z,.0065*field.pitch**2);
+      return {contact,lifted,half,buried:bed.pixel(x,z),packing};
+    }finally{bed.close();}
+  }
+  const straight=scrub(false), crossed=scrub(true);
+  assert.equal(crossed.packing,straight.packing);
+  assert.ok(straight.contact[1]>248 && Math.abs(crossed.contact[1]-128)<=1,'only the straight rub stays aligned');
+  assert.ok(crossed.contact[0]<12 && Math.abs(crossed.contact[0]-straight.contact[0])<=1,
+    'contact should retain the same strong work '+[straight.contact,crossed.contact]);
+  // After lift a little ejecta lands on the square path only.
+  assert.ok(crossed.lifted[0]<35 && Math.abs(crossed.lifted[1]-128)<10);
+  assert.ok(straight.lifted[1]>248);
+  for(const {lifted,half,buried} of [straight,crossed]){
+    // Both started saturated. Half a skin of dust spends another half
+    // of that budget, including on the older mark under the fresh lip.
+    assert.ok(Math.abs(half[0]-lifted[0]-127.5)<=1);
+    assert.ok(Math.abs(2*(half[1]-128)-(lifted[1]-128))<=1);
+    assert.deepEqual(buried,[255,128,128,0]);
+  }
+});
+
+test('a vertical press makes a footprint without earning lateral work',()=>{
+  const bed=workedFloor(createFacetInspection());
+  try{
+    const x=-.25,z=-.15;
+    bed.sweep([x,.11,z],[x,.038,z]);
+    assert.deepEqual(bed.pixel(x,z),[255,128,128,255]);
+  }finally{bed.close();}
+});
+
+test('a sampled shoe without a contour still records a rubbed floor',()=>{
+  const bed=workedFloor(createFacetInspection());
+  try{
+    const {field,pixel}=bed, x=-.25,z=-.15;
+    const from=[x-.042,.04,z],to=[x+.042,.04,z];
+    const map=bakeUnderside(new Mesh(new BoxGeometry(.08,.05,.08).translate(0,.025,0)));
+    const {floorSkin,...coarse}=shoeSweep(map,from,to,0);
+    field.sweep(from,to,map.radius,coarse);
+    const [r,g,b,a]=pixel(x,z);
+    assert.ok(r<30 && g>235 && b===128 && a===255,'unfiltered probe records slide '+[r,g,b,a]);
+  }finally{bed.close();}
+});
+
+function graze(bed,diskX) {
+  const x=-.01375,z=-.03125,inside=-.01125;
+  const {field,pixel,sweep,settle}=bed;
+  const up=[diskX,.11,-.04125];
+  const path=[[-.09,.11,-.18],[-.09,.036,-.18],[-.09,.036,.08],[-.09,.11,.08],up];
+  for(let i=1;i<path.length;i++)sweep(path[i-1],path[i]);
+  settle();
+  const h=field.height('floor',x,z), down=[diskX,h,up[2]], end=[diskX,h,-.02125];
+  sweep(up,down);
+  const before=pixel(x,z);
+  sweep(down,end);
+  const during=pixel(x,z), rubbed=pixel(inside,z);
+  sweep(end,[diskX,.11,end[2]]);
+  settle();
+  return {x,z,before,during,rubbed,after:pixel(x,z)};
+}
+
+test('the measured quarter of a texel turns while the other three quarters keep their own history',()=>{
+  const bed=workedFloor(createFacetInspection());
+  try{
+    const {before,during,rubbed,after}=graze(bed,.0421);
+    assert.ok(before[1]>150 && rubbed[1]<100);
+    for(const pixel of [during,after])for(const k of [1,0,2]){
+      const expected=.75*before[k]+.25*rubbed[k];
+      assert.ok(Math.abs(pixel[k]-expected)<=1,'channel '+k+' expected '+expected+' got '+pixel[k]);
+    }
+  }finally{bed.close();}
+});
+
+test('a second trace of ejecta does not redate the older lip under a half cover',()=>{
+  const bed=workedFloor(), control=workedFloor();
+  try{
+    const {x,z}=graze(bed,.0424);
+    graze(control,.0424);
+    const dust=(b,h)=>b.field.add('floor',x,z,h*b.field.pitch**2);
+    for(const b of [bed,control])dust(b,.006);
+    const h=bed.field.height('floor',x,z);
+    const path=[[.0424,.11,-.02125],[-.09,.11,-.18],[-.09,.0359995,-.18],[-.09,.0359995,.08],[-.09,.11,.08]];
+    for(let i=1;i<path.length;i++)bed.sweep(path[i-1],path[i]);
+    bed.settle();
+    const trace=bed.field.height('floor',x,z)-h;
+    assert.ok(trace>0 && trace<.000002);
+    dust(control,trace);
+    for(const b of [bed,control])dust(b,.0065);
+    assert.deepEqual(control.pixel(x,z),[255,128,128,0]);
+    assert.deepEqual(bed.pixel(x,z),control.pixel(x,z));
+  }finally{bed.close();control.close();}
 });
 
 function brokenComb() {

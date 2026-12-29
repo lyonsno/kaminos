@@ -1,7 +1,7 @@
 // Floor appearance follows the translating triangles of the posed tool. At a
 // given ash elevation their swept prisms project to convex contact polygons.
 import {Box3, Matrix4} from '../lib/three.core.js';
-import {printExposure} from './floor-surface-history.mjs';
+import {printMask} from './floor-work.mjs';
 
 export const skinSide=8;
 const samples=4; // Subtexel area quadrature only along a partial footprint.
@@ -185,6 +185,7 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
   }
 
   const mask=new Uint16Array(skinSide**2),cut=new Float32Array(mask.length);
+  const carryMask=new Uint16Array(mask.length);
   // A floor cell has sixteen physical probes. Reuse their local exposed
   // heights for narrow-phase clipping, and keep the fine result cosmetic.
   return function measure(x,z,size,thickness,old,exposure,gain,contactMask,previous) {
@@ -202,6 +203,9 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
         return uniform(Math.max(0,thickness-Math.max(0,bottom)));
       }
     }
+    const priorMask=k=>previous?.surface?.samples
+      ? printMask(previous.surface.samples[k],thickness)
+      : prev?.mask[k] && Math.round(prev.strength[k]*exposure)>0 ? prev.mask[k] : 0;
     let any=false,line;
     const retainLine=(k,bytes)=>{line??=new Uint8Array(4*mask.length);line.set(bytes,4*k);};
     for(let j=0;j<skinSide;j++) for(let i=0;i<skinSide;i++){
@@ -237,8 +241,9 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
       }
       // Old exposure fades with burial. Keep the old coverage for surviving
       // skin; intensity is tracked separately so a new contact cannot revive it.
-      const prior=prev?.mask[k] && Math.round(prev.strength[k]*(previous && old.earlier ? printExposure(previous,k) : exposure))>0 ? prev.mask[k] : 0;
-      const oldLine=prev?.line?.subarray(4*k,4*k+4);
+      const prior=priorMask(k);
+      carryMask[k]=prior;
+      const oldLine=prior===prev?.mask[k] ? prev?.line?.subarray(4*k,4*k+4) : null;
       if(!cover && prior && oldLine?.some(v=>v))retainLine(k,oldLine);
       if(cover && (cover|prior)!==full){
         const carried=prior && oldLine ? priorPolygon(oldLine,x0,z0,step) : null;
@@ -263,8 +268,8 @@ export function floorContourSweep(meshes,from,to,yaw,pitch) {
     contactMask?.set(mask);
     const strength=new Uint8Array(mask.length);
     for(let k=0;k<mask.length;k++){
-      const oldStrength=Math.round((prev?.strength[k]??0)*(previous && old?.earlier ? printExposure(previous,k) : exposure));
-      const prior=oldStrength ? prev.mask[k] : 0;
+      const prior=carryMask[k];
+      const oldStrength=Math.round((prev?.strength[k]??0)*exposure);
       const carried=prior&~mask[k];
       const union=prior|mask[k];
       if(union){

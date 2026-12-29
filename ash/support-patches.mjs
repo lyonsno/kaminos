@@ -295,7 +295,7 @@ export function createFlumpf({
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
         contact.cutVolume=pressed.removed*area;
-        history?.impress(u,v,pressed.mean,pressed.imprint);
+        history?.impress(u,v,pressed.mean,pressed.imprint,pressed.surface);
       }
       const volume = shoe ? Math.min(node.volume,contact.cutVolume) : Math.max(0,node.volume-contact.bottom*size*size);
       const retained = node.volume-volume;
