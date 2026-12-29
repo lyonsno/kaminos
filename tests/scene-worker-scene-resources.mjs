@@ -33,9 +33,10 @@ function fixture({proxyOptions,createDomain,document=null,failInit=false,failRet
   applyFrameInputs(input){inputs.push(input);},...domainOverrides};
  const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
  let shared={device,queue:device.queue};
- const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
+ const cameraTarget=new THREE.Vector3();
+ const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,cameraTarget,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
   createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
- return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
+ return {shell,scene,camera,cameraTarget,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
  const f=fixture();assert.deepEqual(f.events,[]);assert.equal(f.scene.children.length,0);
@@ -229,8 +230,21 @@ test('document result projects its applied camera and final restored selection f
  const document=saved();document.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
  const result=await f.shell.commands['scene.applyDocument']({document},f.ctx);
  assert.deepEqual(result.ui?.camera,document.camera);assert.deepEqual(result.ui.selection.ids,document.selectionIds);assert.deepEqual(f.shell.ordinary.camera.position.toArray(),document.camera.position);
+ assert.deepEqual(f.cameraTarget.toArray(),document.camera.target);
  assert.equal(f.shell.readUi().camera,undefined,'per-frame metadata does not replay a document camera');await f.shell.retire(f.ctx);
  }finally{delete globalThis.self;}
+});
+
+test('a deferred interactive copy cannot begin against a reloaded ID',async()=>{
+ globalThis.self=globalThis;const f=fixture();try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+  const call=(name,input)=>f.shell.commands['scene.'+name](input,f.ctx);
+  const document=saved();await call('applyDocument',{document});
+  const sceneGeneration=f.shell.ordinary.workingScene.generation;
+  await call('applyDocument',{document});
+  await assert.rejects(call('duplicate',{id:'mesh',interactive:true,sceneGeneration}),/scene was replaced/);
+  assert.equal(f.shell.ordinary.workingScene.objects.length,1);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
 });
 
 test('domain root hooks augment ordinary proxy, saved pose and owned geometry lifetime',async()=>{

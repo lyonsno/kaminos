@@ -123,7 +123,7 @@ export function createSceneWorkerSceneResources(context){
   const {nextGI,nextReflections,nextBloom,nextDisplay,nextAO,nextGround,nextCamera}=checkSettings(data);
   gi=nextGI;reflections=nextReflections;bloomSettings=nextBloom;ground=nextGround;editorDisplay=nextDisplay;ao.patch(nextAO.read());
   if(data.environment)environment.restoreDocument(data.environment);
-  if(nextCamera){camera.position.fromArray(nextCamera.position);camera.up.fromArray(nextCamera.up??[0,1,0]);camera.lookAt(...nextCamera.target);for(const key of ['fov','near','far','zoom'])if(nextCamera[key]!==undefined)camera[key]=nextCamera[key];camera.updateProjectionMatrix();camera.updateMatrixWorld(true);}
+  if(nextCamera){context.cameraTarget?.fromArray(nextCamera.target);camera.position.fromArray(nextCamera.position);camera.up.fromArray(nextCamera.up??[0,1,0]);camera.lookAt(...nextCamera.target);for(const key of ['fov','near','far','zoom'])if(nextCamera[key]!==undefined)camera[key]=nextCamera[key];camera.updateProjectionMatrix();camera.updateMatrixWorld(true);}
   if(appearance?.ground)appearance.applyGround(ground);
   syncLighting();sceneBloom?.set(nextBloom);replanAppearance();
   if(appearance&&data.environment)appearance.environment.select(environment.read().name??'studio');

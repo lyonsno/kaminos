@@ -2,7 +2,7 @@ import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createSceneRenderResources} from './scene-render-resources.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
 import {drawnPickObjects} from './scene-worker-picking.mjs';
-import {createSceneWorkerView} from './scene-worker-view.mjs';
+import {captureSceneWorkerCamera,createSceneWorkerView} from './scene-worker-view.mjs';
 import {createOffscreenVolumeSurface} from './volume-runtime-surface.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
 import {createVolumeWorkerFrameBinding} from './volume-worker-frame-binding.mjs';
@@ -53,14 +53,13 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
   let acquireDevice,createHost,createVolume,recovery,playback=null;
   let retiring=false,held=false,recoveredUi=null,pickObjects;
-  let appliedCamera=payload.camera,appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
+  const cameraTarget=new THREE.Vector3();
+  let pickGeneration,appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
   const surfaceState={active:false,transparent:false};
   const viewport=()=>appliedViewport;
   function applyFrameInputs(input,context){
    if(Object.hasOwn(input,'flameControls'))throw Error('authored flame settings require the flame.controls command');
    view.apply(input,context);
-   // An edit can be the first draw through this camera if the frame skips.
-   if(input.camera)appliedCamera=input.camera;
    return sceneResources.applyFrameInputs(input,context);
   }
   function applyFlameControls(input,context){
@@ -157,11 +156,11 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(typeof renderResources?.initializeRenderer!=='function'||typeof renderResources?.retire!=='function')throw Error('scene worker requires its retained renderer resource owner');
     await renderResources.initializeRenderer(ctx);
     ctx.assertCurrent();
-    view=createSceneWorkerView({camera:objects.camera,renderResources,readViewport:viewport,writeViewport:value=>{appliedViewport=value;}});
+    view=createSceneWorkerView({camera:objects.camera,cameraTarget,renderResources,readViewport:viewport,writeViewport:value=>{appliedViewport=value;}});
     view.apply({camera:payload.camera},ctx);
 
     ctx.report({phase:'Preparing scene settings'});
-    sceneResources=createSceneResources({...objects,THREE,renderer:renderResources.renderer,pmremGenerator:renderResources.pmremGenerator,
+    sceneResources=createSceneResources({...objects,cameraTarget,THREE,renderer:renderResources.renderer,pmremGenerator:renderResources.pmremGenerator,
      renderResources,sharedGpu:shared,readSharedGpu:()=>shared,payload,lifecycle,viewport,
      readFlameControls:()=>appliedControls,applyFlameControls,readAppHost:()=>appHost});
     if(typeof sceneResources?.retire!=='function'||typeof sceneResources?.initialize!=='function')throw Error('scene resource shell requires initialize and retire');
@@ -178,10 +177,13 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      runForegroundFrame(run){
       const result=sceneFrames.runForegroundFrame(run);
       if(!result.sceneDrawn||!sceneResources.ordinary?.workingScene)return result;
-      const next=drawnPickObjects(sceneResources.ordinary,pickObjects);
+      const sceneGeneration=sceneResources.ordinary.workingScene.generation;
+      const next=drawnPickObjects(sceneResources.ordinary,sceneGeneration===pickGeneration?pickObjects:undefined);
       const changed=next!==pickObjects||result.needPickObjects;
-      pickObjects=next;
-      return {...result,drawnCamera:appliedCamera,sceneGeneration:sceneResources.ordinary.workingScene.generation,...(changed?{pickObjects}:{})};
+      pickObjects=next;pickGeneration=sceneGeneration;
+      // A document can change the camera independently of frame input.
+      const drawnCamera=captureSceneWorkerCamera(objects.camera,cameraTarget);
+      return {...result,drawnCamera,sceneGeneration,...(changed?{pickObjects}:{})};
      }
     };
     createHost=()=>createAppGpuHost({sharedGpu:shared,host,kit,frameOwner:()=>frames});

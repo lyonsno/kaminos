@@ -20,7 +20,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   const ids=new Set(snapshot.selection.ids.flatMap(id=>id.startsWith('@group:')?scene.groups.find(g=>g.id===id.slice(7))?.objectIds??[]:[id]));
   for(const row of scene.objects)if(ids.has(row.id))box.expandByObject(row.object);
   const guide=domainGuide();
-  return {...snapshot,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
+  return {...snapshot,sceneGeneration:scene.generation,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
  }
  const reply=()=>({ui:projection()});
  if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,beginPlacement,cancelPlacement,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
@@ -68,6 +68,7 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    ctx.assertCurrent();const {id,phase}=input;
    const selected=scene.selection.ids.length===1&&scene.selection.activeId===id;
    if(phase==='begin'){
+    if(input.sceneGeneration!==undefined&&input.sceneGeneration!==scene.generation)throw Error('The placement scene was replaced');
     if(!selected||edits.state().active)throw Error('Choose one object and finish the current edit');
     const domain=id==='flame-field'&&domainPlacement;
     const before=domain?domainPlacement.read():sceneObjectTransformState(entry(id).object);

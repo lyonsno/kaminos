@@ -287,6 +287,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    return {objectId:id};
   }),
   'scene.duplicate':(input,ctx)=>operation(ctx,()=>{
+   if(input?.sceneGeneration!==undefined&&input.sceneGeneration!==scene.generation)throw Error('The placement scene was replaced');
    const id=input?.id??scene.selection.activeId;
    const entry=scene.find(id);if(!entry)throw Error('Choose a scene object to duplicate');
    if(!['glb','local-liquid-emitter','flame-emitter'].includes(entry.type)&&!ordinaryObjectType(entry.type))throw Error('Duplicate this source through its domain owner');

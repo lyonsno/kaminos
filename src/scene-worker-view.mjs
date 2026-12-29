@@ -1,3 +1,13 @@
+export function captureSceneWorkerCamera(camera,target){
+ if(!camera?.isPerspectiveCamera)throw Error('Worker page camera requires the existing perspective camera');
+ camera.updateMatrixWorld();
+ const result={type:'PerspectiveCamera',position:camera.position.toArray(),quaternion:camera.quaternion.toArray(),up:camera.up.toArray(),target:target.toArray(),
+  fov:camera.fov,aspect:camera.aspect,near:camera.near,far:camera.far,zoom:camera.zoom,filmGauge:camera.filmGauge,filmOffset:camera.filmOffset,
+  projectionMatrix:camera.projectionMatrix.toArray()};
+ if([...result.position,...result.quaternion,...result.up,...result.target,...result.projectionMatrix,...['fov','aspect','near','far','zoom','filmGauge','filmOffset'].map(key=>result[key])].some(value=>!Number.isFinite(value)))throw Error('Worker page camera contains non-finite values');
+ return result;
+}
+
 // Consume the cloneable page view inside the worker's admitted frame. The
 // projection matrix carries camera framing/crop that lens fields cannot recover.
 function tuple(value,length,label){
@@ -31,7 +41,7 @@ function applyCamera(camera,view){
  camera.updateMatrixWorld(true);
 }
 export function applySceneWorkerCameraSnapshot(camera,snapshot){applyCamera(camera,checkedCamera(snapshot,camera));}
-export function createSceneWorkerView({camera,renderResources,readViewport,writeViewport}){
+export function createSceneWorkerView({camera,cameraTarget,renderResources,readViewport,writeViewport}){
  if(!camera?.isPerspectiveCamera||typeof renderResources?.resize!=='function'||typeof readViewport!=='function'||typeof writeViewport!=='function')throw Error('Scene worker view requires its actual camera, retained renderer and viewport store');
  return Object.freeze({apply(input,ctx){
   ctx.assertCurrent();
@@ -40,7 +50,7 @@ export function createSceneWorkerView({camera,renderResources,readViewport,write
   const view=input.camera?checkedCamera(input.camera,camera):null;
   const viewport=input.viewport?checkedViewport(input.viewport):null;
   const previous=readViewport();
-  if(view)applyCamera(camera,view);
+  if(view){applyCamera(camera,view);cameraTarget?.fromArray(view.target);}
   if(viewport){
    writeViewport(viewport);
    if(['width','height','pixelRatio'].some(key=>viewport[key]!==previous[key]))renderResources.resize();

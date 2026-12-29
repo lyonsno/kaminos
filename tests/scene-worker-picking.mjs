@@ -22,7 +22,7 @@ function fixture(domainGuide=()=>null){
 
 // Delay delivery, not execution. Selection and undo still run against the
 // actual working scene while the page is displaying the previous selection.
-function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,drawn=true}={}){
+function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,drawn=true,pickReply,admit}={}){
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
@@ -60,9 +60,11 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
     pickScene:{generation:f.scene.generation,objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
+     if(admit&&input?.phase==='begin')await admit.promise;
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
      if(undo&&name==='scene.undo'){restored.push(output.ui.selection.activeId);await undo.promise;}
      else if(name==='scene.selectItem')await reply.promise;
+     else if(pickReply&&name==='scene.pick')await pickReply.promise;
      else if(name==='scene.select')await delivered();
      else if(begin&&input?.phase==='begin')await begin.promise;
      else if(commit&&input?.phase==='commit')await commit.promise;
@@ -94,7 +96,12 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  if(enter){send(canvas,'pointerenter');move(300,160);}
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
  const navigate=(type,values)=>send(canvas,type,{button:1,pointerId:2,clientX:400,clientY:300,...values});
- return {app,calls,errors,key,history,click,reply,restored,draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+ function replace(){
+  f.scene.invalidateArrivals();
+  f.scene.replaceObjects(f.scene.objects.map(row=>({...row,object:row.object.clone()})));
+  f.authoring.clear();config.applyUi(f.authoring.projection());
+ }
+ return {app,calls,errors,key,history,click,reply,restored,replace,draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -616,6 +623,27 @@ for(const redo of [false,true])for(const settle of [false,true]){
   assert.deepEqual(position(),[0,0,0]);assert.deepEqual(errors,[]);
   assert.equal(app.editor.edits.state().redoCount,0);
   await app.editor.edits.undo();assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[0,0,1]);
+ });
+}
+
+for(const pending of [false,true])for(const reload of [false,true]){
+ test('a placement belongs to the document at input, pending pick='+pending+', replaced='+reload,async t=>{
+  const pickReply=Promise.withResolvers(),admit=Promise.withResolvers();
+  const {key,click,position,app,reply,replace,selection}=interactivePage(t,{pickReply,admit});
+  key('Escape');reply.resolve();await delivered();
+  click(400,300);
+  if(!pending){pickReply.resolve();await delivered();}
+  key('g');key('x');key('2');key('Enter');
+  if(reload)replace();
+  pickReply.resolve();admit.resolve();await delivered();
+  assert.deepEqual(selection(),['front']);
+  assert.equal(position('front')[0],reload?0:2);
+  if(reload){
+   assert.equal(app.editor.edits.state().undoCount,0);
+   click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+   assert.equal(position('front')[0],2);
+  }
+  await app.editor.edits.undo();assert.equal(position('front')[0],0);
  });
 }
 

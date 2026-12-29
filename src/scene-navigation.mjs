@@ -1,4 +1,5 @@
 import {BufferAttribute, Vector2, Vector3, Quaternion, Raycaster, Matrix4, DoubleSide, BackSide} from '../lib/three.core.js';
+import {clipCameraRay} from './scene-visible-picking.mjs';
 import {MeshBVH, acceleratedRaycast} from '../node_modules/three-mesh-bvh/build/index.module.js';
 
 const Y = new Vector3(0, 1, 0);
@@ -171,10 +172,7 @@ export function navigationPivot(camera, target, ndc, roots, {retainedPivot = tar
   camera.updateMatrixWorld(true);
   const cast = new Raycaster();
   cast.setFromCamera(ndc, camera);
-  const forward = camera.getWorldDirection(new Vector3());
-  const cosine = cast.ray.direction.dot(forward);
-  cast.near = camera.near / cosine;
-  cast.far = camera.far / cosine;
+  clipCameraRay(cast, camera);
   const meshes = new Set(), wholes = new Set();
   let indexing = false, failed = false;
   for (const root of roots.filter(Boolean)) {

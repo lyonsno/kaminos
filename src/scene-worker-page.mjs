@@ -1,18 +1,10 @@
 import {createSceneWorkerClient} from './scene-worker-handoff.mjs';
+export {captureSceneWorkerCamera} from './scene-worker-view.mjs';
 
 const copy=value=>structuredClone(value);
 function viewport(value){
  if(!value||!['width','height','pixelRatio'].every(key=>Number.isFinite(value[key])&&value[key]>0))throw Error('Worker viewport requires positive finite dimensions and pixel ratio');
  return {width:value.width,height:value.height,pixelRatio:value.pixelRatio};
-}
-export function captureSceneWorkerCamera(camera,target){
- if(!camera?.isPerspectiveCamera)throw Error('Worker page camera requires the existing perspective camera');
- camera.updateMatrixWorld();
- const result={type:'PerspectiveCamera',position:camera.position.toArray(),quaternion:camera.quaternion.toArray(),up:camera.up.toArray(),target:target.toArray(),
-  fov:camera.fov,aspect:camera.aspect,near:camera.near,far:camera.far,zoom:camera.zoom,filmGauge:camera.filmGauge,filmOffset:camera.filmOffset,
-  projectionMatrix:camera.projectionMatrix.toArray()};
- if([...result.position,...result.quaternion,...result.up,...result.target,...result.projectionMatrix,...['fov','aspect','near','far','zoom','filmGauge','filmOffset'].map(key=>result[key])].some(value=>!Number.isFinite(value)))throw Error('Worker page camera contains non-finite values');
- return result;
 }
 // UI messages are partial projections within one epoch. Explicit null values
 // clear metadata; omission cannot erase current bounds or invent surface flags.
@@ -81,30 +73,37 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  function project(ui,meta){
   if(ui==null)return;
   if(typeof ui!=='object'||Array.isArray(ui))throw Error('Worker UI projection must be an object');
-  const next=mergeSceneWorkerUi(state.ui,ui);applyUi(copy(ui),meta);state.ui=next;
-  if(ui.camera!=null)invalidateView();
+  const next=mergeSceneWorkerUi(state.ui,ui);
+  // A request sent before load can draw *after* replacement. The worker's
+  // document identity decides which drawings belong to that scene.
+  if(ui.sceneGeneration!=null&&ui.sceneGeneration!==drawnView?.pickScene?.generation)drawnView=null;
+  else if(ui.camera!=null)invalidateView();
+  applyUi(copy(ui),meta);state.ui=next;
  }
  function progress(event,generation){
   epochChanged();
-  recordEdit(event.value?.sceneDraw,event.value,generation);
+  recordDraw(event.value?.sceneDraw,event.value,generation);
   try{project(event.value?.ui,{kind:'progress',requestId:event.requestId,epoch:event.epoch});observe(onProgress,event);}
   catch(error){projectionError=error;fail(error);}
  }
- function recordEdit(draw,ui,generation){
-  if(draw?.sceneDrawn===true&&drawnView&&generation===viewGeneration)recordDraw(drawnView.camera,draw,ui);
- }
- function recordDraw(camera,result,ui){
+ function recordDraw(result,ui,generation,inputCamera){
+  if(generation!==viewGeneration||state.phase!=='active'||result?.sceneDrawn!==true)return false;
+  const scene=result.sceneGeneration;
+  if(scene!=null&&state.ui?.sceneGeneration!=null&&scene!==state.ui.sceneGeneration)return false;
+  const camera=result.drawnCamera??inputCamera??drawnView?.camera;
   const objects=result.pickObjects??drawnView?.pickScene?.objects;
-  drawnView={camera:result.drawnCamera??camera,viewGeneration,pickScene:objects?{generation:result.sceneGeneration,objects,domainGuide:ui?.domainGuide}:undefined};
+  if(!camera||(scene!=null&&!objects))return false;
+  drawnView={camera,viewGeneration,pickScene:objects?{generation:scene,objects,domainGuide:ui?.domainGuide}:undefined};
+  return true;
  }
  function track(handle,kind,operation){
   const generation=viewGeneration;
   const completion=handle.completion.then(result=>{
    epochChanged();
-   if(result.output?.applied===true&&['scene.applyDocument','scene.loadFile','scene.openSaved'].includes(operation))invalidateView();
+   if(result.output?.applied===true&&result.output.ui?.sceneGeneration==null&&['scene.applyDocument','scene.loadFile','scene.openSaved'].includes(operation))invalidateView();
    try{project(result.output?.ui??result.output?.value?.ui??result.output?.result?.ui,{kind,requestId:handle.requestId,epoch:result.epoch});}
    catch(error){error.workerResult=result;fail(error);throw error;}
-   recordEdit(result.output?.foregroundReceipt?.result,result.output?.ui,generation);
+   recordDraw(result.output?.foregroundReceipt?.result,result.output?.ui,generation);
    return result;
   }).finally(()=>pending.delete(handle.requestId));
   // The owner may observe later; keep transport failures from becoming global
@@ -128,8 +127,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
     state.lastFrame=result;state.frameCompletions++;
     // A successful request can skip rendering while lighting is held. Only
     // record a confirmed scene draw. This does not time GPU presentation.
-    if(generation!==viewGeneration||state.phase!=='active'||result.output?.result?.sceneDrawn!==true)return;
-    recordDraw(input.camera,result.output.result,result.output.result.ui);
+    if(!recordDraw(result.output?.result,result.output?.result?.ui,generation,input.camera))return;
     if(!state.firstDraw){
      state.firstDraw=Object.freeze({requestedAt:stamp,completedAt:now(),attempts:state.frameRequests});
      observe(onFirstDraw,state.firstDraw);
@@ -163,7 +161,10 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  }
  function request(operation,payload=null,options={}){
   if(!client||!state.initialized||!['active','held'].includes(state.phase))throw Error('Worker page is not initialized for commands');
-  if(operation==='scene.pick'&&payload?.viewGeneration!=null&&payload.viewGeneration!==viewGeneration)throw Error('The clicked scene was replaced');
+  if(operation==='scene.pick'&&payload?.viewGeneration!=null){
+   const scene=payload.pickScene?.generation;
+   if(payload.viewGeneration!==viewGeneration||(scene!=null&&state.ui?.sceneGeneration!=null&&scene!==state.ui.sceneGeneration))throw Error('The clicked scene was replaced');
+  }
   const observer=options.onProgress,generation=viewGeneration;
   return track(client.request(operation,payload,{...options,onProgress:event=>{progress(event,generation);observer?.(event);}}),'command',operation);
  }

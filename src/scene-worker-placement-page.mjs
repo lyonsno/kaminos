@@ -18,9 +18,9 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
  }
  function begin(id){
   if(gesture||settlement)throw Error('Finish the current placement');
-  const before=structuredClone(row().transform);
+  const before=structuredClone(row().transform),sceneGeneration=readUi().sceneGeneration;
   const g={id,before,next:null,token:null,running:null,error:null};gesture=g;
-  const pending=duplicating?request({id,before,interactive:true},'scene.duplicate'):request({id,before,phase:'begin'});
+  const pending=duplicating?request({id,before,sceneGeneration,interactive:true},'scene.duplicate'):request({id,before,sceneGeneration,phase:'begin'});
   g.begin=pending.then(result=>{
    g.id=result.objectId??id;g.token=result.token;
    if(gesture===g&&row()?.id!==g.id)tools.finish(false);
@@ -56,7 +56,10 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,withView,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
  function startAfterChoice(key,confirm){
+  // The choice may still be in flight when the shortcut arrives.
+  const sceneGeneration=readUi()?.sceneGeneration;
   return tools.waitForPose(()=>{
+   if(sceneGeneration!==readUi()?.sceneGeneration)throw Error('The placement scene was replaced');
    if(key==='d')duplicate();
    else tools.start({g:'translate',r:'rotate',s:'scale'}[key]);
   },confirm);
