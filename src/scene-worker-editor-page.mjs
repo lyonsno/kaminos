@@ -16,7 +16,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  let pendingPose=null,barrier=null,pendingView=null,sceneGeneration=0;
  // A scene update supplies bounds. Only a choice can say whether the
  // user obtained the target they asked for.
- let projection=null,lastChoice=null;
+ let projection=null,lastChoice=null,activeTarget={id:null};
  function trackProjection(done){
   projection=done;
   const clear=()=>{if(projection===done)projection=null;};
@@ -90,14 +90,19 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  // A rejection leaves the old selection visible. Preserve that outcome
  // through unrelated updates, but allow Undo to restore another target.
  function targetAvailable(choice){
-  return !choice?.rejectedId||choice.rejectedId!==readUi()?.selection?.activeId;
+  return choice?.refused!==activeTarget;
  }
- function choose(name,readInput){
-  const request=send(name,readInput),choice={};
+ function choose(name,readInput,extend=false){
+  const previous=lastChoice,request=send(name,readInput),choice={};
   lastChoice=choice;
-  choice.settled=request.then(Boolean,()=>false).then(accepted=>{
-   if(!accepted)choice.rejectedId=readUi()?.selection?.activeId;
-   if(accepted&&lastChoice===choice)lastChoice=null;
+  choice.settled=request.catch(()=>null).then(async result=>{
+   if(!result)choice.refused=activeTarget;
+   else if(extend&&result.pickedId===null){
+    // An additive miss preserves the preceding choice, including a refusal.
+    if(previous)await previous.settled;
+    choice.refused=previous?.refused;
+   }
+   if(targetAvailable(choice)&&lastChoice===choice)lastChoice=null;
   });
   const {done}=expectPose(request);
   if(name==='scene.select')return done;
@@ -155,7 +160,12 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function render(ui){
   if(closed)return;
   const objects=ui?.objects??[],selection=ui?.selection??{ids:[],activeId:null};
-  if(lastChoice?.rejectedId&&targetAvailable(lastChoice))lastChoice=null;
+  // Restoring Back and then Front gives Front a new turn as the target.
+  // Already queued gestures must not inherit a refusal from its previous turn.
+  if(activeTarget.id!==selection.activeId){
+   activeTarget={id:selection.activeId};
+   if(lastChoice?.refused)lastChoice=null;
+  }
   if(empty)empty.style.display=objects.length?'none':'';
   if(objectRows!==objects){
    objectRows=objects;byId=new Map(objects.map(row=>[row.id,row]));
@@ -243,7 +253,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
-  if((pendingPose||barrier||lastChoice?.rejectedId)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+  if((pendingPose||barrier||!targetAvailable(lastChoice))&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
    const key=event.key.toLowerCase();
    const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
    if((scope&&['g','r','s'].includes(key))||(event.shiftKey&&key==='d')){
@@ -251,7 +261,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     // A second shortcut alone cannot displace a confirmed gesture.
     const pose=pendingPose;
     if(!pose){
-     if(lastChoice?.rejectedId)report('Select an object before starting placement');
+     if(!targetAvailable(lastChoice))report('Select an object before starting placement');
      return;
     }
     pose.placement=readPlacement()?.startAfterChoice(key,()=>{
@@ -266,7 +276,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
- return Object.freeze({render,clearInteraction,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
+ return Object.freeze({render,clearInteraction,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input,input?.extend),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

@@ -36,6 +36,35 @@ function fixture({failInitialize=false,failCleanup=false}={}){
  const payload={sceneCanvas:{},volumeCanvas:{getContext(){}},viewport:{width:32,height:32,pixelRatio:1},flameControls:{resolution:16}};
  return {options,payload,context,calls,device,sceneResources,objects:()=>objects,volumeOptions:()=>volumeOptions};
 }
+test('foreground edit receipts carry the transforms from the synchronous draw',async()=>{
+ const f=fixture(),root=new THREE.Group();
+ f.sceneResources.ordinary={workingScene:{objects:[{id:'cube',object:root}],selection:{ids:[]}},visible:()=>true};
+ f.sceneResources.frames.runForegroundFrame=run=>{
+  const result=run();root.position.x=3;root.updateMatrixWorld(true);return {...result,sceneDrawn:true};
+ };
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ try{
+  const receipt=await runtime.requestMutation('scene.move',{},f.context,()=>runtime.foregroundCommands['scene.move']());
+  assert.equal(receipt.foregroundReceipt.result.pickObjects?.[0]?.world[12],3);
+ }finally{await runtime.retire(f.context);}
+});
+test('each draw reports changed pick roots, retaining unchanged poses across camera frames',async()=>{
+ const f=fixture(),root=new THREE.Group();
+ f.sceneResources.ordinary={workingScene:{objects:[{id:'cube',object:root}],selection:{ids:[]}},visible:()=>true};
+ const runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ const draw=async(input={now:1})=>(await runtime.requestFrame(input,f.context,()=>runtime.frame(input,f.context))).result.pickObjects;
+ try{
+  const first=await draw();assert.deepEqual(first?.map(row=>row.id),['cube']);
+  assert.deepEqual(first[0].world,root.matrixWorld.toArray());
+  assert.equal(await draw(),undefined);
+  root.position.x=3;root.updateMatrixWorld(true);
+  assert.equal((await draw())[0].world[12],3);assert.equal(first[0].world[12],0);
+  assert.equal((await draw({now:2,needPickObjects:true}))[0].world[12],3);
+  root.visible=false;assert.deepEqual(await draw(),[]);
+ }finally{await runtime.retire(f.context);}
+});
 test('factory retains a shell before any allocation and composes one admitted ordinary frame',async()=>{
  const f=fixture(),runtime=factory(f.options)({payload:f.payload,lifecycle:{}});assert.deepEqual(f.calls,[]);assert.equal(runtime.host,null);
  await runtime.initialize(f.context);assert.equal(runtime.host.device,f.device);

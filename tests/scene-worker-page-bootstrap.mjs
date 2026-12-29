@@ -26,7 +26,7 @@ function fixture({badge,retireFailure=false,sceneInput={data:{camera:{position:[
  const instance=module.mountSceneWorkerPage({document,window,THREE,admission:sceneInput,preferences,readFlameControls:()=>({resolution:16}),
   createControls:camera=>({target:new THREE.Vector3(),update(){camera.lookAt(this.target);},dispose(){disposed++;}}),
   installNavigation:value=>{input=value;return {state:()=>({inputMode:value.inputMode()}),dispose(){navDisposed++;}};},frameBox:box=>{framed={min:box.min.toArray(),max:box.max.toArray()};return true;},
-  createPage:value=>{config=value;return {readDrawnCamera:()=>drawnCamera,request:(name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{}})};},start:()=>Promise.resolve({output:{initialized:true}}),read:()=>({phase:'active'}),holdFrames(){},
+  createPage:value=>{config=value;return {readDrawnView:()=>drawnCamera&&{camera:drawnCamera},request:(name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{}})};},start:()=>Promise.resolve({output:{initialized:true}}),read:()=>({phase:'active'}),holdFrames(){},
    retire:async()=>{if(retireFailure){retireFailure=false;throw Error('GPU still held');}return {output:{retired:true}};}};}});
  return {instance,elements,listeners,input,config,requests,draw:()=>{drawnCamera=config.readCamera();},framed:()=>framed,disposed:()=>({controls:disposed,navigation:navDisposed})};
 }

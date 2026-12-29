@@ -22,7 +22,7 @@ function fixture(domainGuide=()=>null){
 
 // Delay delivery, not execution. Selection and undo still run against the
 // actual working scene while the page is displaying the previous selection.
-function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit}={}){
+function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,drawn=true}={}){
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
@@ -45,8 +45,9 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit}={}){
  Object.assign(window,{location:new URL('http://localhost/?scene_worker=1'),navigator:{platform:'MacIntel'}});
  const prior={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
+ const restored=[];
  let config,app;
- t.after(async()=>{commit?.resolve();reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
+ t.after(async()=>{undo?.resolve();commit?.resolve();reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
  app=mountSceneWorkerPage({document,window,THREE,frameBox,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
   report:message=>errors.push(message),
   createControls(camera){
@@ -55,11 +56,13 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit}={}){
   },
   createPage(options){
    config=options;
-   return {read:()=>({phase:'active'}),readDrawnCamera:options.readCamera,retire(){},request(name,input){
+   return {read:()=>({phase:'active'}),readDrawnView:()=>drawn?{camera:options.readCamera(),
+    pickScene:{objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
-     if(name==='scene.selectItem')await reply.promise;
+     if(undo&&name==='scene.undo'){restored.push(output.ui.selection.activeId);await undo.promise;}
+     else if(name==='scene.selectItem')await reply.promise;
      else if(name==='scene.select')await delivered();
      else if(begin&&input?.phase==='begin')await begin.promise;
      else if(commit&&input?.phase==='commit')await commit.promise;
@@ -91,7 +94,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit}={}){
  if(enter){send(canvas,'pointerenter');move(300,160);}
  function recover(){config.onPhase('held');config.applyUi(f.authoring.projection());config.onPhase('active');}
  const navigate=(type,values)=>send(canvas,type,{button:1,pointerId:2,clientX:400,clientY:300,...values});
- return {app,calls,errors,key,history,click,reply,recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+ return {app,calls,errors,key,history,click,reply,restored,draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -320,6 +323,23 @@ for(const timing of ['settled','delayed','outliner']){
  });
 }
 
+for(const redrawn of [false,true]){
+ test('the same point picks Front until its move reveals Back, redrawn='+redrawn,async t=>{
+  const {app,reply,click,key,position,selection,errors}=interactivePage(t);
+  reply.resolve();await delivered();key('Escape');await delivered();
+  click(400,300);await delivered();assert.deepEqual(selection(),['front']);
+  key('g');key('x');key('3');key('Enter');
+  if(redrawn)await delivered();
+  click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(selection(),[redrawn?'back':'front']);
+  assert.deepEqual(position('front'),[redrawn?3:5,0,1]);assert.deepEqual(position(),[redrawn?2:0,0,0]);
+  await app.editor.edits.undo();
+  assert.deepEqual(position('front'),[3,0,1]);assert.deepEqual(position(),[0,0,0]);
+  assert.deepEqual(selection(),[redrawn?'back':'front']);
+ });
+}
+
 // The preview is visible and the worker has committed it. Hold just the
 // reply, so the next inputs arrive on the previous page history.
 async function afterFirstMove(t){
@@ -370,6 +390,51 @@ for(const enter of ['early','late']){
   await app.editor.edits.redo();assert.equal(x(),2);
  });
 }
+
+for(const settle of [false,true]){
+ test('two Undo steps can return to the rejected ID and start a fresh move, settled='+settle,async t=>{
+  const undo=Promise.withResolvers();
+  const {app,key,history,reply,selection,position,restored,errors}=interactivePage(t,{undo});
+  key('Escape');reply.resolve();await delivered();
+  await app.editor.select(['front']);await assert.rejects(app.editor.select(['missing']),/absent scene item/);
+  history();await delivered();
+  assert.deepEqual(selection(),['back']);
+  if(settle){undo.resolve();await delivered();}
+  history();if(settle)await delivered();
+  key('f','KeyF');key('g');key('x');key('2');key('Enter');
+  undo.resolve();await delivered();
+  assert.deepEqual(restored,['back','front']);assert.deepEqual(errors,[]);
+  assert.deepEqual(position('front'),[2,0,1]);assert.deepEqual(position(),[0,0,0]);
+  assert.deepEqual(app.controls.target.toArray(),[0,0,1]);assert.deepEqual(selection(),['front']);
+  assert.equal(app.editor.edits.state().undoCount,2);assert.equal(app.editor.edits.state().redoCount,0);
+  await app.editor.edits.undo();assert.deepEqual(position('front'),[0,0,1]);assert.deepEqual(selection(),['front']);
+ });
+
+ test('an empty Shift-click preserves both refusal and valid re-selection, settled='+settle,async t=>{
+  const {app,commit,click,history,key,selection,position}=await afterFirstMove(t);
+  const rejected=assert.rejects(app.editor.select(['missing']),/absent scene item/);
+  if(settle){commit.resolve();await rejected;}
+  history(true);click(60,120,true);
+  if(settle)await delivered();
+  key('f','KeyF');key('g');key('x');key('2');key('Enter');
+  commit.resolve();await rejected;await delivered();
+  assert.deepEqual(selection(),['back']);assert.deepEqual(position(),[3,0,0]);
+  assert.equal(app.editor.edits.state().undoCount,3);
+  await app.editor.select(['back']);click(60,120,true);
+  key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(position(),[5,0,0]);assert.equal(app.editor.edits.state().undoCount,4);
+  await app.editor.edits.undo();assert.deepEqual(position(),[3,0,0]);
+ });
+}
+
+test('a click before any confirmed draw cannot redirect the following move to the previous selection',async t=>{
+ const {reply,key,click,position,selection,app,draw}=interactivePage(t,{drawn:false});
+ key('Escape');reply.resolve();await delivered();
+ click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+ assert.deepEqual(position(),[0,0,0]);assert.equal(app.editor.edits.state().undoCount,2);
+ draw();click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+ assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[2,0,1]);
+});
 
 for(const replacement of [false,true]){
  test('empty Redo cannot validate a rejected selection, replacement='+replacement,async t=>{
@@ -449,7 +514,9 @@ for(const timing of ['settled','delayed','immediate']){
   reply.resolve();await delivered();
   assert.deepEqual(errors,[]);
   assert.deepEqual(app.controls.target.toArray(),[3,0,0]);
-  assert.deepEqual(selection(),['back']);assert.equal(x(),5);
+  // Before the first move is drawn this point is empty. The same point
+  // hits Back once the move, framing and zoom have reached the canvas.
+  assert.deepEqual(selection(),timing==='immediate'?[]:['back']);assert.equal(x(),timing==='immediate'?3:5);
   assert.deepEqual(calls.find(c=>c.name==='scene.pick').camera,visible);
   assert.ok(Math.abs(app.camera.position.z-Math.sqrt(3)/2/Math.sin(20*Math.PI/180)*1.12/1.2**3)<1e-10);
   await app.editor.edits.undo();assert.equal(x(),3);
@@ -534,6 +601,41 @@ for(const delayed of [false,true]){
  });
 }
 
+test('a later additive miss cannot resurrect a refusal retired by two queued Undo steps',async t=>{
+ const undo=Promise.withResolvers(),{app,reply,key,click,history,position}=interactivePage(t,{undo});
+ key('Escape');reply.resolve();await delivered();
+ await app.editor.select(['front']);await assert.rejects(app.editor.select(['missing']),/absent scene item/);
+ history();history();click(60,120,true);key('g');key('x');key('2');key('Enter');
+ undo.resolve();await delivered();
+ assert.deepEqual(position('front'),[2,0,1]);assert.deepEqual(position(),[0,0,0]);
+});
+
+test('a stale click cannot pass through a removed foreground object or hit a new one',()=>{
+ const f=fixture();
+ try{
+  const objects=f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}));
+  assert.equal(pick(f,{pickScene:{objects:[objects[0]]}}).pickedId,'back');
+  f.hidden.add('front');
+  assert.throws(()=>pick(f,{pickScene:{objects}}),/no longer available/);
+  assert.deepEqual(f.scene.selection.ids,['back']);
+ }finally{f.dispose();}
+});
+
+test('a delayed pick uses the drawn world transform without editing the live hierarchy',()=>{
+ const f=fixture();
+ try{
+  const root=f.scene.find('front').object,parent=new THREE.Group();parent.add(root);
+  const objects=f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}));
+  parent.position.x=3;parent.scale.set(2,1,1);parent.updateMatrixWorld(true);
+  const live=root.matrixWorld.clone(),pickScene={objects};
+  assert.equal(pick(f,{pickScene}).pickedId,'front');
+  assert.deepEqual(root.matrixWorld,live);assert.equal(parent.position.x,3);
+  assert.equal(pick(f).pickedId,'back');
+  root.raycast=()=>{throw Error('query failed');};
+  assert.throws(()=>pick(f,{pickScene}),/query failed/);assert.deepEqual(root.matrixWorld,live);
+  assert.deepEqual(f.scene.selection.ids,['back']);
+ }finally{f.dispose();}
+});
 function pick(f,patch={}){assert.equal(typeof f.authoring.commands['scene.pick'],'function','worker must pick actual registered geometry inside foreground admission');return f.authoring.commands['scene.pick']({...f.input,...patch},ctx);}
 test('foreground picking selects the nearest actual visible root and updates canonical selection',()=>{
  const f=fixture();try{assert.deepEqual(pick(f).ui.selection,{ids:['front'],activeId:'front'});f.hidden.add('front');assert.deepEqual(pick(f).ui.selection,{ids:['back'],activeId:'back'});f.hidden.clear();f.scene.find('front').object.visible=false;assert.equal(pick(f).ui.selection.activeId,'back');}finally{f.dispose();}

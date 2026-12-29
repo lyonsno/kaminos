@@ -31,7 +31,7 @@ async function fixture(t,{holdFrame=null,onFirstDraw,frameResult,retire=()=>true
 test('page bridge transfers once, observes actual initialization/progress, and sends camera/viewport time without RAF settings replay',async t=>{
  const f=await fixture(t);await f.page.start();await f.step();
  assert.equal(f.page.read().phase,'active');assert.equal(f.frames.length,1);
- assert.deepEqual(f.frames[0],{now:12,timeOrigin:1000,viewport:{width:32,height:24,pixelRatio:2},camera:{value:1}});
+ assert.deepEqual(f.frames[0],{now:12,timeOrigin:1000,viewport:{width:32,height:24,pixelRatio:2},camera:{value:1},needPickObjects:true});
  assert.equal(Object.hasOwn(f.frames[0],'flameControls'),false);assert.equal(f.progress.length,1);
  assert.equal(f.surfaces[0].ui.surfaces.volume.active,true);
  await f.page.start();assert.equal(f.page.read().initializations,1);
@@ -156,6 +156,31 @@ test('Retry GPU resumes the same worker only after confirmed replacement',async 
  await f.page.retire();
 });
 
+test('a confirmed view keeps its visible transforms until another draw changes them',async t=>{
+ const canvas=new EventTarget();canvas.getBoundingClientRect=()=>({left:0,top:0,width:32,height:24});
+ const draw=x=>({result:{sceneDrawn:true,pickObjects:[{id:'cube',world:new THREE.Matrix4().makeTranslation(x,0,0).toArray()}]}});
+ let reply=draw(0),input;
+ const f=await fixture(t,{frameResult:()=>reply});
+ const listener=installSceneWorkerPointerSelection({canvases:{scene:canvas},page:f.page,pick:async value=>{input=value;}});
+ t.after(()=>listener.dispose());
+ async function release(){
+  await f.step();
+  for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(Object.assign(new Event(type),{clientX:16,clientY:12,button:0,pointerId:1}));
+  return input?.pickScene?.objects;
+ }
+ await f.page.start();
+ const original=await release();assert.deepEqual(original,draw(0).result.pickObjects);
+ reply={result:{sceneDrawn:false,pickObjects:draw(1).result.pickObjects}};
+ assert.deepEqual(await release(),original);
+ f.setX(8);reply={result:{sceneDrawn:true}};
+ assert.deepEqual(await release(),original);assert.equal(input.camera.value,8);
+ reply=draw(3);assert.deepEqual(await release(),draw(3).result.pickObjects);
+ assert.deepEqual(original,draw(0).result.pickObjects);
+ f.page.holdFrames();f.page.resumeFrames();await release();
+ assert.equal(f.frames.at(-1).needPickObjects,true);
+ await f.page.retire();
+});
+
 // Exercise the actual release listener while frame and input cameras diverge.
 function clickCamera(t,page){
  const canvas=new EventTarget();
@@ -187,6 +212,57 @@ test('picking follows the camera of completed draws across skipped frames and ho
  f.setX(9);await f.step();assert.deepEqual(click(),{value:9});
  assert.deepEqual(captured,{value:7});
  f.page.holdFrames();f.page.resumeFrames();assert.equal(click(),null);
+ await f.page.retire();
+});
+
+for(const operation of ['scene.applyDocument','scene.loadFile','scene.openSaved']){
+ for(const saved of [false,true]){
+  test(operation+' requires a new draw even without camera metadata, saved='+saved,async t=>{
+   const held=gate(),f=await fixture(t,{holdFrame:held,frameResult:()=>({result:{sceneDrawn:true}}),commandsOverride:{
+    [operation]:()=>({applied:true,ui:{document:{},...(saved?{camera:{value:7}}:{})}}),
+    'scene.save':()=>({ui:{document:{}}})
+   }});
+   const click=clickCamera(t,f.page);
+   await f.page.start();held.resolve();await f.step();
+   assert.deepEqual(click(),{value:1});
+   await f.page.request('scene.save').completion;assert.deepEqual(click(),{value:1});
+   f.setX(7);
+   await f.page.request(operation).completion;
+   assert.equal(click(),null);
+   await f.step();assert.deepEqual(click(),{value:7});
+   await f.page.retire();
+  });
+ }
+}
+
+test('a foreground edit updates the visible poses only if it drew the scene',async t=>{
+ let sceneDrawn=false;
+ const drawn=[{id:'box',world:new THREE.Matrix4().toArray()}],moved=[{id:'box',world:new THREE.Matrix4().makeTranslation(3,0,0).toArray()}];
+ const f=await fixture(t,{frameResult:()=>({result:{sceneDrawn:true,pickObjects:drawn}}),commandsOverride:{
+  edit:()=>({foregroundReceipt:{result:{sceneDrawn,pickObjects:moved}}})
+ }});
+ await f.page.start();await f.step();f.setX(7);
+ await f.page.request('edit').completion;
+ const original=f.page.readDrawnView();assert.deepEqual(original.pickScene.objects,drawn);
+ sceneDrawn=true;await f.page.request('edit').completion;
+ assert.deepEqual(f.page.readDrawnView().pickScene.objects,moved);
+ assert.deepEqual(f.page.readDrawnView().camera,{value:1});
+ assert.deepEqual(original.pickScene.objects,drawn);
+ await f.page.retire();
+});
+
+test('replacement discards a pick awaiting dispatch and an old outstanding draw',async t=>{
+ const held=gate(),f=await fixture(t,{holdFrame:held,frameResult:()=>({result:{sceneDrawn:true}}),commandsOverride:{
+  'scene.applyDocument':()=>({applied:true,ui:{document:{}}})
+ }});
+ await f.page.start();await f.step();
+ const replacement=f.page.request('scene.applyDocument').completion;
+ held.resolve();await replacement;
+ assert.equal(clickCamera(t,f.page)(),null);
+ await f.step();const view=f.page.readDrawnView();
+ assert.deepEqual(view.camera,{value:1});
+ await f.page.request('scene.applyDocument').completion;
+ assert.throws(()=>f.page.request('scene.pick',view),/clicked scene was replaced/);
  await f.page.retire();
 });
 

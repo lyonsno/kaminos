@@ -1,6 +1,7 @@
 import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createSceneRenderResources} from './scene-render-resources.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
+import {drawnPickObjects} from './scene-worker-picking.mjs';
 import {createSceneWorkerView} from './scene-worker-view.mjs';
 import {createOffscreenVolumeSurface} from './volume-runtime-surface.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
@@ -51,7 +52,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   let shared=null,renderResources=null,view=null,sceneResources=null,volume=null,appHost=null,frames=null,mutations=null,image=null,mesh=null,assets=null;
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
   let acquireDevice,createHost,createVolume,recovery,playback=null;
-  let retiring=false,held=false,recoveredUi=null;
+  let retiring=false,held=false,recoveredUi=null,pickObjects;
   let appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
   const surfaceState={active:false,transparent:false};
   const viewport=()=>appliedViewport;
@@ -168,7 +169,20 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(typeof sceneFrames?.runForegroundFrame!=='function'||typeof sceneFrames?.setForegroundServiceActive!=='function')throw Error('scene worker requires the actual ordinary scene frame runtime');
     if(typeof sceneResources.applyFrameInputs!=='function')throw Error('scene worker requires the actual frame input consumer');
     ctx.report({phase:'Preparing simulation resources'});
-    createHost=()=>createAppGpuHost({sharedGpu:shared,host:sceneFrames,kit,frameOwner:()=>frames});
+    // The foreground service can draw after either a frame request or an
+    // edit. Capture in that same synchronous scope, before another edit runs.
+    const host={
+     setForegroundServiceActive:value=>sceneFrames.setForegroundServiceActive(value),
+     runForegroundFrame(run){
+      const result=sceneFrames.runForegroundFrame(run);
+      if(!result.sceneDrawn||!sceneResources.ordinary?.workingScene)return result;
+      const next=drawnPickObjects(sceneResources.ordinary,pickObjects);
+      if(next===pickObjects&&!result.needPickObjects)return result;
+      pickObjects=next;
+      return {...result,pickObjects};
+     }
+    };
+    createHost=()=>createAppGpuHost({sharedGpu:shared,host,kit,frameOwner:()=>frames});
     appHost=createHost();
     createVolume=()=> (services.createVolume??api.createKaminosVolumePrototype)({...sceneResources.volumeOptions,
      THREE,camera:objects.camera,getControls:()=>appliedControls,
@@ -204,7 +218,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      if(!Number.isFinite(input.now)||!Number.isFinite(input.timeOrigin))throw Error('frame clock requires finite now and timeOrigin');
      local={...input,now:input.now+input.timeOrigin-(services.timeOrigin??performance.timeOrigin)};
     }
-    const result=frames.frame(local,ctx);return {...result,ui:runtimeUi()};
+    const result=frames.frame(local,ctx);
+    return {...result,ui:runtimeUi(),...(input.needPickObjects?{needPickObjects:true}:{})};
    },
    async requestFrame(input,ctx,draw){
     current();const receipt=await frames.requestFrame(input,ctx,draw);
