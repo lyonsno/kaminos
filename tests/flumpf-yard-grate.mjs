@@ -136,3 +136,71 @@ test('a trailing grain caught inside newly deposited ash cannot fall through its
   assert.equal(f.patchCount('floor'),0);
   assert.ok(Math.abs(f.footprints[0].occupied().filter(c=>c.y>.2).reduce((n,c)=>n+c.volume,0)-.0000135)<1e-12);
 });
+
+test('runoff on a folded triangle meets the intervening shelf before it can reach the hidden rim',()=>{
+  const ramp=[0,.12,0, 0,.02,.1, .1,.02,.1];
+  const f=rain([...ramp,...plate(-.04,.07,.2,.14,.04)]);
+  f.emit({x:.033,y:.2,z:.066,volume:1.5e-6,closed:2e-7});
+  for(let i=0;i<100&&f.active();i++){
+    f.advance(1/30);
+    for(const p of f.parcels)if(p.x>-.04 && p.x<.16 && p.z>.07 && p.z<.21)
+      assert.ok(p.y>=.04-1e-7,'runoff went through the shelf at '+p.y);
+  }
+  assert.equal(f.active(),false);
+  const shelf=f.footprints[0].occupied().filter(c=>Math.abs(c.y-.04)<1e-7);
+  assert.ok(Math.abs(shelf.reduce((v,c)=>v+c.volume,0)-1.5e-6)<1e-12);
+  assert.ok(Math.abs(shelf.reduce((v,c)=>v+c.closed,0)-2e-7)<1e-12);
+});
+
+test('an unrelated high plate over a glide stays dry when the packet came in below it',()=>{
+  const ramp=[0,.12,0, 0,.02,.1, .1,.02,.1];
+  const f=rain([...ramp,...plate(-.04,.07,.2,.14,.04),...plate(-.04,0,.2,.2,.25)]);
+  f.emit({x:.033,y:.16,z:.066,volume:1.5e-6});
+  drain(f);
+  const held=f.footprints[0].occupied();
+  assert.ok(held.every(c=>c.y<.2));
+  assert.ok(held.some(c=>Math.abs(c.y-.04)<1e-7));
+});
+
+test('runoff through a narrow slot cannot fill straight through the opposite bank',()=>{
+  const f=rain([...banks.slice(0,-18),...plate(0,0,.105,.175,.249)]);
+  for(let n=0;n<2;n++){
+    f.emit({x:.05,y:.35,z:.079,volume:1.5e-6});
+    drain(f);
+    assert.equal(f.column(.05,.085).y,.25);
+  }
+  const s=f.footprints[0];
+  // Inspect before any runoff recontacts the banks from above.
+  assert.ok(s.count>0 && s.occupied().every(c=>c.y<.25));
+  for(const [block] of s.takeDirtyBlocks(true)){
+    const {positions,indices}=s.coatingTriangles(block);
+    for(const i of indices)if(positions[3*i+2]>Math.fround(.083)+1e-9 || positions[3*i+2]<Math.fround(.076)-1e-9)
+      assert.ok(positions[3*i+1]<=.25+1e-9);
+  }
+  for(let n=0;n<2;n++){
+    f.emit({x:.05,y:.35,z:.079,volume:1.5e-6});
+    drain(f);
+    assert.equal(f.column(.05,.085).y,.25);
+  }
+  assert.ok(Math.abs(f.volume()-6e-6)<1e-14);
+});
+
+test('an underflowing share cannot poison volume or lose closed space',()=>{
+  const f=rain();
+  f.emit({x:.035,y:.3,z:.049,volume:4*Number.MIN_VALUE,closed:Number.MIN_VALUE});
+  drain(f);
+  assert.equal(f.volume(),5*Number.MIN_VALUE);
+  const held=f.footprints[0].occupied();
+  assert.equal(held.reduce((n,c)=>n+c.volume,0),4*Number.MIN_VALUE);
+  assert.equal(held.reduce((n,c)=>n+c.closed,0),Number.MIN_VALUE);
+});
+
+test('a single level triangle spills over its open edge after the centre fills',()=>{
+  const f=rain([0,.08,0, 0,.08,.03, .03,.08,.03]);
+  for(let i=0;i<12;i++)f.emit({x:.01,y:.14,z:.02,volume:1.5e-6,closed:3e-7});
+  drain(f);
+  const stock=f.footprints[0].occupied();
+  assert.ok(stock.length>0 && f.patchCount('floor')>0);
+  assert.ok(stock.every(c=>c.thickness<.03));
+  assert.ok(Math.abs(f.volume()-12*1.8e-6)<1e-14);
+});

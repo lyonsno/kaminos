@@ -560,7 +560,7 @@ export function grateSurface(grid,index,poreFraction){
         // the same full pile. Only an actual shelf can arrest this leg.
         if(source.sky && source.thickness>0 && !face.stable)return;
         const s=a.y-planeY(face,a),t=b.y-planeY(face,b);
-        if(s<=1e-10 || t>=-1e-10)return;
+        if(Math.abs(s)<=1e-10 || Math.abs(t)<=1e-10 || s*t>=0)return;
         const u=s/(s-t);
         // At a common ridge the path can just graze both triangles.
         // Require a sign change inside this face, not on its extension.
@@ -626,9 +626,98 @@ export function grateSurface(grid,index,poreFraction){
   };
 }
 
+// Clip away just the part of a receiving triangle that grows into another
+// skin. Real overhangs with clearance for the local layer remain available.
+function freeBase(index,f,tri,depth) {
+  let pieces=[tri],clearance=Infinity;
+  for(const cover of index.near(tri)){
+    if(cover===f)continue;
+    const gap=p=>planeY(cover,p)-p.y;
+    if(!tri.some(v=>gap(v)>1e-9))continue;
+    const [a,b,c]=cover.points;
+    const planes=[p=>-cross(a,b,p),p=>-cross(b,c,p),p=>-cross(c,a,p),gap];
+    if(planes.some(d=>!tri.some(p=>d(p)>0)))continue;
+    const next=[];
+    for(const polygon of pieces){
+      let inside=polygon;
+      const outside=[];
+      for(const dist of planes){
+        if(!inside.some(p=>dist(p)>0)){inside=null;break;}
+        if(inside.every(p=>dist(p)>=0))continue;
+        outside.push(clip(inside,p=>-dist(p)));
+        inside=clip(inside,dist);
+        if(inside.length<3){inside=null;break;}
+      }
+      if(inside){
+        const h=Math.min(...inside.map(gap));
+        if(h<depth){next.push(...outside);continue;}
+        clearance=Math.min(clearance,h);
+      }
+      next.push(polygon);
+    }
+    pieces=next;
+    if(!pieces.length)break;
+  }
+  return {pieces,clearance};
+}
+
+// When momentum points into a rising wall, run along its contour instead
+// of driving up the wall when a forward exit exists. Keep the original
+// bearing through seams so successive folds cannot turn into a loop.
+function contourExit(face,p,dir){
+  let best=1e-9,result;
+  for(let k=0;k<3;k++){
+    const a=face.points[k],b=face.points[(k+1)%3];
+    if((a.y-p.y)*(b.y-p.y)>0 || a.y===b.y || (b.x-a.x)*dir.z<=(b.z-a.z)*dir.x)continue;
+    const level=lerp(a,b,(p.y-a.y)/(b.y-a.y));
+    const low=a.y<b.y ? a:b;
+    const run=Math.hypot(level.x-p.x,level.z-p.z);
+    const end=lerp(level,low,Math.min(1,ashRepose*run/Math.max(1e-10,p.y-low.y)));
+    const d=dot(dir,p,end);
+    if(d>best){
+      best=d;
+      result={end,side:k};
+    }
+  }
+  return result;
+}
+
+function triangleExit(face,p,dir){
+  let distance=Infinity,side;
+  for(let k=0;k<3;k++){
+    const a=face.points[k],b=face.points[(k+1)%3];
+    const speed=(b.x-a.x)*dir.z-(b.z-a.z)*dir.x;
+    if(speed<=0)continue;
+    const d=-cross(a,b,p)/speed;
+    if(d<distance){side=k;distance=Math.max(0,d);}
+  }
+  const end={x:p.x+dir.x*distance,z:p.z+dir.z*distance};
+  end.y=planeY(face,end);
+  if(end.y>p.y+ashRepose*distance+1e-9)return contourExit(face,p,dir)??{end,side};
+  return {end,side};
+}
+
+function firstCrossing(index,a,b){
+  let first=null;
+  along(index,a,b,(face,lo,hi)=>{
+    const s=a.y-planeY(face,a),t=b.y-planeY(face,b);
+    if(Math.abs(s)<=1e-10 || Math.abs(t)<=1e-10 || s*t>=0)return;
+    const u=s/(s-t);
+    if(u<lo-1e-10 || u>hi+1e-10 || (first && u>=first.u))return;
+    first={...lerp(a,b,u),face,u};
+  });
+  return first;
+}
+
 // A reset drops the live coat and keeps the immutable casting in receiver space.
 const yardIndices=new WeakMap();
 export function yardGrateSurface(receiver,poreFraction){
-  if(!yardIndices.has(receiver))yardIndices.set(receiver,grateIndex(receiver,'faces'));
+  if(!yardIndices.has(receiver)){
+    const index=grateIndex(receiver,'faces');
+    index.freeBase=(face,tri,depth)=>freeBase(index,face,tri,depth);
+    index.exit=triangleExit;
+    index.crossing=(a,b)=>firstCrossing(index,a,b);
+    yardIndices.set(receiver,index);
+  }
   return meshCoating(receiver,yardIndices.get(receiver),poreFraction);
 }

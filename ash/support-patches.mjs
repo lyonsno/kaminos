@@ -430,21 +430,33 @@ export function createFlumpf({
 
   function splitImpact(hit,parcel) {
     const {surface,cell,x,z}=hit;
-    const parts=surface.impactShares?.(cell,x,z);
-    return parts?.map(({cell,weight,region})=>({
-      hit:{support:'footprint',surface,cell,x,z,region,y:hit.y},
-      parcel:{volume:parcel.volume*weight,closed:(parcel.closed??0)*weight,floorLevel:parcel.floorLevel},
-    }));
+    const parts=surface.impactShares?.(cell,x,z,parcel);
+    if(!parts)return;
+    // Give rounding residue to the largest share. A positive parent can
+    // have children too small to represent, even after a valid split.
+    let bulk=parcel.volume,space=parcel.closed??0;
+    const pieces=[];
+    parts.sort((a,b)=>a.weight-b.weight);
+    for(const part of parts){
+      const {cell,weight,region}=part,last=part===parts.at(-1);
+      const volume=last ? bulk : Math.min(bulk,parcel.volume*weight);
+      if(!volume)continue;
+      const closed=volume===bulk ? space : Math.min(space,(parcel.closed??0)*weight);
+      pieces.push({hit:{support:'footprint',surface,cell,x,z,region,y:hit.y},
+        parcel:{volume,closed,floorLevel:parcel.floorLevel}});
+      bulk-=volume;space-=closed;
+    }
+    return pieces;
   }
 
   function landOnFootprint(hit, parcel, capacity) {
     const {surface,cell,x,z}=hit;
     const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity,hit.region);
-    const ratio=(parcel.closed??0)/parcel.volume;
-    settledVolume += retained*(1+ratio);
+    const closed=parcel.closed??0,stored=closed*(retained/parcel.volume);
+    settledVolume += retained+stored;
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,excess*ratio,hit.y,hit.region);
+      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region);
     }
     return retained;
   }
@@ -492,10 +504,10 @@ export function createFlumpf({
       if(target.shed)footprintShedVolume+=parcel.volume;
       pending.push({
         x:target.x, z:target.z, y:y - 1e-7,
-        vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
+        vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,dir:target.dir,
       });
     } else if (target.destination || next.i !== undefined) {
-      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z,y}, parcel});
+      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z,y,region:target.region}, parcel});
     } else {
       const exitX = next.x - cell.x, exitZ = next.z - cell.z;
       footprintShedVolume += parcel.volume;
