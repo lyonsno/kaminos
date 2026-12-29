@@ -9,7 +9,7 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
  // Capture input immediately on the source pose. Escape, numeric motion and
  // confirmation may arrive while the worker is still constructing the copy.
  function duplicate({id}={}){
-  if(gesture||settlement)throw Error('Finish the current placement');
+  if(gesture||settlement||tools.waiting())throw Error('Finish the current placement');
   const source=row();
   if(!source||(id!=null&&source.id!==id)||!readUi().objects.some(object=>object.id===source.id))throw Error('Select one object to duplicate');
   duplicating=true;
@@ -55,14 +55,11 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   domainGuide:()=>{const ui=readUi(),guide=ui?.domainGuide;return guide?.visible?{...guide,selected:ui.selection?.ids.includes(guide.id)}:null;},
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});
- // Use the ordinary placement interpreter once the selected row has a pose.
- function startFromChoice([first,...keys]){
-  if(first.key.toLowerCase()==='d')duplicate();
-  else if(!tools.start({g:'translate',r:'rotate',s:'scale'}[first.key.toLowerCase()]))return;
-  for(const key of keys){
-   if(!gesture)break;
-   tools.modalKey(key);
-  }
+ function startAfterChoice(key,confirm){
+  return tools.waitForPose(()=>{
+   if(key==='d')duplicate();
+   else tools.start({g:'translate',r:'rotate',s:'scale'}[key]);
+  },confirm);
  }
- return {duplicate,startFromChoice,active:()=>!!gesture,settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
+ return {duplicate,startAfterChoice,active:()=>!!gesture||tools.capturing(),settled:()=>settlement,sync(){if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);tools.draw();},dispose:tools.dispose};
 }

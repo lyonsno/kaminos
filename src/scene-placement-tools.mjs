@@ -37,7 +37,7 @@ export function installScenePlacementTools({
   overlay.setAttribute('aria-hidden', 'true');
   viewport.append(overlay, hud);
 
-  let modal = null;
+  let modal = null, waiting = null, replaying = false;
   let continuous = null;
   let field = null;
   const fieldScrubbers = new WeakMap();
@@ -86,7 +86,42 @@ export function installScenePlacementTools({
     caster.setFromCamera(new Vector2(2 * (point.x - rect.left) / rect.width - 1, 1 - 2 * (point.y - rect.top) / rect.height), camera);
     return caster.ray;
   }
+  // While a worker choice is in flight, capture placement input through
+  // the same viewport, keyboard and cancellation paths as a live transform.
+  const capturing = () => !!waiting && !waiting.committed;
+  function waitForPose(start, confirm) {
+    const pending = { anchor:lastPointer, inputs:[], confirm };
+    waiting = pending;
+    return {
+      accept() {
+        if (waiting !== pending) return;
+        waiting = null;
+        const current = lastPointer;
+        try {
+          replaying = true;
+          lastPointer = pending.anchor;
+          start();
+          for (const input of pending.inputs) {
+            if (!modal) break;
+            if (input.key !== undefined) modalKey(input);
+            else {
+              lastPointer = { x: input.clientX, y: input.clientY };
+              modalPointer(input);
+            }
+          }
+          if (modal && pending.committed) finish(true);
+        } finally { replaying = false; lastPointer = current; }
+        if (modal && !modal.awaitViewportEntry) lockModalPointer();
+      },
+      cancel() { if (waiting === pending) waiting = null; },
+    };
+  }
   function finish(commit = true) {
+    if (capturing()) {
+      if (commit) { waiting.committed = true; waiting.confirm(); }
+      else waiting = null;
+      return true;
+    }
     if (!edits.state().active && !gizmoEditing) return false;
     const completed=modal?.completed;
     const prior = modal?.prior || gizmoPrior;
@@ -110,7 +145,7 @@ export function installScenePlacementTools({
   function start(operation,completed=null) {
     // viewHeld() names another actor holding the viewport camera; a transform
     // started now would measure against a camera that is about to be restored.
-    if (!allowed() || busy(modal ? edits.state().active?.id : undefined) || viewHeld() || !selected()) return false;
+    if (waiting || !allowed() || busy(modal ? edits.state().active?.id : undefined) || viewHeld() || !selected()) return false;
     if (field) finish(true);
     if (!modal) {
       if (!begin(selected(), 'Transform')) return false;
@@ -133,6 +168,8 @@ export function installScenePlacementTools({
     return true;
   }
   function lockModalPointer() {
+    // Only a gesture that is still live after replay needs pointer lock.
+    if (replaying) return;
     continuous=beginContinuousPointer(viewport,lastPointer,{move:({x,y,event})=>{
       if(!modal)return;lastPointer={x,y};modal.snap=event.ctrlKey;modal.precise=event.shiftKey;
       try{preview();}catch(error){finish(false);hud.textContent=error.message;}
@@ -265,19 +302,10 @@ export function installScenePlacementTools({
   listen(document,'pointermove', event => {
     if(continuous?.locked)return;
     lastPointer = { x: event.clientX, y: event.clientY };
-    if (modal) {
-      modal.snap = event.ctrlKey;
-      modal.precise = event.shiftKey;
-      if (modal.awaitViewportEntry) {
-        if (pointerInViewport(lastPointer)) {
-          modal.anchor = { ...lastPointer };
-          modal.awaitViewportEntry = false;
-          lockModalPointer();
-        }
-      } else {
-        try { preview(); } catch (error) { finish(false); hud.textContent = error.message; }
-      }
-    }
+    if (capturing()) {
+      const {clientX,clientY,ctrlKey,shiftKey} = event;
+      waiting.inputs.push({clientX,clientY,ctrlKey,shiftKey});
+    } else if (modal) modalPointer(event);
     if (field?.drag) {
       const delta = (event.clientX - field.startX) * (event.shiftKey ? .1 : 1) * field.step;
       field.input.value = String(field.startValue + delta);
@@ -291,7 +319,7 @@ export function installScenePlacementTools({
     if (viewport.contains(event.target)) return;
     const release = interruptedOutlinePress(event);
     if (release) outlinePress = {pointerId:event.pointerId, release};
-    if (modal) finish(false);
+    if (modal || capturing()) finish(false);
   }, true);
   for (const type of ['pointerup','pointercancel']) listen(document,type,event=>{
     if (!outlinePress || outlinePress.pointerId !== event.pointerId) return;
@@ -301,12 +329,25 @@ export function installScenePlacementTools({
   }, true);
   listen(viewport,'pointerdown', event => {
     pointerOrigin = { target: event.target, pointerId: event.pointerId, prior: priorControls() };
-    if (!modal) return;
+    if (!modal && !capturing()) return;
     steal(event); suppressClick = true; finish(event.button !== 2);
   }, true);
   for (const type of ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) listen(viewport,type, event => {
-    if (modal || suppressClick) { steal(event); if (type === 'click' || type === 'contextmenu') suppressClick = false; }
+    if (modal || capturing() || suppressClick) { steal(event); if (type === 'click' || type === 'contextmenu') suppressClick = false; }
   }, true);
+  function modalPointer(event) {
+    modal.snap = event.ctrlKey;
+    modal.precise = event.shiftKey;
+    if (modal.awaitViewportEntry) {
+      if (pointerInViewport(lastPointer)) {
+        modal.anchor = { ...lastPointer };
+        modal.awaitViewportEntry = false;
+        lockModalPointer();
+      }
+    } else {
+      try { preview(); } catch (error) { finish(false); hud.textContent = error.message; }
+    }
+  }
   function modalKey(event) {
     const key = event.key.toLowerCase();
     if (placementEdits && (event.metaKey || event.ctrlKey) && key === 'z') return;
@@ -343,6 +384,15 @@ export function installScenePlacementTools({
       return;
     }
     if (isText(event.target)) return;
+    if (capturing()) {
+      steal(event);
+      if (event.key === 'Escape' || event.key === 'Enter') finish(event.key === 'Enter');
+      else {
+        const {key,shiftKey,ctrlKey,metaKey} = event;
+        waiting.inputs.push({key,shiftKey,ctrlKey,metaKey});
+      }
+      return;
+    }
     if(placementEdits && !modal && (event.ctrlKey||event.metaKey))return;
     if (modal) { steal(event); modalKey(event); return; }
     // Selecting an object from the scene list leaves focus on the document
@@ -366,8 +416,13 @@ export function installScenePlacementTools({
     if (key === 'f' || event.code === 'NumpadDecimal') { steal(event); frameSelected(); draw(); return; }
     if (['g', 'r', 's'].includes(key)) { steal(event); start({ g: 'translate', r: 'rotate', s: 'scale' }[key]); }
   }, true);
-  listen(document,'keyup', event => { if (modal && ['Control', 'Shift'].includes(event.key)) { modal.snap = event.ctrlKey; modal.precise = event.shiftKey; try { preview(); } catch (error) { finish(false); hud.textContent = error.message; } } }, true);
-  listen(window,'blur', () => { if (edits.state().active) finish(false); });
+  listen(document,'keyup', event => {
+    const {key,shiftKey,ctrlKey,metaKey} = event;
+    if (key !== 'Control' && key !== 'Shift') return;
+    if (capturing()) waiting.inputs.push({key,shiftKey,ctrlKey,metaKey});
+    else if (modal) modalKey(event);
+  }, true);
+  listen(window,'blur', () => { if (capturing() || edits.state().active) finish(false); });
 
   function fieldInput(input) {
     if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) return;
@@ -401,7 +456,7 @@ export function installScenePlacementTools({
     statusResizeObserver.observe(statusBar);cleanup.push(()=>statusResizeObserver.disconnect());
   }
   return {
-    edits, state, start, finish, selectionChanged, draw, modalKey,
+    edits, state, start, finish, selectionChanged, draw, waitForPose, waiting:()=>!!waiting, capturing,
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},
     addHistoryScope: scope => historyScopes.push(scope),

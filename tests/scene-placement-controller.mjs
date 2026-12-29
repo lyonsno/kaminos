@@ -418,14 +418,15 @@ function outlineRow(id,list,selectObject){
  return row;
 }
 
-test('a transform typed before the outliner reply uses only the accepted choice',async()=>{
- const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
- const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
- for(const action of ['move','duplicate','undo','escape','reject','blur','dispose']){
+for(const action of ['move','duplicate','undo','viewport','viewportCopy','right','outside','escape','reject','blur','dispose',
+ 'thenMove','thenCopy','directCopy','releasedSnap','shortMove','heldSnap']){
+ test('placement before an outliner reply uses the accepted choice: '+action,async()=>{
+  const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');
+  const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
   const viewport=new Element(),document=new Element(),window=new Element(),camera=new PerspectiveCamera(50,1,.1,50);
   const node=()=>Object.assign(new Element(),{appendChild(child){this.append(child);},replaceChildren(){this.children=[];},remove(){}});
   camera.position.z=10;document.body=document.activeElement=node();document.createElement=document.createElementNS=node;
-  const list=node();document.getElementById=id=>id==='scene-object-list'?list:id.startsWith('transform-inspector-')?node():null;
+  const list=node();document.getElementById=id=>id==='viewport'?viewport:id==='scene-object-list'?list:id.startsWith('transform-inspector-')?node():null;
   document.querySelectorAll=()=>[];
   Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
   const pose=x=>({position:[x,0,0],rotation:[0,0,0],scale:[1,1,1]});
@@ -442,18 +443,39 @@ test('a transform typed before the outliner reply uses only the accepted choice'
   try{
    editor.render(ui);
    const cube=list.children.find(row=>row.dataset.sceneObjectId==='cube');
+   let locks=0;
+   viewport.requestPointerLock=()=>{locks++;};
+   emit(document,'pointermove',{clientX:900,clientY:20});
    emit(cube,'click');
    await new Promise(resolve=>setImmediate(resolve));
-   const key=(key,shiftKey=false,metaKey=false)=>{
-    const input={key,shiftKey,metaKey,target:document.body};
+   const key=(key,shiftKey=false,metaKey=false,ctrlKey=false)=>{
+    const input={key,shiftKey,metaKey,ctrlKey,target:document.body};
     if(!emit(window,'keydown',input).defaultPrevented)emit(document,'keydown',input);
    };
-   if(action==='duplicate')key('D',true);else key('g');
-   key('x');key('3');
-   if(action==='escape')key('Escape');
+   const copying=action==='duplicate'||action==='viewportCopy';
+   if(copying)key('D',true);else key('g');
+   key('x');
+   const distance=action==='releasedSnap'?0.26:['shortMove','heldSnap'].includes(action)?0.04:3;
+   for(const digit of String(distance))key(digit);
+   if(distance<1){
+    key('Control',false,false,true);
+    if(action!=='heldSnap')emit(document,'keyup',{key:'Control',ctrlKey:false,shiftKey:false});
+   }
+   let consumed;
+   if(['viewport','viewportCopy','right','outside'].includes(action)){
+    viewport.contains=target=>target===viewport;
+    if(action!=='outside')emit(document,'pointermove',{clientX:340,clientY:120,ctrlKey:false,shiftKey:false});
+    const target=action==='outside'?cube:viewport;
+    const input={button:action==='right'?2:0,target,pointerId:1};
+    consumed=[window,document,target].some(node=>emit(node,'pointerdown',input).defaultPrevented);
+   }else if(action==='escape')key('Escape');
    else if(action==='blur')emit(window,'blur');
    else if(action==='dispose')editor.dispose();
-   else key('Enter');
+   else key('Enter',false,false,action==='heldSnap');
+   if(action==='thenMove'||action==='reject')key('g');
+   if(action==='thenCopy')key('D',true);
+   if(action==='directCopy')assert.throws(()=>placement.duplicate(),/Finish/);
+   await new Promise(resolve=>setImmediate(resolve));
    if(action==='undo')key('z',false,true);
    const early=calls.slice();
    if(action==='reject')reply.reject(Error('Row removed'));
@@ -461,18 +483,20 @@ test('a transform typed before the outliner reply uses only the accepted choice'
    await new Promise(resolve=>setImmediate(resolve));await placement.settled();
    assert.deepEqual(early,[],action+' must not start on the light');
    assert.deepEqual(errors,action==='reject'?['Row removed']:[]);
+   assert.equal(locks,0,'a completed gesture must not request pointer lock on reply');
+   if(consumed!==undefined)assert.equal(consumed,action!=='outside','a pending viewport gesture must not become a pick');
    if(action==='undo'){
     assert.deepEqual(calls.map(c=>c.phase??c.name),['begin','preview','commit','scene.undo']);
-   }else if(action==='move'||action==='duplicate'){
-    assert.equal(calls[0].name,action==='move'?'scene.placement':'scene.duplicate');
+   }else if(!['escape','reject','blur','outside','right','dispose'].includes(action)){
+    assert.equal(calls[0].name,copying?'scene.duplicate':'scene.placement');
     assert.equal(calls[0].id,'cube');assert.deepEqual(calls[0].before,pose(0));
-    assert.equal(calls.at(-2).id,action==='move'?'cube':'copy');
-    assert.equal(calls.at(-2).pose.position[0],3);
+    assert.equal(calls.at(-2).id,copying?'copy':'cube');
+    assert.equal(calls.at(-2).pose.position[0],action==='heldSnap'?0:distance);
     assert.equal(calls.at(-1).phase,'commit');
    }else assert.deepEqual(calls,[],action);
   }finally{editor.dispose();placement.dispose();}
- }
-});
+ });
+}
 
 test('an outliner press spanning the worker reply after Escape or Enter selects once',async()=>{
  const {installWorkerPlacement}=await import('../src/scene-worker-placement-page.mjs');

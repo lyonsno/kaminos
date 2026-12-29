@@ -15,7 +15,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
  let pendingChoice=null,confirmedChoice=null;
  const call=async(name,input,{gesture=false,readOnly=false}={})=>{
-  // Enter can confirm a queued transform before the choice has returned.
+  // A transform can be confirmed before the choice has returned.
   // Later commands (including Undo) follow that start and its settlement.
   if(confirmedChoice)await confirmedChoice.done;
   if(closed)throw Error('Scene editor is closed');
@@ -72,15 +72,14 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
       if(row.kind==='object'&&!readUi()?.objects?.some(object=>object.id===id))return;
       return {id,extend};
      });
-     const choice={keys:[]};
+     const choice={};
      pendingChoice=choice;
      choice.done=run(async()=>{
       try{
        const result=await request;
-       if(result&&!closed&&choice.keys.length&&(choice===pendingChoice||choice.confirmed)){
-        readPlacement().startFromChoice(choice.keys);
-       }
+       if(result&&!closed&&(choice===pendingChoice||choice.confirmed))choice.placement?.accept();
       }finally{
+       choice.placement?.cancel();
        if(choice===pendingChoice)pendingChoice=null;
        if(choice===confirmedChoice)confirmedChoice=null;
       }
@@ -148,27 +147,21 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
  const duplicate=async input=>input?.interactive===true?readPlacement().duplicate(input):call('scene.duplicate',input??{});
  const selection=Object.freeze({duplicate:input=>run(()=>duplicate(input)),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
- // A transform needs the pose from the accepted selection. Keep its keys
- // together through the reply, including an early axis, amount and Enter.
- listen(window,'blur',()=>{pendingChoice=null;});
- listen(window,'pointerdown',()=>{if(pendingChoice)pendingChoice.keys.length=0;},true);
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
-  if(pendingChoice){
-   const {key,shiftKey,ctrlKey,metaKey,altKey}=event;
-   const keys=pendingChoice.keys;
+  if((pendingChoice||confirmedChoice)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+   const key=event.key.toLowerCase();
    const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
-   const start=!ctrlKey&&!metaKey&&!altKey&&((scope&&['g','r','s'].includes(key.toLowerCase()))||(shiftKey&&key.toLowerCase()==='d'));
-   if(keys.length||start){
+   if((scope&&['g','r','s'].includes(key))||(event.shiftKey&&key==='d')){
     event.preventDefault();event.stopImmediatePropagation();
-    if(key==='Escape')keys.length=0;
-    else keys.push({key,shiftKey,ctrlKey,metaKey});
-    if(key==='Enter'){
-     pendingChoice.confirmed=true;
-     confirmedChoice=pendingChoice;
+    if(confirmedChoice)return;
+    const choice=pendingChoice;
+    choice.placement=readPlacement()?.startAfterChoice(key,()=>{
+     choice.confirmed=true;
+     confirmedChoice=choice;
      pendingChoice=null;
-    }
+    });
     return;
    }
   }
@@ -183,5 +176,5 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),
   async openSaved(choice){const result=await call('scene.openSaved',choice);window.history.replaceState(window.history.state,'',result.url);report('Loaded: '+result.filename);return {ok:true,...result};},select:ids=>call('scene.select',{ids,activeId:ids.at(-1)??null}),
   edits:Object.freeze({state:()=>({...readUi()?.history??{active:null,replaying:false,undoCount:0,redoCount:0},pending:pending+gesturePending}),subscribe:listener=>{historyListeners.add(listener);return()=>historyListeners.delete(listener);},undo:()=>run(()=>call('scene.undo')),redo:()=>run(()=>call('scene.redo'))}),
-  dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
+  dispose(){materialInspector?.dispose();fireInspector?.dispose();closed=true;pendingChoice?.placement?.cancel();confirmedChoice?.placement?.cancel();for(const stop of stops)stop();if(window.saveScene===saveScene)window.saveScene=previous.saveScene;if(window.saveSceneAs===saveSceneAs)window.saveSceneAs=previous.saveSceneAs;if(window.kaminosSelection===selection)window.kaminosSelection=previous.selection;}});
 }
