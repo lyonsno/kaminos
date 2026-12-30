@@ -1,6 +1,7 @@
 import {shape,pose,drives,joints,size,restQ,sternum,thorax,abdomen} from './body.mjs';
 import {layout,pathLength,polygon,vec,add,dot} from './links.mjs';
 import {task} from './task.mjs';
+import {chestDrives,drivesFor,chestSettings,recoilModel,recoil} from './chest.mjs';
 import {inertia,integrate} from './dynamics.mjs';
 
 const base=layout(restQ(),vec());
@@ -18,9 +19,15 @@ function fingerprint(value) {
 const identity={schema:'hector.state/02.1',backend:'cpu-f64',units:'L=M=g=1, seconds on playback',
   bodyHash:fingerprint({shape,joints,drives,thorax,abdomen,sternum}),taskHash:fingerprint(task)};
 const clip=(x,min,max)=>Math.max(min,Math.min(max,x));
-const cableRest=drives.map(t=>t.l0??pathLength(reference,t.path).length);
+const areas={lung:baseArea,wall:polygon(reference,recoilModel.cage).area};
+function bodyIdentity(chest){
+  if(chest===undefined)return identity;
+  return {...identity,schema:'hector.state/03.1',
+    bodyHash:fingerprint({shape,joints,drives:chestDrives,thorax,abdomen,sternum,chest,recoilModel}),chest};
+}
+const cableRest=chestDrives.map(t=>t.l0??pathLength(reference,t.path).length);
 const jointList=Object.entries(joints);
-const commandIndex=new Map(drives.map((d,i)=>[d.name,i]));
+const commandIndex=new Map(chestDrives.map((d,i)=>[d.name,i]));
 
 export function updateGas(gas,area,seconds) {
   if(!(gas>0 && area>0)) throw Error('Invalid gas or area');
@@ -61,17 +68,17 @@ export function stored(length,rest,k,limit) {
   return .5*k*linear*linear+limit*(e-linear);
 }
 
-export function hold(stance) {
+export function hold(stance,chest) {
   // Inverse statics only on the initial diagnostic geometry. After that
   // these are constant cable excitations. Nothing tracks a world pose.
-  const q=pose(stance),g=layout(q,vec()),{f,com}=inertia(g,vec(),h);
+  const q=pose(stance),g=layout(q,vec(),chest?.contents),{f,com}=inertia(g,vec(),h);
   const front=stance==='low'?com.x/g.nodes.leftSlide.x:0;
   const t=stance==='high'?clip((com.x-shape.heel)/(shape.foot-2*shape.soleRadius),0,1):.34;
   for(const side of ['left','right']) {
     for(const [id,weight] of [['Heel',(1-front)*(1-t)],['Toe',(1-front)*t],['Palm',front*.5],['Tip',front*.5]])
       add(f,g.nodes[side+id].jy,weight*.5);
   }
-  const a=drives.map(()=>0);
+  const a=drivesFor({chest}).map(()=>0);
   for(let i=0;i<drives.length;i+=2) {
     const d=drives[i];if(!d.keys) break;
     const j=joints[d.keys.at(-1)],offset=q[j.index]-j.rest;
@@ -83,20 +90,21 @@ export function hold(stance) {
   return a;
 }
 
-export function create({stance='low',seed=1}={}) {
+export function create({stance='low',seed=1,chest}={}) {
+  if(chest!==undefined)chest=chestSettings(chest);
   if(!isSeed(seed)) throw Error('Expected a nonnegative integer seed');
-  const q=pose(stance),action=hold(stance),capacity=task.basal*task.reserveSeconds;
-  return {...identity,seed,rng:seed,stance,tick:0,q,v:q.map(()=>0),action,activation:action.slice(),
+  const q=pose(stance),action=hold(stance,chest),capacity=task.basal*task.reserveSeconds;
+  return {...bodyIdentity(chest),seed,rng:seed,stance,tick:0,q,v:q.map(()=>0),action,activation:action.slice(),
     dead:baseArea*task.deadSpace,gas:baseArea,flow:0,reserve:capacity/2,capacity,strength:1,
     phase:{dir:0,pending:0,volume:0,inspired:false},cycles:0,expired:0,fresh:0,work:0,effort:0,
     warmStarts:[],controller:null,adaptation:null,contacts:[],failure:null};
 }
 export function applyAction(s,edit) {
   const next=s.action.slice();
-  if (!edit || typeof edit!=='object'||(Array.isArray(edit)&&edit.length!==drives.length)) throw Error('Expected action vector or named patch');
+  if (!edit || typeof edit!=='object'||(Array.isArray(edit)&&edit.length!==next.length)) throw Error('Expected action vector or named patch');
   for(const [name,x] of Object.entries(edit)){
     const i=Array.isArray(edit)?Number(name):commandIndex.get(name);
-    if(i===undefined||!Number.isFinite(x)||x<0||x>1) throw Error('Invalid action '+name);
+    if(i===undefined||i>=next.length||!Number.isFinite(x)||x<0||x>1) throw Error('Invalid action '+name);
     next[i]=x;
   }
   s.action=next;
@@ -136,11 +144,12 @@ function dynamics(s,g,pulls) {
   const lung=polygon(nodes,thorax),belly=polygon(nodes,abdomen);
   force(lung.gradient,task.ambient*(s.gas/lung.area-1),task.ambient*s.gas/lung.area**2);
   force(belly.gradient,task.bulk*(1-belly.area/bellyArea),task.bulk/bellyArea);
+  if(s.chest)recoil(s.chest,nodes,lung,areas,force);
   for(const path of sternum) {
     const {length,gradient}=pathLength(nodes,path);
     force(gradient,-28*(length-pathLength(reference,path).length)-.18*dot(gradient,s.v),28,.18);
   }
-  for(const [i,t] of drives.entries()) {
+  for(const [i,t] of drivesFor(s).entries()) {
     const old=cableRest[i]*(1-t.shortening*s.activation[i]);
     const gap=s.action[i]-s.activation[i];
     s.activation[i]+=gap*(-Math.expm1(-dt/(gap>0?task.rise:task.fall)));
@@ -163,8 +172,8 @@ function dynamics(s,g,pulls) {
 
 function tick(s,pulls) {
   const before=s.work;
-  dynamics(s,layout(s.q,s.v),pulls);
-  const nodes=layout(s.q,s.v).nodes,lung=polygon(nodes,thorax);
+  dynamics(s,layout(s.q,s.v,s.chest?.contents),pulls);
+  const nodes=layout(s.q,s.v,s.chest?.contents).nodes,lung=polygon(nodes,thorax);
   polygon(nodes,abdomen);
   const next=updateGas(s.gas,lung.area,dt),exchange=next-s.gas;
   s.gas=next;s.flow=exchange/dt;
@@ -175,7 +184,8 @@ function tick(s,pulls) {
   s.strength=clip(s.strength+(s.reserve>0?1:-1)*dt*(1-task.minimumStrength),task.minimumStrength,1);
   s.tick++;
 }
-function dotActivation(a) {return a.reduce((sum,x)=>sum+x*x,0)/a.length;}
+// Keep the original unit cost per drive when two extra cables are present.
+function dotActivation(a) {return a.reduce((sum,x)=>sum+x*x,0)/drives.length;}
 export function step(s,ticks=1,pulls=null) {
   if(!Number.isSafeInteger(ticks)||ticks<0) throw Error('Expected whole physics ticks');
   if(s.failure) throw Error(s.failure.message);
@@ -185,22 +195,28 @@ export function step(s,ticks=1,pulls=null) {
 }
 
 export function inspect(s) {
-  const g=layout(s.q,s.v),lung=polygon(g.nodes,thorax),belly=polygon(g.nodes,abdomen);
+  const g=layout(s.q,s.v,s.chest?.contents),lung=polygon(g.nodes,thorax),belly=polygon(g.nodes,abdomen);
   const loads={leftFoot:0,rightFoot:0,leftHand:0,rightHand:0,other:0};
   for(const c of s.contacts) loads[c.pad??'other']+=c.normal/h;
   return {...snapshot(s),loads,com:inertia(g,s.v,h).com,pressure:s.gas/lung.area,area:lung.area,belly:belly.area,
     nodes:Object.fromEntries(Object.entries(g.nodes).map(([k,{x,y}])=>[k,{x,y}])),
-    cables:drives.map((t,i)=>{const {gradient,...c}=cable(s,g.nodes,t,i);return {...c,arms:Array.from(gradient,x=>-x)};})};
+    ...(s.chest?{respiration:{...recoil(s.chest,g.nodes,lung,areas),abdominalPressure:task.bulk*(1-belly.area/bellyArea),
+      cargo:g.cargo?{x:g.cargo.x,y:g.cargo.y}:null}}:{}),
+    cables:drivesFor(s).map((t,i)=>{const {gradient,...c}=cable(s,g.nodes,t,i);return {...c,arms:Array.from(gradient,x=>-x)};})};
 }
 export const snapshot=s=>structuredClone(s);
 export function restore(saved) {
-  for(const [key,value] of Object.entries(identity)) if(saved?.[key]!==value) throw Error('Snapshot identity mismatch');
+  const chest=saved?.chest===undefined?undefined:chestSettings(saved.chest);
+  if(chest&&Object.keys(saved.chest).length!==Object.keys(chest).length)throw Error('Incomplete chest settings');
+  const expected=bodyIdentity(chest);
+  for(const key of Object.keys(identity))if(saved?.[key]!==expected[key])throw Error('Snapshot identity mismatch');
+  const count=drivesFor(saved).length;
   const finite=(a,n,min=-Infinity,max=Infinity)=>Array.isArray(a)&&a.length===n&&
     Array.from(a).every(x=>Number.isFinite(x)&&x>=min&&x<=max);
   const p=saved.phase;
   if (!isSeed(saved.seed)||saved.rng!==saved.seed||!Number.isFinite(saved.strength)||
-      !finite(saved.q,size)||!finite(saved.v,size)||!finite(saved.activation,32,0,1)||
-      !finite(saved.action,32,0,1)||!Number.isSafeInteger(saved.tick)||saved.tick<0||
+      !finite(saved.q,size)||!finite(saved.v,size)||!finite(saved.activation,count,0,1)||
+      !finite(saved.action,count,0,1)||!Number.isSafeInteger(saved.tick)||saved.tick<0||
       !p||![-1,0,1].includes(p.dir)||typeof p.inspired!=='boolean'||
       !finite([p.volume,p.pending,saved.expired,saved.fresh,saved.work,saved.effort,saved.reserve],7,0)||
       !Number.isFinite(saved.flow)||!(saved.gas>0&&Number.isFinite(saved.gas))||
@@ -212,7 +228,7 @@ export function restore(saved) {
         ![c.normal,c.tangent,c.slip].every(Number.isFinite))||
       saved.adaptation!==null||saved.controller!==null||!Array.isArray(saved.warmStarts)||saved.warmStarts.length)
     throw Error('Invalid diagnostic snapshot state');
-  const nodes=layout(saved.q,saved.v).nodes;
+  const nodes=layout(saved.q,saved.v,chest?.contents).nodes;
   polygon(nodes,thorax);polygon(nodes,abdomen);
   return structuredClone(saved);
 }

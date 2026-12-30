@@ -4,6 +4,7 @@ import {shape,drives,joints,index,pose,sideNames} from './body.mjs';
 import {layout,vec,add} from './links.mjs';
 import {inertia} from './dynamics.mjs';
 import {task} from './task.mjs';
+import {chestDrives} from './chest.mjs';
 const clamp=(v,l=0,h=1)=>Math.min(h,Math.max(l,v));
 const smooth=t=>clamp(t)**2*(3-2*clamp(t));
 const mix=(a,b,t)=>a+(b-a)*t;
@@ -33,8 +34,8 @@ function stride(t,period,duty,reach,clearance,phase) {
 
 // Inverse statics of a desired geometry. The ankle and wrist loads below
 // are estimates used only to choose commands. Actual loads come from contact.
-function balance(q,limbs) {
-  const g=layout(q,vec()),{f,com}=inertia(g,vec(),0);
+function balance(q,limbs,chest) {
+  const g=layout(q,vec(),chest?.contents),{f,com}=inertia(g,vec(),0);
   const sum=limbs.reduce((a,[,w])=>a+w,0);
   for(const [side,w] of limbs) {
     const z=w/(sum||1),foot=side.endsWith('Foot'),key=side.replace(/Foot|Hand/,'');
@@ -62,7 +63,9 @@ function balance(q,limbs) {
 // the changing pose. Only the excitation vector reaches the stepper.
 function rise(s,miss,brisk) {
   const back=.345,crouch=.645,tilt=.22,shift=miss?.83:.58,stand=1.35;
-  const pre=.07,center=miss?.03:.047;
+  // The loaded rise is a separate calibration. Shift the intended foot
+  // placement by .004 L during transfer only. Adjacent settings can topple.
+  const pre=.07,center=miss?.03:s.chest&&brisk?.051:.047;
   const t=s.tick/task.hz,start=shift+stand+.35;
   if(t>=start)return travel(s,false,start,true,brisk);
   const a=smooth(t/shift),b=smooth((t-shift)/stand),q=pose('low'),high=pose('high');
@@ -84,10 +87,10 @@ function rise(s,miss,brisk) {
       }
       leg(q,side,dx,0,flat);
     }
-    if(t>=shift)dx=inertia(layout(q,vec()),vec(),0).com.x-center;
+    if(t>=shift)dx=inertia(layout(q,vec(),s.chest?.contents),vec(),0).com.x-center;
   }
-  const front=clamp((inertia(layout(q,vec()),vec(),0).com.x-dx-.01)/.8);
-  const action=balance(q,sideNames.flatMap(key=>[[key+'Foot',1-front],[key+'Hand',front]]));
+  const front=clamp((inertia(layout(q,vec(),s.chest?.contents),vec(),0).com.x-dx-.01)/.8);
+  const action=balance(q,sideNames.flatMap(key=>[[key+'Foot',1-front],[key+'Hand',front]]),s.chest);
   action[30]=t%1<.5?1:0;
   return action;
 }
@@ -101,7 +104,7 @@ function travel(s,low,start=.45,up=false,brisk=false) {
   // Lean into the next step through the hips and counter rotation at
   // the loaded ankle. The two contacts can still slip or lift freely.
   const pitch=s.q[2]-pi/2;
-  const vx=inertia(layout(s.q,s.v),s.v,0).com.vx*shape.timeScale;
+  const vx=inertia(layout(s.q,s.v,s.chest?.contents),s.v,0).com.vx*shape.timeScale;
   const adj=low?0:clamp(.58*pitch+.25*(vx-v*a),-.3,.3);
   const flat=low?0:clamp(pitch+.1*s.v[2],-.12,.12);
   const limbs=[];
@@ -117,7 +120,7 @@ function travel(s,low,start=.45,up=false,brisk=false) {
       limbs.push([key+'Hand',mix(1,w,a)*.47]);
     }
   }
-  const result=balance(q,limbs),cycle=low?.8:1;
+  const result=balance(q,limbs,s.chest),cycle=low?.8:1;
   result[30]=t%cycle<cycle/2?1:0;
   if(low) {
     result[28]=result[30];
@@ -128,7 +131,27 @@ function travel(s,low,start=.45,up=false,brisk=false) {
 }
 
 export const trials={rise:'Rise & walk',crawl:'Crawl',miss:'Topple',stroll:'Stroll',walk:'Walk from high'};
+const breaths={ribs:'Chest only',dome:'Diaphragm only',together:'Chest + diaphragm'};
+export const trialsFor=chest=>chest?{...breaths,...trials}:trials;
+export const startsHigh=trial=>trial==='walk'||Object.hasOwn(breaths,trial);
+
+// The high diagnostic posture keeps the original constant support commands.
+// Only the three named breathing commands cycle. The free body can still fall.
 export function command(s,trial) {
+  if(s.chest&&Object.hasOwn(breaths,trial)){
+    const on=s.tick%task.hz<task.hz/2;
+    const a=s.action.slice();
+    a[30]=on&&trial!=='ribs'?.65:0;
+    a[32]=on&&trial!=='dome'?.8:0;
+    a[33]=on&&trial!=='dome'?.65:0;
+    return a;
+  }
+  const a=locomotion(s,trial);
+  // Leave the additional chest muscles uncommanded in all locomotion trials.
+  if(s.chest)while(a.length<chestDrives.length)a.push(0);
+  return a;
+}
+function locomotion(s,trial){
   switch(trial) {
     case 'miss': case 'rise': case 'stroll': return rise(s,trial==='miss',trial==='rise');
     case 'walk': case 'crawl': return travel(s,trial==='crawl');

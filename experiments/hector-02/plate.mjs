@@ -1,4 +1,5 @@
-import {abdomen,thorax,shape,drives} from './body.mjs';
+import {abdomen,thorax,shape} from './body.mjs';
+import {drivesFor} from './chest.mjs';
 import {task} from './task.mjs';
 
 const cream='#fff1d0',cyan='#57ead8',pink='#ff8c87',gold='#ffc268';
@@ -55,7 +56,7 @@ export function section(s,width,height,last=null,seconds=0) {
     const point=p=>[left+span/2+(p.x-x)*unit,floor-p.y*unit];
     const nodes=Object.fromEntries(Object.entries(body.nodes).map(([k,p])=>[k,point(p)]));
     return {left,span,floor,unit,point,nodes,body,lane:i===0&&s.reference?'A':'B',
-      strands:drives.map((d,j)=>strand(nodes,d,j,unit))};
+      strands:drivesFor(body).map((d,j)=>strand(nodes,d,j,unit))};
   });
   return {width,height,panes,unit,x};
 }
@@ -197,6 +198,12 @@ export function paint(c,view,tracks,{mode,choice,hover,part,focusedDrive}) {
       loop(ps,g,ink,6);line([...ps,ps[0]],edge,2);
     }
     cavity(abdomen,'#f3ad5b','#85452d',gold);
+    if(body.chest?.contents){
+      const {cargo,abdominalPressure}=body.respiration;
+      const center=pt(cargo),r=.13*u*Math.sqrt(body.chest.contents);
+      dot(center,r+2+Math.max(0,abdominalPressure)*.65,'#00000000','#ffe6b0',1.2);
+      dot(center,r,'#703823',ink,1.4);
+    }
     cavity(thorax,'#277073','#113140',cyan);
     // The reservoir is clipped to the actual thorax. It encodes available
     // reserve, which can stay empty despite a nonzero instantaneous flow.
@@ -232,9 +239,9 @@ export function paint(c,view,tracks,{mode,choice,hover,part,focusedDrive}) {
       const diaphragm=name==='diaphragm';
       const {slack,tension}=body.cables[i],act=body.activation[i],health=body.strength;
       const extent=1-Math.exp(-tension*(i>=26?4:1.4));
-      const col=diaphragm?pink:tint(name);
-      const r=(diaphragm?3:1.1)+u*.032*act*health;
-      c.save();c.globalAlpha=marked?1:matches(name,choice)?(mode==='drive'||diaphragm?.95:.58):.09;
+      const col=diaphragm?pink:name==='neckLift'?'#c1a2ff':name==='ribBrace'?'#89ffc2':tint(name);
+      const r=(diaphragm?3:i>=32?2.5:1.1)+u*.032*act*health;
+      c.save();c.globalAlpha=marked?1:matches(name,choice)?(mode==='drive'||diaphragm||i>=32?.95:.58):.09;
       const strand=[];
       for(let j=0;j<points.length;j++){
         if(j&&slack){
@@ -243,7 +250,7 @@ export function paint(c,view,tracks,{mode,choice,hover,part,focusedDrive}) {
         }
         strand.push(points[j]);
       }
-      if(marked||diaphragm)line(strand,ink,r+4);
+      if(marked||diaphragm||i>=32)line(strand,ink,r+4);
       line(strand,'#7e9290',r);
       c.globalAlpha*=health*(.42+extent*.58);
       line(strand,col,r);

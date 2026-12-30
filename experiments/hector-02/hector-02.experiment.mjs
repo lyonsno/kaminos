@@ -1,14 +1,12 @@
 import {CanvasTexture,DoubleSide,LinearFilter,Mesh,MeshBasicMaterial,PlaneGeometry,SRGBColorSpace,Raycaster,Vector2,Vector3} from '../../lib/three.core.js';
 import {diagnostic} from './diagnostic.mjs';
-import {drives} from './body.mjs';
+import {drivesFor} from './chest.mjs';
 import {task} from './task.mjs';
 import {paint,pick,section} from './plate.mjs';
 import {instruments} from './panel.mjs';
 
-const parked=new WeakMap();
-const ids=drives.map(d=>d.name);
 const defaults={mode:'hand',side:'both',drive:null,pin:false,inspect:false,tools:false};
-function settings(current,patch){
+function settings(current,patch,ids){
   const t={...current,...patch};
   if(!['hand','drive'].includes(t.mode)||!['left','right','both'].includes(t.side)||
     ![t.pin,t.inspect,t.tools].every(v=>typeof v==='boolean')||
@@ -16,22 +14,26 @@ function settings(current,patch){
   return t;
 }
 
-export default {
-  id:'hector-02',title:'Hector 02 · Will he stand up?',
-  async create({host,inputs,record}) {
+export function hectorExperiment(version){
+  const id='hector-'+version,label='Hector '+version,loaded=version==='03';
+  const parked=new WeakMap(),ids=drivesFor({chest:loaded}).map(d=>d.name);
+  return {id,title:label+(loaded?' · Opposing breaths':' · Will he stand up?'),create};
+
+  async function create({host,inputs,record}) {
+    if(!loaded&&inputs.chest!==undefined)throw Error('Chest settings require Hector 03');
     const {document}=host.controls,win=document.defaultView;
     const retained=!Object.keys(inputs).length&&parked.get(document);
-    const trial=retained?.trial||diagnostic(inputs);
-    let tool=settings(defaults,retained?.tool??inputs.tool);
+    const trial=retained?.trial||diagnostic(loaded&&inputs.chest===undefined?{...inputs,chest:{}}:inputs);
+    let tool=settings(defaults,retained?.tool??inputs.tool,ids);
     const session=await host.scene.open(),canvas=document.createElement('canvas');
     const ctx=canvas.getContext('2d',{alpha:false}),map=new CanvasTexture(canvas);
     map.colorSpace=SRGBColorSpace;map.generateMipmaps=false;map.minFilter=LinearFilter;
     const mesh=new Mesh(new PlaneGeometry(1,1),new MeshBasicMaterial({map,side:DoubleSide,toneMapped:false}));
-    mesh.name='Hector 02';mesh.position.y=8;
+    mesh.name=label;mesh.position.y=8;
     const viewCanvas=host.scene.renderer().domElement;
     const {camera}=host.scene.rendering(),ray=new Raycaster();
     const info=document.getElementById('info-bar');
-    const checkInfo=()=>info?.toggleAttribute('data-hector-idle',/^(No asset loaded|Selected: Hector 02|Hector 02)$/.test(info.textContent.trim()));
+    const checkInfo=()=>info?.toggleAttribute('data-hector-idle',/^(No asset loaded|Selected: Hector 0[23]|Hector 0[23])$/.test(info.textContent.trim()));
     const status=new MutationObserver(checkInfo);
     if(info){status.observe(info,{childList:true,subtree:true,characterData:true});checkInfo();}
     let asset,stop,ui,resize,seat,elapsed=0,skipFrame=true,editing=false,disposed=false;
@@ -124,7 +126,7 @@ export default {
     function failure(error){
       if(!trial.read().failure)throw error;
       draw();
-      record({kind:'hector-02.failure',phase:'failed',target:asset.id,effective:state.failure});
+      record({kind:id+'.failure',phase:'failed',target:asset.id,effective:state.failure});
     }
     function select(input){
       if(input&&(!['A','B'].includes(input.lane)||(input.lane==='A'&&!state.reference)||
@@ -146,7 +148,7 @@ export default {
         else if(name==='zoom')zoom(typeof input==='number'?input:input.factor,input?.anchor);
         else if(name==='select')select(input);
         else if(name==='tool'){
-          tool=settings(tool,input);
+          tool=settings(tool,input,ids);
           if(tool.drive&&tool.mode==='drive')select({lane:'B',drive:tool.drive});
         }else{
           if(drag&&!['hold','release','step','rate','play'].includes(name))finish(false);
@@ -159,8 +161,8 @@ export default {
       if(['fresh','reset','sandbox','replay','fork','loadRun','restore'].includes(name))fit();
       draw();
       const {tick,playing,automatic,action,mark,stance,demo,sandbox,held,rate}=state;
-      record({kind:'hector-02.'+name,phase:'applied',target:asset.id,requested:input,
-        effective:{tick,playing,automatic,action,mark,stance,demo,sandbox,held,rate,fork:!!state.reference,tool:{...tool},part}});
+      record({kind:id+'.'+name,phase:'applied',target:asset.id,requested:input,
+        effective:{bodyHash:state.bodyHash,chest:state.chest,tick,playing,automatic,action,mark,stance,demo,sandbox,held,rate,fork:!!state.reference,tool:{...tool},part}});
       return name==='snapshot'?result:state;
     }
     function finish(pin) {
@@ -223,7 +225,7 @@ export default {
       await session.dispose();
     }
     try{
-      asset=await session.attach(mesh,{owned:true,metadata:{type:'experiment',label:mesh.name,source:'experiment:hector-02'}});
+      asset=await session.attach(mesh,{owned:true,metadata:{type:'experiment',label:mesh.name,source:'experiment:'+id}});
       fit();draw();
       seat=host.controls.components.register(asset.id,{
         target:()=>null,inspect:()=>({part}),
@@ -262,5 +264,6 @@ export default {
         ui=instruments({controls:host.controls,asset,root,invoke,initial:state});
         draw();
       }};
-  },
-};
+  }
+}
+export default hectorExperiment('02');

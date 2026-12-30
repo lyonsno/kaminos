@@ -1,6 +1,6 @@
 import {create,applyAction,restore,step,inspect} from './cpu.mjs';
-import {drives} from './body.mjs';
-import {command,trials} from './feasibility.mjs';
+import {drivesFor,chestSettings} from './chest.mjs';
+import {command,trialsFor,startsHigh} from './feasibility.mjs';
 import {task} from './task.mjs';
 
 // Open-loop commands for the feasibility sandbox only. Never training inputs.
@@ -20,21 +20,21 @@ function bool(value) {
   if(typeof value!=='boolean') throw Error('Expected a boolean switch');
   return value;
 }
-function plan(input) {
-  if(!Object.hasOwn(trials,input?.trial)||typeof input.trial!=='string'||Object.keys(input).length!==1)
+function plan(input,chest) {
+  if(!Object.hasOwn(trialsFor(chest),input?.trial)||typeof input.trial!=='string'||Object.keys(input).length!==1)
     throw Error('Expected one named sandbox trial');
   const sandbox=input.trial;
-  return {...fresh({stance:sandbox==='walk'?'high':'low',automatic:false}),sandbox};
+  return {...fresh({stance:startsHigh(sandbox)?'high':'low',automatic:false,chest}),sandbox};
 }
-function fresh({stance='low',seed=1,automatic=true}={}) {
-  const body=create({stance,seed});
+function fresh({stance='low',seed=1,automatic=true,chest}={}) {
+  const body=create({stance,seed,chest});
   return {body,automatic:bool(automatic),demo:false,sandbox:null,program:body.action.slice(),
     overrides:{},pulls:[],held:null};
 }
 const nodes=new Set(Object.keys(inspect(create()).nodes));
-function hand(input) {
+function hand(input,body) {
   if(typeof input?.drive==='string') {
-    if(!drives.some(d=>d.name===input.drive)||!Number.isFinite(input.value)||input.value<0||input.value>1)
+    if(!drivesFor(body).some(d=>d.name===input.drive)||!Number.isFinite(input.value)||input.value<0||input.value>1)
       throw Error('Invalid action for held drive');
     return {drive:input.drive,value:input.value};
   }
@@ -48,13 +48,13 @@ function compose(t) {
   if(t.held?.drive) applyAction(t.body,{[t.held.drive]:t.held.value});
 }
 function resume({body,automatic,demo,overrides,sandbox=null,program=body.action,pulls=[],held=null}) {
-  if(sandbox!==null&&(typeof sandbox!=='string'||!Object.hasOwn(trials,sandbox)||demo||
-     body.stance!==(sandbox==='walk'?'high':'low'))) throw Error('Invalid sandbox state');
+  if(sandbox!==null&&(typeof sandbox!=='string'||!Object.hasOwn(trialsFor(body.chest),sandbox)||demo||
+     body.stance!==(startsHigh(sandbox)?'high':'low'))) throw Error('Invalid sandbox state');
   const copy=restore(body);
   if(!Array.isArray(program)||!Array.isArray(pulls)||Array.isArray(overrides)) throw Error('Invalid program');
   applyAction(copy,program);
   const t={body:copy,sandbox,automatic:bool(automatic),demo:bool(demo),program:copy.action,
-    overrides:structuredClone(overrides),pulls:pulls.map(hand),held:held===null?null:hand(held)};
+    overrides:structuredClone(overrides),pulls:pulls.map(p=>hand(p,copy)),held:held===null?null:hand(held,copy)};
   if(t.pulls.some(p=>!p.node)||new Set(t.pulls.map(p=>p.node)).size!==pulls.length) throw Error('Invalid pinned pull');
   compose(t);
   if(t.body.action.some((v,i)=>v!==body.action[i])) throw Error('Snapshot commands disagree');
@@ -68,7 +68,7 @@ function edit(t,name,input) {
   switch(name) {
     case 'applyAction': {
       applyAction({action:t.program},input); // Validate the entire edit before changing a pin.
-      Object.assign(t.overrides,Array.isArray(input)?Object.fromEntries(drives.map((d,i)=>[d.name,input[i]])):input);
+      Object.assign(t.overrides,Array.isArray(input)?Object.fromEntries(drivesFor(t.body).map((d,i)=>[d.name,input[i]])):input);
       break;
     }
     case 'automatic':
@@ -76,7 +76,7 @@ function edit(t,name,input) {
       delete t.overrides.diaphragm;
       t.program[30]=input?pace(t.body.tick):0;
       break;
-    case 'hold':t.held=hand(input);break;
+    case 'hold':t.held=hand(input,t.body);break;
     case 'release':
       if(input?.pin!==undefined && bool(input.pin)&&t.held) {
         if(t.held.drive)t.overrides[t.held.drive]=t.held.value;
@@ -187,8 +187,13 @@ function speed(value) {
   return value;
 }
 export function diagnostic(inputs={}) {
-  let trial=lane(fresh(inputs)),reference=null,mark=null,playing=bool(inputs.playing??true),failure=null;
+  const chest=inputs.chest===undefined?undefined:chestSettings(inputs.chest);
+  let trial=lane(fresh({...inputs,chest})),reference=null,mark=null,playing=bool(inputs.playing??true),failure=null;
   let rate=speed(inputs.rate??1);
+  const bodyHash=trial.state.body.bodyHash;
+  function checkBody(state){
+    if(state?.body?.bodyHash!==bodyHash)throw Error('Different Hector body or chest settings');
+  }
   function inspectTrial({state:t}) {
     return {...inspect(t.body),sandbox:t.sandbox,automatic:t.automatic,demo:t.demo,
       overrides:{...t.overrides},pulls:structuredClone(t.pulls),held:structuredClone(t.held)};
@@ -229,7 +234,7 @@ export function diagnostic(inputs={}) {
         mark=save(trial.state);return save(mark);
       case 'restore':
         if(!input&&!mark)throw Error('Take a snapshot first');
-        {const t=resume(input??mark);edit(t,'release');start(t);playing=false;break;}
+        {checkBody(input??mark);const t=resume(input??mark);edit(t,'release');start(t);playing=false;break;}
       case 'fork':
         if(failure)throw Error(failure.message);
         reference=structuredClone(trial);playing=false;break;
@@ -247,21 +252,25 @@ export function diagnostic(inputs={}) {
         return {schema:'hector.interaction/1',...tape(trial),tick:at(trial),rate,reference:reference&&tape(reference)};
       case 'loadRun': {
         if(input?.schema!=='hector.interaction/1')throw Error('Unknown run schema');
+        checkBody(input.origin);
+        if(input.reference)checkBody(input.reference.origin);
         const next=load(input,input.tick),a=input.reference&&load(input.reference,input.tick);
         if(a&&a.start!==next.start)throw Error('Mismatched fork origin');
         rate=speed(input.rate);trial=next;reference=a;playing=false;failure=null;break;
       }
       case 'fresh': {
         const {body,sandbox,demo,automatic}=trial.origin;
-        start(sandbox?plan({trial:sandbox}):{...fresh({stance:body.stance,seed:body.seed,automatic}),demo});
+        start(sandbox?plan({trial:sandbox},chest):{...fresh({stance:body.stance,seed:body.seed,automatic,chest}),demo});
         break;
       }
-      case 'reset':start(fresh(input??inputs));break;
-      case 'sandbox':start(plan(input));break;
+      case 'reset':
+        if(input&&Object.hasOwn(input,'chest'))throw Error('Chest settings belong to the initial body');
+        start(fresh({...(input??inputs),chest}));break;
+      case 'sandbox':start(plan(input,chest));break;
       case 'replay': {
         if(input!==undefined&&(!Number.isInteger(input?.tick)||input.tick<0||input.tick>endTick||
             typeof (input.fork??false)!=='boolean'))throw Error('Expected a replay tick from 0 to '+endTick);
-        start({...fresh({stance:'high',automatic:false}),demo:true});
+        start({...fresh({stance:'high',automatic:false,chest}),demo:true});
         if(input) {
           playing=false;advanceBoth(input.tick,false);
           if(input.fork)invoke('fork');
@@ -274,7 +283,7 @@ export function diagnostic(inputs={}) {
   }
   if(inputs.sandbox!==undefined) {
     if(['cue','stance','automatic','seed'].some(k=>inputs[k]!==undefined))throw Error('Conflicting sandbox inputs');
-    trial=lane(plan(inputs.sandbox));
+    trial=lane(plan(inputs.sandbox,chest));
   }
   if(inputs.cue!==undefined)invoke('replay',inputs.cue);
   if(inputs.run!==undefined)invoke('loadRun',inputs.run);

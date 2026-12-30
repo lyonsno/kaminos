@@ -1,6 +1,6 @@
 import {mountPlaybackControls} from '../../src/playback-controls.mjs';
-import {drives} from './body.mjs';
-import {trials} from './feasibility.mjs';
+import {chestDrives,drivesFor} from './chest.mjs';
+import {trialsFor} from './feasibility.mjs';
 import {lift,plant} from './diagnostic.mjs';
 import {task} from './task.mjs';
 import {styles} from './style.mjs';
@@ -9,9 +9,8 @@ const f=n=>n.toFixed(3);
 const percent=n=>Math.round(n*100)+'%';
 const names={H:'Head',N:'Neck',B:'Belly',P:'Pelvis',V:'Lower belly',D0:'Hip',M:'Diaphragm'};
 const label=id=>names[id]??id.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase());
-const number=id=>drives.findIndex(d=>d.name===id);
+const number=id=>chestDrives.findIndex(d=>d.name===id);
 const pins=b=>[...Object.keys(b.overrides),...b.pulls.map(p=>p.node)];
-const title=part=>part?label(part.drive??part.node):'Hector 02';
 function details(b,part) {
   if(part?.drive) {
     const i=number(part.drive),c=b.cables[i];
@@ -27,7 +26,10 @@ function numbers(b) {
     '\nReserve '+percent(b.reserve/b.capacity)+'   Strength '+percent(b.strength)+'\nBreaths '+b.cycles+
     '   Work '+f(b.work)+'\nEffort '+f(b.effort)+'   COM '+f(b.com.x)+', '+f(b.com.y)+
     '\nFeet L '+f(b.loads.leftFoot)+'   R '+f(b.loads.rightFoot)+
-    '\nHands L '+f(b.loads.leftHand)+'   R '+f(b.loads.rightHand);
+    '\nHands L '+f(b.loads.leftHand)+'   R '+f(b.loads.rightHand)+
+    (b.chest?'\nAbdominal pressure '+f(b.respiration.abdominalPressure)+
+      '\nRecoil   Lung '+f(b.respiration.lungRecoil)+'   Wall '+f(b.respiration.wallRecoil)+
+      '\nContents '+percent(b.chest.contents)+'   Lung k '+b.chest.lung+'   Wall k '+b.chest.wall:'');
 }
 function graph(node,points) {
   const c=node.getContext('2d'),w=node.width,h=node.height;
@@ -50,7 +52,7 @@ export function driveTable(fields,summary,hint,call){
   for(const [i,{input}] of fields.entries()){
     input.oninput=()=>{
       if(readOnly){input.value=value(i);return;}
-      if(input.value!==''&&input.validity.valid)call('applyAction',{[drives[i].name]:Number(input.value)/100});
+      if(input.value!==''&&input.validity.valid)call('applyAction',{[drivesFor(body)[i].name]:Number(input.value)/100});
     };
     input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
     input.onblur=()=>{input.value=value(i);};
@@ -58,8 +60,9 @@ export function driveTable(fields,summary,hint,call){
   return s=>{
     readOnly=!!s.reference&&s.part?.lane==='A';
     body=readOnly?s.reference:s;
+    const drives=drivesFor(body);
     const prefix=s.reference?readOnly?'A · ':'B · ':'';
-    summary.textContent=prefix+'32 drives and tensions'+(readOnly?' · read-only':'');
+    summary.textContent=prefix+drives.length+' drives and tensions'+(readOnly?' · read-only':'');
     hint.textContent=readOnly?'Original commands and tensions in Mg. Select B to edit.':
       'Drag a name or type a percentage to pin a command. The last column shows tension in Mg. Remove pins on the stage.';
     for(const [i,{input,output,row}] of fields.entries()){
@@ -74,12 +77,14 @@ export function driveTable(fields,summary,hint,call){
 
 export function instruments({controls,asset,invoke,initial,root}) {
   const {document:doc,installNumberDrag}=controls;
+  const drives=drivesFor(initial),trials=trialsFor(initial.chest),version=initial.chest?'03':'02';
+  const title=part=>part?label(part.drive??part.node):'Hector '+version;
   const make=tag=>doc.createElement(tag);
   const panel=make('section'),stage=make('div'),style=make('style');
   panel.className='h02-inspector';stage.className='h02-stage';style.textContent=styles;
   stage.innerHTML=`
     <nav class="h02-bar" aria-label="Hector controls">
-      <span class="h02-title">Hector<sup>02</sup></span>
+      <span class="h02-title">Hector<sup>${version}</sup></span>
       <select aria-label="Trial" data-ui="trial">
         <optgroup label="Scripted">${Object.entries(trials).map(([id,text])=>'<option value="'+id+'">'+text+'</option>').join('')}
         <option value="replay">Step &amp; fall</option></optgroup>
@@ -102,7 +107,8 @@ export function instruments({controls,asset,invoke,initial,root}) {
       <p data-instructions></p>
       <div data-fields></div></details>
     <details><summary>Reading Hector</summary><p>Gold is left, turquoise is right. A thicker cable is active. A taut, bright one is loaded. The pink arch separates the chest and belly. Air dots track measured flow, the chest fill tracks reserve. Fading muscles have less strength.</p>
-      <p>Load spreads light beneath a pad. Streaks show slip. The pink dot projects the center of mass onto the support line. Lengths use leg lengths and forces use body weight. Pressure is relative to ambient.</p>
+      ${initial.chest?'<p>Violet lifts the top rib against the neck. Mint braces the bottom rib against the pelvis. The dot inside the belly carries weight. Its ring widens under compression. The three breathing trials name the active commands. Other cables can still carry passive loads.</p>':''}
+      <p>Load spreads light beneath a pad. Streaks show slip. The pink dot projects the center of mass onto the support line. Lengths use leg lengths and forces use body weight. The gas reading is a ratio to ambient pressure.</p>
       <p>A keeps its recorded inputs and continues its own program. B takes your edits. Rewind and intervene to replace the future in B. Replay runs the recorded take. A saved instant restores as its own run.</p></details>`;
   stage.append(style);
   const one=selector=>stage.querySelector(selector),ui=name=>one('[data-ui="'+name+'"]');

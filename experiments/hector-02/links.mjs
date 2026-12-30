@@ -1,4 +1,4 @@
-import {shape as b,sideNames,index,size} from './body.mjs';
+import {shape as b,sideNames,index,size,abdomen} from './body.mjs';
 export const vec=()=>new Float64Array(size);
 export function dot(a,b) {
   let result=0;
@@ -13,7 +13,7 @@ const basis=i=>{const a=vec();a[i]=1;return a;};
 
 // Absolute position, its derivatives with respect to every generalized
 // coordinate, and the acceleration term with q'' held at zero.
-export function layout(q,v) {
+export function layout(q,v,contents=0) {
   const nodes={},masses=[],contacts=[],bones=[];
   const pelvis={angle:q[2],j:basis(2)};
   function turn(parent,key) {
@@ -52,7 +52,7 @@ export function layout(q,v) {
   const spine=[pelvis];
   for(let i=0;i<b.spine.length;i++) {
     spine.push(turn(spine[i],'spine'+i));
-    rod('D'+i,'D'+(i+1),spine[i+1],b.spine[i],b.mass.spine/6);
+    rod('D'+i,'D'+(i+1),spine[i+1],b.spine[i],(b.mass.spine-contents)/6);
     contact('D'+(i+1),b.skin);
   }
   const neck=turn(spine[6],'neck0'),head=turn(neck,'neck1');
@@ -80,6 +80,19 @@ export function layout(q,v) {
   const down={angle:spine[1].angle+Math.PI,j:spine[1].j};
   nodes.B=point(nodes.D1,down,0,q[index('belly')],'belly',1);
   mass(nodes.B,b.mass.belly,spine[1]);contact('B',b.skin);
+  // A carried point mass attached to the mean of the boundary samples.
+  // The same linear combination applies to velocity and convective
+  // acceleration, so both gravity and inertia load the moving chamber.
+  let cargo;
+  if(contents>0){
+    cargo={x:0,y:0,jx:vec(),jy:vec(),bx:0,by:0};
+    for(const id of abdomen){
+      const p=nodes[id],w=1/abdomen.length;
+      for(const k of ['x','y','bx','by'])cargo[k]+=w*p[k];
+      add(cargo.jx,p.jx,w);add(cargo.jy,p.jy,w);
+    }
+    mass(cargo,contents,pelvis);
+  }
   for(const s of sideNames) {
     const thigh=turn(pelvis,s+'Hip'),shank=turn(thigh,s+'Knee'),foot=turn(shank,s+'Ankle');
     rod('D0',s+'Knee',thigh,b.thigh,b.mass.thigh);
@@ -104,7 +117,7 @@ export function layout(q,v) {
   const a=nodes.leftSlide,both=nodes.rightSlide;
   const mean=(a,b)=>a.map((x,i)=>(x+b[i])/2);
   nodes.yoke={x:(a.x+both.x)/2,y:(a.y+both.y)/2,jx:mean(a.jx,both.jx),jy:mean(a.jy,both.jy)};
-  return {nodes,masses,contacts,bones};
+  return {nodes,masses,contacts,bones,cargo};
 }
 
 export function polygon(nodes,ids) {
