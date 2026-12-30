@@ -71,5 +71,5 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   else if(gesture?.token&&row()?.id!==gesture.id)tools.finish(false);
   tools.draw();
  }
- return {duplicate,startAfterChoice,active:()=>!!gesture||tools.capturing(),settled:()=>settlement,sync,dispose:tools.dispose};
+ return {duplicate,startAfterChoice,ownsShortcut:tools.ownsShortcut,active:()=>!!gesture||tools.capturing(),settled:()=>settlement,sync,dispose:tools.dispose};
 }

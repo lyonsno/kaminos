@@ -59,6 +59,18 @@ test('a refused choice blocks selection visibility but leaves the eye and Show A
  assert.equal(api.visible('fire'),false);assert.equal(api.visible('mesh'),true);
 });
 
+import {createSceneSelectionHistory} from '../src/scene-selection.mjs';
+test('visibility Undo restores eligibility only if it changes the selection',()=>{
+ const {api,edits,select}=service();
+ const scene={get selection(){return api.read().selection;}};
+ const choices=createSceneSelectionHistory({scene,edits,fields:()=>[],write:select});
+ api.hideSelected();choices.refuse();
+ edits.undo();assert.equal(scene.selection.activeId,'mesh');
+ assert.doesNotThrow(()=>choices.assertTarget());
+ api.set('fire',false);choices.refuse();edits.undo();
+ assert.equal(scene.selection.activeId,'mesh');assert.throws(()=>choices.assertTarget(),/Select/);
+});
+
 test('Hide, Reveal, isolate and per-row eyes use the shared history including selection restoration',()=>{
  const {api,edits,select}=service();api.hideSelected();assert.equal(api.visible('mesh'),false);assert.deepEqual(api.read().selection.ids,[]);
  edits.undo();assert.equal(api.visible('mesh'),true);assert.deepEqual(api.read().selection.ids,['mesh']);edits.redo();assert.equal(api.visible('mesh'),false);

@@ -111,11 +111,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  // the replayed state, including when Undo changes the selected object.
  function replay(name){
   const choice=choices.current;
-  let before;
-  const request=send(name,()=>{before=readUi();return {};},{after:pendingPose??barrier}).then(result=>{
-   if(before?.sceneGeneration===result?.ui?.sceneGeneration){
-    choices.replay(choice,before?.selection,result?.ui?.selection);
-    if(choice&&!closed)render(readUi());
+  const generation=readUi()?.sceneGeneration;
+  const request=send(name,undefined,{after:pendingPose??barrier}).then(result=>{
+   if(choice&&result?.changed&&generation===result.ui?.sceneGeneration){
+    choices.replay(choice,result.previousSelection,result.ui?.selection);
+    if(!closed)render(readUi());
    }
    return result;
   });
@@ -291,7 +291,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
   if((pendingPose||barrier||!targetAvailable(choices.current))&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
    const key=event.key.toLowerCase();
-   const scope=event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]');
+   const scope=readPlacement()?.ownsShortcut?.(event)??(event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]'));
    if((scope&&['g','r','s'].includes(key))||(event.shiftKey&&key==='d')){
     event.preventDefault();event.stopImmediatePropagation();
     // A second shortcut alone cannot displace a confirmed gesture.

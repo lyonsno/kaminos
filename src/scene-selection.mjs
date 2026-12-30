@@ -51,13 +51,13 @@ export function createSceneSelectionHistory({
       additiveMiss:()=>choices.finish(choice,choices.available(previous)),
     };
   }
-  function restore(value){
-    const before=read(),choice=choices.current;
-    const result=write(survivingSelection(value,available()));
-    if(result?.then)return result.then(value=>{choices.replay(choice,before,read());return value;});
-    choices.replay(choice,before,read());
-    return result;
-  }
+  edits.observeReplay(()=>{
+    const choice=choices.current;
+    if(!choice)return;
+    const before=read(),generation=scene.generation;
+    return ()=>{if(generation===scene.generation)choices.replay(choice,before,read());};
+  });
+  const restore=value=>write(survivingSelection(value,available()));
   edits.register(id,{read,check,write:restore});
 
   function set(ids,activeId=ids.at(-1)??null) {

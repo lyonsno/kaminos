@@ -23,6 +23,11 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   return {...snapshot,...(ordinary.document?{document:ordinary.document.session.state()}:{}),sceneGeneration:scene.generation,domainGuide:guide,fields:fields(),bounds:ordinary.readBounds(),selectionBounds:box.isEmpty()?null:{min:box.min.toArray(),max:box.max.toArray()},history:edits.state(),...(workflow?{materials:workflow.materialProjection()}:{})};
  }
  const reply=()=>({ui:projection()});
+ function replay(method,ctx){
+  ctx.assertCurrent();
+  const previousSelection=scene.selection,changed=edits[method]();
+  return {...reply(),previousSelection,changed};
+ }
  if(editing){workflow=createSceneWorkerEditing({ordinary,edits,projection,beginPlacement,cancelPlacement,fireInspector,materialDefinitions});ordinary.authored.membership.attachHistory(edits);}
  const domainTarget='@flame-domain';
  if(domainPlacement)edits.register(domainTarget,{
@@ -118,8 +123,8 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;
    edits.apply(id,validate(id,pose),'Edit '+field);return reply();
   },
-  'scene.undo'(_input,ctx){ctx.assertCurrent();edits.undo();return reply();},
-  'scene.redo'(_input,ctx){ctx.assertCurrent();edits.redo();return reply();},
+  'scene.undo':(_input,ctx)=>replay('undo',ctx),
+  'scene.redo':(_input,ctx)=>replay('redo',ctx),
  };
  if(workflow){delete commands['scene.undo'];delete commands['scene.redo'];}
  return Object.freeze({projection,clear(){settlePlacement(false);edits.clear();workflow?.clear();if(workflow)ordinary.authored.membership.clearHistoryTargets();},

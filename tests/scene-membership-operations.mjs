@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {createSceneSelectionHistory} from '../src/scene-selection.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId} from '../src/scene-membership-operations.mjs';
 
 function fixture({selectionScope = () => null, admit = () => {}, domains = {fixture:{retainRoot:true}}, reloadable = record => record.source !== null, services={}} = {}) {
@@ -44,6 +45,22 @@ test('Add remembers the selection before admission even when activation is separ
   operations.remove('second');assert.equal(scene.activeObjectId,'light');
   await edits.undo();await edits.redo();assert.equal(scene.activeObjectId,'light');
  }
+});
+
+test('a selection restored by insertion history is as deliberate as Undo of a row choice',async()=>{
+ const {scene,operations,edits,add}=fixture();
+ const selection=createSceneSelectionHistory({scene,edits,fields:()=>[],write:value=>scene.select(value.ids,value.activeId)});
+ add('first');add('neighbor');scene.select(['first']);
+ const previousSelection=scene.selection;
+ add('new');scene.select(['new']);operations.recordInsertion('new',{previousSelection});
+ selection.refuse();
+ assert.throws(()=>selection.assertTarget(),/Select/);
+ await edits.undo();assert.deepEqual(scene.selection,previousSelection);
+ assert.doesNotThrow(()=>selection.assertTarget());
+ selection.refuse();await edits.redo();assert.equal(scene.activeObjectId,'new');
+ assert.doesNotThrow(()=>selection.assertTarget());
+ selection.refuse();assert.equal(await edits.redo(),false);
+ assert.throws(()=>selection.assertTarget(),/Select/);
 });
 
 test('insertion Undo restores mixed live targets and falls back when a field retires',async()=>{
@@ -102,9 +119,13 @@ test('asynchronous membership replay prepares detached and commits root, groups 
  f.add('one');f.add('other');f.scene.select(['one']);
  f.scene.setGroups([{id:'both',objectIds:['one','other']}]);
  inside=true;f.operations.remove('one');inside=false;
+ const selection=createSceneSelectionHistory({scene:f.scene,edits:f.edits,fields:()=>[],write:value=>f.scene.select(value.ids,value.activeId)});
+ selection.refuse();
  const before=f.edits.state(),task=f.edits.undo();Promise.resolve(task).catch(()=>{});
+ selection.refuse(); // A newer press while the old history step is preparing.
  assert.equal(prepared,1);assert.equal(Boolean(f.scene.find('one')),false);assert.equal(f.edits.state().replaying,true);
  assert.equal(f.edits.state().undoCount,before.undoCount);finish();await task;
+ assert.throws(()=>selection.assertTarget(),/Select/);
  assert.equal(admissions,1);assert.deepEqual(f.scene.groups[0].objectIds,['one','other']);
  assert.equal(f.scene.activeObjectId,'one');assert.equal(f.edits.state().replaying,false);
  assert.equal(f.calls.includes('load'),false,'replay uses detached constructor instead of old publishing loader');

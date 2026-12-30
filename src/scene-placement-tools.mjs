@@ -43,6 +43,13 @@ export function installScenePlacementTools({
   const fieldScrubbers = new WeakMap();
   let lastPointer = { x: 0, y: 0 };
   let hover = false;
+  // A deferred worker start and an immediate placement must recognize the
+  // same keyboard scope, including a hovered viewport with button focus.
+  function ownsShortcut(event){
+    return hover || viewport.contains(document.activeElement) || document.activeElement===document.body ||
+      (event.target===document.activeElement && isOutlineChoice(event.target)) ||
+      Boolean(placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'));
+  }
   let historyScopeArmed = false;
   let suppressClick = false;
   let gizmoEditing = false;
@@ -422,13 +429,8 @@ export function installScenePlacementTools({
     }
     if(placementEdits && !modal && (event.ctrlKey||event.metaKey))return;
     if (modal) { steal(event); modalKey(event); return; }
-    // Choosing the highlighted row leaves focus on the row itself.
-    // Its nested controls and the rest of the sidebar keep their keys.
-    const neutralPageFocus = document.activeElement === document.body ||
-      (event.target === document.activeElement && isOutlineChoice(event.target));
-    const viewportScoped = hover || viewport.contains(document.activeElement);
     const historyScopedUndo = historyScopeArmed && (event.ctrlKey || event.metaKey) && key === 'z';
-    if (!(viewportScoped || neutralPageFocus || historyScopedUndo || placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'))) return;
+    if (!ownsShortcut(event) && !historyScopedUndo) return;
     // With the pointer still over the outliner, navigation leaves framing
     // to this handler. The worker can defer it until bounds are current.
     const framing = key === 'f' || event.code === 'NumpadDecimal';
@@ -487,7 +489,7 @@ export function installScenePlacementTools({
     statusResizeObserver.observe(statusBar);cleanup.push(()=>statusResizeObserver.disconnect());
   }
   return {
-    edits, state, start, finish, selectionChanged, draw, waitForPose, waiting:reserved, capturing,
+    edits, state, start, finish, selectionChanged, draw, waitForPose, waiting:reserved, capturing, ownsShortcut,
     clearPending(){waiting=null;confirmed.clear();},
     startDuplicate: completed => start('translate', completed),
     dispose(){finish(false);observer.disconnect();cleanup.splice(0).forEach(stop=>stop());hud.remove();overlay.remove();},

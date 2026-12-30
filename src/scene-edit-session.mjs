@@ -39,7 +39,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   const targets = new Map();
   const captureHistory=(id,value)=>clone(history(id)?.capture(clone(value))??value);
   const restoreHistory=(id,value)=>clone(history(id)?.restore(clone(value))??value);
-  const listeners = new Set();
+  const listeners = new Set(), replayObservers = new Set();
   const check = (id, value) => {
     const target = targets.get(id);
     if (target?.check) return target.check(clone(value));
@@ -171,6 +171,9 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (!entry) return false;
     const previous = get(entry.id,entry[key]);
     const next=restoreHistory(entry.id,entry[key==='before'?'historyBefore':'historyAfter']??entry[key]);
+    // Observe each actual history step, including synchronous and compound
+    // edits. A failed write or rollback cannot settle a new target.
+    const completions = [...replayObservers].map(start => start());
     const result = put(entry.id, next);
     const finish = () => {
       try {
@@ -187,6 +190,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       }
       from.pop();
       to.push(entry);
+      for (const complete of completions) complete?.();
       return true;
     };
     if (!result || typeof result.then !== 'function') {
@@ -264,6 +268,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
       }
       targets.set(id, target);
     },
+    observeReplay(start){replayObservers.add(start);return ()=>replayObservers.delete(start);},
     undo: () => replay(past, future, 'before'),
     redo: () => replay(future, past, 'after'),
     recordApplied, recordAppliedWhenAvailable,

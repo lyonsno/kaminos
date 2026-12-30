@@ -805,6 +805,47 @@ test('resuming an interrupted placement rolls back only the drag and admits Save
  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
 });
 
+for(const settled of [false,true])for(const action of ['undo','redo']){
+ test('only a selection change owned by '+action+' permits Duplicate after Add, settled='+settled,async()=>{
+  const {mountSceneWorkerEditor}=await import('../src/scene-worker-editor-page.mjs');
+  const view={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+  const f=fixture();
+  let editor,ui,queue=Promise.resolve();
+  const page={request(name,input){
+   const completion=queue.then(async()=>{
+    const execute=f.shell.foregroundCommands[name]??f.shell.commands[name];
+    const output=await execute(input,f.ctx);ui=output.ui;editor.render(ui);
+    return {output};
+   });
+   queue=completion.catch(()=>{});
+   return {completion};
+  }};
+  try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const first=await f.shell.commands['scene.addObject']({kind:'box',camera:view},f.ctx);
+   ui=first.ui;
+   editor=mountSceneWorkerEditor({document:{getElementById:id=>['transform-inspector-id','transform-inspector-name'].includes(id)?{}:null,querySelectorAll:()=>[]},
+    window:new EventTarget(),page,readUi:()=>ui,readCamera:()=>view});
+   await assert.rejects(editor.select(['missing']),/absent scene item/);
+   const added=editor.addObject('box');
+   if(settled)await added;
+   const replay=editor.edits[action]();
+   const [{objectId},result]=await Promise.all([added,replay]);
+   assert.equal(result.changed,action==='undo');
+   assert.equal(ui.selection.activeId,action==='undo'?first.objectId:objectId);
+   const duplicate=editor.duplicate({id:ui.selection.activeId});
+   if(action==='undo'){
+    const copy=await duplicate;
+    assert.equal(ui.objects.length,2);assert.equal(ui.selection.activeId,copy.objectId);
+    await editor.edits.undo();assert.equal(ui.selection.activeId,first.objectId);
+   }else{
+    await assert.rejects(duplicate,/Select an object before editing/);
+    assert.equal(ui.objects.length,2);assert.equal(ui.history.undoCount,2);
+   }
+  }finally{editor?.dispose();await f.shell.retire(f.ctx);}
+ });
+}
+
 test('blank worker scene builds real geometry, a spot and a camera, then restores them in another session',async()=>{
  const view={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
  const f=fixture({postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'ordinary.kaminos.json'})})});

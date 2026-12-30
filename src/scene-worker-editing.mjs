@@ -82,6 +82,12 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   'scene.materialCommit'(input,ctx){ctx.assertCurrent();gesture(input);edits.commit();materialGesture=null;return {ui:projection()};},
   'scene.materialCancel'(input,ctx){ctx.assertCurrent();gesture(input);edits.cancel();materialGesture=null;return {ui:projection()};},
  };
+ // The page can be one or more projections behind an earlier ordered Add.
+ // Capture the actual target just before replay in this same operation.
+ async function replay(method){
+  const previousSelection=scene.selection;
+  return {previousSelection,changed:await edits[method]()};
+ }
  async function operation(ctx,run){
   if(context)throw Error('Another ordered scene edit is active');
   ctx.assertCurrent();context=ctx;lastReceipt=null;
@@ -303,8 +309,8 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    authored.assertLoadable([copy]);
    return insert(copy,{source:entry,interactive:input?.interactive===true,before:input?.before});
   }),
-  'scene.undo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.undo()})),
-  'scene.redo':(_input,ctx)=>operation(ctx,async()=>({changed:await edits.redo()})),
+  'scene.undo':(_input,ctx)=>operation(ctx,()=>replay('undo')),
+  'scene.redo':(_input,ctx)=>operation(ctx,()=>replay('redo')),
   'scene.editorState':(_input,ctx)=>operation(ctx,async()=>({})),
   'scene.materialCreate':(input,ctx)=>operation(ctx,async()=>({recipeId:await materialOperations.create(input)})),
   'scene.materialEdit':(input,ctx)=>operation(ctx,async()=>({changed:await materialOperations.edit(input.recipeId,input.patch)})),

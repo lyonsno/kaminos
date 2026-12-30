@@ -83,7 +83,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  }
  const canvas=app.canvases.scene;
  const history=(shiftKey=false)=>send(window,'keydown',{key:'z',code:'KeyZ',metaKey:true,shiftKey,target:document.body});
- const key=(key,code,shiftKey=false)=>[window,document].every(node=>send(node,'keydown',{key,code,shiftKey,target:document.body}));
+ const key=(key,code,shiftKey=false)=>[window,document].every(node=>send(node,'keydown',{key,code,shiftKey,target:document.activeElement}));
  function click(clientX=60,clientY=120,shiftKey=false){
   for(const type of ['pointerdown','pointerup','click']){
    [window,document,viewport,canvas].every(node=>send(node,type,{button:0,target:canvas,pointerId:1,clientX,clientY,shiftKey}));
@@ -110,7 +110,10 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   send(document,'pointerdown',{...button,target:target()});
   return ()=>send(document,'pointerup',{...button,target:target()});
  }
- return {app,calls,errors,key,history,click,reply,restored,replace,row,pressRow,rows:()=>list.children.length,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+ function focusButton(){
+  document.activeElement=new Element();send(viewport,'pointerenter');
+ }
+ return {app,calls,errors,key,history,click,reply,restored,replace,row,pressRow,focusButton,rows:()=>list.children.length,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -665,6 +668,19 @@ for(const pending of [false,true]){
   await app.editor.edits.undo();assert.equal(position('front')[0],0);
  });
 }
+
+test('a hovered viewport respects a refused row and a new choice with a button focused',async t=>{
+ const {app,key,reply,position,replace,pressRow,focusButton}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();
+ const release=pressRow('front');replace();release();await delivered();
+ focusButton();
+ const move=async()=>{key('g');key('x');key('2');key('Enter');await delivered();};
+ await move();assert.equal(position()[0],0);assert.equal(app.editor.edits.state().undoCount,0);
+ const selected=app.editor.select(['back']);
+ await move();await selected;await delivered();
+ assert.equal(position()[0],2);
+ await app.editor.edits.undo();assert.equal(position()[0],0);
+});
 
 for(const keyName of ['Delete','Backspace','toolbar','duplicate','remove','group']){
  test('a refused choice protects its dependent '+keyName+' before and after delivery',async t=>{
