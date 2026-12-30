@@ -73,6 +73,10 @@ test('returning to a fractional pointer origin uses the original value',()=>{
     input.fire('pointerdown',{button:0,pointerId:1,clientX:1.2,clientY:50});
     for(const clientX of [8.2,44.483,1.2])input.fire('pointermove',{pointerId:1,clientX,clientY:50});
     assert.equal(Number(input.value),0);
+    // Seven pixels, one more at fine sensitivity, then back eight.
+    for(const [clientX,shiftKey] of [[8.2,false],[18.2,true],[10.2,false]])
+      input.fire('pointermove',{pointerId:1,clientX,clientY:50,shiftKey});
+    assert.equal(Number(input.value),0);
   }finally{drag.dispose();}
 });
 

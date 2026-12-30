@@ -183,7 +183,11 @@ export function installScenePlacementTools({
       const rotation=current.frame==='local'?current.frameRotation:[0,0,0];
       base={...base,rotation:[...rotation],frame:{position:[...base.position],rotation:[...rotation],scale:[...base.scale]},preferences:{...base.preferences,orientation:current.frame}};
     }
-    edits.preview({...base,...transformPose(base, { ...current, amount, delta: delta.toArray(), viewAxis: forward.toArray(), snap })});
+    const next=transformPose(base, { ...current, amount, delta: delta.toArray(), viewAxis: forward.toArray(), snap });
+    // A temporary constraint frame is meaningful only if the snapped gesture
+    // actually moves the selection. A return also restores its original frame.
+    const neutral=base.roots && ['position','rotation','scale'].every(part=>next[part].every((v,i)=>v===base[part][i]));
+    edits.preview(neutral ? current.base : {...base,...next});
     current.amount = amount;
     draw();
   }
@@ -360,11 +364,18 @@ export function installScenePlacementTools({
     const [group, axis] = input.dataset.transformField.split('.'), current = pose();
     if (!current) return;
     const index = { x: 0, y: 1, z: 2 }[axis], factor = group === 'rotation' ? Math.PI / 180 : 1;
-    if (!field) { if (!begin(selected(), `Edit ${input.dataset.transformField}`)) { input.value = String(current[group][index] / factor); return; } field = { input, startValue:current[group][index] }; }
+    if (!field) {
+      if (!begin(selected(), `Edit ${input.dataset.transformField}`)) { input.value = String(current[group][index] / factor); return; }
+      // Number fields are absolute. Reapplying deltas to already transformed
+      // members would accumulate decomposition error over a long drag.
+      const before = edits.state().active.before;
+      field = { input, startValue:current[group][index], base:before.roots || before.members ? before : null };
+    }
     // The inspector shows degrees. A return drag must recover the accepted
     // radians exactly, even when converting the displayed value loses a bit.
-    current[group][index] = returned ? field.startValue : requested * factor;
-    try { edits.preview(current); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
+    const component = [...(field.base ?? current)[group]];
+    component[index] = returned ? field.startValue : requested * factor;
+    try { edits.preview({...(field.base ?? current), [group]:component}); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
   }
   for (const input of (placementEdits ? [] : document.querySelectorAll('[data-transform-field]'))) {
     input.step = 'any';
