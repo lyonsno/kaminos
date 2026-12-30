@@ -266,6 +266,41 @@ for(const failure of ['invalid glb','afterReplace']){
  });
 }
 
+for(const stage of ['prepareDocument','beforeReplace'])for(const cancel of [true,false]){
+ test('interruption in '+stage+' preserves viable history and blocks save, cancel='+cancel,async()=>{
+  globalThis.self=globalThis;const f=fixture({document:saved()});try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const call=(name,input,ctx=f.ctx)=>f.shell.commands['scene.'+name](input,ctx);
+   const scene=f.shell.ordinary.workingScene,generation=scene.generation;
+   f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:2},f.ctx);
+   const controller=new AbortController();
+   const ctx={...f.ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}};
+   f.domain.document[stage]=()=>{if(cancel)controller.abort(Error('interrupted'));else throw Error('interrupted');};
+   f.ctx.reports.length=0;
+   await assert.rejects(call('applyDocument',{document:saved('other')},ctx),/interrupted/);
+   assert.equal(scene.generation,generation);assert.equal(scene.find('mesh').object.position.x,2);
+   if(!cancel)assert.equal(f.ctx.reports.findLast(r=>r.ui?.document)?.ui.document.blocked,true);
+   const result=await call('undo');assert.equal(result.changed,true);
+   assert.equal(scene.find('mesh').object.position.x,1);assert.equal(result.ui.document?.blocked,true);
+   assert.throws(()=>call('beginSave'),/blocked/);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
+
+for(const name of ['remove','group']){
+ test('a deferred '+name+' cannot change a reloaded ID',async()=>{
+  globalThis.self=globalThis;const f=fixture({document:saved()});try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const call=(name,input)=>f.shell.commands['scene.'+name](input,f.ctx);
+   const sceneGeneration=f.shell.ordinary.workingScene.generation;
+   await call('applyDocument',{document:saved()});
+   await assert.rejects(call(name,{id:'mesh',ids:['mesh'],sceneGeneration}),/scene was replaced/);
+   const ui=(await call('editorState')).ui;
+   assert.equal(ui.objects.length,1);assert.equal(ui.groups.length,0);assert.equal(ui.history.undoCount,0);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
+
 test('a deferred interactive copy cannot begin against a reloaded ID',async()=>{
  globalThis.self=globalThis;const f=fixture();try{
   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});

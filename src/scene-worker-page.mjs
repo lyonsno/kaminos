@@ -51,8 +51,8 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  const canvases={scene:sceneCanvas,volume:volumeCanvas,...(telemetryCanvas?{telemetry:telemetryCanvas}:{})};
  // Both input and edits can run ahead of the canvas. Keep them paired
  // at the last confirmed draw, even while later commands are in flight.
- let drawnView=null,viewGeneration=0;
- function invalidateView(){drawnView=null;viewGeneration++;}
+ let drawnView=null,viewGeneration=0,awaitingProjection=null;
+ function invalidateView(){drawnView=awaitingProjection=null;viewGeneration++;}
  let deviceEpoch=0,recovering=null;
  let worker=null,client=null,startPromise=null,retirePromise=null,rafId=null,pendingFrame=null,epoch=null,projectionError=null;
  const pending=new Map(),listeners=[];
@@ -79,6 +79,9 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
   if(ui.sceneGeneration!=null&&ui.sceneGeneration!==drawnView?.pickScene?.generation)drawnView=null;
   else if(ui.camera!=null)invalidateView();
   applyUi(copy(ui),meta);state.ui=next;
+  if(awaitingProjection&&awaitingProjection.sceneGeneration===ui.sceneGeneration){
+   recordDraw(awaitingProjection,ui,viewGeneration);
+  }
  }
  function progress(event,generation){
   epochChanged();
@@ -89,7 +92,13 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
  function recordDraw(result,ui,generation,inputCamera){
   if(generation!==viewGeneration||state.phase!=='active'||result?.sceneDrawn!==true)return false;
   const scene=result.sceneGeneration;
-  if(scene!=null&&state.ui?.sceneGeneration!=null&&scene!==state.ui.sceneGeneration)return false;
+  // An ordered edit reports its draw before its final projection. A
+  // canceled load can make this the first draw of a newer document.
+  if(scene!=null&&state.ui?.sceneGeneration!=null&&scene!==state.ui.sceneGeneration){
+   if(scene>state.ui.sceneGeneration){drawnView=null;awaitingProjection=result;}
+   return false;
+  }
+  awaitingProjection=null;
   const camera=result.drawnCamera??inputCamera??drawnView?.camera;
   const objects=result.pickObjects??drawnView?.pickScene?.objects;
   if(!camera||(scene!=null&&!objects))return false;
@@ -122,6 +131,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    const generation=viewGeneration;
    const input={now:stamp,timeOrigin,viewport:viewport(readViewport()),camera:copy(readCamera())};
    if(state.ui?.sceneGeneration!=null)input.sceneGeneration=state.ui.sceneGeneration;
+   if(state.ui?.document)input.documentBlocked=state.ui.document.blocked;
    if(!drawnView)input.needPickObjects=true;
    const handle=track(client.request('frame',input),'frame');pendingFrame=handle;state.frameRequests++;
    handle.completion.then(result=>{

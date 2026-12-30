@@ -31,7 +31,9 @@ export function interruptedOutlinePress(event) {
     const next = choiceRow(release.target);
     if (row === next || row.isConnected || next?.parentElement !== list) return;
     const current = choices.get(next);
-    if (current?.id === choice.id) current.activate(release);
+    // The replacement confirms the hit. Only the pressed row knows
+    // which document the gesture began in.
+    if (current?.id === choice.id) choice.activate(release);
   };
 }
 

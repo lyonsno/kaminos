@@ -52,13 +52,16 @@ async function drawnScene(t){
   object.position.z=z;object.updateMatrixWorld();scene.put({id,object,type:'glb'});
   t.after(()=>{object.geometry.dispose();object.material.dispose();});
  }
- const ordinary={workingScene:scene,get camera(){return f.objects().camera;},visible:()=>true,readBounds:()=>null,
+ let blocked=false;
+ const arrived=Promise.withResolvers();
+ const ordinary={workingScene:scene,document:{session:{state:()=>({blocked,phase:'idle',filename:null})}},get camera(){return f.objects().camera;},visible:()=>true,readBounds:()=>null,
   materials:{read:()=>({}),check:x=>x,document:()=>({}),slots:()=>[]},
   authored:{membership:{attachHistory(){},clearHistoryTargets(){}},snapshot:()=>({selection:scene.selection,objects:scene.objects.map(({id,object})=>({id,x:object.position.x}))})}};
  const authoring=createSceneWorkerAuthoring({THREE,ordinary,editing:true});
  let drawn=true,next;
  const lifecycle=createSceneLifecycle({scene,roots:{detach(){},dispose(){}}});
  const commands={...authoring.asyncCommands,async 'scene.applyDocument'({saved,reject,lost,frontX=3,viewX=0},ctx){
+  if(reject==='before'){blocked=true;throw Error('interrupted before clearing');}
   if(reject)throw Error('invalid document');
   const rows=scene.objects.map(row=>({...row,object:row.object.clone()}));
   await lifecycle.clear();scene.replaceObjects(rows);
@@ -68,6 +71,11 @@ async function drawnScene(t){
    cameraTarget.set(viewX,0,0);live.position.x=viewX;live.lookAt(viewX,0,0);live.updateProjectionMatrix();live.updateMatrixWorld(true);
   }
   authoring.commands['scene.select']({ids:['back']},ctx);authoring.clear();
+  if(lost==='cancel'){
+   arrived.resolve();
+   await new Promise(resolve=>ctx.signal.addEventListener('abort',resolve,{once:true}));
+   blocked=true;ctx.assertCurrent();
+  }
   if(lost)throw Error('replacement reply lost');
   return {applied:true,ui:{...authoring.projection(),...(saved?{camera:captureSceneWorkerCamera(ordinary.camera,new THREE.Vector3(viewX,0,0))}:{})}};
  }};
@@ -97,7 +105,7 @@ async function drawnScene(t){
  }
  const pick=async()=> (await send('scene.pick',{...page.readDrawnView(),ndc:{x:0,y:0},viewport:f.payload.viewport,extend:false})).value.pickedId;
  await draw();
- return {scene,draw,pick,send,page,camera,setDrawing:value=>{drawn=value;}};
+ return {scene,draw,pick,send,page,camera,arrived,setDrawing:value=>{drawn=value;}};
 }
 
 test('Undo and Redo drawings reach the click before and after subsequent unchanged frames',async t=>{
@@ -178,6 +186,36 @@ for(const saved of [false,true])for(const first of ['selection','undo','queued f
   assert.equal(scene.find(id).object.position.x,x+2);
   await send('scene.undo');assert.equal(scene.find(id).object.position.x,x);
   assert.deepEqual(scene.selection.ids,[id]);await page.retire();
+ });
+}
+
+test('an interrupted application can block save without changing membership',async t=>{
+ const {page,draw,send,scene}=await drawnScene(t);
+ await send('scene.select',{ids:['front']});
+ const before=scene.generation;
+ await assert.rejects(send('scene.applyDocument',{reject:'before'}),/interrupted/);
+ await draw();
+ assert.equal(scene.generation,before);assert.equal(page.read().ui.document?.blocked,true);
+ assert.equal(page.read().ui.history.undoCount,1);
+ await page.retire();
+});
+
+for(const edit of ['undo','redo','transformComponent','group']){
+ test('canceled replacement followed immediately by '+edit+' retains session and drawing',async t=>{
+  const {page,arrived,send,pick,draw,scene}=await drawnScene(t);
+  await send('scene.select',{ids:['front']});
+  const load=page.request('scene.applyDocument',{lost:'cancel'});
+  await arrived.promise;load.cancel('interrupted load');
+  await assert.rejects(load.completion,/interrupt|cancel/i);
+  await send('scene.'+edit,{id:'front',ids:['front'],field:'position.x',value:4});
+  assert.equal(page.read().ui.sceneGeneration,scene.generation);
+  if(edit==='group'||edit==='transformComponent'){
+   assert.equal(page.readDrawnView()?.pickScene.generation,scene.generation);
+   assert.equal(await pick(),'back');
+  }
+  assert.equal(page.read().ui.document?.blocked,true);
+  await draw();assert.equal(page.read().ui.document.blocked,true);
+  await page.retire();
  });
 }
 

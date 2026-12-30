@@ -27,10 +27,10 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
   append(...children){this.children.push(...children);}
-  appendChild(child){this.append(child);}
+  appendChild(child){child.parentElement=this;this.append(child);}
   replaceChildren(){this.children=[];}
   contains(child){return child===this||this.children.includes(child);}
-  closest(){return null;}
+  closest(selector){return selector.includes('.scene-object-row')&&this.dataset.sceneObjectId?this:null;}
   setAttribute(){}remove(){}
   setPointerCapture(id){this.captured=id;}
   hasPointerCapture(id){return id===this.captured;}
@@ -56,7 +56,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   },
   createPage(options){
    config=options;
-   return {read:()=>({phase:'active'}),readDrawnView:()=>drawn?{camera:options.readCamera(),
+   return {read:()=>({phase:'active',ui:f.authoring.projection()}),readDrawnView:()=>drawn?{camera:options.readCamera(),
     pickScene:{generation:f.scene.generation,objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
@@ -103,7 +103,13 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   f.authoring.clear();config.applyUi(f.authoring.projection());
  }
  const row=(id,shiftKey=false)=>{send(list.children.find(item=>item.dataset.sceneObjectId===id),'click',{shiftKey});};
- return {app,calls,errors,key,history,click,reply,restored,replace,row,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+ function pressRow(id){
+  const target=()=>list.children.find(item=>item.dataset.sceneObjectId===id);
+  const button={button:0,pointerId:3};
+  send(document,'pointerdown',{...button,target:target()});
+  return ()=>send(document,'pointerup',{...button,target:target()});
+ }
+ return {app,calls,errors,key,history,click,reply,restored,replace,row,pressRow,rows:()=>list.children.length,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -641,6 +647,58 @@ for(const exact of [false,true]){
   assert.deepEqual(selection(),['front']);
  });
 }
+
+for(const keyName of ['Delete','Backspace','toolbar','duplicate','remove','group']){
+ test('a refused choice protects its dependent '+keyName+' before and after delivery',async t=>{
+  const {app,key,reply,row,delayChoice,replace,calls,selection}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  const gate=Promise.withResolvers();delayChoice(gate.promise);
+  row('front');replace();
+  function attempt(){
+   if(keyName==='toolbar')return window.kaminosSelection.duplicate({interactive:true});
+   if(keyName==='duplicate')return app.editor.duplicate({id:'front'}).catch(e=>e.message);
+   if(keyName==='remove')return app.editor.remove({id:'front'}).catch(e=>e.message);
+   if(keyName==='group')return app.editor.group().catch(e=>e.message);
+   key(keyName);
+  }
+  const pending=attempt();gate.resolve();await pending;await delivered();
+  await attempt();await delivered();
+  assert.deepEqual(calls.filter(c=>['scene.remove','scene.duplicate','scene.group'].includes(c.name)),[]);
+  assert.deepEqual(selection(),['back']);assert.equal(app.editor.edits.state().undoCount,0);
+ });
+}
+
+for(const reload of [false,true]){
+ test('interrupted row release retains the pressed document, reload='+reload,async t=>{
+  const {app,key,reply,pressRow,replace,selection,position}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  const release=pressRow('front');
+  if(reload)replace();else await app.editor.select(['back']);
+  release();
+  key('g');key('x');key('2');key('Enter');await delivered();
+  assert.deepEqual(selection(),[reload?'back':'front']);
+  assert.equal(position('front')[0],reload?0:2);
+  assert.equal(position()[0],0);
+ });
+}
+
+test('ordinary resume restores mounted rows and a usable choice before any editor reply',async t=>{
+ const {app,key,reply,phase,click,position,rows,selection}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();
+ const before=app.read().ui.sceneGeneration,count=rows();
+ phase('held');assert.equal(rows(),0);phase('active');
+ assert.equal(app.read().ui?.sceneGeneration,before);assert.equal(rows(),count);
+ click(400,300);key('g');key('x');key('2');key('Enter');await delivered();
+ assert.deepEqual(selection(),['front']);assert.equal(position('front')[0],2);
+ await app.editor.edits.undo();assert.equal(position('front')[0],0);
+});
+
+test('exact selection without a mounted document cannot edit a replacement',async t=>{
+ const {app,key,reply,phase,selection}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();phase('held');
+ await assert.rejects(app.editor.select(['front']),/scene|document/i);
+ assert.deepEqual(selection(),['back']);
+});
 
 for(const choice of ['row','shift row','exact'])for(const duplicate of [false,true]){
  test('a delayed '+choice+' cannot select or start '+(duplicate?'Duplicate':'Move')+' in a replacement',async t=>{

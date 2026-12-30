@@ -26,7 +26,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  function call(name,input,options){
   // Exact choices (including the emitter inspector) can wait behind
   // history or placement. Bind to the document at activation.
-  if(name==='scene.select')return choose(name,{...input,sceneGeneration:readUi()?.sceneGeneration});
+  if(name==='scene.select')return choose(name,{...input,sceneGeneration:readUi()?.sceneGeneration??null});
   const done=send(name,input,options);
   return options?.readOnly?done:trackProjection(done);
  }
@@ -105,7 +105,10 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
     if(previous)await previous.settled;
     choice.refused=previous?.refused;
    }
-   if(targetAvailable(choice)&&lastChoice===choice)lastChoice=null;
+   if(lastChoice===choice){
+    if(targetAvailable(choice))lastChoice=null;
+    else if(!closed)render(readUi());
+   }
   });
   const {done}=expectPose(request);
   if(name==='scene.select')return done;
@@ -209,11 +212,11 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
    const extra=source&&objects.filter(row=>row.type===selected.type).length>1;
    const allowed=editable||source;
    const button=document.getElementById(id);
-   if(button){button.disabled=editingBusy||!allowed;button.title=source&&!extra&&id==='authoring-delete'?'Delete the last source and its simulation':title;}
+   if(button){button.disabled=editingBusy||!allowed||!targetAvailable(lastChoice);button.title=source&&!extra&&id==='authoring-delete'?'Delete the last source and its simulation':title;}
   }
   const groupButton=document.getElementById('authoring-group-selection');
   if(groupButton){
-   groupButton.disabled=editingBusy||!selection.ids.length||!selection.ids.every(id=>byId.has(id)&&!byId.get(id).groupId);
+   groupButton.disabled=editingBusy||!targetAvailable(lastChoice)||!selection.ids.length||!selection.ids.every(id=>byId.has(id)&&!byId.get(id).groupId);
    groupButton.title='Group selected objects';
    groupButton.onclick=()=>{groupButton.blur();void run(group);};
   }
@@ -249,11 +252,28 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   report('Loaded: '+(sceneFile??file.name??'scene'));return {ok:true,...result};
  }
  const addObject=(kind,options={})=>call('scene.addObject',{...options,kind,camera:readCamera()});
- const group=()=>call('scene.group',{ids:readUi()?.selection?.ids??[]});
+ // A selection-dependent command must follow its choice and precede
+ // subsequent choices. The worker checks the original document even
+ // when the selection has the same ID in the replacement.
+ function selectedCommand(name,input){
+  const choice=lastChoice,origin=readUi()?.sceneGeneration??null;
+  const request=send(name,()=>{
+   if(!targetAvailable(choice))throw Error('Select an object before editing');
+   return {...input,sceneGeneration:origin};
+  },{after:pendingPose??barrier});
+  barrier=expectPose(request);
+  return barrier.done;
+ }
+ const group=()=>selectedCommand('scene.group');
+ const remove=input=>selectedCommand('scene.remove',input);
  const previous={saveScene:window.saveScene,saveSceneAs:window.saveSceneAs,selection:window.kaminosSelection};
  const saveScene=options=>save(options),saveSceneAs=options=>save({...options,saveAs:true});window.saveScene=saveScene;window.saveSceneAs=saveSceneAs;
- const duplicate=async input=>input?.interactive===true?readPlacement().duplicate(input):call('scene.duplicate',input??{});
- const selection=Object.freeze({duplicate:input=>run(()=>duplicate(input)),remove:()=>run(()=>call('scene.remove',{}))});window.kaminosSelection=selection;
+ async function duplicate(input){
+  if(input?.interactive!==true)return selectedCommand('scene.duplicate',input);
+  if(pendingPose||barrier||!targetAvailable(lastChoice))throw Error('Select an object before starting placement');
+  return readPlacement().duplicate(input);
+ }
+ const selection=Object.freeze({duplicate:input=>run(()=>duplicate(input)),remove:()=>run(remove)});window.kaminosSelection=selection;
  listen(window,'keydown',event=>{
   if(readPlacement()?.active()||event.target?.closest?.('.particle-live-popup,.particle-coverage-controls,.grid-editor'))return;
   if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
@@ -280,7 +300,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
- return Object.freeze({render,clearInteraction,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input,input?.extend),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove:input=>call('scene.remove',input??{}),duplicate,
+ return Object.freeze({render,clearInteraction,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input,input?.extend),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove,duplicate,
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

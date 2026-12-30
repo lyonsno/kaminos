@@ -225,9 +225,11 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      local={...input,now:input.now+input.timeOrigin-(services.timeOrigin??performance.timeOrigin)};
     }
     const result=frames.frame(local,ctx);
-    // A canceled document command cannot publish progress. Repair a
-    // missed replacement on the next frame without replaying camera input.
-    const refresh=input.sceneGeneration!=null&&input.sceneGeneration!==sceneResources.ordinary?.workingScene.generation;
+    // Cancellation can suppress the reply. Save admission can change
+    // even if the interruption occurred before membership was cleared.
+    const ordinary=sceneResources.ordinary,session=ordinary?.document?.session.state();
+    const refresh=(input.sceneGeneration!=null&&input.sceneGeneration!==ordinary?.workingScene.generation)||
+     (session?.phase==='idle'&&session.blocked!==input.documentBlocked);
     return {...result,ui:runtimeUi(refresh?sceneResources.projection():undefined),...(input.needPickObjects||refresh?{needPickObjects:true}:{})};
    },
    async requestFrame(input,ctx,draw){

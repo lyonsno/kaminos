@@ -333,8 +333,11 @@ export function createSceneWorkerSceneResources(context){
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
      async beforeReplace(data,plan,meta){
-      startupPhase?.('Loading scene objects');authoring?.clear();applySettings(data,meta.context);
+      startupPhase?.('Loading scene objects');
       await domains.document.beforeReplace(data,plan,meta);
+      current(meta.context);
+      // Keep the outgoing history and settings until preparation succeeds.
+      applySettings(data,meta.context);authoring?.clear();
       // Domain disposal waits for the old receiver's work to settle. A
       // failed exclusive preparation still owns a hold independently of it.
       const state=lightingPreparation.state();
@@ -419,7 +422,10 @@ export function createSceneWorkerSceneResources(context){
       }catch(error){
        // A refused file leaves the drawing intact. A later failure can
        // leave empty or partially restored membership and a blocked save.
-       if(workingScene.generation!==generation&&!context.signal?.aborted)report(context,appliedUi());
+       if(!context.signal?.aborted){
+        if(workingScene.generation!==generation)report(context,appliedUi());
+        else report(context,{document:document.session.state()});
+       }
        throw error;
       }finally{activeContext=previousContext;documentHolds--;await syncVolumeHold();}
     }},domains.commands);
@@ -487,7 +493,7 @@ export function createSceneWorkerSceneResources(context){
  };
  let frameContext=null,commandMap=null;
  function syncVolumeHold(){if(volume&&typeof volume.setSceneLightingRebuildPending==='function')return volume.setSceneLightingRebuildPending(lightingHeld||documentHolds>0);if(lightingHeld||documentHolds)return queue()?.onSubmittedWorkDone();}
- function projection(){return {...authoring.projection(),document:document.session.state()};}
+ function projection(){return authoring.projection();}
  function captureDocument(input={}){
   if(document.session.state().blocked)throw Error('Scene save blocked until a scene loads successfully');
   const snapshot=authored.snapshot(),state=settings(),domain=domains.authoring?.capture?.()??{};

@@ -120,7 +120,7 @@ test('water tick updates leave the object list alone until a new projection arri
 test('Shift+D and the toolbar start placement while direct Duplicate remains immediate',async()=>{
  const requests=[],placements=[];
  const placement={active:()=>false,settled:()=>null,duplicate:()=>placements.push('translate')};
- const f=fixture((name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{objectId:'copy'}})};},{readPlacement:()=>placement});
+ const f=fixture((name,input)=>{requests.push({name,input});return {completion:Promise.resolve({output:{objectId:'copy'}})};},{readPlacement:()=>placement,readUi:()=>({sceneGeneration:7})});
  try{
   f.listeners.get('keydown')({key:'D',shiftKey:true,preventDefault(){},stopImmediatePropagation(){}});
   await f.window.kaminosSelection.duplicate({interactive:true});
@@ -128,7 +128,7 @@ test('Shift+D and the toolbar start placement while direct Duplicate remains imm
   assert.deepEqual(placements,['translate','translate','translate']);
   assert.deepEqual(requests,[]);
   assert.equal((await f.editor.duplicate({id:'mesh'})).objectId,'copy');
-  assert.deepEqual(requests,[{name:'scene.duplicate',input:{id:'mesh'}}]);
+  assert.deepEqual(requests,[{name:'scene.duplicate',input:{id:'mesh',sceneGeneration:7}}]);
  }finally{f.editor.dispose();}
 });
 

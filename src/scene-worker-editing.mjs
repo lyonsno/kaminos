@@ -5,6 +5,11 @@ import {GROUP_TYPE,identityGroupPose} from './scene-group.mjs';
 import {checkedPose} from './scene-edit-session.mjs';
 import {createSceneMaterialOperations} from './scene-material-operations.mjs';
 
+export function assertSelectionScene(scene,input,kind='selected'){
+ const origin=input?.sceneGeneration;
+ if(origin!==undefined&&origin!==scene.generation)throw Error('The '+kind+' scene was replaced');
+}
+
 // One ordered semantic operation may prepare resources asynchronously. Only
 // its live writes enter the existing synchronous foreground service. The page
 // and asset drawer consume the same commands and accepted scene projection.
@@ -195,6 +200,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
  });
  const commands={
   'scene.group':(input,ctx)=>operation(ctx,()=>commit(()=>{
+   assertSelectionScene(scene,input);
    const ids=[...new Set(input?.ids??scene.selection.ids)];
    if(!ids.length||ids.some(id=>!scene.find(id)||scene.find(id).groupId))throw Error('Choose ungrouped objects first');
    const id='group:'+crypto.randomUUID(),selected='@group:'+id;
@@ -272,6 +278,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
   })}:{}),
   'scene.importAsset':(input,ctx)=>operation(ctx,()=>insert(sourceRecord(input))),
   'scene.remove':(input,ctx)=>operation(ctx,async()=>{
+   assertSelectionScene(scene,input);
    if(edits.state().active)throw Error('Finish the active scene edit first');
    const id=input?.id??scene.selection.activeId;
    if(!id||!scene.find(id))throw Error('Choose a scene object to remove');
@@ -287,7 +294,7 @@ export function createSceneWorkerEditing({ordinary,edits,projection,beginPlaceme
    return {objectId:id};
   }),
   'scene.duplicate':(input,ctx)=>operation(ctx,()=>{
-   if(input?.sceneGeneration!==undefined&&input.sceneGeneration!==scene.generation)throw Error('The placement scene was replaced');
+   assertSelectionScene(scene,input,'placement');
    const id=input?.id??scene.selection.activeId;
    const entry=scene.find(id);if(!entry)throw Error('Choose a scene object to duplicate');
    if(!['glb','local-liquid-emitter','flame-emitter'].includes(entry.type)&&!ordinaryObjectType(entry.type))throw Error('Duplicate this source through its domain owner');
