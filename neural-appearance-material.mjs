@@ -1,4 +1,4 @@
-import {MeshStandardNodeMaterial,DataTexture,RGBAFormat,FloatType,NearestFilter,NoColorSpace,DoubleSide,Color,TSL} from './lib/three.webgpu.js';
+import {MeshStandardNodeMaterial,DataTexture,RGBAFormat,FloatType,NearestFilter,NoColorSpace,DoubleSide,Color,Vector2,TSL} from './lib/three.webgpu.js';
 import {buildNeuralAppearanceWGSL} from './neural-appearance.mjs';
 const {Fn,wgsl,wgslFn,texture,uv,uniform,positionViewDirection,TBNViewMatrix,dFdx,dFdy,vec2,vec3,bool,If}=TSL;
 
@@ -65,7 +65,8 @@ ${heightSteps(base.depthY)}`:''}
  }`;
 }
 
-export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflectionColor="#777777",reflectionRoughness=.24}={},{directDepth=null,studyLight=null}={}){
+export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflectionColor="#777777",reflectionRoughness=.24}={},{directDepth=null,directRelief=null,studyLight=null}={}){
+ if(directDepth&&directRelief)throw Error('Choose one direct height mapping');
  const model=bundle.decoder,resident=acquireAtlas(bundle),{atlas,levels}=resident;
  const decoderCode=wgsl(buildNeuralAppearanceWGSL(model));
  const prepare=wgslFn(`fn appearancePrepareEntry(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32,required:bool)->NeuralAppearancePrepared {
@@ -87,16 +88,25 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  // original surface frame. Never feed the perturbed normal back to the MLP.
  const guide=bundle.specularGuide;
  const frame=guide?TSL.subBuild(TBNViewMatrix,'NORMAL','mat3'):TBNViewMatrix;
- const scale=uniform(uvScale),brightness=uniform(gain),coords=uv().mul(scale),view=positionViewDirection.mul(frame).normalize();
+ const scale=uniform(uvScale),brightness=uniform(gain),view=positionViewDirection.mul(frame).normalize();
+ const pivot=studyLight||directRelief?uniform(new Vector2()):null,relief=directRelief?uniform(1):null;
+ const coords=pivot?uv().mul(scale).add(pivot.mul(scale.oneMinus())):uv().mul(scale);
  // Only checkpoints trained at the visible grain receive this optional
  // reference-plane depth texture. Footprints still use the original UVs.
- const address=directDepth?wgslFn(`fn appearanceDirectAddress(atlas:texture_2d<f32>,coords:vec2<f32>,eye:vec3<f32>)->vec2<f32>{
+ let address=directDepth?wgslFn(`fn appearanceDirectAddress(atlas:texture_2d<f32>,coords:vec2<f32>,eye:vec3<f32>)->vec2<f32>{
   let size=vec2<i32>(textureDimensions(atlas));
   let origin=fract(coords);
   var at=origin;
   ${heightSteps(0)}
   return at;
  }`)(texture(directDepth),coords,view):coords;
+ if(directRelief){
+  // Workbench preview only. Signed, filtered height repeats across tiles.
+  // Use sin(theta) instead of tan(theta) to limit travel near silhouettes.
+  const ray=view.xy.negate().mul(relief);
+  const step=at=>coords.add(ray.mul(texture(directRelief,at).level(0).r));
+  address=step(step(coords));
+ }
  const gradX=dFdx(coords).toVar('appearanceFullRateDx'),gradY=dFdy(coords).toVar('appearanceFullRateDy');
  const glossColor=uniform(new Color(reflectionColor)),glossRoughness=uniform(reflectionRoughness);
  const lod=Fn(([],builder)=>{
@@ -155,10 +165,11 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
   material.colorNode=glossColor.mul(g.w);
   material.roughnessNode=g.z.add(glossRoughness.sub(.5)).clamp(0,1);
  }
- material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',specularGuide:guide?.mode,directHeightReads:directDepth?2:0,indirect:studyLight?'disabled for direct study':guide?'Fitted GGX '+guide.mode+' with editable tint and roughness bias': 'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
+ const directMapping=directRelief?'surface':directDepth?'capture':'fixed';
+ material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',specularGuide:guide?.mode,directMapping,directHeightReads:directMapping==='fixed'?0:2,indirect:studyLight?'disabled for direct study':guide?'Fitted GGX '+guide.mode+' with editable tint and roughness bias': 'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
  let disposed=false;material.addEventListener('dispose',()=>{
   if(disposed)return;disposed=true;
   if(--resident.users===0){atlases.delete(bundle);atlas.dispose();}
  });
- return {material,settings:{scale,gain:brightness,glossColor,glossRoughness},dispose:()=>material.dispose()};
+ return {material,settings:{scale,gain:brightness,glossColor,glossRoughness,pivot,relief},dispose:()=>material.dispose()};
 }

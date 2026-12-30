@@ -61,6 +61,30 @@ try{
  const columns=[];for(let i=0;i<4;i++)columns.push(await column((i+.5)/4,plain));
  const heightSamples={columns,two:await column(.125,moved),edge:await column(.875,moved)};
  if(new Set(columns).size!==4||heightSamples.two!==columns[2]||heightSamples.edge!==columns[3])throw Error('Direct height lookup mismatch '+JSON.stringify(heightSamples));
+ // A signed, repeating surface field has no finite-tile reset. A .25
+ // offset at 45 degrees reaches the next column in either direction.
+ const reliefMap=new THREE.DataTexture(new Uint16Array(8).fill(THREE.DataUtils.toHalfFloat(.25)),4,2,THREE.RedFormat,THREE.HalfFloatType);
+ reliefMap.wrapS=reliefMap.wrapT=THREE.RepeatWrapping;
+ reliefMap.magFilter=reliefMap.minFilter=THREE.LinearFilter;reliefMap.needsUpdate=true;
+ const relief=createNeuralAppearanceMaterial(testBundle,{},{directRelief:reliefMap});
+ heightSamples.wrapped=await column(.875,relief);
+ if(heightSamples.wrapped!==columns[0])throw Error('Surface relief reset at tile edge '+JSON.stringify(heightSamples));
+ camera.position.set(3,0,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ heightSamples.reverse=await column(.125,relief);
+ if(heightSamples.reverse!==columns[3])throw Error('Reversed eye failed to reverse the offset');
+ // From column 2 the first estimate lands on 1. Its negative signed
+ // distance must bring us to 3, starting again from the original UV.
+ const jump=THREE.DataUtils.toHalfFloat(Math.SQRT1_2/2);
+ reliefMap.image.data.set([0,jump|0x8000,jump,0,0,jump|0x8000,jump,0]);reliefMap.needsUpdate=true;
+ heightSamples.signed=await column(.625,relief);
+ if(heightSamples.signed!==columns[3])throw Error('Expected two signed height samples from the same origin');
+ relief.settings.relief.value=0;
+ if(await column(.625,relief)!==columns[2])throw Error('Zero relief must keep original UVs');
+ if(await column(.71875,relief)!==columns[2])throw Error('Unexpected column before doubling repeat scale');
+ relief.settings.scale.value=2;
+ relief.settings.pivot.value.set(.625,.25);
+ if(await column(.625,relief)!==columns[2]||await column(.71875,relief)!==columns[3])throw Error('Repeat scale moved its pivot or failed to double');
+ relief.dispose();reliefMap.dispose();
  camera.position.set(0,0,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  if(await column(.125,moved)!==await column(.125,plain))throw Error('Frontal height lookup changed the material');
  mesh.material=seamRuntime.material;plain.dispose();moved.dispose();depth.dispose();

@@ -1,4 +1,4 @@
-import {DataTexture,RedFormat,FloatType,PlaneGeometry,SphereGeometry} from './lib/three.core.js';
+import {DataTexture,RedFormat,FloatType,HalfFloatType,DataUtils,RepeatWrapping,LinearFilter,PlaneGeometry,SphereGeometry} from './lib/three.core.js';
 import {loadNeuralAppearanceBundle} from './neural-appearance-bundle.mjs';
 
 // Light travel is measured relative to the central shared-lamp query.
@@ -46,10 +46,18 @@ export async function loadStudy(url) {
   if(hash!==depth.sha256||data.length!==64*64||data.some(x=>!Number.isFinite(x)||x<0))throw Error('Grist depth verification failed');
   const map=new DataTexture(data,64,64,RedFormat,FloatType);
   map.needsUpdate=true;
-  return {a,b,samples,dispose:()=>map.dispose(),async load(sample){
+  // The preview places mean height on the mesh. Preserve the original
+  // point-sampled distances from the capture plane for exact replay.
+  const mean=data.reduce((a,b)=>a+b,0)/data.length;
+  const centered=Uint16Array.from(data,d=>DataUtils.toHalfFloat(d-mean));
+  const reliefMap=new DataTexture(centered,64,64,RedFormat,HalfFloatType);
+  reliefMap.wrapS=reliefMap.wrapT=RepeatWrapping;
+  reliefMap.magFilter=reliefMap.minFilter=LinearFilter;
+  reliefMap.needsUpdate=true;
+  return {a,b,samples,dispose(){map.dispose();reliefMap.dispose();},async load(sample){
     const bundle=await loadNeuralAppearanceBundle(sample.url,sample);
     const registered=validateChoice(sample,bundle,depth);
-    return {bundle,directDepth:registered?map:null};
+    return {bundle,directDepth:registered?map:null,directRelief:registered?reliefMap:null};
   }};
 }
 

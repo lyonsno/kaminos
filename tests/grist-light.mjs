@@ -1,6 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import {lampVector,validateStudy,validateChoice} from '../grist-light.mjs';
+import definition from '../experiments/grist-light.experiment.mjs';
 
 const sha256='a'.repeat(64), depth={url:'/depth',sha256};
 const sample={id:'wet',label:'Wet',url:'/wet',sha256,size:128,job:'job1',note:'One surface'};
@@ -26,4 +27,8 @@ const withGrain=grain=>validateChoice(sample,{...model,provenance:{...model.prov
 assert.equal(withGrain(profile),true);
 for(const invalid of [{cell:[41,24]},{angles:[0]},{trace:[0]},{fit:Array(21).fill(NaN)},{taught:[1,1]}]){
  assert.throws(()=>withGrain({...profile,...invalid}),/profile/);
+}
+// Reject invalid display settings before touching the model server or scene.
+for(const inputs of [{repeats:0},{repeats:NaN},{repeats:'2'},{relief:-1},{relief:Infinity},{mapping:'stale'}]){
+ await assert.rejects(definition.create({inputs:{...inputs,catalog:'invalid:'}}),/Grist (repeats|relief|mapping)/);
 }
