@@ -1,6 +1,7 @@
 import * as T from '../../lib/three.webgpu.js';
 import {chalk,oxideGrain,coatingFinish} from './source.mjs';
-import {bedHeight} from './hand-sheet.mjs';
+import {weldedCorners} from './hand-release.mjs';
+import {bedHeight,plate} from './hand-sheet.mjs';
 
 const uv=p=>[(p.x+1.03)/2.06,(p.z+.76)/1.52];
 function surfaceMap(finish){
@@ -29,10 +30,13 @@ export function createHandMesh(sheet){
     back=layer(count*3,{map:surfaceMap('under'),roughness:.84}),
     rim=layer(count*18,{color:0x9e704e,roughness:.78});
   top.name='Enamel';back.name='Paint underside';rim.name='Fracture edge';
-  const bed=new T.PlaneGeometry(2.06,1.52,68,50);bed.rotateX(-Math.PI/2);
+  const bed=new T.PlaneGeometry(plate.halfWidth*2,plate.halfDepth*2,68,50);bed.rotateX(-Math.PI/2);
   const pos=bed.attributes.position;
   for(let i=0;i<pos.count;i++){
-    pos.setY(i,bedHeight(pos.getX(i),pos.getZ(i)));
+    // The boundary vertices have been rounded to Float32.
+    const x=Math.min(plate.halfWidth,Math.max(-plate.halfWidth,pos.getX(i)));
+    const z=Math.min(plate.halfDepth,Math.max(-plate.halfDepth,pos.getZ(i)));
+    pos.setY(i,bedHeight(x,z));
     bed.attributes.uv.setXY(i,(pos.getX(i)+1.03)/2.06,(pos.getZ(i)+.76)/1.52);
   }
   bed.computeVertexNormals();
@@ -40,35 +44,41 @@ export function createHandMesh(sheet){
   const oxide=new T.Mesh(bed,new T.MeshStandardMaterial({map:oxideMap,bumpMap:oxideMap,bumpScale:.009,roughness:.92}));
   oxide.name='Oxide bed';oxide.receiveShadow=true;
   const steel=new T.Mesh(new T.BoxGeometry(2.058,.065,1.518),new T.MeshStandardMaterial({color:0x51342b,roughness:.82}));
-  steel.position.y=-.044;steel.name='Steel edge';root.add(steel,oxide,top,back,rim);
+  steel.position.y=plate.bottom+.065/2;steel.name='Steel edge';root.add(steel,oxide,top,back,rim);
+  const mat=new T.Mesh(new T.BoxGeometry(1,.018,1),new T.MeshStandardMaterial({color:0x373d42,roughness:.95}));
+  mat.name='Catch mat';mat.position.y=plate.bottom-.009;mat.receiveShadow=true;root.add(mat);
   const n=new T.Vector3(),v=new T.Vector3(),vertices=Array.from({length:3*count},()=>new T.Vector3());
   const normals=vertices.map(()=>new T.Vector3());
   const faceIds=[],rimIds=[];const parent=new Int32Array(3*count),sizes=new Int32Array(3*count);
-  function find(i){while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;}
-  function join(a,b){parent[find(a)]=find(b);}
   function update(state){
     const {cells,seams}=state;
     // Average corners only around intact welds. A split may have two positions
     // at the same material address, each belonging to a different flake.
-    for(let i=0;i<parent.length;i++){parent[i]=i;sizes[i]=0;vertices[i].set(0,0,0);normals[i].set(0,0,0);}
-    for(const {a,b,i,j,broken} of seams)if(!broken&&!a.removed&&!b.removed){
-      join(3*a.id+j,3*b.id+(i+1)%3);join(3*a.id+(j+1)%3,3*b.id+i);
-    }
+    for(let i=0;i<parent.length;i++){sizes[i]=0;vertices[i].set(0,0,0);normals[i].set(0,0,0);}
+    weldedCorners(cells,seams,parent);
     for(const c of cells)if(!c.removed)for(let i=0;i<3;i++){
-      const idx=find(c.id*3+i);vertices[idx].add(c.p[i]);sizes[idx]++;
+      const idx=parent[c.id*3+i];vertices[idx].add(c.p[i]);sizes[idx]++;
     }
     for(let i=0;i<sizes.length;i++)if(sizes[i])vertices[i].divideScalar(sizes[i]);
     for(const c of cells)if(!c.removed){
-      const indices=c.p.map((_,i)=>find(c.id*3+i)),[a,b,d]=indices.map(i=>vertices[i]);
+      const indices=c.p.map((_,i)=>parent[c.id*3+i]),[a,b,d]=indices.map(i=>vertices[i]);
       n.subVectors(b,a).cross(v.subVectors(d,a));
       for(const i of indices)normals[i].add(n);
     }
     for(let i=0;i<sizes.length;i++)if(sizes[i])normals[i].normalize();
+    // The mat sits flush with the bottom of the plate. Extend its apron
+    // for long pulls so a recovered scrap always has visible support.
+    let mx=1.75,mz=1.36;
+    for(let i=0;i<sizes.length;i++)if(sizes[i]){
+      mx=Math.max(mx,Math.abs(vertices[i].x)+.08);
+      mz=Math.max(mz,Math.abs(vertices[i].z)+.08);
+    }
+    mat.scale.set(2*mx,1,2*mz);
     let nt=0,nr=0;faceIds.length=0;rimIds.length=0;
     function write(m,i,q,rest){m.geometry.attributes.position.setXYZ(i,q.x,q.y,q.z);m.geometry.attributes.uv.setXY(i,...uv(rest));}
     for(const c of cells)if(!c.removed){
-      const pts=c.p.map((_,i)=>vertices[find(c.id*3+i)]);
-      const ns=pts.map((_,i)=>normals[find(c.id*3+i)]);
+      const pts=c.p.map((_,i)=>vertices[parent[c.id*3+i]]);
+      const ns=pts.map((_,i)=>normals[parent[c.id*3+i]]);
       const hi=pts.map((p,i)=>p.clone().addScaledVector(ns[i],.008)),lo=pts.map((p,i)=>p.clone().addScaledVector(ns[i],-.008));
       faceIds.push(c.id);
       for(let i=0;i<3;i++){
@@ -88,5 +98,5 @@ export function createHandMesh(sheet){
     }
   }
   update(sheet);
-  return {root,top,back,rim,oxide,steel,faceIds,rimIds,update};
+  return {root,top,back,rim,oxide,steel,mat,faceIds,rimIds,update};
 }
