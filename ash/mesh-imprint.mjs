@@ -2,10 +2,12 @@
 // Their mean is carried by the bulk solver. Relief adds no mass.
 import {contourSubcell,contourVolume} from './receiver-contour.mjs';
 import {skinSide} from './mesh-contact-contour.mjs';
+import {cutFootprint} from './scrape-transfer.mjs';
 import {pressWork} from './floor-work.mjs';
 import {imprintSide,cutAtHeight,remainingCeiling,coatingCorners,coatingTriangles,meanCoating} from './coating-contact.mjs';
 const clearFloorSkin={mask:new Uint16Array(skinSide**2),strength:new Uint8Array(skinSide**2),cut:new Float32Array(skinSide**2)};
 const depths = new Float64Array(imprintSide ** 2);
+const cuts=new Float64Array(depths.length);
 const worked = new Uint8Array(depths.length);
 const retained = new Float64Array(depths.length);
 const fresh = new Float64Array(depths.length*3);
@@ -62,6 +64,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     }
     contact ||= touches;
     if(floor){
+      cuts[k]=cut;
       retained[k]=depth-cut>1e-8 ? slip.keep : 0;
       fresh[3*k]=fresh[3*k+1]=fresh[3*k+2]=0;
       if(!sweep.floorSkin){
@@ -122,5 +125,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  return {mean,removed:removed/count,cutTop,imprint,cutMask,surface};
+  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,pitch,previous,contactMask) : undefined;
+  return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
 }

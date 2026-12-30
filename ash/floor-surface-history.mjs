@@ -1,4 +1,5 @@
-import {depositWork,erodeWork,exposed,skinDepth,uncovered} from './floor-work.mjs';
+import {skinSide} from './mesh-contact-contour.mjs';
+import {settleWork,depositWork,erodeWork,exposed,skinDepth,uncovered} from './floor-work.mjs';
 
 // A shoe reshapes the cell. The sweep accounts for cuts at each probe,
 // so its effect on mean thickness must leave the cover plane in place.
@@ -27,7 +28,9 @@ export function createFloorHistory(tileSize, pitch, height) {
       const strength=mark.strength*uncovered(mark.elevation,h);
       return {...mark,strength,height:h,cover};
     }
-    const {x:mx,z:mz,work}=exposed(mark.surface.uniform[0].layers,cover);
+    const local=v=>Math.floor((v/pitch-Math.floor(v/pitch))*skinSide);
+    const parts=mark.surface.uniform??mark.surface.samples[local(x)+skinSide*local(z)];
+    const {x:mx,z:mz,work}=exposed(parts[0].layers,cover);
     const angle=.5*Math.atan2(mz,mx);
     const direction=mz===0 ? (mx<0 ? [0,1] : [1,0]) : [Math.cos(angle),Math.sin(angle)];
     return {...mark,direction,strength:Math.hypot(mx,mz),work,height:h,cover};
@@ -50,11 +53,31 @@ export function createFloorHistory(tileSize, pitch, height) {
     // A deposit works both the sole print and the gaps around it. Only
     // its new contribution starts at h. The older print stays underneath.
     const surface=depositWork(previous?.surface,coverHeight(previous,h),mx,mz,work);
+    store(tile,key,index,previous,h,surface,work);
+  }
+  function store(tile,key,index,previous,h,surface,work){
+    // The mechanical relief used by the next press still responds only
+    // to the bulk landing in this cell, independent of its optical spread.
     const mark=previous?.imprint ? {...previous,surface,strength:previous.strength*Math.exp(-work)} : {surface};
     mark.top=h;
     mark.bottom=Math.min(previous?.bottom??Infinity,Math.max(0,h-skinDepth));
     tile.set(index,mark);
     dirty(key,index);
+  }
+  function settle(x,z,h,samples,depth=0,work=0,slump=false){
+    const {key,index}=where(x,z);
+    const previous=tiles.get(key)?.get(index);
+    if(!previous && !samples.some((v,i)=>i%4===1 && v>0))return;
+    if(!tiles.has(key))tiles.set(key,new Map());
+    const tile=tiles.get(key);
+    const surface=settleWork(previous?.surface,coverHeight(previous,h),depth,samples,slump);
+    store(tile,key,index,previous,h,surface,work);
+    const mark=tile.get(index);
+    // A bulk height no longer bounds the depth of the local layers.
+    // Keep the early-clear threshold conservative after uneven cover.
+    let deepest=0;
+    for(let k=0;k<samples.length;k+=4)deepest=Math.max(deepest,samples[k]);
+    mark.bottom=Math.max(0,Math.min(h-deepest,mark.bottom+Math.min(0,depth-deepest)));
   }
   function impress(x,z,h,imprint,surface) {
     const {key,index}=where(x,z);
@@ -65,13 +88,14 @@ export function createFloorHistory(tileSize, pitch, height) {
       bottom:Math.min(base,tile.get(index)?.bottom??Infinity)});
     dirty(key,index);
   }
-  function erode(x,z,heightAfter) {
+  function erode(x,z,heightAfter,slice) {
     const {key,index} = where(x,z), tile = tiles.get(key);
     const mark = tile?.get(index);
     if (!mark) return;
-    if (heightAfter <= mark.bottom || heightAfter <= 0) {clear(tile,key,index); return;}
-    if (heightAfter < mark.top) {
-      mark.surface=erodeWork(mark.surface,coverHeight(mark,heightAfter));
+    if ((!slice && heightAfter <= mark.bottom) || heightAfter <= 0) {clear(tile,key,index); return;}
+    if (slice || heightAfter < mark.top) {
+      mark.surface=erodeWork(mark.surface,coverHeight(mark,heightAfter),slice);
+      if(slice)mark.bottom=Math.max(0,mark.bottom-slice.depth);
       mark.top=heightAfter;
     }
     if (mark.strength>0 && heightAfter < mark.elevation) {
@@ -80,7 +104,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     }
     dirty(key,index);
   }
-  function materialChanged(x,z,size) {
+  function materialChanged(x,z,size,slice) {
     const {key,i,j} = where(x,z), tile = tiles.get(key);
     if (!tile) return;
     const count = Math.round(size/pitch);
@@ -90,7 +114,7 @@ export function createFloorHistory(tileSize, pitch, height) {
       if (!tile.has(index)) return;
       const cx = i*tileSize+(index%cells+.5)*pitch;
       const cz = j*tileSize+(Math.floor(index/cells)+.5)*pitch;
-      erode(cx,cz,height('floor',cx,cz));
+      erode(cx,cz,height('floor',cx,cz),slice);
     }
     if (count*count <= tile.size) {
       for (let v=loZ; v<loZ+count; v++) for (let u=loX; u<loX+count; u++) update(u+v*cells);
@@ -101,7 +125,7 @@ export function createFloorHistory(tileSize, pitch, height) {
       }
     }
   }
-  return {cells,record,recordMoment,impress,erode,materialChanged,sample,takeChanged(includeRetained = false) {
+  return {cells,settle,record,recordMoment,impress,erode,materialChanged,sample,takeChanged(includeRetained = false) {
     if (includeRetained) {
       for (const [key,tile] of tiles) for (const index of tile.keys()) dirty(key,index);
     }

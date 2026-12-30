@@ -1,4 +1,5 @@
 import {partitionCut,strokePackingRate} from './packing.mjs';
+import {landFootprint,mixFootprints,slumpedSkin} from './scrape-transfer.mjs';
 import {releaseScrapeLips} from './scrape-lips.mjs';
 import {pressCell} from './mesh-imprint.mjs';
 import {createFloorHistory} from './floor-surface-history.mjs';
@@ -140,11 +141,21 @@ export function createFlumpf({
     addAt(support, u, v, volume, level, tiles);
   }
 
-  function addAt(support, u, v, volume, level, tiles = map(support), closed=0) {
+  function addAt(support, u, v, volume, level, tiles = map(support), closed=0, slice, impact) {
     const i = Math.floor(u / tileSize), j = Math.floor(v / tileSize);
+    // At an exact division, repeated quadtree bisection and floor(u/pitch)
+    // can round to opposite leaves. Reuse the leaf that accepted this hit.
+    const changed=impact ? (x,z,size)=>{
+      impact.i=Math.round(x/pitch);
+      impact.j=Math.round(z/pitch);
+      changedFloor(x,z,size);
+    } : changedFloor;
     write(support, i, j, addMass(tiles.get(tileId(i, j)), i * tileSize, j * tileSize, tileSize, level, u, v, volume,
-      support === 'rail' ? railArea : null,closed,support === 'floor' ? changedFloor : null));
-    if (history && support === 'floor') history.materialChanged(u,v,tileSize / 2 ** level);
+      support === 'rail' ? railArea : null,closed,support === 'floor' ? changed : null));
+    if (history && support === 'floor') {
+      if(impact)history.materialChanged((impact.i+.5)*pitch,(impact.j+.5)*pitch,pitch);
+      else history.materialChanged(u,v,tileSize / 2 ** level,slice);
+    }
   }
 
   function height(support, u, v, readRatio=false) {
@@ -266,7 +277,7 @@ export function createFlumpf({
       const reach = radius + 1.6 * pitch + 1.15 * (radius - contact.distance);
       packet(contact.cx+nx*reach,contact.cz+nz*reach,top,volume,nx*.09,nz*.09,landingPitch,closed);
     }
-    function packet(px,pz,top,volume,vx,vz,binPitch,closed) {
+    function packet(px,pz,top,volume,vx,vz,binPitch,closed,footprint) {
       const key = tileId(Math.floor(px/binPitch),Math.floor(pz/binPitch));
       const previous = displaced.get(key);
       if (previous) {
@@ -274,16 +285,17 @@ export function createFlumpf({
         previous.vx += fraction*(vx-previous.vx);
         previous.vz += fraction*(vz-previous.vz);
         previous.y = Math.max(previous.y,top);
+        if(footprint)previous.footprint=mixFootprints(previous.footprint,footprint,volume/(previous.volume+volume));
         previous.volume += volume;
         previous.closed += closed;
       }
-      else displaced.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz});
+      else displaced.set(key, {x: px, z: pz, y: top, volume, closed, vx, vz, ...(footprint && {footprint})});
       removed += volume;
     }
     function release(cuts,cellPitch) {
       const speed=.24*Math.sqrt(gravity*cellPitch);
-      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed)=>{
-        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed);
+      releaseScrapeLips(cuts,cellPitch,(x,z,top,volume,dx,dz,closed,footprint)=>{
+        packet(x,z,top,volume,dx*speed,dz*speed,cellPitch,closed,footprint);
       });
       emitPackets(.25*cellPitch,.25*Math.sqrt(gravity*cellPitch));
     }
@@ -349,7 +361,7 @@ export function createFlumpf({
       const eject=volume-collapsed;
       compacted+=collapsed;
       if (eject>0) {
-        if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume:eject,closed:carried});
+        if (shoe) floorCuts.push({i:Math.floor(u/pitch),j:Math.floor(v/pitch),x:u,z:v,top:contact.cutTop,volume:eject,closed:carried,footprint:pressed.footprint});
         else displace(contact,u,v,0,eject,carried);
       }
       wakeSlope(Math.floor(u / pitch), Math.floor(v / pitch));
@@ -573,8 +585,8 @@ export function createFlumpf({
           : group ? parcel.volume : undefined;
         landed += landOnFootprint(hit, parcel, capacity);
       } else {
-        addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0);
-        if (history && parcel.fromScrape) markLip(hit,parcel,lips??=new Map());
+        addAt('floor', hit.u, hit.v, parcel.volume, parcel.floorLevel,supports.floor,parcel.closed??0,
+          null,parcel.footprint && hit);
         wakeLanding(hit.u, hit.v, parcel.floorLevel);
         landed += parcel.volume;
       }
@@ -587,30 +599,47 @@ export function createFlumpf({
     }
     // All hits saw the same surface. Cover it once at the final height,
     // with the work-weighted axis of the material landing in this step.
-    if (lips) for (const {x,z,mx,mz,work} of lips.values()) {
-      history.recordMoment(x,z,height('floor',x,z),mx/work,mz/work,work);
+    if(history)for(const {hit,parcel} of landings){
+      if(hit.support==='floor' && parcel.fromScrape)markLip(hit,parcel,lips??=new Map());
+    }
+    if (lips) for (const {x,z,h,mx,mz,work,samples,depth,fineWork} of lips.values()) {
+      if(samples)history.settle(x,z,h,samples,depth,fineWork);
+      if(work)history.recordMoment(x,z,h,mx/work,mz/work,work);
     }
     return landed;
   }
 
-  // Scrape ejecta only span one or two floor cells on each axis. Their
-  // horizontal landing velocity gives the lip a new direction of its own.
+  function receiver(lips,i,j){
+    const key=tileId(i,j);
+    if(!lips.has(key)){
+      const x=(i+.5)*pitch,z=(j+.5)*pitch,h=height('floor',x,z);
+      lips.set(key,{x,z,h,mx:0,mz:0,work:0,depth:0,fineWork:0});
+    }
+    const cell=lips.get(key);
+    return cell.h>0 ? cell : null;
+  }
+
+  // A mesh packet spans neighbouring texels even when all its bulk
+  // remains in one cell. Unprofiled landings keep their former extent.
   function markLip(hit,parcel,lips) {
     const speed = Math.hypot(parcel.vx,parcel.vz);
-    if (!speed) return;
+    if (!speed && !parcel.footprint) return;
     const size = tileSize / 2**parcel.floorLevel;
     const count = Math.round(size/pitch);
     const work = (parcel.volume/(size*size))/.012 * speed/.09;
+    if(parcel.footprint){
+      const cell=receiver(lips,hit.i,hit.j);
+      cell.depth+=parcel.volume/(pitch*pitch);
+      cell.fineWork+=work;
+      landFootprint(hit,parcel,pitch,(i,j)=>receiver(lips,i,j));
+      return;
+    }
     if (!(work>0)) return;
     const dx=parcel.vx/speed,dz=parcel.vz/speed;
     const ux = Math.floor(hit.u/size)*count, uz = Math.floor(hit.v/size)*count;
     for (let j=0;j<count;j++) for (let i=0;i<count;i++) {
-      const key=tileId(ux+i,uz+j);
-      let lip=lips.get(key);
-      if (!lip) {
-        lip={x:(ux+i+.5)*pitch,z:(uz+j+.5)*pitch,mx:0,mz:0,work:0};
-        lips.set(key,lip);
-      }
+      const lip=receiver(lips,ux+i,uz+j);
+      if(!lip)continue;
       lip.mx+=work*(dx*dx-dz*dz);
       lip.mz+=work*2*dx*dz;
       lip.work+=work;
@@ -633,8 +662,11 @@ export function createFlumpf({
         const dh = difference * .5;
         const volume = dh * pitch * pitch;
         const carried=poreFraction ? volume*height('floor',u,v,true) : 0;
-        addAt('floor',u,v,-volume,depth,supports.floor,-carried);
+        const donor=history?.sample(u,v);
+        const skin=history && (donor || history.sample(x,z)) && slumpedSkin(donor,dh,di,dj);
+        addAt('floor',u,v,-volume,depth,supports.floor,-carried,skin && {depth:dh,loss:skin.loss});
         addAt('floor',x,z,volume,depth,supports.floor,carried);
+        if(skin)history.settle(x,z,height('floor',x,z),skin.gain,dh,0,true);
         wakeSlope(i, j);
         wakeSlope(i + di, j + dj);
         slumpedVolume += volume;

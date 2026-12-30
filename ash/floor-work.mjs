@@ -30,19 +30,22 @@ export function printMask(parts,h){
 // Never fold a partially buried contribution into today's height. Its
 // remaining depth is independent of how often new dust lands above it.
 // Contributions at the same exposed height compose into one record.
-function apply(layers,h,keep,work,x,z,contact){
-  const fresh={at:h,bottom:Math.max(0,h-skinDepth),work,x,z,print:contact?1:0};
+function apply(layers,h,keep,work,x,z,contact,depth=skinDepth,shift=0){
+  // A thick delivery remains worked below the optical exposure depth.
+  // New dust still obscures the top over exactly one skinDepth.
+  const fresh={at:h,bottom:Math.max(0,h-depth),work,x,z,print:contact?1:0};
   const next=[fresh];
   for(const old of layers){
-    if(!keep || !uncovered(old.at,h))continue;
+    const at=old.at+shift,bottom=old.bottom+shift;
+    if(!keep || !uncovered(at,h))continue;
     const print=contact ? 0 : old.print*keep;
     if(!print && !old.work)continue;
-    if(old.at===h && old.bottom===fresh.bottom){
+    if(at===h && bottom===fresh.bottom){
       fresh.work+=keep*old.work;
       fresh.x+=keep*old.x;
       fresh.z+=keep*old.z;
       fresh.print+=print;
-    }else next.push({...old,work:old.work*keep,x:old.x*keep,z:old.z*keep,print});
+    }else next.push({at,bottom,work:old.work*keep,x:old.x*keep,z:old.z*keep,print});
   }
   return next;
 }
@@ -64,18 +67,25 @@ export function depositWork(surface,h,mx,mz,work){
   })));
 }
 
-export function erodeWork(surface,h){
-  return mapParts(surface,h,parts=>parts.map(({mask,layers})=>{
-    const next=[];
-    for(const layer of layers){
-      if(h>=layer.at)next.push(layer);
-      else if(h>layer.bottom){
-        const keep=(h-layer.bottom)/(layer.at-layer.bottom);
-        next.push({...layer,at:h,work:layer.work*keep,x:layer.x*keep,z:layer.z*keep,print:layer.print*keep});
+export function erodeWork(surface,h,slice){
+  function erode(parts,shift=0){
+    return parts.map(({mask,layers})=>{
+      const after=h+shift;
+      const next=[];
+      for(const layer of layers){
+        if(after>=layer.at)next.push(shift ? {...layer,at:layer.at-shift,bottom:layer.bottom-shift} : layer);
+        else if(after>layer.bottom){
+          const keep=(after-layer.bottom)/(layer.at-layer.bottom);
+          next.push({...layer,at:h,bottom:layer.bottom-shift,work:layer.work*keep,x:layer.x*keep,z:layer.z*keep,print:layer.print*keep});
+        }
       }
-    }
-    return {mask,layers:next};
-  }));
+      return {mask,layers:next};
+    });
+  }
+  if(!slice)return mapParts(surface,h,erode);
+  const samples=Array.from(slice.loss,(loss,k)=>erode(
+    surface.samples?.[k]??surface.uniform,slice.depth-loss));
+  return {plane:h,samples};
 }
 
 export function pressWork(surface,h,masks,side,n,retained,fresh){
@@ -103,4 +113,25 @@ export function pressWork(surface,h,masks,side,n,retained,fresh){
     }
   }
   return {plane:h,samples};
+}
+
+// The bulk deposit already raised the common plane. Give each old layer
+// only the cover that actually fell on its texel, retaining its original
+// distance from the surface everywhere else. A slump brings existing work
+// in linear units. A ballistic arrival also supplies a new rubbing dose.
+export function settleWork(surface,h,bulkDepth,samples,slump){
+  const next=new Array(samples.length/4);
+  for(let k=0;k<next.length;k++){
+    const parts=surface?.samples?.[k]??surface?.uniform??clean;
+    const depth=samples[4*k],shift=bulkDepth-depth,dose=samples[4*k+1];
+    if(!dose && (!shift || parts===clean)){next[k]=parts;continue;}
+    const w=slump ? Math.min(1,dose) : -Math.expm1(-dose);
+    const factor=dose ? w/dose : 0;
+    const mx=factor*samples[4*k+2],mz=factor*samples[4*k+3];
+    next[k]=parts.map(({mask,layers})=>{
+      if(dose)return {mask,layers:apply(layers,h,1-w,w,mx,mz,false,Math.max(depth,skinDepth),shift)};
+      return {mask,layers:layers.map(l=>({...l,at:l.at+shift,bottom:l.bottom+shift}))};
+    });
+  }
+  return {plane:h,samples:next};
 }
