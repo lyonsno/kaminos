@@ -1,10 +1,12 @@
-import {padBounds, quietMs, padReportIds, openPad, decodePad, followContacts, exportTrace, importTrace, toHex} from './trackpad-reports.mjs';
+import {padBounds, quietMs, padReportIds, choosePad, openPad, decodePad, followContacts, exportTrace, importTrace, toHex} from './trackpad-reports.mjs';
 
 const $ = id => document.getElementById(id);
 const hex = n => '0x'+n.toString(16).padStart(2,'0');
 const palette = ['#73f2ce','#ffad82','#ba9eff','#80ceff','#ffd970','#ff92cf','#caf87b','#ffa4aa','#68e0f5','#edb87a'];
 const color = id => palette[(id-1)%palette.length];
 const onscreen = () => document.visibilityState==='visible' && document.hasFocus();
+const statusOnly = ids => ids.length===1 && ids[0]===0x3f;
+const fingerHint = $('empty').textContent;
 const historyMs = 4000;
 // Fixed visual response with room for large raw values. 64 is a display
 // midpoint, not a calibrated force. Never renormalize one finger by another.
@@ -24,6 +26,7 @@ function buttons() {
   $('connect').disabled=busy || !navigator.hid;
   $('connect').textContent=mode==='live' ? 'Stop capture' : selected ? 'Start capture' : 'Connect trackpad';
   $('forget').hidden=busy || mode==='live' || !selected?.forget;
+  $('choose').hidden=busy || mode==='live' || !selected;
   $('load').disabled=busy || mode==='live';
   $('save').disabled=!frames.length;
   $('replay').hidden=mode==='live' || busy || !frames.length;
@@ -168,8 +171,11 @@ function draw() {
   const visible=stale ? [] : points;
   const count=visible.length;
   const receiving=index>0 && clock-frames[index-1].ms<quietMs;
+  const rawOnly=live || frames.length ? statusOnly(metadata.ids) : selected && statusOnly(padReportIds(selected));
   if (live) {
-    if (!index) state('Listening','','Device open. Waiting for touchpad reports. Move a finger across the pad.');
+    if (rawOnly) state(receiving ? 'Raw reports' : 'Listening','warning',
+      'Only 0x3f is available. This scope can save raw reports but can’t plot fingers from them. Stop capture to choose another entry.');
+    else if (!index) state('Listening','','Device open. Waiting for touchpad reports. Move a finger across the pad.');
     else if (!receiving) state('Listening','','Input quiet. Move a finger to check for new reports.');
     else if (!valid || stale) state('Raw reports','warning','Bytes are arriving. No current contact layout recognized. Save the trace for decoding.');
     else if (visible.some(p=>p.pressure===null))
@@ -178,7 +184,10 @@ function draw() {
   }
   $('count').textContent=valid&&!stale ? count+(count===1 ? ' contact' : ' contacts') : '— contacts';
   $('rest').hidden=!!count;
-  if (!index) {
+  if (rawOnly) {
+    $('prompt').textContent=!live && frames.length ? 'Recorded status reports' : 'Status reports only';
+    $('hint').textContent=index ? 'Inspect the raw reports below' : live ? 'Waiting for the first report' : 'Choose another entry to look for contacts';
+  } else if (!index) {
     $('prompt').textContent=live ? 'Touch the pad' : selected ? 'Trackpad selected' : 'Waiting for a trackpad';
     $('hint').textContent=live ? 'Waiting for the first report' : selected ? 'Click Start capture above' : 'Connect above or open a saved trace';
   } else {
@@ -189,8 +198,9 @@ function draw() {
   $('now').textContent=live || !index ? 'Now' : 'Frame';
   $('source').textContent=valid&&!stale ? 'Candidate layout' : index ? 'No current sample' : 'No data';
   $('empty').hidden=!!count;
+  $('empty').textContent=rawOnly ? 'The scope can’t read positions or pressure from 0x3f.' : fingerHint;
   $('total').textContent=index.toLocaleString()+(live || !index ? ' received' : ' / '+frames.length.toLocaleString());
-  $('device').textContent=live || frames.length ? metadata.productName+' · Offered '+metadata.ids.map(hex).join(' / ')
+  $('device').textContent=live || frames.length ? (live ? '' : 'Recording · ')+metadata.productName+' · Offered '+metadata.ids.map(hex).join(' / ')
     : selected ? selected.productName+' · Capture off' : 'WebHID · No device selected';
   $('packets').textContent=Array.from(counts,([id,r])=>
     hex(id)+' · '+r.n.toLocaleString()+(r.n===1 ? ' report · ' : ' reports · ')+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
@@ -265,9 +275,28 @@ async function stop(reason) {
 
 let opening;
 function paired() {
-  state('Paired','','Trackpad selected. Click Start capture in this tab.'+
-    (frames.length ? ' Save the previous recording first to keep it.' : ''));
+  const rawOnly=statusOnly(padReportIds(selected));
+  const message=rawOnly ? 'This entry offers only 0x3f to the scope. Choose another to look for finger data, or start a raw capture.' :
+    'Trackpad selected. Click Start capture in this tab.';
+  state('Paired',rawOnly ? 'warning' : '',message+(frames.length ? ' Save the previous recording first to keep it.' : ''));
 }
+
+$('choose').onclick=async()=>{
+  if (mode==='playing') replay();
+  mode='opening';
+  buttons();
+  state('Connecting','','Choose a trackpad in Chrome.');
+  try {
+    selected=await choosePad(navigator.hid);
+    paired();
+  } catch (e) {
+    state(selected ? 'Paired' : 'Disconnected','warning',e.message+(selected ? ' Previous selection retained.' : ''));
+  } finally {
+    mode='stopped';
+    buttons();
+    draw();
+  }
+};
 
 $('connect').onclick=async()=>{
   if (mode==='live') return stop('Capture stopped.');

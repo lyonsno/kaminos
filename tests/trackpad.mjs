@@ -124,6 +124,20 @@ test('prefer the contact stream when Chrome also offers a status-only pad', asyn
   assert.deepEqual((await scope.openPad(hid,()=>true)).ids,[63,68]);
 });
 
+test('switching from a status-only grant does not revoke it or start either capture',async()=>{
+  const events=[];
+  const status={...pad,collections:[collection(13,5,63)],async open(){events.push('raw')},async forget(){events.push('forget')}};
+  const next={...pad,async open(){events.push('contact')}};
+  const hid={requestDevice:async()=>[status,keyboard,next]};
+  const restored=await scope.openPad(hid,()=>false,undefined,status);
+  assert.deepEqual(restored.ids,[63]);
+  const replacement=await scope.choosePad(hid);
+  assert.equal(replacement,next);
+  assert.deepEqual(events,[]);
+  await scope.openPad(hid,()=>true,undefined,replacement);
+  assert.deepEqual(events,['contact']);
+});
+
 test('crossing contacts can follow distinct firmware IDs and a long quiet gap breaks a trace',()=>{
   let counter=0;
   const next=()=>++counter;

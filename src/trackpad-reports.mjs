@@ -21,13 +21,19 @@ export function padReportIds({vendorId,productName,collections}) {
   return allowedIds.filter(id => ids.has(id) && !other.has(id));
 }
 
-export async function openPad(hid, focused, onSelected = () => {}, paired) {
-  const selected = paired ? [paired] : await hid.requestDevice({filters:[touchpad]});
+export async function choosePad(hid) {
+  const selected = await hid.requestDevice({filters:[touchpad]});
   if (!selected.length) throw new Error('No trackpad selected.');
   const device = selected.find(d => padReportIds(d).some(id=>id!==0x3f)) ??
     selected.find(d => padReportIds(d).length);
   if (!device) throw new Error('Chrome exposed no supported Apple touchpad reports.');
+  return device;
+}
+
+export async function openPad(hid, focused, onSelected = () => {}, paired) {
+  const device = paired ?? await choosePad(hid);
   const ids = padReportIds(device);
+  if (!ids.length) throw new Error('Chrome exposed no supported Apple touchpad reports.');
   // Chrome can resolve the chooser while it still owns focus. Keep the
   // grant so a focused button press can start without reopening the chooser.
   onSelected(device, ids);
