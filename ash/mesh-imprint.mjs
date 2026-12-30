@@ -18,7 +18,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   const low=quad?.faces ? Math.min(...quad.faces.flat().map(p=>p.base)) : quad ? Math.min(...quad.bare) : base;
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
-  let contact=false, cutMask=0, removed=0, cutTop=-Infinity, shear=null;
+  let contact=false, cutMask=0, cleared=0, removed=0, cutTop=-Infinity, shear=null;
   const slip={dx:0,dz:0,keep:1,weight:0};
   const exposure=previous?.strength??0;
   const floor=detailFloor && !quad;
@@ -65,7 +65,9 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     contact ||= touches;
     if(floor){
       cuts[k]=cut;
-      retained[k]=depth-cut>1e-8 ? slip.keep : 0;
+      const remains=depth-cut>1e-8;
+      if(cut>0 && !remains)cleared|=1<<k;
+      retained[k]=remains ? slip.keep : 0;
       fresh[3*k]=fresh[3*k+1]=fresh[3*k+2]=0;
       if(!sweep.floorSkin){
         // A sampled sole supplies only the footprint of a physical probe.
@@ -125,6 +127,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,previous,contactMask) : undefined;
+  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,previous,contactMask,cleared) : undefined;
   return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
 }
