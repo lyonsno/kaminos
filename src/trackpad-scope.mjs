@@ -338,7 +338,7 @@ $('connect').onclick=async()=>{
     tick();
   } catch (e) {
     mode='stopped';
-    if (choices.size) paired(e.message+' ');
+    if (!opening && (selected || choices.size)) paired(e.message+' ');
     else state(opening && selected ? 'Open failed' : 'Disconnected','warning',
       (opening ? e.name+' · ' : '')+e.message+(frames.length ? ' Previous recording retained.' : ''));
   } finally {
