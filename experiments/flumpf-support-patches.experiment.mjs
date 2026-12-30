@@ -347,7 +347,7 @@ export default {
         for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
         toolAsset=selected.handle;
         if(!inspection || shot==='overview')host.scene.select(toolAsset.id);
-        else host.scene.clearSelection();
+        else host.scene.clearSelection(fixture.name+' · Choose Both beds to see the tools');
       } else if(!yard) toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
       if(inspection){
         inspection.setKey(inputs.warmKey??crossed);

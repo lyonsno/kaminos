@@ -13238,7 +13238,10 @@ async function installOwnerWorkbenchEntry() {
   },scene:{
     async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
-    clearSelection:()=>clearActiveSceneObjectSelection(),
+    clearSelection(status){
+      clearActiveSceneObjectSelection();
+      if(status)setInfo(status);
+    },
     placeSpotLight({label,transform,light,recordHistory=false}){
       const id=makeSceneObjectId('light');
       const edits=scenePlacementTools.edits;
