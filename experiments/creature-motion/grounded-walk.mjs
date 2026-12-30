@@ -42,14 +42,43 @@ export function sampleLegGroups({THREE,walking,base,front,rear,legTimes={}}){
  })};
 }
 
+// The opt-in hind-leg comparison has two passive, tension-only restraints.
+// One spans hip to hock. The other is an opposing pair with constant moment
+// arms around the hip-hock axis. With equal tracking and ligament stiffness,
+// min 1/2 (x-xSource)^2 + 1/2 max(0, x-slack)^2 takes up half the excess.
+// Both thresholds are provisional for the Amber walk, in reach and radians.
+const passiveEquilibrium=(x,slack)=>x-.5*Math.max(0,x-slack);
+export function checkHindLegSolver(mode){
+ if(mode!==undefined&&mode!=='geometry'&&mode!=='restrained')throw Error('Unknown hind leg solver');
+}
+
 // Two articulated segments, with the distal foot orientation retained. Only
 // rotations change: unreachable targets remain explicit residuals.
-export function solveLegTarget({THREE,chain,target}){
+export function solveLegTarget({THREE,chain,target,mode,across}){
+ checkHindLegSolver(mode);
  const [a,b,c,toe]=chain,position=o=>o.getWorldPosition(new THREE.Vector3());
  a.updateWorldMatrix(true,true);
  const pa=position(a),pb=position(b),pc=position(c),pt=position(toe),orientation=c.getWorldQuaternion(new THREE.Quaternion());
  const goal=target.clone().sub(pt.clone().sub(pc)),l1=pa.distanceTo(pb),l2=pb.distanceTo(pc),distal=pc.distanceTo(pt);
  let ankleAdjusted=false;
+ if(mode==='restrained'&&distal>0){
+  // Adjust the hock on the sphere about the *same* toe. The closest point
+  // on its intersection circle keeps the original distal direction as far
+  // as the extension spring allows. Never shorten past the reach of the toe.
+  const reach=goal.distanceTo(pa),line=target.clone().sub(pa),d=line.length();
+  const radius=Math.max(Math.abs(d-distal),Math.abs(l1-l2),passiveEquilibrium(Math.min(reach,l1+l2),.82*(l1+l2)));
+  if(radius<reach&&radius<l1+l2&&d>1e-10){
+   line.divideScalar(d);
+   const along=(d*d+radius*radius-distal*distal)/(2*d);
+   const radial=goal.clone().sub(pa).projectOnPlane(line);
+   if(radial.lengthSq()<1e-12)radial.copy(pc).sub(pa).projectOnPlane(line);
+   if(radial.lengthSq()<1e-12)radial.crossVectors(across,line);
+   if(radial.lengthSq()>1e-12){
+    goal.copy(pa).addScaledVector(line,along).addScaledVector(radial.normalize(),Math.sqrt(Math.max(0,radius*radius-along*along)));
+    ankleAdjusted=true;
+   }
+  }
+ }
  if(goal.distanceTo(pa)>l1+l2&&distal>0){
   // Use the ankle's articulation before declaring a contact unreachable.
   const axis=target.clone().sub(pa),d=axis.length(),radius=l1+l2-1e-8;axis.normalize();
@@ -65,7 +94,21 @@ export function solveLegTarget({THREE,chain,target}){
  if(!(l1>0&&l2>0))throw Error('Grounded leg has a zero-length segment');
  const axis=distance>1e-12?offset.divideScalar(distance):pc.clone().sub(pa).normalize();
  if(axis.lengthSq()<1e-12)axis.set(0,-1,0);
- const pole=pb.clone().sub(pa).addScaledVector(axis,-pb.clone().sub(pa).dot(axis));
+ const pole=pb.clone().sub(pa);
+ if(mode){
+  // First remove the thigh's component along the ORIGINAL hip-hock line.
+  // Otherwise that component can reverse the bend as the target passes us.
+  const source=pc.clone().sub(pa).normalize();
+  pole.projectOnPlane(source).projectOnPlane(axis);
+  const neutral=axis.clone().cross(across).normalize();
+  if(pole.lengthSq()<1e-12)pole.copy(neutral);
+  if(mode==='restrained'&&neutral.lengthSq()&&pole.lengthSq()){
+   pole.normalize();
+   const swivel=Math.atan2(axis.dot(neutral.clone().cross(pole)),neutral.dot(pole));
+   const angle=passiveEquilibrium(Math.abs(swivel),Math.PI/12);
+   if(angle<Math.abs(swivel))pole.applyAxisAngle(axis,Math.sign(swivel)*angle-swivel);
+  }
+ }else pole.addScaledVector(axis,-pole.dot(axis));
  if(pole.lengthSq()<1e-12){pole.set(1,0,0).addScaledVector(axis,-axis.x);if(pole.lengthSq()<1e-12)pole.set(0,0,1).addScaledVector(axis,-axis.z);}
  pole.normalize();
  const reach=Math.max(Math.abs(l1-l2)+1e-9,Math.min(l1+l2-1e-9,distance)),along=(l1*l1+reach*reach-l2*l2)/(2*reach),height=Math.sqrt(Math.max(0,l1*l1-along*along));
@@ -77,10 +120,11 @@ export function solveLegTarget({THREE,chain,target}){
  };
  orient(a,b,elbow);orient(b,c,end);
  if(ankleAdjusted)orient(c,toe,target);else{c.quaternion.copy(c.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation));c.updateWorldMatrix(false,true);}
- return {residual:position(toe).distanceTo(target),reached:position(toe).toArray(),target:target.toArray()};
+ return {...(mode?{solver:mode}:{}),residual:position(toe).distanceTo(target),reached:position(toe).toArray(),target:target.toArray()};
 }
 
-export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initial,time=0,groundHeight,snapshot}){
+export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initial,time=0,groundHeight,snapshot,hindLegSolver}){
+ checkHindLegSolver(hindLegSolver);
  if(!Number.isFinite(groundHeight))throw Error('Grounded walk requires an explicit flat support height');
  if(!(speed>0))throw Error('Grounded walk requires a measured positive stride speed');
  const period=(walking.frames-1)/walking.fps,group=new THREE.Group(),bones=new Map(),spec=walking.frame(0,{mode:'cycle'}).bones;
@@ -242,7 +286,19 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  }
  function frame(base){
   const pose=localPose(base);pose.actorMatrix=new THREE.Matrix4().makeTranslation(0,groundHeight-sourceFloor,0).multiply(new THREE.Matrix4().fromArray(base.actorMatrix)).toArray();load(pose);const diagnostics={};
-  for(const leg of legs)diagnostics[leg.name]=solveLegTarget({THREE,chain:leg.chain,target:new THREE.Vector3(...state.feet[leg.name].target)});
+  // Use the moving pelvis, not the world axes, to define the neutral plane.
+  // Determine the sign from the source so the same rule works on either side.
+  let across;
+  if(hindLegSolver){
+   const left=legs[2],right=legs[3];
+   const span=new THREE.Vector3(...left.offset).sub(new THREE.Vector3(...right.offset));
+   const sign=span.x*forward[1]-span.z*forward[0]<0?-1:1;
+   across=at(left.chain[0]).sub(at(right.chain[0])).normalize().multiplyScalar(sign);
+  }
+  for(const leg of legs){
+   const mode=leg.group==='rear'?hindLegSolver:undefined;
+   diagnostics[leg.name]=solveLegTarget({THREE,chain:leg.chain,target:new THREE.Vector3(...state.feet[leg.name].target),mode,across});
+  }
   const rows=pose.bones.map(row=>{const bone=bones.get(row.name);bone.updateMatrix();return {...row,localMatrix:bone.matrix.toArray(),worldMatrix:bone.matrixWorld.toArray()};});
   return {...pose,bones:rows,grounding:{space:'authored-placement',feet:diagnostics}};
  }
@@ -265,5 +321,5 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   for(const leg of legs){leg.ground=next;const foot=state.feet[leg.name];foot.target[1]+=delta;if(foot.anchor)foot.anchor[1]+=delta;if(foot.step){foot.step.start[1]+=delta;foot.step.landing[1]+=delta;}}
   return true;
  }
- return {advance,frame,restore,setGroundHeight,turnScale,snapshot:()=>structuredClone(state),read:()=>({...structuredClone(state),space:'authored-placement',support:'explicit flat-ground foot targets',bodySeatingOffset:groundHeight-sourceFloor,ground:legs.map(l=>({name:l.name,height:l.ground}))})};
+ return {advance,frame,restore,setGroundHeight,turnScale,snapshot:()=>structuredClone(state),read:()=>({...structuredClone(state),...(hindLegSolver?{hindLegSolver}:{}),space:'authored-placement',support:'explicit flat-ground foot targets',bodySeatingOffset:groundHeight-sourceFloor,ground:legs.map(l=>({name:l.name,height:l.ground}))})};
 }

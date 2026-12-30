@@ -76,7 +76,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   const initialCurve=inherited?.schema==='kaminos.creature-wander-path.v1'&&
    elapsed===0&&heldFrame===null&&inherited.distance===0&&inherited.offset===0;
   if(snapshot!==undefined&&snapshot.grounding===undefined&&!initialCurve)throw Error('Invalid grounded walk snapshot: missing paw state');
-  feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
+  feet=createGroundedWalk({THREE,walking,hindLegSolver:grounded?.hindLegSolver,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot:snapshot?.grounding});
  }
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}
  function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1,awaitContact=false}={}) {
@@ -165,7 +165,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  function frame(index,proposedPath=null){const pose=rawFrame(index,proposedPath);return feet?feet.frame(pose):pose;}
  function seek(index) {
   if(!Number.isInteger(index)||index<0||index>=adapter.frames)throw Error('Wander source frame is outside retained motion');
-  elapsed=timing().cycle*period+index/adapter.fps;heldFrame=index;if(feet)feet=createGroundedWalk({THREE,walking,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:feet.read().groundHeight});return read();
+  elapsed=timing().cycle*period+index/adapter.fps;heldFrame=index;if(feet)feet=createGroundedWalk({THREE,walking,hindLegSolver:grounded?.hindLegSolver,baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,initial:path.read(),time:elapsed,groundHeight:feet.read().groundHeight});return read();
  }
  function save(){return {schema:'kaminos.creature-wander-motion.v1',sourceKey,elapsed,heldFrame,contactRate,travel,...(feet?{grounding:feet.snapshot()}:{}),path:path.snapshot()};}
  return Object.freeze({frame,read,advance,contact,seek,setGroundHeight:height=>feet?.setGroundHeight(height),setDestination:next=>path.setDestination(next),setArea:next=>path.setArea(next),setAreas:next=>path.setAreas(next),snapshot:save});

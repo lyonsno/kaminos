@@ -56,7 +56,7 @@ const {createWanderMotion}=await import('../experiments/creature-motion/wander-m
 const {createWalkingPoseAdapter}=await import('../experiments/creature-motion/walking-pose.mjs');
 const moving={...cycle,frame(i){const pose=cycle.frame(i);pose.actorMatrix=new THREE.Matrix4().makeTranslation(0,0,i*.04).toArray();const byName=new Map(pose.bones.map(b=>[b.name,b]));function world(b){return b.worldMatrix??(b.worldMatrix=new THREE.Matrix4().fromArray(b.parent?world(byName.get(b.parent)):pose.actorMatrix).multiply(new THREE.Matrix4().fromArray(b.localMatrix)).toArray());}pose.bones.forEach(world);return pose;}};
 const walk=createWalkingPoseAdapter({THREE,adapter:moving});
-const make=()=>createWanderMotion({THREE,adapter:moving,walking:walk,sourceKey:'curved-step-fixture',travel:'source',locomotion:{bodyLength:2},grounded:{groundHeight:0},area:{center:[0,0],radii:[9,6],yaw:0},position:[0,0],direction:[0,-1]});
+const make=hindLegSolver=>createWanderMotion({THREE,adapter:moving,walking:walk,sourceKey:'curved-step-fixture',travel:'source',locomotion:{bodyLength:2},grounded:{groundHeight:0,hindLegSolver},area:{center:[0,0],radii:[9,6],yaw:0},position:[0,0],direction:[0,-1]});
 const delayed=make(),split=make();delayed.advance(2);for(let i=0;i<60;i++)split.advance(1/30);
 const da=delayed.read(),db=split.read();assert.ok(Math.hypot(...da.path.position.map((v,i)=>v-db.path.position[i]))<1e-8,'Compare the same actual body journey');
 for(const key of ['frontTime','rearTime'])assert.ok(Math.abs(da.grounding[key]-db.grounding[key])<1e-5,'Delayed ticks must retain the curved attachment journey');
@@ -189,3 +189,20 @@ const blockedDelayed=make();blockedDelayed.advance(2,{admit:()=>0});
 assert.deepEqual(blockedDelayed.snapshot(),blocked.snapshot(),'A delayed blocked interval must match its subdivided support handoff');
 const blockedSettled=blockedDelayed.snapshot();blockedDelayed.advance(2,{admit:()=>0});
 assert.deepEqual(blockedDelayed.snapshot(),blockedSettled,'Further blocked active time must leave settled feet planted');
+
+// Interrogate the actual turned pose after the seek has rebuilt all contacts.
+const trials=['geometry','restrained'].map(mode=>{
+ const nav=make(mode);
+ nav.seek(9);
+ const path=nav.advance(.6);
+ const pose=nav.frame(path.frame);
+ assert.equal(path.grounding.hindLegSolver,mode);
+ assert.deepEqual(pose,nav.frame(path.frame));
+ for(const name of ['hindlimb-right','hindlimb-left'])assert.equal(pose.grounding.feet[name].solver,mode);
+ return {pose,state:nav.snapshot()};
+});
+assert.deepEqual(trials[0].state,trials[1].state,'The pose comparison must preserve path, clocks and foot targets');
+const front=p=>p.bones.filter(b=>!b.name.startsWith('hindlimb-'));
+assert.deepEqual(front(trials[0].pose),front(trials[1].pose));
+assert.notDeepEqual(trials[0].pose.bones,trials[1].pose.bones);
+assert.throws(()=>make('misspelled'),/solver/);
