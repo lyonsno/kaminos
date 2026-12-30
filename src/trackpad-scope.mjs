@@ -46,7 +46,7 @@ function consume({ms,id,bytes}) {
   valid=!!frame;
   points=frame ? followContacts(points,frame.contacts,()=>++serial,ms-last) : [];
   last=ms;
-  for (const p of points) peak=Math.max(peak,p.pressure);
+  for (const p of points) if (p.pressure!==null) peak=Math.max(peak,p.pressure);
   recent.push({ms,points});
   while (recent[0].ms<ms-historyMs) recent.shift();
 }
@@ -82,14 +82,17 @@ function paint(visible) {
   c.font='bold 13px ui-monospace,monospace';
   for (const p of visible) {
     const x=(p.x-left)*w/(right-left), y=(top-p.y)*h/(top-bottom);
-    const ink=color(p.id), r=19+Math.sqrt(p.pressure/(peak||1))*Math.min(40,w/16);
-    c.strokeStyle=ink;
-    c.lineWidth=1.5;
-    c.fillStyle=ink+'24';
-    c.shadowColor=ink+'99';
-    c.shadowBlur=16;
-    c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill(); c.stroke();
-    c.shadowBlur=0;
+    const ink=color(p.id);
+    if (p.pressure!==null) {
+      const r=19+Math.sqrt(p.pressure/(peak||1))*Math.min(40,w/16);
+      c.strokeStyle=ink;
+      c.lineWidth=1.5;
+      c.fillStyle=ink+'24';
+      c.shadowColor=ink+'99';
+      c.shadowBlur=16;
+      c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill(); c.stroke();
+      c.shadowBlur=0;
+    }
     c.fillStyle=ink;
     c.beginPath(); c.arc(x,y,14,0,2*Math.PI); c.fill();
     c.fillStyle='#07131b';
@@ -107,6 +110,7 @@ function paint(visible) {
     const x=gw-2+(sample.ms-clock)*(gw-2)/historyMs;
     const next=new Map();
     for (const p of sample.points) {
+      if (p.pressure===null) continue;
       const y=gh-4-(gh-8)*p.pressure/(peak||1);
       const before=prev.get(p.id);
       g.strokeStyle=g.fillStyle=color(p.id);
@@ -132,8 +136,9 @@ function rows(visible) {
     const [id,x,y,pressure,area]=list.children[i].children;
     id.style.color=pressure.style.color=color(p.id);
     id.textContent='#'+p.id;
-    x.textContent=p.x; y.textContent=p.y; pressure.textContent=p.pressure;
-    area.textContent=(p.palm ? 'Palm · ' : '')+'Axes '+p.major+' × '+p.minor+' · angle '+p.angle+' raw · tag '+p.tag;
+    x.textContent=p.x; y.textContent=p.y; pressure.textContent=p.pressure ?? '—';
+    area.textContent=(p.palm ? 'Palm · ' : '')+'Axes '+p.major+' × '+p.minor+' · angle '+p.angle+' raw · tag '+p.tag+
+      (p.pressure===null ? ' · pressure unknown ('+p.rawPressure+')' : '');
   });
 }
 function showBytes() {
@@ -151,6 +156,8 @@ function draw() {
     if (!index) state('Listening','','Device open. Waiting for touchpad reports. Move a finger across the pad.');
     else if (!receiving) state('Listening','','Input quiet. Move a finger to check for new reports.');
     else if (!valid || stale) state('Raw reports','warning','Bytes are arriving. No current contact layout recognized. Save the trace for decoding.');
+    else if (visible.some(p=>p.pressure===null))
+      state('Receiving','live','Positions detected. A dot without a ring means pressure is unknown.');
     else state('Receiving','live','Candidate contacts. Hold two fingers still and vary the force under just one.');
   }
   $('count').textContent=valid&&!stale ? count+(count===1 ? ' contact' : ' contacts') : '— contacts';

@@ -55,10 +55,12 @@ function readFrame(bytes, header, known) {
     const state = bytes[start+1], major = value(18);
     if (state>7 || major<0) return null;
     if (!major || state<3 || state>5) continue;
-    const x=value(4), y=value(6), minor=value(20), pressure=value(26);
+    const x=value(4), y=value(6), minor=value(20), rawPressure=value(26);
     if (x<padBounds.left || x>padBounds.right || y<padBounds.bottom || y>padBounds.top ||
-        minor<0 || pressure<0) return null;
-    contacts.push({tag:bytes[start],x,y,major,minor,pressure,angle:value(16),palm:bytes[start+2]===7});
+        minor<0) return null;
+    // Force can be unsupported even when the same record locates a finger.
+    const pressure=rawPressure<0 ? null : rawPressure;
+    contacts.push({tag:bytes[start],x,y,major,minor,pressure,rawPressure,angle:value(16),palm:bytes[start+2]===7});
   }
   // Idle frames alone can't identify the layout.
   return contacts.length || known ? {header,contacts} : null;

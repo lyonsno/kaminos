@@ -115,3 +115,13 @@ test('crossing contacts can follow distinct firmware IDs and a long quiet gap br
   const after=scope.followContacts(crossed,contacts,next,1000);
   assert.deepEqual(after.map(p=>p.id),[3,4]);
 });
+
+test('an unsupported pressure reading preserves both positions and the other finger’s pressure',()=>{
+  const payload=packet();
+  const view=new DataView(payload.buffer,payload.byteOffset,payload.length);
+  view.setInt16(38+30+26,-1,true);
+  const decoded=scope.decodePad(68,payload);
+  assert.deepEqual(decoded?.contacts.map(p=>[p.x,p.y,p.pressure,p.rawPressure]),[
+    [-2000,1111,310,310],[500,75,null,-1],
+  ]);
+});
