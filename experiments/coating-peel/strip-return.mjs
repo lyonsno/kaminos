@@ -26,9 +26,8 @@ const norm=a=>a.map(x=>x/Math.hypot(...a));
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 
 export function rays(){
-  const {position:origin,target,up,fov}=originalView;
-  const f=norm(target.map((x,i)=>x-origin[i])),r=norm(cross(f,up)),u=cross(r,f);
-  const tan=Math.tan(fov*Math.PI/360),aspect=.9229122055674518;
+  const {position:origin}=originalView;
+  const {f,r,u,tan,aspect}=captureFrame();
   const result=[];
   for(let offset=-radius;offset<=radius;offset++){
     profile.forEach((y0,i)=>{
@@ -123,4 +122,69 @@ export function selectBand({packet,x,z,energy,layer,signal,samples},region=entir
     }
   }
   return {samples,light,contrast,layers,byLayer,signal,points:[...points.values()]};
+}
+
+// Both poses have the same current load. The previous maximum is what
+// distinguishes the two sheets (and their triangle addresses).
+export function returnPose(peak){
+  if(peak!==.89&&peak!==.95)throw Error('Choose a peak of 0.89 or 0.95');
+  return [2-.78/peak,peak];
+}
+export const firstDraw=96, heldCount=32;
+export async function digest(bytes){
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export async function checkContacts(entry,peak,bytes){
+  const queries=rays();
+  if(!entry||JSON.stringify(entry.pose)!==JSON.stringify(returnPose(peak))||
+     entry.draws[0]!==firstDraw||entry.draws[1]!==firstDraw+heldCount-1||
+     entry.rays!==await digest(new TextEncoder().encode(JSON.stringify(queries))))
+    throw Error('Wrong second-contact registration');
+  if(entry.digest!==await digest(bytes))throw Error('Second-contact digest mismatch');
+  // Each held direction carries (packed triangle, u, v) for the combined
+  // predictor and then the bend alone. Negative ids contribute no light.
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const addresses=new Float32Array(await new Response(stream).arrayBuffer());
+  if(addresses.length!==queries.length*heldCount*6)throw Error('Incomplete held contacts');
+  for(let i=0;i<addresses.length;i+=3){
+    const id=addresses[i];
+    if(!Number.isInteger(id)||id>=entry.triangles||!Number.isFinite(addresses[i+1]+addresses[i+2]))
+      throw Error('Invalid second-contact coordinates');
+  }
+  return addresses;
+}
+export async function checkSheet(entry,engine){
+  const triangles=engine.sourceTriangles;
+  if(entry.triangles!==triangles.length||await digest(new Uint32Array(engine.packedIndices))!==entry.order)
+    throw Error('Second-contact triangle order changed');
+  const rows=new Float32Array(triangles.length*17);
+  triangles.forEach((tri,i)=>rows.set([tri.chart??0,tri.materialIndex,...tri.finish.flatMap(c=>c.uv),...tri.a,...tri.b,...tri.c],i*17));
+  if(await digest(rows)!==entry.geometry)throw Error('Second-contact sheet changed');
+}
+
+// Project the footprint of the screenshot back onto the actual sheet.
+// Moving the eye invalidates the learned addresses. Turning or cropping
+// the camera about the same eye does not.
+export function captureFrame(){
+  const {position,target,up,fov}=originalView;
+  const f=norm(target.map((x,i)=>x-position[i])),r=norm(cross(f,up)),u=cross(r,f);
+  const tan=Math.tan(fov*Math.PI/360);
+  return {f,r,u,tan,aspect:.9229122055674518};
+}
+export function detailView(){
+  const {position}=originalView;
+  const mid=rays()[radius*profile.length+Math.floor(profile.length/2)];
+  return {...originalView,target:position.map((x,i)=>x+2.65*mid.direction[i]),fov:6};
+}
+
+export function heldRays(){
+  const queries=rays(),buffer=new Float32Array(queries.length*8);
+  const pixels=new Uint32Array(buffer.buffer);
+  queries.forEach(({origin,direction,pixel},i)=>{
+    buffer.set(origin,i*8);
+    pixels[i*8+3]=pixel;
+    buffer.set(direction,i*8+4);
+  });
+  return buffer;
 }

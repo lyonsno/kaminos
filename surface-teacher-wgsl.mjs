@@ -116,9 +116,13 @@ fn surfaceFinish(h:Hit,toEye:vec3<f32>)->Finish{
  return Finish(n,m);
 }
 struct SecondLight {uv:vec2<f32>,luminance:f32,id:u32}
-fn traceTransport(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool,primaryInterval:vec2<f32>,probe:bool,second:ptr<function,SecondLight>)->vec3<f32>{
+// Optional split for replacing just the direct illumination at the second
+// contact. Keep its incoming ray even on a miss so proposals can disagree.
+struct SecondRGB {direction:vec3<f32>,throughput:vec3<f32>,direct:vec3<f32>}
+fn traceSeparated(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool,primaryInterval:vec2<f32>,probe:bool,second:ptr<function,SecondLight>,split:bool,secondRGB:ptr<function,SecondRGB>)->vec3<f32>{
  var o=origin;var d=direction;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previousPdf=0.0;var previousNormal=vec3<f32>(0.0);
  for(var bounce=0u;bounce<params.extent.w;bounce++){
+  if(split&&bounce==1u){(*secondRGB).direction=d;(*secondRGB).throughput=throughput;}
   let hit=traceInterval(o,d,select(vec2<f32>(0.0,1e20),primaryInterval,bounce==0u));
   if(hit.id==0xffffffffu){var weight=1.0;if(bounce>0u){weight=powerWeight(previousPdf,max(dot(previousNormal,d),0.0)/PI);}radiance+=throughput*params.knobs.z*weight;break;}
   let point=o+d*hit.t;let v=-d;let finish=surfaceFinish(hit,v);let n=finish.normal;let m=finish.material;let offset=point+hit.normal*0.0001;
@@ -129,7 +133,10 @@ fn traceTransport(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,i
    var l=normalize(light.positionType.xyz);var distance=1e20;var intensity=light.color.rgb;
    if(light.positionType.w>0.5){let delta=light.positionType.xyz-point;distance=length(delta);l=delta/max(distance,1e-8);intensity/=max(distance*distance,1e-8);}
    if(light.positionType.w>1.5){let angle=dot(-l,light.directionCone.xyz);var cone=select(0.0,1.0,angle>=light.directionCone.w);if(light.innerCone.x>light.directionCone.w+1e-7){cone=smoothstep(light.directionCone.w,light.innerCone.x,angle);}intensity*=cone;}
-   if(dot(hit.normal,l)>0.0&&dot(n,l)>0.0&&trace(offset,l,distance-.0002).id==0xffffffffu){radiance+=throughput*bsdf(n,v,l,m)*dot(n,l)*intensity;}
+   if(dot(hit.normal,l)>0.0&&dot(n,l)>0.0&&trace(offset,l,distance-.0002).id==0xffffffffu){
+    let direct=throughput*bsdf(n,v,l,m)*dot(n,l)*intensity;
+    if(split&&bounce==1u){(*secondRGB).direct+=direct;}else{radiance+=direct;}
+   }
   }
   }
   if(probe && bounce==1u){
@@ -148,6 +155,10 @@ fn traceTransport(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,i
   if(bounce>=2u){let survive=clamp(max(throughput.x,max(throughput.y,throughput.z)),.05,.95);if(random(state)>survive){break;}throughput/=survive;}
  }
  return radiance;
+}
+fn traceTransport(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool,primaryInterval:vec2<f32>,probe:bool,second:ptr<function,SecondLight>)->vec3<f32>{
+ var unused:SecondRGB;
+ return traceSeparated(origin,direction,state,incident,materialQuery,primaryInterval,probe,second,false,&unused);
 }
 fn pathTraceIncident(origin:vec3<f32>,direction:vec3<f32>,state:ptr<function,u32>,incident:vec3<f32>,materialQuery:bool,primaryInterval:vec2<f32>)->vec3<f32>{
  var unused:SecondLight;

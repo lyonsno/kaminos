@@ -106,15 +106,16 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
     const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
     if(!visible){screen.visible=false;onTeacherFrame?.(null);return;}
     screen.visible=showTeacherImage();
-    if(!screen.visible||failure){onTeacherFrame?.(null);return;}
+    if(!screen.visible||failure){onTeacherFrame?.(null,{preview:!configuration.tracing&&context.viewportShading?.()!=='wireframe'&&!failure});return;}
     if(configuration.paused||capturing||document.hidden||pending)return;
-    try{render();onTeacherFrame?.({engine,camera,root,canvas:renderer.domElement});pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
+    try{render();onTeacherFrame?.({engine,camera,root,canvas:renderer.domElement,presentation:renderer.backend.get(texture).texture});pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={
     pickViewPair:args=>comparisonOperation('pick',args),
     showViewPair:args=>comparisonOperation('show',args),
     redraw(){session.redraw();},
     frame(){return session.setView(initialView);},
+    setView(view){return session.setView(view);},
     async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();pair.clear();comparisonResult=null;comparisonUI?.sync(null);if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
     async configure(values){
      const next=checkedConfiguration({...configuration,...values}),size=renderer.getDrawingBufferSize(new THREE.Vector2());if(Math.round(size.x*next.scale)>renderer.backend.device.limits.maxTextureDimension2D||Math.round(size.y*next.scale)>renderer.backend.device.limits.maxTextureDimension2D)throw Error('Image scale exceeds active device capacity');
