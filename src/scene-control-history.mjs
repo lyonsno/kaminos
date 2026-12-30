@@ -122,17 +122,30 @@ export function installRelativeNumberDrag({grip,input,step,snap=null,onStart=()=
     else {beginTyping();input.focus?.();input.select?.();}
     onEnd();
   }
-  function adjust(dx,fine) {
+  function adjust(x,fine) {
     if(!gesture)return;
-    gesture.moved=true;gesture.value+=dx*gesture.rate*(fine?.1:1);
-    // Clamp the accumulated value, not just its presentation. Continuing to
-    // drag outward at a limit must not create motion to repay on reversal.
-    if(gesture.min!==null)gesture.value=Math.max(gesture.min,gesture.value);
-    if(gesture.max!==null)gesture.value=Math.min(gesture.max,gesture.value);
-    const atLimit=gesture.value===gesture.min||gesture.value===gesture.max;
-    let value=snap?snap(gesture.value):step>=1&&!atLimit?Math.round(gesture.value):gesture.value;
-    if(gesture.min!==null)value=Math.max(gesture.min,value);
-    if(gesture.max!==null)value=Math.min(gesture.max,value);
+    gesture.moved=true;
+    // Measure from the start of each run of constant sensitivity. Keep
+    // tenths of a pixel across Shift changes and apply the field rate once.
+    const speed=fine?1:10;
+    if(speed!==gesture.speed){
+      gesture.travel+=(gesture.lastX-gesture.x)*gesture.speed;
+      gesture.x=gesture.lastX;
+      gesture.speed=speed;
+    }
+    gesture.lastX=x;
+    const travel=gesture.travel+(x-gesture.x)*speed;
+    let value=gesture.origin+travel*gesture.rate/10;
+    const clamp=v=>Math.max(gesture.min??-Infinity,Math.min(gesture.max??Infinity,v));
+    if(value!==clamp(value)){
+      // Discard only overshoot, so reversing from a limit moves immediately.
+      gesture.origin=value=clamp(value);
+      gesture.x=x;
+      gesture.travel=0;
+    }
+    const atLimit=value===gesture.min||value===gesture.max;
+    if(snap)value=clamp(snap(value));
+    else if(step>=1&&!atLimit&&travel!==0)value=clamp(Math.round(value));
     input.classList?.add('scrubbing');input.value=String(value);
     input.dispatchEvent(new Event('input',{bubbles:true}));
   }
@@ -154,16 +167,15 @@ export function installRelativeNumberDrag({grip,input,step,snap=null,onStart=()=
       // A finite interval has one consistent travel distance, independent of
       // the source's keyboard step. Unbounded fields retain their unit scale.
       const rate=min!==null&&max!==null&&max>min?(max-min)/300:step;
-      gesture={target,x:event.clientX,lastX:event.clientX,startValue:Number(input.value),value:Number(input.value),min,max,rate,pointerId:event.pointerId,moved:false};
+      gesture={target,x:event.clientX,lastX:event.clientX,origin:Number(input.value),startValue:Number(input.value),speed:10,travel:0,min,max,rate,pointerId:event.pointerId,moved:false};
       target.setPointerCapture(event.pointerId);
       input.setAttribute?.('data-number-drag-active','');
-      gesture.continuous=beginContinuousPointer(target,{x:event.clientX,y:event.clientY},{move:({dx,event})=>adjust(dx,event.shiftKey),lost:()=>finish(true),unavailable:()=>{input.title='Continuous pointer unavailable · Drag to adjust · Click to type';}});
+      gesture.continuous=beginContinuousPointer(target,{x:event.clientX,y:event.clientY},{move:({dx,event})=>adjust(gesture.lastX+dx,event.shiftKey),lost:()=>finish(true),unavailable:()=>{input.title='Continuous pointer unavailable · Drag to adjust · Click to type';}});
     });
     target.addEventListener('pointermove',event=>{
       if(!gesture || gesture.continuous?.locked || gesture.target!==target || (event.pointerId!==undefined && event.pointerId!==gesture.pointerId))return;
       if(!gesture.moved && Math.abs(event.clientX-gesture.x)<3)return;
-      const dx=event.clientX-gesture.lastX;gesture.lastX=event.clientX;gesture.moved=true;
-      adjust(dx,event.shiftKey);
+      adjust(event.clientX,event.shiftKey);
       gesture?.continuous.request({x:event.clientX,y:event.clientY});
     });
     target.addEventListener('pointerup',()=>{if(gesture?.target===target)finish();});
@@ -178,6 +190,7 @@ export function installRelativeNumberDrag({grip,input,step,snap=null,onStart=()=
   // document listener runs. Release pointer ownership without emitting a second
   // transaction-ending event back into that owner.
   return {
+    get atStart(){return !!gesture && input.valueAsNumber===gesture.startValue;},
     stop(){if(releaseGesture()){suppressClick=true;input.readOnly=true;onEnd();}},
     dispose(){if(disposed)return;disposed=true;finish(true);doc.removeEventListener('mouseup',mouseup);doc.removeEventListener('keydown',keydown,{capture:true});win.removeEventListener('blur',blur);},
   };

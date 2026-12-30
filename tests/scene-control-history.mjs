@@ -49,6 +49,33 @@ test('fine dragging scales range speed and still makes one reversible history ge
   }finally{f.close();}
 });
 
+test('mixed fine and normal drag counts only effective travel and retains an unsnapped start',()=>{
+  const f=boundedNumber({min:0,max:3,step:1,value:.25});
+  try{
+    f.move(150);
+    assert.equal(Number(f.input.value),1);
+    f.input.fire('pointermove',{pointerId:1,clientX:50,clientY:50,shiftKey:true});
+    assert.equal(Number(f.input.value),1);
+    f.move(10);
+    assert.equal(Number(f.input.value),.25);
+    f.input.fire('pointerup');
+    assert.equal(f.edits.state().undoCount,0);
+  }finally{f.close();}
+});
+
+test('returning to a fractional pointer origin uses the original value',()=>{
+  const input=new Control();
+  input.ownerDocument=new Control();
+  input.ownerDocument.defaultView=new Control();
+  input.value='0';input.setPointerCapture=()=>{};
+  const drag=installRelativeNumberDrag({input,step:.01});
+  try{
+    input.fire('pointerdown',{button:0,pointerId:1,clientX:1.2,clientY:50});
+    for(const clientX of [8.2,44.483,1.2])input.fire('pointermove',{pointerId:1,clientX,clientY:50});
+    assert.equal(Number(input.value),0);
+  }finally{drag.dispose();}
+});
+
 test('coarse drag hints still reach fractional limits exactly',()=>{
   for(const [min,max] of [[.1,1.3],[-1.3,-.1]]) {
     const f=boundedNumber({min,max,step:1,value:(min+max)/2});
