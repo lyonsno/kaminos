@@ -55,31 +55,33 @@ const ridgeSlope=Fn(([x,seed])=>{
 // Rotating the profiles themselves would make them jump on stroke reversal.
 // Each contributes the gradient of a height profile, strongest across the
 // stroke. Only the orientation and exposure come from the simulation.
-const neighborhood=Fn(([point,shear,amount,coherence])=>{
+const neighborhood=Fn(([point,shear,amount,share])=>{
   // Opposing doubled angles can cancel after hard work. As the axis
   // vanishes, distribute that work equally over the same eight profiles.
-  const axis=shear.div(amount.max(1e-6));
   const sum=vec2(0).toVar();
-  for(let i=0;i<8;i++){
-    const angle=(i+.25)*Math.PI/8;
-    const direction=vec2(Math.cos(angle),Math.sin(angle));
-    const doubled=vec2(Math.cos(2*angle),Math.sin(2*angle));
-    const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² at full alignment
-    const weight=across.mul(across).mul(across);
-    const x=point.dot(direction).mul(2.5).add(i*.618);
-    const slope=ridgeSlope(x,TSL.uint((i+1)*19349663));
-    sum.addAssign(direction.mul(weight.mul(slope)));
-  }
-  // Sum of squared weights over the eight axes, for r = |axis|².
-  // Normalizing only for perfect alignment would lose most of the
-  // shared variance on a crossed track. Give it back as profiles shrink.
-  const r=axis.dot(axis);
-  const energy=r.mul(5/16).add(45/8).mul(r).add(15/2).mul(r).add(1).div(8);
-  const span=fwidth(point);
-  const resolved=smoothstep(.16,.4,span.length()).oneMinus();
-  const share=amount.mul(coherence).mul(resolved);
-  const scale=share.mul(shear.dot(shear).add(1)).mul(18).div(energy).sqrt();
-  return vec3(sum.mul(scale),share.oneMinus().max(0).sqrt());
+  // Derivatives are evaluated before the branch. Distant and untouched
+  // fragments need no knot lookups when only the slope variance survives.
+  TSL.If(share.greaterThan(0),()=>{
+    const axis=shear.div(amount.max(1e-6));
+    for(let i=0;i<8;i++){
+      const angle=(i+.25)*Math.PI/8;
+      const direction=vec2(Math.cos(angle),Math.sin(angle));
+      const doubled=vec2(Math.cos(2*angle),Math.sin(2*angle));
+      const across=float(.5).sub(axis.dot(doubled).mul(.5)); // sin² at full alignment
+      const weight=across.mul(across).mul(across);
+      const x=point.dot(direction).mul(2.5).add(i*.618);
+      const slope=ridgeSlope(x,TSL.uint((i+1)*19349663));
+      sum.addAssign(direction.mul(weight.mul(slope)));
+    }
+    // Sum of squared weights over the eight axes, for r = |axis|².
+    // Normalizing only for perfect alignment would lose most of the
+    // shared variance on a crossed track. Give it back as profiles shrink.
+    const r=axis.dot(axis);
+    const energy=r.mul(5/16).add(45/8).mul(r).add(15/2).mul(r).add(1).div(8);
+    const scale=share.mul(shear.dot(shear).add(1)).mul(18).div(energy).sqrt();
+    sum.mulAssign(scale);
+  });
+  return vec3(sum,share.oneMinus().max(0).sqrt());
 });
 
 function slopes(packed,moment,work,u) {
@@ -93,20 +95,31 @@ function slopes(packed,moment,work,u) {
   // the recovered fraction, and retain the direction-only comparison.
   const directed=m.length().min(1);
   const amount=work ? mix(directed,work.max(directed),u.scrub) : directed;
-  const tilt=moment ? neighborhood(positionLocal.xz.div(u.spacing),shear,amount,u.coherence) : vec3(0,0,1);
-  return {spread,shear,tilt};
+  const point=positionLocal.xz.div(u.spacing);
+  const unresolved=smoothstep(.16,.4,fwidth(point).length());
+  const coherent=amount.mul(u.coherence);
+  const share=coherent.mul(unresolved.oneMinus());
+  const tilt=moment ? neighborhood(point,shear,amount,share) : vec3(0,0,1);
+  // Only the variance lost to filtering belongs here. The remaining
+  // microscale response already has its own packing-dependent roughness.
+  const lost=coherent.mul(unresolved).mul(shear.dot(shear).add(1)).mul(spread.pow2());
+  return {spread,shear,tilt,lost};
 }
 
 // The scene resolves one shared slope in the floor's local frame. The
 // standard material handles the lights, shadows and packed roughness.
 // Keep the eight individual returns and grain search in the lab views.
 const defaults=Object.fromEntries(Object.entries(facetParameters).map(([k,s])=>[k,s.initial]));
-export function workedFloorNormal(packed,moment,work,u=defaults) {
-  const {tilt,spread}=slopes(packed,moment,work,u);
+export function workedFloorResponse(material,packed,moment,work,u=defaults) {
+  const {tilt,spread,lost}=slopes(packed,moment,work,u);
   const n=TSL.normalLocal.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
   const offset=tangent.mul(tilt.x).add(tangent.cross(n).mul(tilt.y)).mul(spread);
+  // Approximate the unresolved lobe by adding slope variance to alpha²,
+  // where the standard material uses alpha = perceptual roughness².
+  const base=packed ? mix(.96,.59,attribute('ashPacking','float').clamp(0,1)) : float(material.roughness);
+  material.roughnessNode=base.pow2().pow2().add(lost).min(1).sqrt().sqrt();
   return TSL.transformNormalToView(n.add(offset)).normalize();
 }
 
@@ -176,7 +189,7 @@ export function createFacetInspection(initial={}) {
     get mode(){return mode;}, read:()=>({...values}), configure,
     track(material,packed=false,moment=null,work=null){
       const nodes=facetNodes(packed,moment,work,u);
-      nodes.scene=work ? workedFloorNormal(packed,moment,work,u) : material.normalNode;
+      nodes.scene=work ? workedFloorResponse(material,packed,moment,work,u) : material.normalNode;
       live.set(material,{nodes});material.addEventListener('dispose',release);
       paint(material,nodes);return material;
     },

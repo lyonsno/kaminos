@@ -112,6 +112,9 @@ test('a crossed track keeps exposed work under scene lights without making the w
     assert.deepEqual([g,b,a],[128,128,255]);
     assert.equal(m.bumpMap,null);
     assert.ok(m.normalNode && m.maskNode && m.roughnessNode);
+    const inputs=new Set();
+    m.roughnessNode.traverse(node=>{if(node.isTextureNode)inputs.add(node.value);});
+    assert.ok(inputs.has(m.map),'unresolved roughness must still receive the work map');
     assert.equal(m.outputNode,null);
     surface.setView('sliding');
     assert.ok(m.outputNode);

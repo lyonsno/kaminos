@@ -1,8 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
+import {fillCrossedBeds} from '../experiments/flumpf-crossed-bed.mjs';
 import {moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
 import assert from 'node:assert/strict';
-import {BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
+import {RedFormat,BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
@@ -809,4 +810,45 @@ test('a measured sole edge moves within an unchanged coverage mask', () => {
     return -.01+(5+(endpoints[0]+endpoints[2])/(2*255))*pitch/8;
   };
   assert.ok(Math.abs(edge(a)-.00303)<.00001 && Math.abs(edge(b)-.00311)<.00001);
+});
+
+test('a straight press keeps its fine edge and loses it progressively under cover, with no slide',()=>{
+  const comb=new Group();
+  for(const x of [-.12,-.04,.12])comb.add(new Mesh(new BoxGeometry(.035,.056,.1).translate(x,.028,0)));
+  comb.add(new Mesh(new BoxGeometry(.32,.02,.12).translate(0,.065,0)));
+  const shoe=bakeUnderside(comb);
+  function print(z){
+    const field=createFlumpf({rail:null,poreFraction:.25,floorHistory:true});
+    fillCrossedBeds(field);
+    const high=[.64,.15,z],low=[.64,.047,z];
+    const hit=field.sweep(high,low,shoe.radius,shoeSweep(shoe,high,low,0));
+    assert.ok(hit.compacted>0 && !hit.packets);
+    field.sweep(low,high,shoe.radius,shoeSweep(shoe,low,high,0));
+    for(let i=0;i<120 && field.active();i++)field.advance(1/30);
+    assert.equal(field.active(),false);
+    const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95},undefined,true,{facetWork:true,track:m=>m});
+    try{
+      const meshes=new Map();
+      floor.update(field,meshes,true);
+      const m=floor.get('0,0');
+      let imprint;
+      m.colorNode.traverse(node=>{
+        if(node.isTextureNode && node.value?.format===RedFormat)imprint=node.value;
+      });
+      assert.ok(imprint,'the scene color needs the exposed print even with zero work');
+      const original=imprint.image.data.slice(),width=imprint.image.width;
+      const index=original.reduce((best,v,i)=>v>original[best]?i:best,0);
+      assert.ok(original[index]>0);
+      assert.deepEqual([...m.map.image.data.slice(4*index,4*index+3)],[255,128,128]);
+      const x=(index%width+.5)*field.tileSize/width,v=(Math.floor(index/width)+.5)*field.tileSize/width;
+      for(const fraction of [.5,0]){
+        field.add('floor',x,v,.006*field.pitch**2);
+        floor.update(field,meshes,false);
+        assert.ok(Math.abs(imprint.image.data[index]-original[index]*fraction)<=1);
+      }
+      return original;
+    }finally{floor.clear();}
+  }
+  const a=print(.0015),b=print(.0035);
+  assert.ok(a.some((v,i)=>v!==b[i]),'distinguish a subcell shift with the same coarse depression');
 });

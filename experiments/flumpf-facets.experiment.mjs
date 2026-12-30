@@ -163,7 +163,7 @@ export default {
       const error=e=>{status.textContent=e.message;};
       view.addEventListener('change',()=>invoke('setView',view.value).catch(error));
       root.append(intro,viewLabel,status);
-      const fields={};
+      const fields={},rows={};
       for(const [key,spec] of Object.entries(facetParameters)){
         const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');
         label.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0';
@@ -171,14 +171,16 @@ export default {
         input.step='any';input.className='transform-input';input.style.maxWidth='6em';input.setAttribute('aria-label',spec.label);
         input.addEventListener('input',()=>{if(input.value!=='' && input.validity.valid)invoke('setParameters',{[key]:input.valueAsNumber}).catch(error);});
         input.addEventListener('blur',()=>{input.value=String(inspection.read()[key]);});
-        fields[key]=input;label.append(grip,input);root.append(label);
+        rows[key]=label;fields[key]=input;label.append(grip,input);root.append(label);
         bindings.push(host.controls.installNumberDrag({input,grip,step:spec.step}));
       }
       const reset=document.createElement('button');reset.textContent='Reset ash bed';
       reset.addEventListener('click',()=>invoke('resetBed').catch(error));root.append(reset);
       sync=()=>{view.value=inspection.mode;
-        for(const key of ['width','azimuth','elevation','fill'])fields[key].parentElement.style.display=view.value==='scene'?'none':'flex';
-        status.textContent=({scene:'Shared ridges under scene lights. Packing controls roughness.',compare:'Left · facets. Right · mean light. Scrub in circles, then lift. Set Scrub texture to 0 to see direction alone.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];
+        rows.width.style.display=['scene','integral'].includes(view.value)?'none':'flex';
+        const privateLight=!['scene','normals'].includes(view.value);
+        for(const key of ['azimuth','elevation','fill'])rows[key].style.display=privateLight?'flex':'none';
+        status.textContent=({scene:'Scene lights reveal the ridges. Packing and fine texture set the roughness.',compare:'Left · facets. Right · mean light. Scrub in circles, then lift. Set Scrub texture to 0 to see direction alone.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];
         for(const [key,value] of Object.entries(inspection.read()))if(document.activeElement!==fields[key])fields[key].value=String(value);
       };sync();
     }};
