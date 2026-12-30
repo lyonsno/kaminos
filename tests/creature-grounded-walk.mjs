@@ -284,3 +284,59 @@ for(const sign of [-1,1]){
   from=to;
  }
 }
+
+// The initial blend must also agree with the unperturbed toe.
+const initialToe=feature.createGroundedWalk({...coordinated,snapshot:almost}).frame(baseFrame(26.5/30,initial)).grounding.feet['forelimb-right'].reached;
+for(const p of opposite)assert.ok(Math.hypot(...p.map((x,i)=>x-initialToe[i]))<1e-4,'Initial movement changed the landing rule');
+
+const resting=feature.createGroundedWalk(coordinated);
+resting.advance(initial,initial,0,2);
+const settledAtZero=JSON.parse(JSON.stringify(resting.snapshot()));
+assert.ok(Object.values(settledAtZero.feet).every(f=>f.stance));
+assert.deepEqual(feature.createGroundedWalk({...coordinated,snapshot:settledAtZero}).snapshot(),settledAtZero);
+delete settledAtZero.gait;
+assert.throws(()=>feature.createGroundedWalk({...coordinated,snapshot:settledAtZero}),/snapshot/);
+const legacyStart=feature.createGroundedWalk({...coordinated,gait:undefined}).snapshot();
+assert.deepEqual(feature.createGroundedWalk({...coordinated,snapshot:legacyStart}).snapshot(),feature.createGroundedWalk(coordinated).snapshot());
+
+// Exercise the last-support exception with one reachable hind anchor
+// just outside the steering allowance as the next front lands.
+const transfer=feature.createGroundedWalk({...coordinated,time:24/30}).snapshot();
+const lastSupport=transfer.feet['hindlimb-left'];
+const anchorPoint=[.55,0,.02];
+Object.assign(lastSupport,{stance:true,step:null,until:0,anchor:anchorPoint,target:anchorPoint});
+assert.equal(Object.values(transfer.feet).filter(f=>f.stance).length,1);
+const incoming=transfer.feet['forelimb-left'].step;
+incoming.elapsed=incoming.duration-1/240;
+const exchange=feature.createGroundedWalk({...coordinated,snapshot:transfer});
+const solvedStart=exchange.frame(baseFrame(24/30,initial)).grounding.feet['hindlimb-left'];
+assert.ok(solvedStart.residual<1e-7);
+const handoff={position:[0,1/120],direction:[0,1]};
+exchange.advance(initial,handoff,24/30+1/120,1/120);
+const finishState=exchange.read().feet;
+assert.ok(finishState['forelimb-left'].stance);
+assert.equal(finishState['hindlimb-left'].step.elapsed,0);
+const solvedEnd=exchange.frame(baseFrame(24/30+1/120,handoff)).grounding.feet['hindlimb-left'];
+assert.ok(Math.hypot(...solvedEnd.reached.map((x,i)=>x-solvedStart.reached[i]))<1e-7,'Release projected the anchor at zero swing time');
+
+// On a flat swing the source rotations can be in stance after an early
+// release. Check where the solved toe actually goes, including while the
+// body and pose clocks are held. A label cannot establish clearance.
+const stopped=feature.createGroundedWalk({...coordinated,time:24/30});
+let movingAir=0;
+const stoppedToe=()=>{
+ const {reached}=stopped.frame(baseFrame(24/30,initial)).grounding.feet['forelimb-left'];
+ return reached;
+};
+let lastToe=stoppedToe();
+for(let i=0;i<60;i++){
+ stopped.advance(initial,initial,24/30,1/60);
+ const nextToe=stoppedToe();
+ const [x,y,z]=nextToe;
+ if(Math.hypot(x-lastToe[0],z-lastToe[2])>1e-5){
+  assert.ok(y>1e-6||lastToe[1]>1e-6,'The moving toe slid along the plane during a hold');
+  movingAir++;
+ }
+ lastToe=nextToe;
+}
+assert.ok(movingAir>2);
