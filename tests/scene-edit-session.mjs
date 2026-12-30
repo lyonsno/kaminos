@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
+import {Euler, Vector3} from '../lib/three.core.js';
 
 assert.ok(existsSync(new URL('../src/scene-edit-session.mjs', import.meta.url)), 'scene authoring needs one reversible edit lifecycle shared by transforms and parameter controls');
 const { createSceneEdits, transformPose } = await import('../src/scene-edit-session.mjs');
@@ -259,4 +260,17 @@ test('operation switching recalculates from the gesture-start pose and local axi
   assert.deepEqual(rotated.position, original.position);
   assert.deepEqual(rotated.scale, original.scale);
   assert.ok(rotated.rotation.some((value, index) => Math.abs(value - original.rotation[index]) > .1));
+});
+
+for (const operation of ['rotate', 'scale']) test(`A real ${operation} preserves the basis just past either quarter turn`, () => {
+  for (const sign of [-1, 1]) {
+    const y = sign * 90.01 * Math.PI / 180;
+    const base = {...original, rotation: [0, y, 0]};
+    const axis = angle => new Vector3(1, 0, 0).applyEuler(new Euler(0, angle, 0));
+    const turn = sign * .001 * Math.PI / 180;
+    const result = transformPose(base, {operation, axis: 'y', amount: operation === 'rotate' ? turn : 2});
+    const heading = new Vector3(1, 0, 0).applyEuler(new Euler(...result.rotation));
+    assert.ok(heading.distanceTo(axis(operation === 'rotate' ? y + turn : y)) < 1e-10, operation);
+    assert.equal(result.scale[1], operation === 'rotate' ? 1 : 2);
+  }
 });

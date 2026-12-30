@@ -11,12 +11,12 @@ class Element extends EventTarget {
  setPointerCapture(id){this.captures.add(id);} hasPointerCapture(id){return this.captures.has(id);} releasePointerCapture(id){this.captures.delete(id);}
 }
 function emit(target,type,values={}){const event=new Event(type,{cancelable:true});for(const [key,value] of Object.entries(values))Object.defineProperty(event,key,{configurable:true,value});target.dispatchEvent(event);return event;}
-function fixture({workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
+function fixture({field='position.x',workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
  const document=new Element(),window=new Element(),viewport=new Element(),input=new Element(),grip=new Element(),status=new Element(),historyControl=new Element(),numberControl=new Element(),historyScope=new Element();
  historyControl.tagName='INPUT';historyControl.type='range';numberControl.tagName='INPUT';numberControl.type='number';numberControl.closest=()=>numberControl;historyScope.contains=target=>target===historyControl||target===numberControl;
  document.body=new Element();document.activeElement=new Element();
  status.rect={left:16,top:520,right:290,bottom:549,width:274,height:29};document.getElementById=id=>id==='info-bar'?status:null;
- input.dataset.transformField='position.x';input.value='0';Object.defineProperty(input,'valueAsNumber',{get:()=>Number(input.value)});input.parentElement={querySelector:()=>grip};input.blur=()=>{};
+ input.dataset.transformField=field;input.value='0';Object.defineProperty(input,'valueAsNumber',{get:()=>Number(input.value)});input.parentElement={querySelector:()=>grip};input.blur=()=>{};
  document.createElement=()=>new Element();document.createElementNS=()=>new Element();document.querySelectorAll=()=>[input];
  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}}});
  const camera=new PerspectiveCamera(45,4/3,.1,100);camera.position.z=10;
@@ -161,6 +161,65 @@ test('a correction gizmo remains owned by its correction controller',()=>{
  const f=fixture();f.allowed=false;f.gizmo.dragging=true;f.gizmo.dispatchEvent({type:'mouseDown'});
  assert.equal(f.gizmo.dragging,true);assert.equal(f.tools.state().gizmoEditing,false);assert.equal(f.tools.state().active,null);
 });
+for(const locked of [false,true])for(const rotation of [false,true]){
+ const field=rotation?'rotation.y':'position.y';
+ test(`Returning a ${locked?'locked':'captured'} ${field} drag preserves the pending move`,()=>{
+  const f=fixture({field}),{document,input,tools}=f;
+  const {edits}=tools,angle=90.01*Math.PI/180;
+  if(rotation)edits.apply('kiln',{rotation:[0,angle,0]});
+  input.value=String(rotation?angle*180/Math.PI:0);
+  edits.apply('kiln',{position:[2,0,0]});
+  assert.ok(edits.undo());
+  const start=f.pose,before=edits.state();
+  if(locked){
+   input.requestPointerLock=()=>{document.pointerLockElement=input;emit(document,'pointerlockchange');};
+   document.exitPointerLock=()=>{document.pointerLockElement=null;emit(document,'pointerlockchange');};
+   document.createElement=()=>Object.assign(new Element(),{remove(){}});
+  }
+  const move=clientX=>emit(input,'pointermove',{pointerId:1,clientX,clientY:50});
+  emit(input,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:50});
+  move(110);
+  assert.notDeepEqual(f.pose,start);
+  if(locked){
+   for(const movementX of [20,-30])emit(document,'mousemove',{movementX,movementY:0});
+   emit(document,'mouseup',{button:0});
+  }else{move(130);move(100);emit(input,'pointerup',{pointerId:1});}
+  assert.deepEqual(f.pose,start);
+  assert.deepEqual(edits.state(),before);
+  assert.ok(edits.redo());
+  assert.equal(f.pose.position[0],2);
+  assert.ok(edits.undo());
+  input.value='0.0000001';emit(input,'input');emit(input,'change');
+  assert.equal(edits.state().redoCount,0);
+  assert.equal(rotation?f.pose.rotation[1]:f.pose.position[1],1e-7*(rotation?Math.PI/180:1));
+ });
+}
+
+for(const degrees of [90.01,-90.01,45,405])for(const [key,identity] of [['r','0'],['s','1']]){
+ test(`Neutral ${key} Y keeps the exact ${degrees}° basis from axis choice through Redo`,()=>{
+  const f=fixture(),{edits}=f.tools;
+  const press=key=>emit(f.document,'keydown',{key,shiftKey:false});
+  f.document.activeElement=f.document.body;
+  edits.apply('kiln',{rotation:[0,degrees*Math.PI/180,0]});
+  edits.apply('kiln',{position:[2,0,0]});
+  assert.ok(edits.undo());
+  const start=f.pose,before=edits.state();
+  press(key);press('y');
+  assert.deepEqual(f.pose,start,'choosing an axis must not alter the pose');
+  press('2');press('5');
+  assert.notDeepEqual(f.pose,start);
+  press('Backspace');press('Backspace');press(identity);press('Enter');
+  assert.deepEqual(f.pose,start);
+  assert.deepEqual(edits.state(),before);
+  assert.ok(edits.redo());
+  assert.equal(f.pose.position[0],2);
+  assert.ok(edits.undo());
+  press('r');press('y');press('1');press('Enter');
+  assert.equal(edits.state().redoCount,0);
+  assert.notDeepEqual(f.pose.rotation,start.rotation);
+ });
+}
+
 test('switching operation restores gesture-start pose while keeping frame and one undo entry',()=>{
  const f=fixture();f.tools.start('translate');
  f.tools.edits.preview({position:[3,0,0]});

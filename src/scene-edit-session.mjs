@@ -1,4 +1,5 @@
 import { Vector3, Quaternion, Euler, Matrix4 } from '../lib/three.core.js';
+import { scenePoseEuler } from './scene-object-state.mjs';
 
 const clone = value => structuredClone(value);
 
@@ -302,6 +303,8 @@ export function transformPose(base, {
   const pose = checkedPose(base);
   if (!Number.isFinite(amount)) throw new Error('Transform amount must be finite');
   if (snap) amount = Math.round(amount / snap) * snap;
+  // Axis choice and a return to neutral must also keep authored windings.
+  if ((operation === 'rotate' && amount === 0) || (operation === 'scale' && amount === 1)) return pose;
   const direction = axisVector(axis, frame, frameRotation);
   if (operation === 'translate') {
     let move = new Vector3(...delta);
@@ -319,7 +322,7 @@ export function transformPose(base, {
     const around = axis ? direction : new Vector3(...viewAxis).normalize();
     const rotation = new Quaternion().setFromAxisAngle(around, amount)
       .multiply(new Quaternion().setFromEuler(new Euler(...base.rotation)));
-    const euler = new Euler().setFromQuaternion(rotation);
+    const euler = scenePoseEuler(rotation);
     pose.rotation = [euler.x, euler.y, euler.z];
   } else if (operation === 'scale') {
     const index = { x: 0, y: 1, z: 2 }[axis];
@@ -333,7 +336,7 @@ export function transformPose(base, {
       const position=new Vector3(),rotation=new Quaternion(),scale=new Vector3();target.decompose(position,rotation,scale);
       const reconstructed=new Matrix4().compose(position,rotation,scale),extent=Math.max(1,...target.elements.map(Math.abs));
       if(![...rotation.toArray(),...scale.toArray()].every(Number.isFinite)||target.elements.some((v,i)=>Math.abs(v-reconstructed.elements[i])>1e-7*extent))throw Error('This World-axis scale introduces shear; use Local axes or uniform scale');
-      const euler=new Euler().setFromQuaternion(rotation);pose.rotation=[euler.x,euler.y,euler.z];pose.scale=scale.toArray();
+      const euler=scenePoseEuler(rotation);pose.rotation=[euler.x,euler.y,euler.z];pose.scale=scale.toArray();
     }else pose.scale=base.scale.map((value,i)=>value*factors[i]);
   } else {
     throw new Error(`Unknown transform operation: ${operation}`);
