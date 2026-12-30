@@ -1,6 +1,6 @@
 // Only the yard drain grate uses this index. Trace the frozen casting in
 // receiver space and share its geometry between successive showers.
-import {BackSide,DoubleSide,Vector3} from '../lib/three.core.js';
+import {BackSide,DoubleSide,Ray,Vector3} from '../lib/three.core.js';
 import {meshCoating} from '../ash/mesh-coating.mjs';
 import {ashRepose} from '../ash/support-footprint.mjs';
 
@@ -18,7 +18,7 @@ function collectFaces(grid,add) {
     for(let i=0;i<(index?.count??points.count);i+=3){
       const a=point(i),b=point(i+1),c=point(i+2);
       const shell=material.side===DoubleSide;
-      if(shell && cross(a,b,c)>0)add(a,c,b,shell);
+      if(shell && cross(a,b,c)>0)add(a,c,b,shell,true);
       else add(a,b,c,shell);
     }
   });
@@ -27,6 +27,7 @@ function collectFaces(grid,add) {
 
 function grateIndex(grid) {
   const {width,depth,minX,minZ,pitch}=grid;
+  const walls=new Map();
   const bins=Array.from({length:width*depth},()=>[]);
   const col=x=>Math.floor((x-minX)/pitch),row=z=>Math.floor((z-minZ)/pitch);
   const edges=new Map(),vertices=new Map();
@@ -35,11 +36,20 @@ function grateIndex(grid) {
     if(!vertices.has(id))vertices.set(id,vertices.size);
     return vertices.get(id);
   }
-  function add(a,b,c,shell){
-    if(cross(a,b,c)>=0)return;
+  function add(a,b,c,shell,underside=false){
+    const det=cross(a,b,c);
+    if(det>0)return;
     const points=[a,b,c],ids=points.map(vertex);
-    const face={points,next:[],shell};
-    for(let k=0;k<3;k++){
+    // Contact includes the sides of the casting. Only faces shallow
+    // enough to resist gravity participate in the resting patches.
+    const normal=new Vector3().crossVectors(b.clone().sub(a),c.clone().sub(a));
+    const side=Math.hypot(normal.x,normal.z);
+    const bearing=det<0 && side<=ashRepose*normal.y;
+    const downhill=bearing || !side ? null : {x:normal.x/side,z:normal.z/side};
+    const face={points,next:[],shell,underside,bearing,downhill,det,
+      left:Math.min(a.x,b.x,c.x),right:Math.max(a.x,b.x,c.x),
+      near:Math.min(a.z,b.z,c.z),far:Math.max(a.z,b.z,c.z)};
+    if(det<0)for(let k=0;k<3;k++){
       const from=ids[k],to=ids[(k+1)%3];
       const opposite=edges.get(to+'/'+from);
       if(opposite){
@@ -51,23 +61,47 @@ function grateIndex(grid) {
     const z0=row(Math.min(a.z,b.z,c.z)),z1=row(Math.max(a.z,b.z,c.z));
     for(let j=Math.max(0,z0);j<=Math.min(depth-1,z1);j++)
       for(let i=Math.max(0,x0);i<=Math.min(width-1,x1);i++){
-        bins[j*width+i].push(face);
+        const slot=j*width+i;
+        if(det<0)bins[slot].push(face);
+        else {
+          if(!walls.has(slot))walls.set(slot,[]);
+          walls.get(slot).push(face);
+        }
       }
   }
   collectFaces(grid,add);
+  function blocked(a,b){
+    if(!walls.size)return false;
+    const origin=new Vector3(a.x,a.y,a.z),delta=new Vector3(b.x,b.y,b.z).sub(origin);
+    const length=delta.length();
+    if(!length)return false;
+    const ray=new Ray(origin,delta.normalize()),point=new Vector3();
+    for(let j=Math.max(0,row(Math.min(a.z,b.z)));j<=Math.min(depth-1,row(Math.max(a.z,b.z)));j++){
+      for(let i=Math.max(0,col(Math.min(a.x,b.x)));i<=Math.min(width-1,col(Math.max(a.x,b.x)));i++){
+        const list=walls.get(j*width+i);
+        if(!list)continue;
+        for(const wall of list)if(ray.intersectTriangle(...wall.points,false,point)
+          && point.distanceTo(origin)<=length+1e-10)return true;
+      }
+    }
+    return false;
+  }
   function trace(x,z,visit) {
     const i=col(x),j=row(z);
     if(i<0 || i>=width || j<0 || j>=depth)return;
     const p={x,z};
     for(const face of bins[j*width+i]){
+      if(x<face.left-1e-10 || x>face.right+1e-10 || z<face.near-1e-10 || z>face.far+1e-10)continue;
       const [a,b,c]=face.points;
-      const det=cross(a,b,c),s=cross(c,a,p)/det,t=cross(a,b,p)/det;
+      const det=face.det,s=cross(c,a,p)/det,t=cross(a,b,p)/det;
       if(s>=-1e-10 && t>=-1e-10 && s+t<=1+1e-10)visit(face,a.y+s*(b.y-a.y)+t*(c.y-a.y));
     }
   }
   function near(points){
     const xs=points.map(p=>col(p.x)),zs=points.map(p=>row(p.z));
     const x1=Math.min(width-1,Math.max(...xs)),z1=Math.min(depth-1,Math.max(...zs));
+    if(xs[0]===x1 && zs[0]===z1 && xs.every(x=>x===x1) && zs.every(z=>z===z1))
+      return bins[z1*width+x1]??[];
     const faces=new Set();
     for(let j=Math.max(0,Math.min(...zs));j<=z1;j++)
       for(let i=Math.max(0,Math.min(...xs));i<=x1;i++)
@@ -89,7 +123,7 @@ function grateIndex(grid) {
     });
     return inside;
   }
-  return {trace,near,inMetal};
+  return {trace,near,inMetal,blocked};
 }
 
 const dot=(d,c,p)=>d.x*(p.x-c.x)+d.z*(p.z-c.z);
@@ -134,12 +168,19 @@ function along(index,a,b,visit){
 // skin. Real overhangs with clearance for the local layer remain available.
 function freeBase(index,f,tri,depth) {
   let pieces=[tri],clearance=Infinity;
+  const [p,q,r]=tri;
+  const x0=Math.min(p.x,q.x,r.x),x1=Math.max(p.x,q.x,r.x);
+  const z0=Math.min(p.z,q.z,r.z),z1=Math.max(p.z,q.z,r.z);
   for(const cover of index.near(tri)){
-    if(cover===f)continue;
+    if(cover===f || cover.left>=x1 || cover.right<=x0 || cover.near>=z1 || cover.far<=z0)continue;
     const gap=p=>planeY(cover,p)-p.y;
-    if(!tri.some(v=>gap(v)>1e-9))continue;
+    // A flush underside occupies the whole shared footprint even when
+    // the top of a solid rib is high above the growing coating.
+    const flush=cover.underside && tri.every(v=>Math.abs(gap(v))<1e-9);
+    if(!flush && !tri.some(v=>gap(v)>1e-9))continue;
     const [a,b,c]=cover.points;
-    const planes=[p=>-cross(a,b,p),p=>-cross(b,c,p),p=>-cross(c,a,p),gap];
+    const planes=[p=>-cross(a,b,p),p=>-cross(b,c,p),p=>-cross(c,a,p)];
+    if(!flush)planes.push(gap);
     if(planes.some(d=>!tri.some(p=>d(p)>0)))continue;
     const next=[];
     for(const polygon of pieces){

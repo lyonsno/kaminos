@@ -369,6 +369,9 @@ export function createFlumpf({
     if (shoe) release(floorCuts,pitch);
     else emitPackets(.045,.2);
     if (shoe) for (const surface of footprints) {
+      // The fixed casting accepts fallout only. A shoe can still cut
+      // the floor and the pressable receivers sharing its field.
+      if (surface.kind==='casting') continue;
       const cuts=[];
       compacted+=surface.press(shoe,from,to,(cell,volume,top,closed)=>{
         cuts.push({i:cell.i,j:cell.j,x:cell.x,z:cell.z,top,volume,closed});
@@ -428,6 +431,16 @@ export function createFlumpf({
     };
   }
 
+  // A cut describes fractions of a packet. Each moving fragment keeps
+  // that same immutable record. Only its volume and closed space divide.
+  function carryCut(source,fragment){
+    if(source?.fromScrape){
+      fragment.fromScrape=true;
+      fragment.footprint=source.footprint;
+    }
+    return fragment;
+  }
+
   function splitImpact(hit,parcel) {
     const {surface,cell,x,z}=hit;
     const parts=surface.impactShares?.(cell,x,z,parcel);
@@ -443,7 +456,7 @@ export function createFlumpf({
       if(!volume)continue;
       const closed=volume===bulk ? space : Math.min(space,(parcel.closed??0)*weight);
       pieces.push({hit:{support:'footprint',surface,cell,x,z,region,y:hit.y},
-        parcel:{volume,closed,floorLevel:parcel.floorLevel}});
+        parcel:carryCut(parcel,{volume,closed,floorLevel:parcel.floorLevel})});
       bulk-=volume;space-=closed;
     }
     return pieces;
@@ -456,18 +469,20 @@ export function createFlumpf({
     settledVolume += retained+stored;
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      return retained+startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region);
+      return retained+startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region,parcel);
     }
     return retained;
   }
 
-  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region) {
+  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region,source) {
     const target=surface.transfer(cell,cell.next,x,z,fromY,region,volume,closed);
     if(target.retained){
       settledVolume+=volume+closed;
       return volume;
     }
-    airborne.push({x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
+    airborne.push(carryCut(source,{
+      x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target},
+    }));
     return 0;
   }
 
@@ -507,10 +522,10 @@ export function createFlumpf({
       });
     } else if (target.shed || cell.drop) {
       if(target.shed)footprintShedVolume+=parcel.volume;
-      pending.push({
+      pending.push(carryCut(parcel,{
         x:target.x, z:target.z, y:y - 1e-7,
         vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,dir:target.dir,
-      });
+      }));
     } else if (target.destination || next.i !== undefined) {
       landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z,y,region:target.region}, parcel});
     } else {

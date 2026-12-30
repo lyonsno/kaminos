@@ -66,7 +66,7 @@ export function meshCoating(grid,index,poreFraction) {
       const q=face.points[(k+1)%3],mid=node(p.clone().lerp(q,.5));
       share(mid,face,i);
       const other=across(face,k);
-      if(other)share(mid,other,2*other.next.indexOf(face)+1);
+      if(other?.bearing)share(mid,other,2*other.next.indexOf(face)+1);
       else mid.rim=mid.openEdge=true;
       return mid;
     }
@@ -75,7 +75,7 @@ export function meshCoating(grid,index,poreFraction) {
     for(const {f,i:j} of corner.incident) {
       for(const side of [j/2,(j/2+2)%3]){
         const other=across(f,side);
-        if(!other){corner.rim=true;continue;}
+        if(!other?.bearing){corner.rim=true;continue;}
         const at=other.points.findIndex(v=>v.equals(p));
         if(!slots(other)[at*2])share(corner,other,at*2);
       }
@@ -86,6 +86,7 @@ export function meshCoating(grid,index,poreFraction) {
   // The largest barycentric coordinate picks the corner, the smallest
   // picks the opposite edge. These are the exact weights of the drawn fan.
   function sample(f,x,z){
+    if(!f.bearing)return {face:f,open:false,shares:[]};
     const [a,b,c]=f.points,det=2*area(f);
     const u=((c.z-b.z)*(x-b.x)-(c.x-b.x)*(z-b.z))/det;
     const v=((a.z-c.z)*(x-c.x)-(a.x-c.x)*(z-c.z))/det;
@@ -126,6 +127,9 @@ export function meshCoating(grid,index,poreFraction) {
     return hit;
   }
   function impactShares({shares,face,j},x,z,{dir}={}){
+    // A slide still starts at the exact first hit. A steep face has
+    // no resting basis and never inherits stock from a shared corner.
+    if(!face.bearing)return [{cell:{area:0},weight:1,region:{face,shares,dir,open:false}}];
     // Open rims only carry runoff. Start the deposit on the adjacent
     // interior metal and let the repose limit determine the excess.
     for(const {cell} of shares)if(!cell.rim)prepare(cell);
@@ -207,32 +211,43 @@ export function meshCoating(grid,index,poreFraction) {
       if(pieces.length)local={...node(cell),incident:cell.incident,clearance:Infinity};
     }
   }
-  // The lowest neighbouring crest bounds the pile and picks the initial
-  // direction. Actual runoff follows the casting through the contact point.
+  // Projected support is the integral of the linear hat times three
+  // on an uncut fan. Never count more than the connected polygon area.
+  function neighbours(cell){
+    if(cell.ring)return cell.ring;
+    prepare(cell);
+    const ring=[];
+    let area=0;
+    if(cell.area)for(const {tri,cells} of cell.faces){
+      area+=tri.part*3;
+      for(const root of cells){
+        // Empty neighbours have zero thickness. Don't clip a second
+        // ring of metal just to read that zero. A future first hit can
+        // split the neighbour, so resolve its bank on this triangle.
+        const c=tri.local?.get(root)??root;
+        if(c!==cell)ring.push({root,tri,rise:ashRepose*run(c,cell)});
+      }
+    }
+    cell.depth=Math.min(cell.clearance,ashRepose*Math.sqrt(Math.min(area,3*cell.area)));
+    return cell.ring=ring;
+  }
+
   function landingRoom(cell){
+    if(!cell.incident)return 0;
     let limit=Infinity;
-    function consider(c){
-      if(c.rim && !c.openEdge && c.y>=cell.y)return;
-      const crest=top(c)+ashRepose*run(c,cell);
+    for(const {root,tri,rise} of neighbours(cell)){
+      const c=tri.local?.get(root)??root;
+      if(c.rim && !c.openEdge && c.y>=cell.y)continue;
+      const crest=top(c)+rise;
       if(crest<limit){limit=crest;cell.next=c;}
     }
-    prepare(cell);
-    if(!cell.area)return 0;
-    // A ridge can divide the support of a neighbour as well as this
-    // knot. Read the same connected piece that contributes to the draw.
-    for(const {tri,cells} of cell.faces)for(const root of cells){
-      if(root===cell)continue;
-      if(!root.rim)prepare(root);
-      const c=tri.local?.get(root)??root;
-      if(c!==cell)consider(c);
-    }
-    return Math.max(0,Math.min(limit-top(cell),cell.clearance-cell.thickness))*cell.area;
+    return Math.max(0,Math.min(limit-top(cell),cell.depth-cell.thickness))*cell.area;
   }
   function land(cell,volume,closed=0,x,z,room=landingRoom(cell),region){
     if(!cell.area || (region && !region.open))return 0;
     // Another arrival can have built pressure against this wall since
     // the simultaneous intake was apportioned.
-    const amount=Math.max(0,Math.min(room,volume,(cell.clearance-cell.thickness)*cell.area));
+    const amount=Math.max(0,Math.min(room,volume,(cell.depth-cell.thickness)*cell.area));
     if(!amount)return 0;
     cell.volume+=amount;
     bulkVolume+=amount;
@@ -249,48 +264,37 @@ export function meshCoating(grid,index,poreFraction) {
     }
     return amount;
   }
-  // At an impassable wall pressure builds in the connected area the
-  // grain has actually reached. Expand through adjacent exposed triangles
-  // only if the reached knots cannot take the excess at the repose slope.
-  function backfill(trail,volume,closed,confined=false){
-    const found=new Set(trail);
-    let depth=0;
-    const room=c=>Math.max(0,Math.min(c.clearance,depth)-c.thickness);
-    function enough(){
-      let area=0;
-      for(const c of found)area+=c.area;
-      depth=ashRepose*Math.sqrt(area);
-      let capacity=0;
-      for(const c of found)capacity+=room(c)*c.area;
-      return capacity>=volume;
+  // A jam can support more than the lowest open edge would. Only
+  // the connected footprint under this contact can take that pressure.
+  // The skin's projected area and its actual headroom bound the depth.
+  function pocket(region,volume,closed){
+    if(!region.open)return false;
+    let room=0;
+    const cells=[],seen=new Set();
+    function include(c){
+      if(c.rim || !c.area || seen.has(c))return;
+      seen.add(c);
+      neighbours(c);
+      const spare=(c.depth-c.thickness)*c.area;
+      if(spare>0){room+=spare;cells.push({c,spare});}
     }
-    let fringe=trail;
-    while(!enough()){
-      const adjacent=new Set();
-      for(const c of fringe)for(const {tri,cells} of c.faces)for(const root of cells){
-        if(root.rim)continue;
+    for(const {cell:c} of region.shares)include(c);
+    if(room<volume)for(const {cell:c} of region.shares){
+      if(!c.area)continue;
+      for(const {root,tri,rise} of neighbours(c)){
+        if(root.rim || root.y>top(c)+rise)continue;
         prepare(root);
-        const n=tri.local?.get(root)??root;
-        if(found.has(n) || n.y>top(c)+ashRepose*run(c,n))continue;
-        found.add(n);
-        adjacent.add(n);
+        include(tri.local?.get(root)??root);
       }
-      if(!adjacent.size){
-        if(!confined)return false;
-        depth=Infinity;
-        if([...found].reduce((s,c)=>s+room(c)*c.area,0)<volume)return false;
-        break;
-      }
-      fringe=adjacent;
     }
-    const cells=[...found].filter(c=>room(c)>0).sort((a,b)=>room(a)-room(b));
-    let area=cells.reduce((s,c)=>s+c.area,0);
-    for(const c of cells){
-      const amount=c===cells.at(-1) ? volume : Math.min(volume,room(c)*c.area,volume*c.area/area);
+    if(room<volume)return false;
+    for(const item of cells){
+      const {c,spare}=item;
+      const amount=item===cells.at(-1) ? volume : Math.min(volume,spare*(volume/room));
       if(!amount)continue;
       const space=closed*(amount/volume);
       land(c,amount,space,c.x,c.z,amount);
-      volume-=amount;closed-=space;area-=c.area;
+      volume-=amount;closed-=space;room-=spare;
     }
     return true;
   }
@@ -305,6 +309,7 @@ export function meshCoating(grid,index,poreFraction) {
     // Choose the escape direction once. Pushing excess into the next
     // triangle does not give it a fresh impulse back toward the source.
     let dir=region.dir;
+    if(!dir && !face.bearing)dir=face.downhill;
     if(!dir){
       const low=region.rim || (top(cell)>y ? shares.map(s=>s.cell).sort((a,b)=>top(a)-top(b))[0] : next);
       let dx=low.x-x,dz=low.z-z;
@@ -314,15 +319,18 @@ export function meshCoating(grid,index,poreFraction) {
       const length=Math.hypot(dx,dz);
       dir={x:dx/length,z:dz/length};
     }
-    dir.trail??=new Set();
-    if(region.open)for(const v of shares)if(!v.cell.rim&&v.cell.area)dir.trail.add(v.cell);
     function outlet(bearing){
       const {end,side}=index.exit(face,start,bearing);
       const h=sample(face,end.x,end.z);
-      if(h.open)end.y=h.shares.reduce((s,v)=>s+v.weight*top(v.cell),0);
+      if(h.open){
+        const crest=h.shares.reduce((s,v)=>s+v.weight*top(v.cell),0);
+        // A full coat resists a glide but cannot force it through the
+        // metal or lift it higher than the repose slope.
+        end.y=Math.max(end.y,Math.min(crest,y+ashRepose*run(start,end)));
+      }
       const crossing=index.crossing(start,end);
       const q=crossing??end;
-      if(q.y>start.y+ashRepose*run(q,start)+1e-9)return null;
+      if(index.blocked(start,q) || q.y>start.y+ashRepose*run(q,start)+1e-9)return null;
       // No crossing lies strictly between start and q. Check the open
       // interval too, since contact at both ends can hide an entire glide
       // inside a thin fold. A glide on an exposed face belongs to the air.
@@ -341,16 +349,43 @@ export function meshCoating(grid,index,poreFraction) {
     }
     const straight=outlet(dir);
     if(straight)return straight;
-    if(backfill(dir.trail,volume,closed))return {retained:true};
+    if(pocket(region,volume,closed))return {retained:true};
     if(!dir.turned){
       const options=[];
       for(const [u,v] of [[0,1],[0,-1],[-1,0]]){
-        const target=outlet({x:u*dir.x-v*dir.z,z:u*dir.z+v*dir.x,trail:dir.trail,turned:true});
+        const target=outlet({x:u*dir.x-v*dir.z,z:u*dir.z+v*dir.x,turned:true});
         if(target)options.push(target);
       }
       if(options.length)return options.sort((a,b)=>a.y-b.y)[0];
     }
-    if(backfill(dir.trail,volume,closed,true))return {retained:true};
+    // At a seam the face pointing uphill may share only a vertex
+    // with a supporting ledge. Pressure acts at that same point.
+    let caught=false;
+    index.trace(x,z,(other,h)=>{
+      if(caught || !other.bearing || other===face || Math.abs(h-y)>1e-8)return;
+      const at=sample(other,x,z);
+      const hit=impactShares(at,x,z,{dir})[0];
+      caught=pocket(hit.region,volume,closed);
+    });
+    if(caught)return {retained:true};
+    if(!face.bearing){
+      const lower=outlet({...face.downhill,turned:true});
+      if(lower && lower.y<y-1e-8)return lower;
+    }
+    // A fold can turn the fall several times. If gravity points out
+    // of this edge into free space, leave along the downhill normal at
+    // the current level. Check the entire short step before detaching.
+    if(!face.bearing){
+      const heading=face.downhill;
+      const step=Math.cbrt(volume);
+      const end={x:x+step*heading.x,z:z+step*heading.z,y};
+      if(!index.blocked(start,end) && !index.crossing(start,end) &&
+         !index.inMetal((x+end.x)/2,y,(z+end.z)/2) &&
+         !index.inMetal(end.x,y-1e-7,end.z) &&
+         !contact(end.x,end.z,y-1e-7,y-1e-7)){
+        return {...end,via:[],startY:y,shed:true,dir:heading};
+      }
+    }
     // At the tip of a fold several faces can terminate together. None
     // of their projected edges need to point into the open side. Only
     // detach where the step off the tip and the fall both clear metal.
@@ -360,7 +395,7 @@ export function meshCoating(grid,index,poreFraction) {
         const below={x:x+dx,y:y-1e-7,z:z+dz};
         // A point above the bare metal may still be inside the coating.
         if(contact(below.x,below.z,below.y,below.y) || index.inMetal(below.x,below.y,below.z) ||
-           index.inMetal(x+dx/2,y-5e-8,z+dz/2) || index.crossing(start,below))continue;
+           index.inMetal(x+dx/2,y-5e-8,z+dz/2) || index.crossing(start,below) || index.blocked(start,below))continue;
         return {x:below.x,z:below.z,y,via:[],startY:y,shed:true,dir:{x:dir.x,z:dir.z}};
       }
     }

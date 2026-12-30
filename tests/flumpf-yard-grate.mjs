@@ -1,11 +1,13 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,Box3,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
+import {Group,Box3,BoxGeometry,DoubleSide,BufferGeometry,Float32BufferAttribute,Mesh,MeshBasicMaterial} from '../lib/three.core.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
 import yard from '../experiments/flumpf-firing-yard.experiment.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {imprintSide} from '../ash/coating-contact.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import * as support from '../experiments/flumpf-grate-support.mjs';
 
@@ -332,4 +334,102 @@ test('preloading a dry ridge on the near side cannot change the far side spill',
     return trace;
   }
   assert.deepEqual(fill(true),fill(false));
+});
+
+function verticalRib(gap) {
+  const root=new Group();
+  for(const [y,z,h,d] of [[.075,.015,.01,.03],[.09+gap,.0275,.02,.002]]){
+    const slab=new BoxGeometry(.03,h,d);
+    slab.translate(.015,y,z);
+    root.add(new Mesh(slab,new MeshBasicMaterial({side:DoubleSide})));
+  }
+  root.updateMatrixWorld(true);
+  const grid=receivingSurface(root,'rib',new Box3().setFromObject(root),.035,new Map());
+  grid.createSurface=support.yardGrateSurface;
+  return createFlumpf({rail:null,receivers:[grid],poreFraction:.25});
+}
+
+test('a flush vertical rib divides the resting surface down to the triangle interiors',()=>{
+  const f=verticalRib(0), s=f.footprints[0];
+  const far=f.column(.0295,.029).y;
+  f.depositColumn(.02,.02,1.5e-6);
+  assert.ok(s.bulkVolume>0);
+  assert.equal(f.column(.0295,.029).y,far,'ash spread underneath a solid rib');
+  for(const [k] of s.takeDirtyBlocks(true)){
+    const {positions,indices}=s.coatingTriangles(k);
+    for(const i of indices)assert.ok(positions[i*3+2]<=.0265+1e-8,'a drawn triangle crosses the rib');
+  }
+});
+
+for(const gap of [0,.001])test('a vertical wall blocks the entire glide with clearance '+gap,()=>{
+  const f=verticalRib(gap);
+  f.emit({x:.02,y:.14,z:.02,volume:1.5e-6,closed:3e-7});
+  for(let i=0;i<300 && f.active();i++){
+    f.advance(1/30);
+    for(const p of f.parcels)if(p.glide){
+      let a=p;
+      const {target,cursor=0}=p.glide;
+      for(const b of [...target.via.slice(cursor),target]){
+        // Intersect the open interior of the solid box against the whole segment.
+        let lo=0,hi=1;
+        for(const [axis,min,max] of [['x',0,.03],['z',.0265,.0285],['y',.08+gap,.1+gap]]){
+          const d=b[axis]-a[axis], l=min+1e-8-a[axis],h=max-1e-8-a[axis];
+          if(!d){if(l>=0 || h<=0)hi=-1;continue;}
+          lo=Math.max(lo,Math.min(l/d,h/d));hi=Math.min(hi,Math.max(l/d,h/d));
+        }
+        assert.ok(lo>=hi,'glide crossed a vertical side');
+        a=b;
+      }
+    }
+  }
+  assert.ok(!f.active());
+  const stored=[...f.footprints[0].occupied(),...f.patches('floor')];
+  assert.ok(Math.abs(stored.reduce((n,c)=>n+c.volume,0)-1.5e-6)<1e-14);
+  assert.ok(Math.abs(stored.reduce((n,c)=>n+c.closed,0)-3e-7)<1e-14);
+  if(gap)assert.ok(Math.abs(f.column(.028,.0275,.0805).y-.08)<1e-7,'closed the underpass');
+});
+
+test('a steep face intercepts a fall but cannot supply an upright shelf of ash',()=>{
+  const f=rain([0,.11,0, 0,.01,.0001, .04,.01,.0001]);
+  assert.ok(f.column(.008,.00005).y>.05,'the steep face must still be hittable');
+  f.emit({x:.008,y:.15,z:.00005,volume:1.5e-6,closed:3e-7});
+  drain(f);
+  assert.equal(f.footprints[0].bulkVolume,0);
+  assert.ok(Math.abs(f.patches('floor').reduce((s,p)=>s+p.volume,0)-1.5e-6)<1e-14);
+});
+
+test('a floor shoe still cuts the bed beside a fixed grate',()=>{
+  const f=rain();
+  f.add('floor',.32,.32,.06*.64**2,0);
+  const map=bakeUnderside(new Mesh(new BoxGeometry(.08,.02,.08)));
+  const a=[.32,.05,.22],b=[.32,.05,.42],before=f.volume();
+  const cut=f.sweep(a,b,map.radius,shoeSweep(map,a,b,0));
+  assert.ok(cut.removed>0 && f.height('floor',.32,.32)<.05);
+  assert.ok(f.floorHistory.sample(.32,.32)?.imprint);
+  drain(f);
+  assert.ok(Math.abs(f.volume()-before)<1e-12);
+});
+
+test('a split scrape packet shares its cut through a glide and a fresh fall',()=>{
+  const f=rain(plate(0,0,.03,.03,.08));
+  const samples=new Float32Array(4*imprintSide**2);
+  samples.set([1,.5,0,-.5]);
+  const footprint={u:.5/imprintSide,v:.5/imprintSide,x:.02,z:.01,samples};
+  f.emit({x:.011,z:.013,y:.1,volume:8e-6,closed:1.6e-6});
+  // Seed just the incoming work. The ordinary split, spill and fall run
+  // unmodified, with no new scrape velocity after detachment.
+  Object.assign(f.parcels[0],{fromScrape:true,footprint});
+  let split=false,fall=false;
+  for(let i=0;i<300 && f.active();i++){
+    f.advance(1/30);
+    if(f.parcels.length>1)split=true;
+    for(const p of f.parcels){
+      if(!p.glide && p.y<.08)fall=true;
+      assert.equal(p.fromScrape,true);
+      assert.equal(p.footprint,footprint);
+      assert.ok(Math.abs(p.closed-.2*p.volume)<1e-14);
+    }
+  }
+  assert.ok(!f.active() && split && fall && f.patchCount('floor')>0);
+  assert.ok(Math.abs(f.volume()-9.6e-6)<1e-14);
 });
