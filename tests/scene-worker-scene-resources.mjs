@@ -1043,7 +1043,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
  }finally{await fresh.shell.retire(fresh.ctx);}
 });
 
-test('finite water preview tracks shared release sampling through membership edits and reopen',async()=>{
+for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared release sampling through membership edits and reopen, second target '+target,async()=>{
  const {createSceneWorkerFireResources}=await import('../src/scene-worker-fire-resources.mjs');
  const {authoredMlsSetup}=await import('../src/authored-mls-water.mjs');
  const createDomain=input=>({...createSceneWorkerFireResources({...input,readFlameControls:()=>({}),applyFlameControls(){}},{
@@ -1060,6 +1060,15 @@ test('finite water preview tracks shared release sampling through membership edi
  const check=(f,n)=>{
   const {objects}=f.shell.ordinary.workingScene,records=objects.map(row=>f.shell.ordinary.authored.records.serialize(row));
   const release=authoredMlsSetup(records,setup);
+  if(n===2){
+   const sites=new Set();
+   assert.equal(release.initialParticles.length,20*release.initialCount);
+   for(let i=0;i<release.initialParticles.length;i+=20)sites.add(release.initialParticles.subarray(i,i+3).join(','));
+   assert.equal(sites.size,release.initialCount,'two previews with space must populate distinct solver positions');
+   assert.notEqual(records[0].id,records[1].id);
+   assert.deepEqual(records.map(r=>r.label),['Water volume','Water volume 2']);
+   assert.deepEqual(records.map(r=>r.transform.position),[[0,1,0],[.9,1,0]]);
+  }
   const previews=objects.map(row=>row.object.getObjectByName('Initial water particles'));
   assert.equal(previews.length,n);
   assert.equal(previews.reduce((sum,p)=>sum+p.count,0),release.initialCount);
@@ -1084,8 +1093,12 @@ test('finite water preview tracks shared release sampling through membership edi
   assert.equal((await call('undo')).ui.selection.activeId,field);
   assert.deepEqual(check(f,1),initial);
   const one=check(f,1);
-  const second=await call('addObject',{kind:'water-volume',camera:{...view,target:[.6,0,0]}});
+  const second=await call('addObject',{kind:'water-volume',camera:{...view,target}});
   const two=check(f,2);
+  assert.equal(second.ui.selection.activeId,second.objectId);
+  await call('undo');assert.deepEqual(check(f,1),one);
+  const replay=await call('redo');assert.equal(replay.ui.selection.activeId,second.objectId);
+  assert.deepEqual(check(f,2),two);
   await call('remove',{id:second.objectId});assert.deepEqual(check(f,1),one);
   await call('undo');assert.deepEqual(check(f,2),two);
   await call('redo');assert.deepEqual(check(f,1),one);await call('undo');

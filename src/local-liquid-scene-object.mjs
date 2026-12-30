@@ -49,6 +49,40 @@ export function createLocalLiquidEmitterSceneRecord({
   };
 }
 
+// Add proposes a new record. Duplicate and document restoration already have
+// an authored transform and must never run this placement search.
+export function planWaterSource({id,mode,target,sources,selectedId,objects}) {
+  if(!['finite_drop','continuous'].includes(mode))throw Error('Unknown water source type');
+  const finite=sources.filter(row=>row.localLiquidEmitter.mode==='finite_drop');
+  const reference=finite.find(row=>row.id===selectedId)??finite[0];
+  const transform=reference?clone(reference.transform):{
+    position:[target[0],target[1]+1,target[2]],rotation:[0,0,0],scale:[1,1,1],
+  };
+  if(reference){
+    // Try each adjacent center in order, preserving the original pose if
+    // none fits. Manual placement (including intentional overlap) stays free.
+    const drop=reference.localLiquidEmitter.drop,bounds=drop.container??drop.worldBounds;
+    const width=drop.width*transform.scale[0],radius=Math.sqrt(3)*width/2;
+    const candidates=[0,1,2].flatMap(axis=>[1,-1].map(sign=>
+      transform.position.map((value,k)=>value+(k===axis?sign*width*1.8:0))));
+    const vacant=candidates.find(position=>
+      position.every((value,k)=>value-radius>=bounds.min[k]&&value+radius<=bounds.max[k])&&
+      finite.every(row=>Math.hypot(...position.map((value,k)=>value-row.transform.position[k]))>=
+        radius+Math.sqrt(3)*row.localLiquidEmitter.drop.width*row.transform.scale[0]/2));
+    if(vacant)transform.position=vacant;
+  }
+  const stream=mode==='continuous';
+  if(stream){transform.rotation=[Math.PI/2,0,0];transform.scale=[1,1,1];}
+  const settings=stream?DEFAULT_WATER_EMITTER:reference?.localLiquidEmitter??{
+    schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode,drop:{width:.5,samplesPerUnit:48},
+  };
+  const used=new Set(objects.map(row=>row.label||row.fileName||row.id));
+  const base=stream?'Water emitter':'Water volume';
+  let label=base;
+  for(let n=2;used.has(label);n++)label=base+' '+n;
+  return createLocalLiquidEmitterSceneRecord({id,label,transform,settings});
+}
+
 export function isLocalLiquidEmitterSceneRecord(record) {
   return record?.type === LOCAL_LIQUID_EMITTER_TYPE
     && record?.source === LOCAL_LIQUID_EMITTER_SOURCE

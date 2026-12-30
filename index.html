@@ -2929,8 +2929,8 @@ import { worldSmokeOverlayGeometry } from './src/volume-world-smoke-optics.mjs';
 import { createFlameWorkbench } from './src/flame-workbench.mjs';
 import { opticalSteppingConfig } from './src/volume-optical-native.mjs';
 import { rayHistorySettings } from './src/volume-history-allocation.mjs';
-import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, LOCAL_LIQUID_EMITTER_SOURCE, LOCAL_LIQUID_EMITTER_TYPE, LOCAL_LIQUID_EMITTER_CAPACITY, LOCAL_LIQUID_EMITTER_SCHEMA, normalizeLocalLiquidEmitter, normalizeLocalLiquidEmitterPose } from './src/local-liquid-setup.mjs';
-import { DEFAULT_WATER_EMITTER, createLocalLiquidEmitterObject, createLocalLiquidEmitterSceneRecord, localLiquidRuntimeSourceState, mergeAndValidateLocalLiquidEmitterPose } from './src/local-liquid-scene-object.mjs';
+import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, LOCAL_LIQUID_EMITTER_SOURCE, LOCAL_LIQUID_EMITTER_TYPE, LOCAL_LIQUID_EMITTER_CAPACITY, normalizeLocalLiquidEmitter, normalizeLocalLiquidEmitterPose } from './src/local-liquid-setup.mjs';
+import { planWaterSource, createLocalLiquidEmitterObject, localLiquidRuntimeSourceState, mergeAndValidateLocalLiquidEmitterPose } from './src/local-liquid-scene-object.mjs';
 import {createAuthoredWaterExperimentHost} from './src/authored-water-experiment-host.mjs';
 import {createAuthoredWaterFeature} from './src/authored-water-feature.mjs';
 import { createWorkingScene } from './src/working-scene.mjs';
@@ -13194,23 +13194,12 @@ function editAuthoredWaterSimulation(patch){
  return scenePlacementTools.edits.apply(target,normalizeLocalLiquidSetup({...waterFeature.setup,...patch}),'Edit water simulation');
 }
 async function addAuthoredWaterDrop({mode='finite_drop'}={}){
- if(!['finite_drop','continuous'].includes(mode))throw Error('Unknown water source type');
- assertSceneConstructionAvailable();waterFeature.setup||=defaultLocalLiquidSetup();waterFeature.setup=normalizeLocalLiquidSetup({...waterFeature.setup,waterSampling:resolveAuthoredWaterSampling(localLiquidEmitterRecords(),waterFeature.setup)});const id=makeSceneObjectId(LOCAL_LIQUID_EMITTER_TYPE);
- const sources=localLiquidEmitterRecords().filter(r=>r.localLiquidEmitter.mode==='finite_drop');
- const preferred=selectedWaterSource(),reference=sources.find(r=>r.id===preferred?.id)??sources[0];
- const settings=mode==='continuous'?{...DEFAULT_WATER_EMITTER}:reference?structuredClone(reference.localLiquidEmitter):{schema:LOCAL_LIQUID_EMITTER_SCHEMA,mode:'finite_drop',drop:{width:.5,samplesPerUnit:48}};
- const transform=reference?structuredClone(reference.transform):{position:controls.target.clone().add(new THREE.Vector3(0,1,0)).toArray(),rotation:[0,0,0],scale:[1,1,1]};
- if(reference){
-  // A new object shares the accepted world's resolution, including scale. Offer
-  // a separate nearby preview; ordinary placement remains the author's choice.
-  const referenceDrop=reference.localLiquidEmitter.drop, width=referenceDrop.width*transform.scale[0],radius=Math.sqrt(3)*width/2,bounds=referenceDrop.container??referenceDrop.worldBounds;
-  const candidates=[...Array(3).keys()].flatMap(axis=>[1,-1].map(sign=>transform.position.map((v,k)=>v+(k===axis?sign*width*1.8:0))));
-  const vacant=candidates.find(position=>position.every((v,k)=>v-radius>=bounds.min[k]&&v+radius<=bounds.max[k])&&sources.every(r=>Math.hypot(...position.map((v,k)=>v-r.transform.position[k]))>=radius+Math.sqrt(3)*r.localLiquidEmitter.drop.width*r.transform.scale[0]/2));
-  if(vacant)transform.position=vacant;
- }
- if(mode==='continuous'){transform.rotation=[Math.PI/2,0,0];transform.scale=[1,1,1];}
- const labels=new Set(workingScene.objects.map(r=>sceneObjectDisplayLabel(r))),baseLabel=mode==='continuous'?'Water emitter':'Water volume';let label=baseLabel;for(let n=2;labels.has(label);n++)label=baseLabel+' '+n;
- const record=createLocalLiquidEmitterSceneRecord({id,label,transform,settings});
+ assertSceneConstructionAvailable();
+ const sources=localLiquidEmitterRecords(),id=makeSceneObjectId(LOCAL_LIQUID_EMITTER_TYPE);
+ const record=planWaterSource({id,mode,sources,selectedId:selectedWaterSource()?.id,
+  objects:workingScene.objects,target:controls.target.toArray()});
+ const setup=waterFeature.setup??defaultLocalLiquidSetup();
+ waterFeature.setup=normalizeLocalLiquidSetup({...setup,waterSampling:resolveAuthoredWaterSampling(sources,setup)});
  const {object}=createLocalLiquidEmitterObject(THREE,record,{sampling:waterFeature.setup?.waterSampling});scene.add(object);registerSceneObject(object,record);await recordSceneObjectInsertion(id);syncLocalLiquidHostEmitters();authoredWaterControls?.refresh();sharedWorkbench?.update({source:'Authored water source',status:'Initial preview',clock:'Release starts water'});window._kaminosDirty?.();return id;
 }
 async function releaseAuthoredWater(id){
