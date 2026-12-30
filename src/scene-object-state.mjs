@@ -1,10 +1,40 @@
 // Shared authored-object pose and legacy material overrides, used by page and worker.
-import {FrontSide,NormalBlending} from '../lib/three.core.js';
+import {Euler,FrontSide,Matrix4,NormalBlending,Quaternion} from '../lib/three.core.js';
+
+// Near a quarter turn Three's XYZ display drops Z. Recover the stable
+// combination X + sign(Y) * Z directly from the quaternion instead of
+// extracting X and Z independently from two nearly zero matrix columns.
+export function scenePoseEuler(rotation) {
+  const m = new Matrix4().makeRotationFromQuaternion(rotation).elements;
+  const cosY = Math.hypot(m[0], m[4]);
+  const y = Math.atan2(m[8], cosY);
+  const z = cosY <= Number.EPSILON * 4 ? 0 : Math.atan2(-m[4], m[0]);
+  const sign = y < 0 ? -1 : 1;
+  const combined = 2 * Math.atan2(rotation.x + sign * rotation.z, rotation.w + sign * rotation.y);
+  const x = combined - sign * z;
+  return new Euler(Math.atan2(Math.sin(x), Math.cos(x)), y, z);
+}
+
+function capturedRotation(object) {
+  const {rotation, quaternion} = object ?? {};
+  if (!rotation) return [0, 0, 0];
+  // Keep typed angles (including whole turns) unless Three's live XYZ
+  // display has lost a component of the actual orientation.
+  if (rotation.order === 'XYZ' && quaternion?.isQuaternion) {
+    const displayed = new Quaternion().setFromEuler(rotation);
+    const sign = displayed.dot(quaternion) < 0 ? -1 : 1;
+    if (['x', 'y', 'z', 'w'].some(k => Math.abs(displayed[k] - sign * quaternion[k]) > 1e-12)) {
+      const {x, y, z} = scenePoseEuler(quaternion);
+      return [x, y, z];
+    }
+  }
+  return [rotation.x, rotation.y, rotation.z];
+}
 
 export function sceneObjectTransformState(object) {
   return {
     position: object?.position?.toArray?.() || [0, 0, 0],
-    rotation: object?.rotation ? [object.rotation.x, object.rotation.y, object.rotation.z] : [0, 0, 0],
+    rotation: capturedRotation(object),
     scale: object?.scale?.toArray?.() || [1, 1, 1],
   };
 }

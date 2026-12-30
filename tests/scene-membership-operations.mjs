@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {registerSceneObjectPoseHistory,scenePlacementHistory} from '../src/scene-object-pose-history.mjs';
+import {createLiveActorRoot} from '../experiments/creature-motion/live-actor-root.mjs';
+import * as THREE from '../lib/three.core.js';
 import {Group,Vector3} from '../lib/three.core.js';
 import {checkedGroupEdit,identityGroupPose,moveGroupMembers} from '../src/scene-group.mjs';
 import {applySceneObjectTransformState,sceneObjectTransformState} from '../src/scene-object-state.mjs';
@@ -330,6 +332,110 @@ for(const pending of [false,true])test(`A near-quarter turn follows the new orie
   assert.deepEqual(position.toArray(),[8,0,0]);
   assert.ok(Math.abs(rotation.y-angle)<1e-9);
 });
+
+for(const mixed of [false,true])test(`A round trip of a ${mixed?'selected':'direct'} group preserves pending Redo after Open`,()=>{
+  const {scene,edits,operations,add}=fixture({poses:{history:scenePlacementHistory(id=>scene.find(id)?.object)}});
+  const actor=placedMember(add,'actor',0);
+  placedMember(add,'companion',1.5);
+  scene.setGroups([{id:'pair',objectIds:['actor','companion']}]);
+  const group=pairPlacement(scene,edits);
+  const other=placedMember(add,'other',0);
+  const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(mixed?['@group:pair','other']:['@group:pair']);
+  const target=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>scene.groups,
+    preferences:()=>({pivot:'median',orientation:'world'}),check:(id,v)=>id==='other'?v:checkedGroupEdit(v),
+    read:id=>id==='other'?sceneObjectTransformState(other.object):group.read(),
+    write:(id,v)=>id==='other'?applySceneObjectTransformState(other.object,v):group.write(v)});
+  edits.apply('@group:pair',{position:[2,0,0]});
+  assert.ok(edits.undo());
+  const next=placedMember(add,'next',0);
+  next.object.position.y=1.2;
+  selection.replace('actor','next');
+  operations.removeOwned({id:'actor',root:actor.object});
+  const begin=()=>{if(mixed)target.prepare();edits.begin(mixed?target.id:'@group:pair');};
+  const before=edits.state();
+  begin();
+  for(const y of [.1,.2,.25,0])edits.preview({position:[0,y,0]});
+  edits.commit();
+  assert.ok(Math.abs(next.object.position.y-1.2)<1e-12);
+  assert.deepEqual(edits.state(),before);
+  begin();
+  for(const y of [10,20,25,0])edits.preview({rotation:[0,y*Math.PI/180,0]});
+  edits.commit();
+  assert.deepEqual(edits.state(),before);
+  assert.ok(edits.redo());
+  assert.ok(Math.abs(next.object.position.x-2)<1e-12);
+  assert.ok(edits.undo());
+  // A member can still change even if the frame returns to its start.
+  begin();
+  next.object.position.y+=.001;
+  edits.commit();
+  assert.equal(edits.state().redoCount,0);
+  assert.ok(edits.undo());
+  assert.ok(Math.abs(next.object.position.y-1.2)<1e-12);
+});
+
+
+for(const aligned of [true,false])for(const pending of [true,false]){
+  test(`Live quarter-turn replacement keeps its basis on ${pending?'Redo':'Undo'} of an ${aligned?'aligned':'incompatible'} stretch`,()=>{
+    const skipped=[];
+    const {scene,edits,operations,add}=fixture({poses:{
+      history:scenePlacementHistory(id=>scene.find(id)?.object),
+      settled:event=>{if(event.operation!=='commit')skipped.push(...(event.after.skippedStretchIds??[]));},
+    }});
+    const actor=placedMember(add,'actor',0);
+    placedMember(add,'cube',2);
+    scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+    pairPlacement(scene,edits);
+    const selection=createSceneSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+    const axis=new Vector3(0,1,0),sign=pending?1:-1;
+    const turn=sign*90.01*Math.PI/180,frame=aligned?turn:sign*89.99*Math.PI/180;
+    const stretch=()=>edits.apply('@group:pair',{scale:[2,1,1]});
+    edits.apply('@group:pair',{rotation:[0,frame,0]});
+    stretch();
+    if(pending)edits.undo();
+    const start=new Vector3(8,0,4),placement=new Group();
+    placement.position.copy(start);
+    placement.quaternion.setFromAxisAngle(axis,turn);
+    scene.put({...add('next'),object:placement});
+    const live=createLiveActorRoot({THREE,placement});
+    registerSceneObjectPoseHistory(placement,live.history);
+    const seek=x=>live.apply({actorMatrix:new THREE.Matrix4().toArray(),
+      bones:[{parent:null,localMatrix:new THREE.Matrix4().makeTranslation(x,1,.35).toArray()}]});
+    const check=(position,factor)=>{
+      const pose=live.read();
+      assert.ok(new Vector3(...pose.position).distanceTo(position)<1e-9,pose.position.join(','));
+      assert.ok(new Vector3(...pose.scale).distanceTo(new Vector3(factor,1,1))<1e-9);
+      const q=new THREE.Quaternion(...pose.quaternion);
+      for(const v of [new Vector3(1,0,0),new Vector3(0,0,1)]){
+        assert.ok(v.clone().applyQuaternion(q).distanceTo(v.applyAxisAngle(axis,turn))<1e-9);
+      }
+    };
+    seek(.5);
+    selection.replace('actor','next');
+    operations.removeOwned({id:'actor',root:actor.object});
+    seek(.8);
+    check(start,1);
+    if(pending&&!aligned){
+      assert.throws(stretch,/shear/);
+      edits.cancel();
+      check(start,1);
+    }
+    const factor=aligned?(pending?2:.5):1;
+    const expected=start.clone().applyAxisAngle(axis,-frame).multiply(new Vector3(factor,1,1)).applyAxisAngle(axis,frame);
+    assert.ok(edits[pending?'redo':'undo']());
+    check(expected,factor);
+    assert.deepEqual(skipped,aligned?[]:['next']);
+    assert.ok(edits[pending?'undo':'redo']());
+    check(start,1);
+    seek(-.5);
+    edits.apply('@group:pair',{position:[1,0,0]});
+    check(start.clone().add(new Vector3(1,0,0)),1);
+    assert.ok(edits.undo());
+    check(start,1);
+    if(pending&&aligned){stretch();check(expected,2);}
+  });
+}
 
 test('Older group turns use the new location and keep a placement that cannot take an old stretch',()=>{
   const skipped=[];
