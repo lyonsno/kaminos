@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
 import {sceneMaterialPrograms} from '../src/scene-material-programs.mjs';
 import {ASH_SOURCE_TYPE} from '../ash/source-object.mjs';
+import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import {sceneContext} from './helpers/scene-context.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
@@ -272,7 +273,7 @@ test('duplicating a grouped light changes membership through the real scene owne
   workingScene.put(makeRecord('lamp',{}, {type:'light'}));
   workingScene.setGroups([{id:'pair',objectIds:['lamp']}]);
   Object.assign(context,{
-    serializeSceneObject:entry=>({...entry,object:undefined}),
+    duplicateSceneRecord,placeSceneDuplicate,serializeSceneObject:entry=>({...entry,object:undefined}),
     ASH_SOURCE_TYPE,LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',FLAME_EMITTER_TYPE:'flame-emitter',CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'procedural-mesh',RIM_LIGHT_ID:'@rim-light',
     setActiveSceneObject:id=>workingScene.select([id],id),
     assertSceneConstructionAvailable(){},canDuplicateObject:()=>true,makeSceneObjectId:()=> 'copy',

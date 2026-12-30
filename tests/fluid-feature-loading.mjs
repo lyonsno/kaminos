@@ -1,18 +1,19 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 
 const hostURL=new URL('../index.html',import.meta.url);
-const host=readFileSync(hostURL,'utf8');
-const source=host.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
-const imports=JSON.parse(host.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
-function staticDependencies(source){
- const result=spawnSync(process.execPath,['--experimental-vm-modules','--input-type=module','-e',`
+// The module script is larger than a pipe buffer. Read it in the VM
+// process so the synchronous parent never has to feed its stdin.
+function staticDependencies(extra=''){
+ const result=spawnSync(process.execPath,['--experimental-vm-modules','--input-type=module','-e',String.raw`
  import {SourceTextModule} from 'node:vm';
  import {readFileSync} from 'node:fs';
- const {source,base,imports}=JSON.parse(readFileSync(0,'utf8'));
+ const base=${JSON.stringify(hostURL.href)};
+ const host=readFileSync(new URL(base),'utf8');
+ const source=host.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+ const imports=JSON.parse(host.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
  const seen=new Set(),external=new Set();
  function walk(source,url){
   for(let specifier of new SourceTextModule(source,{identifier:url}).dependencySpecifiers){
@@ -23,18 +24,18 @@ function staticDependencies(source){
    if(seen.has(next.href))continue;seen.add(next.href);walk(readFileSync(next,'utf8'),next.href);
   }
  }
- walk(source,base);console.log(JSON.stringify({local:[...seen],external:[...external]}));
- `],{input:JSON.stringify({source,base:hostURL.href,imports}),encoding:'utf8'});
+ walk(source+${JSON.stringify(extra)},base);console.log(JSON.stringify({local:[...seen],external:[...external]}));
+ `],{encoding:'utf8'});
  assert.equal(result.status,0,result.stderr);
  return JSON.parse(result.stdout);
 }
 test('ordinary host dependency graph excludes the fluid solver and analytic bench implementation',()=>{
- const graph=staticDependencies(source);
+ const graph=staticDependencies();
  for(const name of ['src/finger-fluid-webgpu-core.js','src/finger-fluid-analytic-impact-handoff.js']){
   assert.ok(!graph.local.includes(new URL('../'+name,import.meta.url).href),`${name} is an eager ordinary-opening dependency`);
  }
  // A regression through an indirect import must be visible to this check.
- const poisoned=staticDependencies(source+"\nimport './src/finger-fluid-analytic-impact-handoff.js';");
+ const poisoned=staticDependencies("\nimport './src/finger-fluid-analytic-impact-handoff.js';");
  assert.ok(poisoned.local.includes(new URL('../src/finger-fluid-webgpu-core.js',import.meta.url).href));
 });
 

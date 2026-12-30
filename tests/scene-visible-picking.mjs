@@ -39,3 +39,33 @@ test('widened emitter rings own their visible screen footprint before the field'
 test('an enlarged ordinary line retains its endpoint pixel aperture',()=>{
  const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.z=10;camera.updateMatrixWorld();const parent=new THREE.Group();parent.scale.setScalar(2);const line=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-.5,0,0),new THREE.Vector3(.5,0,0)]),new THREE.LineBasicMaterial());parent.add(line);parent.updateMatrixWorld(true);const point=new THREE.Vector3(1,0,0).project(camera);point.x+=10/1000;const raycaster=new THREE.Raycaster();raycaster.setFromCamera(new THREE.Vector2(point.x,point.y),camera);assert.ok(api.visibleSceneIntersections({raycaster,roots:[parent],camera,viewport:{width:1000,height:1000}}).some(h=>h.object===line));
 });
+
+test('the near and far planes cut an off-center ray at camera depth and preserve tighter caller limits',t=>{
+ const camera=new THREE.PerspectiveCamera(90,1,8,9);
+ camera.updateMatrixWorld();
+ const cast=new THREE.Raycaster();cast.setFromCamera(new THREE.Vector2(.75,0),camera);
+ const plane=new THREE.PlaneGeometry(24,2),material=new THREE.MeshBasicMaterial();
+ t.after(()=>{plane.dispose();material.dispose();});
+ const roots=[7.8,8.9,9.1].map(depth=>{
+  const mesh=new THREE.Mesh(plane,material);mesh.position.z=-depth;mesh.updateMatrixWorld();return mesh;
+ });
+ const hits=()=>api.visibleSceneIntersections({raycaster:cast,roots,camera,viewport:{width:200,height:200}});
+ // The middle surface is inside the camera but farther than 9 along the ray.
+ assert.deepEqual(hits().map(h=>roots.indexOf(h.object)),[1]);
+ assert.equal(cast.near,0);assert.equal(cast.far,Infinity);
+ cast.far=11;assert.deepEqual(hits(),[]);assert.equal(cast.far,11);
+ cast.far=12;cast.near=11.2;assert.deepEqual(hits(),[]);assert.equal(cast.near,11.2);
+});
+
+test('an asynchronous surface keeps the clipping range from the original orthographic click',async t=>{
+ const {registerPresentedSurface}=await import('../src/scene-presented-surface.mjs');
+ const camera=new THREE.OrthographicCamera(-1,1,1,-1,2,6),cast=new THREE.Raycaster();
+ camera.updateMatrixWorld();cast.setFromCamera(new THREE.Vector2(.5,0),camera);
+ const mesh=new THREE.Mesh(),reply=Promise.withResolvers();
+ const release=registerPresentedSurface(mesh,{mesh,pick:()=>reply.promise});
+ t.after(()=>{release();mesh.geometry.dispose();mesh.material.dispose();});
+ const pending=api.visibleSceneIntersections({raycaster:cast,roots:[mesh],camera,viewport:{width:100,height:100}});
+ camera.near=.1;camera.updateProjectionMatrix();
+ reply.resolve({distance:1});
+ assert.equal((await pending).length,0);
+});

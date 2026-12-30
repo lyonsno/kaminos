@@ -1,7 +1,8 @@
 import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createSceneRenderResources} from './scene-render-resources.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
-import {createSceneWorkerView} from './scene-worker-view.mjs';
+import {drawnPickObjects} from './scene-worker-picking.mjs';
+import {captureSceneWorkerCamera,createSceneWorkerView} from './scene-worker-view.mjs';
 import {createOffscreenVolumeSurface} from './volume-runtime-surface.mjs';
 import {createAppGpuHost} from './app-gpu-host.mjs';
 import {createVolumeWorkerFrameBinding} from './volume-worker-frame-binding.mjs';
@@ -51,8 +52,9 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   let shared=null,renderResources=null,view=null,sceneResources=null,volume=null,appHost=null,frames=null,mutations=null,image=null,mesh=null,assets=null;
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
   let acquireDevice,createHost,createVolume,recovery,playback=null;
-  let retiring=false,held=false,recoveredUi=null;
-  let appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
+  let retiring=false,held=false,recoveredUi=null,pickObjects;
+  const cameraTarget=new THREE.Vector3();
+  let pickGeneration,appliedViewport={...payload.viewport},appliedControls=structuredClone(payload.flameControls);
   const surfaceState={active:false,transparent:false};
   const viewport=()=>appliedViewport;
   function applyFrameInputs(input,context){
@@ -154,11 +156,11 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(typeof renderResources?.initializeRenderer!=='function'||typeof renderResources?.retire!=='function')throw Error('scene worker requires its retained renderer resource owner');
     await renderResources.initializeRenderer(ctx);
     ctx.assertCurrent();
-    view=createSceneWorkerView({camera:objects.camera,renderResources,readViewport:viewport,writeViewport:value=>{appliedViewport=value;}});
+    view=createSceneWorkerView({camera:objects.camera,cameraTarget,renderResources,readViewport:viewport,writeViewport:value=>{appliedViewport=value;}});
     view.apply({camera:payload.camera},ctx);
 
     ctx.report({phase:'Preparing scene settings'});
-    sceneResources=createSceneResources({...objects,THREE,renderer:renderResources.renderer,pmremGenerator:renderResources.pmremGenerator,
+    sceneResources=createSceneResources({...objects,cameraTarget,THREE,renderer:renderResources.renderer,pmremGenerator:renderResources.pmremGenerator,
      renderResources,sharedGpu:shared,readSharedGpu:()=>shared,payload,lifecycle,viewport,
      readFlameControls:()=>appliedControls,applyFlameControls,readAppHost:()=>appHost});
     if(typeof sceneResources?.retire!=='function'||typeof sceneResources?.initialize!=='function')throw Error('scene resource shell requires initialize and retire');
@@ -168,7 +170,25 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(typeof sceneFrames?.runForegroundFrame!=='function'||typeof sceneFrames?.setForegroundServiceActive!=='function')throw Error('scene worker requires the actual ordinary scene frame runtime');
     if(typeof sceneResources.applyFrameInputs!=='function')throw Error('scene worker requires the actual frame input consumer');
     ctx.report({phase:'Preparing simulation resources'});
-    createHost=()=>createAppGpuHost({sharedGpu:shared,host:sceneFrames,kit,frameOwner:()=>frames});
+    // The foreground service can draw after either a frame request or an
+    // edit. Capture in that same synchronous scope, before another edit runs.
+    const host={
+     setForegroundServiceActive:value=>sceneFrames.setForegroundServiceActive(value),
+     runForegroundFrame(run){
+      const result=sceneFrames.runForegroundFrame(run);
+      if(!result.sceneDrawn||!sceneResources.ordinary?.workingScene)return result;
+      const sceneGeneration=sceneResources.ordinary.workingScene.generation;
+      const next=drawnPickObjects(sceneResources.ordinary,sceneGeneration===pickGeneration?pickObjects:undefined);
+      // Only ordinary frames can signal that the page has a usable
+      // baseline. An edit can be the first draw after resume.
+      const includeRoots=next!==pickObjects||result.needPickObjects||result.mutationApplied===true;
+      pickObjects=next;pickGeneration=sceneGeneration;
+      // A document can change the camera independently of frame input.
+      const drawnCamera=captureSceneWorkerCamera(objects.camera,cameraTarget);
+      return {...result,drawnCamera,sceneGeneration,...(includeRoots?{pickObjects}:{})};
+     }
+    };
+    createHost=()=>createAppGpuHost({sharedGpu:shared,host,kit,frameOwner:()=>frames});
     appHost=createHost();
     createVolume=()=> (services.createVolume??api.createKaminosVolumePrototype)({...sceneResources.volumeOptions,
      THREE,camera:objects.camera,getControls:()=>appliedControls,
@@ -204,7 +224,13 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      if(!Number.isFinite(input.now)||!Number.isFinite(input.timeOrigin))throw Error('frame clock requires finite now and timeOrigin');
      local={...input,now:input.now+input.timeOrigin-(services.timeOrigin??performance.timeOrigin)};
     }
-    const result=frames.frame(local,ctx);return {...result,ui:runtimeUi()};
+    const result=frames.frame(local,ctx);
+    // Cancellation can suppress the reply. Save admission can change
+    // even if the interruption occurred before membership was cleared.
+    const ordinary=sceneResources.ordinary,session=ordinary?.document?.session.state();
+    const refresh=(input.sceneGeneration!=null&&input.sceneGeneration!==ordinary?.workingScene.generation)||
+     (session?.phase==='idle'&&session.blocked!==input.documentBlocked);
+    return {...result,ui:runtimeUi(refresh?sceneResources.projection():undefined),...(input.needPickObjects||refresh?{needPickObjects:true}:{})};
    },
    async requestFrame(input,ctx,draw){
     current();const receipt=await frames.requestFrame(input,ctx,draw);

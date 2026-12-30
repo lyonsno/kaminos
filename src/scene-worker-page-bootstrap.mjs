@@ -62,14 +62,29 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   if(![value.min,value.max].every(row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite)))throw Error('Worker scene bounds are malformed');
   return frameBox(new THREE.Box3(new THREE.Vector3(...value.min),new THREE.Vector3(...value.max)),camera,controls);
  }
- function frameSelected(){
+ // Record the viewport at input time. A delayed camera operation may
+ // run after a resize, while the next draw still needs the live aspect.
+ function atInputAspect(action){
+  const aspect=camera.aspect;
+  return ()=>{
+   const live=camera.aspect;
+   if(live===aspect)return action();
+   camera.aspect=aspect;camera.updateProjectionMatrix();
+   try{return action();}
+   finally{camera.aspect=live;camera.updateProjectionMatrix();}
+  };
+ }
+ const withView=action=>editor?editor.withView(atInputAspect(action)):action();
+ const withSceneBounds=frame=>editor?editor.withSceneBounds(atInputAspect(frame)):frame();
+ const frameSelected=()=>withSceneBounds(frameSelection);
+ function frameSelection(){
   const guide=ui?.domainGuide,objects=ui?.selectionBounds;
   if(!guide||!ui?.selection?.ids.includes(guide.id))return boundsFrame(objects);
   if(!objects)return boundsFrame(guide);
   return boundsFrame({min:guide.min.map((v,i)=>Math.min(v,objects.min[i])),max:guide.max.map((v,i)=>Math.max(v,objects.max[i]))});
  }
  navigation=installNavigation({canvas:canvases.scene,viewport,camera,controls,roots:()=>[],
-  frameAll:()=>boundsFrame(ui?.bounds),frameSelected,inputMode:()=>navigationInput.value,status:hint,document,window});
+  frameAll:()=>withSceneBounds(()=>boundsFrame(ui?.bounds)),frameSelected,withView,blocked:()=>!!placement?.active(),inputMode:()=>navigationInput.value,status:hint,document,window});
  const navigationChanged=()=>{try{window.localStorage.setItem('kaminos.navigationInput',navigationInput.value);}catch{}hint('');navigationInput.blur();};
  navigationInput.addEventListener('change',navigationChanged);
  const page=createPage({entryUrl,...(createWorker?{createWorker}:{}),sceneCanvas:canvases.scene,volumeCanvas:canvases.volume,
@@ -79,7 +94,9 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   beforeFrame(){const size=readViewport();if(camera.aspect!==size.width/size.height){camera.aspect=size.width/size.height;camera.updateProjectionMatrix();placement?.sync();}controls.update();},
   applyUi(value){
    const restored=value.camera==null?null:checkedCameraView(value.camera);
-   const next=mergeSceneWorkerUi(ui,value);if(next.surfaces)applySceneWorkerSurfaces(canvases,next.surfaces);
+   const next=mergeSceneWorkerUi(ui,value);
+   if(next===ui)return;
+   if(next.surfaces)applySceneWorkerSurfaces(canvases,next.surfaces);
    if(restored){
     // A document changes the page input owner too. Consume only this explicit
     // reply, never the merged cache on later surface/status updates.
@@ -98,14 +115,20 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
    if(firstDrawStatus)firstDrawStatus.hidden=drawn||value!=='active';
    for(const canvas of Object.values(canvases))canvas.dataset.sceneWorkerState=value;
    if(recoveryButton)recoveryButton.hidden=value!=='held'||!page.read().deviceRecoveryPending;
-   if(value==='active'){report(ui?.fireSettingsWarning??'Scene initialized');editor?.render(ui);}
-   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
+   if(value==='active'){
+    // Holding clears the mounted controls. The page retains the current
+    // epoch's projection, including updates received during the hold.
+    const retained=page.read().ui;
+    if(retained)updateUi(retained);
+    report(ui?.fireSettingsWarning??'Scene initialized');editor?.render(ui);placement?.sync();waterControls?.render(ui);
+   }
+   if(['held','retiring','retired','closed'].includes(value)){updateUi(null);pointerSelection?.clear();navigation?.cancel?.();editor?.clearInteraction();placement?.sync();editor?.render(null);waterControls?.render(null);report(`Worker scene ${value}; previous scene metadata is unavailable`);}
   },
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});
  if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
- placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,report});
- pointerSelection=installSceneWorkerPointerSelection({canvases,page,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),report});
+ placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,withView,report});
+ pointerSelection=installSceneWorkerPointerSelection({canvases,page,pick:editor?.pick,unavailable:()=>editor?.pick(null),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});
  function detach(){if(closed)return;closed=true;recoveryButton?.removeEventListener('click',recover);placement?.dispose();pointerSelection?.dispose();waterControls?.dispose();editor?.dispose();navigation.dispose();controls.dispose();navigationInput.removeEventListener('change',navigationChanged);}

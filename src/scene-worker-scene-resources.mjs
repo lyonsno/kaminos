@@ -137,7 +137,7 @@ export function createSceneWorkerSceneResources(context){
   const {nextGI,nextReflections,nextBloom,nextDisplay,nextAO,nextGround,nextCamera}=checkSettings(data);
   gi=nextGI;reflections=nextReflections;bloomSettings=nextBloom;ground=nextGround;editorDisplay=nextDisplay;ao.patch(nextAO.read());
   if(data.environment)environment.restoreDocument(data.environment);
-  if(nextCamera){camera.position.fromArray(nextCamera.position);camera.up.fromArray(nextCamera.up??[0,1,0]);camera.lookAt(...nextCamera.target);for(const key of ['fov','near','far','zoom'])if(nextCamera[key]!==undefined)camera[key]=nextCamera[key];camera.updateProjectionMatrix();camera.updateMatrixWorld(true);}
+  if(nextCamera){context.cameraTarget?.fromArray(nextCamera.target);camera.position.fromArray(nextCamera.position);camera.up.fromArray(nextCamera.up??[0,1,0]);camera.lookAt(...nextCamera.target);for(const key of ['fov','near','far','zoom'])if(nextCamera[key]!==undefined)camera[key]=nextCamera[key];camera.updateProjectionMatrix();camera.updateMatrixWorld(true);}
   if(appearance?.ground)appearance.applyGround(ground);
   syncLighting();sceneBloom?.set(nextBloom);replanAppearance();
   if(appearance&&data.environment)appearance.environment.select(environment.read().name??'studio');
@@ -165,7 +165,9 @@ export function createSceneWorkerSceneResources(context){
      hold(value){lightingHeld=value;return syncVolumeHold();},
      compile:({retryFailed})=>withViewportVisibilityAsync(workingScene.objects,visible,async()=>{await beautyLods.whenIdle();return compileSceneLighting(renderer(),preparePasses(),{retryFailed,visibility:()=>beautyLods.borrowFrame(camera,frameOptions())});}),
      liveCompile:options=>compileLive(preparePasses(),options),
-     onStatus:value=>report(activeContext,{lightingPreparation:value})});
+     // Disposal can outlive the command. The host rejects progress on an
+     // aborted request, but the outgoing lighting still has to finish retiring.
+     onStatus(value){if(!activeContext?.signal?.aborted)report(activeContext,{lightingPreparation:value});}});
     function compileLive(passes,options){
      return compileSceneLighting(renderer(),passes,{...options,live:true,visibility:()=>{
       const restoreVisibility=borrowViewportVisibility(workingScene.objects,visible),restoreBeauty=beautyLods.borrowFrame(camera,frameOptions());
@@ -261,7 +263,7 @@ export function createSceneWorkerSceneResources(context){
   setArrival(patch){arrival={...arrival,...structuredClone(patch)};replanAppearance();},
  });
  const coordinator=createSimFrameCoordinator();
- const shell={ordinary,
+ const shell={ordinary,projection,
   readUi(){const contributed=domains?.readUi?.()??{};return {...contributed,
    environmentLoading:appearance?.environment.read()??null,lightingPreparation:lightingPreparation?.state()??null,loading:telemetry.read(),
    surfaces:{...contributed.surfaces,scene:{...contributed.surfaces?.scene,active:attached&&!presentationHeld}},
@@ -291,12 +293,16 @@ export function createSceneWorkerSceneResources(context){
      surfaceLighting:{registerProxyRoot:registerLightingProxy},
      onRungLoaded:(_owner,root)=>{materials.sync();void prepareNavigationGeometry(root);},onRepresentationChanged:()=>materials.sync(),onRepresentationReleased:(_root,representation)=>materials.releaseObject(representation),canDisplayRung:(...args)=>materials.canDisplay(...args)});
     materials=createSceneMaterials({sourceMaterial:sceneRadianceSourceMaterial,materialChain:sceneRadianceMaterialChain,entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],retainedEntries:()=>workingScene.retainedObjects(),definitions:sceneMaterialPrograms,representations:entry=>beautyLods.materialRoots(entry.object)});
+    const retireScene=async()=>{
+     await queue()?.onSubmittedWorkDone();
+     await domains.replacement?.context?.retire?.();
+    };
     authored=createAuthoredSceneRuntime({scene,workingScene,readers:{transform:sceneObjectTransformState,materials:object=>materials.withSource(object,()=>getMaterialStateForObject(object)),...domains.recordReaders},
      roots:{...domains.roots,prepare(entry){if(entry.giProxy){const task=entry.giProxy.enabled?giProxies.select(entry.object,entry.giProxy.selection):giProxies.disable(entry.object,{retainLevels:true});Promise.resolve(task).catch(()=>{});}domains.roots?.prepare?.(entry);},restore(entry,record){restoreAuthoredSceneRecord(entry,record,{transform:applySceneObjectTransformState,materials:applyMaterialStateToObject,...domains.restoreOperations});domains.roots?.restore?.(entry,record);materials.sync();},dispose(root){domains.roots?.dispose?.(root);disposeRoot(root);}},
      membership:{...domains.membership,
       prepareRecord:record=>prepareMesh(record),
       prepareMutation:run=>authoring.prepare(run),commitMutation:run=>authoring.commit(run)},
-     replacement:{...domains.replacement,context:{...domains.replacement?.context,retire:async()=>{await queue()?.onSubmittedWorkDone();await domains.replacement?.context?.retire?.();}}},
+     replacement:{...domains.replacement,context:{...domains.replacement?.context,retire:retireScene}},
      assertRecordSupported(record,loaders){if(record.type==='glb')return;
       if(ordinaryObjectType(record.type)){
        if(record.surface?.fieldBinding)throw Error('Flame-bound surface response requires the standard editor');
@@ -346,13 +352,19 @@ export function createSceneWorkerSceneResources(context){
     let outgoingLightingFailure;
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
-     async beforeReplace(data,plan,meta){
-      startupPhase?.('Loading scene objects');authoring?.clear();applySettings(data,meta.context);
-      await domains.document.beforeReplace(data,plan,meta);
-      // Domain disposal waits for the old receiver's work to settle. A
-      // failed exclusive preparation still owns a hold independently of it.
-      const state=lightingPreparation.state();
-      outgoingLightingFailure=state.held&&state.error?state.revision:null;
+     beforeReplace(data,plan,meta){
+      startupPhase?.('Loading scene objects');
+      // Switching domains can retire live fire and water. Wait for the
+      // old drawing before touching either, and preserve history until clear.
+      return {
+       afterRetire:()=>domains.document.beforeReplace(data,plan,{...meta,deferCommit:true}),
+       commitReplacement(){
+        const state=lightingPreparation.state();
+        outgoingLightingFailure=state.held&&state.error?state.revision:null;
+        applySettings(data,meta.context);
+        authoring?.clear();
+       },
+      };
      },
      async afterReplace(data,plan,meta){
       materials.write(plan.materialLibrary??{recipes:[],bindings:[]});
@@ -419,10 +431,28 @@ export function createSceneWorkerSceneResources(context){
      'scene.beginSave'(_input,ctx){current(ctx);authoring.assertSettled();const intent=document.session.beginSave();intent.assertCurrent();return {saveIntent:intent.token,filename:intent.filename};},
      async 'scene.save'(input={},ctx){current(ctx);authoring.assertSettled();const intent=document.session.beginSave(input.saveIntent);intent.assertCurrent();const data=captureDocument(input);const result=await document.session.save(data,input.saveAs?null:intent.filename,{result:true,saveAsName:input.name??null,overwrite:input.overwrite===true});current(ctx);return {...result,ui:{document:document.session.state()}};},
      async 'scene.applyDocument'(input,context){
-     current(context);documentHolds++;const previousContext=activeContext;activeContext=context;
-     try{await syncVolumeHold();current(context);const result=await document.commands['scene.applyDocument'](input,context);current(context);
-      return {...result,ui:{...projection(),...(input.document?.camera?{camera:checkedCameraView({...input.document.camera,position:camera.position.toArray(),up:camera.up.toArray(),fov:camera.fov,near:camera.near,far:camera.far})}:{})}};}
-     finally{activeContext=previousContext;documentHolds--;await syncVolumeHold();}
+      current(context);
+      const previousContext=activeContext,generation=workingScene.generation;
+      function appliedUi(){
+       const ui=projection();
+       if(input.document?.camera)ui.camera=checkedCameraView({...input.document.camera,
+        position:camera.position.toArray(),up:camera.up.toArray(),fov:camera.fov,near:camera.near,far:camera.far});
+       return ui;
+      }
+      documentHolds++;activeContext=context;
+      try{
+       await syncVolumeHold();current(context);
+       const result=await document.commands['scene.applyDocument'](input,context);current(context);
+       return {...result,ui:appliedUi()};
+      }catch(error){
+       // A refused file leaves the drawing intact. A later failure can
+       // leave empty or partially restored membership and a blocked save.
+       if(!context.signal?.aborted){
+        if(workingScene.generation!==generation)report(context,appliedUi());
+        else report(context,{document:document.session.state()});
+       }
+       throw error;
+      }finally{activeContext=previousContext;documentHolds--;await syncVolumeHold();}
     }},domains.commands);
     current(ctx);return shell;
    }finally{activeContext=null;}
@@ -488,7 +518,7 @@ export function createSceneWorkerSceneResources(context){
  };
  let frameContext=null,commandMap=null;
  function syncVolumeHold(){if(volume&&typeof volume.setSceneLightingRebuildPending==='function')return volume.setSceneLightingRebuildPending(lightingHeld||documentHolds>0);if(lightingHeld||documentHolds)return queue()?.onSubmittedWorkDone();}
- function projection(){return {...authoring.projection(),document:document.session.state()};}
+ function projection(){return authoring.projection();}
  function captureDocument(input={}){
   if(document.session.state().blocked)throw Error('Scene save blocked until a scene loads successfully');
   const snapshot=authored.snapshot(),state=settings(),domain=domains.authoring?.capture?.()??{};

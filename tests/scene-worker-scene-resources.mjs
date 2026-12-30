@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../lib/three.webgpu.js';
+import {createSceneWorkerMutationBinding} from '../src/scene-worker-mutation-binding.mjs';
 import {createSceneLightingGraph} from '../src/scene-lighting-graph.mjs';
 registerHooks({resolve(specifier,context,next){
  const local={'three':'../lib/three.webgpu.js','three/webgpu':'../lib/three.webgpu.js','three/tsl':'../lib/three.tsl.js'}[specifier];
@@ -14,7 +15,7 @@ const context=()=>{const signal=new AbortController().signal;const ctx={signal,a
 const source='demos/material-recipes/two-finishes.glb',bytes=readFileSync(new URL('../'+source,import.meta.url));
 const saved=(id='mesh')=>({version:8,objects:[{id,type:'glb',source,transform:{position:[1,2,3],rotation:[0,.4,0],scale:[2,1,1]},materials:{side:THREE.DoubleSide,transparent:true,opacity:.6}}],groups:[],activeObjectId:id,selectionIds:[id],
  environment:{name:'neutral',exposure:2,intensity:.7,showBackground:true,ground:{height:-2,color:'#123456'}},postprocessing:{sceneGI:{gain:3,radius:7}}});
-function fixture({proxyOptions,createDomain,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
+function fixture({proxyOptions,createDomain,readAssetBytes,document=null,failInit=false,failRetire=false,domainOverrides={},postSceneDocument,liveShared=true}={}){
  assert.equal(typeof api.createSceneWorkerSceneResources,'function','actual ordinary scene constructor is required');
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,2,.1,200),events=[],targets=[];
  const renderer={toneMappingExposure:1,samples:4,getOutputBufferType:()=>THREE.HalfFloatType,capabilities:{getMaxAnisotropy:()=>8},isWebGPURenderer:true,hasFeature:()=>false,getDrawingBufferSize:v=>v.set(64,32),library:{fromMaterial:material=>material},backend:{get:()=>({texture:'actual-recorded-depth'})}};
@@ -32,9 +33,10 @@ function fixture({proxyOptions,createDomain,document=null,failInit=false,failRet
   applyFrameInputs(input){inputs.push(input);},...domainOverrides};
  const payload={viewport:{width:64,height:32,pixelRatio:1},flameControls:{},preferences:null,location:{href:'http://localhost/?scene_worker=1'},admission:document?{data:document,plan:{}}:null};
  let shared={device,queue:device.queue};
- const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
-  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}});
- return {shell,scene,camera,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
+ const cameraTarget=new THREE.Vector3();
+ const shell=api.createSceneWorkerSceneResources({THREE,scene,camera,cameraTarget,renderer,pmremGenerator,renderResources,sharedGpu:shared,...(liveShared?{readSharedGpu:()=>shared}:{}),payload,viewport:()=>payload.viewport,lifecycle:{},readFlameControls:()=>({}),applyFlameControls(){},readAppHost:()=>null,
+  createDomains(value){events.push('domain.shell');ordinary=value.ordinary;return createDomain?.(value)??domain;},services:{proxyOptions,...(postSceneDocument?{postSceneDocument}:{}),loadHDR:async()=>new THREE.Texture(),readAssetBytes:readAssetBytes??(async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength))}});
+ return {shell,scene,camera,cameraTarget,events,targets,ctx,domain,renderer,renderResources,payload,device,ordinary:()=>ordinary,inputs,setShared:value=>{shared=value;}};
 }
 test('retained shell builds actual appearance, SSGI, display and ordinary frames without a page owner',async()=>{
  const f=fixture();assert.deepEqual(f.events,[]);assert.equal(f.scene.children.length,0);
@@ -290,8 +292,124 @@ test('document result projects its applied camera and final restored selection f
  const document=saved();document.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
  const result=await f.shell.commands['scene.applyDocument']({document},f.ctx);
  assert.deepEqual(result.ui?.camera,document.camera);assert.deepEqual(result.ui.selection.ids,document.selectionIds);assert.deepEqual(f.shell.ordinary.camera.position.toArray(),document.camera.position);
+ assert.deepEqual(f.cameraTarget.toArray(),document.camera.target);
  assert.equal(f.shell.readUi().camera,undefined,'per-frame metadata does not replay a document camera');await f.shell.retire(f.ctx);
  }finally{delete globalThis.self;}
+});
+
+for(const failure of ['invalid glb','afterReplace']){
+ test('a failed load publishes the surviving scene after '+failure,async()=>{
+  globalThis.self=globalThis;
+  let broken=false;
+  const f=fixture({document:saved(),readAssetBytes:async()=>broken?new ArrayBuffer(16):bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)});
+  try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const scene=f.shell.ordinary.workingScene,old=scene.generation;
+   assert.ok(scene.find('mesh'));
+   const load=data=>f.shell.commands['scene.loadFile']({file:new Blob([JSON.stringify(data)])},f.ctx);
+   const next=saved('new');
+   next.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
+   await assert.rejects(load({...next,camera:{...next.camera,near:121}}),/camera|clipping/i);
+   assert.equal(scene.generation,old);assert.ok(scene.find('mesh'));
+   const remains=failure==='afterReplace';
+   if(remains)f.domain.document.afterReplace=()=>{throw Error('failed after replacement');};
+   else broken=true;
+   f.ctx.reports.length=0;
+   await assert.rejects(load(next),remains?/failed after replacement/:/JSON|GLTF|glTF|glb|parse|token/i);
+   assert.notEqual(scene.generation,old);
+   const ids=remains?['new']:[];
+   assert.deepEqual(scene.objects.map(row=>row.id),ids);
+   const ui=f.ctx.reports.findLast(r=>r.ui?.objects)?.ui;
+   assert.equal(ui?.sceneGeneration,scene.generation);
+   assert.deepEqual(ui.objects.map(row=>row.id),ids);assert.deepEqual(ui.selection.ids,scene.selection.ids);
+   assert.equal(ui.history.undoCount,0);assert.equal(ui.document.blocked,true);
+   assert.deepEqual(ui.camera,next.camera);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
+
+for(const cancel of [false,true])test('interrupted retirement keeps the outgoing scene, settings and history, cancel='+cancel,async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ const queue=f.device.queue,settle=queue.onSubmittedWorkDone;
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const call=(name,input,ctx=f.ctx)=>f.shell.commands['scene.'+name](input,ctx);
+  const scene=f.shell.ordinary.workingScene,object=scene.find('mesh').object;
+  f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:2},f.ctx);
+  const old=f.shell.ordinary.readSettings(),position=f.camera.position.toArray();
+  const next=saved('other');next.environment.exposure=4;
+  next.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
+  const controller=new AbortController(),ctx={...f.ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}};
+  let retired=false,switched=false;
+  f.domain.document.beforeReplace=()=>{switched=true;};
+  // The earlier volume hold also waits on the queue. Interfere only
+  // with the retirement of the existing document.
+  f.domain.document.prepareDocument=()=>{
+   queue.onSubmittedWorkDone=async()=>{
+    queue.onSubmittedWorkDone=settle;retired=true;
+    if(cancel)controller.abort(Error('cancel at retire'));else throw Error('retirement fence failed');
+   };
+  };
+  await assert.rejects(call('applyDocument',{document:next},ctx),cancel?/cancel at retire/:/retirement fence failed/);
+  assert.equal(retired,true);
+  assert.equal(scene.find('mesh')?.object===object,true);
+  assert.equal(object.position.x,2);assert.deepEqual(scene.selection.ids,['mesh']);
+  const ui=(await call('editorState')).ui;
+  assert.equal(ui.history.undoCount,1);assert.equal(ui.document.blocked,true);
+  assert.equal(switched,false);
+  assert.deepEqual(f.camera.position.toArray(),position);assert.deepEqual(f.shell.ordinary.readSettings(),old);
+  assert.throws(()=>call('beginSave'),/blocked/);
+  f.shell.applyFrameInputs({now:1},f.ctx);f.shell.frames.setForegroundServiceActive(true);
+  assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,true);
+  assert.equal((await call('undo')).changed,true);assert.equal(object.position.x,1);
+ }finally{queue.onSubmittedWorkDone=settle;await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+for(const stage of ['prepareDocument','beforeReplace'])for(const cancel of [true,false]){
+ test('interruption in '+stage+' preserves viable history and blocks save, cancel='+cancel,async()=>{
+  globalThis.self=globalThis;const f=fixture({document:saved()});try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const call=(name,input,ctx=f.ctx)=>f.shell.commands['scene.'+name](input,ctx);
+   const scene=f.shell.ordinary.workingScene,generation=scene.generation;
+   f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:2},f.ctx);
+   const controller=new AbortController();
+   const ctx={...f.ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}};
+   f.domain.document[stage]=()=>{if(cancel)controller.abort(Error('interrupted'));else throw Error('interrupted');};
+   f.ctx.reports.length=0;
+   await assert.rejects(call('applyDocument',{document:saved('other')},ctx),/interrupted/);
+   assert.equal(scene.generation,generation);assert.equal(scene.find('mesh').object.position.x,2);
+   if(!cancel)assert.equal(f.ctx.reports.findLast(r=>r.ui?.document)?.ui.document.blocked,true);
+   const result=await call('undo');assert.equal(result.changed,true);
+   assert.equal(scene.find('mesh').object.position.x,1);assert.equal(result.ui.document?.blocked,true);
+   assert.throws(()=>call('beginSave'),/blocked/);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
+
+for(const name of ['remove','group']){
+ test('a deferred '+name+' cannot change a reloaded ID',async()=>{
+  globalThis.self=globalThis;const f=fixture({document:saved()});try{
+   await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+   const call=(name,input)=>f.shell.commands['scene.'+name](input,f.ctx);
+   const sceneGeneration=f.shell.ordinary.workingScene.generation;
+   await call('applyDocument',{document:saved()});
+   await assert.rejects(call(name,{id:'mesh',ids:['mesh'],sceneGeneration}),/scene was replaced/);
+   const ui=(await call('editorState')).ui;
+   assert.equal(ui.objects.length,1);assert.equal(ui.groups.length,0);assert.equal(ui.history.undoCount,0);
+  }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+ });
+}
+
+test('a deferred interactive copy cannot begin against a reloaded ID',async()=>{
+ globalThis.self=globalThis;const f=fixture();try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},appHost:{},context:f.ctx});
+  const call=(name,input)=>f.shell.commands['scene.'+name](input,f.ctx);
+  const document=saved();await call('applyDocument',{document});
+  const sceneGeneration=f.shell.ordinary.workingScene.generation;
+  await call('applyDocument',{document});
+  await assert.rejects(call('duplicate',{id:'mesh',interactive:true,sceneGeneration}),/scene was replaced/);
+  assert.equal(f.shell.ordinary.workingScene.objects.length,1);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
 });
 
 test('domain root hooks augment ordinary proxy, saved pose and owned geometry lifetime',async()=>{
@@ -765,7 +883,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
   }},
   mountRadiance:async()=>{if(fail)throw Error('radiance failed');return {dispose(){},canRender:()=>true,setGain(){},setSurfaceGain(){},setSurfaceScattering(){},setSmokeMode(){},setSourceSoftness(){},setDirections(){},setAngularPattern(){}};},
   loadWaterHost:async()=>({createAuthoredWaterHost:async()=>({setEmitters:v=>{water=v;},setPaused(){},state:()=>({mode:'continuous'}),dispose(){disposed++;}})}),
- }),createFireLightReceiver:base=>({outputNode:base})});
+ }),createFireLightReceiver:base=>({outputNode:base,update(){},renderShadows(){}})});
  const f=fixture({createDomain,postSceneDocument:async()=>({ok:true,status:200,json:async()=>({saved:'authored.kaminos.json'})})});
  const call=(key,input={})=>f.shell.commands['scene.'+key](input,f.ctx);
  const add=(kind,params={})=>call('addObject',{kind,camera:view,...params});
@@ -781,6 +899,57 @@ test('worker starts shared sources in a blank document, without replacing the sc
   assert.equal(sources[0].id,fire.objectId);const reads=loading;
   await call('undo');assert.equal(active,false);assert.equal(scene.objects.length,1);
   await call('redo');assert.equal(active,true);assert.equal(loading,reads);assert.equal(scene.find(fire.objectId).type,'flame-emitter');
+  const flameCopy=await call('duplicate',{id:fire.objectId,interactive:true});
+  f.shell.frames.setForegroundServiceActive(true);
+  f.shell.frames.runForegroundFrame(()=>({}));
+  assert.deepEqual(sources.map(s=>s.id),[fire.objectId,flameCopy.objectId]);
+  const canceled=f.shell.foregroundCommands['scene.placement']({phase:'cancel',id:flameCopy.objectId,token:flameCopy.token},f.ctx);
+  f.shell.frames.runForegroundFrame(()=>({}));
+  f.shell.frames.setForegroundServiceActive(false);
+  assert.deepEqual(sources.map(s=>s.id),[fire.objectId]);assert.equal(canceled.ui.selection.activeId,fire.objectId);
+  assert.equal(canceled.ui.history.undoCount,fire.ui.history.undoCount);
+  const command=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx);
+  const field='flame-field';
+  const choose=id=>command('select',{ids:[id],activeId:id}).ui;
+  const selected=choose(field);
+  const direct=await call('duplicate',{id:cube.objectId});
+  const {ui:restored}=await call('undo');
+  assert.deepEqual(restored.selection,selected.selection);
+  const before=restored.fields.find(row=>row.id===field).transform;
+  const next=command('placement',{phase:'begin',id:restored.selection.activeId,before});
+  assert.equal(next.ui.history.active.id,'@flame-domain');
+  command('placement',{phase:'cancel',id:field,token:next.token});
+  const {ui:replayed}=await call('redo');
+  assert.equal(replayed.selection.activeId,direct.objectId);
+  await call('undo');
+  // Removing a provisional member leaves the same live target in either order.
+  for(const copyLast of [false,true]){
+   const original=choose(fire.objectId);
+   const {objectId,token}=await call('duplicate',{id:fire.objectId,interactive:true});
+   const ids=copyLast?[field,objectId]:[objectId,field];
+   command('select',{ids,activeId:ids.at(-1)});
+   const {ui}=command('placement',{phase:'cancel',id:objectId,token});
+   assert.deepEqual(ui.history,{...original.history,undoCount:original.history.undoCount+1,redoCount:0});
+   assert.deepEqual(ui.objects,original.objects);
+   const target=ui.selection.activeId;
+   const before=[...ui.fields,...ui.objects].find(row=>row.id===target).transform;
+   const move=command('placement',{phase:'begin',id:target,before});
+   assert.equal(move.ui.history.active.id,'@flame-domain');
+   command('placement',{phase:'cancel',id:target,token:move.token});
+   assert.deepEqual(ui.selection,selected.selection);
+   const back=(await call('undo')).ui;
+   assert.deepEqual(back.selection,original.selection);assert.deepEqual(back.objects,original.objects);
+   assert.deepEqual((await call('redo')).ui.selection,selected.selection);
+  }
+  for(const id of [cube.objectId,fire.objectId]){
+   const original=choose(id);
+   const {objectId,token}=await call('duplicate',{id,interactive:true});
+   choose(field);
+   const {ui}=command('placement',{phase:'cancel',id:objectId,token});
+   assert.deepEqual(ui.selection,selected.selection);
+   assert.deepEqual(ui.history,{...original.history,undoCount:original.history.undoCount+1,redoCount:0});assert.deepEqual(ui.objects,original.objects);
+  }
+  choose(fire.objectId);
   const extra=await add('flame-emitter');assert.notEqual(extra.objectId,fire.objectId);
   const inlet=await add('water-emitter');assert.equal(water[0].id,inlet.objectId);
   await call('undo');assert.equal(disposed,1);assert.equal(active,true);await call('redo');
@@ -860,6 +1029,19 @@ test('finite water preview tracks shared release sampling through membership edi
  try{
   await call('addObject',{kind:'water-volume',camera:view});
   setup=(await call('save',{camera:view,saveAs:true,name:'initial'})).document.localLiquid;
+  const initial=check(f,1);
+  const {ui:original}=await call('editorState');
+  const {objectId,token}=await call('duplicate',{id:original.selection.activeId,interactive:true});
+  const field='water-field',command=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+  const selected=command('select',{ids:[field],activeId:field});
+  const canceled=command('placement',{phase:'cancel',id:objectId,token});
+  assert.equal(canceled.selection.activeId,field);assert.deepEqual(canceled.selection,selected.selection);
+  assert.deepEqual(canceled.history,{...original.history,undoCount:original.history.undoCount+1});assert.deepEqual(check(f,1),initial);
+  assert.deepEqual((await call('undo')).ui.selection,original.selection);
+  assert.deepEqual((await call('redo')).ui.selection,selected.selection);
+  await call('duplicate',{id:original.selection.activeId});
+  assert.equal((await call('undo')).ui.selection.activeId,field);
+  assert.deepEqual(check(f,1),initial);
   const one=check(f,1);
   const second=await call('addObject',{kind:'water-volume',camera:{...view,target:[.6,0,0]}});
   const two=check(f,2);
@@ -914,8 +1096,185 @@ test('saved meshes can draw and pick the nearest object before indexing complete
  }
 });
 
+test('interactive Duplicate owns the copy until placement ends and records only its accepted pose',async()=>{
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const place=input=>f.shell.foregroundCommands['scene.placement'](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const original=await call('addObject',{kind:'box',camera}),id=original.objectId;
+  const before=original.ui.objects[0].transform,pose={...before,position:[3,1,0]};
+  const duplicate=()=>call('duplicate',{id,before,interactive:true});
+  const begin=async()=>{
+   const {objectId,token,ui}=await duplicate();
+   assert.equal(ui.history.undoCount,1,'a tentative copy must not enter history');
+   assert.equal(ui.history.active?.id,objectId);
+   assert.equal(ui.selection.activeId,objectId);
+   assert.equal(ui.objects.length,2);
+   assert.ok(token);
+   assert.throws(()=>call('beginSave',{}),/active scene edit/);
+   const gesture={id:objectId,token};
+   assert.deepEqual(place({...gesture,phase:'preview',pose}).objects[1].transform,pose);
+   return gesture;
+  };
+  const a=await begin();
+  const reverted=place({...a,phase:'cancel'});
+  assert.deepEqual(reverted.objects.map(row=>row.id),[id]);
+  assert.deepEqual(reverted.selection,original.ui.selection);
+  assert.deepEqual(reverted.history,original.ui.history);
+  const b=await begin();
+  assert.throws(()=>place({...a,phase:'commit'}),/ended/);
+  const kept=place({...b,phase:'commit'});
+  assert.equal(kept.history.undoCount,2);
+  assert.equal(kept.history.active,null);
+  assert.deepEqual(kept.objects[0].transform,before);
+  assert.deepEqual(kept.objects[1].transform,pose);
+  let {ui}=await call('undo');
+  assert.deepEqual(ui.objects.map(row=>row.id),[id]);
+  assert.equal(ui.history.redoCount,1);
+  const c=await begin();
+  assert.equal(place({...c,phase:'cancel'}).history.redoCount,1);
+  ({ui}=await call('redo'));
+  assert.deepEqual(ui.objects.map(row=>row.id),[id,b.id]);
+  assert.equal(ui.selection.activeId,b.id);
+  assert.deepEqual(ui.objects[1].transform,pose);
+  const direct=await call('duplicate',{id});
+  assert.equal(direct.ui.history.active,null);
+  assert.equal(direct.ui.history.undoCount,3);
+  assert.deepEqual(direct.ui.objects[2].transform,before);
+  await assert.rejects(duplicate(),/select/i,'a stale request cannot duplicate a different selection');
+ }finally{await f.shell.retire(f.ctx);}
+});
 
-for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-failed-arrival','live-glaze-during-failed-full','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
+test('Undo of Add Light returns to the deliberate selection before undoing that choice',async()=>{
+ globalThis.self=globalThis;
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const run=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id}=await call('addObject',{kind:'box',camera});
+  const {objectId:light}=await call('addObject',{kind:'spot-light',camera});
+  const chosen=run('select',{ids:[id]});
+  const second=await call('addObject',{kind:'spot-light',camera});
+  const {ui:back}=await call('undo');
+  assert.deepEqual(back.selection,chosen.selection);
+  assert.equal((await call('undo')).ui.selection.activeId,light);
+  assert.equal((await call('redo')).ui.selection.activeId,id);
+  assert.equal((await call('redo')).ui.selection.activeId,second.objectId);
+  const target=(await call('undo')).ui.selection.activeId;
+  const moved=run('transformComponent',{id:target,field:'position.x',value:5});
+  assert.equal(moved.objects[0].transform.position[0],5);
+  assert.deepEqual(moved.objects[1].transform,chosen.objects[1].transform);
+ }finally{await f.shell.retire(f.ctx);}
+});
+
+test('Undo of a placed copy returns the next transform to the selected cube before an unrelated light',async()=>{
+ globalThis.self=globalThis;
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const run=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id}=await call('addObject',{kind:'box',camera});
+  await call('addObject',{kind:'spot-light',camera});
+  const original=run('select',{ids:[id],activeId:id});
+  assert.equal(original.history.undoCount,3,'the intentional selection follows both additions');
+  const prior=(await call('undo')).ui;
+  assert.deepEqual(prior.objects,original.objects);
+  assert.equal(prior.selection.activeId,original.objects[1].id);
+  assert.deepEqual(run('select',{ids:[prior.selection.activeId]}).history,prior.history,'reselection preserves Redo');
+  assert.throws(()=>run('select',{ids:['absent']}),/absent/);
+  const replay=(await call('redo')).ui;
+  assert.deepEqual(replay.selection,original.selection);
+  assert.deepEqual(replay.history,original.history);
+  const pose={...original.objects[0].transform,position:[2,1,0]};
+  for(const phase of ['cancel','commit']){
+   const {objectId,token}=await call('duplicate',{id,interactive:true});
+   run('placement',{id:objectId,token,phase:'preview',pose});
+   const after=run('placement',{id:objectId,token,phase});
+   if(phase==='cancel'){
+    assert.deepEqual(after.selection,original.selection);assert.deepEqual(after.history,original.history);
+    continue;
+   }
+   assert.equal(after.history.undoCount,original.history.undoCount+1);
+   const {ui}=await call('undo');
+   assert.deepEqual(ui.objects,original.objects);assert.deepEqual(ui.selection,original.selection);
+   assert.equal(ui.history.undoCount,original.history.undoCount);assert.equal(ui.history.redoCount,1);
+   const {ui:redo}=await call('redo');
+   assert.equal(redo.selection.activeId,objectId);assert.deepEqual(redo.objects[2].transform,pose);
+   const {ui:back}=await call('undo');
+   const moved=run('transformComponent',{id:back.selection.activeId,field:'position.x',value:5});
+   assert.equal(moved.objects[0].transform.position[0],5);
+   assert.deepEqual(moved.objects[1].transform,original.objects[1].transform);
+  }
+ }finally{await f.shell.retire(f.ctx);}
+});
+
+test('interrupted Duplicate releases the tentative copy and leaves the original available to save',async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {ui:original}=f.shell.foregroundCommands['scene.select']({ids:['mesh']},f.ctx);
+  const before=original.objects.find(o=>o.id==='mesh').transform;
+  await f.shell.commands['scene.duplicate']({id:'mesh',interactive:true,before},f.ctx);
+  f.shell.stopRendererResources();await f.shell.releaseRendererPresentation(f.ctx);await f.shell.restoreRendererPresentation(f.ctx);
+  await f.shell.prepareVolume({volume:{},context:f.ctx});const {ui}=await f.shell.reattachVolume({volume:{},context:f.ctx});
+  assert.deepEqual(ui.objects.map(o=>o.id),original.objects.map(o=>o.id));
+  assert.deepEqual(ui.selection,original.selection);
+  assert.deepEqual(ui.history,original.history);
+  assert.ok(f.shell.commands['scene.beginSave']({},f.ctx).saveIntent);
+ }finally{await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
+test('Duplicate cannot strand a copy on failed acknowledgement or overwrite a newer selection',async()=>{
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ const f=fixture(),call=(key,input)=>f.shell.commands['scene.'+key](input,f.ctx);
+ const fg=(key,input)=>f.shell.foregroundCommands['scene.'+key](input,f.ctx).ui;
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:other}=await call('addObject',{kind:'box',camera});
+  const {objectId:id,ui:original}=await call('addObject',{kind:'box',camera});
+  const commit=f.ctx.commitForeground;
+  f.ctx.commitForeground=async run=>{
+   await commit(run);
+   f.ctx.commitForeground=commit;
+   throw Object.assign(Error('draw failed'),{mutationApplied:true});
+  };
+  await assert.rejects(call('duplicate',{id,interactive:true}),/draw failed/);
+  const after=(await call('editorState')).ui;
+  assert.deepEqual(after.history,original.history);
+  assert.deepEqual(after.objects.map(o=>o.id),[other,id]);
+  const {objectId,token}=await call('duplicate',{id,interactive:true});
+  await assert.rejects(call('remove',{id:objectId}),/active scene edit/);
+  fg('select',{ids:[other]});
+  const canceled=fg('placement',{phase:'cancel',id:objectId,token});
+  assert.deepEqual(canceled.objects.map(o=>o.id),[other,id]);
+  assert.equal(canceled.selection.activeId,other);
+  const undoChoice=(await call('undo')).ui;
+  assert.deepEqual(undoChoice.objects,original.objects);
+  assert.deepEqual(undoChoice.selection,original.selection);
+  assert.deepEqual(canceled.history,{...original.history,undoCount:original.history.undoCount+1});
+  const same=await call('duplicate',{id,interactive:true});
+  fg('select',{ids:[id]});
+  const unchanged=fg('placement',{phase:'cancel',id:same.objectId,token:same.token});
+  assert.deepEqual(unchanged.history,undoChoice.history,'choosing the original preserves Redo');
+  assert.deepEqual((await call('redo')).ui.selection,canceled.selection);
+  const copy=await call('duplicate',{id:other,interactive:true});
+  fg('select',{ids:[]});
+  const cleared=fg('placement',{phase:'cancel',id:copy.objectId,token:copy.token});
+  assert.deepEqual(cleared.selection,{ids:[],activeId:null});
+  assert.deepEqual(cleared.history,{...canceled.history,undoCount:canceled.history.undoCount+1});
+  assert.deepEqual((await call('undo')).ui.selection,canceled.selection);
+  assert.deepEqual((await call('redo')).ui.selection,cleared.selection);
+ }finally{await f.shell.retire(f.ctx);}
+});
+
+for(const scenario of ['live-cancel-load','live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-failed-arrival','live-glaze-during-failed-full','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
  const live=scenario.startsWith('live-'),glaze=scenario.startsWith('live-glaze-');
  const during=glaze&&scenario.startsWith('live-glaze-during-')?scenario.slice('live-glaze-during-'.length):null;
  const fullArrival=during==='failed-full',failedArrival=fullArrival||during==='failed-arrival';
@@ -1137,6 +1496,33 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
    assert.ok(wall.material===authored);
    assert.equal(f.shell.ordinary.surfaceLighting.state().mounted,false);
    assert.equal(commits,0);
+   if(next==='cancel-load'){
+    const scene=f.shell.ordinary.workingScene,generation=scene.generation;
+    const edit=(name,payload)=>f.shell.foregroundCommands['scene.'+name](payload,f.ctx);
+    edit('select',{ids:[box.objectId],activeId:box.objectId});
+    const before=edit('transformComponent',{id:box.objectId,field:'position.x',value:9}).ui;
+    const controller=new AbortController(),ctx={...f.ctx,signal:controller.signal,
+     assertCurrent(){controller.signal.throwIfAborted();},
+     // Like the worker host, reject progress from a canceled command.
+     report(value){this.assertCurrent();this.reports.push(value);}};
+    const disconnected=Promise.withResolvers(),setConsumer=volume.setSceneSourceFrameConsumer;
+    volume.setSceneSourceFrameConsumer=(fn,p)=>{setConsumer(fn,p);if(!fn)disconnected.resolve();};
+    const applying=f.shell.commands['scene.applyDocument']({document:saved('replacement')},ctx);
+    await Promise.race([disconnected.promise,applying.then(()=>assert.fail('skipped outgoing disposal'))]);
+    assert.equal(active,false);
+    controller.abort(Error('canceled during lighting disposal'));
+    release.resolve();await failure;
+    await assert.rejects(applying,/canceled during lighting disposal/);
+    const after=(await call('editorState')).ui;
+    assert.equal(active,true);assert.equal(typeof consume,'function');
+    assert.equal(scene.generation,generation);assert.equal(scene.find(fire.objectId).type,'flame-emitter');
+    assert.equal(scene.find(box.objectId).object.position.x,9);
+    assert.deepEqual(after.selection,before.selection);assert.equal(after.history.undoCount,before.history.undoCount);
+    assert.equal(after.document.blocked,true);
+    await lamp.whenRebuilt();await solve(true);assert.equal(draw(),true);
+    assert.equal((await call('undo')).changed,true);assert.equal(scene.find(box.objectId).object.position.x,0);
+    assert.equal(active,true);assert.equal(draw(),true);return;
+   }
    if(!restore){
     if(['disable','reenable','delete','replace','loss'].includes(next)){
      const interrupt=async()=>{
@@ -1625,4 +2011,53 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
   if(savedUsage===undefined)delete globalThis.GPUBufferUsage;else globalThis.GPUBufferUsage=savedUsage;
   if(savedTexture===undefined)delete globalThis.GPUTextureUsage;else globalThis.GPUTextureUsage=savedTexture;
  }
+});
+
+test('worker exclusive lighting holds refuse foreground placement without consuming history',async()=>{
+ globalThis.self=globalThis;
+ const f=fixture(),call=(op,value)=>f.shell.commands['scene.'+op](value,f.ctx);
+ const camera={position:[3,4,5],target:[0,1,0],up:[0,1,0],near:.02,far:80,fov:43,aspect:16/9};
+ await f.shell.initialize(f.ctx);
+ try{
+  await f.shell.attachVolume({volume:{},context:f.ctx});
+  const {objectId:id,ui}=await call('addObject',{kind:'spot-light',camera});
+  const light=f.shell.ordinary.lightingPreparation;await light.whenIdle();
+  const before=ui.objects[0].transform,pose={...before,position:[5,2,2]};
+  const service={device:f.device,queue:f.device.queue};
+  const binding=createSceneWorkerMutationBinding({appHost:{...service,activateFrames(){},
+   requester:({run})=>({completion:Promise.resolve().then(()=>({status:'completed',result:run(service)}))})}});
+  const run=async (phase,token)=>(await binding.requestMutation('scene.placement',{},f.ctx,()=>
+   f.shell.foregroundCommands['scene.placement']({id,phase,token,pose,before},f.ctx))).value;
+  const move=async()=>{
+   const {token}=await run('begin');await run('preview',token);return (await run('commit',token)).ui;
+  };
+  assert.deepEqual((await move()).objects[0].transform.position,pose.position);
+  const original=(await call('undo')).ui;
+  const unchanged=async()=>{
+   const {ui}=await call('editorState');
+   assert.deepEqual(ui.objects[0].transform,before);assert.deepEqual(ui.history,original.history);
+  };
+  const {token}=await run('begin');await run('preview',token);
+  await light.setExternalHold(true);
+  await assert.rejects(run('commit',token),/lighting/i);await unchanged();
+  await assert.rejects(run('begin'),/lighting/i);await unchanged();
+  assert.throws(()=>f.shell.foregroundCommands['scene.transform']({id,transform:pose},f.ctx),/lighting/i);
+  assert.throws(()=>f.shell.foregroundCommands['scene.transformComponent']({id,field:'position.x',value:5},f.ctx),/lighting/i);
+  await unchanged();
+  await light.setExternalHold(false);
+  for(const phase of ['preview','cancel']){
+   const active=await run('begin');
+   await light.setExternalHold(true);
+   if(phase==='cancel')await run(phase,active.token);
+   else await assert.rejects(run(phase,active.token),/lighting/i);
+   await unchanged();
+   await light.setExternalHold(false);
+  }
+  await assert.rejects(light.request(()=>{throw Error('failed lighting change');}),/failed lighting change/);
+  assert.equal(light.state().held,true);assert.equal(light.state().compiling,false);
+  await assert.rejects(run('begin'),/lighting/i);await unchanged();
+  Object.assign(f.renderer,{contextNode:THREE.TSL.context({}),getRenderTarget:()=>null,getMRT:()=>null,setRenderTarget(){},setMRT(){},async compileAsync(){f.events.push('held.retry');}});
+  await light.request();assert.equal(light.state().held,false);assert.ok(f.events.includes('held.retry'));
+  assert.deepEqual((await move()).objects[0].transform.position,pose.position);
+ }finally{await f.shell.ordinary.lightingPreparation.setExternalHold(false);await f.shell.retire(f.ctx);}
 });

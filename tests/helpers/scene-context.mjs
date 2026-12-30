@@ -11,6 +11,7 @@ import {createSceneBloom,checkedSceneBloom} from '../../src/scene-bloom.mjs';
 import {checkedBurnAppearance} from '../../src/scene-burning-settings.mjs';
 import {promptReliefRecord,PROMPT_RELIEF_SOURCE} from '../../src/inference-kiln-record.mjs';
 import {assertSceneSourcesReloadable} from '../../src/scene-persistence-core.js';
+import {duplicateSceneRecord,placeSceneDuplicate} from '../../src/scene-duplicate.mjs';
 import vm from 'node:vm';
 import {FIRE_UNIT_TYPE,checkedFireUnitPose} from '../../src/fire-unit-record.mjs';
 import {checkedAssembly,assemblySelection} from '../../src/scene-assembly.mjs';
@@ -32,7 +33,7 @@ const recordEnd=page.indexOf('\n});',recordStart)+4;
 if(recordStart<0||recordEnd<recordStart)throw Error('Missing production scene-record installation');
 const recordInstallation=page.slice(recordStart,recordEnd).replace('const sceneRecords =','globalThis.sceneRecords =');
 
-const interactionFunctions=['currentBeautyFrameOptions','interactiveSceneRoots','prepareSceneNavigationRoot'].map(name=>{
+const interactionFunctions=['sceneSelectionFieldIds','currentBeautyFrameOptions','interactiveSceneRoots','prepareSceneNavigationRoot'].map(name=>{
   const start=page.indexOf('function '+name+'('),end=page.indexOf('\n}',start)+2;
   if(start<0||end<start)throw Error('Missing production '+name);
   return page.slice(start,end);
@@ -42,7 +43,9 @@ const interactionFunctions=['currentBeautyFrameOptions','interactiveSceneRoots',
 // while exercising extracted page consumers. Ownership/integration tests use
 // createWorkingScene itself; this double is not evidence for its invariants.
 export function sceneContext(context, options) {
+  Object.assign(context,{duplicateSceneRecord,placeSceneDuplicate});
   context.sceneWorkerRequested ??= false;
+  context.activeSceneComposition ??= null;
   Object.assign(context,{sharedSceneObjectTransformState, sharedApplySceneObjectTransformState, sharedGetMaterialStateForObject, sharedApplyMaterialStateToObject});
   context.registerAuthoredSceneObject??=registerAuthoredSceneObject;
   context.restoreAuthoredSceneRecord??=restoreAuthoredSceneRecord;
@@ -127,6 +130,7 @@ export function sceneContext(context, options) {
       get objects(){return context.sceneObjects;},
       get groups(){return context.sceneGroups;},
       get selection(){return context.sceneSelection;},
+      selectableIds(fields=[]){return new Set([...service.objects.map(row=>row.id),...service.groups.map(group=>'@group:'+group.id),...fields]);},
       get activeObjectId(){return context.activeSceneObjectId??null;},
       get activeGroupId(){return context.activeSceneGroupId??null;},
       get activeFieldId(){return context.activeSceneFieldId??null;},

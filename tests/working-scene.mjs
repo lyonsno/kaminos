@@ -75,3 +75,14 @@ test('preview suspension keeps identity and history resources while allowing an 
  scene.resumeMembership();assert.deepEqual(scene.objects,[a]);assert.deepEqual(scene.groups[0].objectIds,['a']);assert.equal(scene.selection.activeId,'@group:group');
  assert.deepEqual(scene.suspendedObjects(),[]);assert.throws(()=>scene.resumeMembership(),/not suspended/);
 });
+
+test('owner-declared fields survive ordinary and suspended object removal until retired',()=>{
+ const scene=createWorkingScene(),field='owner-field',a=row('a'),b=row('b');
+ scene.replaceObjects([a,b]);scene.select([field,'a','b'],'a',[field]);
+ scene.forget('a');assert.deepEqual(scene.selection,{ids:[field,'b'],activeId:'b'});
+ scene.suspendMembership();scene.forgetSuspended('b',b.object);scene.resumeMembership();
+ assert.deepEqual(scene.selection,{ids:[field],activeId:field});
+ assert.equal(scene.activeFieldId,field);assert.equal(scene.activeObjectId,null);
+ scene.pruneSelection({fields:[]});assert.deepEqual(scene.selection.ids,[]);
+ assert.throws(()=>scene.select([field]),/absent/);
+});

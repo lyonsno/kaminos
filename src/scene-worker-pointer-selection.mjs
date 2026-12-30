@@ -1,6 +1,6 @@
-// Only click intent, canvas measurements and the view cross the boundary.
+// Pointer intent carries the view that was visible when the button came up.
 // Geometry queries and canonical selection run in the worker foreground service.
-export function installSceneWorkerPointerSelection({canvases,page,readCamera,report=()=>{}}){
+export function installSceneWorkerPointerSelection({canvases,page,pick=input=>page.request('scene.pick',input).completion,unavailable=()=>{},report=()=>{}}){
  let start=null,closed=false;
  const stops=[];
  for(const canvas of Object.values(canvases)){
@@ -12,7 +12,13 @@ export function installSceneWorkerPointerSelection({canvases,page,readCamera,rep
    if(!(rect.width>0&&rect.height>0))return;
    const ndc={x:2*(event.clientX-rect.left)/rect.width-1,y:1-2*(event.clientY-rect.top)/rect.height};
    if(Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)return;
-   try{const handle=page.request('scene.pick',{ndc,viewport:{width:rect.width,height:rect.height},camera:readCamera(),extend:!!event.shiftKey});handle.completion.catch(error=>{if(!closed)report('Selection: '+error.message);});}
+   // Capture the view at release, even if a confirmed edit delays dispatch.
+   try{
+    const view=page.readDrawnView();
+    if(!view){unavailable();return;}
+    const input={ndc,viewport:{width:rect.width,height:rect.height},extend:!!event.shiftKey,...view};
+    pick(input).catch(error=>{if(!closed)report('Selection: '+error.message);});
+   }
    catch(error){report('Selection: '+error.message);}
   };
   const cancel=()=>{start=null;};

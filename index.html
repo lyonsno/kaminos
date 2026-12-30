@@ -2942,6 +2942,7 @@ import {mountFireUnitControls} from './src/fire-unit-controls.mjs';
 import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './src/fire-unit-authoring.mjs';
 import {createSceneDocumentSession} from './src/scene-document-session.mjs';
 import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './src/scene-membership-operations.mjs';
+import {duplicateSceneRecord,placeSceneDuplicate} from './src/scene-duplicate.mjs';
 import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
@@ -3470,7 +3471,7 @@ import {styleHelperLines} from './src/scene-helper-lines.mjs';
 import {createSelectionFeedback} from './src/scene-selection-feedback.mjs';
 import {createSceneOwnerControls} from './src/scene-owner-controls.mjs';
 import {visibleSceneIntersections} from './src/scene-visible-picking.mjs';
-import {checkedSelection,changeSelection,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './src/scene-selection.mjs';
+import {checkedSelection,changeSelection,createSceneSelectionHistory,selectionTransformRoots,selectionFrame,mixedSelectionValue,objectsInScreenBox,pointerHitsBoxOutline,createSelectionTransformTarget} from './src/scene-selection.mjs';
 
 let authoringWorkspace = null;
 let cameraViews=null,cameraViewsPanel=null;
@@ -7014,8 +7015,10 @@ function renderSceneObjectList() {
     renderSceneObjectList();
     list.querySelector(`[data-outline-toggle="${CSS.escape(key)}"]`)?.focus();
   }));
-  list.querySelectorAll('[data-scene-field-id]').forEach(row=>{row.onclick=e=>window.selectSceneField(row.dataset.sceneFieldId,{extend:!!e.shiftKey});row.onkeydown=e=>{if(e.target!==row)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();window.selectSceneField(row.dataset.sceneFieldId,{extend:!!e.shiftKey});}};});
-  bindSceneHierarchyRows(list,{selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
+  bindSceneHierarchyRows(list,{scene:workingScene,available:()=>sceneDocument.state().phase!=='applying',onStale:()=>{
+    sceneSelectionHistory?.refuse();
+    setInfo(sceneDocument.state().phase==='applying'?'Scene is loading · select an object when it finishes':'Scene changed · select an object in the current scene before editing');
+  },selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,selectField:window.selectSceneField,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
   list.querySelectorAll('[data-scene-object-remove-id]').forEach(button => {
     button.addEventListener('click', event => {
       event.stopPropagation();
@@ -7044,8 +7047,7 @@ function setActiveSceneObject(id,options={}) {
   if(id==='flame-field'||id==='water-field'){const next=changeSelection(workingScene.selection,id,options);return setSceneSelection(next.ids,next.activeId);}
   if(!workingScene.objects.some(o=>o.id===id)){clearActiveSceneObjectSelection();return;}
   if(splatCorrectionMode&&splatCorrectionMode.objectId!==id)exitSplatCorrectionMode({revert:false,silent:true});
-  const target=assemblySelection({ids:[id],activeId:id},workingScene.groups,assemblyEditing?.scope()).activeId;
-  const next=changeSelection(workingScene.selection,target,options);return setSceneSelection(next.ids,next.activeId);
+  const next=changeSelection(workingScene.selection,id,{...options,groups:workingScene.groups,scope:assemblyEditing?.scope()});return setSceneSelection(next.ids,next.activeId);
 }
 function setActiveSceneGroup(id,options={}) {
   window.kaminosPendingSurfacePick=null;
@@ -7176,9 +7178,13 @@ function handleViewportSelectionClick(event) {
   }
   if (drift > 5 || start.gizmo || transformGizmoDragging || transformControls?.dragging) return;
 
-  const ticket={};window.kaminosPendingSurfacePick=ticket;
+  const history=typeof sceneSelectionHistory==='undefined'?null:sceneSelectionHistory;
+  const ticket=history?history.beginPick():{};
+  window.kaminosPendingSurfacePick=ticket;
+  if(!ticket){setInfo('Scene is loading · select an object when it finishes');return;}
+  const current=()=>window.kaminosPendingSurfacePick===ticket&&(!history||ticket.current());
   const applyHits=hits=>{
-  if(window.kaminosPendingSurfacePick!==ticket)return;
+  if(!current())return;
   const record=pickSceneObjectFromViewportPointer(event,hits);
   const explicitEmitter=record&&[FLAME_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_TYPE].includes(record.type);
   if(!assemblyEditing?.scope()&&!explicitEmitter&&!workingScene.groups.some(g=>g.assembly&&g.objectIds.includes(record?.id))&&pickVisibleFlameFromViewportPointer(hits)){
@@ -7198,12 +7204,15 @@ function handleViewportSelectionClick(event) {
   if(!event.shiftKey){
     window.kaminosSelection.clear();
     setInfo('Selection cleared');
-  }
+  }else ticket.additiveMiss?.();
   window._kaminosDirty?.();
   };
-  const result=sceneHitsFromViewportPointer(event);
-  if(result?.then)void result.then(applyHits).catch(error=>{if(window.kaminosPendingSurfacePick===ticket)setInfo(`Selection unavailable: ${error.message}`);});
-  else applyHits(result);
+  const failed=error=>{if(window.kaminosPendingSurfacePick===ticket)setInfo(`Selection unavailable: ${error.message}`);};
+  try{
+    const result=sceneHitsFromViewportPointer(event);
+    if(result?.then)void result.then(applyHits).catch(failed);
+    else applyHits(result);
+  }catch(error){failed(error);}
 }
 
 function handleViewportDoubleClick(event) {
@@ -7400,8 +7409,7 @@ window.selectSceneField=function(id,options={}) {
 };
 
 window.selectSceneObject = function(id,options={}) {
-  id=assemblySelection({ids:[id],activeId:id},workingScene.groups,assemblyEditing?.scope()).activeId;
-  const next=changeSelection(workingScene.selection,id,options);
+  const next=changeSelection(workingScene.selection,id,{...options,groups:workingScene.groups,scope:assemblyEditing?.scope()});
   if(sceneSelectionHistory)sceneSelectionHistory.set(next.ids,next.activeId);else setActiveSceneObject(id,options);
   if (currentMesh && !workingScene.activeFieldId) {
     const entry = workingScene.objects.find(obj => obj.id === workingScene.activeObjectId);
@@ -10498,7 +10506,7 @@ window.kaminosGeneratedPoseTemporalDebugState = function() {
 
 function createPageSceneMembershipOperations() {
   return createSceneMembershipOperations({
-    scene:workingScene,selectionScope:()=>assemblyEditing?.scope()?.objectIds??null,
+    scene:workingScene,selectionFields:sceneSelectionFieldIds,selectionScope:()=>assemblyEditing?.scope()?.objectIds??null,
     records:{serialize:entry=>({...serializeSceneObject(ashMembershipEntry(entry)),materialBindings:sceneMaterials.bindings(entry.id)}),reloadable:isReloadableSceneObjectRecord,load:(record,options)=>addSceneObjectFromSource(record,null,options)},
     roots:{
       prepare(entry){
@@ -10556,6 +10564,10 @@ function createPageSceneMembershipOperations() {
       }},
       [LOCAL_LIQUID_EMITTER_TYPE]:{retainRoot:true,detached:()=>syncLocalLiquidHostEmitters(),restored:()=>syncLocalLiquidHostEmitters()},
       [FLAME_EMITTER_TYPE]:{retainRoot:true,remove:id=>window.kaminosBurnerAuthoring.remove(id),
+        removed(_entry,before){
+          if(before)flameDomainFollowSource=before.followSource;
+          syncAuthoredFlameSources();
+        },
         restored(){authoredFlamePresent=true;syncAuthoredFlameSources();}},
     },
     createGroup:createSceneGroupForObjects,
@@ -10573,11 +10585,11 @@ const sceneMembership = createPageSceneMembershipOperations();
 
 // Existing authoring entrances share the same operations as owner sessions.
 
-function ensureSceneObjectMembershipTarget(id) {
-  return sceneMembership.ensureTarget(id);
+function ensureSceneObjectMembershipTarget(id, insertionContext) {
+  return sceneMembership.ensureTarget(id, insertionContext);
 }
-async function recordSceneObjectInsertion(id) {
-  return sceneMembership.recordInsertion(id);
+async function recordSceneObjectInsertion(id, options) {
+  return sceneMembership.recordInsertion(id, options);
 }
 window.kaminosRecordSceneObjectInsertion = recordSceneObjectInsertion;
 function pruneSceneSelection() {
@@ -11403,7 +11415,7 @@ async function initScene() {
     camera,
     controls,
     gizmo: transformControls,
-    selected: () => selectedPlacementEntry()?.id || null,
+    selected: () => sceneSelectionHistory?.refused ? null : selectedPlacementEntry()?.id || null,
     prepare:()=>{if(!sceneComponents?.ownsTransforms()&&workingScene.selection.ids.length&&!workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))selectionTransforms?.prepare();},
     overlaysVisible:()=>viewportDisplay.overlays&&!selectionCaptureSuspended,
     viewReference:id=>{const state=sceneCameras?.state();return state?.mode==='camera'&&id===state.activeId?{point:controls.target.toArray(),screen:[state.frame.x+state.frame.width/2,state.frame.y+state.frame.height/2]}:null;},
@@ -11422,7 +11434,19 @@ async function initScene() {
     object: id => sceneComponents?.resolve(id)?.object??(id==='@water-domain'?waterDomainEditObject():id==='@flame-domain'?flameDomainEditObject():id==='@selection-transform'?selectionTransformProxy():id?.startsWith('@group:') ? groupProxy(workingScene.groups.find(group=>`@group:${group.id}`===id)) : workingScene.objects.find(item => item.id === id)?.object),
     refresh: () => { updateTransformInspector(); markDirty(); },
     allowed: () => !viewPie?.state() && !greenroomPreviewIsActive() && !splatCorrectionMode && !polyEdit?.active(),
-    busy: () => authoringBusy||sceneLightingPreparation?.state().compiling||sceneDocument.state().phase==='applying',
+    busy: (target, phase) => {
+      if(authoringBusy||sceneDocument.state().phase==='applying')return true;
+      const lighting=sceneLightingPreparation?.state();
+      if(lighting?.held)return true;
+      if(!lighting?.compiling)return false;
+      // Mounting a copy starts live lighting. Complete the existing gesture
+      // and record its insertion, but never preflight a new removal here.
+      if(target==='@scene-selection')return false;
+      if(!target||phase==='preflight')return true;
+      const light=selectedSceneObjectEntry();
+      if(light?.type!=='light')return true;
+      return target!==(phase==='record'?sceneMembershipTargetId(light.id):light.id);
+    },
     viewHeld: () => vantageCaptureHeld ? 'The agent sub is taking a picture' : null,
     frameSelected: window.kaminosFrameSelected,
     captureContext: id => id==='@flame-domain'?flameDomainFollowSource:id==='@selection-transform'||id === FLAME_EMITTER_ID || id?.startsWith('@group:') || id?.startsWith('@assembly:') ? [...flameDomainTranslation] : null,
@@ -11561,6 +11585,7 @@ async function initScene() {
   window.kaminosSceneVisibility=installSceneVisibility({document,viewport:viewportEl,outliner:document.getElementById('authoring-hierarchy'),edits:scenePlacementTools.edits,scene:sceneVisibilityContext,
     readHidden:()=>viewportDisplay.hiddenIds,writeHidden:hiddenIds=>{viewportDisplay=checkedViewportDisplay({...viewportDisplay,hiddenIds});syncSceneSimulationVisibility();syncEditorHelperVisibility();},
     selection:()=>{const value=readSceneSelection();return {ids:value.ids,activeId:value.activeId};},setSelection:restoreVisibilitySelection,
+    assertTarget:()=>sceneSelectionHistory.assertTarget(),
     blocked:()=>polyEdit?.active()?'Leave Edit Mode to hide objects':sceneCommandBlocked(),changed:()=>{syncEditorHelperVisibility();renderSceneObjectList();updateSelectionFeedback();markDirty();},onError:error=>setInfo(error.message)});
   window.kaminosCommandSearch=installCommandSearch({document,viewport:viewportEl,button:document.getElementById('authoring-search'),
     blocked:sceneCommandBlocked,onError:error=>setInfo(error.message),commands:()=>{
@@ -24778,7 +24803,8 @@ function attachSceneObject(id,groupId) {
 function assertSceneConstructionAvailable() {
   if(deviceRecoveryHeld())throw Error('GPU recovery is holding scene edits');
   if(sceneLifecycle.clearing)throw Error('Wait for the scene to finish retiring');
-  if(sceneLightingPreparation?.state().compiling)throw Error('Lighting is being prepared; scene edits resume when it finishes');
+  const lighting=sceneLightingPreparation?.state();
+  if(lighting?.held||lighting?.compiling)throw Error('Lighting is being prepared; scene edits resume when it finishes');
   if(workingScene.isSuspended)throw Error('Finish preview before editing the scene');
   if(authoringBusy||sceneDocument.state().blocked)throw Error('Wait for the document to finish loading');
   const state=scenePlacementTools?.edits.state();if(!state||state.active||state.replaying||scenePlacementTools.edits.isSettling())throw Error('Finish the current edit first');
@@ -24829,14 +24855,18 @@ function addSceneSpotLight() {
   mountSceneSpotLight({id,type:'light',source:'kaminos:scene-spot-light',label:'Spot light',fileName:'Spot light',createdAt:new Date().toISOString(),
     transform:{position:controls.target.clone().add(new THREE.Vector3(2,2,2)).toArray(),rotation:[-.6,.7,0],scale:[1,1,1]},
     light:{kind:'spot',enabled:true,color:'#ffffff',intensity:30,angle:30,penumbra:.3,aimDistance:3}});
-  recordSceneObjectInsertion(id);setActiveSceneObject(id);return id;
+  setActiveSceneObject(id);recordSceneObjectInsertion(id);return id;
 }
 function canDuplicateObject(entry){return !!entry&&['glb','light',CAMERA_TYPE,PROCEDURAL_MESH_TYPE,LOCAL_LIQUID_EMITTER_TYPE,FLAME_EMITTER_TYPE,ASH_SOURCE_TYPE].includes(entry.type);}
 function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   assertSceneConstructionAvailable();const entry=workingScene.objects.find(o=>o.id===id);
   if(!canDuplicateObject(entry))throw Error('This object does not support Duplicate');
-  const copyId=makeSceneObjectId('mesh'),record={...serializeSceneObject(entry),id:copyId,label:`${sceneObjectDisplayLabel(entry)} copy`,groupId:null,createdAt:new Date().toISOString()};
-  const target=ensureSceneObjectMembershipTarget(copyId);scenePlacementTools.edits.assertCanRecordApplied(target);
+  const copyId=makeSceneObjectId('mesh'),record=duplicateSceneRecord(serializeSceneObject(entry),copyId,sceneObjectDisplayLabel(entry));
+  // Publishing a second flame source disables domain following immediately.
+  // Both Escape and Undo must recover the setting from before admission.
+  const previousSelection=workingScene.selection;
+  const insertionContext=entry.type===FLAME_EMITTER_TYPE?{followSource:flameDomainFollowSource}:undefined;
+  const target=ensureSceneObjectMembershipTarget(copyId,insertionContext);scenePlacementTools.edits.assertCanRecordApplied(target);
   if(entry.type===FLAME_EMITTER_TYPE){requirePluralFlameSourceRuntime();ensureAuthoredFlameEmitter(record,{activate:!deferRecord});syncAuthoredFlameSources();}
   else if(entry.type===LOCAL_LIQUID_EMITTER_TYPE){const {object}=createLocalLiquidEmitterObject(THREE,record,{sampling:waterFeature.setup?.waterSampling});scene.add(object);registerSceneObject(object,record,{activate:!deferRecord});syncLocalLiquidHostEmitters();}
   else if(entry.type===ASH_SOURCE_TYPE)mountAuthoredAshSource(record);
@@ -24850,15 +24880,10 @@ function duplicateSceneObject(id,{interactive=false,deferRecord=false}={}) {
   }
   const materialCopy=sceneMaterials.read();const sharedBindings=materialCopy.bindings.filter(b=>b.objectId===id).map(b=>({...b,objectId:copyId}));
   if(sharedBindings.length){materialCopy.bindings.push(...sharedBindings);sceneMaterials.write(materialCopy);}
-  if(!deferRecord&&entry.groupId){const group=workingScene.groups.find(g=>g.id===entry.groupId);if(group)workingScene.updateGroup(group.id,{objectIds:[...group.objectIds,copyId]});}
-  if(!deferRecord)setActiveSceneObject(copyId);renderSceneObjectList();
-  const complete=({commit})=>{
-    scenePlacementTools.edits.discard(change=>change.id===copyId);
-    if(commit)recordSceneObjectInsertion(copyId);
-    else {removeSceneObjectInternal(copyId,{recordHistory:false});setActiveSceneObject(id);}
-  };
-  if(interactive){if(!scenePlacementTools.start('translate',complete)){complete({commit:false});throw Error('Could not start duplicate placement');}}
-  else if(!deferRecord)recordSceneObjectInsertion(copyId);
+  if(!deferRecord)placeSceneDuplicate({scene:workingScene,source:entry,copyId,interactive,previousSelection,
+    select:setActiveSceneObject,remove:(id,options)=>removeSceneObjectInternal(id,{...options,insertionContext}),
+    record:recordSceneObjectInsertion,start:complete=>scenePlacementTools.startDuplicate(complete)});
+  renderSceneObjectList();
   return copyId;
 }
 const sceneMembershipBatch=createPageSceneMembershipBatch();
@@ -24866,7 +24891,9 @@ function duplicateSceneGroup(id,options={}) {
   assertSceneConstructionAvailable();
   return sceneMembershipBatch.duplicateGroup(id,{...options,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
-function duplicateSceneSelection(id,options={}){if(workingScene.selection.ids.length>1||assemblyEditing?.scope())return duplicateSelectedSceneObjects(options);return workingScene.groups.some(g=>g.id===id)?duplicateSceneGroup(id,{interactive:options.interactive===true}):duplicateSceneObject(id,{interactive:options.interactive===true});}
+function duplicateSceneSelection(id,options={}){
+  sceneSelectionHistory?.assertTarget();
+  if(workingScene.selection.ids.length>1||assemblyEditing?.scope())return duplicateSelectedSceneObjects(options);return workingScene.groups.some(g=>g.id===id)?duplicateSceneGroup(id,{interactive:options.interactive===true}):duplicateSceneObject(id,{interactive:options.interactive===true});}
 
 async function importSceneMesh(file,{generation:origin=null,label=null,assetOrigin=null,bytes:preparedBytes=null,telemetryOp=null}={}) {
   assertSceneConstructionAvailable();if(!file?.name?.toLowerCase().endsWith('.glb'))throw Error('Choose a binary GLB mesh');
@@ -25380,8 +25407,8 @@ function installSceneConstruction() {
   scenePlacementTools.addHistoryScope(sceneRepetitionInspector.panel);
   document.getElementById('object-parent').onchange=e=>{try{attachSceneObject(workingScene.activeObjectId,e.target.value||null);}catch(error){setInfo(error.message);}};
   document.getElementById('object-duplicate').onclick=()=>{try{duplicateSceneSelection(workingScene.activeObjectId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
-  document.getElementById('group-duplicate').onclick=()=>{try{duplicateSceneGroup(workingScene.activeGroupId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
-  document.getElementById('object-ungroup').onclick=()=>{try{window.kaminosSceneAuthoring.ungroup(workingScene.activeGroupId);}catch(error){setInfo(error.message);}};
+  document.getElementById('group-duplicate').onclick=()=>{try{sceneSelectionHistory?.assertTarget();duplicateSceneGroup(workingScene.activeGroupId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
+  document.getElementById('object-ungroup').onclick=()=>{try{sceneSelectionHistory?.assertTarget();window.kaminosSceneAuthoring.ungroup(workingScene.activeGroupId);}catch(error){setInfo(error.message);}};
   edits.subscribe(syncSceneDataInspector);
   document.addEventListener('keydown',event=>{
     if(!polyEdit?.active()&&event.shiftKey&&event.key.toLowerCase()==='d'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.target.closest?.('input,textarea,select,[contenteditable=true]')){
@@ -25433,14 +25460,18 @@ function selectionTransformProxy(){
   if(selectionTransforms&&!transformControls?.dragging){const pose=selectionTransforms.pose();if(pose)applySceneObjectTransformState(selectionProxy,pose);}
   selectionProxy.userData.kaminosSceneObject={label:`${workingScene.selection.ids.length} selected`};selectionProxy.updateMatrixWorld(true);return selectionProxy;
 }
+function sceneSelectionFieldIds(){
+  return [...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])];
+}
 function setSceneSelection(ids,activeId=ids.at(-1)??null){
   window.kaminosPendingSurfacePick=null;
-  const valid=new Set([...workingScene.objects.map(o=>o.id),...workingScene.groups.map(g=>'@group:'+g.id),...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
+  const fields=sceneSelectionFieldIds();
+  const valid=workingScene.selectableIds(fields);
   if(ids.some(id=>!valid.has(id)))throw Error('Selection contains an absent scene item');
   const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());
   if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
   if(JSON.stringify(next)!==JSON.stringify(workingScene.selection)&&!burnerGraphWriting)scenePlacementTools?.selectionChanged();
-  workingScene.select(next.ids,next.activeId,[...(activeSceneComposition?['flame-field']:[]),...(waterFeature.setup?['water-field']:[])]);
+  workingScene.select(next.ids,next.activeId,fields);
   const mixedFields=next.ids.length>1&&next.ids.some(id=>id==='flame-field'||id==='water-field');
   currentMesh=mixedFields?null:next.ids.length>1?selectionTransformProxy():workingScene.activeFieldId==='flame-field'?flameDomainEditObject():workingScene.activeFieldId==='water-field'?waterDomainEditObject():workingScene.activeGroupId?groupProxy(selectedSceneGroupEntry()):selectedSceneObjectEntry()?.object||null;
   renderSceneObjectList();updateTransformInspector();authoringWorkspace?.setContext('object');
@@ -25507,20 +25538,20 @@ function syncEditorHelperVisibility(){
 }
 function selectedRootIds(){return selectionTransformRoots(workingScene.selection.ids,workingScene.groups);}
 function setupSelectionHistory(){
-  const edits=scenePlacementTools.edits,id='@scene-selection';
-  const read=()=>checkedSelection(workingScene.selection.ids,workingScene.selection.activeId);
-  edits.register(id,{read,check:value=>checkedSelection(value.ids,value.activeId),write:value=>{
-    const previous=burnerGraphWriting;burnerGraphWriting=true;
-    try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
-  }});
-  sceneSelectionHistory={set(ids,activeId=ids.at(-1)??null){
-    const next=assemblySelection(checkedSelection(ids,activeId),workingScene.groups,assemblyEditing?.scope());if(JSON.stringify(next)===JSON.stringify(read()))return read();
-    if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
-    if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
-    scenePlacementTools.selectionChanged();
-    try{return edits.apply(id,next,next.ids.length?'Change selection':'Clear selection');}
-    catch(error){if(edits.state().active?.id===id)edits.cancel();throw error;}
-  }};
+  sceneSelectionHistory=createSceneSelectionHistory({
+    scene:workingScene,edits:scenePlacementTools.edits,fields:sceneSelectionFieldIds,
+    canChoose:()=>sceneDocument.state().phase!=='applying',
+    scope:()=>assemblyEditing?.scope(),
+    prepare(next){
+      if(window.kaminosPolyEdit?.active()&&(next.ids.length!==1||window.kaminosPolyEdit.read().objectId!==next.activeId))window.kaminosPolyEdit.exit();
+      if(splatCorrectionMode&&(next.ids.length!==1||splatCorrectionMode.objectId!==next.activeId))exitSplatCorrectionMode({revert:false,silent:true});
+      scenePlacementTools.selectionChanged();
+    },
+    write(value){
+      const previous=burnerGraphWriting;burnerGraphWriting=true;
+      try{setSceneSelection(value.ids,value.activeId);}finally{burnerGraphWriting=previous;}
+    },
+  });
 }
 function setupSelectionTransforms(){
   setupSelectionHistory();
@@ -25529,7 +25560,7 @@ function setupSelectionTransforms(){
   sceneMembershipBatch.attachHistory(scenePlacementTools.edits);
   window.kaminosSelection={duplicate:duplicateSelectedSceneObjects,remove:removeSelectedSceneObjects,group:groupSelectedObjects,ungroup:ungroupSelectedObjects,read:readSceneSelection,
     set:(ids,activeId)=>sceneSelectionHistory.set(ids,activeId),all:()=>assemblyEditing?.scope()?sceneSelectionHistory.set(assemblyEditing.scope().objectIds):sceneSelectionHistory.set([...workingScene.groups.filter(g=>isSceneItemVisible('@group:'+g.id)).map(g=>'@group:'+g.id),...workingScene.objects.filter(o=>isSceneItemVisible(o.id)).map(o=>o.id)]),clear:()=>sceneSelectionHistory.set([],null),
-    transform:patch=>{if(workingScene.selection.ids.length===1&&workingScene.activeFieldId==='water-field')return scenePlacementTools.edits.apply('@water-domain',patch,'Transform water volume');if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Transform simulation volumes individually');return selectionTransforms.apply(patch);},settings:patch=>{scenePlacementTools.finish(false);const next={...transformPreferences,...patch};selectionFrame({test:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}},'test',next);transformPreferences=next;if(workingScene.selection.ids.length)setSceneSelection(workingScene.selection.ids,workingScene.selection.activeId);return {...next};}};
+    transform:patch=>{sceneSelectionHistory.assertTarget();if(workingScene.selection.ids.length===1&&workingScene.activeFieldId==='water-field')return scenePlacementTools.edits.apply('@water-domain',patch,'Transform water volume');if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Transform simulation volumes individually');return selectionTransforms.apply(patch);},settings:patch=>{scenePlacementTools.finish(false);const next={...transformPreferences,...patch};selectionFrame({test:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}},'test',next);transformPreferences=next;if(workingScene.selection.ids.length)setSceneSelection(workingScene.selection.ids,workingScene.selection.activeId);return {...next};}};
 }
 
 function createPageSceneMembershipBatch(){
@@ -25575,6 +25606,7 @@ function detachSelectionMember(id){
 
 async function writeSelectionMembership(raw){return sceneMembershipBatch.write(raw);}
 function removeSelectedSceneObjects(){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const ids=sceneSelectionMembers();
   const removed=sceneMembershipBatch.remove(ids);
@@ -25667,15 +25699,19 @@ async function originToPolySelection(){
   return {id:newId,point,offset:moved.offset,shift};
 }
 function duplicateSelectedSceneObjects({interactive=false}={}){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const roots=selectedRootIds(),members=sceneSelectionMembers(roots);
+  if(roots.length===1&&!assemblyEditing?.scope()&&!roots[0].startsWith('@group:'))return [duplicateSceneObject(roots[0],{interactive})];
   return sceneMembershipBatch.duplicateSelection(roots,members,{interactive,scope:assemblyEditing?.scope()?.id,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
 function groupSelectedObjects(label='Group'){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   const ids=sceneSelectionMembers();if(!ids.length)throw Error('Choose objects to group');setSceneSelection(ids,ids.at(-1));return groupSceneObjects(ids,label);
 }
 function ungroupSelectedObjects(){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   const ids=sceneSelectionMembers();setSceneSelection(ids,ids.at(-1));
   editSceneGroups(groups=>{for(const group of groups)group.objectIds=group.objectIds.filter(id=>!ids.includes(id));groups.splice(0,groups.length,...groups.filter(g=>g.objectIds.length));},'Unparent selected');
