@@ -2,7 +2,7 @@ import {installScenePlacementTools} from './scene-placement-tools.mjs';
 
 // Only the start pose, pending pointer destination and worker gesture token live
 // on the page. The worker owns previews, confirmation, cancellation and history.
-export function installWorkerPlacement({viewport,camera,controls,page,readUi,frameSelected,withView,shortcutTarget,report}){
+export function installWorkerPlacement({viewport,camera,controls,page,readUi,frameSelected,withView,report}){
  let gesture=null,settlement=null,duplicating=false,tools;
  const row=()=>{const ui=readUi();return ui?.selection?.ids.length===1?(ui.objects?.find(obj=>obj.id===ui.selection.activeId)??ui.fields?.find(field=>field.id===ui.selection.activeId&&field.transform)):null;};
  const request=async (input,name='scene.placement')=>{const {output}=await page.request(name,input).completion;return output.value??output;};
@@ -51,7 +51,7 @@ export function installWorkerPlacement({viewport,camera,controls,page,readUi,fra
   })().finally(()=>{settlement=null;if(g.error)report(g.error.message);});
  }
  const edits={begin,preview,commit:()=>end(true),cancel:()=>end(false),state:()=>({active:gesture})};
- tools=installScenePlacementTools({viewport,camera,controls,placementEdits:edits,shortcutTarget,
+ tools=installScenePlacementTools({viewport,camera,controls,placementEdits:edits,
   domainGuide:()=>{const ui=readUi(),guide=ui?.domainGuide;return guide?.visible?{...guide,selected:ui.selection?.ids.includes(guide.id)}:null;},
   selected:()=>row()?.id,read:()=>row()?.transform,object:()=>null,refresh:()=>{},frameSelected,withView,
   allowed:()=>page.read().phase==='active'&&!!row(),busy:()=>!!settlement||(!gesture&&Boolean(readUi()?.history?.active||readUi()?.history?.replaying))});

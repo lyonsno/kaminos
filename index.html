@@ -3404,6 +3404,7 @@ import {checkedAssembly,assemblyForMembers,assemblySelection,createAssemblyEditi
 import {createSceneComponentEdit} from './src/scene-component-edit.mjs';
 import { installSceneControlHistory, installRelativeNumberDrag } from './src/scene-control-history.mjs';
 import { installLegacyRangeFields } from './src/legacy-range-field.mjs';
+import { isSceneShortcutTarget } from './src/scene-shortcuts.mjs';
 import { bindSceneHierarchyRows } from './src/scene-hierarchy-interaction.mjs';
 import { installAuthoringWorkspace } from './src/authoring-workspace.mjs';
 import {installSceneVisibility,sceneItemVisible as itemVisible,withViewportVisibility,withViewportVisibilityAsync,borrowViewportVisibility} from './src/scene-visibility.mjs';
@@ -10609,9 +10610,7 @@ function shouldIgnoreSceneObjectDeleteShortcut(e) {
   const particleControls = '#experiment-owner-slot, .particle-live-popup';
   if (target?.closest?.(particleControls) || document.activeElement?.closest?.(particleControls)) return true;
   if (document.querySelector('#experiment-owner-slot [data-number-drag-active], .particle-live-popup [data-number-drag-active]')) return true;
-  const tagName = target?.tagName;
-  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true;
-  if (target?.isContentEditable || target?.closest?.('[contenteditable="true"]')) return true;
+  if (!isSceneShortcutTarget(target) || !isSceneShortcutTarget(document.activeElement)) return true;
   if (e.metaKey || e.ctrlKey || e.altKey) return true;
   if (greenroomPreviewIsActive() || splatCorrectionMode) return true;
   return !workingScene.selection.ids.length;
@@ -25411,7 +25410,7 @@ function installSceneConstruction() {
   document.getElementById('object-ungroup').onclick=()=>{try{sceneSelectionHistory?.assertTarget();window.kaminosSceneAuthoring.ungroup(workingScene.activeGroupId);}catch(error){setInfo(error.message);}};
   edits.subscribe(syncSceneDataInspector);
   document.addEventListener('keydown',event=>{
-    if(!polyEdit?.active()&&event.shiftKey&&event.key.toLowerCase()==='d'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.target.closest?.('input,textarea,select,[contenteditable=true]')){
+    if(!polyEdit?.active()&&event.shiftKey&&event.key.toLowerCase()==='d'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&isSceneShortcutTarget(event.target)){
       event.preventDefault();try{duplicateSceneSelection(workingScene.activeObjectId||workingScene.activeGroupId,{interactive:true});}catch(error){setInfo(error.message);}
     }
   },true);

@@ -1,3 +1,4 @@
+import {isSceneShortcutTarget} from './scene-shortcuts.mjs';
 import {createSelectionChoices} from './scene-selection.mjs';
 import {bindOutlineChoice} from './scene-hierarchy-interaction.mjs';
 import {buildSceneOutline,visibleOutlineRows} from './scene-outline-tree.mjs';
@@ -286,11 +287,8 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   return readPlacement().duplicate(input);
  }
  const selection=Object.freeze({duplicate:input=>run(()=>duplicate(input)),remove:()=>run(remove)});window.kaminosSelection=selection;
- // The same control owns the key whether a placement can start now or
- // has to wait for a choice. Hover cannot override a focused editor.
- const shortcutTarget=target=>!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),.particle-live-popup,.particle-coverage-controls,.grid-editor');
  listen(window,'keydown',event=>{
-  if(readPlacement()?.active()||!shortcutTarget(event.target))return;
+  if(readPlacement()?.active()||!isSceneShortcutTarget(event.target))return;
   if((pendingPose||barrier||!targetAvailable(choices.current))&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
    const key=event.key.toLowerCase();
    const scope=readPlacement()?.ownsShortcut?.(event)??(event.target===document.body||event.target?.closest?.('[data-scene-worker-item-id]'));
@@ -314,7 +312,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   else if(!event.metaKey&&!event.ctrlKey&&event.shiftKey&&event.key.toLowerCase()==='d'){event.preventDefault();event.stopImmediatePropagation();void selection.duplicate({interactive:true});}
  },true);
  render(null);
- return Object.freeze({render,clearInteraction,shortcutTarget,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input,input?.extend),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove,duplicate,
+ return Object.freeze({render,clearInteraction,withSceneBounds,withView,save,load,addObject,group,pick:input=>choose('scene.pick',()=>input,input?.extend),particleQualityHost,importAsset:input=>call('scene.importAsset',input),remove,duplicate,
   materials:Object.freeze({read:()=>readUi()?.materials??null,
    create:input=>call('scene.materialCreate',input),edit:(recipeId,patch)=>call('scene.materialEdit',{recipeId,patch}),assign:input=>call('scene.materialAssign',input),makeUnique:input=>call('scene.materialUnique',input),
    begin:input=>call('scene.materialBegin',input,{gesture:true}),preview:input=>call('scene.materialPreview',input,{gesture:true}),commit:input=>call('scene.materialCommit',input,{gesture:true}),cancel:input=>call('scene.materialCancel',input,{gesture:true})}),

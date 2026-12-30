@@ -1,3 +1,4 @@
+import {isSceneShortcutTarget, isTextEntry} from './scene-shortcuts.mjs';
 import {interruptedOutlinePress,isOutlineChoice} from './scene-hierarchy-interaction.mjs';
 import {projectedBoxEdges} from './scene-selection.mjs';
 import { Box3, Vector2, Vector3, Raycaster, Plane } from '../lib/three.core.js';
@@ -24,7 +25,7 @@ export function getPivotViewState(camera, point, width, height) {
 }
 
 export function installScenePlacementTools({
-  placementEdits=null, shortcutTarget=()=>true, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
+  placementEdits=null, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
   allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {}, withView = action => action(),
   domainGuide = () => null, viewReference = () => null, overlaysVisible = () => true,
   settled = () => {}, captureContext = () => null, historyScopes = [], prepare=()=>{}, transformSettings=()=>({orientation:'world'}),localOrientation=()=>read(selected())?.rotation||[0,0,0],
@@ -46,7 +47,7 @@ export function installScenePlacementTools({
   // A deferred worker start and an immediate placement must recognize the
   // same keyboard scope, including a hovered viewport with button focus.
   function ownsShortcut(event){
-    if (!shortcutTarget(event.target)) return false;
+    if (!isSceneShortcutTarget(event.target)) return false;
     return hover || viewport.contains(document.activeElement) || document.activeElement===document.body ||
       (event.target===document.activeElement && isOutlineChoice(event.target)) ||
       Boolean(placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'));
@@ -73,7 +74,6 @@ export function installScenePlacementTools({
     gizmoPose:gizmo?.object?{position:gizmo.object.position.toArray(),rotation:[gizmo.object.rotation.x,gizmo.object.rotation.y,gizmo.object.rotation.z],scale:gizmo.object.scale.toArray()}:null,
     modal: modal ? { operation: modal.operation, axis: modal.axis, frame: modal.frame, plane: modal.plane, numeric: modal.numeric, snapping: modal.snap } : null,
   });
-  const isText = target => !!target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
   const inHistoryScope = target => historyScopes.some(scope => scope === target || scope?.contains?.(target));
   const isSceneControl = target => target?.tagName === 'INPUT' && ['range', 'checkbox', 'color'].includes(target.type);
   const steal = event => { event.preventDefault(); event.stopImmediatePropagation(); };
@@ -418,7 +418,7 @@ export function installScenePlacementTools({
       catch (error) { hud.textContent = error.message; }
       return;
     }
-    if (isText(event.target)) return;
+    if (isTextEntry(event.target)) return;
     if (capturing()) {
       steal(event);
       if (event.key === 'Escape' || event.key === 'Enter') finish(event.key === 'Enter');

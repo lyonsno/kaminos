@@ -1,3 +1,5 @@
+import {isSceneShortcutTarget} from './scene-shortcuts.mjs';
+
 // Viewport visibility is editor state; source enablement and collision remain
 // with their owners. The shared edit ledger owns history for every entry point.
 export function checkedHiddenIds(ids = []) {
@@ -28,7 +30,7 @@ export async function withViewportVisibilityAsync(objects,visible,prepare) {
 }
 export function visibilityShortcut(event,{activeElement,viewport,outliner,hover=false}={}) {
  if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.code!=='KeyH'||event.altKey&&event.shiftKey)return null;
- if([event.target,activeElement].some(node=>node?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')))return null;
+ if(!isSceneShortcutTarget(event.target)||!isSceneShortcutTarget(activeElement))return null;
  const focused=node=>node&&node!==viewport.ownerDocument.body&&(viewport.contains(node)||outliner?.contains(node));
  if(!hover&&!focused(event.target)&&!focused(activeElement))return null;
  return event.altKey?'showAll':event.shiftKey?'hideUnselected':'hideSelected';

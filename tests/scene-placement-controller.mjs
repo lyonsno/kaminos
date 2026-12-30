@@ -109,6 +109,26 @@ test('selected scene object accepts G after sidebar selection leaves neutral pag
  emit(f.document,'keydown',{key:'g'});
  assert.equal(f.tools.state().modal,null,'a focused non-viewport control still owns its keys');
 });
+test('a focused simulation control keeps new placement keys without taking a captured move',()=>{
+ const f=fixture(),button=new Element();
+ f.viewport.contains=()=>false;
+ emit(f.viewport,'pointerenter');
+ f.document.activeElement=button;
+ for(const scope of ['.grid-editor','.particle-live-popup','.particle-coverage-controls']){
+  button.closest=selector=>selector.includes(scope)?button:null;
+  for(const key of ['g','r','s']){
+   emit(f.document,'keydown',{key,target:button});
+   assert.equal(f.tools.state().modal,null,scope);
+  }
+ }
+ f.document.activeElement=f.document.body;
+ emit(f.document,'keydown',{key:'g',target:f.document.body});
+ assert.equal(f.tools.state().modal.operation,'translate');
+ f.document.activeElement=button;
+ for(const key of ['x','2','Enter'])emit(f.document,'keydown',{key,target:button});
+ assert.equal(f.pose.position[0],2);
+ f.tools.edits.undo();assert.equal(f.pose.position[0],0);
+});
 test('transforms and framing wait while another actor holds the viewport camera',()=>{
  let held='The agent sub is taking a picture';
  const f=fixture({viewHeld:()=>held});

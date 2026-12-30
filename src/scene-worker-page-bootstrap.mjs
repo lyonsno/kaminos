@@ -127,7 +127,7 @@ export function mountSceneWorkerPage({document,window,THREE,createControls,insta
   onProgress,onError:error=>report(`Worker scene: ${error.message}`)});
  if(document.getElementById('scene-object-list'))editor=mountSceneWorkerEditor({document,window,page,readPlacement:()=>placement,readCamera:()=>captureSceneWorkerCamera(camera,controls.target),readUi:()=>ui,report});
  waterControls=mountSceneWorkerWaterControls({document,page,readUi:()=>ui,report});
- placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,withView,shortcutTarget:editor?.shortcutTarget,report});
+ placement=installPlacement?.({viewport,camera,controls,page,readUi:()=>ui,frameSelected,withView,report});
  pointerSelection=installSceneWorkerPointerSelection({canvases,page,pick:editor?.pick,unavailable:()=>editor?.pick(null),report});
  const image=createSceneWorkerImageController({page});
  const mesh=createSceneWorkerMeshController({page});

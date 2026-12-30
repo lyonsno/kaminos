@@ -83,6 +83,9 @@ test('visibility shortcuts yield to typing, modifiers, consumed events and outsi
  const state={viewport,activeElement:document.body,hover:true};
  assert.equal(visibilityShortcut({code:'KeyH'},state),'hideSelected');assert.equal(visibilityShortcut({code:'KeyH',shiftKey:true},state),'hideUnselected');assert.equal(visibilityShortcut({code:'KeyH',altKey:true},state),'showAll');
  for(const event of [{code:'KeyH',repeat:true},{code:'KeyH',ctrlKey:true},{code:'KeyH',defaultPrevented:true},{code:'KeyH',target:text},{code:'KeyH',altKey:true,shiftKey:true}])assert.equal(visibilityShortcut(event,state),null);
+ const grid={closest:selector=>selector.includes('.grid-editor')?grid:null};
+ assert.equal(visibilityShortcut({code:'KeyH',target:grid},state),null);
+ assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:grid}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,hover:false}),null);
  assert.equal(visibilityShortcut({code:'KeyH'},{...state,activeElement:inside,hover:false}),'hideSelected');
 });
