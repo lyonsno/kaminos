@@ -31,7 +31,14 @@ function checkStep(remaining,h){
 // Check only the incoming drive, before future commands and articulation.
 // Even a stationary neighbor can set the resolution of the shared world.
 export function checkRestartClock(rows){
- const bodies=rows.map(({shapes,pivot,motor})=>({...contactGeometry(shapes),pivot,motor}));
+ const bodies=[];
+ for(const {shapes,pivot,motor} of rows){
+  if(!shapes.length){
+   if(motor)throw Error('Physical motor requires a body with contact shapes');
+   continue;
+  }
+  bodies.push({...contactGeometry(shapes),pivot,motor});
+ }
  const spacing=spacingFor(bodies);
  for(const {motor,spheres,center,pivot} of bodies){
   if(!motor)continue;

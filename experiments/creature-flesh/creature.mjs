@@ -13,21 +13,33 @@ function embeddingFor(prepared,interpolation){
  return smoothEmbeddings.get(prepared);
 }
 
+function latticePoints(prepared,points){
+ return prepared.positions.map((_,i)=>Array.from(points.subarray(i*3,i*3+3)));
+}
+function torsoCapsules(prepared,points){
+ const {crossSection:c,sections:s}=prepared.construction,m=(c-1)/2;
+ const at=(k,x=m,y=m)=>points[(k*c+x)*c+y],k=Math.floor(s/2),center=at(k);
+ const edge=[at(k,m,0),at(k,m,c-1),at(k,0),at(k,c-1)];
+ const radius=Math.max(...edge.map(p=>Math.hypot(...p.map((v,i)=>v-center[i]))));
+ return [{a:at(1),b:at(s-2),radius}];
+}
+
 // Only the small authored material lattice is evaluated here. No renderer,
 // physical stepping or dense-skin deformation is needed to refuse a bad Open.
 export function validateCreatureFleshPoses(data,poses){
  const prepared=data.fleshPrepared;if(!prepared)return;
  const {channels,bones}=data.manifest,rest=Float32Array.from(prepared.positions.flat()),weights=torsoNodeWeights(prepared,channels),volume=createGpuFleshVolume(prepared);
  const inverse=new Map(bones.map(b=>[b.name,new THREE.Matrix4().set(...b.restMatrix.flat()).invert()]));
- let lastPalette;
+ let lastPalette,targets;
  try{for(const pose of poses){
   const local=new Map(pose.bones.map(b=>[b.name,b])),world=new Map();
   const at=name=>{if(!world.has(name)){const b=local.get(name);if(!b)throw Error('Physical pose differs from the given bone inventory');const m=new THREE.Matrix4().fromArray(b.localMatrix);if(b.parent)m.premultiply(at(b.parent));world.set(name,m);}return world.get(name);};
   const palette=[new THREE.Matrix4().toArray(),...channels.slice(1).map(name=>at(name).clone().multiply(inverse.get(name)).toArray())],points=skinTransport(rest,weights,palette);
-  volume.setTargets(Array.from({length:prepared.positions.length},(_,i)=>Array.from(points.subarray(i*3,i*3+3))));
+  targets=latticePoints(prepared,points);
+  volume.setTargets(targets);
   lastPalette=palette;
  }}finally{volume.dispose();}
- return lastPalette;
+ return {palette:lastPalette,capsules:torsoCapsules(prepared,targets)};
 }
 
 // Open and the live deformer use the same small set of skinned supports.
@@ -67,6 +79,7 @@ export function createCreatureFleshDeformer({enabled=true,interpolation='smooth'
   volume.setEnabled(enabled);
   const nodeRest=Float32Array.from(prepared.positions.flat()),weights=torsoNodeWeights(prepared,args.manifest.channels),C=args.channels;
   const projectMovement=movementProjector(args);
+  const posePoints=matrices=>latticePoints(prepared,skinTransport(nodeRest,weights,matrices));
   let running=false,validated=false,validationStarted=false,error=null,accumulator=0,palette=null,currentRotations=null,lastRotations=null,pending=null,snapshotEpoch=-1,snapshotPose='',poseKey='',offsets=prepared.positions.map(()=>[0,0,0]),disposed=false;
   const boneRest=args.manifest.bones.map(b=>({...b,at:b.restMatrix.slice(0,3).map(r=>r[3]),channel:args.manifest.channels.indexOf(b.name)})),pickRadius=prepared.construction.profile[Math.floor(prepared.construction.sections/2)].radius[0];
   const update=matrices=>{
@@ -88,9 +101,9 @@ export function createCreatureFleshDeformer({enabled=true,interpolation='smooth'
    setRunning(value){if(typeof value!=='boolean')throw Error('Boolean flesh run state required');running=value;},
    setEnabled(value){if(typeof value!=='boolean')throw Error('Boolean flesh response required');enabled=value;volume.setEnabled(value);skin.invalidate();},
    setContacts:contacts=>volume.setCapsules(contacts),
-   contactNodes:(matrices=null)=>{const p=matrices?skinTransport(nodeRest,weights,matrices):null;return (p?prepared.positions.map((_,i)=>Array.from(p.subarray(i*3,i*3+3))):volume.targets()).filter((_,i)=>!prepared.pinned[i]);},
+   contactNodes:(matrices=null)=>{return (matrices?posePoints(matrices):volume.targets()).filter((_,i)=>!prepared.pinned[i]);},
    movementCores(matrices=palette){return projectMovement(matrices);},
-   capsules(matrices=null){const raw=matrices?skinTransport(nodeRest,weights,matrices):null,p=raw?prepared.positions.map((_,i)=>Array.from(raw.subarray(i*3,i*3+3))):volume.targets(),c=prepared.construction.crossSection,s=prepared.construction.sections,m=(c-1)/2,centers=[],radii=[];for(let k=0;k<s;k++){const center=p[(k*c+m)*c+m];centers.push(center);radii.push(Math.max(...[p[(k*c+m)*c],p[(k*c+m)*c+c-1],p[(k*c)*c+m],p[(k*c+c-1)*c+m]].map(q=>Math.hypot(...q.map((v,a)=>v-center[a])))));}return [{a:centers[1],b:centers[s-2],radius:radii[Math.floor(s/2)]}];},
+   capsules(matrices=null){return torsoCapsules(prepared,matrices?posePoints(matrices):volume.targets());},
    snapshot,mirrorKey:()=>volume.read().epoch+':'+poseKey,
    cpuPositions(base){if(volume.read().steps>0&&!current())throw Error('Pause the creature for an exact physical snapshot/export');return addFleshOffsets(base,embedding,offsets);},
    // Selection uses small rig-supported hit shapes, never a dense CPU skin

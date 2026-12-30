@@ -1,4 +1,4 @@
-import {checkLimbAttachmentReach,limbAttachmentGroups,registerLimbAttachmentReach} from './limb-attachment-reach.mjs';
+import {checkLimbAttachmentReach,limbAttachmentGroups,withLimbAttachmentReach,registerLimbAttachmentReach} from './limb-attachment-reach.mjs';
 import {motionDigest,motionText,sessionMotions,skeletonMotionKey} from './motion-collection.mjs';
 import {mountMotionWorkspace} from './motion-workspace.mjs';
 import {createEngagement} from './engagement.mjs';
@@ -217,11 +217,14 @@ function checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody){
   }
  }
  const opening=motion?motion.frame(motion.read().frame):pose;
- const palette=validateCreatureFleshPoses(loaded,[check.frame(0),opening]);
+ const flesh=validateCreatureFleshPoses(loaded,[check.frame(0),opening]);
  if(prepareBody){
   const frame=setup.authoredPlacement().matrixWorld,matrix=frame.clone().multiply(new THREE.Matrix4().fromArray(opening.actorMatrix));
   const scale=new THREE.Vector3().setFromMatrixScale(matrix).x;
-  const shapes=palette?movementProjector(loaded)(palette):[];
+  // The live deformer builds movement cores from the edited binding.
+  // Use its torso when no axial core exists, ahead of the bare rig fallback.
+  const cores=flesh?movementProjector(withLimbAttachmentReach(loaded,recipe.limb_attachment_reach??0))(flesh.palette):[];
+  const shapes=cores.length?cores:flesh?.capsules??[];
   if(!shapes.length){
    const bones=new Map(opening.bones.map(b=>[b.name,b]));
    const world=name=>{
@@ -359,6 +362,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    try{height=groundHeightInPlacement(chosenInputs.grounded_ground_height,authoredTransform());}
    catch(error){actionError=error.message;unsubscribe();player.pause();return false;}
    heldWander?.setGroundHeight(height);
+   if(!wander)actionError=null;
    // A paused room has no future tick to apply the translated foot targets.
    // Present exactly this step, without seeking or taking over the room clock.
    if(wander?.setGroundHeight(height)&&zoneProvider&&placement.parent&&!disposed){
@@ -614,6 +618,12 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   function saveSetup(){
    active();
    const recipe=read().recipe;
+   // Keep unsupported intermediate edits reversible without exporting a
+   // placement that cannot reconstruct its active or suspended journey.
+   checkRecipeInputs(recipe);
+   if(recipe.grounded_walk&&(recipe.wander||recipe.held_wander)){
+    groundHeightInPlacement(recipe.grounded_ground_height,recipe.transform);
+   }
    recipe.motions=structuredClone(choices);
    if(!assigned)return {...recipe,motion_data:chosenInputs.motion_data};
    // Keep the assigned take and its journey together while auditioning a clip.

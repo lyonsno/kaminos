@@ -32,7 +32,7 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  const advanced=el('details'),advancedBody=el('div');advanced.append(el('summary','Deformation & source'),advancedBody);properties.append(advanced);
  const attachment=select('Attachment',[],advancedBody),identity=el('p');identity.className='creature-identity';advancedBody.append(identity);
  const setup=el('details'),setupBody=el('div');setup.append(el('summary','Save / open creature'),setupBody);properties.append(setup,error);
- const saveButton=el('button','Save creature setup');saveButton.type='button';saveButton.onclick=()=>save(read().recipe);setupBody.append(saveButton);
+ const saveButton=el('button','Save creature setup');saveButton.type='button';saveButton.onclick=()=>perform('save',()=>save(read().recipe));setupBody.append(saveButton);
  const fileLabel=el('label','Open creature setup'),file=el('input');file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','Open creature setup');fileLabel.append(file);setupBody.append(fileLabel);
  let disposed=false,lastVariants='',motionKey=JSON.stringify(initial.motions.map(c=>[c.id,c.label]));const requests=new Map(),failures=new Map();
  const perform=async(name,action)=>{if(disposed)return;const current=(requests.get(name)??0)+1;requests.set(name,current);failures.delete(name);try{const pending=action();update();await pending;}catch(e){if(!disposed&&requests.get(name)===current&&name!=='skin')failures.set(name,e.message);}finally{if(!disposed)update();}};

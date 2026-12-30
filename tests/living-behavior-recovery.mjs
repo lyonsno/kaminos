@@ -91,6 +91,76 @@ test('hashed identity-matching but malformed flesh cannot destroy an existing ro
   assert.deepEqual(await entry.read(),before,'Structural refusal disposed the working room');assert.equal(f.scene.children.length,2);
  }finally{await entry?.close();globalThis.fetch=priorFetch;globalThis.Option=priorOption;delete globalThis.__physicalReviewCreate;}
 });
+// Two concentric rings. The outer ring belongs to the moving shoulder
+// only after the author increases attachment reach.
+function restartBody(f,axial=true){
+ const names=['pelvis','spine-lumbar','spine-chest','forelimb-left-shoulder'],rest=[],weights=[];
+ const bones=names.map((name,i)=>{
+  const z=Math.min(i,2)/2;
+  return {name,parent:i?names[i-1]:null,restMatrix:[[1,0,0,0],[0,1,0,0],[0,0,1,z],[0,0,0,1]],tail:axial?[0,0,z+.2]:undefined};
+ });
+ for(let k=0;k<7;k++)for(let a=0;a<8;a++)for(const r of axial?[1,.1]:[.1]){
+  rest.push(r*Math.cos(a*Math.PI/4),r*Math.sin(a*Math.PI/4),k/6);
+  weights.push(0,0,r===1?.55:1,0,r===1?.45:0);
+ }
+ return {manifest:{bones,channels:['fixed',...names],vertices:rest.length/3,triangles:1},
+  rest:Float32Array.from(rest),weights:Float32Array.from(weights),triangles:new Uint32Array([0,1,2]),
+  frame:{canonicalWorldToSourceNormalized:bones[0].restMatrix,bones},source:f.data.source,
+  motion:{frames:3,joints:4,skeleton:{fps:30,jointNames:names,parents:[-1,0,1,2]},
+   positions:[0,1,2].flatMap(i=>bones.flatMap(b=>[0,0,b.restMatrix[2][3]+i*.1])),
+   localRotations:Array.from({length:12},()=>[1,0,0,0]).flat()}};
+}
+for(const axial of [true,false])test('Restart checks the '+(axial?'reach-adjusted supports':'torso capsule without axial spheres')+' before replacement',async t=>{
+ const f=await mountedRoom(t),data=restartBody(f,axial),prepared=prepareTorso(data);
+ prepared.source.caseSha256=data.source.caseSha256;
+ const bytes=JSON.stringify(prepared),setup=structuredClone(f.setup),actor=setup.actors[0];
+ f.deps.loadSources=async input=>input.flesh?data:f.data;
+ setup.encounters={response:'physical'};
+ actor.creature.deformation='gpu';
+ actor.creature.limb_attachment_reach=axial?1:0;
+ actor.creature.flesh={preparations:[{case_sha256:data.source.caseSha256,url:'data:application/json,'+encodeURIComponent(bytes),sha256:createHash('sha256').update(bytes).digest('hex')}]};
+ actor.motor={vx:axial?5e15:7e15,vz:0,yawRate:0,turn:{x:0,z:0,rate:0}};
+ const damaged=structuredClone(setup);
+ actor.motor.vx=.1;
+ await f.open(setup);
+ await f.entry.invoke('advance',{seconds:.08});
+ const root=f.scene.getObjectByName('One');
+ root.scale.y=2;
+ await assert.rejects(async()=>f.entry.invoke('saveSetup'),/uniform/);
+ root.scale.y=1;
+ const prior=await f.entry.invoke('saveSetup'),roots=[...f.scene.children];
+ await assert.rejects(f.open(damaged),/clock resolution/);
+ assert.ok(roots.every(root=>root.parent===f.scene));
+ assert.deepEqual(await f.entry.invoke('saveSetup'),prior);
+});
+test('Reopen a moving actor beside a held preview without a physical body',async t=>{
+ const f=await mountedRoom(t),data=restartBody(f),setup=structuredClone(f.setup);
+ f.deps.loadSources=async input=>input.motion==='moving'?data:f.data;
+ setup.encounters={response:'physical'};
+ const guest=structuredClone(setup.actors[0]);
+ Object.assign(guest,{id:'guest',label:'Guest',active:false,preview:true,places:[]});
+ guest.creature.action='preview';
+ setup.actors[0].creature.motion='moving';
+ setup.actors.push(guest);
+ await f.open(setup);
+ await f.entry.invoke('advance',{seconds:.24});
+ const saved=await f.entry.invoke('saveSetup');
+ assert.ok(saved.actors[0].motor);
+ assert.equal(saved.actors[1].motor,undefined);
+ await f.entry.invoke('advance',{seconds:.08});
+ const expected=await f.entry.invoke('saveSetup');
+ await f.open(saved);
+ await f.entry.invoke('advance',{seconds:.08});
+ assert.deepEqual((await f.entry.invoke('saveSetup')).actors[0].motor,expected.actors[0].motor);
+ saved.actors[1].motor=saved.actors[0].motor;
+ await assert.rejects(f.open(saved),/motor.*contact/i);
+ delete saved.actors[1].motor;
+ guest.creature.motion='moving';
+ guest.creature.transform.scale=[.1,.1,.1];
+ saved.actors[1]=guest;
+ saved.actors[0].motor.vx=5e15;
+ await assert.rejects(f.open(saved),/clock resolution/,'Small stationary participants still constrain the moving neighbour');
+});
 test('valid flesh with an unsupported starting pose cannot destroy the current room',async()=>{
  const f=fixture(),matrix=z=>[[1,0,0,0],[0,1,0,0],[0,0,1,z],[0,0,0,1]],names=['pelvis','spine-lumbar','spine-chest'];
  const bones=names.map((name,i)=>({name,parent:i?names[i-1]:null,restMatrix:matrix(i/2),tail:[0,0,i/2+.2]})),rest=[],weights=[];

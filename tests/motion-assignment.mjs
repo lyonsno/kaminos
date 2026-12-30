@@ -536,16 +536,35 @@ test('An inspector edit can return a tilted walking actor to upright',async()=>{
   const error=()=>room.read().actors[0].state.action.error;
   edits.begin('a');edits.preview({rotation:[Math.PI/18,0,0]});edits.commit();
   assert.match(error(),/upright/);
+  assert.throws(()=>room.operations.saveSetup(),/upright/);
   edits.begin('a');edits.preview({rotation:[0,0,0]});edits.cancel();assert.match(error(),/upright/);
   edits.begin('a');edits.preview({rotation:[0,0,0]});edits.commit();assert.equal(error(),null);
   assert.equal(edits.state().undoCount,2);
   assert.ok(edits.undo());assert.match(error(),/upright/);
+  assert.throws(()=>room.operations.saveSetup(),/upright/);
   assert.ok(edits.redo());assert.equal(error(),null);
   saved=room.operations.saveSetup();
  }finally{await room.dispose();}
  const opened=await reopen(saved);
  try{assert.ok(Math.abs(opened.operations.saveSetup().actors[0].creature.transform.position[1]-1.2)<1e-10);}
  finally{await opened.dispose();}
+});
+
+test('A held grounded step also needs an upright placement to save',async()=>{
+ const {room,scene}=await groundedRoom();
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.setPreview({id:'a',preview:true});
+  const root=scene.getObjectByName('A');
+  root.rotation.x=Math.PI/18;
+  assert.match(room.read().actors[0].state.action.error,/upright/);
+  root.rotation.x=0;
+  assert.equal(room.read().actors[0].state.action.error,null);
+  root.rotation.x=Math.PI/18;
+  assert.throws(()=>room.operations.saveSetup(),/upright/);
+  root.rotation.x=0;
+  assert.ok(room.operations.saveSetup().actors[0].creature.held_wander);
+ }finally{await room.dispose();}
 });
 
 test('The inspector distinguishes grounded height from the height saved for preview',async()=>{
@@ -561,7 +580,7 @@ test('The inspector distinguishes grounded height from the height saved for prev
   await room.operations.setPreview({id:'a',preview:false});
   await room.operations.advance({seconds:.2});
   const read=()=>room.read().actors[0];
-  panel=mountCreatureProperties({document:doc,read:()=>read().state,behaviorContext:{read:()=>({...read(),zones:[]})}});
+  panel=mountCreatureProperties({document:doc,read:()=>read().state,save:()=>room.operations.saveSetup(),behaviorContext:{read:()=>({...read(),zones:[]})}});
   const nodes=n=>[n,...n.children.flatMap(nodes)];
   const note=nodes(panel.properties).find(n=>n['aria-label']==='Grounded placement');
   assert.ok(note&&!note.hidden);
@@ -570,7 +589,12 @@ test('The inspector distinguishes grounded height from the height saved for prev
   panel.update();
   assert.ok(note.textContent.includes('1.45'));
   scene.getObjectByName('A').rotation.x=.1;panel.update();assert.equal(note.hidden,true);
+  const save=nodes(panel.properties).find(n=>n.textContent==='Save creature setup');
+  const alert=nodes(panel.properties).find(n=>n['aria-label']==='Creature setup error');
+  await save.onclick();
   scene.getObjectByName('A').rotation.x=0;panel.update();assert.equal(note.hidden,false);
+  assert.match(alert.textContent,/upright/);
+  await save.onclick();assert.equal(alert.textContent,'');
   await room.operations.setPreview({id:'a',preview:true});
   panel.update();
   assert.equal(note.hidden,true);
