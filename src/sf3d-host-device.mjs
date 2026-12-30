@@ -4,7 +4,7 @@ export const sharedGpuBufferRequirements = Object.freeze({
   maxBufferSize: 3 * 96 * 96 * 2 * 4096 * 4,
   maxStorageBufferBindingSize: 3 * 96 * 96 * 2 * 4096 * 4,
 });
-export const SF3D_PRODUCER_COMMIT = 'd37498a215b5656dd94c47cb548714e412403eff';
+export const SF3D_PRODUCER_COMMIT = '32e4f81aaa2f185bc2a4f9ee48efe5ce1acc32c0';
 
 export function judgeSf3dSmoke(result, {expectedScene = null, expectedReopen = null} = {}) {
   const errors = [];
