@@ -1,5 +1,5 @@
-source: lyonsno/sf3d-webgpu d37498a215b5656dd94c47cb548714e412403eff
+source: lyonsno/sf3d-webgpu 32e4f81aaa2f185bc2a4f9ee48efe5ce1acc32c0
 build: npm ci; npx vite build -c vite.lib.config.js; vite 6.4.3; @kaminos/webgpu-inference-kit 0.1.61
-sf3d-producer.js sha256: d00861ad61035417ef6eee76c33fe84ffa2c45f3faa9cf64dda18fa75cb6ce95
+sf3d-producer.js sha256: a10ed500aeb00c6629dd5ff4a2e18710dcea20e4f41f0d314ecef09abc728b4c
 Runtime commit identity is supplied explicitly by sf3d-host-device.mjs; the generic library build default is dev.
 Code and five generated workers only. weights.bin and tets/ are separately mounted, not included in this source copy.

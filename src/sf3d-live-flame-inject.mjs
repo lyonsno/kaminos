@@ -44,7 +44,8 @@ export function snapshotSf3dHostMemory(device) {
     {authority: 'unverified', budget: null, meaning: 'device was not acquired through the composition ledger'};
 }
 
-const CANONICAL_DEMO_CHAIR_GLB_SHA256 = 'e1f70de3407df24d571bf68f70fac2b59373bdd948075a2387f1834e4faff8b7';
+// Single-submit reference for the current foreground-framed demo chair.
+const CANONICAL_DEMO_CHAIR_GLB_SHA256 = 'd4aa21fe836328493c562dde4dfb96d995176f3284422348c21d67079fbf5557';
 const WEIGHTS_URL = './lib/sf3d/weights.bin';
 const IMAGE_URL = './fixtures/sf3d-demo-chair.png';
 
@@ -190,12 +191,21 @@ async function runSf3d(producer, image, host, prototype) {
     const canonical = glbSha256 === CANONICAL_DEMO_CHAIR_GLB_SHA256;
     const duties = ['dinov2-tokenizer', 'two-stream-backbone', 'post-processor', 'texture-bake']
       .map(k => result.cooperativeReports?.[k]?.submittedGpuDutyCount ?? '?');
+    const backbone = result.cooperativeReports?.['two-stream-backbone'];
+    const telemetry = backbone?.adapterTelemetry;
     const gaps = summarizeGaps(state.inferenceGaps);
     const output = {
       runId, wallMs, glbSha256, canonical, glbBytes: result.glb.byteLength,
       numVertices: result.numVertices, numFaces: result.numFaces,
       duties: { 'dinov2-tokenizer': duties[0], 'two-stream-backbone': duties[1], 'post-processor': duties[2], 'texture-bake': duties[3] },
       cooperativeStatuses: Object.fromEntries(Object.entries(result.cooperativeReports || {}).map(([k, r]) => [k, r.status])),
+      dinoKitVersion: result.cooperativeReports?.['dinov2-tokenizer']?.kitVersion ?? null,
+      backboneSchedule: {
+        linearRowsPerDuty: telemetry?.linearRowsPerDuty ?? null,
+        queueCompletionAuthority: backbone?.queueCompletionAuthority ?? null,
+        fences: telemetry?.queueFences?.length ?? null,
+        yields: telemetry?.browserYields?.length ?? null,
+      },
       offloads: result.offloads,
       identity: result.identity,
       receiptValidation: result.receiptValidation,
