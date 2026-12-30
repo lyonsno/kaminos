@@ -21,21 +21,23 @@ export function padReportIds({vendorId,productName,collections}) {
   return allowedIds.filter(id => ids.has(id) && !other.has(id));
 }
 
-export async function openPad(hid, focused, onSelected = () => {}) {
-  const selected = await hid.requestDevice({filters:[touchpad]});
+export async function openPad(hid, focused, onSelected = () => {}, paired) {
+  const selected = paired ? [paired] : await hid.requestDevice({filters:[touchpad]});
   if (!selected.length) throw new Error('No trackpad selected.');
   const device = selected.find(d => padReportIds(d).some(id=>id!==0x3f)) ??
     selected.find(d => padReportIds(d).length);
   if (!device) throw new Error('Chrome exposed no supported Apple touchpad reports.');
-  if (!focused()) throw new Error('Return focus to this tab and connect again.');
   const ids = padReportIds(device);
+  // Chrome can resolve the chooser while it still owns focus. Keep the
+  // grant so a focused button press can start without reopening the chooser.
   onSelected(device, ids);
+  if (!focused()) return {device, ids, opened:false};
   await device.open();
   if (!focused()) {
     await device.close();
-    throw new Error('Capture stopped on loss of focus.');
+    return {device, ids, opened:false};
   }
-  return {device, ids};
+  return {device, ids, opened:true};
 }
 
 // Candidate framing only. AsahiLinux/linux, drivers/hid/hid-magicmouse.c,

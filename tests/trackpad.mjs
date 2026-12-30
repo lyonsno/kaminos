@@ -74,14 +74,36 @@ test('opening honours chooser cancellation, delayed completion and sibling inter
   const device={...pad,async open(){events.push('open')},async close(){events.push('close')}};
   const hid={requestDevice:async options=>{events.push(options.filters);return [keyboard,device]}};
   await assert.rejects(scope.openPad({requestDevice:async()=>[]},()=>true),/selected/i);
-  await assert.rejects(scope.openPad(hid,()=>false),/focus/i);
-  assert.deepEqual(events,[[{usagePage:13,usage:5}]]);
   const session=await scope.openPad(hid,()=>true);
   assert.equal(session.device,device);
-  assert.equal(events.at(-1),'open');
+  assert.deepEqual(events,[[{usagePage:13,usage:5}],'open']);
   const delayed={...device, async open(){events.push('pending')}};
-  await assert.rejects(scope.openPad({requestDevice:async()=>[delayed]},()=>events.at(-1)!=='pending'),/focus/i);
+  const interrupted=await scope.openPad({requestDevice:async()=>[delayed]},()=>events.at(-1)!=='pending');
+  assert.equal(interrupted.opened,false);
   assert.equal(events.at(-1),'close');
+});
+
+test('chooser returns before tab focus, then a focused start opens that pad without another chooser',async()=>{
+  const events=[];
+  const device={...pad,async open(){events.push('open')}};
+  const hid={requestDevice:async()=>{events.push('picker');return [keyboard,device]}};
+  const pending=await scope.openPad(hid,()=>false);
+  assert.equal(pending.device,device);
+  assert.equal(pending.opened,false);
+  assert.deepEqual(events,['picker']);
+  const live=await scope.openPad(hid,()=>true,undefined,pending.device);
+  assert.equal(live.opened,true);
+  assert.equal(live.device,device);
+  assert.deepEqual(live.ids,[63,68]);
+  assert.deepEqual(events,['picker','open']);
+});
+
+test('a remembered device still needs to pass the trackpad filter',async()=>{
+  let opened=false;
+  const other={...keyboard,async open(){opened=true}};
+  const hid={requestDevice:async()=>[{...pad,async open(){opened=true}}]};
+  await assert.rejects(scope.openPad(hid,()=>true,undefined,other),/supported Apple touchpad/);
+  assert.equal(opened,false);
 });
 
 test('contact proximity survives reordered records while new touches receive a fresh label',()=>{

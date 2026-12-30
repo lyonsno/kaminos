@@ -1,4 +1,4 @@
-import {padBounds, quietMs, openPad, decodePad, followContacts, exportTrace, importTrace, toHex} from './trackpad-reports.mjs';
+import {padBounds, quietMs, padReportIds, openPad, decodePad, followContacts, exportTrace, importTrace, toHex} from './trackpad-reports.mjs';
 
 const $ = id => document.getElementById(id);
 const hex = n => '0x'+n.toString(16).padStart(2,'0');
@@ -22,7 +22,7 @@ function state(label, kind, message) {
 function buttons() {
   const busy=mode==='opening' || mode==='loading' || mode==='closing';
   $('connect').disabled=busy || !navigator.hid;
-  $('connect').textContent=mode==='live' ? 'Stop capture' : 'Connect trackpad';
+  $('connect').textContent=mode==='live' ? 'Stop capture' : selected ? 'Start capture' : 'Connect trackpad';
   $('forget').hidden=busy || mode==='live' || !selected?.forget;
   $('load').disabled=busy || mode==='live';
   $('save').disabled=!frames.length;
@@ -178,16 +178,20 @@ function draw() {
   }
   $('count').textContent=valid&&!stale ? count+(count===1 ? ' contact' : ' contacts') : '— contacts';
   $('rest').hidden=!!count;
-  $('prompt').textContent=!index ? live ? 'Touch the pad' : 'Waiting for a trackpad'
-    : stale ? 'Input quiet' : valid ? 'No active fingers' : 'Contact layout unresolved';
-  $('hint').textContent=!index ? live ? 'Waiting for the first report' : 'Connect above or open a saved trace'
-    : stale ? 'Last positions hidden' : valid ? 'No active contacts in this frame' : 'Inspect the raw reports below';
+  if (!index) {
+    $('prompt').textContent=live ? 'Touch the pad' : selected ? 'Trackpad selected' : 'Waiting for a trackpad';
+    $('hint').textContent=live ? 'Waiting for the first report' : selected ? 'Click Start capture above' : 'Connect above or open a saved trace';
+  } else {
+    $('prompt').textContent=stale ? 'Input quiet' : valid ? 'No active fingers' : 'Contact layout unresolved';
+    $('hint').textContent=stale ? 'Last positions hidden' : valid ? 'No active contacts in this frame' : 'Inspect the raw reports below';
+  }
   $('last').textContent=index ? (live ? 'Capture' : 'Frame')+' · '+(clock/1000).toFixed(2)+' s' : 'No samples';
   $('now').textContent=live || !index ? 'Now' : 'Frame';
   $('source').textContent=valid&&!stale ? 'Candidate layout' : index ? 'No current sample' : 'No data';
   $('empty').hidden=!!count;
   $('total').textContent=index.toLocaleString()+(live || !index ? ' received' : ' / '+frames.length.toLocaleString());
-  $('device').textContent=metadata ? metadata.productName+' · Offered '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
+  $('device').textContent=live || frames.length ? metadata.productName+' · Offered '+metadata.ids.map(hex).join(' / ')
+    : selected ? selected.productName+' · Capture off' : 'WebHID · No device selected';
   $('packets').textContent=Array.from(counts,([id,r])=>
     hex(id)+' · '+r.n.toLocaleString()+(r.n===1 ? ' report · ' : ' reports · ')+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
   $('details').hidden=!index;
@@ -260,18 +264,29 @@ async function stop(reason) {
 }
 
 let opening;
+function paired() {
+  state('Paired','','Trackpad selected. Click Start capture in this tab.'+
+    (frames.length ? ' Save the previous recording first to keep it.' : ''));
+}
+
 $('connect').onclick=async()=>{
   if (mode==='live') return stop('Capture stopped.');
   if (mode==='playing') replay();
   const ticket=++generation;
   mode='opening';
   buttons();
-  state('Connecting','','Choose Apple Internal Keyboard / Trackpad in Chrome.');
+  if (!selected) state('Connecting','','Choose Apple Internal Keyboard / Trackpad in Chrome.');
   try {
-    const {device,ids}=await openPad(navigator.hid,()=>generation===ticket && onscreen(),d=>{
+    const {device,ids,opened}=await openPad(navigator.hid,()=>generation===ticket && onscreen(),d=>{
       opening=selected=d;
       state('Opening','','Trackpad selected. Waiting for Chrome to open it.');
-    });
+    },selected);
+    if (!opened) {
+      mode='stopped';
+      if (selected) paired();
+      else state('Disconnected','warning','The trackpad disconnected before capture started.');
+      return;
+    }
     reset();
     current=device;
     frames=[];
@@ -283,22 +298,31 @@ $('connect').onclick=async()=>{
     tick();
   } catch (e) {
     mode='stopped';
-    state('Disconnected','warning',e.message+(frames.length ? ' Previous recording retained.' : ''));
+    state(opening && selected ? 'Open failed' : 'Disconnected','warning',
+      (opening ? e.name+' · ' : '')+e.message+(frames.length ? ' Previous recording retained.' : ''));
   } finally {
     opening=undefined;
     buttons();
+    if (mode!=='live') draw();
   }
 };
-function loseFocus() {
-  if (opening) generation++;
+function loseFocus(event) {
+  // The picker itself can blur the window. Leaving the page also cancels
+  // a request that is still waiting for the chooser's result.
+  if (opening || event.type!=='blur') generation++;
   stop('Capture stopped when the page lost focus.');
 }
 window.addEventListener('blur',loseFocus);
 window.addEventListener('pagehide',loseFocus);
-document.addEventListener('visibilitychange',()=>{if (document.hidden) loseFocus()});
+document.addEventListener('visibilitychange',e=>{if (document.hidden) loseFocus(e)});
 navigator.hid?.addEventListener('disconnect',e=>{
+  if (e.device!==selected) return;
+  selected=undefined;
   if (e.device===opening) generation++;
   if (e.device===current) stop('Trackpad disconnected.');
+  else if (mode==='idle' || mode==='stopped') state('Disconnected','warning','Trackpad disconnected.');
+  buttons();
+  draw();
 });
 
 $('forget').onclick=async()=>{
@@ -314,6 +338,7 @@ $('forget').onclick=async()=>{
   } finally {
     mode='stopped';
     buttons();
+    draw();
   }
 };
 $('save').onclick=()=>{
@@ -345,8 +370,25 @@ $('file').onchange=async()=>{
   }
 };
 
+async function restorePairing() {
+  if (!navigator.hid?.getDevices) return;
+  // Discover permission only. Never start a recording on load or focus.
+  let devices;
+  try { devices=await navigator.hid.getDevices(); }
+  catch { return; } // The explicit chooser remains available.
+  if (mode!=='idle') return;
+  const pads=devices.filter(d=>padReportIds(d).length);
+  if (pads.length!==1) return;
+  selected=pads[0];
+  paired();
+  buttons();
+  draw();
+}
 if (!navigator.hid) state('WebHID unavailable','warning','Use Chrome on this Mac over localhost to connect. You can still open a saved trace.');
-else state('Disconnected','','Connect and choose Apple Internal Keyboard / Trackpad. Then touch the pad with two fingers.');
+else {
+  state('Disconnected','','Connect and choose Apple Internal Keyboard / Trackpad. Then touch the pad with two fingers.');
+  restorePairing();
+}
 window.addEventListener('resize',draw);
 buttons();
 draw();
