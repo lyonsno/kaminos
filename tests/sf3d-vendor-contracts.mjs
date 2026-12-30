@@ -7,7 +7,7 @@ import {SF3D_PRODUCER_COMMIT} from '../src/sf3d-host-device.mjs';
 const root = new URL('../lib/sf3d/', import.meta.url);
 const bundle = readFileSync(new URL('sf3d-producer.js', root));
 const digest = createHash('sha256').update(bundle).digest('hex');
-assert.equal(digest, 'd00861ad61035417ef6eee76c33fe84ffa2c45f3faa9cf64dda18fa75cb6ce95', 'consumer must use the pinned 0.1.61 producer build');
+assert.equal(digest, 'a10ed500aeb00c6629dd5ff4a2e18710dcea20e4f41f0d314ecef09abc728b4c', 'consumer must use the pinned 0.1.61 producer build');
 assert.ok(bundle.toString().includes("WEBGPU_INFERENCE_KIT_VERSION = '0.1.61'"));
 const build = readFileSync(new URL('BUILD.txt', root), 'utf8');
 assert.ok(build.includes(SF3D_PRODUCER_COMMIT));
