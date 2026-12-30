@@ -1,7 +1,8 @@
 import { Box3, Vector3 } from '../lib/three.core.js';
 import { checkedPose, whenSceneHistoryAvailable } from './scene-edit-session.mjs';
 import { assemblySelection } from './scene-assembly.mjs';
-import { moveGroupMembers } from './scene-group.mjs';
+import { GroupShearError, moveGroupMembers } from './scene-group.mjs';
+import { sceneObjectTransformState } from './scene-object-state.mjs';
 
 export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
   if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string'||!id))throw Error('Selection requires scene IDs');
@@ -41,12 +42,29 @@ export function retireSceneMember(scene,edits,member) {
     selection.ids=retarget(selection.ids);
     if(selection.activeId===id)selection.activeId=successor??selection.ids.at(-1)??null;
   }
-  function keepMembers(pose){
-    if(successor&&Object.hasOwn(pose.members,id))pose.members[successor]=pose.members[id];
-    delete pose.members[id];
-    return Object.keys(pose.members).length>0;
+  // A group move survives Open, but its old absolute placement belongs to
+  // the outgoing body. Walk both stacks outward from the incoming placement.
+  const incoming=successor&&sceneObjectTransformState(scene.find(successor).object);
+  const placement={before:incoming,after:incoming};
+  function keepMembers([before,after,historyBefore,historyAfter],step){
+    if(!Object.hasOwn(before.members,id))return true;
+    if(successor){
+      const undo=step==='before',from=undo?after:before,to=undo?before:after;
+      const origin=placement[step];
+      try{
+        placement[step]=moveGroupMembers(from,to,{member:origin}).member;
+      }catch(error){
+        // A new orientation may not admit an old nonuniform scale. Keep
+        // this member in place for that step. Its peers can still replay.
+        if(!(error instanceof GroupShearError))throw error;
+      }
+      before.members[successor]=historyBefore.members[successor]=undo?placement[step]:origin;
+      after.members[successor]=historyAfter.members[successor]=undo?origin:placement[step];
+    }
+    for(const pose of [before,after,historyBefore,historyAfter])delete pose.members[id];
+    return Object.keys(before.members).length>0;
   }
-  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory(entry=>{
+  whenSceneHistoryAvailable(edits,()=>edits.reviseHistory((entry,step)=>{
     if(entry.id===id)return null;
     const snapshots=[entry.before,entry.after,entry.historyBefore,entry.historyAfter];
     if(entry.id==='@scene-selection'){
@@ -79,15 +97,15 @@ export function retireSceneMember(scene,edits,member) {
     }else if(entry.id==='@selection-transform'){
       // Preserve the original frame and the absolute poses on both sides.
       // Recomputing a pivot from the survivors would change the authored move.
-      for(const {roots} of snapshots){
-        delete roots[id];
-        for(const [root,pose] of Object.entries(roots)){
-          if(root.startsWith('@group:')&&!keepMembers(pose))delete roots[root];
+      for(const {roots} of snapshots)delete roots[id];
+      for(const root of Object.keys(entry.before.roots)){
+        if(root.startsWith('@group:')&&!keepMembers(snapshots.map(v=>v.roots[root]),step)){
+          for(const {roots} of snapshots)delete roots[root];
         }
-        if(!Object.keys(roots).length)return null;
       }
+      if(!Object.keys(entry.before.roots).length)return null;
     }else if(entry.id.startsWith('@group:')||entry.id.startsWith('@assembly:')){
-      if(!snapshots.every(keepMembers))return null;
+      if(!keepMembers(snapshots,step))return null;
     }
     return entry;
   }));
