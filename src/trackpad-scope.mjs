@@ -14,6 +14,7 @@ const strength = p => p/(p+64);
 let mode='idle', current, selected, metadata, anchor, clock=0, index=0, animation;
 let frames=[], recent=[], points=[], serial=0, last, valid, generation=0;
 const counts = new Map(), headers = new Map();
+const choices = new Set();
 
 function state(label, kind, message) {
   if ($('state').textContent===label && $('message').textContent===message) return;
@@ -24,7 +25,8 @@ function state(label, kind, message) {
 function buttons() {
   const busy=mode==='opening' || mode==='loading' || mode==='closing';
   $('connect').disabled=busy || !navigator.hid;
-  $('connect').textContent=mode==='live' ? 'Stop capture' : selected ? 'Start capture' : 'Connect trackpad';
+  $('connect').textContent=mode==='live' ? 'Stop capture' : selected ? 'Start capture' :
+    choices.size ? 'Choose trackpad' : 'Connect trackpad';
   $('forget').hidden=busy || mode==='live' || !selected?.forget;
   $('choose').hidden=busy || mode==='live' || !selected;
   $('load').disabled=busy || mode==='live';
@@ -187,6 +189,9 @@ function draw() {
   if (rawOnly) {
     $('prompt').textContent=!live && frames.length ? 'Recorded status reports' : 'Status reports only';
     $('hint').textContent=index ? 'Inspect the raw reports below' : live ? 'Waiting for the first report' : 'Choose another entry to look for contacts';
+  } else if (!index && choices.size) {
+    $('prompt').textContent='Multiple paired entries';
+    $('hint').textContent='Choose a trackpad above';
   } else if (!index) {
     $('prompt').textContent=live ? 'Touch the pad' : selected ? 'Trackpad selected' : 'Waiting for a trackpad';
     $('hint').textContent=live ? 'Waiting for the first report' : selected ? 'Click Start capture above' : 'Connect above or open a saved trace';
@@ -274,11 +279,15 @@ async function stop(reason) {
 }
 
 let opening;
-function paired() {
+function paired(prefix='') {
+  if (!selected) {
+    state('Paired','',prefix+'Chrome remembers multiple trackpad entries. Choose one to start capture.');
+    return;
+  }
   const rawOnly=statusOnly(padReportIds(selected));
   const message=rawOnly ? 'This entry offers only 0x3f to the scope. Choose another to look for finger data, or start a raw capture.' :
     'Trackpad selected. Click Start capture in this tab.';
-  state('Paired',rawOnly ? 'warning' : '',message+(frames.length ? ' Save the previous recording first to keep it.' : ''));
+  state('Paired',rawOnly ? 'warning' : '',prefix+message+(frames.length ? ' Save the previous recording first to keep it.' : ''));
 }
 
 $('choose').onclick=async()=>{
@@ -290,7 +299,8 @@ $('choose').onclick=async()=>{
     selected=await choosePad(navigator.hid);
     paired();
   } catch (e) {
-    state(selected ? 'Paired' : 'Disconnected','warning',e.message+(selected ? ' Previous selection retained.' : ''));
+    if (selected) paired(e.message+' Previous selection retained. ');
+    else state('Disconnected','warning',e.message);
   } finally {
     mode='stopped';
     buttons();
@@ -307,6 +317,7 @@ $('connect').onclick=async()=>{
   if (!selected) state('Connecting','','Choose Apple Internal Keyboard / Trackpad in Chrome.');
   try {
     const {device,ids,opened}=await openPad(navigator.hid,()=>generation===ticket && onscreen(),d=>{
+      choices.clear();
       opening=selected=d;
       state('Opening','','Trackpad selected. Waiting for Chrome to open it.');
     },selected);
@@ -327,7 +338,8 @@ $('connect').onclick=async()=>{
     tick();
   } catch (e) {
     mode='stopped';
-    state(opening && selected ? 'Open failed' : 'Disconnected','warning',
+    if (choices.size) paired(e.message+' ');
+    else state(opening && selected ? 'Open failed' : 'Disconnected','warning',
       (opening ? e.name+' · ' : '')+e.message+(frames.length ? ' Previous recording retained.' : ''));
   } finally {
     opening=undefined;
@@ -345,6 +357,16 @@ window.addEventListener('blur',loseFocus);
 window.addEventListener('pagehide',loseFocus);
 document.addEventListener('visibilitychange',e=>{if (document.hidden) loseFocus(e)});
 navigator.hid?.addEventListener('disconnect',e=>{
+  if (choices.delete(e.device)) {
+    if (choices.size===1) {
+      [selected]=choices;
+      choices.clear();
+    }
+    if (mode==='idle' || mode==='stopped') paired();
+    buttons();
+    draw();
+    return;
+  }
   if (e.device!==selected) return;
   selected=undefined;
   if (e.device===opening) generation++;
@@ -407,8 +429,9 @@ async function restorePairing() {
   catch { return; } // The explicit chooser remains available.
   if (mode!=='idle') return;
   const pads=devices.filter(d=>padReportIds(d).length);
-  if (pads.length!==1) return;
-  selected=pads[0];
+  if (!pads.length) return;
+  if (pads.length===1) selected=pads[0];
+  else for (const pad of pads) choices.add(pad);
   paired();
   buttons();
   draw();

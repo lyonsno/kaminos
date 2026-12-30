@@ -23,7 +23,7 @@ export function padReportIds({vendorId,productName,collections}) {
 
 export async function choosePad(hid) {
   const selected = await hid.requestDevice({filters:[touchpad]});
-  if (!selected.length) throw new Error('No trackpad selected.');
+  if (!selected.length) throw new Error('No new trackpad selected.');
   const device = selected.find(d => padReportIds(d).some(id=>id!==0x3f)) ??
     selected.find(d => padReportIds(d).length);
   if (!device) throw new Error('Chrome exposed no supported Apple touchpad reports.');
