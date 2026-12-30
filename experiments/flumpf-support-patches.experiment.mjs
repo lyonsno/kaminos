@@ -48,7 +48,7 @@ export default {
     const packing=shoes && inputs.packing===true;
     let comparison,preparePacking,transferButton,pressButton;
     const crossings = inputs.fixture === 'crossings' || shoes;
-    let study, shoeAPI, selected, compared, comparisonMode='drag';
+    let study, shoeAPI, selected, compared, crossAfterSettling, comparisonMode='drag';
     if (shoes) {
       try {
         if (packing) ({preparePacking}=await import('./flumpf-packing-fixture.mjs'));
@@ -147,7 +147,8 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard});
+    const workedFloor=shoes && !packing && inputs.workedFloor!==false;
+    const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard,workedFloor});
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
     let flakes = null, flakeCapacity = 0;
@@ -160,7 +161,7 @@ export default {
     }
     let field = makeField();
     function prepareBeds() {
-      shoeAPI.prepareShoes(field,study,selected,packing ? 'packing' : comparisonMode);
+      crossAfterSettling=shoeAPI.prepareShoes(field,study,selected,packing ? 'packing' : comparisonMode);
       if (packing) comparison=preparePacking(field,study.tools[0].map);
       compared=selected;
     }
@@ -191,11 +192,11 @@ export default {
       fixtureId: fixtureAsset.id, toolId: selected?.handle?.id ?? toolAsset?.id ?? null, tool: selected?.pose.position ?? last.slice(), fallout,
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
-      settling: field.active(), ...field.settlement(),
+      settling: field.active() || !!crossAfterSettling, ...field.settlement(),
       ...(yard && {packetCm3,meshGrate:field.footprints[grateIndex].kind==='casting',
         gratePatches:field.footprints[grateIndex].count,grateCm3:grateCm3()}),
       ...(packing && {packing:comparison.read()}),
-      ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
+      ...(shoes && {workedFloor,selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
         timberVolume:field.footprints[0].occupied().reduce((v,c)=>v+c.thickness*field.footprints[0].cellArea(c),0)}),
       ...(crossings && !shoes && {crossings:readCrossings(field)}),
@@ -235,7 +236,10 @@ export default {
         if (transferButton) transferButton.disabled=stage!=='prepared';
         if (pressButton) pressButton.disabled=stage!=='transferred'||field.active();
       } else if (status && shoes) {
-        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : (comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right');
+        const prepared=comparisonMode==='cross'
+          ? compared.label+(crossAfterSettling ? ' · settling before the second pass' : ' · one pass on left, crossed on right')
+          : comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right';
+        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : prepared;
       } else if(status && yard) {
         const volume=grateCm3();
         const amount=volume>0 && volume<.05 ? '<0.1' : volume.toFixed(1);
@@ -284,6 +288,7 @@ export default {
         if (!result) continue;
         moved=true;
         if (result.removed>0 || result.compacted>0) {
+          crossAfterSettling=null;
           lastScrape=result;
           record({kind:'flumpf.shoeScrape',phase:'applied',effective:result});
         }
@@ -327,6 +332,10 @@ export default {
         }
       }
       field.advance(dt);
+      if(crossAfterSettling && !field.active()){
+        crossAfterSettling();
+        crossAfterSettling=null;
+      }
     };
 
     const shoeOverview=shoes ? {position:[0,base+3.3,2.5],target:[0,base+.02,0]} : null;
@@ -343,7 +352,7 @@ export default {
       redraw();
       session.onFrame(({deltaSeconds}) => {
         const moved = shoes ? moveShoes() : !yard && applyMove(position());
-        if (!fallout && !field.active()) {
+        if (!fallout && !field.active() && !crossAfterSettling) {
           if (moved) redraw();
           elapsed = 0;
           return;
@@ -480,7 +489,7 @@ export default {
         return read();
       },
       reset(mode) {
-        comparisonMode=mode==='turn' || mode==='press' ? mode : 'drag';
+        comparisonMode=shoes && !packing && mode==='cross' ? 'cross' : mode==='turn' || mode==='press' ? mode : 'drag';
         fallout = yard;
         emissionTick = elapsed = 0;
         last = [...start];
@@ -571,7 +580,7 @@ export default {
             transferButton=button('Transfer equal samples',()=>invoke('transferSamples'));
             pressButton=button('Press both deposits',()=>invoke('pressDeposits'));
             root.append(label,preview,transferButton,pressButton,button('Reset packing beds',()=>invoke('reset')));
-          } else root.append(label,preview,button('Compare on fresh beds',()=>invoke('reset')),button('Compare presses',()=>invoke('reset','press')),button('Compare press and turn',()=>invoke('reset','turn')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
+          } else root.append(label,preview,button('Compare on fresh beds',()=>invoke('reset')),button('Compare presses',()=>invoke('reset','press')),button('Compare crossed scrapes',()=>invoke('reset','cross')),button('Compare press and turn',()=>invoke('reset','turn')),button('Scrape raised timber',()=>invoke('scrapeTimber')));
         }
         if (crossings && !packing) {
           const label = document.createElement('label');

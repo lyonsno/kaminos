@@ -125,6 +125,17 @@ export function prepareShoes(field,study,selected,mode='drag') {
     const x=receiver.minX+(i+.5)*receiver.pitch,z=receiver.minZ+(j+.5)*receiver.pitch;
     if (field.footprints[0].locate(x,z)) field.depositColumn(x,z,.012*receiver.pitch**2,study.bounds.max.y+.1);
   }
+  if(mode==='cross'){
+    const map=selected.map;
+    function stroke(x,yaw){
+      const dx=.32*Math.sin(yaw),dz=.32*Math.cos(yaw);
+      const from=[x-dx,.037,-dz],to=[x+dx,.037,dz];
+      field.sweep(from,to,map.radius,shoeSweep(map,from,to,yaw));
+    }
+    const angle=Math.PI/6;
+    for(const x of [-.64,.64])stroke(x,angle);
+    return ()=>stroke(.64,angle+Math.PI/2);
+  }
   if(mode==='turn') {
     // The same shoe presses on the left and changes heading on the right.
     // A shallow stroke keeps the working layer exposed when the lips settle.

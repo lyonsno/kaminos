@@ -1,0 +1,274 @@
+// kaminos-test: node
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {receivingSurface} from '../experiments/flumpf-kiln-fixture.mjs';
+import {yardGrateSurface} from '../experiments/flumpf-grate-support.mjs';
+import {Box3,BoxGeometry,Mesh} from '../lib/three.core.js';
+import {createFlumpf} from '../ash/support-patches.mjs';
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
+import {createFacetInspection} from '../ash/facet-response.mjs';
+
+function bed(){
+  const f=createFlumpf({rail:null,floorHistory:true});
+  assert.equal(f.pitch,.02);
+  f.add('floor',.32,.32,.04*f.tileSize**2,0);
+  return f;
+}
+
+function lift(earlier=false){
+  const f=bed();
+  if(typeof earlier==='number'){
+    // A narrow skimming pass works either half of a donor. Mass, velocity
+    // and impact point of the subsequent sideways cut are identical.
+    const shoe=bakeUnderside(new Mesh(new BoxGeometry(.022,.024,.008).translate(0,.012,0)));
+    const a=[.26,.04,earlier],b=[.38,.04,earlier];
+    f.sweep(a,b,shoe.radius,shoeSweep(shoe,a,b,0));
+    assert.equal(f.parcels.length,0);
+  }else if(earlier)for(let j=10;j<22;j++)for(let i=14;i<18;i++){
+    f.floorHistory.record((i+.5)*f.pitch,(j+.5)*f.pitch,.04,Math.SQRT1_2,Math.SQRT1_2,1);
+  }
+  const pad=bakeUnderside(new Mesh(new BoxGeometry(.03,.03,.036).translate(0,.015,0)));
+  const a=[.32,.034,.24], b=[.32,.034,.40];
+  f.sweep(a,b,pad.radius,shoeSweep(pad,a,b,0));
+  const p=f.parcels.find(q=>q.vx>0 && q.z>.30 && q.z<.32);
+  assert.ok(p && p.volume>0);
+  return p;
+}
+
+function atlas(f){
+  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95},undefined,true,createFacetInspection());
+  try{
+    floor.update(f,new Map(),true);
+    const {data,width}=floor.get('0,0').map.image;
+    assert.equal(width,256);
+    return data;
+  }finally{floor.clear();}
+}
+
+// Replay one real packet at controlled impact coordinates in a flat receiver.
+function land(p,x,count=1){
+  const f=bed(),dt=1/30;
+  for(let i=0;i<count;i++)f.parcels.push({...p,x:x-p.vx*dt,z:.31-p.vz*dt,
+    y:.041,vy:-.25,volume:p.volume/count,closed:p.closed/count});
+  assert.ok(Math.abs(f.advance(dt)-p.volume)<1e-12);
+  assert.equal(f.settlement().slumpedVolume,0);
+  assert.ok(Math.abs(f.height('floor',x,.31)-.04-p.volume/f.pitch**2)<1e-12);
+  const pixels=atlas(f);
+  let work=0,moment=0,weightedX=0;
+  for(let i=0;i<pixels.length;i+=4){
+    const weight=255-pixels[i];
+    work+=weight;
+    moment+=pixels[i+2]-128;
+    weightedX+=weight*((i/4)%256+.5)*f.tileSize/256;
+  }
+  assert.ok(work>0);
+  return {f,pixels,centroid:weightedX/work,work,moment};
+}
+
+test('the optical centre follows impact within one mass cell and across its boundary',()=>{
+  const p=lift();
+  for(const x of [.345,.359,.361]){
+    const {centroid}=land(p,x);
+    assert.ok(Math.abs(centroid-x)<.00075,'impact '+x+' left its centre at '+centroid);
+  }
+  assert.deepEqual(land(p,.359,7).pixels,land(p,.359).pixels);
+});
+
+test('equal cuts carry the exposed work of the excavated bed into the new bank',()=>{
+  const loose=lift(),scored=lift(true);
+  assert.equal(scored.volume,loose.volume);
+  const a=land(loose,.35),b=land(scored,.35);
+  assert.ok(b.work>a.work && b.moment>a.moment,'donor history must survive identical flight');
+  for(let j=14;j<17;j++)for(let i=16;i<19;i++)b.f.add('floor',(i+.5)*.02,(j+.5)*.02,.013*.02**2);
+  assert.ok(!b.f.floorHistory.sample(.35,.31)?.strength,'a full dusting hides imported work');
+});
+
+test('settling carries only exposed material, preserving its axis across a downhill step',()=>{
+  function slump(cover){
+    const f=bed(),p=f.pitch,x=.31,z=.31,area=p*p;
+    // Isolate the left outlet. In a four-way split each side gets
+    // only a quarter of this much material in the same step.
+    for(const [dx,dz] of [[1,0],[0,1],[0,-1]])f.add('floor',x+p*dx,z+p*dz,.018*area);
+    f.add('floor',x,z,(.034-cover)*area);
+    f.floorHistory.record(x,z,.074-cover,Math.SQRT1_2,Math.SQRT1_2,1);
+    if(cover)f.add('floor',x,z,cover*area);
+    f.parcels.push({x,z,y:.075,vy:-.25,vx:0,vz:0,volume:.0002*area,floorLevel:5});
+    f.advance(1/30);
+    assert.ok(f.settlement().slumpedVolume>0);
+    return f.floorHistory.sample(x-p,z);
+  }
+  const moved=slump(0);
+  assert.ok(moved?.strength>.15,'a leftward slump lost the worked surface');
+  assert.ok(Math.abs(moved.direction[1]-Math.SQRT1_2)<1e-6);
+  assert.ok(!slump(.013)?.strength,'clean overburden cannot pick up the mark below');
+});
+
+test('four simultaneous exits divide one worked skin and preserve the axis',()=>{
+  const f=bed(),p=f.pitch,x=.31,z=.31,area=p*p;
+  f.add('floor',x,z,.034*area);
+  f.floorHistory.record(x,z,.074,Math.SQRT1_2,Math.SQRT1_2,1);
+  f.parcels.push({x,z,y:.075,vy:-.25,vx:0,vz:0,volume:.0002*area,floorLevel:5});
+  f.advance(1/30);
+  const fall=(.0342-1.05*p)/2;
+  const layer=1-Math.exp(-1);
+  const released=layer*(fall-.0002)/.012;
+  assert.ok(Math.abs(f.floorHistory.sample(x,z).strength-(layer-released))<1e-9);
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    assert.ok(Math.abs(f.height('floor',x+p*dx,z+p*dz)-.04-fall/4)<1e-12);
+    for(let k=0;k<8;k++){
+      const distance=p*(.5+(k+.5)/8);
+      const mark=f.floorHistory.sample(x+dx*distance,z+dz*distance);
+      const share=(2-(2*k+1)/8)/4;
+      assert.ok(Math.abs(mark?.strength-released*(1-.0002/.012)*share)<1e-9,
+        'each side receives its share of one excavation at sample '+k);
+      assert.ok(Math.abs(mark.direction[1]-Math.SQRT1_2)<1e-6);
+    }
+  }
+});
+
+test('a patch shedding and receiving the same amount moves its old work first',()=>{
+  const f=bed(),p=f.pitch,x=.31,z=.31;
+  for(let j=13;j<=17;j++)for(let i=13;i<=15;i++)
+    f.add('floor',(i+.5)*p,(j+.5)*p,(i===15 ? .032 : .064)*p*p);
+  f.floorHistory.record(x,z,.072,0,1,1);
+  f.floorHistory.record(x-p,z,.104,1,0,1);
+  f.parcels.push({x,z,y:.073,vy:-.25,vx:0,vz:0,volume:1e-12*p*p,floorLevel:5});
+  f.advance(1/30);
+  assert.ok(Math.abs(f.height('floor',x,z)-.072)<2e-12);
+  const next=f.floorHistory.sample(x+p,z);
+  assert.ok(next?.strength>0 && next.direction[1]===1,'only the old bed reaches the low side');
+  const incoming=f.floorHistory.sample(x-.008,z),outgoing=f.floorHistory.sample(x+.008,z);
+  assert.ok(incoming.strength<outgoing.strength,'inflow across the left edge must change the middle cell');
+});
+
+test('a groove stays on its receiver when a later cut moves the worked grains',()=>{
+  const f=bed();
+  const shoe=bakeUnderside(new Mesh(new BoxGeometry(.03,.03,.036).translate(0,.015,0)));
+  const a=[.32,.04,.24],b=[.32,.04,.40];
+  f.sweep(a,b,shoe.radius,shoeSweep(shoe,a,b,0));
+  assert.equal(f.parcels.length,0);
+  const c=[.32,.034,.24],d=[.32,.034,.40];
+  f.sweep(c,d,shoe.radius,shoeSweep(shoe,c,d,0));
+  const p=f.parcels.find(q=>q.vx>0 && q.z>.30 && q.z<.32);
+  const {f:receiver,pixels,work}=land(p,.35);
+  const loose=land(lift(),.35);
+  assert.ok(work>loose.work);
+  const mark=receiver.floorHistory.sample(.35,.31);
+  assert.equal(mark.imprint,undefined);
+  assert.ok(mark.direction[0]>.99,'the landing earns a new axis, the old groove stays behind');
+  assert.ok(pixels.every((v,i)=>i%4!==1 || v>=128),'no imported groove turned the lip');
+});
+
+test('the diagonal comparison crosses only the settled right bed',async()=>{
+  const {prepareShoes}=await import('../experiments/flumpf-shoe-fixture.mjs');
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const root=new Mesh(new BoxGeometry(.035,.056,.1).translate(0,.028,0));
+  const tool={root,reference:bakeUnderside(root)};
+  const cross=prepareShoes(f,{tools:[tool],base:0,receiver:{depth:0}},tool,'cross');
+  assert.ok(f.active() && f.parcels.length);
+  while(f.active())f.advance(1/30);
+  const left=()=>f.patches('floor').filter(p=>p.u<0);
+  const before=left(),stock=f.volume();
+  for(const x of [-.64,.64]){
+    assert.ok(f.height('floor',x+.12,.12*Math.sqrt(3))<.05);
+    assert.ok(f.height('floor',x+.12*Math.sqrt(3),-.12)>.05);
+  }
+  cross();
+  assert.ok(f.active() && f.parcels.length);
+  while(f.active())f.advance(1/30);
+  assert.deepEqual(left(),before);
+  assert.ok(f.height('floor',.64+.12*Math.sqrt(3),-.12)<.05);
+  assert.ok(Math.abs(f.volume()-stock)<1e-12);
+});
+
+test('a slump moves more of the worked face than the far side of the same cell',()=>{
+  const f=bed(),p=f.pitch,x=.31,z=.31;
+  // Isolate the step across +X. The shelf extends beyond the awake cells.
+  for(let j=11;j<20;j++)for(let i=10;i<=15;i++)f.add('floor',(i+.5)*p,(j+.5)*p,.031*p*p);
+  f.floorHistory.record(x,z,.071,Math.SQRT1_2,Math.SQRT1_2,1);
+  f.parcels.push({x,z,y:.072,vy:-.25,vx:0,vz:0,volume:1e-12*p*p,floorLevel:5});
+  f.advance(1/30);
+  const at=u=>f.floorHistory.sample(u,z)?.strength??0;
+  assert.ok(at(x-.008)>at(x+.008),'the far edge of the donor should retain more work');
+  assert.ok(at(x+p-.008)>at(x+p+.008),'more grains come to rest by the shared edge');
+  let sum=0;
+  for(let i=0;i<16;i++)sum+=at(.30+(i+.5)*p/8);
+  assert.ok(Math.abs(sum/8-(1-Math.exp(-1)))<1e-8,'the loss reaches the other side once');
+});
+
+test('a thick worked deposit retains its lower material after the top slumps away',()=>{
+  const p=lift(),f=bed(),x=.35,z=.31,dt=1/30;
+  const volume=.052*f.pitch**2;
+  f.parcels.push({...p,x:x-p.vx*dt,z:z-p.vz*dt,y:.041,vy:-.25,volume,closed:0});
+  f.advance(dt);
+  const left=f.height('floor',x,z)-.04;
+  assert.ok(left>.012 && left<.052-.012);
+  assert.ok(f.floorHistory.sample(x,z)?.strength>.1,'the remaining worked ash should still be visible');
+});
+
+test('an exact boundary hit leaves its work on the occupied side and never on bare floor',()=>{
+  const p=lift(),f=createFlumpf({rail:null,floorHistory:true});
+  f.parcels.push({...p,x:.42,z:.31,y:.001,vx:0,vz:.02,vy:-.25});
+  assert.equal(f.advance(1/30),p.volume);
+  const [patch]=f.patches('floor');
+  assert.ok(f.floorHistory.sample(patch.u+.01,.31)?.strength>0);
+  assert.equal(f.floorHistory.sample(patch.u+.03,.31),null);
+});
+
+test('moving the original rub within a donor moves the extra work within the same landing',()=>{
+  const a=lift(.305),b=lift(.315),plain=lift();
+  for(const key of ['volume','closed','vx','vz','x','y','z'])assert.equal(a[key],b[key]);
+  const base=land(plain,.35).pixels;
+  function offset(p){
+    const {pixels}=land(p,.35);
+    let weighted=0,total=0;
+    for(let i=0;i<base.length;i+=4){
+      const work=base[i]-pixels[i];
+      total+=work;
+      weighted+=work*((Math.floor(i/1024)+.5)*.0025-.31);
+    }
+    assert.ok(total>0);
+    return weighted/total;
+  }
+  assert.ok(offset(a)<-.002 && offset(b)>.002);
+});
+
+test('a split spill from metal preserves the rub in the floor texture at equal bulk and packing',()=>{
+  const bar=new Mesh(new BoxGeometry(.03,.006,.03).translate(.315,.077,.315));
+  bar.updateMatrixWorld(true);
+  const rec=receivingSurface(bar,'bar',new Box3().setFromObject(bar),.035,new Map());
+  rec.createSurface=yardGrateSurface;
+  function spill(p){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25,receivers:[rec]});
+    f.add('floor',.32,.32,.04*f.tileSize**2,0);
+    // Keep a distant reference mark in both textures. A clean fall
+    // with zero lateral velocity may otherwise need no atlas at all.
+    f.floorHistory.record(.11,.11,.04,1,0,1);
+    const dt=1/30,before=f.volume();
+    f.parcels.push({...p,x:.311-p.vx*dt,z:.313-p.vz*dt,y:.081,vy:-.25,volume:16e-6,closed:3.2e-6});
+    f.advance(dt);
+    assert.ok(f.parcels.some(q=>q.glide) && f.footprints[0].bulkVolume>0);
+    for(let i=0;i<300 && f.active();i++)f.advance(dt);
+    const held=f.footprints[0].bulkVolume;
+    assert.ok(!f.active() && held>0 && held<16e-6 && f.settlement().footprintShedVolume>0);
+    assert.ok(Math.abs(f.volume()-before-19.2e-6)<1e-12);
+    const pixels=atlas(f);
+    const a=[.32,.038,.26],b=[.32,.038,.38];
+    const shoe=bakeUnderside(new Mesh(new BoxGeometry(.08,.02,.03).translate(0,.01,0)));
+    const cut=f.sweep(a,b,shoe.radius,shoeSweep(shoe,a,b,0));
+    assert.ok(cut.removed>0);
+    const work=f.parcels.reduce((sum,q)=>{
+      const samples=q.footprint.samples;
+      for(let i=1;i<samples.length;i+=4)sum+=q.volume*samples[i];
+      return sum;
+    },0);
+    return {held,pixels,work};
+  }
+  const plain=spill(lift()),rubbed=spill(lift(true));
+  assert.equal(plain.held,rubbed.held);
+  let diff=0;
+  for(let i=0;i<plain.pixels.length;i+=4)diff+=plain.pixels[i]-rubbed.pixels[i];
+  assert.ok(diff>0,'the previously worked grains should change the floor texture');
+  assert.ok(rubbed.work>plain.work,'a second scrape picks up extra work from the spill');
+});

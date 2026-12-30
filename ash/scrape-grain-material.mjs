@@ -2,6 +2,7 @@
 // spatial bands along that orientation; their footprint in screen pixels
 // controls filtering as the camera moves, without touching the simulation.
 import {applyDepositFringe} from './deposit-fringe.mjs';
+import {workedFloorResponse} from './facet-response.mjs';
 import {skinSide} from './mesh-contact-contour.mjs';
 import {MeshStandardNodeMaterial, TSL} from '../lib/three.webgpu.js';
 
@@ -36,13 +37,15 @@ export function applyPacking(material,moment=null,relief=true) {
   return material;
 }
 
-export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true,inspection=null) {
+export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true,inspection=null,print=null) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
-  let moment, tone=float(1);
+  let moment, work, tone=float(1);
   if (map) {
     material.map=map;
-    material.bumpMap=map;
-    material.bumpScale=.0018;
+    if(!inspection?.facetWork){
+      material.bumpMap=map;
+      material.bumpScale=.0018;
+    }
     const packed=texture(map);
     // Alpha is geometric area coverage of the retained swept sole. Resolve
     // its half-coverage contour at pixel scale; keep the mip area at distance.
@@ -64,11 +67,23 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
     // The sampled channels are premultiplied by worked area, so filtering
     // across clean ash cannot wash out the material inside a measured edge.
     const weight=coverage.div(area.max(1/255));
-    tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
+    if(inspection?.facetWork){
+      work=packed.r.oneMinus().mul(weight).clamp(0,1);
+      if(print)tone=texture(print).r.mul(weight).clamp(0,1).oneMinus();
+    }
+    else tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
     moment=packed.gb.mul(255).sub(128).div(127).mul(weight);
   } else {
     material.vertexColors=true;
     moment=attribute('scrapeShear','vec2');
+  }
+  if(work){
+    // The red byte now measures exposure. Neither paint it into the
+    // albedo nor take its derivative as if it were physical height.
+    material.colorNode=uniform(material.color).mul(tone);
+    material.normalNode=workedFloorResponse(material,packing,moment,work);
+    inspection.track(material,packing,moment,work);
+    return applyDepositFringe(material);
   }
   const strength=moment.length().min(1);
   const angle=atan(moment.y,moment.x.add(strength.lessThan(.001).select(1,0))).mul(.5);
@@ -86,6 +101,6 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
   const scored=float(.90).add(continuity.mul(furrow(band).mul(.105).add(furrow(fine).mul(.093))));
   material.colorNode=uniform(material.color).mul(tone).mul(mix(1,scored,strength));
   if (packing) applyPacking(material,moment,packingRelief);
-  inspection?.track(material,packing,moment);
+  inspection?.track(material,packing,moment,work);
   return applyDepositFringe(material);
 }

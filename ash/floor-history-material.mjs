@@ -1,20 +1,12 @@
-import {DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RGBAFormat} from '../lib/three.core.js';
+import {DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RedFormat, RGBAFormat} from '../lib/three.core.js';
 
 import {ASH_GRAIN_REFERENCE_PITCH,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
 import {skinSide as grainSamples,coveredFraction} from './mesh-contact-contour.mjs';
-function grain(x,z,mark,pitch) {
-  if (mark.imprint) {
-    const {relief,worked}=mark.imprint;
-    const side=Math.sqrt(relief.length);
-    const ix=Math.floor((x/pitch-Math.floor(x/pitch))*side);
-    const iz=Math.floor((z/pitch-Math.floor(z/pitch))*side);
-    const k=iz*side+ix;
-    return Math.round(255*(1-mark.strength*(.11*worked[k]/255+Math.min(.30,Math.max(0,-relief[k]/pitch)))));
-  }
-  let [dx,dz] = mark.direction;
+import {exposed} from './floor-work.mjs';
+function grain(x,z,dx,dz,strength,pitch) {
   if (dx < 0 || (dx === 0 && dz < 0)) {dx = -dx; dz = -dz;}
   const across = (-dz*x+dx*z)/ASH_GRAIN_REFERENCE_PITCH;
   const along = (dx*x+dz*z)/ASH_GRAIN_REFERENCE_PITCH;
@@ -24,14 +16,14 @@ function grain(x,z,mark,pitch) {
   const cyclesPerTexel = 1.23*pitch/(grainSamples*ASH_GRAIN_REFERENCE_PITCH);
   const resolved = Math.max(0,Math.min(1,(.5-cyclesPerTexel)/.28));
   const furrow = .375+(((.5+.5*Math.cos(phase)) ** 2)-.375)*resolved;
-  return Math.round(255*(1-mark.strength*(.075+.23*furrow)));
+  return Math.round(255*(1-strength*(.075+.23*furrow)));
 }
 
 export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMaterial,packingRelief=true,inspection=null) {
   const tiles = new Map();
   function release(id) {
     const tile = tiles.get(id);
-    if (tile) {tile.texture.dispose(); tile.edges?.dispose(); tile.material.dispose(); tiles.delete(id);}
+    if (tile) {tile.texture.dispose(); tile.edges?.dispose(); tile.print?.dispose(); tile.material.dispose(); tiles.delete(id);}
   }
   function allocate(id,side,pitch,packing) {
     const pixels = new Uint8Array(side*side*4);
@@ -46,13 +38,27 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
     tiles.set(id,tile);
     return tile;
   }
-  function addEdges(tile,side,pitch,packing){
-    const edges=new DataTexture(new Uint8Array(side*side*4),side,side,RGBAFormat);
-    edges.magFilter=NearestFilter;
-    edges.minFilter=NearestFilter;
-    tile.edges=edges;
+  function attachSkin(tile,skin,side,pitch,packing) {
+    // Only mesh prints need this extra byte. Their subcell coverage and
+    // fading print strength are independent of both sliding and packing.
+    const newPrint=inspection?.facetWork && !tile.print;
+    const newEdges=skin.line && !tile.edges;
+    if(!newPrint && !newEdges)return;
+    if(newPrint){
+      const print=new DataTexture(new Uint8Array(side*side),side,side,RedFormat);
+      print.magFilter=LinearFilter;
+      print.minFilter=LinearMipmapLinearFilter;
+      print.generateMipmaps=true;
+      tile.print=print;
+    }
+    if(newEdges){
+      const edges=new DataTexture(new Uint8Array(side*side*4),side,side,RGBAFormat);
+      edges.magFilter=NearestFilter;
+      edges.minFilter=NearestFilter;
+      tile.edges=edges;
+    }
     tile.material.dispose();
-    tile.material=scrapeGrainMaterial(baseMaterial,tile.texture,pitch,packing,edges,packingRelief,inspection);
+    tile.material=scrapeGrainMaterial(baseMaterial,tile.texture,pitch,packing,tile.edges,packingRelief,inspection,tile.print);
   }
   function update(field,meshes,includeRetained) {
     const history = field.floorHistory;
@@ -64,36 +70,55 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
       for (const index of indices) {
         const ix = index%cells, iz = Math.floor(index/cells);
         const x = i*field.tileSize+ix*field.pitch, z = j*field.tileSize+iz*field.pitch;
-        const mark = history.sample(x+field.pitch/2,z+field.pitch/2);
-        if (mark?.strength > 0) {
-          tile ??= allocate(id,side,field.pitch,Boolean(field.poreFraction));
-          tile.visible.add(index);
-        } else if (!tile?.visible.delete(index)) continue;
-        const strength=mark?.strength??0;
-        const imprint=mark?.imprint, shear=imprint?.shear;
-        if(imprint?.skin?.line && !tile.edges)addEdges(tile,side,field.pitch,Boolean(field.poreFraction));
-        const n=shear ? Math.sqrt(imprint.worked.length) : 0;
-        for (let sz=0;sz<grainSamples;sz++) for (let sx=0;sx<grainSamples;sx++) {
-          const offset = 4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
-          const k=Math.floor(sz*n/grainSamples)*n+Math.floor(sx*n/grainSamples);
-          const skin=imprint?.skin, sk=sz*grainSamples+sx;
+        const mark=history.sample(x+field.pitch/2,z+field.pitch/2);
+        if(!mark && !tile?.visible.has(index))continue;
+        tile??=allocate(id,side,field.pitch,Boolean(field.poreFraction));
+        const skin=mark?.imprint?.skin, surface=mark?.surface;
+        if(skin)attachSkin(tile,skin,side,field.pitch,Boolean(field.poreFraction));
+        let visible=false;
+        for(let sz=0;sz<grainSamples;sz++)for(let sx=0;sx<grainSamples;sx++){
+          const offset=4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
+          const sk=sz*grainSamples+sx;
+          let mask=0,red=255,mx=0,mz=0,print=0;
+          // Integrate disjoint areas only after resolving each contribution
+          // at its own burial depth. The facet bench uses the existing tone
+          // byte for 1 − work. The regular material still gets its tint.
+          const parts=surface?.samples?.[sk]??surface?.uniform;
+          if(parts)for(const part of parts){
+            const v=exposed(part.layers,mark.cover);
+            const printed=Math.round(255*v.print)>0;
+            if(!printed && !(inspection?.facetWork ? Math.round(255*v.work)
+              : Math.round(127*v.x) || Math.round(127*v.z)))continue;
+            const area=coveredFraction(part.mask);
+            mask|=part.mask;
+            mx+=area*v.x;mz+=area*v.z;
+            if(printed)print+=area*255*v.print*(.11+Math.min(.30,skin.cut[sk]/field.pitch));
+            if(inspection?.facetWork)red-=area*255*v.work;
+            else if(!printed){
+              const angle=.5*Math.atan2(v.z,v.x);
+              red-=area*(255-grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,
+                Math.cos(angle),Math.sin(angle),Math.hypot(v.x,v.z),field.pitch));
+            }
+          }
           if(tile.edges){
-            const data=tile.edges.image.data, line=skin?.line;
+            const data=tile.edges.image.data,line=mask && skin?.mask[sk]===mask ? skin.line : null;
             for(let n=0;n<4;n++)data[offset+n]=line?.[4*sk+n]??0;
           }
-          const worked=skin ? skin.strength[sk]/255*strength : strength;
-          const area=skin ? coveredFraction(skin.mask[sk]) : mark ? 1 : 0;
-          const value=skin ? Math.round(255*(1-worked*(.11+Math.min(.30,skin.cut[sk]/field.pitch))))
-            : strength ? grain(x+(sx+.5)*field.pitch/grainSamples,z+(sz+.5)*field.pitch/grainSamples,mark,field.pitch) : 255;
-          tile.pixels[offset]=Math.round(255-area*(255-value));
-          tile.pixels[offset+3]=Math.round(255*area);
-          tile.pixels[offset+1]=128+Math.round(127*(shear?.[2*k]??0)*worked*area);
-          tile.pixels[offset+2]=128+Math.round(127*(shear?.[2*k+1]??0)*worked*area);
+          if(tile.print)tile.print.image.data[offset/4]=Math.round(print);
+          else red-=print;
+          tile.pixels[offset]=Math.round(Math.max(0,red));
+          tile.pixels[offset+1]=128+Math.round(127*mx);
+          tile.pixels[offset+2]=128+Math.round(127*mz);
+          tile.pixels[offset+3]=Math.round(255*coveredFraction(mask));
+          visible ||= mask!==0;
         }
+        if(visible)tile.visible.add(index);
+        else tile.visible.delete(index);
       }
       if (tile?.visible.size) {
         tile.texture.needsUpdate = true;
         if(tile.edges)tile.edges.needsUpdate=true;
+        if(tile.print)tile.print.needsUpdate=true;
       }
       else release(id);
       const mesh = meshes.get('floor/'+id);

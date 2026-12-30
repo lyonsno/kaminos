@@ -432,11 +432,10 @@ function floorDraws(root) {
   return {tile,flush,clear};
 }
 
-export function createSupportPatchSurface({packingRelief=true,batchFloor=false}={}) {
+export function createSupportPatchSurface({packingRelief=true,batchFloor=false,workedFloor=false,inspection=createSurfaceInspection(workedFloor)}={}) {
   const root = new Group();
   root.name = 'Accumulated ash';
   const material = applyDepositFringe(new MeshStandardNodeMaterial({color: 0xb4a99a, roughness: .95}));
-  const inspection=createSurfaceInspection();
   inspection.track(material);
   const footprintMaterials=new Map();
   function footprintMaterial(pitch,packing){
