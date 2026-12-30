@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry,Group,Mesh} from '../lib/three.core.js';
+import {BoxGeometry,Mesh} from '../lib/three.core.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
@@ -275,6 +275,35 @@ test('translating the whole narrow cut moves its bank within the bulk pitch',()=
   assert.ok(Math.abs(b-a-.01)<.0025 && Math.abs(c-b-.01)<.0025,'centres '+[a,b,c]);
 });
 
+test('clipping a rub to an isolated landing preserves each probe’s work and axis',()=>{
+  for(const prior of [.305,.315,true])for(const [x,z] of [
+    [.35,.300001],[.35,.31],[.35,.319999],[.340001,.300001],[.359999,.319999],
+  ]){
+    const p=lift(prior),f=createFlumpf({rail:null,floorHistory:true}),dt=1/30;
+    const {samples,x:u,z:v}=p.footprint;
+    // Count the incoming optical dose before saturation and take out
+    // the rubbing earned on this flight. A mask cannot change either.
+    const dx=x-u,dz=z-v,speed=Math.hypot(p.vx,p.vz)/.09;
+    const incoming=[1,speed,speed*(dx*dx-dz*dz)/(dx*dx+dz*dz),speed*2*dx*dz/(dx*dx+dz*dz)];
+    for(let k=0;k<samples.length;k++)if(k%4)incoming[k%4]+=samples[k];
+    assert.ok(incoming[1]>speed);
+    const received=[0,0,0,0],{settle}=f.floorHistory;
+    f.floorHistory.settle=(cx,cz,h,parts,...rest)=>{
+      assert.ok(Math.abs(cx-.35)<1e-9 && Math.abs(cz-.31)<1e-9);
+      for(let i=0;i<parts.length;i++)received[i%4]+=parts[i];
+      settle(cx,cz,h,parts,...rest);
+    };
+    f.parcels.push({...p,x:x-p.vx*dt,z:z-p.vz*dt,y:.001,vy:-.25});
+    assert.equal(f.advance(dt),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    for(let i=0;i<4;i++){
+      const amount=received[i]*.0025**2*(i ? .012 : 1)/p.volume;
+      assert.ok(Math.abs(amount-incoming[i])<1e-7,
+        'prior '+prior+' at '+[x,z]+' channel '+i+': '+amount+' expected '+incoming[i]);
+    }
+  }
+});
+
 test('a corner landing can raise a cell while all its optical cover falls next door',()=>{
   function replay(neighbour){
     const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25}),area=f.pitch**2;
@@ -290,9 +319,8 @@ test('a corner landing can raise a cell while all its optical cover falls next d
     assert.ok(before[0]<255);
     // These two feet release a corner packet and a second packet whose
     // landing frame depends on the height of the adjacent patch.
-    const feet=new Group();
-    for(const [x,y,z] of [[-.0275,.048,.0075],[-.0075,.010,-.0125]])
-      feet.add(new Mesh(new BoxGeometry(.004,.02,.004).translate(x,y,z)));
+    const feet=new Mesh(new BoxGeometry(.004,.02,.004).translate(-.0275,.048,.0075));
+    feet.add(new Mesh(new BoxGeometry(.004,.02,.004).translate(-.0075,.010,-.0125)));
     sweep(f,bakeUnderside(feet),[.309,.001,.31],[.31,.001,.31]);
     const after=texel(settled(f),.31125,.31125);
     assert.equal(f.settlement().slumpedVolume,0);

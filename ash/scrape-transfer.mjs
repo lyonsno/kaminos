@@ -9,7 +9,9 @@ const step=side/n;
 const radius=side/2, width=side-step+2*radius;
 // The deposition stencil is scratch for one synchronous landing. Only
 // accumulated values in receiver cells survive into the next landing.
-const weights=new Float64Array(4*width*width);
+const local=new Uint16Array(width*width);
+const offsets=new Uint16Array(4*radius*radius);
+const weights=new Float64Array(offsets.length);
 
 // Match erodeWork's overlap with the mobile slice. Removing clean cover
 // alone releases nothing. Average over the actual area of each old mark.
@@ -70,7 +72,7 @@ export function slumpedSkin(mark,depth,di,dj){
 
 // Packet launch positions share a pitch-wide bin. Spread each probe
 // smoothly within half a bin of its translated centre. Never give the bin
-// corners special weight. Normalise over supported ash across tile seams.
+// corners special weight. Clip each probe independently across tile seams.
 export function landFootprint(hit,parcel,pitch,receiver){
   const {samples,x,z}=parcel.footprint;
   const dx=hit.u-x,dz=hit.v-z,d2=dx*dx+dz*dz;
@@ -82,55 +84,54 @@ export function landFootprint(hit,parcel,pitch,receiver){
   const startX=(hit.u/pitch-.5)*side+step*.5-.5;
   const startZ=(hit.v/pitch-.5)*side+step*.5-.5;
   const left=Math.floor(startX)-radius+1,top=Math.floor(startZ)-radius+1;
-  weights.fill(0);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const src=4*(i+j*n);
-    if(!samples[src])continue;
-    const cx=startX+i*step-left,cz=startZ+j*step-top;
-    for(let b=j*step;b<j*step+2*radius;b++)for(let a=i*step;a<i*step+2*radius;a++){
-      const r2=((a-cx)**2+(b-cz)**2)/(radius*radius);
-      if(r2>=1)continue;
-      const w=(1-r2)**2;
-      const dst=4*(a+b*width);
-      for(let c=0;c<4;c++)weights[dst+c]+=w*samples[src+c];
-    }
-  }
-  const pieces=[];
-  let sum=0;
+  const cells=new Array(width*width);
   for(let j=Math.floor(top/side);j*side<top+width;j++)for(let i=Math.floor(left/side);i*side<left+width;i++){
     const cell=receiver(i,j);
     if(!cell)continue;
     const ox=i*side-left,oz=j*side-top;
     const a0=Math.max(0,-ox),b0=Math.max(0,-oz),a1=Math.min(side,width-ox),b1=Math.min(side,width-oz);
-    let weight=0;
-    for(let b=b0;b<b1;b++)for(let a=a0;a<a1;a++)weight+=weights[4*(ox+a+(oz+b)*width)];
-    if(weight>0){
-      pieces.push({cell,ox,oz,a0,b0,a1,b1});
-      sum+=weight;
+    for(let b=b0;b<b1;b++)for(let a=a0;a<a1;a++){
+      const k=ox+a+(oz+b)*width;
+      cells[k]=cell;
+      local[k]=4*(a+b*side);
     }
   }
-  // A single corner probe can graze an isolated patch so closely that
-  // the round stencil misses every supported sample centre. Its nearest
-  // supported point is then the corner of the actual landing cell.
-  if(!sum){
-    const cell=receiver(hit.i,hit.j);
-    const ox=hit.i*side-left,oz=hit.j*side-top;
-    const a0=hit.u<cell.x ? 0 : side-1,b0=hit.v<cell.z ? 0 : side-1;
-    const dst=4*(ox+a0+(oz+b0)*width);
-    for(let i=0;i<samples.length;i++)weights[dst+i%4]+=samples[i];
-    sum=weights[dst];
-    pieces.push({cell,ox,oz,a0,b0,a1:a0+1,b1:b0+1});
+  // The probes are an integral number of texels apart. Reuse one
+  // radial stencil, then normalise each probe over its own support.
+  let count=0,total=0;
+  for(let b=0;b<2*radius;b++)for(let a=0;a<2*radius;a++){
+    const r2=((a-(startX-left))**2+(b-(startZ-top))**2)/(radius*radius);
+    if(r2>=1)continue;
+    offsets[count]=a+b*width;
+    weights[count++]=(1-r2)**2;
   }
-  const scale=parcel.volume*(side/pitch)**2/sum;
-  for(const {cell,ox,oz,a0,b0,a1,b1} of pieces){
-    const result=cell.samples??=new Float64Array(4*side*side);
-    for(let b=b0;b<b1;b++)for(let a=a0;a<a1;a++){
-      const k=4*(ox+a+(oz+b)*width),dst=4*(a+b*side);
-      const depth=scale*weights[k],work=depth*speed/skinDepth;
-      result[dst]+=depth;
-      result[dst+1]+=work+scale*weights[k+1]/skinDepth;
-      result[dst+2]+=work*mx+scale*weights[k+2]/skinDepth;
-      result[dst+3]+=work*mz+scale*weights[k+3]/skinDepth;
+  for(let k=0;k<samples.length;k+=4)total+=samples[k];
+  const scale=parcel.volume*(side/pitch)**2;
+  function add(k,w,depth,dose,ax,az){
+    const result=cells[k].samples??=new Float64Array(4*side*side),dst=local[k];
+    result[dst]+=w*depth;
+    result[dst+1]+=w*dose;
+    result[dst+2]+=w*ax;
+    result[dst+3]+=w*az;
+  }
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const src=4*(i+j*n);
+    if(!samples[src])continue;
+    const base=(i+j*width)*step;
+    let sum=0;
+    for(let t=0;t<count;t++)if(cells[base+offsets[t]])sum+=weights[t];
+    const depth=scale*samples[src]/total,work=depth*speed/skinDepth;
+    const dose=work+scale*samples[src+1]/skinDepth;
+    const ax=work*mx+scale*samples[src+2]/skinDepth,az=work*mz+scale*samples[src+3]/skinDepth;
+    if(!sum){
+      // Even when the rest of the packet hits ash, an individual probe
+      // can miss. Use its nearest texel on the actual bulk receiver.
+      const a=Math.max(hit.i*side,Math.min((hit.i+1)*side-1,Math.round(startX+i*step)));
+      const b=Math.max(hit.j*side,Math.min((hit.j+1)*side-1,Math.round(startZ+j*step)));
+      add(a-left+(b-top)*width,1,depth,dose,ax,az);
+    }else for(let t=0;t<count;t++){
+      const k=base+offsets[t];
+      if(cells[k])add(k,weights[t]/sum,depth,dose,ax,az);
     }
   }
 }
