@@ -1,3 +1,4 @@
+import {airSlots,AIR_MATERIAL_WGSL} from './volume-particle-air.mjs';
 export const SMOKE_HANDOFF_DEFAULTS=Object.freeze({smokeHandoff:0,smokeGridWidth:16,smokeHandoffAge:20,smokeHandoffHeat:.4,smokeHandoffFuel:.01,smokeHandoffGlow:.001,smokeHandoffSteps:4,smokeHandoffSupport:0});
 export function validateSmokeHandoff(s){
  if(![0,1].includes(s.smokeHandoff)||!Number.isSafeInteger(s.smokeGridWidth)||s.smokeGridWidth<1)throw Error('Invalid persistent smoke handoff mode or grid width');
@@ -13,7 +14,8 @@ export function validateSmokeHandoffRoute(s,{retained=false,inspectionView=false
 }
 
 const STATE_WGSL=`
-struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec4<f32>,threshold:vec4<f32>,glow:vec4<f32>}
+${AIR_MATERIAL_WGSL}
+struct SmokeParams {dims:vec4<u32>,extent:vec4<f32>,time:vec2<f32>,airStart:u32,pad:u32,threshold:vec4<f32>,glow:vec4<f32>}
 @group(0) @binding(0) var<storage,read_write> carriers:array<Particle>;
 @group(0) @binding(1) var<uniform> u:Options;
 @group(0) @binding(2) var<storage,read> flowGrid:array<vec4<f32>>;
@@ -61,6 +63,8 @@ fn addSmoke(at:u32,value:f32){
 @compute @workgroup_size(64) fn transferSmoke(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;if(i>=u.size.z){return;}let p=carriers[i];if(p.anchor.w<=0.0||p.shape.w<=0.0){return;}
  if(generations[i]==0u||generations[i]==0xffffffffu){return;}
+ // Waiting air has never carried fuel. The smoke grid cannot accept its oxygen.
+ if(i>=smoke.airStart&&!airHasMixed(p)){return;}
  let fuel=p.state.x/max(p.emission.w,1e-20);
  if(p.anchor.w-1.0+smoke.time.x<smoke.threshold.x||p.state.y>smoke.threshold.y||fuel>smoke.threshold.z||max(p.emission.x,max(p.emission.y,p.emission.z))>smoke.threshold.w){return;}
  if(any(p.anchor.xyz<vec3<f32>(-1))||any(p.anchor.xyz>=smoke.extent.xyz-vec3<f32>(1))){return;}
@@ -123,7 +127,7 @@ export function createSmokeHandoff(device,declarations){
     encoder.clearBuffer(cells);encoder.clearBuffer(spare);encoder.clearBuffer(additions);
    }
    const extent=[2,2*dims[1]/dims[0],2],volume=extent.reduce((v,n,i)=>v*n/shape[i],1);
-   const data=new ArrayBuffer(80),f=new Float32Array(data),u=new Uint32Array(data);u.set([...shape,count]);f.set([...extent,volume],4);f.set([dt,flowStep,0,0],8);f.set([s.smokeHandoffAge,s.smokeHandoffHeat,s.smokeHandoffFuel,s.smokeHandoffGlow],12);f.set([0,Number(staggered),s.smokeHandoffSteps,s.smokeHandoffSupport],16);device.queue.writeBuffer(params,0,data);
+   const data=new ArrayBuffer(80),f=new Float32Array(data),u=new Uint32Array(data);u.set([...shape,count]);f.set([...extent,volume],4);f.set([dt,flowStep],8);u[10]=slots-airSlots(s);f.set([s.smokeHandoffAge,s.smokeHandoffHeat,s.smokeHandoffFuel,s.smokeHandoffGlow],12);f.set([0,Number(staggered),s.smokeHandoffSteps,s.smokeHandoffSupport],16);device.queue.writeBuffer(params,0,data);
    if(dt>0){
     const buffers={0:particles,1:options,2:fine,3:cells,4:spare,5:additions,6:params,7:generations,8:progress,10:coverageBuffer};
     const run=(name,bindings,n,phase)=>{const pipeline=pipelines[name],pass=encoder.beginComputePass({label:name,...profileWrites(phase)});pass.setPipeline(pipeline);pass.setBindGroup(0,bind(pipeline,bindings.map(i=>[i,buffers[i]])));pass.dispatchWorkgroups(Math.ceil(n/64));pass.end();};

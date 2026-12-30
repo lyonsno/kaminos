@@ -11,7 +11,13 @@ export function validateAir(s){
  if(s.airVolume>1||s.airOxygenMin>1||!(Math.fround(s.airLifetime)>0))throw Error('Invalid air volume, minimum oxygen or lifetime');
 }
 
+export const AIR_MATERIAL_WGSL=/* wgsl */`
+fn airHasMixed(p:Particle)->bool{
+ return p.emission.w>0.0||any(p.state.xyz>vec3<f32>(0));
+}
+`;
 const WGSL=/* wgsl */`
+${AIR_MATERIAL_WGSL}
 struct AirParams {
  dims:vec4<u32>, // cell counts and total
  allocation:vec4<u32>, // base, band, row stride, first advance
@@ -33,7 +39,7 @@ struct AirParams {
  let p=particles[i];
  if(p.anchor.w>0.0){
   // Once a parcel receives material, leave its retirement to the normal clocks.
-  if(p.anchor.w-1.0<air.lifetime||p.emission.w>0.0||any(p.state.xyz>vec3<f32>(0))){return;}
+  if(p.anchor.w-1.0<air.lifetime||airHasMixed(p)){return;}
   particles[i].anchor.w=0.0;
  }
  let free=atomicAdd(&airFree[0],1u);

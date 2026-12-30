@@ -1201,6 +1201,33 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
      assert.equal(cold(resumed).length,0,'expired air stays spent on resuming movement');
     }
    }
+   // A smoke-only transfer has nowhere to store unused oxygen. Hold
+   // exchange after contact so these four remain untouched. Convert one
+   // of those same air slots to spent soot to check ordinary transfer.
+   for(const smokeHandoffSteps of [0,4]){
+    owner.reset();grid.upload(split);
+    const transfer={...air,depthMode:1,depthSlices:4,depthScale:1,smokeGridWidth:4,
+     smokeHandoff:1,smokeHandoffSteps,smokeHandoffAge:1,smokeHandoffSupport:0};
+    await draw(0,transfer);await draw(1,transfer);
+    const before=await draw(2,transfer);
+    assert.equal(cold(before).length,4);
+    const isolated={...transfer,exchangeEnabled:false,birthsEnabled:false};
+    const held=await draw(3,isolated);
+    assert.equal(cold(held).length,4,'spent smoke transfer must leave untouched oxygen alive');
+    for(const p of cold(held))check(p[19],cold(before)[0][19]);
+    check(total(held,23),total(before,23));
+    check((await owner.smokeSnapshot()).soot,0);
+    const index=Array.from({length:8},(_,i)=>4+i).find(i=>held.records[24*i+3]>0);
+    const spentAir=held.records.slice(24*index,24*(index+1));
+    spentAir[11]=.2;spentAir.set([0,0,.125,0],20);
+    assert.ok(owner.submitMaterialQuery(3,(_,frame)=>d.queue.writeBuffer(frame.particles,96*index,spentAir)).available);
+    for(let j=0;j<Math.max(1,smokeHandoffSteps);j++){
+     const after=await draw(4+j,isolated);
+     assert.equal(cold(after).filter(p=>p[23]>.99).length,3);
+     assert.ok((await owner.smokeSnapshot()).soot>0,'a spent parcel of air origin still transfers soot');
+    }
+    assert.equal(cold(await draw(8,isolated)).length,3);
+   }
    owner.reset();grid.upload(split);
    const frozenLight={...air,lightRefreshEvery:0,airLifetime:2};
    illuminate(2);await draw(0,frozenLight);await draw(1,frozenLight);
