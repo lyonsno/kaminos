@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
+import {Group} from '../lib/three.core.js';
+import {checkedGroupEdit,identityGroupPose,moveGroupMembers} from '../src/scene-group.mjs';
+import {applySceneObjectTransformState,sceneObjectTransformState} from '../src/scene-object-state.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installSceneVisibility} from '../src/scene-visibility.mjs';
 import {createSelectionHistory,createSelectionTransformTarget} from '../src/scene-selection.mjs';
@@ -139,31 +142,104 @@ test('Retiring a group’s last member also retires selection of that group',()=
   assert.equal(edits.undo(),false);
 });
 
+function placedMember(add,id,x){
+  const entry=add(id);
+  const {position,rotation,scale}=new Group();
+  Object.assign(entry.object,{position,rotation,scale});
+  position.x=x;
+  return entry;
+}
+
+function pairPlacement(scene,edits){
+  let frame=identityGroupPose();
+  const read=()=>({...frame,frame,members:Object.fromEntries(scene.groups[0].objectIds.map(id=>
+    [id,sceneObjectTransformState(scene.find(id).object)]))});
+  const write=value=>{
+    const poses=moveGroupMembers(value.frame,value,value.members);
+    assert.deepEqual(Object.keys(poses).sort(),[...scene.groups[0].objectIds].sort());
+    for(const [id,pose] of Object.entries(poses))applySceneObjectTransformState(scene.find(id).object,pose);
+    const {position,rotation,scale}=value;
+    frame={position,rotation,scale};
+  };
+  edits.register('@group:pair',{check:checkedGroupEdit,read,write});
+  return {read,write};
+}
+
 test('An accepted successor keeps its group slot through grouping, selection and movement history',()=>{
   const {scene,edits,operations,add}=fixture();
-  const actor=add('actor');add('cube');
+  const actor=placedMember(add,'actor',0),cube=placedMember(add,'cube',2);
   const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
   edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
   edits.apply('@scene-groups',{groups:[{id:'pair',objectIds:['actor','cube']}]});
   selection.set(['@group:pair']);
-  let x=0;
-  edits.register('@group:pair',{check:v=>v,read:()=>({members:Object.fromEntries(scene.groups[0].objectIds.map(id=>[id,{x}]))}),
-    write:v=>{assert.deepEqual(Object.keys(v.members).sort(),[...scene.groups[0].objectIds].sort());x=v.members.cube.x;}});
-  edits.apply('@group:pair',{members:{actor:{x:2},cube:{x:2}}});
-  const next=add('next');
+  pairPlacement(scene,edits);
+  edits.apply('@group:pair',{position:[1,0,0]});
+  const next=placedMember(add,'next',8);
   selection.replace('actor','next');
   assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
   assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
   assert.equal(next.object.userData.kaminosSceneObject.groupId,'pair');
-  assert.ok(edits.undo());assert.equal(x,0);
+  assert.ok(edits.undo());assert.equal(cube.object.position.x,2);
+  assert.equal(next.object.position.x,7);
+  assert.ok(edits.redo());assert.equal(next.object.position.x,8);
+  assert.ok(edits.undo());
   assert.ok(edits.undo());assert.deepEqual(scene.selection.ids,[]);
   assert.ok(edits.undo());assert.equal(scene.groups.length,0);
-  add('last');
+  const last=placedMember(add,'last',10);
   selection.replace('next','last');
   assert.ok(operations.removeOwned({id:'next',root:next.object}));
   assert.ok(edits.redo());assert.deepEqual(scene.groups[0].objectIds,['last','cube']);
   assert.ok(edits.redo());assert.equal(scene.activeGroupId,'pair');
-  assert.ok(edits.redo());assert.equal(x,2);
+  assert.ok(edits.redo());assert.equal(cube.object.position.x,3);
+  assert.equal(last.object.position.x,11);
+});
+
+test('An incoming placement follows earlier moves on either side of the current group frame',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=placedMember(add,'actor',0);
+  placedMember(add,'cube',2);
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  const group=pairPlacement(scene,edits);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  selection.set(['@group:pair']);
+  const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>scene.groups,
+    preferences:()=>({pivot:'median',orientation:'world'}),check:(_,v)=>checkedGroupEdit(v),
+    read:group.read,write:(_,v)=>group.write(v)});
+  edits.apply('@group:pair',{position:[1,0,0]});
+  transform.apply({position:[3,0,0]});
+  edits.apply('@group:pair',{position:[4,0,0]});
+  assert.ok(edits.undo());
+  const next=placedMember(add,'next',8);
+  selection.replace('actor','next');
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  for(const [step,x] of [['undo',6],['undo',5],['redo',6],['redo',8],['redo',9]]){
+    assert.ok(edits[step]());
+    assert.equal(next.object.position.x,x);
+  }
+});
+
+test('Older group turns use the new location and keep a placement that cannot take an old stretch',()=>{
+  const {scene,edits,operations,add}=fixture();
+  const actor=placedMember(add,'actor',0),cube=placedMember(add,'cube',2);
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  pairPlacement(scene,edits);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.apply('@group:pair',{scale:[2,1,1]});
+  edits.apply('@group:pair',{rotation:[0,0,Math.PI/2]});
+  const next=placedMember(add,'next',8);
+  next.object.rotation.z=Math.PI/4;
+  selection.replace('actor','next');
+  assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
+  assert.ok(edits.undo());
+  const {position,rotation}=next.object;
+  assert.ok(Math.abs(position.y+8)<1e-9 && Math.abs(rotation.z+Math.PI/4)<1e-9);
+  const turned=sceneObjectTransformState(next.object);
+  assert.ok(edits.undo());
+  assert.deepEqual(sceneObjectTransformState(next.object),turned);
+  assert.equal(cube.object.position.x,2);
+  assert.ok(edits.redo());assert.equal(cube.object.position.x,4);
+  assert.ok(edits.redo());
+  assert.equal(position.x,8);assert.equal(rotation.z,Math.PI/4);
 });
 
 test('Undoing removal of a companion restores the group order around the replacement',async()=>{

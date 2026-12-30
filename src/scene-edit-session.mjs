@@ -242,8 +242,11 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
   // Keep the two stacks in sync even if revising a snapshot fails.
   function reviseHistory(project) {
     assertAvailable();
-    const revise = stack => stack.map(entry => project(clone(entry))).filter(Boolean);
-    const undo = revise(past), redo = revise(future);
+    // Start each side at the current state. A replacement can then follow
+    // the same sequence of frames that Undo and Redo will visit.
+    const revise = (stack, step) => stack.slice().reverse()
+      .map(entry => project(clone(entry), step)).filter(Boolean).reverse();
+    const undo = revise(past, 'before'), redo = revise(future, 'after');
     past = undo;
     future = redo;
     notify();
