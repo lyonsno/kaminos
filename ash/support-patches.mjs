@@ -604,7 +604,7 @@ export function createFlumpf({
       if(hit.support==='floor' && parcel.fromScrape)markLip(hit,parcel,lips??=new Map());
     }
     if (lips) for (const {x,z,h,mx,mz,work,samples,depth,fineWork} of lips.values()) {
-      if(samples)history.settle(x,z,h,samples,depth,fineWork);
+      if(samples || depth)history.settle(x,z,h,samples,depth,fineWork);
       if(work)history.recordMoment(x,z,h,mx/work,mz/work,work);
     }
     return landed;

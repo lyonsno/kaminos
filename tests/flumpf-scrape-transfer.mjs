@@ -1,7 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BoxGeometry,Mesh} from '../lib/three.core.js';
+import {BoxGeometry,Group,Mesh} from '../lib/three.core.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
@@ -273,6 +273,40 @@ test('translating the whole narrow cut moves its bank within the bulk pitch',()=
   }
   const a=rightBank(.305),b=rightBank(.315),c=rightBank(.325);
   assert.ok(Math.abs(b-a-.01)<.0025 && Math.abs(c-b-.01)<.0025,'centres '+[a,b,c]);
+});
+
+test('a corner landing can raise a cell while all its optical cover falls next door',()=>{
+  function replay(neighbour){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25}),area=f.pitch**2;
+    f.add('floor',.32,.32,.021*f.tileSize**2,0);
+    f.add('floor',.29,.31,.019*area);
+    f.add('floor',.31,.29,.019*area);
+    f.add('floor',.33,.29,neighbour*area);
+    const pad=sole(.018,.011),tip=sole(.004,.004);
+    for(let i=0;i<5;i++)sweep(f,pad,[.31,.021,.306],[.31,.021,.314]);
+    const press=y=>sweep(f,tip,[.3025,.08,.3025],[.3025,y,.3025]);
+    press(.019);
+    const before=texel(atlas(f),.31125,.31125);
+    assert.ok(before[0]<255);
+    // These two feet release a corner packet and a second packet whose
+    // landing frame depends on the height of the adjacent patch.
+    const feet=new Group();
+    for(const [x,y,z] of [[-.0275,.048,.0075],[-.0075,.010,-.0125]])
+      feet.add(new Mesh(new BoxGeometry(.004,.02,.004).translate(x,y,z)));
+    sweep(f,bakeUnderside(feet),[.309,.001,.31],[.31,.001,.31]);
+    const after=texel(settled(f),.31125,.31125);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const mark=f.floorHistory.sample(.31,.31);
+    assert.ok(mark.height>.021);
+    const contact=press(.01974);
+    return {before,after,top:mark.top,height:mark.height,strength:mark.strength,
+      touches:contact.floorContact,compacted:contact.compacted};
+  }
+  const early=replay(.010),together=replay(.009);
+  assert.deepEqual(early,together);
+  assert.deepEqual(early.after,early.before);
+  assert.equal(early.top,early.height);
+  assert.ok(early.touches && early.compacted>0);
 });
 
 test('a corner cut landing by an isolated corner stays on its supporting ash',()=>{

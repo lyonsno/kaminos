@@ -1,6 +1,11 @@
 import {skinSide} from './mesh-contact-contour.mjs';
 import {settleWork,depositWork,erodeWork,exposed,skinDepth,uncovered} from './floor-work.mjs';
 
+// A corner can land its entire visible footprint on adjacent ash. The
+// cell accepting the mass still adjusts its print and bed height. Zero
+// local cover keeps the old grains exposed there.
+const noCover=new Float64Array(4*skinSide**2);
+
 // A shoe reshapes the cell. The sweep accounts for cuts at each probe,
 // so its effect on mean thickness must leave the cover plane in place.
 // Between sweeps, deposits and erosion move that plane uniformly by the
@@ -64,7 +69,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     tile.set(index,mark);
     dirty(key,index);
   }
-  function settle(x,z,h,samples,depth=0,work=0,slump=false){
+  function settle(x,z,h,samples=noCover,depth=0,work=0,slump=false){
     const {key,index}=where(x,z);
     const previous=tiles.get(key)?.get(index);
     if(!previous && !samples.some((v,i)=>i%4===1 && v>0))return;
