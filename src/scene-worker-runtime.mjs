@@ -179,11 +179,13 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
       if(!result.sceneDrawn||!sceneResources.ordinary?.workingScene)return result;
       const sceneGeneration=sceneResources.ordinary.workingScene.generation;
       const next=drawnPickObjects(sceneResources.ordinary,sceneGeneration===pickGeneration?pickObjects:undefined);
-      const changed=next!==pickObjects||result.needPickObjects;
+      // Only ordinary frames can signal that the page has a usable
+      // baseline. An edit can be the first draw after resume.
+      const includeRoots=next!==pickObjects||result.needPickObjects||result.mutationApplied===true;
       pickObjects=next;pickGeneration=sceneGeneration;
       // A document can change the camera independently of frame input.
       const drawnCamera=captureSceneWorkerCamera(objects.camera,cameraTarget);
-      return {...result,drawnCamera,sceneGeneration,...(changed?{pickObjects}:{})};
+      return {...result,drawnCamera,sceneGeneration,...(includeRoots?{pickObjects}:{})};
      }
     };
     createHost=()=>createAppGpuHost({sharedGpu:shared,host,kit,frameOwner:()=>frames});
@@ -223,7 +225,10 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      local={...input,now:input.now+input.timeOrigin-(services.timeOrigin??performance.timeOrigin)};
     }
     const result=frames.frame(local,ctx);
-    return {...result,ui:runtimeUi(),...(input.needPickObjects?{needPickObjects:true}:{})};
+    // A canceled document command cannot publish progress. Repair a
+    // missed replacement on the next frame without replaying camera input.
+    const refresh=input.sceneGeneration!=null&&input.sceneGeneration!==sceneResources.ordinary?.workingScene.generation;
+    return {...result,ui:runtimeUi(refresh?sceneResources.projection():undefined),...(input.needPickObjects||refresh?{needPickObjects:true}:{})};
    },
    async requestFrame(input,ctx,draw){
     current();const receipt=await frames.requestFrame(input,ctx,draw);

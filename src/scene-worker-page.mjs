@@ -121,6 +121,7 @@ export function createSceneWorkerPage({entryUrl='/src/scene-worker.entry.bundle.
    const stamp=now();if(!Number.isFinite(stamp)||!Number.isFinite(timeOrigin))throw Error('Worker page frame clock must be finite');
    const generation=viewGeneration;
    const input={now:stamp,timeOrigin,viewport:viewport(readViewport()),camera:copy(readCamera())};
+   if(state.ui?.sceneGeneration!=null)input.sceneGeneration=state.ui.sceneGeneration;
    if(!drawnView)input.needPickObjects=true;
    const handle=track(client.request('frame',input),'frame');pendingFrame=handle;state.frameRequests++;
    handle.completion.then(result=>{

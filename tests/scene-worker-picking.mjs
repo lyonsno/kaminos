@@ -46,7 +46,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  const prior={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
  Object.assign(globalThis,{document,window,ResizeObserver:class{observe(){}disconnect(){}}});
  const restored=[];
- let config,app;
+ let config,app,choiceGate;
  t.after(async()=>{undo?.resolve();commit?.resolve();reply.resolve();await app?.retire();f.dispose();Object.assign(globalThis,prior);});
  app=mountSceneWorkerPage({document,window,THREE,frameBox,installNavigation:installSceneNavigation,installPlacement:installWorkerPlacement,
   report:message=>errors.push(message),
@@ -60,6 +60,7 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
     pickScene:{generation:f.scene.generation,objects:f.scene.objects.map(({id,object})=>({id,world:object.matrixWorld.toArray()}))}}:null,retire(){},request(name,input){
     calls.push({name,...input});
     return {completion:(async()=>{
+     if(choiceGate&&(name==='scene.selectItem'||name==='scene.select'))await choiceGate;
      if(admit&&input?.phase==='begin')await admit.promise;
      const output=name==='scene.editorState'?{ui:f.authoring.projection()}:f.authoring.commands[name](input,ctx);
      if(undo&&name==='scene.undo'){restored.push(output.ui.selection.activeId);await undo.promise;}
@@ -101,7 +102,8 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   f.scene.replaceObjects(f.scene.objects.map(row=>({...row,object:row.object.clone()})));
   f.authoring.clear();config.applyUi(f.authoring.projection());
  }
- return {app,calls,errors,key,history,click,reply,restored,replace,draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
+ const row=(id,shiftKey=false)=>{send(list.children.find(item=>item.dataset.sceneObjectId===id),'click',{shiftKey});};
+ return {app,calls,errors,key,history,click,reply,restored,replace,row,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
 }
 const delivered=()=>new Promise(resolve=>setImmediate(resolve));
@@ -623,6 +625,43 @@ for(const redo of [false,true])for(const settle of [false,true]){
   assert.deepEqual(position(),[0,0,0]);assert.deepEqual(errors,[]);
   assert.equal(app.editor.edits.state().redoCount,0);
   await app.editor.edits.undo();assert.deepEqual(selection(),['front']);assert.deepEqual(position('front'),[0,0,1]);
+ });
+}
+
+for(const exact of [false,true]){
+ test('capture the document before waiting for a history reply, exact='+exact,async t=>{
+  const undo=Promise.withResolvers(),{app,history,key,reply,replace,row,selection}=interactivePage(t,{undo});
+  key('Escape');reply.resolve();await delivered();
+  history();await delivered();
+  assert.deepEqual(selection(),['front']);
+  const pending=exact?app.editor.select(['back']):row('back');
+  replace();undo.resolve();
+  if(exact)await assert.rejects(pending,/scene was replaced/);
+  await delivered();
+  assert.deepEqual(selection(),['front']);
+ });
+}
+
+for(const choice of ['row','shift row','exact'])for(const duplicate of [false,true]){
+ test('a delayed '+choice+' cannot select or start '+(duplicate?'Duplicate':'Move')+' in a replacement',async t=>{
+  const {key,reply,row,selection,position,delayChoice,replace,app,calls,errors}=interactivePage(t);
+  key('Escape');reply.resolve();await delivered();
+  assert.deepEqual(selection(),['back']);
+  const gate=Promise.withResolvers();
+  delayChoice(gate.promise);
+  const exact=choice==='exact'?app.editor.select(['front']):row('front',choice==='shift row');
+  replace(); // the load reply arrives before the pending selection
+  key(duplicate?'d':'g',undefined,duplicate);key('x');key('2');key('Enter');
+  gate.resolve();
+  if(exact)await assert.rejects(exact,/scene was replaced/);
+  await delivered();
+  assert.deepEqual(selection(),['back']);assert.equal(app.editor.edits.state().undoCount,0);
+  assert.equal(calls.some(c=>c.phase==='begin'||c.name==='scene.duplicate'),false);
+  assert.equal(position('front')[0],0);
+  if(!exact)assert.ok(errors.some(message=>message.includes('scene was replaced')));
+  row('front');key('g');key('x');key('2');key('Enter');await delivered();
+  assert.equal(position('front')[0],2);await app.editor.edits.undo();assert.equal(position('front')[0],0);
+  await app.editor.edits.undo();assert.deepEqual(selection(),['back']);
  });
 }
 

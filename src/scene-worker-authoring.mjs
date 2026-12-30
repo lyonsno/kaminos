@@ -59,6 +59,9 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
   if(!placement)return;
   settleScenePlacement(edits,commit,placement.complete,()=>{placement=null;});
  }
+ function checkChoice(input){
+  if(input?.sceneGeneration!==undefined&&input.sceneGeneration!==scene.generation)throw Error('The selected scene was replaced');
+ }
  function selectItem(id,extend){
   const next=changeSelection(scene.selection,id,{extend,groups:scene.groups});
   selection.set(next.ids,next.activeId);
@@ -95,13 +98,15 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    return {...reply(),pickedId:id};},
   'scene.selectItem'(input,ctx){
    ctx.assertCurrent();
+   checkChoice(input);
    const {id,extend}=input??{};
    if(typeof id!=='string'||!id||typeof extend!=='boolean')throw Error('Row selection requires an ID and a Boolean extension');
    selectItem(id,extend);
    return reply();
   },
-  'scene.select'({ids,activeId}={},ctx){
-   ctx.assertCurrent();
+  'scene.select'(input,ctx){
+   ctx.assertCurrent();checkChoice(input);
+   const {ids,activeId}=input??{};
    if(!Array.isArray(ids))throw Error('Selection requires scene IDs');
    selection.set(ids,activeId);
    return reply();
