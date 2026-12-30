@@ -177,7 +177,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     const range=source.noticeRadius??o.noticeRadius;
     const gazeNow=gazeLocal?.clone().transformDirection(group.matrixWorld),towardNow=new THREE.Vector3(...source.point).sub(headAt);
     const perceivedNow=active&&!source.transient&&(sight(source.point,range).visible||Boolean(gazeNow&&towardNow.length()<range&&gazeNow.angleTo(towardNow)<o.fieldOfView*.5));
-    if(perceivedNow)perceived.push({id:source.id,point:[...source.point],approach:source.approach!==false,standOff:source.standOff??1});
+    if(perceivedNow)perceived.push({id:source.id,point:[...source.point],approach:source.approach!==false,standOff:source.standOff??1,...(source.kind==='creature'?{kind:'creature',peerId:source.peerId,radius:source.radius}:{})});
     // Learn only a source state that can actually be observed. A failed read
     // or a source outside view is a gap, not an observed disappearance.
     if(source.restless!==undefined||source.active!==undefined){

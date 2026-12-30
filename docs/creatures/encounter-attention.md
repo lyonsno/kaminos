@@ -1,0 +1,84 @@
+# Watching a crossing creature without replacing the journey
+
+This optional attention/engagement path composes with the living-scene actor on
+Mushfinger's `6349a1e34` stack. It requests a pace for a perceived crossing.
+Movement owns committed steps, root motion, contact, and the existing destination.
+The first comparison is Amber noticing Ochre crossing mid-step. Body bounds and
+constant observed velocity supply a short geometric prediction; they do not
+establish occlusion, contact forces, balance, or a collision-free trajectory.
+
+`creatureInterests({selfId, peers, interest, noticeRadius})` in
+`experiments/creature-motion/encounter-engagement.mjs` converts the room's
+current peer sample into candidates for the existing `createCreatureAttention`
+interest supplier. Each peer has a stable actor `id`, optional `label`, current
+world `point: [x,y,z]` and positive horizontal body `radius`. Exclude an unmounted
+actor with `mounted:false`. `sensed:false` explicitly breaks observation. The
+observer itself is excluded. Generated source ids are `creature:<actor-id>`.
+Use the existing same-step encounter observation; do not sample different actors
+at different points in a physical solve.
+
+These are live candidates, not sensory evidence. The existing head/range gate
+owns perception. Only after that gate does `attention.read().perceived` carry
+`kind:'creature'`, `peerId`, `radius` and the observed world point. Creature
+candidates set `approach:false`; watching does not initiate curiosity approach.
+They use the same gait-preserving head/neck modifier and observed-motion pursuit
+as other interests. Hidden transforms cannot enter the engagement input through
+this path.
+
+The existing `createEngagement().update(...)` accepts optional
+`route: {velocity:[worldXPerSecond, worldZPerSecond], radius}`. Supplying route
+opts into encounter engagement instead of curiosity approach. Omit it for the
+established approach/inspection policy. Pass the creature's **intended unbraked
+route velocity**, retained while yielding, and its actual current world position.
+Using already slowed velocity as the intention would make braking erase the
+crossing prediction. Input time remains the existing attention/observation clock.
+
+An update returns:
+
+- `phase`: `watching`, `yielding`, `resuming`, or `wandering`.
+- `speedScale`: requested route pace in [0,1]. Yielding can ask for zero; this is
+  not permission to stop a gait clock or leave a swing paw in the air.
+- `preserveDestination:true`, `destination:null`, `hold:false`: the existing
+  movement destination survives. Do not run the curiosity branch's
+  `setDestination(null)` when this flag is present.
+- `watch`: source id, observed/predicted point, last observation time,
+  `remembered` and confidence. Keep that source in `attention.setEngagement(id)`
+  while it matters, then clear it. This sustains a perceived look; it does not
+  confer sight of an unseen peer.
+- `prediction`: observed relative-motion estimate, closest approach, time to
+  enter the combined body/clearance envelope and whether velocity is known.
+  This is diagnostic evidence of the decision, not another motion command.
+
+First sight can request space for current proximity. Predicting a future crossing
+needs consecutive observed positions. A gap breaks velocity estimation across
+that gap. A previously observed crossing may retain its last motion for 0.8
+seconds, with declining confidence and explicit remembered status. Expiry says
+`observation expired`, not that the way was observed clear. Fresh observed
+separation releases yielding and requested pace returns over 0.35 seconds.
+Existing startle/caution/interruption retains priority; `hold` from those older
+responses keeps its existing meaning in that older consumer.
+
+Typical movement connection, inside its existing observation/decision phase:
+
+```js
+const intent = engagement.update({
+  time: attentionTime,
+  position: acceptedWorldPosition,
+  route: {velocity: intendedWorldVelocityXZ, radius: bodyRadius},
+  observed: attention.read().perceived,
+  focus: attention.read().focus,
+  alarm: attention.read().startle,
+  interrupted: Boolean(attention.read().interruption),
+});
+attention.setEngagement(intent.watch?.id ?? null);
+// The movement owner consumes speedScale while completing committed feet,
+// keeps the physical elapsed interval, and preserves its current destination.
+```
+
+Node regressions execute production perception, head pose and engagement on a
+small rig. They cover crossing, divergence, parallel travel, resumption, hidden
+motion, reacquisition, invalid observations and unchanged curiosity. The actual
+Amber body, moving peer sample and final step/contact connection remain the
+integrated scene owner's exercise; passing these tests is not a native or
+operator-feel result. No courtyard control, editor hold, clock or main default is
+changed by this contribution.
