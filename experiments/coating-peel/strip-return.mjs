@@ -148,8 +148,10 @@ export async function checkContacts(entry,peak,bytes){
   const addresses=new Float32Array(await new Response(stream).arrayBuffer());
   if(addresses.length!==queries.length*heldCount*6)throw Error('Incomplete held contacts');
   for(let i=0;i<addresses.length;i+=3){
-    const id=addresses[i];
-    if(!Number.isInteger(id)||id>=entry.triangles||!Number.isFinite(addresses[i+1]+addresses[i+2]))
+    const id=addresses[i],u=addresses[i+1],v=addresses[i+2];
+    // Match verifyAddresses in tools/secondary-address.mjs, including the
+    // three negative path sentinels and its edge roundoff tolerance.
+    if(!Number.isInteger(id)||id< -3||id>=entry.triangles||!Number.isFinite(u+v)||u<0||v<0||u+v>1.00001)
       throw Error('Invalid second-contact coordinates');
   }
   return addresses;

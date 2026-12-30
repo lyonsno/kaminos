@@ -15,7 +15,7 @@ const labels={
   teacher:'Four bounces. The thin band uses the same 32 directions as the two proposals.',
   fit:'Whole panel · direct strip reflection plus the existing trained remainder.',
   combined:'Learned addresses corrected on the fold. The bend guides unpaired contacts.',
-  bend:'Nine sections through the bend propose the contacts, without the learned lookup.'
+  bend:'Nine bend sections search only the far half of the sheet. No learned lookup.'
 };
 const identity=new Matrix4();
 const frames={original:{...originalView,zoom:1},detail:{...detailView(),zoom:1}};
@@ -99,8 +99,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs=()=>{}
         if(!disposed&&activeLight===key&&sheetKey===registeredSheet){issue=e.message;announce('failed');}
       });
     }
-    renderer.present(presentation,state.mode,camera);
-    announce('registered');
+    announce(renderer.present(presentation,state.mode,camera)?'registered':'clipped');
   }
   const experiment=surfaceTeacherExperiment({id,title,initialView:frames.original,label:'Blue enamel · held loop',
     sourceURL:'experiment:enamel-return',createSource,liveAppearance:appearance,sourceControls:[],
@@ -113,7 +112,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs=()=>{}
   function read(){
     const {view,configuration,effective,failure,source}=scene.read();
     const valid=status==='registered'&&activeLight===keyOf(state)&&!issue&&!failure;
-    const shown=failure||issue?'failed':status==='outside'?'teacher':valid?state.mode:status;
+    const shown=failure||issue?'failed':(status==='outside'||status==='clipped')?'teacher':valid?state.mode:status;
     return {schema:'kaminos.enamel-return.v1',...state,finish:'blue',seed:fit.seed,loopSHA:fit.loopSHA,weightsSHA:blue.weightsSHA,
       pose:returnPose(source.peak),currentLoad:.78,view,configuration,effective:configuration.tracing?effective:null,
       shown,status,contacts:valid?{digest:manifest[state.peak].digest,draws:heldCount,tip}:null,failure:failure||issue||null};
@@ -196,11 +195,12 @@ function controls({document,invoke,root},read){
   function sync(){
     const s=read();
     const fallback={outside:'Teacher only · return to Original view or Close-up to restore the saved rays.',
+      clipped:'Teacher only · clip planes cut into the sheet bounds. Restore Original view or Close-up.',
       pending:'Updating the sheet…',checking:'Checking the scored fold…',hidden:'Return to the shaded surface.'};
     status.textContent=s.failure||fallback[s.status]||labels[s.mode];
     for(const [b,k,v] of buttons)b.setAttribute('aria-pressed',s[k]===v);
     for(const [input,out,k] of sliders){if(!input.matches(':active'))input.value=s[k];out.value=input.value+'°';}
-    panel.hidden=s.mode==='fit'||s.status==='outside'||s.status==='hidden'||!!s.failure;
+    panel.hidden=s.mode==='fit'||s.status==='outside'||s.status==='clipped'||s.status==='hidden'||!!s.failure;
     panel.style.visibility=drawn?'visible':'hidden';
     panel.style.opacity=s.contacts?.tip?'1':'.28';
     panel.setAttribute('aria-busy',String(!s.contacts?.tip));

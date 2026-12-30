@@ -1,3 +1,4 @@
+import {Box3,Vector3} from '../../lib/three.core.js';
 import {SURFACE_TEACHER_COMMON_WGSL} from '../../surface-teacher-wgsl.mjs';
 import {heldRays,firstDraw,heldCount,captureFrame,profile,radius} from './strip-return.mjs';
 
@@ -117,7 +118,23 @@ export function returnRenderer(engine){
   const frame=engine.buffer('enamel eye directions',new Float32Array(16),GPUBufferUsage.UNIFORM);
   const mode=engine.buffer('enamel mode',new Uint32Array(4),GPUBufferUsage.UNIFORM);
   const result=engine.buffer('enamel RGB terms',new Float32Array(count*16),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
-  let addresses,current;
+  // The held rays have no primary clip interval. Only substitute them if
+  // both clip planes enclose the sheet. Off-axis crops can still use them.
+  const sheet=new Box3(),viewBounds=new Box3(),point=new Vector3();
+  let addresses,current,triangles;
+  function enclosesSheet(camera){
+    if(triangles!==engine.sourceTriangles){
+      triangles=engine.sourceTriangles;
+      sheet.makeEmpty();
+      for(const tri of triangles){
+        sheet.expandByPoint(point.fromArray(tri.a));
+        sheet.expandByPoint(point.fromArray(tri.b));
+        sheet.expandByPoint(point.fromArray(tri.c));
+      }
+    }
+    viewBounds.copy(sheet).applyMatrix4(camera.matrixWorldInverse);
+    return -viewBounds.max.z>=camera.near&&-viewBounds.min.z<=camera.far;
+  }
   function run(program,resources,x,y=1){
     const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();
     pass.setPipeline(program);pass.setBindGroup(0,engine.group(program,resources));
@@ -133,12 +150,14 @@ export function returnRenderer(engine){
     present(texture,key,camera){
       const index=['teacher','combined','bend'].indexOf(key);
       if(index<0)throw Error('Unknown second-contact response');
+      if(!enclosesSheet(camera))return false;
       device.queue.writeBuffer(mode,0,new Uint32Array([index]));
       // Remove the eye translation before rounding the inverse projection
       // to f32. At this scale cancelling it in the shader shifts the tip.
       const rayFrame=camera.matrixWorld.clone().setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
       device.queue.writeBuffer(frame,0,new Float32Array(rayFrame.elements));
       run(show,[frame,result,line,mode,texture],Math.ceil(texture.width/8),Math.ceil(texture.height/8));
+      return true;
     },
     async read(){
       const buffer=device.createBuffer({size:result.size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});

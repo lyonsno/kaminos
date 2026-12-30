@@ -1,6 +1,7 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {gzipSync} from 'node:zlib';
 import * as strip from '../experiments/coating-peel/strip-return.mjs';
 
 test('both histories return to the same lift, without silently snapping other histories',()=>{
@@ -25,6 +26,16 @@ test('held contacts are bound to the correct peel, ray order and byte content',a
     await assert.rejects(strip.checkContacts(entry,peak===.89?.95:.89,bytes),/registration/);
     await assert.rejects(strip.checkContacts({...entry,rays:'wrong'},peak,bytes),/registration/);
     await assert.rejects(strip.checkContacts(entry,peak,bytes.subarray(1)),/digest/);
+    if(peak===.89){
+      // A pack with a valid digest can still extrapolate off its triangle.
+      const j=a.findIndex((v,i)=>i%3===0&&v>=0);
+      assert.ok(j>=0);
+      for(const change of [[a[j],.75,.75],[a[j],-.01,.5],[a[j],.5,-.01],[-4,0,0]]){
+        a.set(change,j);
+        const packed=gzipSync(a);
+        await assert.rejects(strip.checkContacts({...entry,digest:await strip.digest(packed)},peak,packed),/coordinates/);
+      }
+    }
     bytes[0]^=1;
     await assert.rejects(strip.checkContacts(entry,peak,bytes),/digest/);
   }
@@ -98,13 +109,17 @@ async function checkPresentation(engine,renderer,data){
   const d=ray[k].direction.map((x,i)=>(x+ray[k+1].direction[i])/2);
   const detail={...view,target:view.position.map((x,i)=>x+2*d[i]),fov:.01};
   const read=device.createBuffer({size:256*3,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-  const tex=device.createTexture({format:'rgba32float',size:[3,3],usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC});
+  const tex=device.createTexture({format:'rgba32float',size:[3,3],usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+  const clear=[.25,.5,.75];
+  const dest=new Float32Array(36);
+  dest.set(clear,16);
   try{
     async function pixel(camera,key){
       const lens=new PerspectiveCamera(camera.fov,1,camera.near,camera.far);
       lens.coordinateSystem=WebGPUCoordinateSystem;
       lens.position.fromArray(camera.position);lens.up.fromArray(camera.up);lens.lookAt(...camera.target);
       lens.updateMatrixWorld(true);lens.updateProjectionMatrix();
+      device.queue.writeTexture({texture:tex},dest,{bytesPerRow:48},[3,3]);
       renderer.present(tex,key,lens);
       const encoder=device.createCommandEncoder();
       encoder.copyTextureToBuffer({texture:tex},{buffer:read,bytesPerRow:256},[3,3]);
@@ -112,8 +127,11 @@ async function checkPresentation(engine,renderer,data){
       const rgb=new Float32Array(read.getMappedRange()).slice(68,71);
       read.unmap();return rgb;
     }
-    assert.deepEqual(Array.from(await pixel({...view,fov:.01},'teacher')),[0,0,0]);
+    assert.deepEqual(Array.from(await pixel({...view,fov:.01},'teacher')),clear);
     for(const [i,key] of ['teacher','combined','bend'].entries()){
+      for(const clip of [{far:1},{near:5}]){
+        assert.deepEqual(Array.from(await pixel({...detail,...clip},key)),clear,'clipped '+key+' altered the destination');
+      }
       const rgb=await pixel(detail,key);
       for(let c=0;c<3;c++){
         const full=j=>data[j*16+c]+data[j*16+(i+1)*4+c];
