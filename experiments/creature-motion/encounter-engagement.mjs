@@ -35,7 +35,9 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
    // retain its yield while its observed place still occupies the route.
    const motionUncertain=track.velocity===null;
    const crossing=distance<radius||Boolean((!motionUncertain||track.obstruction)&&dot<0&&miss<radius&&timeToClosest>0);
-   track.obstruction=crossing;
+   // Extrapolated separation may recover pace, but cannot erase the prior
+   // obstruction before a fresh observation or the track's actual expiry.
+   if(ids.has(id)||crossing)track.obstruction=crossing;
    let entry=0;
    if(crossing&&distance>=radius){const discriminant=dot*dot-speed2*(distance*distance-radius*radius);entry=Math.max(0,(-dot-Math.sqrt(Math.max(0,discriminant)))/speed2);}
    predictions.push({id,point,observedAt:track.time,remembered:!ids.has(id),confidence:age===0?1:Math.max(0,1-age/Math.max(memorySeconds,Number.EPSILON)),velocityKnown:!motionUncertain,motionUncertain,velocity:track.velocity?[...track.velocity]:null,distance,clearance:radius,timeToClosest,miss,timeToEntry:entry,crossing,speedScale:crossing?Math.min(1,entry/horizonSeconds):1});

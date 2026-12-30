@@ -99,3 +99,14 @@ test('A previously observed second obstruction survives a gap before taking over
  assert.equal(state.prediction.velocityKnown,false);assert.equal(state.reason,'crossing motion unknown');
  assert.ok(state.speedScale<=prior.speedScale,'Clearing the most urgent obstruction cannot erase the other established one');
 });
+
+test('Predicted separation cannot erase an obstruction before its actual reacquisition',()=>{
+ const e=createEngagement();e.update(input(0,[peer(1,-.7)]));
+ e.update(input(.1,[peer(1,-.6)]));
+ let state;for(const time of [.2,.5,.6])state=e.update(input(time,[]));
+ assert.equal(state.reason,'predicted route clear');
+ const recoveryPace=state.speedScale;
+ state=e.update(input(.7,[peer(1,-.6)]));
+ assert.equal(state.phase,'yielding');assert.equal(state.prediction.velocityKnown,false);
+ assert.equal(state.reason,'crossing motion unknown');assert.ok(state.speedScale<=recoveryPace);
+});
