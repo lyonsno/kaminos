@@ -44,6 +44,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   const front = Math.min(minZ,Math.fround(minZ)), back = Math.max(maxZ,Math.fround(maxZ));
   const queues = [];
   const dirtyBlocks=new Map();
+  let hasScrape=false;
   const blockCols=Math.ceil(width/coatingBlockSide);
   let unstable = new Set();
 
@@ -547,6 +548,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
         compacted+=part.collapsed;
         if (volume>part.collapsed) displace(cell,volume-part.collapsed,result.cutTop,part.carried);
       }
+      if(touched.length)hasScrape=true;
       for(const {cell,part,result} of touched){
         const mark={imprint:result.imprint,elevation:cell.thickness,bottom:Math.max(0,cell.thickness-.012),strength:1};
         if(measuredContour){
@@ -576,6 +578,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
     },
     occupied: () => [...occupied],
     get count() {return occupied.size;},
+    get hasScrape() {return hasScrape;},
     get changed() {return dirtyBlocks.size>0;},
     acknowledge() {dirtyBlocks.clear();},
     takeDirtyBlocks(reconstruct) {

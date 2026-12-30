@@ -269,7 +269,7 @@ function railSampleAxis(index, count, extent, field) {
   return Array.from({length:count+4},(_,k)=>centers[first+k-2] ?? Infinity);
 }
 
-function makeSurface(field, support, i, j,region=null) {
+function makeSurface(field, support, i, j,region=null,history=false) {
   const tile = support === 'rail' ? field.railTile(i,j) : supportPatchTile(field,support,i,j,region);
   if (!tile) return null;
   if(tile.vAxis){
@@ -295,7 +295,6 @@ function makeSurface(field, support, i, j,region=null) {
     smooth[k]=footprintCoverage(raw,sampleStride,k);
   }
   const positions=Array.from(tile.positions), packing=tile.packing?.slice(), uv=[], coverage=[], indices=[];
-  const history=field.floorHistory && support==='floor';
   const coverageTag=support==='floor' ? FLOOR_COVERAGE_TAG : 0;
   for (let z=0;z<=nv;z++) for (let x=0;x<=nu;x++) {
     const k=sampleIndex(x,z);
@@ -384,7 +383,7 @@ function updateFloorRegion(field,i,j,side,changed,target) {
 
 // The yard has many small floor tiles sharing one material. Keep local
 // triangulation on the CPU, with one packed draw per 4×4 group for culling.
-// Floor history needs distinct textures, so it stays on the tile path.
+// Only tiles with visible history need private textures and UVs.
 function floorDraws(root) {
   const groups=new Map(),pending=new Map();
   function tile(i,j,geometry,partial=false){
@@ -447,7 +446,7 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false,w
   let packedBase=null;
   const floorMaterials=createFloorHistoryMaterials(material,()=>packedBase??material,packingRelief,inspection);
   let rebuilds = 0, floorPartialUpdates=0, floorVerticesUpdated=0;
-  let displayedField = null, displayedHistory=false;
+  let displayedField = null;
   return {
     root,
     clear() {
@@ -458,14 +457,14 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false,w
       displayedField = null;
     },
     update(field) {
-      const showHistory=Boolean(field.floorHistory);
-      const reconstruct = displayedField !== field || (batchFloor && displayedHistory!==showHistory);
+      const reconstruct = displayedField !== field;
       if (reconstruct && displayedField) this.clear();
       if(field.poreFraction && !packedBase) packedBase=inspection.track(applyDepositFringe(applyPacking(new MeshStandardNodeMaterial({color:material.color}),null,packingRelief)),true);
-      const refreshCoating=reconstruct || showHistory!==displayedHistory;
       for (const surface of field.footprints) {
-        if(!surface.changed && !refreshCoating)continue;
+        if(!surface.changed && !reconstruct)continue;
         const key='footprint/'+surface.id,mesh=tiles.get(key),changes=new Map();
+        const showHistory=surface.hasScrape;
+        const refreshCoating=reconstruct || (showHistory && !mesh?.geometry.hasAttribute('scrapeShear'));
         for(const [block,bounds] of surface.takeDirtyBlocks(refreshCoating)){
           const span=mesh?.geometry.userData.coatingSpans.get(block);
           if(bounds && span && !refreshCoating) {
@@ -493,7 +492,6 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false,w
         }
         rebuilds+=changes.size;
       }
-      displayedHistory=showHistory;
       const work = new Map();
       const haloTiles = Math.ceil(2*field.pitch/field.tileSize);
       const side=Math.round(field.tileSize/field.pitch);
@@ -512,9 +510,17 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false,w
           }
         }
       }
+      // A print can appear or disappear without any height change.
+      // Rebuild just that tile when its texture enters or leaves the draw.
+      floorMaterials.update(field,tiles,reconstruct,(i,j)=>{
+        work.set('floor/'+i+','+j,{support:'floor',i,j});
+      });
       for (const [key,{support,i,j,bounds}] of work) {
         const old = tiles.get(key);
-        const batch=batchFloor && !showHistory && support==='floor';
+        const base=packedBase??material;
+        const tileMaterial=support==='floor' ? floorMaterials.get(i+','+j) : base;
+        const textured=tileMaterial!==base;
+        const batch=batchFloor && !textured && support==='floor';
         if(bounds && old?.geometry.userData.floorFaces) {
           const count=updateFloorRegion(field,i,j,side,bounds,old.geometry);
           if(count){
@@ -523,21 +529,21 @@ export function createSupportPatchSurface({packingRelief=true,batchFloor=false,w
           }
         }
         if (old) {
-          if(batch)batches.tile(i,j,null);else root.remove(old);
+          if(old.parent===root)root.remove(old);
+          else batches.tile(i,j,null);
           old.geometry.dispose();tiles.delete(key);
         }
         const adjacent = [-1, 0, 1];
         if (!adjacent.some(dz => adjacent.some(dx => field.hasTile(support, i + dx, j + dz)))) continue;
-        const geometry = makeSurface(field, support, i, j);
+        const geometry = makeSurface(field, support, i, j,null,textured);
         if (!geometry) continue;
-        const mesh = new Mesh(geometry, support === 'floor' ? floorMaterials.get(i+','+j) : packedBase??material);
+        const mesh = new Mesh(geometry,tileMaterial);
         mesh.receiveShadow = true;
         if(batch)batches.tile(i,j,geometry);else root.add(mesh);
         tiles.set(key, mesh);
         rebuilds++;
       }
       batches.flush(packedBase??material);
-      floorMaterials.update(field,tiles,reconstruct);
       displayedField = field;
       return work.size;
     },

@@ -60,13 +60,14 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
     tile.material.dispose();
     tile.material=scrapeGrainMaterial(baseMaterial,tile.texture,pitch,packing,tile.edges,packingRelief,inspection,tile.print);
   }
-  function update(field,meshes,includeRetained) {
+  function update(field,meshes,includeRetained,changeLayout) {
     const history = field.floorHistory;
     if (!history) return;
     const cells = history.cells, side = cells*grainSamples;
     for (const [id,indices] of history.takeChanged(includeRetained)) {
       const [i,j] = id.split(',').map(Number);
       let tile = tiles.get(id);
+      const textured=!!tile;
       for (const index of indices) {
         const ix = index%cells, iz = Math.floor(index/cells);
         const x = i*field.tileSize+ix*field.pitch, z = j*field.tileSize+iz*field.pitch;
@@ -122,7 +123,10 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
       }
       else release(id);
       const mesh = meshes.get('floor/'+id);
-      if (mesh) mesh.material = get(id);
+      if (mesh) {
+        mesh.material = get(id);
+        if(textured!==tiles.has(id))changeLayout?.(i,j);
+      }
     }
   }
   function get(id) {return tiles.get(id)?.material ?? getBase();}

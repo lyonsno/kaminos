@@ -5,6 +5,9 @@ import {createHash} from 'node:crypto';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {BoxGeometry,Mesh} from '../lib/three.core.js';
+
 function meshDigests(draw) {
   return draw.root.children.map(({geometry})=>{
     const hash=createHash('sha256');
@@ -355,5 +358,62 @@ test('a sparse shoulder enters and leaves the next draw block without owning any
       assert.ok(mesh.geometry.attributes.ashPacking.array.every(Number.isFinite));
       compareReconstruction(draw,field);
     }
+  }finally{draw.dispose();}
+});
+
+test('the first shoe contact unbatches only the worked tile, and rain can cover it again',()=>{
+  const f=createFlumpf({rail:null,depth:4,poreFraction:.25});
+  for(let i=0;i<3;i++)for(let j=0;j<2;j++)f.add('floor',(i+.5)*.64,(j+.5)*.64,.04*.64**2,0);
+  const draw=createSupportPatchSurface({batchFloor:true});
+  const sole=bakeUnderside(new Mesh(new BoxGeometry(.08,.02,.08)));
+  const press=y=>{
+    const a=[.26,y,.32],b=[.38,y,.32];
+    return f.sweep(a,b,sole.radius,shoeSweep(sole,a,b,0));
+  };
+  const compare=()=>{
+    const fresh=createSupportPatchSurface();
+    try{
+      fresh.update(f);
+      assert.deepEqual(triangles(draw),triangles(fresh));
+    }finally{fresh.dispose();}
+  };
+  try{
+    draw.update(f);
+    const n=draw.root.children.length,initial=draw.read();
+    assert.equal(initial.surfaceTiles,20);
+    assert.equal(n,4);
+    assert.ok(initial.surfaceTiles>n);
+    const remote=draw.root.children.find(m=>m.geometry.boundingSphere.center.x<0);
+    assert.ok(remote);
+    const far=remote.geometry;
+    assert.equal(press(.15).floorContact,false);
+    assert.equal(draw.update(f),0,'a shoe in air must not invalidate the bed');
+    assert.equal(press(.047).floorContact,true);
+    draw.update(f);
+    assert.equal(draw.read().surfaceRebuilds-initial.surfaceRebuilds,1);
+    assert.equal(draw.root.children.length,n+1);
+    assert.ok(draw.root.children.includes(remote) && remote.geometry===far);
+    const marked=draw.root.children.filter(m=>m.geometry.hasAttribute('uv'));
+    assert.equal(marked.length,1);
+    assert.ok(marked[0].material!==remote.material);
+    compare();
+    f.add('floor',.28,.32,1e-6);
+    draw.update(f);
+    compare();
+    // Deep clean fallout hides the print. Remove its private draw as well.
+    f.add('floor',.32,.32,.08*.64**2,0);
+    draw.update(f);
+    assert.equal(draw.root.children.length,n);
+    assert.ok(!draw.root.children.includes(marked[0]));
+    assert.ok(draw.root.children.includes(remote) && remote.geometry===far);
+    compare();
+    // A shallow rub can leave a mark with no change in bulk or topology.
+    f.floorHistory.record(.31,.31,f.height('floor',.31,.31),1,0,1);
+    assert.equal(draw.update(f),1);
+    assert.equal(draw.root.children.length,n+1);
+    assert.ok(draw.root.children.some(m=>m.geometry.hasAttribute('uv') && m.material.map));
+    compare();
+    draw.update(createFlumpf({rail:null}));
+    assert.equal(draw.root.children.length,0);
   }finally{draw.dispose();}
 });

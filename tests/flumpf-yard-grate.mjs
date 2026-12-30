@@ -456,3 +456,23 @@ test('an exhausted route preserves the blocked share and simultaneous floor land
   drain(f);
   assert.ok(Math.abs(f.volume()-2*(v+c))<1e-14);
 });
+
+test('a floor scrape leaves an untouched metal receiver and its draw alone',()=>{
+  const f=rain();
+  f.add('floor',.32,.32,.06*.64**2,0);
+  f.depositColumn(.05,.04,1.5e-6);
+  drain(f);
+  const draw=createSupportPatchSurface({batchFloor:true});
+  try{
+    draw.update(f);
+    const mesh=draw.root.children.find(m=>m.userData.ashReceiver==='casting');
+    const {material,geometry}=mesh,version=geometry.attributes.position.version;
+    const map=bakeUnderside(new Mesh(new BoxGeometry(.08,.02,.08)));
+    const a=[.32,.05,.22],b=[.32,.05,.42];
+    assert.ok(f.sweep(a,b,map.radius,shoeSweep(map,a,b,0)).removed>0);
+    draw.update(f);
+    assert.ok(draw.root.children.includes(mesh),'casting was dropped');
+    assert.ok(mesh.material===material && mesh.geometry===geometry);
+    assert.equal(geometry.attributes.position.version,version);
+  }finally{draw.dispose();}
+});

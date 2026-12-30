@@ -101,7 +101,7 @@ export function createFlumpf({
   }
 
   // Track the actual quadtree leaves that changed, in global finest-cell indices.
-  // A whole-tile invalidation (e.g. first enabling history) dominates later edits.
+  // A whole-tile invalidation dominates later edits.
   function changedFloor(x,z,size) {
     const i=Math.floor((x+size/2)/tileSize), j=Math.floor((z+size/2)/tileSize);
     const key='floor/'+tileId(i,j), previous=dirty.get(key);
@@ -249,13 +249,7 @@ export function createFlumpf({
     if (shoe) radius = shoe.radius;
     if (![from, to].every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite)) ||
         !(radius > 0 && Number.isFinite(radius))) throw Error('Invalid ash scrape');
-    if (shoe && !history) {
-      history=createFloorHistory(tileSize,pitch,height);
-      for (const id of supports.floor.keys()) {
-        const [i,j]=id.split(',').map(Number);
-        dirty.set('floor/'+id,{support:'floor',i,j});
-      }
-    }
+    if (shoe && !history) history=createFloorHistory(tileSize,pitch,height);
     const loX = Math.floor((Math.min(from[0], to[0]) - radius) / tileSize);
     const hiX = Math.floor((Math.max(from[0], to[0]) + radius) / tileSize);
     const loZ = Math.floor((Math.min(from[2], to[2]) - radius) / tileSize);
