@@ -353,14 +353,17 @@ export function installScenePlacementTools({
   listen(window,'blur', () => { if (edits.state().active) finish(false); });
 
   function fieldInput(input) {
-    if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) return;
+    // Starting an edit can synchronously redraw the unfocused inspector.
+    const requested = input.valueAsNumber;
+    if (!input.value.trim() || !Number.isFinite(requested)) return;
+    const returned = fieldScrubbers.get(input)?.atStart;
     const [group, axis] = input.dataset.transformField.split('.'), current = pose();
     if (!current) return;
     const index = { x: 0, y: 1, z: 2 }[axis], factor = group === 'rotation' ? Math.PI / 180 : 1;
     if (!field) { if (!begin(selected(), `Edit ${input.dataset.transformField}`)) { input.value = String(current[group][index] / factor); return; } field = { input, startValue:current[group][index] }; }
     // The inspector shows degrees. A return drag must recover the accepted
     // radians exactly, even when converting the displayed value loses a bit.
-    current[group][index] = fieldScrubbers.get(input)?.atStart ? field.startValue : input.valueAsNumber * factor;
+    current[group][index] = returned ? field.startValue : requested * factor;
     try { edits.preview(current); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
   }
   for (const input of (placementEdits ? [] : document.querySelectorAll('[data-transform-field]'))) {

@@ -161,6 +161,21 @@ test('a correction gizmo remains owned by its correction controller',()=>{
  const f=fixture();f.allowed=false;f.gizmo.dragging=true;f.gizmo.dispatchEvent({type:'mouseDown'});
  assert.equal(f.gizmo.dragging,true);assert.equal(f.tools.state().gizmoEditing,false);assert.equal(f.tools.state().active,null);
 });
+test('starting a field edit can refresh the inspector without dropping the first movement',()=>{
+ const f=fixture(),{input,tools:{edits}}=f;
+ // The mounted inspector redraws unfocused controls when begin() notifies.
+ const stop=edits.subscribe(()=>{input.value=String(f.pose.position[0]);});
+ try{
+  emit(input,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:50});
+  emit(input,'pointermove',{pointerId:1,clientX:110,clientY:50});
+  assert.equal(f.pose.position[0],.1);
+  emit(input,'pointerup',{pointerId:1});
+  assert.equal(edits.state().undoCount,1);
+  assert.ok(edits.undo());
+  assert.equal(f.pose.position[0],0);
+ }finally{stop();}
+});
+
 for(const locked of [false,true])for(const rotation of [false,true]){
  const field=rotation?'rotation.y':'position.y';
  test(`Returning a ${locked?'locked':'captured'} ${field} drag preserves the pending move`,()=>{
