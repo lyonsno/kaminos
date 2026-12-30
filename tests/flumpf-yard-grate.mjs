@@ -539,3 +539,36 @@ test('the comb can work a bed beside either grate, with no ghost stroke on resta
     assert.equal(o.setMeshGrate(true).meshGrate,true);
   }finally{await app.dispose();}
 });
+
+// The ledge and ramp share only part of one edge. A glide must meet
+// the support before the small offset used to resume free fall.
+for(const kind of ['bare','coated','sloping','gap','overhead']){
+  test('ramp detachment checks the '+kind+' ledge before dropping',()=>{
+    const ledge=plate(kind==='gap' ? .021 : .02,0,.03,.05,kind==='overhead' ? .095 : .08);
+    if(kind==='sloping')for(let i=0;i<ledge.length;i+=3)if(ledge[i]>.02)ledge[i+1]=.0725;
+    const f=rain([0,.11,.01, 0,.11,.04, .02,.08,.04, .02,.08,.04, .02,.08,.01, 0,.11,.01,...ledge]);
+    if(kind==='coated'){
+      f.emit({x:.026,z:.02,y:.09,volume:1.5e-6});
+      drain(f);
+    }
+    const s=f.footprints[0],prior=s.bulkVolume;
+    const catches=kind!=='gap' && kind!=='overhead';
+    f.emit({x:.015,z:.02,y:.12,volume:1.5e-6,closed:3e-7});
+    let seen=false;
+    for(let i=0;i<300 && f.active();i++){
+      f.advance(1/30);
+      for(const grain of f.parcels){
+        const to=grain.glide?.target;
+        if(to?.x>.02 && to.x<.020001){
+          seen=true;
+          assert.equal(!!to.shed,!catches,'transition onto '+kind);
+        }
+        if(catches)assert.ok(grain.y>=.08-(grain.x-.02)*.25-1e-8 || grain.x<.02);
+      }
+    }
+    assert.ok(seen && !f.active());
+    assert.ok(Math.abs(s.bulkVolume-prior-(catches ? 1.5e-6 : 0))<1e-13);
+    const landed=catches ? s.occupied() : f.patches('floor');
+    assert.ok(Math.abs(landed.reduce((n,c)=>n+c.closed,0)-3e-7)<1e-13);
+  });
+}

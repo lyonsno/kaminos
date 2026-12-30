@@ -303,14 +303,22 @@ export function meshCoating(grid,index,poreFraction) {
   // Head-on flow in a fold may have no outlet along either downhill
   // normal. Follow the crease to nearby support. Only an actual glide
   // can deliver the grain there, and its room is checked again on arrival.
-  function alongFold(start,dir,volume){
+  function alongFold(start,dir,volume,region){
     const queue=[{p:start}],seen=new Set();
     const head=start.y+ashRepose*Math.cbrt(volume);
     for(const entry of queue){
       const a=entry.p;
       let goal;
       index.trace(a.x,a.z,(f,h)=>{
-        if(goal || Math.abs(h-a.y)>1e-8)return;
+        if(goal)return;
+        // The incoming leg can stop inside a coating. Its own bearing
+        // triangle still leads to the crease. At later vertices, only
+        // coincident metal is connected, even under a thick deposit.
+        if(Math.abs(h-a.y)>1e-8){
+          if(entry.prev || f!==region.face || !region.open || h>a.y)return;
+          const coat=region.shares.reduce((v,s)=>v+s.weight*s.cell.thickness,0);
+          if(h+coat<a.y-1e-8)return;
+        }
         if(entry.prev && f.bearing){
           const at=impactShares(sample(f,a.x,a.z),a.x,a.z,{dir})[0];
           if(pocket(at.region,volume,0,true)){
@@ -376,10 +384,13 @@ export function meshCoating(grid,index,poreFraction) {
         if(face.shell && index.inMetal(x,end.y-1e-7,z))return null;
         // An unmatched edge can still abut another ledge. Starting free
         // fall one epsilon below the seam would skip that ledge entirely.
-        const ledge=contact(x,z,end.y+1e-8,end.y-1e-8);
-        if(ledge && ledge.y<=end.y+1e-8 && ledge.cell.face!==face && ledge.cell.face.bearing){
+        // Trace the actual fall offset. The plate may slope down, or
+        // already be carrying ash above the outgoing grain. In the
+        // latter case catch it at entry height without lifting it.
+        const ledge=contact(x,z,end.y+1e-10,end.y-1e-7);
+        if(ledge && ledge.cell.face!==face && ledge.cell.face.bearing){
           const at=impactShares(ledge.cell,x,z,{dir:bearing})[0];
-          return {x,z,y:ledge.y,via:[end],startY:y,destination:at.cell,region:at.region};
+          return {x,z,y:Math.min(end.y,ledge.y),via:[end],startY:y,destination:at.cell,region:at.region};
         }
         // Keep the outgoing heading for the next collision. Air breaks
         // the pressure connection to every knot on this ledge.
@@ -398,7 +409,7 @@ export function meshCoating(grid,index,poreFraction) {
     const turns=dir.turns??new Set();
     const reversing=turns.has(face) || (!face.bearing && dir.turned);
     if(reversing){
-      const turn=alongFold(start,dir,volume);
+      const turn=alongFold(start,dir,volume,region);
       if(turn)return turn;
     }
     turns.add(face);
@@ -468,7 +479,7 @@ export function meshCoating(grid,index,poreFraction) {
     }
     if(escape)return escape;
     if(!reversing){
-      const turn=alongFold(start,dir,volume);
+      const turn=alongFold(start,dir,volume,region);
       if(turn)return turn;
     }
     return {blocked:true,startY:y};

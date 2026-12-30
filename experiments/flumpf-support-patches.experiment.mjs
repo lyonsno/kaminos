@@ -97,7 +97,7 @@ export default {
       };
     } else if(yard){
       if(yardShoe){
-        inspectionPose={target:[-.82,base+.04,1.6],position:[-.6,base+1.32,2.78]};
+        inspectionPose={target:[-.82,base+.04,1.6],position:[-.65,base+1.74,3.13]};
       }else if(detail==='grate'){
         const g=kilnScene.emission[grateIndex],x=g.minX+.5*g.width,z=g.minZ+.5*g.depth;
         inspectionPose={target:[x,base+.055,z],position:[x+.4,base+.83,z+.88]};
