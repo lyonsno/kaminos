@@ -23,38 +23,34 @@ function excavate(mark,k,depth,out,index,scale,area=0xffff){
     out[index+1]+=gain*layer.work;
     // A printed groove belongs to its receiver. Only free material
     // retains a travel axis through a further transfer.
-    if(!layer.print){
-      out[index+2]+=gain*layer.x;
-      out[index+3]+=gain*layer.z;
-    }
+    out[index+2]+=gain*layer.mobileX;
+    out[index+3]+=gain*layer.mobileZ;
   }
 }
 
 // The solver already measured each probe's cut depth. Store fractions of
 // the ejected bulk so every outlet can share one immutable footprint.
-export function cutFootprint(cuts,x,z,pitch,previous,mask){
+export function cutFootprint(cuts,x,z,previous,mask){
   const samples=new Float32Array(4*n*n);
-  let sum=0,u=0,v=0;
+  let sum=0;
   for(let k=0;k<cuts.length;k++)sum+=cuts[k];
   for(let k=0;k<cuts.length;k++){
     if(!cuts[k])continue;
     const i=k%n,j=Math.floor(k/n),fraction=cuts[k]/sum;
     samples[4*k]=fraction;
-    u+=fraction*(i+.5)/n;
-    v+=fraction*(j+.5)/n;
     if(!previous)continue;
     const scale=skinDepth/(sum*step*step);
     for(let b=j*step;b<(j+1)*step;b++)for(let a=i*step;a<(i+1)*step;a++){
       excavate(previous,a+b*side,cuts[k],samples,4*k,scale,mask[a+b*side]);
     }
   }
-  return {samples,u,v,x:x+(u-.5)*pitch,z:z+(v-.5)*pitch};
+  return {samples,x,z};
 }
 
 export function mixFootprints(a,b,t){
   const samples=new Float32Array(a.samples.length);
   for(let i=0;i<samples.length;i++)samples[i]=a.samples[i]+t*(b.samples[i]-a.samples[i]);
-  return {samples,u:a.u+t*(b.u-a.u),v:a.v+t*(b.v-a.v),x:a.x+t*(b.x-a.x),z:a.z+t*(b.z-a.z)};
+  return {samples,x:a.x+t*(b.x-a.x),z:a.z+t*(b.z-a.z)};
 }
 
 // All exits in a step take material from one exposed layer. At each
@@ -104,12 +100,15 @@ export function transferSlumps(cells,history,pitch){
 // smoothly within half a bin of its translated centre. Never give the bin
 // corners special weight. Normalise over supported ash across tile seams.
 export function landFootprint(hit,parcel,pitch,receiver){
-  const {samples,u,v,x,z}=parcel.footprint;
+  const {samples,x,z}=parcel.footprint;
   const dx=hit.u-x,dz=hit.v-z,d2=dx*dx+dz*dz;
   const speed=Math.hypot(parcel.vx,parcel.vz)/.09;
   const mx=d2 ? (dx*dx-dz*dz)/d2 : 0, mz=d2 ? 2*dx*dz/d2 : 0;
-  const startX=(hit.u/pitch-u)*side+step*.5-.5;
-  const startZ=(hit.v/pitch-v)*side+step*.5-.5;
+  // The launch bin carries a cell centre. Translate every cut probe by
+  // the same displacement. Recentring on the occupied probes would erase
+  // a narrow tooth's offset within its donor cell.
+  const startX=(hit.u/pitch-.5)*side+step*.5-.5;
+  const startZ=(hit.v/pitch-.5)*side+step*.5-.5;
   const left=Math.floor(startX)-radius+1,top=Math.floor(startZ)-radius+1;
   weights.fill(0);
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
@@ -138,7 +137,18 @@ export function landFootprint(hit,parcel,pitch,receiver){
       sum+=weight;
     }
   }
-  if(!(sum>0))throw Error('A displaced ash footprint missed its supporting floor');
+  // A single corner probe can graze an isolated patch so closely that
+  // the round stencil misses every supported sample centre. Its nearest
+  // supported point is then the corner of the actual landing cell.
+  if(!sum){
+    const cell=receiver(hit.i,hit.j);
+    const ox=hit.i*side-left,oz=hit.j*side-top;
+    const a0=hit.u<cell.x ? 0 : side-1,b0=hit.v<cell.z ? 0 : side-1;
+    const dst=4*(ox+a0+(oz+b0)*width);
+    for(let i=0;i<samples.length;i++)weights[dst+i%4]+=samples[i];
+    sum=weights[dst];
+    pieces.push({cell,ox,oz,a0,b0,a1:a0+1,b1:b0+1});
+  }
   const scale=parcel.volume*(side/pitch)**2/sum;
   for(const {cell,ox,oz,a0,b0,a1,b1} of pieces){
     const result=cell.samples??=new Float64Array(4*side*side);

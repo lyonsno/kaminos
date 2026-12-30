@@ -287,7 +287,7 @@ export default {
         const result=shoeAPI.moveShoe(field,t,base);
         if (!result) continue;
         moved=true;
-        if (result.removed>0 || result.compacted>0) {
+        if (result.floorContact || result.removed>0 || result.compacted>0) {
           crossAfterSettling=null;
           lastScrape=result;
           record({kind:'flumpf.shoeScrape',phase:'applied',effective:result});

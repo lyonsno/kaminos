@@ -95,20 +95,22 @@ export function moveShoe(field,tool,base) {
   // Translate continuously at each orientation. Split a turn where the outer
   // edge moves a contact texel, including turns made without translating.
   const count=Math.max(1,Math.ceil(Math.abs(yawStep)*map.radius/Math.min(map.stepX,map.stepZ)));
-  let from=last.position,removed=0,raisedRemoved=0,compacted=0,packets=0;
+  let from=last.position,removed=0,raisedRemoved=0,compacted=0,packets=0,floorContact=false;
   for (let i=1;i<=count;i++) {
     const t=i/count, to=next.position.map((v,k)=>last.position[k]+(v-last.position[k])*t);
     const sweep=shoeSweep(map,from,to,last.yaw+yawStep*(i-.5)/count,yawStep/count);
     const result=field.sweep(from,to,map.radius,sweep);
     compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    floorContact ||= result.floorContact;
     from=to;
   }
   if (Math.abs(yawStep)>1e-7) {
     const result=field.sweep(from,from,map.radius,shoeSweep(map,from,from,next.yaw));
     compacted+=result.compacted;removed+=result.removed;raisedRemoved+=result.raisedRemoved;packets+=result.packets;
+    floorContact ||= result.floorContact;
   }
   tool.pose=next;
-  return {shoe:tool.id,removed,raisedRemoved,compacted,packets};
+  return {shoe:tool.id,removed,raisedRemoved,compacted,packets,floorContact};
 }
 
 export function prepareShoes(field,study,selected,mode='drag') {

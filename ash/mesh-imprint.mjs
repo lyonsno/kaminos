@@ -125,6 +125,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   if (refilledCuts) imprint.refilledCuts=refilledCuts;
   if (ceilings) Object.assign(imprint,{ceilings,referenceThickness:mean,
     envelopeOffset:Math.max(0,quad.envelope-mean)});
-  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,pitch,previous,contactMask) : undefined;
+  const footprint=floor && removed>0 ? cutFootprint(cuts,x,z,previous,contactMask) : undefined;
   return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
 }
