@@ -941,11 +941,11 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
   const uniformValues=[1,.5,.5,.5,0,1,0,.5,1,.1,1,1,1,.25,.25,0,1,0,0,0,0,1,0,0];
   const emitter={lo:[0,0,0],span:[1,1,1],uniformValues,aperture,noise,collection,solid,sourceStep:0};
   const source={buffer:dummy,uniform:sourceUniform,width:1,height:1,pixels:0,samples:0,outputWidth:32,outputHeight:32,backtrace:1,viewProj:emitterVP};
-  async function draw(step,settings={},appearanceEdit=null,material={},capture=false){
+  async function draw(step,settings={},appearanceEdit=null,material={},capture=false,admit=true){
    let publish;const e=d.createCommandEncoder(),dp=e.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});dp.end();
    owner.encode(e,{view:target.createView(),format:'rgba8unorm',source:{...source,step},fine:grid.fine,reactants:grid.reactants,dims:[2,2,2],invViewProj:identity,
      settings:{enabled:true,acquisitionMode:2,capacity:4,emitterBirthsPerStep:4,lightRefreshEvery:3,acquisitionEnabled:false,exchangeEnabled:false,groupingEnabled:false,transportEnabled:false,reactionEnabled:false,stateLife:0,...settings},
-     material,emitter:{...emitter,sourceStep:step-1},incident:{texture:light,masks:mask,planes,generation:step,frame:step,appearanceEdit},cameraValues:camera,depth,identity:'emitter-fixture',materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}});
+     material,emitter:admit?{...emitter,sourceStep:step-1}:null,incident:{texture:light,masks:mask,planes,generation:step,frame:step,appearanceEdit},cameraValues:camera,depth,identity:'emitter-fixture',materialTransform:{scale:1,translate:[0,0,0]},afterMaterialSubmit:fn=>{publish=fn;}});
    const read=capture?d.createBuffer({size:8192,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}):null;
    if(read)e.copyTextureToBuffer({texture:target},{buffer:read,bytesPerRow:256},[32,32]);
    d.queue.submit([e.finish()]);publish();
@@ -1183,7 +1183,91 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    const inflow=cold(await draw(4,movingAir)).filter(p=>p[3]===2);
    assert.equal(inflow.length,2,'inlet edge alone refreshes');
    for(const p of inflow){check(p[1],-.25);check(p[19],air.airVolume*.25);}
-   grid.upload(split);
+   // A parcel which has already reached the unmixed limit gets no
+   // last exchange, even with an inactive source. A mixed one survives.
+   for(const admit of [true,false]){
+    owner.reset();grid.upload(split);
+    const short={...air,airLifetime:1};
+    await draw(0,short);await draw(1,short);
+    const initial=await draw(2,short);
+    assert.equal(cold(initial).length,4);
+    const gone=await draw(3,short,null,{},false,admit);
+    assert.equal(cold(gone).length,0,'expired oxygen cannot participate in the next exchange');
+    for(const k of [20,23])check(total(gone,k),cohort(initial).reduce((v,p)=>v+p[16]**2*p[19]*p[k],0));
+   }
+   owner.reset();grid.upload(split);
+   const frozenLight={...air,lightRefreshEvery:0,airLifetime:2};
+   illuminate(2);await draw(0,frozenLight);await draw(1,frozenLight);
+   illuminate(9);const litAir=await draw(2,frozenLight);
+   assert.equal(cold(litAir).length,4);
+   assert.ok(cold(litAir).every(p=>p[4]===9&&p[7]<0),'air gets incident light at birth with refresh disabled');
+   assert.ok(cohort(litAir).every(p=>p[4]===2),'air birth does not relight older fuel');
+   illuminate(5);await draw(3,frozenLight);
+   const retained=await draw(4,frozenLight);
+   assert.ok(cold(retained).some(p=>p[4]===9&&p[22]>0),'mixed air keeps its light and survives its unmixed limit');
+   // Feed one real air shape and the same material at the emitter width
+   // through the shutter raster. The saved support floor dominates both.
+   const raster=async (shape,channel)=>{
+    const opt={...frozenLight,shutterSteps:2,shutterFraction:1,depthMode:1,depthScale:1,depthSlices:4,
+     transportEnabled:true,flow:1,birthsEnabled:false,supportFloor:.5334765625,
+     radius:.28,pixelFloor:0,scatteredGain:channel==='lit'?1:0,gain:1};
+    owner.reset();gridFlow(.02);await draw(0,opt);
+    const p=new Float32Array(24);
+    p.set([0,0,0,1]);p.set([9,0,0,-1],4);p.set([0,3,0,1],8);p.set(shape,16);p[22]=1;
+    assert.ok(owner.submitMaterialQuery(0,(_,frame)=>{
+     d.queue.writeBuffer(frame.particles,0,p);
+     d.queue.writeBuffer(frame.birthGenerations,0,new Uint32Array([1]));
+    }).available);
+    const image=await draw(1,opt,null,{density:1,extinction:2,albedo:.5},true);
+    assert.equal(owner.read().shutter.active,true);
+    return image;
+   };
+   const byFinerContact={...air,exchangeSpacing:.5,airCapacity:64,airVolume:1};
+   owner.reset();grid.upload(split);await draw(0,byFinerContact);await draw(1,byFinerContact);
+   const fineAir=await draw(2,byFinerContact);
+   assert.ok((await owner.statistics()).air.placed>0);
+   const sampleIndex=Array.from({length:byFinerContact.airCapacity},(_,i)=>(i+4)*24)
+    .find(i=>fineAir.records[i+3]>0&&fineAir.records[i+16]**2*fineAir.records[i+19]>.03);
+   assert.ok(sampleIndex,'an admitted air parcel at the finer pitch');
+   const shape=fineAir.records.slice(sampleIndex+16,sampleIndex+20);
+   const sameVolume=[1,shape[1],shape[2],shape[0]**2*shape[3]];
+   const picture=await raster(shape,'lit'),dark=await raster(shape,'dark');
+   assert.ok(picture.some((v,i)=>i%4===1&&v>0)&&picture.some((v,i)=>i%4===3&&v>0));
+   assert.ok(picture.some((v,i)=>i%4===0&&v>dark[i]),'incident light adds scattered red');
+   assert.deepEqual(picture,await raster(sameVolume,'lit'),'equal air and fuel volumes have matched optical weight');
+   gridFlow(0);
+   // Move a fuel packet and its surrounding air together, inside a larger
+   // uniform domain. A subcell translation creates no new interface.
+   const translate=async (speed,shift=0)=>{
+    owner.reset();grid.upload([0,0,0,1]);gridFlow(speed);
+    const moving={...movingAir,airCapacity:128,airOxygenMin:.05,exchangeSpacing:.25,flow:1,exchangeTime:100};
+    await draw(0,moving);
+    const packet=new Float32Array(4*24);
+    for(let i=0;i<4;i++){
+     packet.set([.125,.125,.125,1],i*24);
+     packet[i*24+11]=1;
+     packet.set([.25,0,1,.25,1,0,0,0],i*24+16);
+    }
+    assert.ok(owner.submitMaterialQuery(0,(_,frame)=>d.queue.writeBuffer(frame.particles,0,packet)).available);
+    const r=await draw(1,moving);
+    check(r.records[1],.125+speed);
+    const initial=(await owner.statistics()).air;
+    assert.equal(initial.placed,27);
+    if(shift)assert.ok(owner.submitMaterialQuery(1,(_,frame)=>{
+     for(let i=0;i<4;i++)d.queue.writeBuffer(frame.particles,96*i+4,new Float32Array([.125+shift]));
+    }).available);
+    let extra=0;
+    for(let step=2;step<=5;step++){
+     const next=await draw(step,moving);
+     check(next.records[1],.125+step*speed+shift);
+     extra+=(await owner.statistics()).air.placed;
+    }
+    return extra;
+   };
+   assert.equal(await translate(0),0);
+   assert.equal(await translate(.0625),0,'translating a spent patch by a quarter-cell must not entrain unclaimed neighbors');
+   assert.equal(await translate(0,.25),9,'fuel moving a cell relative to air reaches one new face');
+   illuminate(11);grid.upload(split);
    const small={...air,airCapacity:1,airLifetime:1};
    owner.reset();await draw(0,small);await draw(1,small);
    await draw(2,small);

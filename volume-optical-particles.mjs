@@ -415,13 +415,14 @@ var<workgroup> statsAges:array<vec4<f32>,64>;
 const EMITTER_COMPUTE=PARTICLE_COMPUTE_WGSL+PARTICLE_EMITTER_WGSL;
 const REFRESH_COMPUTE=OPTIONS+DISTRIBUTED_SMOKE_WGSL+/* wgsl */`
 override NEWBORNS_ONLY:bool=false;
+override LIST_START:u32=0u;
 @group(0) @binding(0) var<storage,read_write> particles:array<Particle>;
 @group(0) @binding(1) var<storage,read> newbornSlots:array<u32>;
 @compute @workgroup_size(64) fn refreshIncident(@builtin(global_invocation_id) id:vec3<u32>){
  var i=id.x;
  if(NEWBORNS_ONLY){
-  if(i>=newbornSlots[0]){return;}
-  i=newbornSlots[i+1u];
+  if(i>=newbornSlots[LIST_START]){return;}
+  i=newbornSlots[LIST_START+1u+i];
  }
  if(i>=arrayLength(&particles)||particles[i].anchor.w<=0.0){return;}
  let p=particles[i];
@@ -752,7 +753,8 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const refreshAppearance=incident?.appearanceEdit!=null&&incident.appearanceEdit!==lastLightAppearanceEdit;
   // A deliberate lighting edit also relights stationary carriers in a held frame.
   const refreshThisDraw=!!incident&&(refreshAppearance||(!held&&refreshDue));
-  const initializeBirthLight=!!emitterPlan&&!!incident&&!refreshThisDraw;
+  const initializeAirLight=!!airSlots(s)&&dt>0&&!!emitter?.solid&&!!incident&&!refreshThisDraw;
+  const initializeBirthLight=(!!emitterPlan&&!!incident&&!refreshThisDraw)||initializeAirLight;
   if((refreshThisDraw||initializeBirthLight)&&!refreshModule){
    refreshModule=device.createShaderModule({code:REFRESH_COMPUTE,label:'same-carrier shared incident light'});
    const visibility=GPUShaderStage.COMPUTE,emptyLayout=device.createBindGroupLayout({entries:[]});
@@ -790,6 +792,9 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const cutoffMicro=shutterActive&&s.shutterSteps>0?s.shutterCutoffMicro:0;
   if(shutterActive){const controls=new Float32Array([s.shutterSteps,s.shutterFraction,s.shutterWidths,0,s.shutterStyle,s.shutterCore,s.shutterHalo,s.shutterHead,s.shutterTaper,cutoffMicro*1e-6,s.shutterFadeMicro*1e-6,0]);new Uint32Array(controls.buffer)[3]=shutterSlots;device.queue.writeBuffer(shutterParams,0,controls);}
   statisticsResources={source,fine};
+  // A cold site past its unmixed limit must leave before it can donate
+  // oxygen or pick up fuel, including advances with the emitter offline.
+  ambient.prepare(encoder,{s,advancing,particles,options,profileWrites});
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,velocities,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),mixFuelReference:!!airSlots(s),peerGenerations:s.reactingFadeStrength>0?birthGenerations:null,burnReference:model.appearanceBurnReference,peerBurnScale:s.reactingFadePeerBurn,refineEmitter:s.exchangeRefineEmitter&&emitterMode?emitter:null,requireGrouping:false,profileWrites});
   stagedAcquisition=null;
   // Paint current anchors against the resident bins, even during held edits.
@@ -850,16 +855,25 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
    p.end();
   }
   if(refreshThisDraw||initializeBirthLight){
-   const newbornOnly=initializeBirthLight;
-   if(!refreshPipelines.has(newbornOnly))refreshPipelines.set(newbornOnly,device.createComputePipeline({label:'current incident field at retained carrier positions',layout:refreshLayout,compute:{module:refreshModule,entryPoint:'refreshIncident',constants:{NEWBORNS_ONLY:newbornOnly}}}));
-   const pipeline=refreshPipelines.get(newbornOnly);
-   const p=encoder.beginComputePass({label:newbornOnly?'initialize emitter carrier light':'refresh carrier incident illumination',...profileWrites('lightRefresh')});p.setPipeline(pipeline);
-   p.setBindGroup(0,device.createBindGroup({layout:refreshParticleLayout,entries:[
-    {binding:0,resource:{buffer:particles}},{binding:1,resource:{buffer:newbornOnly?emitterFree:emptyField}},
-   ]}));p.setBindGroup(1,refreshEmptyGroup);
-   p.setBindGroup(2,device.createBindGroup({layout:refreshIncidentLayout,entries:[
+   const p=encoder.beginComputePass({label:initializeBirthLight?'initialize newborn light':'refresh carrier incident illumination',...profileWrites('lightRefresh')});
+   const light=device.createBindGroup({layout:refreshIncidentLayout,entries:[
     {binding:0,resource:incident.texture.createView()},{binding:1,resource:{buffer:incident.masks}},{binding:2,resource:{buffer:incident.planes}},
-   ]}));p.dispatchWorkgroups(Math.ceil((newbornOnly?Math.min(emitterPlan.count,primarySlots):slots)/64));p.end();
+   ]});
+   function relight(list,count,start=0){
+    const key=list?start:-1;
+    if(!refreshPipelines.has(key))refreshPipelines.set(key,device.createComputePipeline({label:'current incident field at retained carrier positions',layout:refreshLayout,compute:{module:refreshModule,entryPoint:'refreshIncident',constants:{NEWBORNS_ONLY:!!list,LIST_START:start}}}));
+    p.setPipeline(refreshPipelines.get(key));
+    p.setBindGroup(0,device.createBindGroup({layout:refreshParticleLayout,entries:[
+     {binding:0,resource:{buffer:particles}},{binding:1,resource:{buffer:list??emptyField}},
+    ]}));p.setBindGroup(1,refreshEmptyGroup);p.setBindGroup(2,light);p.dispatchWorkgroups(Math.ceil(count/64));
+   }
+   if(refreshThisDraw)relight(null,slots);
+   else{
+    if(emitterPlan)relight(emitterFree,Math.min(emitterPlan.count,primarySlots));
+    // The air allocation has [free, eligible, placed, ...slot IDs].
+    if(initializeAirLight&&air.reason==='sampling')relight(ambient.counters,air.slots,2);
+   }
+   p.end();
    if(refreshThisDraw){lastLightStep=step;lastLightGeneration=incident.generation;lastLightAppearanceEdit=incident.appearanceEdit??null;}
   }
   if(resetNeeded||!held&&requestedDt>0)exchange.invalidate();
