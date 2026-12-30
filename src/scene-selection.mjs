@@ -2,6 +2,7 @@ import { Box3, Vector3 } from '../lib/three.core.js';
 import { checkedPose, whenSceneHistoryAvailable } from './scene-edit-session.mjs';
 import { assemblySelection } from './scene-assembly.mjs';
 import { GroupShearError, moveGroupMembers } from './scene-group.mjs';
+import { sceneObjectPoseHistory } from './scene-object-pose-history.mjs';
 import { sceneObjectTransformState } from './scene-object-state.mjs';
 
 export function checkedSelection(ids, activeId = ids.at(-1) ?? null) {
@@ -44,10 +45,16 @@ export function retireSceneMember(scene,edits,member) {
   }
   // A group move survives Open, but its old absolute placement belongs to
   // the outgoing body. Walk both stacks outward from the incoming placement.
-  const incoming=successor&&sceneObjectTransformState(scene.find(successor).object);
-  const placement={before:incoming,after:incoming};
+  const replacement=successor&&scene.find(successor);
+  const incoming=replacement&&sceneObjectTransformState(replacement.object);
+  const owner=sceneObjectPoseHistory(replacement?.object);
+  const authored=owner?.capture(incoming)??incoming;
+  const placement={before:authored,after:authored};
   function keepMembers([before,after,historyBefore,historyAfter],step){
     if(!Object.hasOwn(before.members,id))return true;
+    for(const pose of [historyBefore,historyAfter]){
+      if(pose.skippedStretchIds)pose.skippedStretchIds=pose.skippedStretchIds.filter(item=>item!==id);
+    }
     if(successor){
       const undo=step==='before',from=undo?after:before,to=undo?before:after;
       const origin=placement[step];
@@ -57,9 +64,12 @@ export function retireSceneMember(scene,edits,member) {
         // A new orientation may not admit an old nonuniform scale. Keep
         // this member in place for that step. Its peers can still replay.
         if(!(error instanceof GroupShearError))throw error;
+        for(const pose of [historyBefore,historyAfter])(pose.skippedStretchIds??=[]).push(successor);
       }
-      before.members[successor]=historyBefore.members[successor]=undo?placement[step]:origin;
-      after.members[successor]=historyAfter.members[successor]=undo?origin:placement[step];
+      historyBefore.members[successor]=undo?placement[step]:origin;
+      historyAfter.members[successor]=undo?origin:placement[step];
+      before.members[successor]=owner?.restore(historyBefore.members[successor])??historyBefore.members[successor];
+      after.members[successor]=owner?.restore(historyAfter.members[successor])??historyAfter.members[successor];
     }
     for(const pose of [before,after,historyBefore,historyAfter])delete pose.members[id];
     return Object.keys(before.members).length>0;
@@ -109,6 +119,7 @@ export function retireSceneMember(scene,edits,member) {
     }
     return entry;
   }));
+  return replacement;
 }
 
 // Only deliberate choices enter the edit stream. Admission, removal and replay

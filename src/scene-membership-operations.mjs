@@ -200,8 +200,9 @@ export function createSceneMembershipOperations({
       catch (error) { status(error.message); return false; }
     }
     // A detach inside another operation (including Undo) can be temporary.
+    let replacement;
     if (edits && retireHistory && !editId && !preserveForMembershipHistory && !hasHistory(id)) {
-      retireSceneMember(scene,edits,scene.objects[index]);
+      replacement=retireSceneMember(scene,edits,scene.objects[index]);
     }
     const previousGroup = scene.activeGroupId, wasActive = scene.activeObjectId === id;
     const entry = scene.forget(id);
@@ -230,7 +231,8 @@ export function createSceneMembershipOperations({
     } else if (wasActive || !fallback) {
       select(fallback ? [fallback.id] : [], fallback?.id ?? null);
     }
-    status(`Removed: ${entry.label || entry.fileName || entry.id}`);
+    status(replacement ? `Updated ${replacement.label || replacement.fileName || replacement.id}`
+      : `Removed: ${entry.label || entry.fileName || entry.id}`);
     if (editId) edits.recordApplied(editId, before, null, `Remove ${entry.label || entry.fileName || id}`);
     changed({operation:'remove', entry});
     return true;

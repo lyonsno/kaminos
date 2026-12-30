@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
-import {sceneObjectPoseHistory} from '../src/scene-object-pose-history.mjs';
+import {sceneObjectPoseHistory,scenePlacementHistory} from '../src/scene-object-pose-history.mjs';
 class Element{constructor(){this.children=[];this.style={};}append(...x){this.children.push(...x);}prepend(...x){this.children.unshift(...x);}setAttribute(){}remove(){}}
 const document={createElement:()=>new Element(),getElementById:()=>null},scene=new THREE.Scene(),callbacks=new Set();
 let body;
@@ -14,6 +14,13 @@ const data={manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},
 const transform={position:[7,0,-2],quaternion:[0,0,0,1],scale:[2,1,3]};
 const entry=await createWalkingCreature({host,inputs:{actor_root:'live',blend_frames:0,transform}},{loadSources:async()=>data});
 const edits=createSceneEdits({read:()=>({position:body.position.toArray(),rotation:[body.rotation.x,body.rotation.y,body.rotation.z],scale:body.scale.toArray()}),write:(_id,pose)=>{body.position.fromArray(pose.position);body.rotation.set(...pose.rotation);body.scale.fromArray(pose.scale);},history:()=>sceneObjectPoseHistory(body)});
+const nearTurn={position:[8,1,0],rotation:[0,Math.PI/2+Math.PI/18000,0],scale:transform.scale};
+const history=sceneObjectPoseHistory(body);
+assert.equal(scenePlacementHistory(()=>body)('actor'),history,'Direct edits keep all methods of the live pose owner');
+const returned=history.restore(history.capture(nearTurn));
+assert.deepEqual(returned.rotation,nearTurn.rotation,'Translation of the live pelvis must preserve a near-quarter turn');
+assert.deepEqual(returned.scale,nearTurn.scale);
+assert.ok(new THREE.Vector3(...returned.position).distanceTo(new THREE.Vector3(...nearTurn.position))<1e-9);
 edits.apply('actor',{position:[13,.5,-2]});
 entry.operations.seek({frame:1});
 edits.undo();

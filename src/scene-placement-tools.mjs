@@ -4,7 +4,7 @@ import { Box3, Vector2, Vector3, Raycaster, Plane } from '../lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
 import { installRelativeNumberDrag } from './scene-control-history.mjs';
 import { createSceneEdits, settleScenePlacement, transformPose, axisVector } from './scene-edit-session.mjs';
-import {sceneObjectPoseHistory} from './scene-object-pose-history.mjs';
+import {scenePlacementHistory} from './scene-object-pose-history.mjs';
 
 export function getPivotViewState(camera, point, width, height) {
   camera.updateMatrixWorld(true);
@@ -54,7 +54,7 @@ export function installScenePlacementTools({
     controls.enabled = prior.controls;
     if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
-  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:id=>sceneObjectPoseHistory(object(id)),
+  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:scenePlacementHistory(object),
     changed: () => { refresh(); draw(); }, admit: (target, phase) => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
     if (busy(target, phase)) throw new Error('Wait for the current authoring action before editing placement');

@@ -11449,6 +11449,14 @@ async function initScene() {
       if (workingScene.groups.find(group=>[`@group:${group.id}`,`@assembly:${group.id}`].includes(event.id))?.objectIds.includes(FLAME_EMITTER_ID)) settleFlameDomainForPose(flameEmitterPose,event.operation==='commit'?null:event.afterContext);
       if (event.id === FLAME_EMITTER_ID) settleFlameDomainForPose(event.after,
         event.operation === 'commit' ? null : event.afterContext);
+      if(event.operation==='undo'||event.operation==='redo'){
+        const poses=event.id==='@selection-transform'?Object.values(event.after.roots):[event.after];
+        const skipped=poses.flatMap(pose=>pose?.skippedStretchIds??[]);
+        if(skipped.length){
+          const names=skipped.map(id=>sceneObjectDisplayLabel(workingScene.find(id))).join(', ');
+          setInfo(`${event.operation==='undo'?'Undo':'Redo'} kept ${names} in place. The group stretch would skew ${skipped.length===1?'it':'them'}.`);
+        }
+      }
     },
     historyScopes: [document.getElementById('tab-assets'), document.getElementById('transform-inspector'), document.getElementById('selected-flame-properties'), document.getElementById('authoring-source-burner'), document.getElementById('authoring-source-environment'), document.getElementById('authoring-source-render'), document.getElementById('authoring-source-fire-light'), document.getElementById('tab-assets'), document.getElementById('tab-volume'), document.getElementById('volume-authored-mix-panel')],
   });
