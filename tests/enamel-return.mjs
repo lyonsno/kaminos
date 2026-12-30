@@ -27,6 +27,22 @@ test('held contacts are bound to the correct peel, ray order and byte content',a
     await assert.rejects(strip.checkContacts({...entry,rays:'wrong'},peak,bytes),/registration/);
     await assert.rejects(strip.checkContacts(entry,peak,bytes.subarray(1)),/digest/);
     if(peak===.89){
+      const trial=async (index,l,r)=>{
+        const edited=a.slice();edited.set([l,0,0,r,0,0],index);
+        const packed=gzipSync(edited);
+        return strip.checkContacts({...entry,digest:await strip.digest(packed)},peak,packed);
+      };
+      const hit=a.findIndex((v,i)=>i%6===0&&v>=0&&a[i+3]>=0);
+      const rejected=a.findIndex((v,i)=>i%6===0&&v===-2);
+      assert.ok(hit>=0&&rejected>=0);
+      for(const [j,l,r] of [[hit,-3,a[hit+3]],[hit,a[hit],-2],[hit,-2,-2],[rejected,-1,-1],[rejected,-3,-3]]){
+        await assert.rejects(trial(j,l,r),/path class/);
+      }
+      // A valid secondary ray may miss for either prediction.
+      await trial(hit,-1,a[hit+3]);
+      await trial(hit,a[hit],-1);
+    }
+    if(peak===.89){
       // A pack with a valid digest can still extrapolate off its triangle.
       const j=a.findIndex((v,i)=>i%3===0&&v>=0);
       assert.ok(j>=0);

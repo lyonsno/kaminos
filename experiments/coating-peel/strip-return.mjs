@@ -154,6 +154,16 @@ export async function checkContacts(entry,peak,bytes){
     if(!Number.isInteger(id)||id< -3||id>=entry.triangles||!Number.isFinite(u+v)||u<0||v<0||u+v>1.00001)
       throw Error('Invalid second-contact coordinates');
   }
+  // Only a valid reflected ray (-1 here) can disagree on the second hit.
+  // Bind both proposals to the recorded primary misses (-3), rejected
+  // scatters (-2) and valid rays, without exposing the actual second hit.
+  const classes=new Int8Array(addresses.length/6);
+  for(let i=0;i<classes.length;i++){
+    const id=Math.min(-1,addresses[6*i]);
+    if(id!==Math.min(-1,addresses[6*i+3]))throw Error('Conflicting second-contact path classes');
+    classes[i]=id;
+  }
+  if(await digest(classes)!==entry.pathClasses)throw Error('Wrong second-contact path classes');
   return addresses;
 }
 export async function checkSheet(entry,engine){

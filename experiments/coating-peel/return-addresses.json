@@ -8,6 +8,7 @@
       1.1235955056179776,
       0.89
     ],
+    "pathClasses": "1c03ad8d9e795793ffaa83cf67fa4a1822c2de6b24f684191a64f4bf14bff412",
     "file": "return-89.bin",
     "digest": "b3c18f691efe3db922882d94549b6b168175476b1c70ed2dc1fc0f590fae8e42",
     "loop": "c7fed8d8415dae603706f7f72076129d93a4c91e2acc6f387379a049b8f26969",
@@ -31,6 +32,7 @@
       1.1789473684210525,
       0.95
     ],
+    "pathClasses": "1c03ad8d9e795793ffaa83cf67fa4a1822c2de6b24f684191a64f4bf14bff412",
     "file": "return-95.bin",
     "digest": "38ccb9e5f7bda1866fe0a869c358caf2df49461f74212ed9fec9d685dd43f9ef",
     "loop": "c7fed8d8415dae603706f7f72076129d93a4c91e2acc6f387379a049b8f26969",
