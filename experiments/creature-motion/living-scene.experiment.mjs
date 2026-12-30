@@ -2,8 +2,8 @@ import {createWalkingCreature,prepareWalkingSetup,prepareWalkingPlacement} from 
 import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
-import {createEncounterWorld} from './encounters.mjs';
-import {checkedMotorState} from './physical-body.mjs';
+import {checkEncounterResponse,createEncounterWorld} from './encounters.mjs';
+import {checkedMotorState,checkRestartClock,physicalInterval} from './physical-body.mjs';
 
 function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5)throw Error('Invalid authored zone');}
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
@@ -27,6 +27,7 @@ export function validateLivingSetup(inputs){
  if(!Array.isArray(inputs?.actors))throw Error('Living scene requires explicit actors');
  if(typeof(inputs.running??false)!=='boolean'||inputs.zones!==undefined&&!Array.isArray(inputs.zones))throw Error('Invalid scene run state or zones');
  if(inputs.encounters!==undefined&&(!inputs.encounters||typeof(inputs.encounters.avoidance??true)!=='boolean'))throw Error('Invalid encounter settings');
+ checkEncounterResponse(inputs.encounters?.response);
  const ids=new Set();
  for(const spec of inputs.actors){
   checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);
@@ -52,12 +53,15 @@ export function validateLivingSetup(inputs){
 }
 export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{},checkCurrent}){
  validateLivingSetup(inputs);
+ const bodies=inputs.actors.some(actor=>actor.motor)?[]:null;
  for(const actor of inputs.actors){
   const first=inputs.zones&&actor.places?.find(usesZone);
   const initialZone=inputs.zones?.find(zone=>zone.id===first?.zoneId)?.transform;
   await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,
-   initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone)});
+   initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone),
+   prepareBody:bodies?(shapes,pivot)=>bodies.push({shapes,pivot,motor:actor.motor}):null});
  }
+ if(bodies)checkRestartClock(bodies);
  await prepare(inputs);
  return entry.open('mushfinger/living-scene',inputs,{checkCurrent});
 }
@@ -75,7 +79,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  // delayed frames another steering opportunity each motor response interval.
  function physicalParts(seconds){
   if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative encounter time required');
-  const parts=inputs.encounters?.response==='physical'?Math.max(1,Math.ceil(seconds/.08)):1;
+  const parts=inputs.encounters?.response==='physical'?Math.max(1,Math.ceil(seconds/physicalInterval)):1;
   if(!Number.isSafeInteger(parts))throw Error('Encounter interval exceeds clock resolution');
   return parts;
  }

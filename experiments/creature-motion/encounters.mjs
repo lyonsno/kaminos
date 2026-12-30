@@ -94,10 +94,14 @@ export function encounterSteering(self,others,{seconds,avoidance=true}={}){
  return {direction:[c*original[0]-s*original[1],s*original[0]+c*original[1]],distanceScale:scale,touching,neighbours};
 }
 
+export function checkEncounterResponse(response='admission'){
+ if(!['physical','admission'].includes(response))throw Error('Unknown encounter response');
+}
+
 // One timestamp means one shared observation, independent of actor callback
 // order. No timer, pose authority or private simulation is owned here.
 export function createEncounterWorld({avoidance=true,response='admission'}={},initialMotors=[]){
- if(!['physical','admission'].includes(response))throw Error('Unknown encounter response');
+ checkEncounterResponse(response);
  const physics=response==='physical'?createPhysicalEncounterWorld(initialMotors):null;let staged=new Map();
  const actors=new Map();let stamp=null,snapshot=[],last=new Map(),committed=new Map();
  function observe(time){if(time!==stamp){snapshot=[...actors].map(([id,stack])=>({id,...stack.at(-1)()})).filter(a=>a.mounted);committed=new Map();staged=new Map();stamp=time;}return snapshot;}

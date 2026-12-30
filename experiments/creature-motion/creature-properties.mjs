@@ -84,7 +84,7 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  function update(){
   if(disposed)return;const r=read(),s=r.currentSkin;
   if(placementNote){
-   placementNote.hidden=!r.action.motion?.grounding;
+   placementNote.hidden=!r.action.motion?.grounding||Boolean(r.action.error);
    if(!placementNote.hidden){
     const height=r.actorRoot.authoredTransform.position[1].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
     placementNote.textContent=`Saved Y ${height} · Position Y follows the pelvis. Height edits shift the clip preview while the paws stay grounded.`;

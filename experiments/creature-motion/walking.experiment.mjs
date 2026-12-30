@@ -3,7 +3,7 @@ import {motionDigest,motionText,sessionMotions,skeletonMotionKey} from './motion
 import {mountMotionWorkspace} from './motion-workspace.mjs';
 import {createEngagement} from './engagement.mjs';
 import {createPoseOverlay} from './pose-overlay.mjs';
-import {loadCreatureFlesh,createCreatureFleshDeformer,validateCreatureFleshPoses} from '../creature-flesh/creature.mjs';
+import {loadCreatureFlesh,createCreatureFleshDeformer,validateCreatureFleshPoses,movementProjector} from '../creature-flesh/creature.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {loadFullBodySources,loadMotionPayload} from './full-body-source.mjs';
 import {createFullBodyRuntime} from './full-body-runtime.mjs';
@@ -24,9 +24,12 @@ import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInte
 function checkAuthoredTransform(t){
  if(t!==undefined&&(t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5))throw Error('Invalid authored creature transform or scale');
 }
-function groundHeightInPlacement(height,transform){
+function groundHeightInPlacement(height,transform,{allowTilt=false}={}){
  const m=transform?new THREE.Matrix4().compose(new THREE.Vector3(...transform.position),new THREE.Quaternion(...transform.quaternion),new THREE.Vector3(...transform.scale)):new THREE.Matrix4();
- if(Math.abs(m.elements[1])+Math.abs(m.elements[9])>1e-8)throw Error('Grounded walk currently requires an upright authored placement');
+ if(Math.abs(m.elements[1])+Math.abs(m.elements[9])>1e-8){
+  if(allowTilt)return null;
+  throw Error('Grounded walk currently requires an upright authored placement');
+ }
  return new THREE.Vector3(0,height,0).applyMatrix4(m.invert()).y;
 }
 function checkRecipeInputs(inputs){
@@ -184,11 +187,11 @@ function startJourney(makeWander,adapter,area,point,sample,seed=1){
  motion.seek(sample);
  return motion;
 }
-export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false}={}){
+export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false,prepareBody}={}){
  const setup=await loadWalkingSetup(recipe,loadSources,sharedZones);
- return checkWalkingStart(recipe,setup,initialZone,autoWander);
+ return checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody);
 }
-function checkWalkingStart(recipe,setup,initialZone,autoWander){
+function checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody){
  const {data:loaded,adapter:check,walking,wander,heldWander}=setup;
  if((recipe.limb_attachment_reach??0)!==0&&!limbAttachmentGroups(loaded.manifest).supported)throw Error('Limb attachment reach requires mapped limb and body bones');
  if(recipe.sample!==undefined)check.frame(recipe.sample);
@@ -213,7 +216,26 @@ function checkWalkingStart(recipe,setup,initialZone,autoWander){
    motion=startJourney(makeWander,check,area,point,sample);
   }
  }
- validateCreatureFleshPoses(loaded,[check.frame(0),motion?motion.frame(motion.read().frame):pose]);
+ const opening=motion?motion.frame(motion.read().frame):pose;
+ const palette=validateCreatureFleshPoses(loaded,[check.frame(0),opening]);
+ if(prepareBody){
+  const frame=setup.authoredPlacement().matrixWorld,matrix=frame.clone().multiply(new THREE.Matrix4().fromArray(opening.actorMatrix));
+  const scale=new THREE.Vector3().setFromMatrixScale(matrix).x;
+  const shapes=palette?movementProjector(loaded)(palette):[];
+  if(!shapes.length){
+   const bones=new Map(opening.bones.map(b=>[b.name,b]));
+   const world=name=>{
+    const bone=bones.get(name),m=new THREE.Matrix4().fromArray(bone.localMatrix);
+    return bone.parent?m.premultiply(world(bone.parent)):m;
+   };
+   if(bones.has('pelvis')&&bones.has('spine-chest')){
+    shapes.push({a:world('pelvis').toArray().slice(12,15),b:world('spine-chest').toArray().slice(12,15),radius:.4});
+   }
+  }
+  const point=p=>new THREE.Vector3(...p).applyMatrix4(matrix).toArray();
+  const [x,z]=motion?.read().path.position??[0,0];
+  prepareBody(shapes.map(s=>({a:point(s.a),b:point(s.b),radius:s.radius*scale})),new THREE.Vector3(x,0,z).applyMatrix4(frame).toArray());
+ }
  return loaded;
 }
 
@@ -239,16 +261,26 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  let reachEdit,session,runtime,asset,floor,floorAsset,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
  const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,{
   ...liveRoot.history,
-  preview(pose,start){
+  preview(pose,start,patch){
    // Presenting the grounded pose moves the pelvis back after each edit.
    // Remove only the change in support since this gesture began. Keep live
    // gait and horizontal travel independent of how many inputs arrived.
    const ground=zoneProvider&&wander?.read().grounding;
    if(!ground)return pose;
-   const initial=groundHeightInPlacement(chosenInputs.grounded_ground_height,{
+   const floor=chosenInputs.grounded_ground_height;
+   const initial=groundHeightInPlacement(floor,{
     position:start.position,scale:start.scale,
     quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(...start.rotation)).toArray()
-   });
+   },{allowTilt:true});
+   // A previously tilted actor has no valid support to compensate. The
+   // inspector must still be able to straighten it.
+   if(initial===null)return pose;
+   // A scale field inherits the live pelvis, already raised by the previous
+   // scale. Express that height above the floor in the original scale while
+   // keeping any gait motion that occurred during the edit.
+   if(patch.scale&&!patch.position&&placement.scale.y!==start.scale[1]){
+    pose.position[1]=floor+(pose.position[1]-floor)*start.scale[1]/placement.scale.y;
+   }
    const shift=ground.groundHeight-initial;
    if(!shift)return pose;
    const delta=new THREE.Vector3(0,shift*pose.scale[1],0).applyEuler(new THREE.Euler(...pose.rotation));

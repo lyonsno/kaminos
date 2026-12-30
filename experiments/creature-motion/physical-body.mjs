@@ -1,6 +1,7 @@
 import * as CANNON from '../../node_modules/cannon-es/dist/cannon-es.js';
 
 const motorStep=1/120;
+export const physicalInterval=.08;
 const v=p=>new CANNON.Vec3(...p),sub=(a,b)=>a.map((x,i)=>x-b[i]);
 const rotate=(p,a)=>[Math.cos(a)*p[0]+Math.sin(a)*p[2],p[1],-Math.sin(a)*p[0]+Math.cos(a)*p[2]];
 function updateCompoundInertia(body){
@@ -15,6 +16,34 @@ export function checkedMotorState(motor){
  const {rate,x,z}=turn??{};
  if(![vx,vz,yawRate,rate,x,z].every(Number.isFinite))throw Error('Invalid physical motor state');
  return {vx,vz,yawRate,turn:{rate,x,z}};
+}
+
+function contactGeometry(shapes){
+ if(!shapes.length)throw Error('Physical body requires explicit contact shapes');
+ const spheres=shapes.flatMap(s=>{if(!(s.radius>0)||![...s.a,...s.b,s.radius].every(Number.isFinite))throw Error('Invalid physical sphere/capsule');const n=Math.ceil(Math.hypot(...sub(s.b,s.a))/s.radius);return Array.from({length:n+1},(_,i)=>({point:s.a.map((x,j)=>x+(s.b[j]-x)*(n?i/n:0)),radius:s.radius}));});
+ const mass=spheres.reduce((n,s)=>n+s.radius**3,0),center=[0,1,2].map(j=>spheres.reduce((n,s)=>n+s.point[j]*s.radius**3,0)/mass);
+ return {spheres,mass,center,minimum:Math.min(...spheres.map(s=>s.radius))};
+}
+const spacingFor=rows=>rows.reduce((r,p)=>Math.min(r,p.minimum),Infinity)*.2;
+function checkStep(remaining,h){
+ if(!(remaining-h<remaining))throw Error('Physical substep is below clock resolution');
+}
+// Check only the incoming drive, before future commands and articulation.
+// Even a stationary neighbor can set the resolution of the shared world.
+export function checkRestartClock(rows){
+ const bodies=rows.map(({shapes,pivot,motor})=>({...contactGeometry(shapes),pivot,motor}));
+ const spacing=spacingFor(bodies);
+ for(const {motor,spheres,center,pivot} of bodies){
+  if(!motor)continue;
+  const {vx,vz,yawRate,turn}=motor;
+  const radius=Math.max(...spheres.map(s=>Math.hypot(...sub(s.point,center))+s.radius));
+  const arm=Math.hypot(center[0]-pivot[0],center[2]-pivot[2]);
+  const linear=Math.hypot(vx-turn.x,vz-turn.z);
+  const speed=linear+Math.abs(turn.rate)*arm+Math.abs(yawRate)*radius;
+  // Large cancelling components must also remain representable individually.
+  const fastest=Math.max(speed,Math.hypot(vx,vz),Math.hypot(turn.x,turn.z),Math.abs(turn.rate)*radius);
+  if(fastest>0)checkStep(physicalInterval,spacing/fastest);
+ }
 }
 
 // Upright physical bodies, coupled by the engine's contact equations. Animation
@@ -72,11 +101,10 @@ export function createPhysicalEncounterWorld(initialMotors=[]){
    if(!shapes?.length)throw Error('Physical body requires explicit contact shapes');
    const cmd=requested.get(row.id),motion=cmd?.motion??{pivot:[row.position[0],0,row.position[1]],translation:[0,0,0],angle:0};
    if(![...motion.pivot,...motion.translation,motion.angle].every(Number.isFinite)||motion.axis&&Math.hypot(...sub(motion.axis,[0,-1,0]))>1e-6)throw Error('Physical walking requires finite motion on the world horizontal plane');
-   const spheres=shapes.flatMap(s=>{if(!(s.radius>0)||![...s.a,...s.b,s.radius].every(Number.isFinite))throw Error('Invalid physical sphere/capsule');const n=Math.ceil(Math.hypot(...sub(s.b,s.a))/s.radius);return Array.from({length:n+1},(_,i)=>({point:s.a.map((x,j)=>x+(s.b[j]-x)*(n?i/n:0)),radius:s.radius}));});
+   const {spheres,mass,center,minimum}=contactGeometry(shapes);
    const next=cmd?.nextBody?.movementCores?.length?cmd.nextBody.movementCores:null;
    if(next&&next.length!==shapes.length)throw Error('Physical articulation shape inventory changed');
    const offsets=spheres.map((s,i)=>next?rotate(sub(next[i].a,motion.pivot.map((x,j)=>x+motion.translation[j])),motion.angle).map((x,j)=>x+motion.pivot[j]-s.point[j]):[0,0,0]);
-   const mass=spheres.reduce((n,s)=>n+s.radius**3,0),center=[0,1,2].map(j=>spheres.reduce((n,s)=>n+s.point[j]*s.radius**3,0)/mass);
    let body=bodies.get(row.id);if(!body){body=new CANNON.Body({mass:1,linearDamping:0,angularDamping:0,allowSleep:false});body.linearFactor.set(1,0,1);body.angularFactor.set(0,1,0);bodies.set(row.id,body);world.addBody(body);}
    body.type=cmd?CANNON.Body.DYNAMIC:CANNON.Body.STATIC;body.mass=cmd?mass:0;
    body.position.copy(v(center));body.quaternion.set(0,0,0,1);
@@ -95,7 +123,7 @@ export function createPhysicalEncounterWorld(initialMotors=[]){
    const turn=turns.get(body)??{rate:0,x:0,z:0};
    if(cmd)turns.set(body,turn);
    const arm=sub(center,motion.pivot),velocity=seconds?motion.translation.map(x=>x/seconds):[0,0,0],omega=seconds?-motion.angle/seconds:0;
-   const radius=Math.max(...spheres.map((s,i)=>Math.max(Math.hypot(...sub(s.point,center)),Math.hypot(...sub(s.point,center).map((x,j)=>x+offsets[i][j])))+s.radius)),minimum=Math.min(...spheres.map(s=>s.radius));
+   const radius=Math.max(...spheres.map((s,i)=>Math.max(Math.hypot(...sub(s.point,center)),Math.hypot(...sub(s.point,center).map((x,j)=>x+offsets[i][j])))+s.radius));
    const articulation=seconds?Math.max(...offsets.map(d=>Math.hypot(...d)))/seconds:0;
    prepared.push({journey:[],row,body,motion,center,velocity,omega,arm,turn,radius,minimum,articulation,offsets,starts:body.shapeOffsets.map(o=>o.clone()),active:Boolean(cmd)});
   }
@@ -103,7 +131,7 @@ export function createPhysicalEncounterWorld(initialMotors=[]){
   let remaining=seconds,steps=0,interval=motorStep;const contacts=[];
   // A moving tip can strike a much smaller stationary neighbor. Resolve
   // onset at the receiver's scale as well as the moving body's own scale.
-  const spacing=prepared.reduce((r,p)=>Math.min(r,p.minimum),Infinity)*.2;
+  const spacing=spacingFor(prepared);
   while(remaining>1e-12){
    // Resolve angular travel too: no endpoint-only rotation or fixed catch-up
    // cap. Each substep moves the fastest body tip less than 1/5 of a sphere.
@@ -115,7 +143,7 @@ export function createPhysicalEncounterWorld(initialMotors=[]){
     const speed=linear+orbital+Math.max(Math.abs(body.angularVelocity.y),Math.abs(omega))*p.radius+p.articulation;
     if(speed>0)h=Math.min(h,spacing/speed);
    }
-   if(!(remaining-h<remaining))throw Error('Physical substep is below clock resolution');
+   checkStep(remaining,h);
    for(const p of prepared)if(p.active){
     const t=(seconds-remaining+h)/seconds;
     for(let i=0;i<p.body.shapeOffsets.length;i++){const d=p.offsets[i],start=p.starts[i];p.body.shapeOffsets[i].set(start.x+d[0]*t,start.y+d[1]*t,start.z+d[2]*t);}
