@@ -1,3 +1,4 @@
+import {put,take} from './mobile-work.mjs';
 // Optical memory, independent of the mass and relief in the support patch.
 // Each texel is a partition of the 16 existing contour samples. Uniform
 // landings share one partition across the cell. A mesh splits it only at
@@ -29,14 +30,10 @@ export function printMask(parts,h){
 
 // Never fold a partially buried contribution into today's height. Its
 // remaining depth is independent of how often new dust lands above it.
-// Carry the mobile part of each moment separately. A new pressure print
-// can replace coverage at this plane without trapping free grains or
-// releasing a direction belonging to a fixed groove.
 function apply(layers,h,keep,work,x,z,contact,depth=skinDepth,shift=0){
   // A thick delivery remains worked below the optical exposure depth.
   // New dust still obscures the top over exactly one skinDepth.
-  const fresh={at:h,bottom:Math.max(0,h-depth),work,x,z,print:contact?1:0,
-    mobileX:contact?0:x,mobileZ:contact?0:z};
+  const fresh={at:h,bottom:Math.max(0,h-depth),work,x,z,print:contact?1:0};
   const next=[fresh];
   for(const old of layers){
     const at=old.at+shift,bottom=old.bottom+shift;
@@ -47,11 +44,8 @@ function apply(layers,h,keep,work,x,z,contact,depth=skinDepth,shift=0){
       fresh.work+=keep*old.work;
       fresh.x+=keep*old.x;
       fresh.z+=keep*old.z;
-      fresh.mobileX+=keep*old.mobileX;
-      fresh.mobileZ+=keep*old.mobileZ;
       fresh.print+=print;
-    }else next.push({at,bottom,work:old.work*keep,x:old.x*keep,z:old.z*keep,print,
-      mobileX:old.mobileX*keep,mobileZ:old.mobileZ*keep});
+    }else next.push({at,bottom,work:old.work*keep,x:old.x*keep,z:old.z*keep,print});
   }
   return next;
 }
@@ -66,11 +60,15 @@ function mapParts(surface,plane,change){
   return {plane,samples};
 }
 
-export function depositWork(surface,h,mx,mz,work){
+export function depositWork(surface,h,mx,mz,work,side,depth){
   const keep=Math.exp(-work), w=-Math.expm1(-work);
-  return mapParts(surface,h,parts=>parts.map(({mask,layers})=>({
+  const next=mapParts(surface,h,parts=>parts.map(({mask,layers})=>({
     mask,layers:apply(layers,h,keep,w,w*mx,w*mz,false),
   })));
+  const amount=w*Math.min(depth/skinDepth,1);
+  const add=old=>put(old,h,Math.min(depth,skinDepth),amount,amount*mx,amount*mz);
+  next.stock=surface?.stock ? surface.stock.map(add) : new Array(side*side).fill(add());
+  return next;
 }
 
 export function erodeWork(surface,h,slice){
@@ -83,16 +81,18 @@ export function erodeWork(surface,h,slice){
         else if(after>layer.bottom){
           const keep=(after-layer.bottom)/(layer.at-layer.bottom);
           next.push({...layer,at:h,bottom:layer.bottom-shift,work:layer.work*keep,x:layer.x*keep,z:layer.z*keep,
-            mobileX:layer.mobileX*keep,mobileZ:layer.mobileZ*keep,print:layer.print*keep});
+            print:layer.print*keep});
         }
       }
       return {mask,layers:next};
     });
   }
-  if(!slice)return mapParts(surface,h,erode);
+  const stock=surface.stock?.map((old,k)=>take(old,surface.plane,
+    slice ? h+slice.depth-slice.loss[k] : h,h));
+  if(!slice)return {...mapParts(surface,h,erode),stock};
   const samples=Array.from(slice.loss,(loss,k)=>erode(
     surface.samples?.[k]??surface.uniform,slice.depth-loss));
-  return {plane:h,samples};
+  return {plane:h,samples,stock};
 }
 
 export function pressWork(surface,h,masks,side,n,retained,fresh){
@@ -126,7 +126,7 @@ export function pressWork(surface,h,masks,side,n,retained,fresh){
 // only the cover that actually fell on its texel, retaining its original
 // distance from the surface everywhere else. A slump brings existing work
 // in linear units. A ballistic arrival also supplies a new rubbing dose.
-export function settleWork(surface,h,bulkDepth,samples,slump){
+export function settleWork(surface,h,bulkDepth,samples,slump,inventory){
   const next=new Array(samples.length/4);
   for(let k=0;k<next.length;k++){
     const parts=surface?.samples?.[k]??surface?.uniform??clean;
@@ -140,5 +140,17 @@ export function settleWork(surface,h,bulkDepth,samples,slump){
       return {mask,layers:layers.map(l=>({...l,at:l.at+shift,bottom:l.bottom+shift}))};
     });
   }
-  return {plane:h,samples:next};
+  // A ballistic footprint can shade adjacent ash but its grains land
+  // on the bulk receiver. Slumps physically move each tapered slice.
+  let stock=surface?.stock;
+  const arrival=slump ? samples : inventory;
+  if(arrival){
+    stock=Array.from({length:next.length},(_,k)=>{
+      const i=4*k,depth=slump ? arrival[i] : bulkDepth;
+      const old=surface?.stock?.[k],shift=bulkDepth-depth;
+      const under=shift ? take(old,h-bulkDepth,h-bulkDepth,h-depth) : old;
+      return put(under,h,depth,arrival[i+1],arrival[i+2],arrival[i+3]);
+    });
+  }
+  return {plane:h,samples:next,stock};
 }

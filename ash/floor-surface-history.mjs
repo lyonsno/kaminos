@@ -57,7 +57,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     const previous = tile.get(index);
     // A deposit works both the sole print and the gaps around it. Only
     // its new contribution starts at h. The older print stays underneath.
-    const surface=depositWork(previous?.surface,coverHeight(previous,h),mx,mz,work);
+    const surface=depositWork(previous?.surface,coverHeight(previous,h),mx,mz,work,skinSide,h);
     store(tile,key,index,previous,h,surface,work);
   }
   function store(tile,key,index,previous,h,surface,work){
@@ -69,13 +69,13 @@ export function createFloorHistory(tileSize, pitch, height) {
     tile.set(index,mark);
     dirty(key,index);
   }
-  function settle(x,z,h,samples=noCover,depth=0,work=0,slump=false){
+  function settle(x,z,h,samples=noCover,depth=0,work=0,slump=false,inventory){
     const {key,index}=where(x,z);
     const previous=tiles.get(key)?.get(index);
-    if(!previous && !samples.some((v,i)=>i%4===1 && v>0))return;
+    if(!previous && !inventory && !samples.some((v,i)=>i%4===1 && v>0))return;
     if(!tiles.has(key))tiles.set(key,new Map());
     const tile=tiles.get(key);
-    const surface=settleWork(previous?.surface,coverHeight(previous,h),depth,samples,slump);
+    const surface=settleWork(previous?.surface,coverHeight(previous,h),depth,samples,slump,inventory);
     store(tile,key,index,previous,h,surface,work);
     const mark=tile.get(index);
     // A bulk height no longer bounds the depth of the local layers.
@@ -97,7 +97,7 @@ export function createFloorHistory(tileSize, pitch, height) {
     const {key,index} = where(x,z), tile = tiles.get(key);
     const mark = tile?.get(index);
     if (!mark) return;
-    if ((!slice && heightAfter <= mark.bottom) || heightAfter <= 0) {clear(tile,key,index); return;}
+    if ((!slice && !mark.surface.stock && heightAfter <= mark.bottom) || heightAfter <= 0) {clear(tile,key,index); return;}
     if (slice || heightAfter < mark.top) {
       mark.surface=erodeWork(mark.surface,coverHeight(mark,heightAfter),slice);
       if(slice)mark.bottom=Math.max(0,mark.bottom-slice.depth);
