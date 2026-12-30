@@ -14,6 +14,7 @@ struct FieldParams {grid:vec4<u32>,nodes:vec4<u32>,domain:vec4<f32>,fraction:vec
 // Per-slot slip, previous grid sample, then per-node weighted mean slip.
 @group(0) @binding(8) var<storage,read_write> velocities:array<vec4<f32>>;
 override mixVelocity:bool=false;
+override mixFuelReference:bool=false;
 override wholeSheet:bool=false;
 override measureBurn:bool=false;
 
@@ -90,6 +91,7 @@ fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);
    if(measureBurn){moments.z+=weight*burnActivity(p);}
    if(refined){let share=fineShare(q);weight*=select(1.0-share,share,fine);}
    if(mixVelocity){slip+=velocities[ids[at]].xyz*weight;}
+   if(mixFuelReference){moments.w+=p.emission.w*weight;}
    sum+=p.state*weight;moments.x+=weight;
    if(fine||wholeSheet){moments.y+=weight*weight;}
   }
@@ -106,7 +108,7 @@ fn fieldWeight(p:Particle)->f32{return max(1e-12,p.shape.x*p.shape.x*p.shape.w);
   nodes[n]=FieldNode(mean,masses[0]);
  }
 }
-fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:f32,peer:ptr<function,f32>,slip:ptr<function,vec3<f32>>,ownSlip:vec3<f32>)->vec4<f32>{
+fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:f32,peer:ptr<function,f32>,slip:ptr<function,vec3<f32>>,ownSlip:vec3<f32>,reference:ptr<function,f32>,ownReference:f32)->vec4<f32>{
  let base=min(vec3<u32>(floor(max(q,vec3<f32>(0)))),dims-vec3<u32>(2));let f=clamp(q-vec3<f32>(base),vec3<f32>(0),vec3<f32>(1));var mean=vec4<f32>(0);
  for(var z=0u;z<2u;z++){for(var y=0u;y<2u;y++){for(var x=0u;x<2u;x++){
   let at=base+vec3<u32>(x,y,z);let index=offset+at.x+dims.x*(at.y+dims.y*at.z);let node=nodes[index];let w=select(vec3<f32>(1)-f,f,vec3<bool>(x==1u,y==1u,z==1u));
@@ -115,6 +117,11 @@ fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:
    var v=ownSlip;
    if(node.mass.x>0){v=velocities[2u*u.dispatch.z+index].xyz;}
    *slip+=v*kernel;
+  }
+  if(mixFuelReference){
+   var fuelRef=ownReference;
+   if(node.mass.x>0){fuelRef=node.mass.w/node.mass.x;}
+   *reference+=fuelRef*kernel;
   }
   mean+=select(fallback,node.state,node.mass.x>0)*kernel;
   if(measureBurn){*peer+=kernel*max(0.0,node.mass.z-kernel*ownBurn);}
@@ -125,12 +132,13 @@ fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:
  let i=gid.x+gid.y*u.dispatch.y;if(i>=u.dispatch.z){return;}let p=particles[i];if(measureBurn){support[i]=vec2<u32>(0u);}if(!(p.anchor.w>0)){return;}
  let position=p.anchor.xyz+vec3<f32>(1);if(any(position<vec3<f32>(0))||any(position>u.domain.xyz)){return;}
  let q=position/u.domain.w;var share=0.0;if(refined){share=fineShare(q);}
+ var reference=0.0;
  var neighborhood=vec4<f32>(0);var coarsePeers=0.0;var finePeers=0.0;var ownBurn=0.0;
  var ownSlip=vec3<f32>(0);var coarseSlip=vec3<f32>(0);var fineSlip=vec3<f32>(0);
  if(mixVelocity){ownSlip=velocities[i].xyz;}
  if(measureBurn){ownBurn=fieldWeight(p)*burnActivity(p);}
- if(share<1){neighborhood=(1.0-share)*interpolate(q,u.nodes.xyz,0u,p.state,ownBurn,&coarsePeers,&coarseSlip,ownSlip);}
- if(share>0){neighborhood+=share*interpolate(f32(u.fineStart.w)*q-vec3<f32>(u.fineStart.xyz),u.fineNodes.xyz,u.nodes.w,p.state,ownBurn,&finePeers,&fineSlip,ownSlip);}
+ if(share<1){neighborhood=(1.0-share)*interpolate(q,u.nodes.xyz,0u,p.state,ownBurn,&coarsePeers,&coarseSlip,ownSlip,&reference,p.emission.w);}
+ if(share>0){neighborhood+=share*interpolate(f32(u.fineStart.w)*q-vec3<f32>(u.fineStart.xyz),u.fineNodes.xyz,u.nodes.w,p.state,ownBurn,&finePeers,&fineSlip,ownSlip,&reference,p.emission.w);}
  if(measureBurn){
   let h=u.domain.w;let n=f32(u.fineStart.w);
   let density=mix(coarsePeers,finePeers*n*n*n,share)/(h*h*h);
@@ -139,7 +147,11 @@ fn interpolate(q:vec3<f32>,dims:vec3<u32>,offset:u32,fallback:vec4<f32>,ownBurn:
  // Matched trilinear scatter/gather gives a convex local exchange. With
  // constant per-component fractions it preserves the declared weighted sums.
  if(mixVelocity){velocities[i]=vec4<f32>(mix(ownSlip,mix(coarseSlip,fineSlip,share),u.coreHi.w),0);}
- particles[i].state=mix(p.state,neighborhood,u.fraction);
+ let mixed=mix(p.state,neighborhood,u.fraction);
+ particles[i].state=mixed;
+ // Cold air starts with zero reference. Transport the unburned equivalent
+ // alongside fuel so exchanging a parcel cannot imply that it has burned.
+ if(mixFuelReference){particles[i].emission.w=max(mixed.x,mix(p.emission.w,reference,u.fraction.x));}
 }
 `;
 function dispatch(groups,limit){const x=Math.min(groups,limit),y=groups?Math.ceil(groups/x):0;if(y>limit)throw Error('Particle exchange field exceeds effective dispatch capacity');return {x,y};}
@@ -175,10 +187,10 @@ export function createParticleField(device,{particleWgsl}){
  const grouping=createParticleExchange(device,{particleWgsl}),module=device.createShaderModule({code:particleWgsl+WGSL});
  const layout=device.createBindGroupLayout({entries:[0,1,2,3,4,5,6,7,8].map(binding=>({binding,visibility:GPUShaderStage.COMPUTE,buffer:{type:binding===4?'uniform':binding===1||binding===2||binding===5?'read-only-storage':'storage'}}))}),pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
  const pipelines=new Map();
- function fieldPipelines(refined,measureBurn,wholeSheet,mixVelocity){
-  const key=Number(refined)+2*Number(measureBurn)+4*Number(wholeSheet)+8*Number(mixVelocity);
+ function fieldPipelines(refined,measureBurn,wholeSheet,mixVelocity,mixFuelReference){
+  const key=Number(refined)+2*Number(measureBurn)+4*Number(wholeSheet)+8*Number(mixVelocity)+16*Number(mixFuelReference);
   if(!pipelines.has(key)){
-   const pipeline=entryPoint=>device.createComputePipeline({label:entryPoint,layout:pipelineLayout,compute:{module,entryPoint,constants:{refined,measureBurn,wholeSheet,mixVelocity}}});
+   const pipeline=entryPoint=>device.createComputePipeline({label:entryPoint,layout:pipelineLayout,compute:{module,entryPoint,constants:{refined,measureBurn,wholeSheet,mixVelocity,mixFuelReference}}});
    pipelines.set(key,{select:wholeSheet?pipeline('selectField'):null,reduce:pipeline('reduceField'),gather:pipeline('gatherField')});
   }
   return pipelines.get(key);
@@ -217,7 +229,7 @@ export function createParticleField(device,{particleWgsl}){
  }
  const retire=buffer=>{if(buffer)queueMicrotask(()=>device.queue.onSubmittedWorkDone().catch(()=>{}).then(()=>buffer.destroy()));};
  function pass(encoder,label,pipeline,bind,work,profileWrites){if(!work.x)return;const p=encoder.beginComputePass({label,...profileWrites(label)});p.setPipeline(pipeline);p.setBindGroup(0,bind);p.dispatchWorkgroups(work.x,work.y);p.end();}
- return {encode(encoder,{particles,velocities=null,velocityExchange=0,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,burnReference=.01,peerBurnScale=1,exchangeWholeSheet=false,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
+ return {encode(encoder,{particles,velocities=null,velocityExchange=0,slots,dims,pitch,stepDelta=0,step=0,frame=0,strength=1,time=8,cellSize=1,refineEmitter=null,peerGenerations=null,mixFuelReference=false,burnReference=.01,peerBurnScale=1,exchangeWholeSheet=false,exchangeEmitterPadding=1,exchangeEmitterSubdivisions=2,heatRate=1,speciesRate=1,sootRate=1,rate=1,interval=1,enabled=true,groupingEnabled=true,requireGrouping=false,profileWrites=()=>({})}){
   if(disposed)throw Error('Particle exchange field is disposed');const plan=particleFieldPlan(device.limits,{slots,dims,pitch,cellSize,carryVelocity:!!velocities,velocityExchange,refineEmitter,exchangeWholeSheet,exchangeEmitterPadding,exchangeEmitterSubdivisions});
   if(!particles||particles.size<slots*96||!(particles.usage&GPUBufferUsage.STORAGE))throw Error('Particle exchange requires its complete storage population');
   for(const [k,v] of Object.entries({stepDelta,step,frame,heatRate,speciesRate,sootRate,rate,velocityExchange}))nonnegative(v,k);positive(time,'time');
@@ -247,7 +259,7 @@ export function createParticleField(device,{particleWgsl}){
    velocityFraction=Math.fround(-Math.expm1(-slipTime*velocityExchange));f[35]=velocityFraction;
    f[31]=burnReference*peerBurnScale;
    if(peerGenerations)measuredPeerBurnScale=peerBurnScale;
-   const {select,reduce,gather}=fieldPipelines(Boolean(patch),!!peerGenerations,exchangeWholeSheet,sharing);
+   const {select,reduce,gather}=fieldPipelines(Boolean(patch),!!peerGenerations,exchangeWholeSheet,sharing,mixFuelReference&&exchangeWholeSheet);
    if((schedule?.size??0)!==plan.scheduleBytes){
     retire(schedule);
     schedule=select?device.createBuffer({label:'occupied exchange nodes',size:plan.scheduleBytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC}):null;

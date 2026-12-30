@@ -564,3 +564,25 @@ test('carried emitter velocity exposes independent launch, wall, memory and neig
   x.owner.operations.setOptions({carryVelocity:false});assert.equal(x.accepted().nozzleLength,3);
  }finally{x.owner.dispose();}
 });
+
+test('finite air controls expose separate allocation, gas limits and persistence in the saved experiment',async()=>{
+ const opts={acquisitionMode:2,capacity:200000,exchangeWholeSheet:true};
+ assert.equal(opticalParticleSettings(opts).airEnabled,false);
+ const x=await mounted({inputs:{particles:opts}});
+ try{
+  const air=x.field('airEnabled');
+  assert.ok(!air.disabled&&!air.checked);
+  air.checked=true;air.fire('change');await Promise.resolve();
+  const values={airCapacity:4096,airBand:1,airOxygenMin:.15,airFuelMin:.012,airVolume:.07,airLifetime:32};
+  for(const [k,v] of Object.entries(values)){
+   const f=x.field(k);assert.ok(!f.disabled,k);
+   f.value=String(v);f.fire('input');f.fire('change');await Promise.resolve();
+  }
+  const saved=x.owner.snapshotInputs().particles;
+  for(const [k,v] of Object.entries({...opts,airEnabled:true,...values}))assert.equal(saved[k],v,k);
+  assert.deepEqual(opticalParticleSettings(saved),saved);
+  x.owner.operations.setOptions({exchangeWholeSheet:false});
+  assert.ok(x.field('airEnabled').disabled&&x.field('airCapacity').disabled);
+  for(const bad of [{airEnabled:1},{airVolume:1.01},{airBand:.5},{airLifetime:0},{airOxygenMin:1.1},{airCapacity:0},{airCapacity:4.5}])assert.throws(()=>opticalParticleSettings({...opts,...bad}));
+ }finally{x.dispose();}
+});

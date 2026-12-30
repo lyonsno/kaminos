@@ -34,7 +34,7 @@ fn emitterCell(i:u32)->vec3<i32>{
 }
 @compute @workgroup_size(64) fn findFreeEmitterSlots(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x;
- if(i<u.size.z&&particles[i].anchor.w<=0.0){
+ if(i<arrayLength(&freeSlots)-1u&&particles[i].anchor.w<=0.0){
   let free=atomicAdd(&freeSlots[0],1u);atomicStore(&freeSlots[free+1u],i);
  }
 }

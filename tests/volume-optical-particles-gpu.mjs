@@ -1141,6 +1141,58 @@ test('emitter births use admitted supply without a ray batch, and light refresh 
    assert.ok(coarseImage.some((v,i)=>v!==fineImage[i]),'actual grouping pitch must change the bin colors');
    assert.deepEqual(await binImage(7,{...coarse,exchangeSpacing:.25}),fineImage,'same pitch gives same colors');
    assert.deepEqual(cohort(await draw(7,bins)).map(p=>p.slice(0,3)),fixed.map(p=>p.slice(0,3)));
+   // No flow, no new oxygen. A rich inlet on the left has access to
+   // air on the right through their common trilinear nodes.
+   owner.reset();
+   const air={...coarse,debugView:0,exchangeEvery:1,airEnabled:true,airCapacity:8,
+    airVolume:.125,airLifetime:10,airBand:0,airOxygenMin:.1,airFuelMin:.01};
+   const split=([x])=>x>0?[0,0,0,1]:[.8,1,.3,.6];
+   grid.upload(split);
+   const empty=await draw(0,air);
+   assert.equal(empty.records.length,12*24,'air gets its own slots beyond the unchanged emitter budget');
+   const cold=r=>Array.from({length:8},(_,i)=>r.records.slice((4+i)*24,(5+i)*24)).filter(p=>p[3]>0);
+   const rich=await draw(1,air);
+   assert.equal(cold(rich).length,0,'no birth ahead of contact');
+   assert.equal(cohort(rich).filter(p=>p[3]>0).length,4);
+   check(cohort(rich).reduce((v,p)=>v+p[16]**2*p[19],0),.25);
+   const contact=await draw(2,air);
+   assert.equal(cold(contact).length,4,'only the oxygen-rich side has supply');
+   assert.ok(cold(contact).every(p=>p[0]>0&&p[20]===0&&p[11]===0&&p[23]>.99));
+   check(cold(contact).reduce((v,p)=>v+p[16]**2*p[19]*p[23],0),.5*(.999+.001*(.6-3*.8))); // Fine clamps to the last center minus .001
+   assert.deepEqual((await owner.statistics()).air,{freeBefore:8,eligible:4,placed:4,deferred:0});
+   assert.deepEqual((await draw(2,air)).records,contact.records,'paused air is held');
+   const mixed=await draw(3,air);
+   assert.equal(cold(mixed).length,4,'no double spend');
+   assert.ok(cold(mixed).some(p=>p[20]>0&&p[21]>0&&p[11]>=p[20]),'a cold birth inherits heat, fuel and its reference');
+   const total=(r,k)=>[...cohort(r),...cold(r)].reduce((v,p)=>v+p[16]**2*p[19]*p[k],0);
+   for(const k of [11,20,21,22,23])check(total(contact,k),total(mixed,k));
+   const spent=await draw(4,{...air,maxAge:1,birthsEnabled:false});
+   assert.equal(cold(spent).length,0);
+   await draw(5,air);
+   assert.equal(cold(await draw(6,air)).length,0,'reopening a gap cannot renew static air');
+   // Static Fine oxygen remains unchanged. Only moving the air into
+   // the spent footprint makes a second withdrawal possible.
+   const movingAir={...air,transportEnabled:true,carryVelocity:true,velocityMemory:0,nozzleBlend:0};
+   owner.reset();await draw(0,movingAir);await draw(1,movingAir);
+   const stillAir=await draw(2,movingAir);
+   assert.equal(cold(stillAir).length,4);
+   gridFlow(.25);
+   const lift=await draw(3,movingAir);
+   assert.equal(cold(lift).length,4);
+   for(const p of cold(lift))check(Math.abs(p[1]-.25),.5);
+   const inflow=cold(await draw(4,movingAir)).filter(p=>p[3]===2);
+   assert.equal(inflow.length,2,'inlet edge alone refreshes');
+   for(const p of inflow){check(p[1],-.25);check(p[19],air.airVolume*.25);}
+   grid.upload(split);
+   const small={...air,airCapacity:1,airLifetime:1};
+   owner.reset();await draw(0,small);await draw(1,small);
+   await draw(2,small);
+   assert.deepEqual((await owner.statistics()).air,{freeBefore:1,eligible:4,placed:1,deferred:3});
+   await draw(3,{...small,exchangeEnabled:false});
+   assert.equal(cold(await draw(3,small)).length,0,'unmixed air expires without exchange');
+   await draw(4,small);
+   assert.deepEqual((await owner.statistics()).air,{freeBefore:1,eligible:3,placed:1,deferred:2});
+   owner.reset();grid.upload();
    // The ray-born comparison can opt in to the same refresh; old presets
    // keep their captured scattering until it is explicitly requested.
    owner.reset();
