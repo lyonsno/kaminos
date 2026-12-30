@@ -42,6 +42,36 @@ function graph(node,points) {
   line(path,'#75edd8');c.beginPath();c.arc(...path.at(-1),4,0,Math.PI*2);c.fillStyle='#ffca8b';c.fill();
 }
 
+// A reference can be inspected but never driven. The command, tension, pin
+// and editability of a row all come from the same selected animal.
+export function driveTable(fields,summary,hint,call){
+  let body,readOnly;
+  const value=i=>String(+(body.action[i]*100).toFixed(4));
+  for(const [i,{input}] of fields.entries()){
+    input.oninput=()=>{
+      if(readOnly){input.value=value(i);return;}
+      if(input.value!==''&&input.validity.valid)call('applyAction',{[drives[i].name]:Number(input.value)/100});
+    };
+    input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
+    input.onblur=()=>{input.value=value(i);};
+  }
+  return s=>{
+    readOnly=!!s.reference&&s.part?.lane==='A';
+    body=readOnly?s.reference:s;
+    const prefix=s.reference?readOnly?'A · ':'B · ':'';
+    summary.textContent=prefix+'32 drives and tensions'+(readOnly?' · read-only':'');
+    hint.textContent=readOnly?'Original commands and tensions in Mg. Select B to edit.':
+      'Drag a name or type a percentage to pin a command. The last column shows tension in Mg. Remove pins on the stage.';
+    for(const [i,{input,output,row}] of fields.entries()){
+      input.disabled=readOnly;
+      if(readOnly||input.ownerDocument.activeElement!==input&&!input.hasAttribute('data-number-drag-active'))input.value=value(i);
+      row.firstChild.textContent=prefix+drives[i].name;
+      row.dataset.pinned=Object.hasOwn(body.overrides,drives[i].name);
+      output.textContent=f(body.cables[i].tension);
+    }
+  };
+}
+
 export function instruments({controls,asset,invoke,initial,root}) {
   const {document:doc,installNumberDrag}=controls;
   const make=tag=>doc.createElement(tag);
@@ -68,8 +98,8 @@ export function instruments({controls,asset,invoke,initial,root}) {
     <div class="h02-hint" hidden></div><div class="h02-error" role="alert"></div>`;
   panel.innerHTML=`<h3></h3><output data-focus></output><output data-vitals></output>
     <details open><summary>Pressure × area · last 8 s</summary><canvas width="424" height="128"></canvas></details>
-    <details><summary>32 drives and tensions</summary>
-      <p>Drag a name or type a percentage to pin a command. The last column shows tension in Mg. Remove pins on the stage.</p>
+    <details><summary data-table></summary>
+      <p data-instructions></p>
       <div data-fields></div></details>
     <details><summary>Reading Hector</summary><p>Gold is left, turquoise is right. A thicker cable is active. A taut, bright one is loaded. The pink arch separates the chest and belly. Air dots track measured flow, the chest fill tracks reserve. Fading muscles have less strength.</p>
       <p>Load spreads light beneath a pad. Streaks show slip. The pink dot projects the center of mass onto the support line. Lengths use leg lengths and forces use body weight. Pressure is relative to ambient.</p>
@@ -127,18 +157,16 @@ export function instruments({controls,asset,invoke,initial,root}) {
     if(e.target.value)call('applyAction',presets[e.target.value]);
     e.target.value='';
   };
-  const fields=drives.map(({name},i)=>{
+  const fields=drives.map(({name})=>{
     const row=make('div');
     row.className='muscle';
     row.innerHTML='<span>'+name+'</span><input type="number" min="0" max="100" step="any" aria-label="'+name+' excitation"><output></output>';
     panel.querySelector('[data-fields]').append(row);
     const input=row.querySelector('input'),output=row.querySelector('output');
     const drag=installNumberDrag({grip:row.firstChild,input,step:1});
-    input.oninput=()=>{if(input.value!==''&&input.validity.valid)call('applyAction',{[name]:Number(input.value)/100});};
-    input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
-    input.onblur=()=>{input.value=String(+(state.action[i]*100).toFixed(4));};
     return {input,output,drag,row};
   });
+  const syncDrives=driveTable(fields,panel.querySelector('[data-table]'),panel.querySelector('[data-instructions]'),call);
   const enter=make('button');enter.textContent='Interact with Hector';enter.onclick=()=>call('enter');
   root.append(enter);
   const mounted=controls.mountObject({asset,properties:panel,playback:stage});
@@ -186,11 +214,7 @@ export function instruments({controls,asset,invoke,initial,root}) {
       panel.querySelector('[data-focus]').textContent=details(b,part);
       panel.querySelector('[data-vitals]').textContent=(s.reference?'A · Original\n'+numbers(s.reference)+'\n\nB · Your take\n':'')+numbers(s);
       graph(panel.querySelector('canvas'),tracks[b===s?1:0]??[]);
-      for(const [i,{input,output,row}] of fields.entries()){
-        if(doc.activeElement!==input&&!input.hasAttribute('data-number-drag-active'))input.value=String(+(s.action[i]*100).toFixed(4));
-        row.dataset.pinned=Object.hasOwn(s.overrides,drives[i].name);
-        output.textContent=f(s.cables[i].tension);
-      }
+      syncDrives(s);
     }
   }
   function tooltip(hit,x,y,held=false){

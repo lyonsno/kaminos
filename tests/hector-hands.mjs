@@ -105,3 +105,32 @@ test('a fresh trial clears the take while replay still retains a pin at zero',()
   assert.equal(s.sandbox,'rise');assert.equal(s.tick,0);
   assert.deepEqual(s.overrides,{});
 });
+test('the inspector follows the selected copy through different diaphragm commands, loads and edits',async()=>{
+  const panel=await import('../experiments/hector-02/panel.mjs');
+  const d=walk();d.invoke('step',1070);d.invoke('fork');
+  d.invoke('applyAction',{diaphragm:.8});
+  const s=d.invoke('step',10);
+  assert.notEqual(s.cables[di].tension,s.reference.cables[di].tension);
+  const fields=drives.map(()=>({row:{dataset:{},firstChild:{}},output:{},
+    input:{validity:{valid:true},ownerDocument:{},hasAttribute:()=>false}}));
+  const summary={},hint={};
+  assert.equal(typeof panel.driveTable,'function','the drive inspector has no selected-animal binding');
+  const sync=panel.driveTable(fields,summary,hint,d.invoke);
+  const {input,output,row}=fields[di];
+  sync({...s,part:{lane:'A',drive:'diaphragm'}});
+  assert.match(summary.textContent,/A .*read.only/i);
+  assert.equal(input.disabled,true);
+  assert.equal(+input.value,100);
+  assert.equal(output.textContent,s.reference.cables[di].tension.toFixed(3));
+  assert.equal(row.dataset.pinned,false);
+  input.value='45';input.oninput();
+  assert.equal(d.read().action[di],.8);assert.equal(d.read().reference.action[di],1);
+  sync({...s,part:{lane:'B',drive:'diaphragm'}});
+  assert.match(summary.textContent,/B .*drives/);
+  assert.equal(input.disabled,false);
+  assert.equal(+input.value,80);
+  assert.equal(output.textContent,s.cables[di].tension.toFixed(3));
+  assert.equal(row.dataset.pinned,true);
+  input.value='37.5';input.oninput();
+  assert.equal(d.read().action[di],.375);assert.equal(d.read().reference.action[di],1);
+});
