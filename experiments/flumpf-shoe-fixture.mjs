@@ -28,13 +28,18 @@ function fit(model,span) {
   return root;
 }
 
-function references() {
-  const material=new MeshStandardMaterial({color:0xad7243,roughness:.56});
-  const disk=new Group(), comb=new Group();
-  disk.add(new Mesh(new CylinderGeometry(.16,.16,.072,48).translate(0,.036,0),material));
+function combShoe(material) {
+  const comb=new Group();
   const box=(x,y,w,h,d)=>comb.add(new Mesh(new BoxGeometry(w,h,d).translate(x,y,0),material));
   box(0,.065,.32,.02,.12);
   for (const x of [-.12,-.04,.12]) box(x,.028,.035,.056,.1);
+  return comb;
+}
+
+function references() {
+  const material=new MeshStandardMaterial({color:0xad7243,roughness:.56});
+  const disk=new Group(), comb=combShoe(material);
+  disk.add(new Mesh(new CylinderGeometry(.16,.16,.072,48).translate(0,.036,0),material));
   return [['disk','Smooth shoe',disk],['comb','Missing-tooth shoe',comb]];
 }
 
@@ -50,6 +55,22 @@ function newProjection(a,b) {
 function project(root,pose) {
   tilt.setFromEuler(angles.set(pose.pitch,0,pose.roll,'YXZ'));
   return bakeUnderside(root,new Matrix4().compose(origin,tilt,new Vector3(...pose.scale)));
+}
+
+export function makeYardShoe(base) {
+  const root=combShoe(new MeshStandardMaterial({color:0xad7243,roughness:.56}));
+  root.name='Missing-tooth shoe';
+  const shoe={root,id:'comb',label:root.name,reference:bakeUnderside(root)};
+  parkYardShoe(shoe,base);
+  return shoe;
+}
+
+export function parkYardShoe(shoe,base) {
+  shoe.root.position.set(-.32,base+.008,1.21);
+  shoe.root.quaternion.identity();
+  shoe.root.scale.setScalar(1);
+  shoe.map=shoe.reference;
+  shoe.pose=poseOf(shoe.root,base);
 }
 
 export async function makeShoeFixture(fixture,base) {

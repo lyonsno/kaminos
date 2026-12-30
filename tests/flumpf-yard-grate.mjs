@@ -504,3 +504,38 @@ test('a trapped fragment can turn up the shallow crease without building on eith
   assert.ok(Math.abs(s.occupied().reduce((v,c)=>v+c.closed,0)-3e-7)<1e-13);
   assert.ok(s.occupied().every(c=>Math.abs(c.z)>=.01-1e-8));
 });
+
+test('the comb can work a bed beside either grate, with no ghost stroke on restart',async t=>{
+  t.mock.method(GLTFLoader.prototype,'loadAsync',async()=>({scene:metal(banks)}));
+  let tick,view,selected,comb;
+  const session={attach(root,{metadata}){if(metadata.source==='flumpf:comb')comb=root;return {id:metadata.source};},
+    setView(p){view=p;},readView:()=>view,onFrame(f){tick=f;},redraw(){},dispose(){}};
+  const host={scene:{open:()=>session,ground:()=>({height:0}),refreshPresentation(){},select(id){selected=id;}}};
+  const app=await yard.create({host,inputs:{detail:'grate-scrape',meshGrate:true},record(){}});
+  try{
+    const o=app.operations;
+    const initial=o.setFallout(false);
+    assert.equal(initial.toolId,'flumpf:comb');
+    assert.equal(selected,initial.toolId);
+    assert.equal(initial.workedFloor,true);
+    assert.equal(initial.meshGrate,true);
+    const start=comb.position.clone();
+    const cut=o.moveTool([-.32,.008,1.84]);
+    assert.ok(cut.lastScrape.compacted>0 && cut.lastScrape.removed>0);
+    assert.ok(Math.abs(initial.volume-cut.volume)<1e-10);
+    assert.equal(o.setSurfaceView('sliding').surfaceView,'sliding');
+    const reset=o.setMeshGrate(false);
+    assert.equal(reset.meshGrate,false);
+    assert.equal(reset.lastScrape,null);
+    assert.equal(reset.volume,initial.volume);
+    assert.deepEqual(comb.position,start);
+    tick({deltaSeconds:.05});
+    assert.equal(app.read().lastScrape,null);
+    comb.position.z=1.78;
+    tick({deltaSeconds:.05});
+    assert.ok(app.read().lastScrape.removed>0);
+    assert.equal(o.reset().lastScrape,null);
+    assert.deepEqual(comb.position,start);
+    assert.equal(o.setMeshGrate(true).meshGrate,true);
+  }finally{await app.dispose();}
+});

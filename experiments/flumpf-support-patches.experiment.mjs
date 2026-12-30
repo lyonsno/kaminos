@@ -45,15 +45,16 @@ export default {
     const fixture = new Group();
     const kilnField = yard || inputs.fixture === 'kilns';
     const shoes=inputs.fixture==='shoes';
+    const detail=inputs.detail, yardShoe=yard && detail==='grate-scrape';
     const packing=shoes && inputs.packing===true;
     let comparison,preparePacking,transferButton,pressButton;
     const crossings = inputs.fixture === 'crossings' || shoes;
     let study, shoeAPI, selected, compared, crossAfterSettling, comparisonMode='drag';
-    if (shoes) {
+    if (shoes || yardShoe) {
       try {
         if (packing) ({preparePacking}=await import('./flumpf-packing-fixture.mjs'));
         shoeAPI=await import('./flumpf-shoe-fixture.mjs');
-        study=await shoeAPI.makeShoeFixture(fixture,base);
+        study=yardShoe ? {tools:[shoeAPI.makeYardShoe(base)]} : await shoeAPI.makeShoeFixture(fixture,base);
         selected=study.tools.find(t=>t.id===(packing ? 'bear' : 'comb'));
       } catch(error) {await session.dispose();throw error;}
     }
@@ -77,7 +78,6 @@ export default {
     // Ordinary contact closes pore space just as it does in the packing study.
     // The matched crossing-history control keeps its original loose beds.
     const poreFraction=crossings && !shoes ? 0 : .25;
-    const detail=inputs.detail;
     let inspectionPose=null,seedDetail=null;
     if(kilnField && detail==='kiln-lip'){
       const receiver=kilnScene.receivers[0], region=kilnScene.emission[0];
@@ -96,7 +96,9 @@ export default {
           field.depositColumn(x+i*step,z+j*step,.007*step*step,region.y);
       };
     } else if(yard){
-      if(detail==='grate'){
+      if(yardShoe){
+        inspectionPose={target:[-.82,base+.04,1.6],position:[-.6,base+1.32,2.78]};
+      }else if(detail==='grate'){
         const g=kilnScene.emission[grateIndex],x=g.minX+.5*g.width,z=g.minZ+.5*g.depth;
         inspectionPose={target:[x,base+.055,z],position:[x+.4,base+.83,z+.88]};
       }
@@ -104,6 +106,8 @@ export default {
       // from the ash already resting on the hardware.
       const region=kilnScene.emission[0], pitch=kilnScene.receivers[0].pitch;
       seedDetail=field=>{
+        // A single loose tile beside the grate. Its first contact creates history.
+        if(yardShoe)field.add('floor',-.32,1.6,.024*field.tileSize**2,0);
         for(let i=-11;i<=11;i++)for(let j=0;j<7;j++){
           const x=region.minX+region.width*.5+i*pitch;
           const z=region.minZ+region.depth*(.64+.012*j);
@@ -126,7 +130,7 @@ export default {
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
     const plateMaterial = new MeshStandardMaterial({color: 0x6c6660, roughness: .92});
-    const toolMaterial = shoes ? null : new MeshStandardMaterial({color: 0xaa6940, roughness: .44});
+    const toolMaterial = study ? null : new MeshStandardMaterial({color: 0xaa6940, roughness: .44});
     const flakeMaterial = new MeshStandardMaterial({color: 0xd4bfa2, roughness: 1});
     const supportMesh = (geometry, material, x, y, z) => {
       const mesh = new Mesh(geometry, material);
@@ -147,7 +151,7 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const workedFloor=shoes && !packing && inputs.workedFloor!==false;
+    const workedFloor=!!study && !packing && inputs.workedFloor!==false;
     const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard,workedFloor});
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
@@ -155,7 +159,7 @@ export default {
     const transform = new Matrix4();
 
     const tool = selected?.root ?? new Mesh(new CylinderGeometry(toolRadius, toolRadius, .19, 32).translate(0, .095, 0), toolMaterial);
-    if (!shoes) {
+    if (!study) {
       tool.name = 'Scraper · drag across the ash';
       tool.position.set(start[0], base + start[1], start[2]);
     }
@@ -195,6 +199,7 @@ export default {
       settling: field.active() || !!crossAfterSettling, ...field.settlement(),
       ...(yard && {packetCm3,meshGrate:field.footprints[grateIndex].kind==='casting',
         gratePatches:field.footprints[grateIndex].count,grateCm3:grateCm3()}),
+      ...(yardShoe && {selected:selected.id,workedFloor}),
       ...(packing && {packing:comparison.read()}),
       ...(shoes && {workedFloor,selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
@@ -244,6 +249,7 @@ export default {
         const volume=grateCm3();
         const amount=volume>0 && volume<.05 ? '<0.1' : volume.toFixed(1);
         status.textContent=`${amount} cm³ on grate · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
+        if(lastScrape)status.textContent+=' · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced';
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
@@ -342,7 +348,7 @@ export default {
     let fixtureAsset, toolAsset;
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
-      if (shoes) {
+      if (study) {
         for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
         toolAsset=selected.handle;host.scene.select(toolAsset.id);
       } else if(!yard) toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
@@ -351,7 +357,7 @@ export default {
         : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]}));
       redraw();
       session.onFrame(({deltaSeconds}) => {
-        const moved = shoes ? moveShoes() : !yard && applyMove(position());
+        const moved = study ? moveShoes() : !yard && applyMove(position());
         if (!fallout && !field.active() && !crossAfterSettling) {
           if (moved) redraw();
           elapsed = 0;
@@ -386,6 +392,12 @@ export default {
       }
       return fireRequest;
     }
+    function resetYardShoe(){
+      if(!yardShoe)return;
+      shoeAPI.parkYardShoe(selected,base);
+      lastScrape=null;
+      host.scene.refreshPresentation(selected.handle);
+    }
     const operations = {
       ...(yard && {
         lightKiln,
@@ -397,6 +409,7 @@ export default {
           seedDetail(next);
           field=next;
           meshGrate=value;
+          resetYardShoe();
           emissionTick=elapsed=0;
           redraw();
           const state=read();
@@ -412,7 +425,7 @@ export default {
         },
       }),
       setSurfaceView(view) {
-        if ((view==='packing' && !poreFraction) || (view==='sliding' && !shoes)) throw Error('This fixture does not record that signal');
+        if ((view==='packing' && !poreFraction) || (view==='sliding' && !study)) throw Error('This fixture does not record that signal');
         surface.setView(view);
         syncView();
         session.redraw();
@@ -472,11 +485,11 @@ export default {
         return read();
       },
       moveTool(input) {
-        if(yard)throw Error('The firing yard has no scraper');
+        if(yard && !yardShoe)throw Error('The firing yard has no scraper');
         const to=Array.isArray(input) ? input : input?.position;
         const yaw=input?.yaw;
         if (!Array.isArray(to) || to.length !== 3 || !to.every(Number.isFinite)) throw Error('Invalid scraper position');
-        if (shoes) {
+        if (study) {
           if (yaw!==undefined && !Number.isFinite(yaw)) throw Error('Invalid shoe yaw');
           selected.root.position.set(to[0],base+to[1],to[2]);
           if (yaw!==undefined) selected.root.rotation.y=yaw;
@@ -501,6 +514,7 @@ export default {
         else if (crossings) prepareCrossings(field,toolRadius);
         else if (!kilnField && inputs.seeded !== false) prime(field);
         surface.clear();
+        resetYardShoe();
         if (shoes) {
           for (const t of study.tools) host.scene.refreshPresentation(t.handle);
           session.setView(shoeOverview);
@@ -518,7 +532,7 @@ export default {
       read, operations,
       mount({root, document, invoke}) {
         const intro = document.createElement('p');
-        intro.textContent = yard ? 'Ash falls over the yard. Light the kiln to open its fire controls.' : inspectionPose ? 'Orbit below the dusted metal edge. Start fallout to add more ash, or reset to restore the initial dusting.' : packing ? 'The back beds start at the same height. Drag the bear through either bed, or transfer equal amounts onto the clean front pads and press them with the same flat shoe.' : shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
+        intro.textContent = yardShoe ? 'Drag the comb along Z through the ash beside the grate. Stop fallout to inspect the tracks. Switching the grate resets the bed and comb.' : yard ? 'Ash falls over the yard. Light the kiln to open its fire controls.' : inspectionPose ? 'Orbit below the dusted metal edge. Start fallout to add more ash, or reset to restore the initial dusting.' : packing ? 'The back beds start at the same height. Drag the bear through either bed, or transfer equal amounts onto the clean front pads and press them with the same flat shoe.' : shoes ? 'Compare the two tracks, then select any mesh behind the beds and drag or turn it through the ash. Lower it until its underside touches.' : crossings ? 'Left bed was scraped across, then front to back. Right bed was scraped in reverse order. Dust the front half of each bed or drag the amber scraper to make another stroke.' : kilnField
           ? 'Use Whole field to cover all objects, or Compare two roofs to deliver the same stream to the smallest and largest kiln.'
           : 'Select the amber scraper in the scene. Use G then X to drag it through the mound. Raise it to move above the ash. Start fallout to grow the deposit on the pipe and floor.';
         status = document.createElement('p');
@@ -552,7 +566,7 @@ export default {
         viewLabel.textContent='Ash surface ';
         viewSelect=document.createElement('select');
         for (const [value,text] of Object.entries(surfaceViews)) {
-          if ((value==='packing' && !poreFraction) || (value==='sliding' && !shoes)) continue;
+          if ((value==='packing' && !poreFraction) || (value==='sliding' && !study)) continue;
           const option=document.createElement('option');
           option.value=value;option.textContent=text;viewSelect.append(option);
         }
@@ -640,7 +654,7 @@ export default {
         ignition.abort();
         if(fireRequest)await fireRequest.catch(()=>{});
         kilnFire?.dispose();
-        if(yard){tool.geometry.dispose();toolMaterial.dispose();}
+        if(yard && !yardShoe){tool.geometry.dispose();toolMaterial.dispose();}
         surface.dispose();
         if (!flakes) {flakeGeometry.dispose();flakeMaterial.dispose();}
         await session.dispose();
