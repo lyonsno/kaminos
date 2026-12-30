@@ -319,7 +319,7 @@ export function meshCoating(grid,index,poreFraction) {
       const length=Math.hypot(dx,dz);
       dir={x:dx/length,z:dz/length};
     }
-    function outlet(bearing){
+    function outlet(bearing,face=region.face){
       const {end,side}=index.exit(face,start,bearing);
       const h=sample(face,end.x,end.z);
       if(h.open){
@@ -360,11 +360,13 @@ export function meshCoating(grid,index,poreFraction) {
     }
     // At a seam the face pointing uphill may share only a vertex
     // with a supporting ledge. Pressure acts at that same point.
+    const contacted=[region];
     let caught=false;
     index.trace(x,z,(other,h)=>{
       if(caught || !other.bearing || other===face || Math.abs(h-y)>1e-8)return;
       const at=sample(other,x,z);
       const hit=impactShares(at,x,z,{dir})[0];
+      contacted.push(hit.region);
       caught=pocket(hit.region,volume,closed);
     });
     if(caught)return {retained:true};
@@ -399,7 +401,21 @@ export function meshCoating(grid,index,poreFraction) {
         return {x:below.x,z:below.z,y,via:[],startY:y,shed:true,dir:{x:dir.x,z:dir.z}};
       }
     }
-    throw Error('casting pocket has no available volume at '+[x,y,z]);
+    // A clipped shelf may have no room where it meets the wall.
+    // Turn onto its free side along the metal instead of asking
+    // the wall to carry the packet past the end of its own face.
+    let escape;
+    for(const seat of contacted){
+      const f=seat.face;
+      if(!f.bearing)continue;
+      const centre=knot(f,6);
+      const dx=centre.x-x,dz=centre.z-z,d=Math.hypot(dx,dz);
+      if(d<=1e-9)continue;
+      const exit=outlet({x:dx/d,z:dz/d,turned:true},f);
+      if(exit && run(start,exit)>1e-8 && (!escape || exit.y<escape.y))escape=exit;
+    }
+    if(escape)return escape;
+    return {blocked:true,startY:y};
   }
   function coatingTriangles(block){
     const positions=[],indices=[],coverage=[],packing=[],vertices=new Map();

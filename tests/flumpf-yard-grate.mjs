@@ -336,11 +336,16 @@ test('preloading a dry ridge on the near side cannot change the far side spill',
   assert.deepEqual(fill(true),fill(false));
 });
 
-function verticalRib(gap) {
+function verticalRib(gap,reversed=false) {
   const root=new Group();
   for(const [y,z,h,d] of [[.075,.015,.01,.03],[.09+gap,.0275,.02,.002]]){
     const slab=new BoxGeometry(.03,h,d);
     slab.translate(.015,y,z);
+    if(reversed && d===.002)for(let k=0;k<slab.index.count;k+=3){
+      const first=slab.index.getX(k);
+      slab.index.setX(k,slab.index.getX(k+1));
+      slab.index.setX(k+1,first);
+    }
     root.add(new Mesh(slab,new MeshBasicMaterial({side:DoubleSide})));
   }
   root.updateMatrixWorld(true);
@@ -349,8 +354,8 @@ function verticalRib(gap) {
   return createFlumpf({rail:null,receivers:[grid],poreFraction:.25});
 }
 
-test('a flush vertical rib divides the resting surface down to the triangle interiors',()=>{
-  const f=verticalRib(0), s=f.footprints[0];
+for(const reversed of [false,true])test('flush rib divides the resting surface, reversed winding '+reversed,()=>{
+  const f=verticalRib(0,reversed), s=f.footprints[0];
   const far=f.column(.0295,.029).y;
   f.depositColumn(.02,.02,1.5e-6);
   assert.ok(s.bulkVolume>0);
@@ -432,4 +437,22 @@ test('a split scrape packet shares its cut through a glide and a fresh fall',()=
   }
   assert.ok(!f.active() && split && fall && f.patchCount('floor')>0);
   assert.ok(Math.abs(f.volume()-9.6e-6)<1e-14);
+});
+
+test('an exhausted route preserves the blocked share and simultaneous floor landing for retry',()=>{
+  const f=rain([0,.18,0, 0,.06,.1, .1,.06,.1]),s=f.footprints[0],real=s.transfer;
+  // Force the exceptional no-route outcome on a steep ramp with zero room.
+  s.transfer=()=>({blocked:true,startY:.1008});
+  const v=1.5e-6,c=3e-7;
+  f.emit({x:.033,y:.101,z:.066,volume:v,closed:c});
+  f.emit({x:-.01,y:.001,z:.025,volume:v,closed:c});
+  assert.throws(()=>f.advance(1/30),/blocked runoff/);
+  assert.ok(f.active());
+  assert.equal(f.parcels.length,1);
+  assert.equal(f.parcels[0].closed,c);
+  assert.ok(Math.abs(f.volume()-2*(v+c))<1e-14);
+  assert.ok(Math.abs(f.patches('floor').reduce((s,p)=>s+p.volume,0)-v)<1e-14);
+  s.transfer=real;
+  drain(f);
+  assert.ok(Math.abs(f.volume()-2*(v+c))<1e-14);
 });

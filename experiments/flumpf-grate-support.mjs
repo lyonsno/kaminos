@@ -18,7 +18,7 @@ function collectFaces(grid,add) {
     for(let i=0;i<(index?.count??points.count);i+=3){
       const a=point(i),b=point(i+1),c=point(i+2);
       const shell=material.side===DoubleSide;
-      if(shell && cross(a,b,c)>0)add(a,c,b,shell,true);
+      if(shell && cross(a,b,c)>0)add(a,c,b,shell);
       else add(a,b,c,shell);
     }
   });
@@ -36,7 +36,7 @@ function grateIndex(grid) {
     if(!vertices.has(id))vertices.set(id,vertices.size);
     return vertices.get(id);
   }
-  function add(a,b,c,shell,underside=false){
+  function add(a,b,c,shell){
     const det=cross(a,b,c);
     if(det>0)return;
     const points=[a,b,c],ids=points.map(vertex);
@@ -46,7 +46,7 @@ function grateIndex(grid) {
     const side=Math.hypot(normal.x,normal.z);
     const bearing=det<0 && side<=ashRepose*normal.y;
     const downhill=bearing || !side ? null : {x:normal.x/side,z:normal.z/side};
-    const face={points,next:[],shell,underside,bearing,downhill,det,
+    const face={points,next:[],shell,bearing,downhill,det,
       left:Math.min(a.x,b.x,c.x),right:Math.max(a.x,b.x,c.x),
       near:Math.min(a.z,b.z,c.z),far:Math.max(a.z,b.z,c.z)};
     if(det<0)for(let k=0;k<3;k++){
@@ -174,9 +174,9 @@ function freeBase(index,f,tri,depth) {
   for(const cover of index.near(tri)){
     if(cover===f || cover.left>=x1 || cover.right<=x0 || cover.near>=z1 || cover.far<=z0)continue;
     const gap=p=>planeY(cover,p)-p.y;
-    // A flush underside occupies the whole shared footprint even when
-    // the top of a solid rib is high above the growing coating.
-    const flush=cover.underside && tri.every(v=>Math.abs(gap(v))<1e-9);
+    // A second double-sided skin flush against this surface closes
+    // the gap whichever way its triangles were wound.
+    const flush=cover.shell && tri.every(v=>Math.abs(gap(v))<1e-9);
     if(!flush && !tri.some(v=>gap(v)>1e-9))continue;
     const [a,b,c]=cover.points;
     const planes=[p=>-cross(a,b,p),p=>-cross(b,c,p),p=>-cross(c,a,p)];

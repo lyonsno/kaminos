@@ -490,7 +490,10 @@ export function createFlumpf({
   }
 
   function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region,source) {
-    const target=surface.transfer(cell,cell.next,x,z,fromY,region,volume,closed);
+    let target=surface.transfer(cell,cell.next,x,z,fromY,region,volume,closed);
+    // A blocked share stays at its contact. Retry that landing alone
+    // on the next advance, without duplicating any retained fraction.
+    if(target.blocked)target={...target,x,z,y:target.startY,destination:cell,region};
     if(target.retained){
       settledVolume+=volume+closed;
       return volume;
@@ -650,8 +653,10 @@ export function createFlumpf({
     }
     // All simultaneous overflow leaves the resolved pile, including
     // the first packet emitted while filling the available clearance.
+    let blocked;
     for(let i=firstSpill;i<airborne.length;i++){
       const q=airborne[i],cell=q.glide?.cell;
+      if(q.glide?.target.blocked)blocked=q;
       if(cell && groups?.has(cell))q.y=q.glide.target.startY??cell.y+cell.thickness;
     }
     // All hits saw the same surface. Cover it once at the final height,
@@ -663,6 +668,8 @@ export function createFlumpf({
       if(samples)history.settle(x,z,h,samples,depth,fineWork);
       if(work)history.recordMoment(x,z,h,mx/work,mz/work,work);
     }
+    // Report only after all simultaneous hits have an owner.
+    if(blocked)throw Error('blocked runoff at '+[blocked.x,blocked.y,blocked.z]);
     return landed;
   }
 
