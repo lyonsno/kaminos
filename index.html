@@ -13264,6 +13264,8 @@ async function installOwnerWorkbenchEntry() {
           const targets=new Set([id,sceneMembershipTargetId(id),'@mesh-data:'+id]);
           edits.discard(entry=>targets.has(entry.id),{preserveUnrelatedActive:true});
           sceneMembership.removeOwned({id,root});
+          // The next experiment can select a tool as soon as close() resolves.
+          await sceneLightingPreparation?.whenIdle();
         },
       };
     },

@@ -555,11 +555,14 @@ test('the same level rub earns the same portable work at different input cadence
     assert.ok(work>0);
     return {before,work,after:settled(f)};
   }
-  const a=replay(1),b=replay(8);
-  assert.deepEqual(a.before,b.before);
-  assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', eight events '+b.work);
+  const a=replay(1);
   assert.ok(Math.abs(a.work/(.001*.02**2)-.04/.025)<1e-6);
-  assert.deepEqual(a.after,b.after);
+  for(const steps of [8,16]){
+    const b=replay(steps);
+    assert.deepEqual(a.before,b.before);
+    assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', '+steps+' events '+b.work);
+    assert.deepEqual(a.after,b.after);
+  }
 });
 
 test('a clean cover hides the work until a second cut actually reaches it',()=>{
