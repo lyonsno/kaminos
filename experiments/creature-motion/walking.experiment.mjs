@@ -16,7 +16,7 @@ import {createSkinCaseSelection,validateSkinCaseChoices} from './skin-case-selec
 import {loadFullBodySkin} from './full-body-source.mjs';
 import {mountCreatureProperties} from './creature-properties.mjs';
 import {createWanderMotion,wanderAreaInPlacement,readWanderPath} from './wander-motion.mjs';
-import {groundedLegNames,checkHindLegSolver} from './grounded-walk.mjs';
+import {groundedLegNames,checkGroundedGait,checkHindLegSolver} from './grounded-walk.mjs';
 import {createLiveActorRoot} from './live-actor-root.mjs';
 import {registerSceneObjectPoseHistory} from '../../src/scene-object-pose-history.mjs';
 import {createCreatureAttention,deriveHeadProfile,sceneObjectInterests,flameInterests,lightSamplePoints} from './creature-attention.mjs';
@@ -46,6 +46,8 @@ function checkRecipeInputs(inputs){
  if(inputs.attention!==undefined){const a=inputs.attention;if(!a||typeof a!=='object'||!Array.isArray(a.interests))throw Error('Attention setup requires an interests array');if(a.engage!==undefined&&typeof a.engage!=='boolean')throw Error('Attention engagement must be boolean');if(a.enabled!==undefined&&typeof a.enabled!=='boolean')throw Error('Attention enabled must be boolean');if(a.flame!==undefined&&(!a.flame||typeof a.flame!=='object'||a.flame.interest!==undefined&&(!Number.isFinite(a.flame.interest)||a.flame.interest<0)))throw Error('Attention flame setup must be an object with a finite nonnegative interest');}
  if(inputs.choices!==undefined){if(!Array.isArray(inputs.choices))throw Error('Skin choices must be an array');if(inputs.choices.length)validateSkinCaseChoices({choices:inputs.choices,currentCaseSha256:inputs.case_sha256});}
  checkHindLegSolver(inputs.hind_leg_solver);
+ checkGroundedGait(inputs.grounded_gait);
+ if(inputs.grounded_gait&&inputs.grounded_walk!==true)throw Error('A gait requires grounded walking');
  if(inputs.hind_leg_solver&&inputs.grounded_walk!==true)throw Error('A hind leg solver requires grounded walking');
  if(inputs.grounded_walk===true&&!Number.isFinite(inputs.grounded_ground_height))throw Error('Grounded walk needs an explicit scene support height');
  if(inputs.grounded_walk!==undefined&&typeof inputs.grounded_walk!=='boolean')throw Error('Grounded walk must be boolean');
@@ -171,7 +173,7 @@ async function loadWalkingSetup(inputs,loadSources,sharedZones,getGuide){
  // The take can change after mounting. Resolve its source and the current
  // support plane each time, using the same controller for both restore paths.
  function journey({adapter,walking,source},options){
-  const grounded=inputs.grounded_walk===true?{hindLegSolver:inputs.hind_leg_solver,groundHeight:groundHeightInPlacement(inputs.grounded_ground_height,frame.authoredTransform())}:false;
+  const grounded=inputs.grounded_walk===true?{gait:inputs.grounded_gait,hindLegSolver:inputs.hind_leg_solver,groundHeight:groundHeightInPlacement(inputs.grounded_ground_height,frame.authoredTransform())}:false;
   return createWanderMotion({THREE,adapter,walking,locomotion:true,grounded,travel:inputs.wander_travel??'source',
    sourceKey:source.motionSha256+':'+source.frameSha256,...options});
  }

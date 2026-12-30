@@ -138,7 +138,12 @@ export function solveLegTarget({THREE,chain,target,mode,across}){
  return {...(mode?{solver:mode}:{}),residual:position(toe).distanceTo(target),reached:position(toe).toArray(),target:target.toArray()};
 }
 
-export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initial,time=0,groundHeight,snapshot,hindLegSolver}){
+export function checkGroundedGait(gait){
+ if(gait!==undefined&&gait!=='coordinated')throw Error('Unknown grounded gait');
+}
+
+export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initial,time=0,groundHeight,snapshot,hindLegSolver,gait}){
+ checkGroundedGait(gait);
  checkHindLegSolver(hindLegSolver);
  if(!Number.isFinite(groundHeight))throw Error('Grounded walk requires an explicit flat support height');
  if(!(speed>0))throw Error('Grounded walk requires a measured positive stride speed');
@@ -184,9 +189,10 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   leg.lateral=[Math.min(...offsets.map(v=>v.x))-leg.reach*.1,Math.max(...offsets.map(v=>v.x))+leg.reach*.1];
   leg.longitudinal=[Math.min(...offsets.map(v=>v.z))-leg.reach*.1,Math.max(...offsets.map(v=>v.z))+leg.reach*.1];
   leg.samples=offsets;
+  if(gait)leg.halfWidth=.5*Math.min(...samples.map(s=>Math.abs(new THREE.Vector3(...s[j].hip).applyAxisAngle(axis,-sourceYaw).x)));
  }
  const sourceFloors=legs.map(l=>l.sourceGround).sort((a,b)=>a-b),sourceFloor=(sourceFloors[1]+sourceFloors[2])/2;
- let state={schema:'kaminos.grounded-walk.v1',groundHeight,frontTime:time,rearTime:time,baseTime:time,legTimes:Object.fromEntries(legs.map(l=>[l.name,time])),velocities:{},feet:{}};
+ let state={schema:'kaminos.grounded-walk.v1',groundHeight,...(gait?{gait}:{}),frontTime:time,rearTime:time,baseTime:time,legTimes:Object.fromEntries(legs.map(l=>[l.name,time])),velocities:{},feet:{}};
  const phase=t=>{
   const raw=((t%period)+period)%period*walking.fps,nearest=Math.round(raw);
   // Frame boundaries carry discrete contact meaning. Modulo of an accumulated
@@ -199,14 +205,14 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  function coordinates(path,hip,target){
   return target.clone().sub(hip).applyAxisAngle(axis,-Math.atan2(path.direction[0],path.direction[1]));
  }
- function feasible(path,leg,hip,target){
+ function feasible(path,leg,hip,target,holding=false){
   const yaw=Math.atan2(path.direction[0],path.direction[1]),local=coordinates(path,hip,target);
   local.x=Math.max(leg.lateral[0],Math.min(leg.lateral[1],local.x));
   local.z=Math.max(leg.longitudinal[0],Math.min(leg.longitudinal[1],local.z));
   // Keep the landing on this attachment's side of the body's sagittal plane.
   const root=new THREE.Vector3(path.position[0],hip.y,path.position[1]);
   const hipSide=coordinates(path,root,hip).x;
-  if(leg.side)local.x=leg.side*Math.max(leg.side*(hipSide+local.x),Math.abs(hipSide)*.5)-hipSide;
+  if(leg.side)local.x=leg.side*Math.max(leg.side*(hipSide+local.x),(holding?leg.halfWidth:Math.abs(hipSide)*.5))-hipSide;
   // Intersect with the nonstretching leg's ground-plane reach disk. If
   // the attachment itself is too high, leave the residual visible to IK.
   const height=hip.y-sourceFloor,radius=Math.sqrt(Math.max(0,(leg.reach*.98)**2-height*height));
@@ -214,8 +220,106 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   if(horizontal>radius){local.x*=radius/horizontal;local.z*=radius/horizontal;}
   return local.applyAxisAngle(axis,yaw).add(hip).setY(groundHeight);
  }
- function update(path){
+ // Merge reversals smaller than the existing steering allowance into the
+ // adjoining stroke. A brief low toe at a turnaround can split one swing
+ // into two and demand a full step in the last fraction of a frame.
+ function strokes(leg){
+  const n=leg.stance.length;
+  for(;;){
+   const starts=leg.stance.flatMap((on,i)=>on!==leg.stance[(i+n-1)%n]?[i]:[]);
+   if(starts.length<=2)return;
+   const runs=starts.map((i,k)=>{
+    const length=((starts[(k+1)%starts.length]-i)+n)%n;
+    const zs=Array.from({length:length+1},(_,j)=>leg.samples[(i+j)%n].z);
+    return {i,length,span:Math.max(...zs)-Math.min(...zs)};
+   });
+   const smallest=runs.reduce((a,b)=>a.span<b.span?a:b);
+   if(smallest.span>leg.reach*.1)return;
+   for(let j=0;j<smallest.length;j++){
+    const i=(smallest.i+j)%n;leg.stance[i]=!leg.stance[i];
+   }
+  }
+ }
+ if(gait)for(const leg of legs)strokes(leg);
+ const hasFlight=samples.some((_,i)=>legs.every(l=>!l.stance[i]));
+ // Read all four source phases before changing any contacts. The two
+ // attachment clocks own the rotations. A paw can leave early or finish
+ // landing during a stop without skipping a single source rotation.
+ function coordinate(path,seconds,increments){
+  const yaw=Math.atan2(...path.direction),count=samples.length,fps=walking.fps;
+  const decisions=legs.map(leg=>{
+   const clock=state.legTimes[leg.name],f=phase(clock),i=Math.floor(f),hip=at(leg.chain[0]);
+   const old=state.feet[leg.name],planted=old?.stance,increment=increments[leg.group];
+   const anchor=planted?new THREE.Vector3(...old.anchor):null;
+   const reach=anchor?anchor.distanceTo(hip.clone().setY(hip.y+groundHeight-sourceFloor))/leg.reach:0;
+   const side=anchor?leg.side*coordinates(path,new THREE.Vector3(path.position[0],0,path.position[1]),anchor).x:1;
+   const outside=anchor?anchor.distanceTo(feasible(path,leg,hip,anchor,true)):0;
+   // A stopped swing can land before the corresponding source contact.
+   // Remember that commitment until the source catches up.
+   const due=old?.until>clock||leg.stance[i];
+   const keep=planted&&(increment===0||due&&outside<1e-8);
+   const step=old?.step;
+   const progress=step?step.elapsed+Math.max(increment,seconds):0;
+   const lands=step?progress+1e-12>=step.duration:!old&&due;
+   return {leg,clock,f,i,hip,old,planted,anchor,reach,side,keep,step,progress,lands};
+  });
+  // Do not release the last reachable anchor between pair contacts on a
+  // take that always has support. Preserve actual source flight windows.
+  if(!hasFlight&&!decisions.some(d=>d.keep||d.lands)){
+   const last=decisions.filter(d=>d.planted&&d.reach<1&&d.side>=0).sort((a,b)=>a.reach-b.reach)[0];
+   if(last)last.keep=true;
+  }
+  for(const d of decisions){
+   const {leg,clock,f,i,hip,old,planted,anchor,keep,lands}=d;
+   const phase=f/count;
+   if(keep){
+    state.feet[leg.name]={...old,phase,earlyLift:false};
+    continue;
+   }
+   const place=(index,delta=0,velocity=[0,0])=>{
+    const stride=leg.samples[index].clone();
+    let length=0;
+    while(leg.stance[(index+length)%count])length++;
+    // Center the expected sweep around the middle of the source stance.
+    const middle=leg.samples[(index+Math.floor(length/2))%count].clone();
+    const motion=state.phaseVelocities?.[leg.name];
+    if(motion){
+     const lead=new THREE.Vector3(motion[0],0,motion[1]).applyAxisAngle(axis,-yaw);
+     middle.addScaledVector(lead,length/(2*fps));
+     stride.lerp(middle,.5);
+    }
+    const end=stride.applyAxisAngle(axis,yaw).add(hip);
+    end.x+=velocity[0]*delta;end.z+=velocity[1]*delta;
+    return feasible(path,leg,hip,end);
+   };
+   let step=d.step,releaseTime=old?.releaseTime??clock;
+   if(lands){
+    const target=place(step?.index??i).toArray();
+    state.feet[leg.name]={stance:true,earlyLift:false,phase,target,anchor:[...target],release:null,releaseTime,step:null,until:step?step.until:clock};
+    continue;
+   }
+   if(!step){
+    let after=1;
+    if(leg.stance[i])while(leg.stance[(i+after)%count])after++;
+    while(!leg.stance[(i+after)%count])after++;
+    let span=0;
+    while(!leg.stance[(i+after-span-1+count)%count])span++;
+    const elapsed=old?0:(span-after+f-i)/fps;
+    releaseTime=clock-elapsed;
+    const start=anchor??at(leg.chain[3]).setY(groundHeight);
+    step={start:start.toArray(),until:clock+(i+after-f)/fps,index:(i+after)%count,elapsed,duration:span/fps,velocity:state.phaseVelocities?.[leg.name]??[0,0]};
+   }else step.elapsed=d.progress;
+   const u=step.elapsed/step.duration,weight=u*u*(3-2*u);
+   const end=place(step.index,step.duration-step.elapsed,step.velocity);
+   step.landing=end.toArray();
+   const target=feasible(path,leg,hip,new THREE.Vector3(...step.start).lerp(end,weight),true);
+   target.y+=Math.max(0,at(leg.chain[3]).y-leg.sourceGround)*Math.sin(Math.PI*u);
+   state.feet[leg.name]={stance:false,earlyLift:Boolean(planted&&leg.stance[i]),anchor:null,release:null,releaseTime,target:target.toArray(),step,phase};
+  }
+ }
+ function update(path,seconds=0,increments={front:0,rear:0}){
   load(localPose(baseFrame(state.baseTime,path)));
+  if(gait)return coordinate(path,seconds,increments);
   for(const leg of legs){
    let clock=state.legTimes[leg.name],f=phase(clock),index=Math.floor(f),stance=leg.stance[index],earlyLift=false;
    const previous=state.feet[leg.name],hip=at(leg.chain[0]),seatedHip=hip.clone().add(new THREE.Vector3(0,groundHeight-sourceFloor,0));
@@ -260,10 +364,20 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  }
  function restore(value){
   if(!validGrounding(value,groundHeight))throw Error('Invalid grounded walk snapshot');
+  if(value.gait!==gait)throw Error('Grounded gait differs from snapshot');
+  if(gait)for(const {name,group,stance} of legs){
+   const foot=value.feet[name],step=foot.step;
+   if(value.legTimes[name]!==value[group+'Time']||!Number.isFinite(foot.stance?foot.until:step.until)||
+    !foot.stance&&(!Number.isInteger(step.index)||!stance[step.index]||
+     !Number.isFinite(step.duration)||!Number.isFinite(step.elapsed)||step.elapsed<0||step.elapsed>=step.duration))
+    throw Error('Invalid grounded gait snapshot');
+  }
   state=structuredClone(value);
   state.velocities??={};
  }
- if(snapshot===undefined)update(initial);else restore(snapshot);
+ if(snapshot===undefined||gait&&snapshot?.gait===undefined&&time===0&&snapshot?.baseTime===0&&
+   snapshot.frontTime===0&&snapshot.rearTime===0&&validGrounding(snapshot,groundHeight)&&groundedLegNames.every(n=>snapshot.legTimes[n]===0))update(initial);
+ else restore(snapshot);
  function advance(from,to,baseTime=state.baseTime,activeSeconds=0){
   if(!Number.isFinite(activeSeconds)||activeSeconds<0)throw Error('Grounded walk needs finite nonnegative active time');
   if(activeSeconds<=64*Number.EPSILON*Math.max(1,...legs.map(leg=>Math.abs(state.legTimes[leg.name]))))activeSeconds=0;
@@ -285,18 +399,30 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
    if(bound<=roundoff&&!pendingSwing())break;
    const t=step/steps,angle=start+delta*t,next={position:to.position.map((v,i)=>from.position[i]+(v-from.position[i])*t),direction:[Math.sin(angle),Math.cos(angle)]};
    for(const leg of legs){const v=hip(next,leg).sub(hip(previous,leg));if(v.length()>64*Number.EPSILON*Math.max(1,...next.position.map(Math.abs),...leg.offset.map(Math.abs)))state.velocities[leg.name]=[v.x,v.z];}
+   const increments={};
    for(const name of ['front','rear']){
     const pair=legs.filter(l=>l.group===name),distance=pair.reduce((sum,l)=>sum+hip(previous,l).distanceTo(hip(next,l)),0)/pair.length;
-    state[name+'Time']+=distance/speed;
+    increments[name]=bound<=roundoff?0:distance/speed;
+    state[name+'Time']+=increments[name];
     for(const leg of pair){
      // A swing already in flight completes on active time even when support
      // holds the body. Stance remains clocked by accepted body travel.
-     const phaseAdvance=state.feet[leg.name].stance?distance/speed:Math.max(distance/speed,activeSeconds/steps);
+     const phaseAdvance=gait?increments[name]:state.feet[leg.name].stance?distance/speed:Math.max(distance/speed,activeSeconds/steps);
      state.legTimes[leg.name]+=phaseAdvance;
-     if(phaseAdvance>0){const v=hip(next,leg).sub(hip(previous,leg));(state.phaseVelocities??={})[leg.name]=[v.x/phaseAdvance,v.z/phaseAdvance];}
+     if(phaseAdvance>0){
+      const v=hip(next,leg).sub(hip(previous,leg)),velocity=[v.x/phaseAdvance,v.z/phaseAdvance];
+      // Let a turn redirect the expected landing over a steering allowance
+      // of travel. An infinitesimal reversal must not flip the whole lead.
+      if(gait){
+       const prior=state.phaseVelocities?.[leg.name]??[0,0];
+       const weight=-Math.expm1(-distance/(.1*leg.reach));
+       for(let k=0;k<2;k++)velocity[k]=prior[k]+weight*(velocity[k]-prior[k]);
+      }
+      (state.phaseVelocities??={})[leg.name]=velocity;
+     }
     }
    }
-   state.baseTime+=(baseTime-state.baseTime)/(steps-step+1);update(next);previous=next;
+   state.baseTime+=(baseTime-state.baseTime)/(steps-step+1);update(next,activeSeconds/steps,increments);previous=next;
   }
  }
  function frame(base){

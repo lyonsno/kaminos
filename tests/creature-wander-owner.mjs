@@ -10,6 +10,8 @@ const host={controls:{document},scene:{open:async()=>session,refreshPresentation
 const I=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],bones=[{name:'pelvis',parent:null,restMatrix:I,tail:[0,1,0]}];
 const data={manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},rest:new Float32Array([0,0,0,1,0,0,0,1,0]),triangles:new Uint32Array([0,1,2]),weights:new Float32Array([0,1,0,1,0,1]),frame:{canonicalWorldToSourceNormalized:I,bones},motion:{frames:3,joints:1,skeleton:{fps:30,jointNames:['pelvis'],parents:[-1]},positions:[0,.2,0,0,.2,1,0,.2,2],localRotations:[1,0,0,0,1,0,0,0,1,0,0,0]},source:{motionSha256:'a'.repeat(64),frameSha256:'b'.repeat(64),caseSha256:'c'.repeat(64)}};
 const loadSources=async()=>data;
+await assert.rejects(()=>createWalkingCreature({host,inputs:{grounded_gait:'coordinated',blend_frames:1}},{loadSources}),/requires grounded walking/);
+await assert.rejects(()=>createWalkingCreature({host,inputs:{grounded_gait:'typo',grounded_walk:true,grounded_ground_height:0,blend_frames:1}},{loadSources}),/gait/);
 const entry=await createWalkingCreature({host,inputs:{blend_frames:1,radius:7}},{loadSources});
 assert.equal(typeof entry.operations.action,'function','An ordinary creature cannot sustain a Wander here action');
 const panel=new Element();entry.mount({root:panel,invoke:(name,input)=>entry.operations[name](input)});

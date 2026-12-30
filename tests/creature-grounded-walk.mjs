@@ -206,3 +206,81 @@ const front=p=>p.bones.filter(b=>!b.name.startsWith('hindlimb-'));
 assert.deepEqual(front(trials[0].pose),front(trials[1].pose));
 assert.notDeepEqual(trials[0].pose.bones,trials[1].pose.bones);
 assert.throws(()=>make('misspelled'),/solver/);
+
+// On this stride the left shoulder reaches its travel boundary at frame
+// 13 while its hind partner is still planted. Changing contact must never
+// fast-forward the source rotations, including on the opposite side.
+const coordinated={THREE,walking:cycle,baseFrame,forward:[0,1],speed:1,groundHeight:0,initial,hindLegSolver:'geometry',gait:'coordinated'};
+const paced=feature.createGroundedWalk(coordinated);
+let prior=initial,midStride,plants=0;
+for(let i=1;i<=120;i++){
+ const path={position:[0,i/30],direction:[0,1]},before=paced.snapshot();
+ paced.advance(prior,path,i/30,1/30);
+ const state=paced.snapshot(),solved=paced.frame(baseFrame(i/30,path));
+ for(const name of feature.groundedLegNames){
+  const step=(state.legTimes[name]-before.legTimes[name])*30;
+  assert.ok(Math.abs(step-1)<1e-9,`${name} advanced ${step} source frames on one frame of forward travel at ${i}`);
+  const foot=state.feet[name];
+  if(foot.stance&&before.feet[name].stance){
+   assert.deepEqual(foot.anchor,before.feet[name].anchor);
+   assert.ok(solved.grounding.feet[name].residual<1e-7);
+   plants++;
+  }
+ }
+ if(i===13)midStride=state;
+ prior=path;
+}
+assert.ok(plants>60);
+assert.equal(midStride.gait,'coordinated');
+const resumed=feature.createGroundedWalk({...coordinated,snapshot:midStride});
+const stop={...initial,position:[0,13/30]};
+resumed.advance(stop,stop,13/30,2);
+const still=resumed.snapshot();
+assert.ok(Object.values(still.feet).every(f=>f.stance));
+assert.deepEqual(still.legTimes,midStride.legTimes,'Finishing a step at rest must not wind the next stride forward');
+resumed.advance(stop,stop,13/30,2);
+assert.deepEqual(resumed.snapshot(),still);
+const restart=feature.createGroundedWalk({...coordinated,snapshot:still});
+for(const g of [resumed,restart])g.advance(stop,turn,.6,.2);
+assert.deepEqual(resumed.snapshot(),restart.snapshot());
+assert.throws(()=>feature.createGroundedWalk({...coordinated,gait:'typo'}),/gait/);
+assert.throws(()=>feature.createGroundedWalk({...coordinated,gait:undefined,snapshot:still}),/gait/);
+const withGait=createWanderMotion({THREE,adapter:moving,walking:walk,sourceKey:'coordinated',grounded:{groundHeight:0,gait:'coordinated'},area:navOptions.area,position:[0,0],direction:[0,1]});
+withGait.seek(8);
+assert.equal(withGait.read().grounding.gait,'coordinated');
+const origin=withGait.snapshot();
+withGait.advance(.2);
+withGait.contact(origin,{...initial,journey:[{...initial,seconds:.2}]});
+assert.deepEqual(withGait.snapshot().grounding.legTimes,origin.grounding.legTimes,'Rejection rolls back to the accepted stride');
+
+// Infinitesimal forward and reverse travel from the same swing must
+// converge to the same paw position, even just before landing.
+const almost=feature.createGroundedWalk({...coordinated,time:26.5/30}).snapshot();
+assert.equal(almost.feet['forelimb-right'].stance,false);
+const opposite=[-1,1].map(sign=>{
+ const g=feature.createGroundedWalk({...coordinated,snapshot:almost});
+ g.advance(initial,{position:[sign*1e-7,0],direction:[0,1]},26.5/30+1e-7,1e-7);
+ return g.read().feet['forelimb-right'].target;
+});
+const separation=Math.hypot(...opposite[0].map((v,k)=>v-opposite[1][k]));
+assert.ok(separation<1e-4,`Reversing a tiny movement split one swing by ${separation}`);
+const broken=structuredClone(almost);
+broken.legTimes['forelimb-right']+=.1;
+assert.throws(()=>feature.createGroundedWalk({...coordinated,snapshot:broken}),/snapshot/);
+
+// The inside shoulder sweeps over a released toe. Interpolating two
+// legal world endpoints alone would take that swing across the midline.
+for(const sign of [-1,1]){
+ const pivot=feature.createGroundedWalk(coordinated);
+ let from=initial;
+ for(let i=1;i<=300;i++){
+  const angle=sign*i*.01,to={position:[0,i*.002],direction:[Math.sin(angle),Math.cos(angle)]};
+  pivot.advance(from,to,i/60,1/60);
+  for(const [name,f] of Object.entries(pivot.read().feet)){
+   const lateral=(f.target[0]*Math.cos(angle)-(f.target[2]-to.position[1])*Math.sin(angle))*(name.endsWith('left')?1:-1);
+   assert.ok(lateral>=0,`A turning foot crossed the body at ${i} on ${name}`);
+   if(!f.stance)assert.ok(Math.abs(lateral-.3)<=.25,'Keep swing within the steering allowance');
+  }
+  from=to;
+ }
+}
