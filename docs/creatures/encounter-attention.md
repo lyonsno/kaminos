@@ -51,7 +51,10 @@ An update returns:
   enter the combined body/clearance envelope and whether velocity is known.
   This is diagnostic evidence of the decision, not another motion command.
 
-First sight can request space for current proximity. Predicting a future crossing
+First sight can request space for close, closing proximity. Nearness alone does
+not hold the animal when intended travel separates it from a stationary peer or
+both travel in parallel; `proximity not closing` releases the pace request and
+watch through normal recovery. Predicting a future crossing
 needs consecutive observed positions. A gap breaks velocity estimation across
 that gap. Reacquiring an established obstruction at the same place on the route
 keeps its yield, marked `crossing motion unknown`, rather than accelerating
@@ -66,7 +69,11 @@ timestamp. Separation releases yielding and requested pace returns over 0.35
 seconds. Recovery retains the causal crossing's id, evidence and watch; a
 noncrossing bystander cannot supply the clearance reason or inherit its gaze
 feedback. Expiry retains the crossing id during recovery with null prediction
-and null watch. A genuinely crossing second peer can take over the commitment.
+and null watch. Old evidence expires before a fresh observation can replace its
+timestamp: reacquisition after the deadline starts a new track and cannot
+inherit obstruction privilege or the expired watch. Consecutive new observations
+can establish a new crossing, and genuinely close first sight still requests
+space. A genuinely crossing second peer can take over the commitment.
 The policy's `watching` phase describes encounter monitoring, not actual gaze:
 use the attention controller's focus and applied pose for a looking claim.
 Creature motion novelty also requires consecutive actual observations;

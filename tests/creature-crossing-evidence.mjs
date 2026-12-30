@@ -42,7 +42,7 @@ test('Every sparse coordinate is rejected without changing the next valid predic
 test('A clear peer releases encounter gaze feedback when requested pace resumes',()=>{
  const e=createEngagement();e.update(input(0,[peer(1,-1)]));
  assert.equal(e.update(input(.1,[peer(1,-.9)])).phase,'yielding');
- const state=e.update(input(2,[peer(1,2)]));
+ const state=e.update(input(.5,[peer(1,2)]));
  assert.equal(state.speedScale,1);assert.equal(state.watch,null);
  assert.equal(state.prediction.crossing,false,'Current peer diagnostics survive after engagement releases');
 });
@@ -68,10 +68,11 @@ const other={...peer(.4,.75),id:'bystander'};
 test('A visible bystander cannot promote predicted clearance or inherit recovery watch',()=>{
  const e=createEngagement();e.update(input(0,[peer(1,-.7),other]));e.update(input(.1,[peer(1,-.6),other]));
  let state;
- for(const time of [.2,.5,.6])state=e.update(input(time,[other]));
+ for(const time of [.2,.5])state=e.update(input(time,[other]));
+ const precedingPace=state.speedScale;state=e.update(input(.6,[other]));
  assert.equal(state.phase,'resuming');assert.equal(state.reason,'predicted route clear');
  assert.equal(state.id,'ochre');assert.equal(state.watch.id,'ochre');assert.equal(state.watch.remembered,true);
- assert.ok(state.speedScale>0&&state.speedScale<1);
+ assert.ok(state.speedScale>precedingPace&&state.speedScale<1);
 });
 
 test('Expiry releases the causal crossing without giving a bystander its gaze commitment',()=>{
@@ -109,4 +110,60 @@ test('Predicted separation cannot erase an obstruction before its actual reacqui
  state=e.update(input(.7,[peer(1,-.6)]));
  assert.equal(state.phase,'yielding');assert.equal(state.prediction.velocityKnown,false);
  assert.equal(state.reason,'crossing motion unknown');assert.ok(state.speedScale<=recoveryPace);
+});
+
+test('First reacquisition past memory expiry is independent of an extra empty update',()=>{
+ function run(time,emptyBefore=false,point=peer(1,-.6)){
+  const e=createEngagement();e.update(input(0,[peer(1,-.7)]));e.update(input(.1,[peer(1,-.6)]));
+  for(const t of [.2,.5,.6,.85])e.update(input(t,[]));
+  if(emptyBefore)e.update(input(time-.005,[]));
+  const seen=e.update(input(time,[point]));
+  const after=e.update(input(time+.02,[peer(point.point[0],point.point[2]-.02)]));
+  return {seen,after};
+ }
+ for(const time of [.9167,12]){
+  const plain=run(time),extra=run(time,true);
+  assert.equal(plain.seen.phase,'watching');assert.equal(plain.seen.speedScale,1);
+  assert.equal(plain.seen.watch,null);assert.equal(plain.seen.prediction.velocityKnown,false);
+  assert.deepEqual(plain,extra,'An expired obstruction cannot revive only because no empty update cleared it first');
+ }
+ assert.equal(run(.89).seen.phase,'yielding','Short-gap protection survives before the memory deadline');
+ const near=run(12,false,peer(.4,0)).seen;
+ assert.equal(near.phase,'yielding');assert.equal(near.speedScale,0,'A genuinely close new observation still requests space immediately');
+});
+
+test('Fresh sight after expiry cannot inherit the expired recovery watch',()=>{
+ const e=createEngagement();e.update(input(0,[peer(1,0)]));e.update(input(.1,[peer(1,0)]));
+ const prior=e.update(input(.89,[]));
+ const seen=e.update(input(.91,[peer(1,0)]));
+ assert.equal(seen.phase,'resuming');assert.equal(seen.reason,'observation expired');
+ assert.equal(seen.id,'ochre');assert.equal(seen.watch,null);assert.equal(seen.prediction,null);
+ assert.ok(seen.speedScale>prior.speedScale);
+ const next=e.update(input(.92,[peer(1,0)]));
+ assert.equal(next.phase,'yielding','Consecutive new observations can establish a new crossing');
+ assert.equal(next.prediction.velocityKnown,true);assert.equal(next.watch.id,'ochre');
+});
+
+test('Separating and parallel proximity cannot hold the journey indefinitely',()=>{
+ const away=createEngagement();let state;
+ for(let i=0;i<=100;i++)state=away.update(input(i/10,[peer(-.6,0)]));
+ assert.equal(state.speedScale,1);assert.equal(state.watch,null);
+ const parallel=createEngagement();
+ for(let i=0;i<=100;i++)state=parallel.update(input(i/10,[peer(i/10,.6)],{position:[i/10,0,0]}));
+ assert.equal(state.speedScale,1);assert.equal(state.watch,null);
+ const leaving=createEngagement();leaving.update(input(0,[peer(.6,0)]));
+ const held=leaving.update(input(.1,[peer(.6,0)]));assert.equal(held.speedScale,0);
+ state=leaving.update(input(.2,[peer(.6,0)],{route:{velocity:[-1,0],radius:.25}}));
+ assert.equal(state.phase,'resuming');assert.ok(state.speedScale>held.speedScale);
+ state=leaving.update(input(.6,[peer(.6,0)],{route:{velocity:[-1,0],radius:.25}}));
+ assert.equal(state.speedScale,1);assert.equal(state.watch,null);
+});
+
+test('Rotating parallel travel does not turn arithmetic roundoff into closing proximity',()=>{
+ const e=createEngagement();let state;
+ for(let i=0;i<=100;i++){
+  const time=i/10,x=.3*time,z=.4*time;
+  state=e.update(input(time,[peer(x+.48,z-.36)],{position:[x,0,z],route:{velocity:[.3,.4],radius:.25}}));
+ }
+ assert.equal(state.speedScale,1);assert.equal(state.watch,null);
 });
