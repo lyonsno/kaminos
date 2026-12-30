@@ -107,7 +107,7 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     // Absolute previews share the gesture's original coordinates. Some live
     // roots update their presentation between two inputs of that gesture.
     const owner = history(active.id);
-    put(active.id, owner?.preview ? check(active.id, owner.preview(pose, active.historyBefore)) : pose);
+    put(active.id, owner?.preview ? check(active.id, owner.preview(pose, active.historyBefore, patch)) : pose);
     notify();
     return clone(pose);
   }

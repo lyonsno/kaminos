@@ -462,7 +462,9 @@ export function installScenePlacementTools({
     const index = { x: 0, y: 1, z: 2 }[axis], factor = group === 'rotation' ? Math.PI / 180 : 1;
     if (!field) { if (!begin(selected(), `Edit ${input.dataset.transformField}`)) { input.value = String(current[group][index] / factor); return; } field = { input }; }
     current[group][index] = input.valueAsNumber * factor;
-    try { edits.preview(current); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
+    // A number field changes only its own component group. In particular,
+    // a scale input does not also request the last displayed position.
+    try { edits.preview({[group]:current[group]}); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
   }
   for (const input of (placementEdits ? [] : document.querySelectorAll('[data-transform-field]'))) {
     input.step = 'any';
