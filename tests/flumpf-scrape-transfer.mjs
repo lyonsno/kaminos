@@ -400,9 +400,10 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
   source.floorHistory.record(.31,.31,.04,Math.SQRT1_2,Math.SQRT1_2,1);
   sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
   const p=source.parcels.find(p=>p.vx>0);
-  function replay(depth){
+  function replay(depth,prior=0){
     const f=createFlumpf({rail:null,floorHistory:true});
     if(depth)f.add('floor',.29,.29,depth*f.pitch**2);
+    if(prior)f.add('floor',.31,.31,prior*f.pitch**2);
     f.parcels.push({...p,x:.30000001,z:.30000001,y:.001,vx:.03,vz:0,vy:-.25});
     assert.equal(f.advance(1/240),p.volume);
     assert.equal(f.settlement().slumpedVolume,0);
@@ -414,7 +415,7 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
       work+=w;x+=u*w;z+=v*w;
     }
     const cut=sweep(f,sole(.019,.019),[.31,.01,.31],[.31,0,.31]);
-    assert.ok(Math.abs(cut.removed-p.volume)<1e-14);
+    assert.ok(Math.abs(cut.removed-p.volume-prior*f.pitch**2)<1e-14);
     const pickup=c=>f.parcels.reduce((sum,q)=>sum+q.volume*q.footprint.samples.reduce(
       (v,a,k)=>v+(k%4===c ? a : 0),0),0)/cut.removed;
     return {x:x/work,z:z/work,dose:pickup(1),axis:pickup(3)};
@@ -423,6 +424,10 @@ test('trace ash beside a corner cannot take the work away from the next cut',()=
   const shift=q=>Math.hypot(q.x-isolated.x,q.z-isolated.z);
   assert.ok(isolated.dose>0 && isolated.axis>0);
   assert.ok(shift(dust)<.0001,'1 µm of dust shifted the mark '+shift(dust)+' m');
+  for(const h of [1e-6,1e-5,.0001]){
+    const q=replay(1e-6,h);
+    assert.ok(shift(q)<.0001,'receiving film '+h+' shifted a corner mark by '+shift(q));
+  }
   for(const c of ['dose','axis']){
     for(const q of [dust,partial,deep])assert.ok(Math.abs(q[c]/isolated[c]-1)<1e-6);
   }
@@ -491,6 +496,70 @@ test('splitting a pickup or first closing pores cannot create or spend the same 
     const split=delta([stop,0]);
     assert.ok(Math.abs(split/once-1)<1e-6,'one cut '+once+', two cuts '+split);
   }
+});
+
+test('a stepped sole closing the pores under one foot exports that work on clearance',()=>{
+  const base=new Mesh(new BoxGeometry(.0198,.03125,.0198).translate(0,.015625+.00125,0));
+  base.add(new Mesh(new BoxGeometry(.0049,.03125,.0198).translate(-.0075,.015625,0)));
+  const pad=bakeUnderside(base);
+  function descend(stop,rub){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.37,.31,.001*f.pitch**2);
+    if(rub)sweep(f,sole(.0049,.006),[.3625,.001,.29],[.3625,.001,.33]);
+    else f.floorHistory.record(.37,.31,.001,Math.SQRT1_2,Math.SQRT1_2,1);
+    const at=y=>[.37,y,.31];
+    if(stop!=null)assert.equal(sweep(f,pad,at(.04),at(stop)).removed,0);
+    sweep(f,pad,at(stop??.04),at(-.0015));
+    assert.ok(f.height('floor',.37,.31)<1e-8);
+    assert.ok(Math.abs(f.parcels.reduce((s,p)=>s+p.volume,0)-3e-7)<1e-14);
+    const work=carried(f.parcels),axis=carried(f.parcels,3);
+    // Staging changes which probes supply the ejected depth. Isolate
+    // the old work at landing by giving every exit a vertical impact.
+    const receiver=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    for(const p of f.parcels)receiver.parcels.push({...p,x:.37,z:.31,y:.001,vy:-.25,vx:0,vz:0});
+    const after=settled(receiver);
+    sweep(receiver,sole(.05,.05),[.37,.04,.31],[.37,0,.31]);
+    assert.ok(Math.abs(carried(receiver.parcels)-work)<1e-13);
+    assert.ok(Math.abs(carried(receiver.parcels,3)-axis)<1e-13);
+    return {work,axis,after};
+  }
+  for(const rub of [true,false]){
+    const once=descend(null,rub);
+    assert.ok(once.work>0 && (rub || once.axis>0));
+    for(const stop of [0,.0001]){
+      const stage=descend(stop,rub);
+      assert.ok(Math.abs(stage.work/once.work-1)<1e-6,'stepped '+stage.work+' vs '+once.work);
+      assert.ok(Math.abs(stage.axis-once.axis)<1e-13);
+      assert.deepEqual(stage.after,once.after);
+    }
+  }
+});
+
+test('the same level rub earns the same portable work at different input cadences',async()=>{
+  const {moveShoe}=await import('../experiments/flumpf-shoe-fixture.mjs');
+  function replay(steps){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.31,.31,.001*f.pitch**2);
+    const root=new Mesh(new BoxGeometry(.03,.024,.07).translate(0,.012,0));
+    const tool={root,map:bakeUnderside(root),pose:{position:[.31,.001,.29],
+      yaw:0,roll:0,pitch:0,scale:[1,1,1]}};
+    for(let i=1;i<=steps;i++){
+      root.position.set(.31,.001,.29+.04*i/steps);
+      const s=moveShoe(f,tool,0);
+      assert.equal(s.removed+s.compacted,0);
+    }
+    const before=atlas(f);
+    const cut=sweep(f,sole(.05,.05),[.31,.04,.31],[.31,0,.31]);
+    assert.ok(cut.removed>0);
+    const work=carried(f.parcels);
+    assert.ok(work>0);
+    return {before,work,after:settled(f)};
+  }
+  const a=replay(1),b=replay(8);
+  assert.deepEqual(a.before,b.before);
+  assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', eight events '+b.work);
+  assert.ok(Math.abs(a.work/(.001*.02**2)-.04/.025)<1e-6);
+  assert.deepEqual(a.after,b.after);
 });
 
 test('a clean cover hides the work until a second cut actually reaches it',()=>{

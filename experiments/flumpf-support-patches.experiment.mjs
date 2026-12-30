@@ -46,6 +46,10 @@ export default {
     let study, shoeAPI, selected, compared, crossAfterSettling, secondPass;
     let comparisonMode=crossed?'cross':shoes && !packing ? inputs.setup??'drag' : 'drag';
     let inspection,keyButton,shot=inputs.shot??(crossed?'bank':'overview');
+    function keyLabel(){
+      const state=inspection.keyState();
+      return state==='absent'?'Add warm key':state==='off'?'Remove warm key (off)':'Remove warm key';
+    }
     if (shoes) {
       try {
         if (packing) ({preparePacking}=await import('./flumpf-packing-fixture.mjs'));
@@ -196,7 +200,7 @@ export default {
       }),
       ...surface.read(), view: session.readView(),
       ashResponse:ashResponse(surface.read().surfaceView,workedFloor),
-      ...(inspection && {warmKeyId:inspection.keyId(),secondPass}),
+      ...(inspection && {warmKeyId:inspection.keyId(),warmKeyState:inspection.keyState(),secondPass}),
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     function syncView() {
@@ -356,7 +360,7 @@ export default {
       redraw();
       session.onFrame(({deltaSeconds}) => {
         if(keyButton){
-          const label=inspection.keyId()?'Remove warm key':'Add warm key';
+          const label=keyLabel();
           if(keyButton.textContent!==label)keyButton.textContent=label;
         }
         const moved = shoes ? moveShoes() : !yard && applyMove(position());
@@ -371,7 +375,7 @@ export default {
         if (due || moved) redraw();
       });
     } catch (error) {
-      inspection?.setKey(false);
+      await inspection?.dispose();
       surface.dispose();
       await session.dispose();
       throw error;
@@ -423,7 +427,7 @@ export default {
           return read();
         },
         setWarmKey(enabled){
-          inspection.setKey(enabled);
+          inspection.setKey(enabled,true);
           remember();
           session.redraw();
           record({kind:'flumpf.warmKey',phase:'applied',target:fixtureAsset.id,effective:inspection.keyId()});
@@ -575,7 +579,7 @@ export default {
         root.append(viewLabel,viewKey);
         syncView();
         if(inspection){
-          keyButton=button(inspection.keyId()?'Remove warm key':'Add warm key',()=>invoke('setWarmKey',!inspection.keyId()));
+          keyButton=button(keyLabel(),()=>invoke('setWarmKey',!inspection.keyId()));
           const frames=document.createElement('div');
           frames.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin:6px 0';
           for(const [name,label] of [['beds','Both beds'],['bank','Right bank'],['close','Close detail']])
@@ -660,7 +664,7 @@ export default {
         sync();
       },
       async dispose() {
-        inspection?.setKey(false);
+        await inspection?.dispose();
         ignition.abort();
         if(fireRequest)await fireRequest.catch(()=>{});
         kilnFire?.dispose();

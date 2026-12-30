@@ -27,25 +27,31 @@ export function inspectShoes(scene,session,base){
     close:{position:point(.58,.215,.147),target:point(.54,.05,.034)},
     beds:{position:point(.08,2.7,.98),target:point(0,.05,0)},
   };
-  let key;
-  function setKey(enabled){
+  // Undo can bring back an earlier lamp after a native delete and replacement.
+  const keys=new Set();
+  function current(){for(const key of keys)if(key.active())return key;}
+  function setKey(enabled,recordHistory=false){
     if(typeof enabled!=='boolean')throw Error('Expected a warm key switch');
-    if(!enabled){key?.dispose();key=null;return;}
-    if(key?.active())return;
+    if(!enabled){current()?.remove();return;}
+    if(current())return;
     const position=point(-.09,.23,-.27);
     const aim=new Vector3(...bank).sub(new Vector3(...position));
     // Keep the editable light marker outside the crop. Its Z scale also
     // multiplies the aim distance in the native spot-light inspector.
     const scale=.12,aimDistance=aim.length()/scale;
     const rotation=new Euler().setFromQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0,0,-1),aim.normalize()));
-    key=scene.placeSpotLight({label:'Ash · warm key',
+    keys.add(scene.placeSpotLight({label:'Ash · warm key',recordHistory,
       transform:{position,rotation:[rotation.x,rotation.y,rotation.z],scale:[scale,scale,scale]},
-      light:{kind:'spot',enabled:true,intensity:9,angle:43,penumbra:.7,aimDistance,color:'#ffca89'}});
+      light:{kind:'spot',enabled:true,intensity:9,angle:43,penumbra:.7,aimDistance,color:'#ffca89'}}));
   }
-  return {setKey,keyId:()=>key?.active()?key.id:null,frame(name){
-    if(!Object.hasOwn(frames,name))throw Error('Unknown ash framing');
-    session.setView({...frames[name],fov:40,zoom:1});
-  }};
+  return {setKey,keyId:()=>current()?.id??null,
+    keyState(){const key=current();return !key?'absent':key.lit()?'on':'off';},
+    async dispose(){for(const key of keys)await key.dispose();keys.clear();},
+    frame(name){
+      if(!Object.hasOwn(frames,name))throw Error('Unknown ash framing');
+      session.setView({...frames[name],fov:40,zoom:1});
+    },
+  };
 }
 
 function fit(model,span) {

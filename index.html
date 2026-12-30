@@ -13239,11 +13239,33 @@ async function installOwnerWorkbenchEntry() {
     async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
     clearSelection:()=>clearActiveSceneObjectSelection(),
-    placeSpotLight({label,transform,light}){
+    placeSpotLight({label,transform,light,recordHistory=false}){
       const id=makeSceneObjectId('light');
+      const edits=scenePlacementTools.edits;
+      if(recordHistory){
+        assertSceneConstructionAvailable();
+        edits.assertCanRecordApplied(ensureSceneObjectMembershipTarget(id));
+      }
       const {object:root}=mountSceneSpotLight({id,type:'light',source:'kaminos:scene-spot-light',label,fileName:label,createdAt:new Date().toISOString(),transform,light});
+      if(recordHistory)sceneMembership.recordInsertion(id);
       renderSceneObjectList();
-      return {id,active:()=>workingScene.find(id)?.object===root,dispose:()=>sceneMembership.removeOwned({id,root})};
+      const active=()=>workingScene.find(id)?.object===root;
+      return {id,active,
+        lit(){
+          const lamp=sceneSpotLights.get(id)?.light;
+          return active()&&lamp?.parent===scene&&lamp.visible&&lamp.intensity>0;
+        },
+        remove(){
+          if(active()&&!sceneMembership.remove(id))throw Error('Finish the current scene edit to remove the light');
+        },
+        async dispose(){
+          await edits.waitForReplay();
+          // Only closing the experiment retires this temporary lamp and its edits.
+          const targets=new Set([id,sceneMembershipTargetId(id),'@mesh-data:'+id]);
+          edits.discard(entry=>targets.has(entry.id),{preserveUnrelatedActive:true});
+          sceneMembership.removeOwned({id,root});
+        },
+      };
     },
     rendering:()=>workbenchSceneHost.rendering(),
     isVisible:id=>isSceneItemVisible(id),

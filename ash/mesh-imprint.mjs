@@ -11,6 +11,7 @@ const cuts=new Float64Array(depths.length);
 const worked = new Uint8Array(depths.length);
 const retained = new Float64Array(depths.length);
 const fresh = new Float64Array(depths.length*3);
+const rubbed = new Float64Array(depths.length);
 const contactMask = new Uint16Array(skinSide**2);
 
 export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,detailFloor=true,partition) {
@@ -19,7 +20,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
   const high=quad ? quad.highestTop : base+thickness+(old?.peak ?? 0);
   if (sweep.maxY<low || sweep.minY>high+1e-8) return null;
   let contact=false, cutMask=0, removed=0, cutTop=-Infinity, shear=null;
-  const slip={dx:0,dz:0,keep:1,weight:0};
+  const slip={dx:0,dz:0,keep:1,weight:0,work:0};
   const exposure=previous?.strength??0;
   const floor=detailFloor && !quad;
   const gain=old ? Math.min(exposure,old.depression>0 ? thickness/old.depression : 1) : 0;
@@ -32,7 +33,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     const k=j*n+i, u=(i+.5)/n, v=(j+.5)/n;
     let depth=Math.max(0,thickness+(old ? old.relief[k]*gain : 0));
     let top=base+depth, cut=0, touches;
-    slip.keep=1; slip.weight=0;
+    slip.keep=1; slip.weight=0; slip.work=0;
     const sx=x+(u-.5)*pitch, sz=z+(v-.5)*pitch;
     if (quad) {
       const prior=remainingCeiling(previous,thickness,k);
@@ -67,6 +68,7 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
       cuts[k]=cut;
       const remains=depth-cut>1e-8;
       retained[k]=remains ? slip.keep : 0;
+      rubbed[k]=remains ? slip.work : 0;
       fresh[3*k]=fresh[3*k+1]=fresh[3*k+2]=0;
       if(!sweep.floorSkin){
         // A sampled sole supplies only the footprint of a physical probe.
@@ -128,6 +130,6 @@ export function pressCell(sweep,x,z,pitch,base,thickness,previous,quad=null,deta
     envelopeOffset:Math.max(0,quad.envelope-mean)});
   const split=floor && removed>0 ? partition?.(removed/count*(pitch*pitch))??{removed:1,material:1}
     : {removed:0,material:0};
-  const footprint=floor ? cutFootprint(cuts,x,z,previous,contactMask,depths,mean,fresh,surface,split) : undefined;
+  const footprint=floor ? cutFootprint(cuts,x,z,previous,contactMask,depths,mean,rubbed,surface,split) : undefined;
   return {mean,removed:removed/count,cutTop,imprint,cutMask,surface,footprint};
 }

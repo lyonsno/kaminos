@@ -65,6 +65,9 @@ function rub(contact,travel,continuousCut=0) {
   const work=travel/.025, decay=work+continuousCut/.012;
   if (decay<=0) return;
   const retained=Math.exp(-decay);
+  // A long rub divided into mouse events travels the same distance.
+  // Only the exposed orientation saturates with each increment.
+  contact.work+=work;
   contact.keep*=retained;
   contact.weight=contact.weight*retained+(work/decay)*-Math.expm1(-decay);
 }
@@ -95,6 +98,7 @@ export function shoeSweep(map,from,to,yaw,yawStep=0) {
       contact.dz=-dz-yawStep*(x-(from[0]+to[0])*.5);
       contact.keep=1;
       contact.weight=0;
+      contact.work=0;
       if (yawStep) speed=Math.hypot(contact.dx,contact.dz);
     }
     const rx=x-from[0],rz=z-from[2];
