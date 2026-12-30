@@ -267,7 +267,7 @@ export function createFlumpf({
     const landingPitch = tileSize / 2 ** landingLevel;
     let removed = 0, compacted=0;
     const packingRate=poreFraction ? strokePackingRate(from,to,shoe?.soleOffsetAt) : null;
-    let visited = 0, packets = 0;
+    let visited = 0, packets = 0, floorContact = false;
 
     const dx = to[0] - from[0], dz = to[2] - from[2];
     const span = Math.hypot(dx,dz);
@@ -331,6 +331,7 @@ export function createFlumpf({
       if (shoe) {
         pressed=pressCell(shoe,u,v,size,0,thickness(node,size),history?.sample(u,v),null,Boolean(history));
         if (!pressed) return node;
+        floorContact=true;
         contact.bottom=pressed.mean;
         contact.cutTop=pressed.cutTop;
         contact.cutVolume=pressed.removed*area;
@@ -392,7 +393,7 @@ export function createFlumpf({
       },packingRate);
       release(cuts,surface.pitch);
     }
-    return {removed, compacted, raisedRemoved, tiles, visited, packets};
+    return {removed, compacted, raisedRemoved, tiles, visited, packets, floorContact};
   }
 
   function landOnRail(hit, parcel) {

@@ -7,14 +7,14 @@ import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
 import {createFacetInspection} from '../ash/facet-response.mjs';
 
-function bed(){
-  const f=createFlumpf({rail:null,floorHistory:true});
+function bed(poreFraction=0){
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction});
   assert.equal(f.pitch,.02);
   f.add('floor',.32,.32,.04*f.tileSize**2,0);
   return f;
 }
 
-function lift(earlier=false){
+function lift(earlier=false,width=.03){
   const f=bed();
   if(typeof earlier==='number'){
     // A narrow skimming pass works either half of a donor. Mass, velocity
@@ -26,7 +26,7 @@ function lift(earlier=false){
   }else if(earlier)for(let j=10;j<22;j++)for(let i=14;i<18;i++){
     f.floorHistory.record((i+.5)*f.pitch,(j+.5)*f.pitch,.04,Math.SQRT1_2,Math.SQRT1_2,1);
   }
-  const pad=bakeUnderside(new Mesh(new BoxGeometry(.03,.03,.036).translate(0,.015,0)));
+  const pad=bakeUnderside(new Mesh(new BoxGeometry(width,.03,.036).translate(0,.015,0)));
   const a=[.32,.034,.24], b=[.32,.034,.40];
   f.sweep(a,b,pad.radius,shoeSweep(pad,a,b,0));
   const p=f.parcels.find(q=>q.vx>0 && q.z>.30 && q.z<.32);
@@ -65,7 +65,7 @@ function land(p,x,count=1){
 }
 
 test('the optical centre follows impact within one mass cell and across its boundary',()=>{
-  const p=lift();
+  const p=lift(false,.04); // centred contact across two complete cells
   for(const x of [.345,.359,.361]){
     const {centroid}=land(p,x);
     assert.ok(Math.abs(centroid-x)<.00075,'impact '+x+' left its centre at '+centroid);
@@ -189,4 +189,116 @@ test('moving the original rub within a donor moves the extra work within the sam
     return weighted/total;
   }
   assert.ok(offset(a)<-.002 && offset(b)>.002);
+});
+
+function sole(width,length){
+  return bakeUnderside(new Mesh(new BoxGeometry(width,.024,length).translate(0,.012,0)));
+}
+function sweep(f,ref,a,b){
+  return f.sweep(a,b,ref.radius,shoeSweep(ref,a,b,0));
+}
+function touch(f,x,z,width){
+  const ref=sole(width,width),a=[x,.08,z],b=[x,f.height('floor',x,z),z];
+  for(const s of [sweep(f,ref,a,b),sweep(f,ref,b,a)]){
+    assert.equal(s.removed+s.compacted+s.packets,0);
+  }
+}
+function settled(f){
+  while(f.active())f.advance(1/30);
+  return atlas(f);
+}
+function texel(pixels,x,z){
+  const start=4*(Math.floor(x/.0025)+256*Math.floor(z/.0025));
+  return Array.from(pixels.subarray(start,start+4));
+}
+
+for(const groove of [true,false]){
+  test('a tangent touch keeps '+(groove ? 'a buried groove fixed' : 'the free lip direction mobile')+' through the next cut',()=>{
+    function replay(press){
+      const f=bed(.25),pad=sole(.03,.036);
+      const pass=y=>sweep(f,pad,[.32,y,.24],[.32,y,.40]);
+      if(groove){
+        pass(.04);
+        f.add('floor',.32,.32,.001*f.tileSize**2,0);
+        if(press)touch(f,.32,.31,.08);
+        pass(.035);
+      }else{
+        pass(.034);
+        while(f.active())f.advance(1/30);
+        if(press)touch(f,.35,.31,.019);
+        sweep(f,sole(.019,.019),[.35,.08,.31],[.35,.02,.31]);
+      }
+      const p=f.parcels.find(p=>groove ? p.vx>0 && p.z>.30 && p.z<.32 : p.vz>0);
+      const bank=texel(settled(f),...(groove ? [.346,.311] : [.35,.326]));
+      return {volume:p.volume,closed:p.closed,axis:p.footprint.samples[2],bank};
+    }
+    const plain=replay(false),touched=replay(true);
+    assert.ok(plain.volume>0 && plain.bank[0]<255);
+    assert.ok(groove ? plain.axis===0 : plain.axis>0);
+    // Contour splits can move the accumulated Float32 moment by one ulp.
+    assert.ok(Math.abs(plain.axis-touched.axis)<=Math.abs(plain.axis)*2**-23);
+    assert.equal(touched.volume,plain.volume);
+    assert.equal(touched.closed,plain.closed);
+    assert.deepEqual(touched.bank,plain.bank);
+  });
+}
+
+test('a tangent touch does not trap a free direction during a slump',()=>{
+  function slide(press){
+    const f=bed(),p=f.pitch,x=.31,z=.31;
+    f.add('floor',x,z,.034*p*p);
+    f.floorHistory.record(x,z,f.height('floor',x,z),Math.SQRT1_2,Math.SQRT1_2,1);
+    if(press)touch(f,x,z,.019);
+    f.parcels.push({x,z,y:.075,vy:-.25,vx:0,vz:0,volume:.0002*p*p,floorLevel:5});
+    return texel(settled(f),x-p+.005,z);
+  }
+  const plain=slide(false);
+  assert.ok(plain[2]>128);
+  assert.deepEqual(slide(true),plain);
+});
+
+test('translating the whole narrow cut moves its bank within the bulk pitch',()=>{
+  function rightBank(x){
+    const f=bed(.25);
+    sweep(f,sole(.008,.036),[x,.006,.24],[x,.006,.40]);
+    const pixels=settled(f);
+    let work=0,centre=0;
+    for(let i=0;i<24;i++){
+      const u=x+.005+(i+.5)*.0025; // just outside the right edge of the tooth
+      const w=255-texel(pixels,u,.31125)[0];
+      work+=w;centre+=u*w;
+    }
+    assert.ok(work>0);
+    return centre/work;
+  }
+  const a=rightBank(.305),b=rightBank(.315),c=rightBank(.325);
+  assert.ok(Math.abs(b-a-.01)<.0025 && Math.abs(c-b-.01)<.0025,'centres '+[a,b,c]);
+});
+
+test('a corner cut landing by an isolated corner stays on its supporting ash',()=>{
+  const source=bed(),f=createFlumpf({rail:null,floorHistory:true});
+  sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
+  const p=source.parcels.find(p=>p.vx>0);
+  const edge=.30000001;
+  f.parcels.push({...p,x:edge,z:edge,y:.001,vx:.03,vz:0,vy:-.25});
+  assert.equal(f.advance(1/240),p.volume);
+  const pixels=atlas(f);
+  assert.ok(texel(pixels,.30125,.30125)[0]<255);
+  assert.equal(f.floorHistory.sample(.29875,.29875),null);
+});
+
+test('a zero-volume shoe move reports when it touches the floor history',async()=>{
+  const {moveShoe,prepareShoes}=await import('../experiments/flumpf-shoe-fixture.mjs');
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const root=new Mesh(new BoxGeometry(.035,.056,.1).translate(0,.028,0));
+  const tool={root,reference:bakeUnderside(root)};
+  prepareShoes(f,{tools:[tool],base:0,receiver:{depth:0}},tool,'cross');
+  for(const [x,y,z,touching] of [
+    [-1.075,.15,-.78,false],[.91,.15,-.062,false],[.91,.056,-.062,true],[.97,.056,-.062,true],
+  ]){
+    root.position.set(x,y,z);
+    const event=moveShoe(f,tool,0);
+    assert.equal(event.removed+event.compacted+event.packets,0);
+    assert.equal(Boolean(event.floorContact),touching);
+  }
 });
