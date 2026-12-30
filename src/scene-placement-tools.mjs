@@ -24,7 +24,7 @@ export function getPivotViewState(camera, point, width, height) {
 }
 
 export function installScenePlacementTools({
-  placementEdits=null, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
+  placementEdits=null, shortcutTarget=()=>true, viewport, historyScope = null, camera, controls, gizmo, selected, read, write, object, refresh,
   allowed = () => true, busy = () => false, viewHeld = () => null, frameSelected = () => {}, withView = action => action(),
   domainGuide = () => null, viewReference = () => null, overlaysVisible = () => true,
   settled = () => {}, captureContext = () => null, historyScopes = [], prepare=()=>{}, transformSettings=()=>({orientation:'world'}),localOrientation=()=>read(selected())?.rotation||[0,0,0],
@@ -46,6 +46,7 @@ export function installScenePlacementTools({
   // A deferred worker start and an immediate placement must recognize the
   // same keyboard scope, including a hovered viewport with button focus.
   function ownsShortcut(event){
+    if (!shortcutTarget(event.target)) return false;
     return hover || viewport.contains(document.activeElement) || document.activeElement===document.body ||
       (event.target===document.activeElement && isOutlineChoice(event.target)) ||
       Boolean(placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'));

@@ -7,6 +7,7 @@ import {captureSceneWorkerCamera} from '../src/scene-worker-page.mjs';
 import {registerPresentedSurface} from '../src/scene-presented-surface.mjs';
 import {frameBox} from '../src/scene-frame-selected.mjs';
 import {mountSceneWorkerPage} from '../src/scene-worker-page-bootstrap.mjs';
+import {mountWorkerGridEditor} from '../src/scene-worker-grid-page.mjs';
 import {installWorkerPlacement} from '../src/scene-worker-placement-page.mjs';
 import {installSceneNavigation} from '../src/scene-navigation.mjs';
 import {sceneObjectTransformState} from '../src/scene-object-state.mjs';
@@ -26,11 +27,17 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  const f=fixture(),reply=Promise.withResolvers(),calls=[],errors=[];
  class Element extends EventTarget{
   style={};dataset={};children=[];clientWidth=800;clientHeight=600;
-  append(...children){this.children.push(...children);}
+  append(...children){for(const child of children)child.parentElement=this;this.children.push(...children);}
+  prepend(child){child.parentElement=this;this.children.unshift(child);}
+  focus(){document.activeElement=this;}
   appendChild(child){child.parentElement=this;this.append(child);}
   replaceChildren(){this.children=[];}
   contains(child){return child===this||this.children.includes(child);}
-  closest(selector){return selector.includes('.scene-object-row')&&this.dataset.sceneObjectId?this:null;}
+  closest(selector){
+   if(selector.includes('.scene-object-row')&&this.dataset.sceneObjectId)return this;
+   if(selector.split(',').some(token=>token===this.tagName?.toLowerCase()||token==='.'+this.className))return this;
+   return this.parentElement?.closest(selector)??null;
+  }
   setAttribute(){}remove(){}
   setPointerCapture(id){this.captured=id;}
   hasPointerCapture(id){return id===this.captured;}
@@ -40,7 +47,8 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
  const document=new Element(),window=new Element(),viewport=new Element(),list=new Element();
  const nodes={'scene-object-list':list,viewport,'navigation-input-mode':new Element(),'navigation-hint':new Element(),
   'transform-inspector-name':new Element(),'transform-inspector-id':new Element()};
- document.body=document.activeElement=new Element();document.createElement=document.createElementNS=()=>new Element();
+ document.body=document.activeElement=new Element();document.createElement=tag=>Object.assign(new Element(),{tagName:tag.toUpperCase()});
+ document.createElementNS=(_,tag)=>document.createElement(tag);
  document.getElementById=id=>nodes[id];document.querySelectorAll=()=>[];
  Object.assign(window,{location:new URL('http://localhost/?scene_worker=1'),navigator:{platform:'MacIntel'}});
  const prior={document:globalThis.document,window:globalThis.window,ResizeObserver:globalThis.ResizeObserver};
@@ -110,8 +118,8 @@ function interactivePage(t,{enabled=true,axis=true,enter=true,begin,commit,undo,
   send(document,'pointerdown',{...button,target:target()});
   return ()=>send(document,'pointerup',{...button,target:target()});
  }
- function focusButton(){
-  document.activeElement=new Element();send(viewport,'pointerenter');
+ function focusButton(button=document.createElement('button')){
+  button.focus();send(viewport,'pointerenter');
  }
  return {app,calls,errors,key,history,click,reply,restored,replace,row,pressRow,focusButton,rows:()=>list.children.length,delayChoice:until=>{choiceGate=until;},draw:()=>{drawn=true;},recover,move,resize,navigate,blur:()=>send(window,'blur'),phase:config.onPhase,
   position:(id='back')=>f.scene.find(id).object.position.toArray(),x:()=>f.meshes[0].position.x,selection:()=>f.scene.selection.ids};
@@ -668,6 +676,32 @@ for(const pending of [false,true]){
   await app.editor.edits.undo();assert.equal(position('front')[0],0);
  });
 }
+
+test('a grid control keeps the hovered worker viewport from starting placement',async t=>{
+ const {app,key,reply,position,replace,pressRow,focusButton,calls}=interactivePage(t);
+ key('Escape');reply.resolve();await delivered();
+ const release=pressRow('front');replace();release();await delivered();
+ const host=document.createElement('div');
+ const owner={flame:{read:()=>({active:true})},page:{request:()=>({completion:Promise.resolve({output:{generation:1,controls:{}}})})}};
+ const grid=mountWorkerGridEditor({document,host,owner,report:assert.fail});
+ t.after(()=>grid.dispose());
+ const find=(node,match)=>match(node)?node:node.children.map(child=>find(child,match)).find(Boolean);
+ await find(host,node=>node.id==='grid-tuning-open').onclick();
+ const panel=find(document.body,node=>node.id==='grid-tuning-editor');
+ assert.equal(panel.hidden,false);
+ const fine=find(panel,node=>node.className==='grid-region'&&node.textContent==='Fine');
+ focusButton(fine);fine.onclick();
+ const move=async()=>{key('g');key('x');key('2');key('Enter');await delivered();};
+ const poses=()=>[position()[0],position('front')[0],app.editor.edits.state().undoCount];
+ const before=calls.length;
+ await move();assert.deepEqual(poses(),[0,0,0]);
+ assert.ok(!calls.slice(before).some(c=>c.name==='scene.placement'));
+ await app.editor.select(['back']);
+ await move();assert.deepEqual(poses(),[0,0,0]);
+ focusButton(document.createElement('input'));await move();assert.deepEqual(poses(),[0,0,0]);
+ focusButton();await move();assert.deepEqual(poses(),[2,0,1]);
+ await app.editor.edits.undo();assert.deepEqual(poses(),[0,0,0]);
+});
 
 test('a hovered viewport respects a refused row and a new choice with a button focused',async t=>{
  const {app,key,reply,position,replace,pressRow,focusButton}=interactivePage(t);
