@@ -32,6 +32,19 @@ export function packNeuralAppearanceAtlas(bundle){
 // Follow the ray from the reference plane to the visible grain. Both
 // estimates start from the same UV. Leaving the finite specimen restores
 // the frontal guide, and the original footprint still selects the mip.
+function heightSteps(depthY){
+ return `  if(eye.z>0.00001){
+   let ray=-eye.xy/eye.z;
+   for(var i=0;i<2;i++){
+    let cell=min(vec2<i32>(at*vec2<f32>(size)),size-1);
+    let depth=textureLoad(atlas,cell+vec2<i32>(0,${depthY}),0).r;
+    let hit=origin+ray*depth;
+    if(any(hit<vec2<f32>(0.))||any(hit>=vec2<f32>(1.))){at=origin;break;}
+    at=hit;
+   }
+  }`;
+}
+
 export function buildAppearanceGuideWGSL(levels,guide){
  const shift=guide.mode==='height',n=levels.length,base=levels[0];
  return `fn appearanceGuide(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32${shift?',eye:vec3<f32>':''})->vec4<f32>{
@@ -45,22 +58,14 @@ export function buildAppearanceGuideWGSL(levels,guide){
   let origin=fract(coords);
   var at=origin;
   ${shift?`
-  if(eye.z>0.00001){
-   let ray=-eye.xy/eye.z;
-   for(var i=0;i<2;i++){
-    let cell=min(vec2<i32>(at*vec2<f32>(sizes[0])),sizes[0]-1);
-    let depth=textureLoad(atlas,cell+vec2<i32>(0,${base.depthY}),0).r;
-    let hit=origin+ray*depth;
-    if(any(hit<vec2<f32>(0.))||any(hit>=vec2<f32>(1.))){at=origin;break;}
-    at=hit;
-   }
-  }`:''}
+  let size=sizes[0];
+${heightSteps(base.depthY)}`:''}
   let p=min(vec2<i32>(at*vec2<f32>(extent)),extent-1);
   return textureLoad(atlas,p+vec2<i32>(0,offsets[mip]),0);`}
  }`;
 }
 
-export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflectionColor="#777777",reflectionRoughness=.24}={}){
+export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflectionColor="#777777",reflectionRoughness=.24}={},{directDepth=null,studyLight=null}={}){
  const model=bundle.decoder,resident=acquireAtlas(bundle),{atlas,levels}=resident;
  const decoderCode=wgsl(buildNeuralAppearanceWGSL(model));
  const prepare=wgslFn(`fn appearancePrepareEntry(atlas:texture_2d<f32>,coords:vec2<f32>,level:f32,required:bool)->NeuralAppearancePrepared {
@@ -83,6 +88,15 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  const guide=bundle.specularGuide;
  const frame=guide?TSL.subBuild(TBNViewMatrix,'NORMAL','mat3'):TBNViewMatrix;
  const scale=uniform(uvScale),brightness=uniform(gain),coords=uv().mul(scale),view=positionViewDirection.mul(frame).normalize();
+ // Only checkpoints trained at the visible grain receive this optional
+ // reference-plane depth texture. Footprints still use the original UVs.
+ const address=directDepth?wgslFn(`fn appearanceDirectAddress(atlas:texture_2d<f32>,coords:vec2<f32>,eye:vec3<f32>)->vec2<f32>{
+  let size=vec2<i32>(textureDimensions(atlas));
+  let origin=fract(coords);
+  var at=origin;
+  ${heightSteps(0)}
+  return at;
+ }`)(texture(directDepth),coords,view):coords;
  const gradX=dFdx(coords).toVar('appearanceFullRateDx'),gradY=dFdy(coords).toVar('appearanceFullRateDy');
  const glossColor=uniform(new Color(reflectionColor)),glossRoughness=uniform(reflectionRoughness);
  const lod=Fn(([],builder)=>{
@@ -93,7 +107,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
  class NeuralAppearanceMaterial extends MeshStandardNodeMaterial{
   customProgramCacheKey(){return `${super.customProgramCacheKey()}:nvidia-appearance:${this.uuid}`;}
   setupEnvironment(builder){
-   if(['capture','diagnostic-source'].includes(builder.context.neuralShadingMode))return null;
+   if(studyLight||['capture','diagnostic-source'].includes(builder.context.neuralShadingMode))return null;
    return super.setupEnvironment(builder);
   }
   setupLightingModel(builder){
@@ -106,7 +120,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
     reused=cache?.resolveLighting(b,this)??null;
     b.context.reflectedLight.directDiffuse.assign(reused?reused.valid.select(reused.radiance,vec3(0)):vec3(0));
     if(mode!=='diagnostic-source'){
-     prepared=prepare(texture(atlas),coords,lod,reused?reused.valid.not():bool(true)).toVar('neuralAppearancePrepared');prepared.append();
+     prepared=prepare(texture(atlas),address,lod,reused?reused.valid.not():bool(true)).toVar('neuralAppearancePrepared');prepared.append();
     }
     start(b);
    };
@@ -124,7 +138,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
    // The proxy is entirely specular; it must not add diffuse light on top of
    // the checkpoint's direct response or feed the scene's diffuse GI receiver.
    lighting.indirect=b=>{
-    if(mode==='capture'||mode==='diagnostic-source')return;
+    if(studyLight||mode==='capture'||mode==='diagnostic-source')return;
     lighting.indirectSpecular(b);
    };
    lighting.directRectArea=()=>{throw Error('NVIDIA appearance area-light integration is not implemented');};
@@ -132,6 +146,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
   }
  }
  const material=new NeuralAppearanceMaterial();material.side=DoubleSide;material.name='NVIDIA compact neural appearance';material.isMeshStandardNodeMaterial=false;material.isNeuralAppearanceMaterial=true;
+ if(studyLight)material.lightsNode=TSL.lights([studyLight]);
  material.colorNode=glossColor;material.roughnessNode=glossRoughness;material.metalness=1;
  if(guide){
   const read=wgslFn(buildAppearanceGuideWGSL(levels,guide));
@@ -140,7 +155,7 @@ export function createNeuralAppearanceMaterial(bundle,{uvScale=1,gain=1,reflecti
   material.colorNode=glossColor.mul(g.w);
   material.roughnessNode=g.z.add(glossRoughness.sub(.5)).clamp(0,1);
  }
- material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',specularGuide:guide?.mode,indirect:guide?'Fitted GGX '+guide.mode+' with editable tint and roughness bias': 'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
+ material.userData.neuralAppearance={source:bundle.source,provenance:bundle.provenance,lighting:'native direct point/spot/directional',specularGuide:guide?.mode,directHeightReads:directDepth?2:0,indirect:studyLight?'disabled for direct study':guide?'Fitted GGX '+guide.mode+' with editable tint and roughness bias': 'editable GGX specular proxy, mesh normal; no learned indirect response',response:bundle.response,filtering:bundle.filtering,latentLevels:levels.map(({width,height})=>({width,height}))};
  let disposed=false;material.addEventListener('dispose',()=>{
   if(disposed)return;disposed=true;
   if(--resident.users===0){atlases.delete(bundle);atlas.dispose();}

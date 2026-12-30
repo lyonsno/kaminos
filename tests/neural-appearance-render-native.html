@@ -42,9 +42,31 @@ try{
  }
  for(const sample of seamSamples)assertNativeRGB(sample.actual);
  for(let c=0;c<3;c++)if(Math.abs(seamSamples[0].actual[c]-seamSamples[1].actual[c])>.001)throw Error('Atlas channel slice bleed '+JSON.stringify(seamSamples));
+ // Four distinct latent columns. At a 45° view, depths .25 and .50
+ // must move from column 0 to column 2. Going outside restores column 0.
+ const testRaw=structuredClone(seamRaw);
+ testRaw.kaminos.levels[0].width=4;
+ const testBundle=readNeuralAppearanceBundle(testRaw);
+ testBundle.levels[0].data=Float32Array.from({length:64},(_,i)=>i%8===0?[0,1,2,3][Math.floor(i/8)%4]:0);
+ const depth=new THREE.DataTexture(Float32Array.of(.25,.5,.5,.5,.25,.5,.5,.5),4,2,THREE.RedFormat,THREE.FloatType);
+ depth.needsUpdate=true;
+ const plain=createNeuralAppearanceMaterial(testBundle), moved=createNeuralAppearanceMaterial(testBundle,{},{directDepth:depth});
+ async function column(x,entry){
+  const uv=geometry.getAttribute('uv');for(let i=0;i<uv.count;i++)uv.setXY(i,x,.25);uv.needsUpdate=true;
+  mesh.material=entry.material;renderer.setRenderTarget(target);await renderer.renderAsync(scene,camera);await renderer.backend.device.queue.onSubmittedWorkDone();
+  const pixels=await renderer.readRenderTargetPixelsAsync(target,32,32,1,1);
+  const rgb=Array.from(pixels.slice(0,3),THREE.DataUtils.fromHalfFloat);assertNativeRGB(rgb);return rgb[0];
+ }
+ camera.position.set(-3,0,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ const columns=[];for(let i=0;i<4;i++)columns.push(await column((i+.5)/4,plain));
+ const heightSamples={columns,two:await column(.125,moved),edge:await column(.875,moved)};
+ if(new Set(columns).size!==4||heightSamples.two!==columns[2]||heightSamples.edge!==columns[3])throw Error('Direct height lookup mismatch '+JSON.stringify(heightSamples));
+ camera.position.set(0,0,3);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ if(await column(.125,moved)!==await column(.125,plain))throw Error('Frontal height lookup changed the material');
+ mesh.material=seamRuntime.material;plain.dispose();moved.dispose();depth.dispose();
  renderer.setRenderTarget(null);await renderer.renderAsync(scene,camera);
  const adapter=renderer.backend.device.adapterInfo;
- window.neuralAppearanceResult={status:'passed',results,combined,seamSamples,identity:{backend:'WebGPU',adapter:{vendor:adapter?.vendor,architecture:adapter?.architecture,device:adapter?.device},width:64,height:64,scope:'synthetic projected response conformance, not trained appearance'}};
+ window.neuralAppearanceResult={status:'passed',results,combined,seamSamples,heightSamples,identity:{backend:'WebGPU',adapter:{vendor:adapter?.vendor,architecture:adapter?.architecture,device:adapter?.device},width:64,height:64,scope:'synthetic projected response conformance, not trained appearance'}};
  window.neuralAppearanceDispose=async()=>{await renderer.dispose();target.dispose();runtime.dispose();seamRuntime.dispose();geometry.dispose();};
 }catch(error){window.neuralAppearanceResult={status:'failed',error:error.stack};console.error(error);}
 </script></html>
