@@ -100,7 +100,9 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     const after = get(active.id);
     const entry = { ...active, after, historyAfter:captureHistory(active.id,after) };
-    if (JSON.stringify(entry.historyBefore) !== JSON.stringify(entry.historyAfter)) {
+    const same = history(entry.id)?.same?.(entry.historyBefore,entry.historyAfter)
+      ?? (JSON.stringify(entry.historyBefore) === JSON.stringify(entry.historyAfter));
+    if (!same) {
       settled({ operation: 'commit', id: entry.id, before: clone(entry.before), after: clone(after),
         beforeContext: clone(entry.beforeContext) });
       entry.afterContext = clone(captureContext(entry.id));

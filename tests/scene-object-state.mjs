@@ -20,3 +20,17 @@ test('material capture preserves the existing last-mesh first-slot rule and empt
  assert.deepEqual(a.getMaterialStateForObject(root),{side:THREE.BackSide,transparent:true,opacity:.8});assert.equal(a.getMaterialStateForObject(null),null);
  assert.deepEqual(a.sceneObjectTransformState(null),{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]});a.applySceneObjectTransformState(null,{});a.applyMaterialStateToObject(null,{});
 });
+test('A live quaternion near a quarter turn keeps its basis while typed XYZ windings survive capture',()=>{
+ const {sceneObjectTransformState,applySceneObjectTransformState}=api();
+ const root=new THREE.Group(),live=new THREE.Group(),copy=new THREE.Group();
+ for(const sign of [-1,1])for(const offset of [0,1e-9,1e-6,.0002]){
+  const angles=[2*Math.PI+.4,sign*(Math.PI/2+offset),-.3];
+  root.rotation.set(...angles);
+  assert.deepEqual(sceneObjectTransformState(root).rotation,angles);
+  live.quaternion.copy(root.quaternion);
+  applySceneObjectTransformState(copy,sceneObjectTransformState(live));
+  root.updateMatrix();copy.updateMatrix();
+  const error=Math.max(...root.matrix.elements.map((v,i)=>Math.abs(v-copy.matrix.elements[i])));
+  assert.ok(error<1e-12,`basis error ${error} at ${angles}`);
+ }
+});

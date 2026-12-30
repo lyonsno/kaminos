@@ -1,3 +1,5 @@
+import {sameGroupMemberPose} from './scene-group.mjs';
+
 // Domain-owned history coordinates for actual scene roots. Visible transforms
 // remain the editor's; this registry creates neither a clock nor another ledger.
 const owners=new WeakMap();
@@ -11,7 +13,7 @@ export function registerSceneObjectPoseHistory(root,adapter){
 // each member's authored coordinates through history and resolve its live
 // root again on replay, even if Open replaced the original object.
 export function scenePlacementHistory(object){
- return function resolve(id){
+ return function resolve(id,nested=false){
   const key=id==='@selection-transform'?'roots':
     id.startsWith('@group:')||id.startsWith('@assembly:')?'members':null;
   if(!key)return sceneObjectPoseHistory(object(id));
@@ -19,6 +21,18 @@ export function scenePlacementHistory(object){
    const entries=Object.entries(value[key]).map(([child,pose])=>[child,resolve(child)?.[operation](pose)??pose]);
    return {...value,[key]:Object.fromEntries(entries)};
   }
-  return {capture:value=>convert(value,'capture'),restore:value=>convert(value,'restore')};
+  function same(a,b){
+   const {[key]:before,...start}=a,{[key]:after,...end}=b;
+   // The edited handle is explicit. A group inside a selection is itself
+   // a transformed member, so its frame can also accumulate round-off.
+   if(nested){
+    const {frame:first,...left}=start,{frame:last,...right}=end;
+    if(!sameGroupMemberPose(first,last)||!sameGroupMemberPose(left,right))return false;
+   }else if(JSON.stringify(start)!==JSON.stringify(end))return false;
+   const ids=Object.keys(before);
+   return JSON.stringify(ids)===JSON.stringify(Object.keys(after)) && ids.every(child=>
+    (resolve(child,true)?.same?.(before[child],after[child])??sameGroupMemberPose(before[child],after[child])));
+  }
+  return {capture:value=>convert(value,'capture'),restore:value=>convert(value,'restore'),same};
  };
 }
