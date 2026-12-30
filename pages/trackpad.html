@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Trackpad scope · Kaminos</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../src/trackpad.css">
+  <script type="module" src="../src/trackpad-scope.mjs"></script>
+</head>
+<body>
+<main>
+  <nav>
+    <div class="brand"><svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4m5-9v14m5-16v18m5-14v10m5-7v4"/></svg>KAMINOS <span>/</span> INPUT LAB</div>
+    <div class="tools">
+      <input hidden type="file" id="file" accept="application/json,.json">
+      <button id="load">Open trace</button>
+      <button id="save" disabled>Save trace ↓</button>
+    </div>
+  </nav>
+  <header>
+    <h1>Trackpad scope</h1>
+    <div class="tools">
+      <strong id="state" role="status">Disconnected</strong>
+      <button id="forget" hidden>Forget device</button>
+      <button id="replay" hidden>Replay</button>
+      <button id="connect" class="primary">Connect trackpad</button>
+    </div>
+  </header>
+  <div id="message" role="status">Checking browser support…</div>
+  <div class="layout">
+    <section>
+      <div class="caption"><h2>Contact map</h2><span id="count">— contacts</span></div>
+      <div class="glass">
+        <canvas id="map" width="780" height="480" aria-label="Contact positions and pressure rings"></canvas>
+        <div id="rest">
+          <svg viewBox="0 0 80 80" width="72" height="72" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 25C23 4 53 1 67 23M9 42C7 11 51 2 63 31Q67 40 68 45M15 56C22 42 10 32 32 24Q49 17 57 35C61 44 55 48 66 57M22 63C34 49 18 31 39 30C55 29 45 52 60 62M30 69C39 55 29 39 39 38C45 38 40 56 52 68M39 58Q41 66 38 72"/>
+          </svg>
+          <b id="prompt">Waiting for a trackpad</b>
+          <span id="hint">Connect above or open a saved trace</span>
+        </div>
+      </div>
+      <div class="legend"><span>156 × 96 mm reference</span><span id="last">No samples</span></div>
+    </section>
+    <aside>
+      <section class="plot">
+        <div class="caption"><h2>Pressure</h2><span id="scale">Raw units</span></div>
+        <canvas id="graph" width="420" height="145" aria-label="Last four seconds of per-contact candidate pressure"></canvas>
+        <div class="legend"><span>−4 s</span><span>−2 s</span><span id="now">Now</span></div>
+      </section>
+      <section class="fingers">
+        <div class="caption"><h2>Contacts</h2><span id="source">No data</span></div>
+        <div class="names"><span>ID</span><span>X</span><span>Y</span><span>Pressure</span></div>
+        <div id="rows"></div>
+        <p id="empty">Rest two fingers on the pad. Keep one still and press the other, then swap.</p>
+      </section>
+      <section class="signal">
+        <div class="caption"><h2>Device reports</h2><span id="total">0 received</span></div>
+        <div id="device">WebHID · No device selected</div>
+        <div id="packets"></div>
+        <details id="details" hidden>
+          <summary>Inspect latest bytes</summary>
+          <pre id="bytes"></pre>
+        </details>
+      </section>
+    </aside>
+  </div>
+  <footer>
+    <p><b>How to read it</b> Rings and lines show a candidate pressure field. Check whether the traces move independently. Positions use sensor units. Labels follow contact tags or the nearest touch and can swap when fingers cross.</p>
+    <p><b>Local only</b> While focused, this page keeps the selected pad’s reports in memory. Leaving the tab stops capture. Save before reconnecting or loading a trace. No uploads.</p>
+  </footer>
+</main>
+</body>
+</html>

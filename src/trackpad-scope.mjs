@@ -1,0 +1,331 @@
+import {padBounds, quietMs, openPad, decodePad, followContacts, exportTrace, importTrace, toHex} from './trackpad-reports.mjs';
+
+const $ = id => document.getElementById(id);
+const hex = n => '0x'+n.toString(16).padStart(2,'0');
+const palette = ['#73f2ce','#ffad82','#ba9eff','#80ceff','#ffd970','#ff92cf','#caf87b','#ffa4aa','#68e0f5','#edb87a'];
+const color = id => palette[(id-1)%palette.length];
+const onscreen = () => document.visibilityState==='visible' && document.hasFocus();
+const historyMs = 4000;
+let mode='idle', current, selected, metadata, anchor, clock=0, index=0, animation;
+let frames=[], recent=[], points=[], serial=0, peak=0, last, valid, generation=0;
+const counts = new Map(), headers = new Map();
+
+function state(label, kind, message) {
+  if ($('state').textContent===label && $('message').textContent===message) return;
+  $('state').textContent=label;
+  $('state').dataset.mode=kind;
+  $('message').textContent=message;
+}
+function buttons() {
+  const busy=mode==='opening' || mode==='loading' || mode==='closing';
+  $('connect').disabled=busy || !navigator.hid;
+  $('connect').textContent=mode==='live' ? 'Stop capture' : 'Connect trackpad';
+  $('forget').hidden=busy || mode==='live' || !selected?.forget;
+  $('load').disabled=busy || mode==='live';
+  $('save').disabled=!frames.length;
+  $('replay').hidden=mode==='live' || busy || !frames.length;
+  $('replay').textContent=mode==='playing' ? 'Pause replay' : mode==='paused' ? 'Resume replay' : 'Replay';
+}
+
+function reset() {
+  recent=[]; points=[]; clock=serial=index=peak=0;
+  last=valid=undefined;
+  counts.clear();
+  headers.clear();
+}
+
+function consume({ms,id,bytes}) {
+  const report=counts.get(id) || {n:0};
+  report.n++;
+  report.bytes=bytes;
+  counts.set(id,report);
+  index++;
+  if (id===0x3f) return; // A separate status report can arrive between contact frames.
+  const frame=decodePad(id,bytes,headers.get(id));
+  if (frame) headers.set(id,frame.header);
+  valid=!!frame;
+  points=frame ? followContacts(points,frame.contacts,()=>++serial,ms-last) : [];
+  last=ms;
+  for (const p of points) peak=Math.max(peak,p.pressure);
+  recent.push({ms,points});
+  while (recent[0].ms<ms-historyMs) recent.shift();
+}
+
+function context(id) {
+  const el=$(id), w=el.clientWidth, h=el.clientHeight, d=devicePixelRatio;
+  if (el.width!==Math.round(w*d) || el.height!==Math.round(h*d)) {
+    el.width=Math.round(w*d);
+    el.height=Math.round(h*d);
+  }
+  const c=el.getContext('2d');
+  c.setTransform(d,0,0,d,0,0);
+  c.clearRect(0,0,w,h);
+  return {w,h,c};
+}
+
+function paint(visible) {
+  const {w,h,c}=context('map');
+  c.fillStyle='#2b393f';
+  for (let y=0;y<24;y++) for (let x=0;x<39;x++)
+    c.fillRect((x+.5)*w/39,(y+.5)*h/24,1.3,1.3);
+  c.fillStyle='#657c83';
+  for (let i=1;i<12;i++) {
+    const length=i%3===0 ? 10 : 5;
+    for (const edge of [0,1]) {
+      c.fillRect(i*w/12,edge*h,1,edge ? -length : length);
+      c.fillRect(edge*w,i*h/12,edge ? -length : length,1);
+    }
+  }
+  const {left,right,top,bottom}=padBounds;
+  c.textAlign='center';
+  c.textBaseline='middle';
+  c.font='bold 13px ui-monospace,monospace';
+  for (const p of visible) {
+    const x=(p.x-left)*w/(right-left), y=(top-p.y)*h/(top-bottom);
+    const ink=color(p.id), r=19+Math.sqrt(p.pressure/(peak||1))*Math.min(40,w/16);
+    c.strokeStyle=ink;
+    c.lineWidth=1.5;
+    c.fillStyle=ink+'24';
+    c.shadowColor=ink+'99';
+    c.shadowBlur=16;
+    c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill(); c.stroke();
+    c.shadowBlur=0;
+    c.fillStyle=ink;
+    c.beginPath(); c.arc(x,y,14,0,2*Math.PI); c.fill();
+    c.fillStyle='#07131b';
+    c.fillText(String(p.id),x,y,27);
+  }
+  const {c:g,w:gw,h:gh}=context('graph');
+  g.fillStyle='#29343e';
+  for (let i=0;i<=4;i++) {
+    g.fillRect(0,4+i*(gh-8)/4,gw,1);
+    g.fillRect(i*(gw-1)/4,4,1,gh-8);
+  }
+  let prev=new Map();
+  g.lineWidth=2;
+  for (const sample of recent) {
+    const x=gw-2+(sample.ms-clock)*(gw-2)/historyMs;
+    const next=new Map();
+    for (const p of sample.points) {
+      const y=gh-4-(gh-8)*p.pressure/(peak||1);
+      const before=prev.get(p.id);
+      g.strokeStyle=g.fillStyle=color(p.id);
+      if (before) {
+        g.beginPath(); g.moveTo(before.x,before.y); g.lineTo(x,y); g.stroke();
+      } else g.fillRect(x-2,y-2,4,4);
+      next.set(p.id,{x,y});
+    }
+    prev=next;
+  }
+}
+
+function rows(visible) {
+  const list=$('rows');
+  while (list.childElementCount>visible.length) list.lastChild.remove();
+  visible.forEach((p,i)=>{
+    if (!list.children[i]) {
+      const row=document.createElement('div');
+      row.className='contact';
+      for (const tag of ['b','span','span','span','small']) row.append(document.createElement(tag));
+      list.append(row);
+    }
+    const [id,x,y,pressure,area]=list.children[i].children;
+    id.style.color=pressure.style.color=color(p.id);
+    id.textContent='#'+p.id;
+    x.textContent=p.x; y.textContent=p.y; pressure.textContent=p.pressure;
+    area.textContent=(p.palm ? 'Palm · ' : '')+'Axes '+p.major+' × '+p.minor+' · angle '+p.angle+' raw · tag '+p.tag;
+  });
+}
+function showBytes() {
+  if (!$('details').open) return;
+  $('bytes').textContent=Array.from(counts,([id,r])=>hex(id)+'\n'+toHex(r.bytes).match(/.{1,32}/g)?.join('\n')).join('\n\n');
+}
+$('details').ontoggle=showBytes;
+
+function draw() {
+  const live=mode==='live', stale=valid && clock-last>quietMs;
+  const visible=stale ? [] : points;
+  const count=visible.length;
+  const receiving=index>0 && clock-frames[index-1].ms<quietMs;
+  if (live) {
+    if (!index) state('Listening','','Device open. Waiting for touchpad reports. Move a finger across the pad.');
+    else if (!receiving) state('Listening','','Input quiet. Move a finger to check for new reports.');
+    else if (!valid || stale) state('Raw reports','warning','Bytes are arriving. No current contact layout recognized. Save the trace for decoding.');
+    else state('Receiving','live','Candidate contacts. Hold two fingers still and vary the force under just one.');
+  }
+  $('count').textContent=valid&&!stale ? count+(count===1 ? ' contact' : ' contacts') : '— contacts';
+  $('rest').hidden=!!count;
+  $('prompt').textContent=!index ? live ? 'Touch the pad' : 'Waiting for a trackpad'
+    : stale ? 'Input quiet' : valid ? 'Fingers lifted' : 'No contact map yet';
+  $('hint').textContent=!index ? live ? 'Waiting for the first report' : 'Connect above or open a saved trace'
+    : stale ? 'Last positions hidden' : valid ? 'No active contacts in this frame' : 'Inspect the raw reports below';
+  $('last').textContent=index ? (live ? 'Capture' : 'Frame')+' · '+(clock/1000).toFixed(2)+' s' : 'No samples';
+  $('scale').textContent=peak ? '0 – '+peak+' raw' : 'Raw units';
+  $('now').textContent=live || !index ? 'Now' : 'Frame';
+  $('source').textContent=valid&&!stale ? 'Candidate layout' : index ? 'No current sample' : 'No data';
+  $('empty').hidden=!!count;
+  $('total').textContent=index.toLocaleString()+(live || !index ? ' received' : ' / '+frames.length.toLocaleString());
+  $('device').textContent=metadata ? metadata.productName+' · '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
+  $('packets').textContent=Array.from(counts,([id,r])=>
+    hex(id)+' · '+r.n.toLocaleString()+' reports · '+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
+  $('details').hidden=!index;
+  showBytes();
+  rows(visible);
+  paint(visible);
+}
+
+function tick() {
+  if (mode!=='live' && mode!=='playing') return;
+  clock=performance.now()-anchor;
+  if (mode==='playing') {
+    while (index<frames.length && frames[index].ms<=clock) consume(frames[index]);
+    if (index===frames.length) {
+      clock=frames.at(-1).ms;
+      mode='stopped';
+      state('Replay ended','replay','Showing the last recorded frame.');
+      buttons();
+    }
+  }
+  draw();
+  if (mode==='live' || mode==='playing') animation=requestAnimationFrame(tick);
+}
+function replay() {
+  cancelAnimationFrame(animation);
+  if (mode==='playing') {
+    mode='paused';
+    state('Replay paused','replay','Showing a recorded frame.');
+  } else {
+    if (mode!=='paused') reset();
+    mode='playing';
+    state('Replaying','replay','Playing recorded reports from memory.');
+    anchor=performance.now()-clock;
+    tick();
+  }
+  buttons();
+}
+$('replay').onclick=replay;
+
+function receive(event) {
+  if (mode!=='live' || event.device!==current || !onscreen() || !metadata.ids.includes(event.reportId)) return;
+  const data=event.data;
+  if (!data.byteLength) return;
+  const frame={ms:performance.now()-anchor,id:event.reportId,
+    bytes:new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice()};
+  frames.push(frame);
+  consume(frame);
+  if (frames.length===1) buttons();
+}
+
+async function stop(reason) {
+  if (mode!=='live') return;
+  cancelAnimationFrame(animation);
+  mode='closing';
+  current.removeEventListener('inputreport',receive);
+  clock=frames.at(-1)?.ms ?? 0;
+  draw();
+  buttons();
+  state('Stopping','',reason);
+  try {
+    if (current.opened) await current.close();
+    state('Stopped','',reason+(frames.length ? ' Showing the last recorded frame.' : ' No input reports received.'));
+  } catch (e) {
+    state('Listener removed','warning','Could not close the device. '+e.message);
+  } finally {
+    current=undefined;
+    mode='stopped';
+    buttons();
+  }
+}
+
+let opening;
+$('connect').onclick=async()=>{
+  if (mode==='live') return stop('Capture stopped.');
+  if (mode==='playing') replay();
+  const ticket=++generation;
+  mode='opening';
+  buttons();
+  state('Connecting','','Choose Apple Internal Keyboard / Trackpad in Chrome.');
+  try {
+    const {device,ids}=await openPad(navigator.hid,()=>generation===ticket && onscreen(),d=>{
+      opening=selected=d;
+      state('Opening','','Trackpad selected. Waiting for Chrome to open it.');
+    });
+    reset();
+    current=device;
+    frames=[];
+    metadata={productName:device.productName, vendorId:device.vendorId, productId:device.productId,
+      ids, started:new Date().toISOString(), userAgent:navigator.userAgent, reference:padBounds};
+    mode='live';
+    anchor=performance.now();
+    current.addEventListener('inputreport',receive);
+    tick();
+  } catch (e) {
+    mode='stopped';
+    state('Disconnected','warning',e.message+(frames.length ? ' Previous recording retained.' : ''));
+  } finally {
+    opening=undefined;
+    buttons();
+  }
+};
+function loseFocus() {
+  if (opening) generation++;
+  stop('Capture stopped when the page lost focus.');
+}
+window.addEventListener('blur',loseFocus);
+window.addEventListener('pagehide',loseFocus);
+document.addEventListener('visibilitychange',()=>{if (document.hidden) loseFocus()});
+navigator.hid?.addEventListener('disconnect',e=>{
+  if (e.device===opening) generation++;
+  if (e.device===current) stop('Trackpad disconnected.');
+});
+
+$('forget').onclick=async()=>{
+  if (mode==='playing') replay();
+  mode='closing';
+  buttons();
+  try {
+    await selected.forget();
+    selected=undefined;
+    state('Permission removed','','Chrome will ask again next time.'+(frames.length ? ' Recorded trace retained.' : ''));
+  } catch (e) {
+    state('Could not forget','warning',e.message);
+  } finally {
+    mode='stopped';
+    buttons();
+  }
+};
+$('save').onclick=()=>{
+  const blob=new Blob([JSON.stringify(exportTrace(frames,metadata))],{type:'application/json'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='trackpad-'+new Date().toISOString().replaceAll(':','-')+'.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const file=$('file').files[0];
+  if (!file || $('load').disabled) return;
+  $('file').value='';
+  if (mode==='playing') replay();
+  mode='loading';
+  buttons();
+  try {
+    const trace=JSON.parse(await file.text());
+    const imported=importTrace(trace);
+    const ids=[...new Set(imported.map(f=>f.id))];
+    metadata={...trace.device,productName:String(trace.device?.productName || 'Recorded device'),ids};
+    frames=imported;
+    replay();
+  } catch (e) {
+    mode='stopped';
+    state('Could not open trace','warning',e.message+(frames.length ? ' Previous recording retained.' : ''));
+    buttons();
+  }
+};
+
+if (!navigator.hid) state('WebHID unavailable','warning','Use Chrome on this Mac over localhost to connect. You can still open a saved trace.');
+else state('Disconnected','','Connect and choose Apple Internal Keyboard / Trackpad. Then touch the pad with two fingers.');
+window.addEventListener('resize',draw);
+buttons();
+draw();

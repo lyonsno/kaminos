@@ -1,0 +1,113 @@
+// Device metadata from the built-in Mac16,5 pad, in sensor units. Positive Y is up.
+// ioreg -a -r -c AppleMultitouchDevice -d 1, Sensor Surface Descriptor <IIhhhh.
+export const padBounds = {left:-7456, right:7976, bottom:-163, top:9283};
+const touchpad = {usagePage:13, usage:5};
+export const quietMs=750; // Only controls visual continuity. All reports remain in the trace.
+const traceType = 'kaminos.trackpad.v1';
+const allowedIds = [0x3f, 0x44, 0x75];
+
+// Chromium can return multiple interfaces of the same physical device.
+// Admit the trackpad and its multitouch collection only on the same interface.
+export function padReportIds({vendorId,productName,collections}) {
+  const isPad = c => c.usagePage === touchpad.usagePage && c.usage === touchpad.usage;
+  if (![0,0x05ac].includes(vendorId) || !/apple.*trackpad/i.test(productName) ||
+      !collections.some(isPad) || collections.some(c => c.usagePage === 7 ||
+        (c.usagePage === 1 && (c.usage === 6 || c.usage === 7)))) return [];
+  const ids = new Set(), other = new Set();
+  for (const c of collections) {
+    const accept = isPad(c) || (c.usagePage === 0xff00 && c.usage === 12);
+    for (const {reportId} of c.inputReports) (accept ? ids : other).add(reportId);
+  }
+  return allowedIds.filter(id => ids.has(id) && !other.has(id));
+}
+
+export async function openPad(hid, focused, onSelected = () => {}) {
+  const selected = await hid.requestDevice({filters:[touchpad]});
+  if (!selected.length) throw new Error('No trackpad selected.');
+  const device = selected.find(d => padReportIds(d).some(id=>id!==0x3f)) ??
+    selected.find(d => padReportIds(d).length);
+  if (!device) throw new Error('Chrome exposed no supported Apple touchpad reports.');
+  if (!focused()) throw new Error('Return focus to this tab and connect again.');
+  const ids = padReportIds(device);
+  onSelected(device, ids);
+  await device.open();
+  if (!focused()) {
+    await device.close();
+    throw new Error('Capture stopped on loss of focus.');
+  }
+  return {device, ids};
+}
+
+// Candidate framing only. AsahiLinux/linux, drivers/hid/hid-magicmouse.c,
+// tp_header, tp_finger and magicmouse_raw_event_mtp. 38 bytes before contacts,
+// or an 8-byte mouse prefix as on SPI. WebHID separates out the report ID.
+// Depending on transport the ID may belong to that prefix or an outer wrapper.
+function readFrame(bytes, header, known) {
+  const size = bytes.byteLength;
+  if (size < header || ((size-header)%30 !== 0 && size !== 1751)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, size);
+  const n = bytes[header-16];
+  if (header + 30*n > size) return null;
+  const contacts = [];
+  for (let i=0; i<n; i++) {
+    const start = header + 30*i;
+    const value = offset => view.getInt16(start+offset,true);
+    const state = bytes[start+1], major = value(18);
+    if (state>7 || major<0) return null;
+    if (!major || state<3 || state>5) continue;
+    const x=value(4), y=value(6), minor=value(20), pressure=value(26);
+    if (x<padBounds.left || x>padBounds.right || y<padBounds.bottom || y>padBounds.top ||
+        minor<0 || pressure<0) return null;
+    contacts.push({tag:bytes[start],x,y,major,minor,pressure,angle:value(16),palm:bytes[start+2]===7});
+  }
+  // Idle frames alone can't identify the layout.
+  return contacts.length || known ? {header,contacts} : null;
+}
+
+export function decodePad(id, bytes, knownHeader) {
+  if (id!==0x44 && id!==0x75) return null;
+  const headers = knownHeader ? [knownHeader] : [38,37,45,46];
+  const candidates = headers.map(h=>readFrame(bytes,h,!!knownHeader)).filter(Boolean);
+  return candidates.length===1 ? candidates[0] : null;
+}
+
+// Prefer a unique contact separator. If the firmware repeats tags, fall back
+// to position. Do not join two pressure traces over a quiet gap.
+export function followContacts(previous, points, nextId, elapsed=0) {
+  if (elapsed>quietMs) previous=[];
+  const hasTags = list => list.every(p=>p.tag!==undefined) && new Set(list.map(p=>p.tag)).size===list.length;
+  const useTags=hasTags(previous) && hasTags(points);
+  const pairs = [];
+  for (const p of previous) for (const q of points) {
+    if (p.palm===q.palm && (!useTags || p.tag===q.tag)) pairs.push({p,q,d:Math.hypot(p.x-q.x,p.y-q.y)});
+  }
+  const used=new Set(), matches=new Map();
+  for (const {p,q} of pairs.sort((a,b)=>a.d-b.d)) {
+    if (!used.has(p) && !matches.has(q)) {
+      used.add(p);
+      matches.set(q,p.id);
+    }
+  }
+  return points.map(q=>({...q,id:matches.get(q) ?? nextId()})).sort((a,b)=>a.id-b.id);
+}
+
+const hex = Array.from({length:256},(_,i)=>i.toString(16).padStart(2,'0'));
+export const toHex = bytes => Array.from(bytes,b=>hex[b]).join('');
+export function exportTrace(frames, device) {
+  return {type:traceType, device, frames:frames.map(({ms,id,bytes})=>({ms,id,data:toHex(bytes)}))};
+}
+
+export function importTrace(trace) {
+  if (trace?.type!==traceType || !Array.isArray(trace.frames) || !trace.frames.length)
+    throw new Error('Choose a trackpad trace with recorded input.');
+  let previous=0;
+  return trace.frames.map(({ms,id,data})=>{
+    if (!Number.isFinite(ms) || ms<previous || !allowedIds.includes(id) ||
+        typeof data!=='string' || !data.length || data.length%2 || /[^a-f0-9]/i.test(data))
+      throw new Error('Invalid timing or touchpad packet.');
+    previous=ms;
+    const bytes = new Uint8Array(data.length/2);
+    for (let i=0; i<bytes.length; i++) bytes[i]=Number.parseInt(data.slice(2*i,2*i+2),16);
+    return {ms,id,bytes};
+  });
+}

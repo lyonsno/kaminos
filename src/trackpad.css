@@ -1,0 +1,80 @@
+* { box-sizing:border-box }
+:root {
+  color-scheme:dark;
+  --edge:#2b343d;
+  --soft:#a7b5c0;
+  --mint:#7bf4d1;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,monospace;
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:#f2f4f6;
+  background:#0b0f13;
+}
+body { margin:0; background:radial-gradient(80% 65% at 20% 20%,#14212560,transparent) }
+main { width:min(1260px,94vw); margin:auto; padding:24px 0 }
+nav,header,.tools,.brand,.caption,.legend { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+nav,header,.caption,.legend { justify-content:space-between }
+nav { padding-bottom:18px; border-bottom:1px solid var(--edge) }
+.brand { letter-spacing:.16em; font-weight:650; font-size:12px; color:#d4dde2 }
+.brand span { color:#576671 }
+.brand svg { color:var(--mint); margin-right:3px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(28px,3vw,38px); font-weight:550; letter-spacing:-.045em }
+h2 { font-size:16px; font-weight:590; letter-spacing:-.02em }
+header { margin:22px 0 12px }
+button {
+  border:1px solid #394652; border-radius:9px; background:#171e26;
+  padding:9px 15px; color:#e1e9f0; font-family:inherit;
+  cursor:pointer; font-size:14px; font-weight:550; line-height:1.35;
+}
+button:hover:enabled { background:#25323e }
+button:focus-visible,summary:focus-visible { outline:2px solid var(--mint); outline-offset:4px }
+button.primary { background:var(--mint); color:#082120; border-color:transparent }
+button.primary:hover:enabled { background:#abffe6 }
+button:disabled { opacity:.5; cursor:default }
+#state { display:flex; align-items:center; gap:9px; color:var(--soft); font-size:14px; font-weight:500; margin-right:7px }
+#state::before { content:""; background:currentColor; width:7px; height:7px; border-radius:50% }
+#state[data-mode=live] { color:var(--mint) }
+#state[data-mode=replay] { color:#c2abff }
+#state[data-mode=warning],#message[role=alert] { color:#ffc797 }
+#message { color:#cbd4dc; margin-bottom:22px; overflow-wrap:anywhere }
+.layout { display:grid; grid-template-columns:minmax(0,1.95fr) minmax(345px,1fr); gap:18px; align-items:start }
+section { background:#11171d; border:1px solid var(--edge); border-radius:17px; padding:19px; min-width:0 }
+.caption { margin-bottom:14px }
+.caption span,.legend,.names,#packets,pre { font:12px/1.5 var(--mono); color:var(--soft) }
+.caption span { color:#b6c4cd }
+.glass {
+  position:relative; border-radius:14px; overflow:hidden; outline:1px solid #36444b;
+  background:radial-gradient(ellipse at 50% 44%,#16303259,transparent 70%),#0a1116;
+  box-shadow:0 1px 0 #60768330,inset 0 0 32px #02090b60;
+}
+canvas { display:block; width:100% }
+#map { aspect-ratio:156/96 }
+#graph { height:125px }
+#rest { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; pointer-events:none; color:var(--soft); gap:5px; text-align:center; font-size:14px }
+#rest[hidden] { display:none }
+#rest svg { color:#81bcb4; margin-bottom:9px; filter:drop-shadow(0 0 24px #7bf4d14f) }
+#rest b { font-weight:540; color:#edf3f5; font-size:18px }
+.legend { margin-top:11px }
+aside { display:grid; min-width:0; gap:14px }
+.names,.contact { display:grid; grid-template-columns:1fr 1fr 1fr 1.2fr; text-align:right; column-gap:6px }
+.names>span:first-child,.contact>b { text-align:left }
+.contact { font:14px/1.55 var(--mono); border-top:1px solid var(--edge); margin-top:6px; padding-top:8px; font-variant-numeric:tabular-nums }
+.contact small { color:var(--soft); grid-column:1/-1; font-size:11px; overflow-wrap:anywhere }
+#empty,#device { color:#c1cdd7; font-size:14px; line-height:1.5; overflow-wrap:anywhere }
+#empty { margin-top:12px }
+#packets { white-space:pre-wrap; overflow-wrap:anywhere }
+#packets:not(:empty),details { margin-top:8px }
+summary { font-size:13px; color:var(--mint); cursor:pointer }
+pre { max-height:12em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:10px 0 0 }
+footer { display:grid; grid-template-columns:1fr 1fr; column-gap:32px; row-gap:10px; margin-top:18px; color:var(--soft); font-size:13px }
+footer b { color:#e0e9f0; margin-right:5px; font-weight:570 }
+@media (max-width:850px) {
+  .layout,footer { grid-template-columns:1fr }
+  main { width:94vw; padding-top:15px }
+  section { padding:14px }
+  button { padding:8px 11px }
+  header { margin-top:12px }
+  #rest svg { width:45px; height:45px; margin:0 }
+  #rest { font-size:12px }
+  #rest b { font-size:15px }
+}
