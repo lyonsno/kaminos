@@ -58,7 +58,7 @@ assert.deepEqual(creatureInterests({selfId:'amber',peers:[{id:'amber'},{id:'gone
 assert.throws(()=>creatureInterests({selfId:'amber',peers:[{id:'ochre',point:[0,0,NaN],radius:.25}]}),/world point/);
 assert.throws(()=>creatureInterests({selfId:'amber',peers:[{id:'ochre',point:[0,0,0],radius:.25},{id:'ochre',point:[0,0,0],radius:.25}]}),/unique/);
 
-function history(hiddenX,{clear=false}={}){
+function history(hiddenX,{clear=false,stationary=false}={}){
  const {scene,placement,group,bones,base}=makeRig();let point=[.6,.5,-2.8],visible=true;
  const attention=createCreatureAttention({THREE,rigFrame,profile:{forward:[0,1,0],up:[0,0,1]},interests:()=>creatureInterests({selfId:'amber',peers:[{id:'ochre',point,radius:.25,sensed:visible}]}),options:{idleScan:false}});
  const engagement=createEngagement();
@@ -69,6 +69,14 @@ function history(hiddenX,{clear=false}={}){
   attention.setEngagement(intent.watch?.id??null);return {attention:a,intent};
  }
  let state;
+ if(stationary){
+  point=[0,.5,-2.8];step(0);const prior=step(.1);visible=false;step(.2);visible=true;state=step(.3);
+  assert.equal(state.attention.perceived[0]?.id,'creature:ochre');
+  assert.equal(state.intent.phase,'yielding','Reacquiring the same obstruction must not accelerate the actual perception/engagement connection');
+  assert.equal(state.intent.speedScale,prior.intent.speedScale);
+  assert.equal(state.intent.reason,'crossing motion unknown');
+  assert.equal(state.intent.watch.id,'creature:ochre');attention.dispose();return state;
+ }
  if(clear){
   for(let i=0;i<=450;i++){point=[.6-.02*Math.min(i,75),.5,-2.8];state=step(i/30);}
   attention.dispose();return state;
@@ -86,4 +94,5 @@ assert.equal(clear.intent.watch,null,'The crossing commitment must release after
 assert.ok(clear.attention.perceived.some(x=>x.id==='creature:ochre'),'The cleared peer remains in actual view');
 assert.notEqual(clear.attention.focus?.id,'creature:ochre','Ordinary familiarity can release a still-visible, safely clear peer');
 assert.ok(clear.attention.weight<.1,'The actual head modifier settles after the encounter releases');
+history(0,{stationary:true});
 console.log('Production perception and gaze distinguish observed history, retain short memory, and release a cleared crossing');

@@ -53,13 +53,23 @@ An update returns:
 
 First sight can request space for current proximity. Predicting a future crossing
 needs consecutive observed positions. A gap breaks velocity estimation across
-that gap. A previously observed crossing may retain its last motion for 0.8
+that gap. Reacquiring an established obstruction at the same place on the route
+keeps its yield, marked `crossing motion unknown`, rather than accelerating
+because the velocity estimate disappeared. Actual separation can release pace
+with `motion unknown`; a new motion estimate requires consecutive observations.
+A previously observed crossing may retain its last motion for 0.8
 seconds, with declining confidence and explicit remembered status. Expiry says
 `observation expired`, not that the way was observed clear. Fresh observed
 separation says `observed route clear`; extrapolated separation says
 `predicted route clear`. Missing observations are remembered even on a repeated
 timestamp. Separation releases yielding and requested pace returns over 0.35
-seconds. Creature motion novelty also requires consecutive actual observations;
+seconds. Recovery retains the causal crossing's id, evidence and watch; a
+noncrossing bystander cannot supply the clearance reason or inherit its gaze
+feedback. Expiry retains the crossing id during recovery with null prediction
+and null watch. A genuinely crossing second peer can take over the commitment.
+The policy's `watching` phase describes encounter monitoring, not actual gaze:
+use the attention controller's focus and applied pose for a looking claim.
+Creature motion novelty also requires consecutive actual observations;
 hidden transform changes cannot prime a faster look on reacquisition.
 Existing startle/caution/interruption retains priority; `hold` from those older
 responses keeps its existing meaning in that older consumer. These priority
