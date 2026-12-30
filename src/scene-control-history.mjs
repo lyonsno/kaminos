@@ -122,26 +122,33 @@ export function installRelativeNumberDrag({grip,input,step,snap=null,onStart=()=
     else {beginTyping();input.focus?.();input.select?.();}
     onEnd();
   }
-  function adjust(x,fine) {
+  function adjust(event,lockedDelta) {
     if(!gesture)return;
     gesture.moved=true;
-    // Measure from the start of each run of constant sensitivity. Keep
-    // tenths of a pixel across Shift changes and apply the field rate once.
-    const speed=fine?1:10;
-    if(speed!==gesture.speed){
-      gesture.travel+=(gesture.lastX-gesture.x)*gesture.speed;
-      gesture.x=gesture.lastX;
-      gesture.speed=speed;
-    }
-    gesture.lastX=x;
-    const travel=gesture.travel+(x-gesture.x)*speed;
+    // Measure captured runs from a fixed point. Pointer lock already gives
+    // deltas, so never add them back onto a fractional screen coordinate.
+    const speed=event.shiftKey?1:10;
+    if(lockedDelta===undefined){
+      if(speed!==gesture.speed){
+        gesture.offset=gesture.travel;
+        gesture.x=gesture.lastX;
+        gesture.speed=speed;
+      }
+      gesture.lastX=event.clientX;
+      gesture.travel=gesture.offset+(event.clientX-gesture.x)*speed;
+    }else gesture.travel+=lockedDelta*speed;
+    // Shift can cancel travel across runs. Remove only roundoff at the
+    // precision of the pointer coordinates, before applying the field rate.
+    gesture.extent=Math.max(gesture.extent,Math.abs(gesture.lastX)*speed,Math.abs(gesture.travel));
+    if(Math.abs(gesture.travel)<=Number.EPSILON*gesture.extent)gesture.travel=0;
+    const travel=gesture.travel;
     let value=gesture.origin+travel*gesture.rate/10;
     const clamp=v=>Math.max(gesture.min??-Infinity,Math.min(gesture.max??Infinity,v));
     if(value!==clamp(value)){
       // Discard only overshoot, so reversing from a limit moves immediately.
       gesture.origin=value=clamp(value);
-      gesture.x=x;
-      gesture.travel=0;
+      gesture.x=gesture.lastX;
+      gesture.offset=gesture.travel=gesture.extent=0;
     }
     const atLimit=value===gesture.min||value===gesture.max;
     if(snap)value=clamp(snap(value));
@@ -167,15 +174,15 @@ export function installRelativeNumberDrag({grip,input,step,snap=null,onStart=()=
       // A finite interval has one consistent travel distance, independent of
       // the source's keyboard step. Unbounded fields retain their unit scale.
       const rate=min!==null&&max!==null&&max>min?(max-min)/300:step;
-      gesture={target,x:event.clientX,lastX:event.clientX,origin:Number(input.value),startValue:Number(input.value),speed:10,travel:0,min,max,rate,pointerId:event.pointerId,moved:false};
+      gesture={target,x:event.clientX,lastX:event.clientX,origin:Number(input.value),startValue:Number(input.value),speed:10,offset:0,travel:0,extent:0,min,max,rate,pointerId:event.pointerId,moved:false};
       target.setPointerCapture(event.pointerId);
       input.setAttribute?.('data-number-drag-active','');
-      gesture.continuous=beginContinuousPointer(target,{x:event.clientX,y:event.clientY},{move:({dx,event})=>adjust(gesture.lastX+dx,event.shiftKey),lost:()=>finish(true),unavailable:()=>{input.title='Continuous pointer unavailable · Drag to adjust · Click to type';}});
+      gesture.continuous=beginContinuousPointer(target,{x:event.clientX,y:event.clientY},{move:({dx,event})=>adjust(event,dx),lost:()=>finish(true),unavailable:()=>{input.title='Continuous pointer unavailable · Drag to adjust · Click to type';}});
     });
     target.addEventListener('pointermove',event=>{
       if(!gesture || gesture.continuous?.locked || gesture.target!==target || (event.pointerId!==undefined && event.pointerId!==gesture.pointerId))return;
       if(!gesture.moved && Math.abs(event.clientX-gesture.x)<3)return;
-      adjust(event.clientX,event.shiftKey);
+      adjust(event);
       gesture?.continuous.request({x:event.clientX,y:event.clientY});
     });
     target.addEventListener('pointerup',()=>{if(gesture?.target===target)finish();});

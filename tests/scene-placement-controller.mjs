@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as placementTools from '../src/scene-placement-tools.mjs';
+import {checkedPose} from '../src/scene-edit-session.mjs';
+import {moveGroupMembers} from '../src/scene-group.mjs';
+import {createSelectionTransformTarget} from '../src/scene-selection.mjs';
 
 class Element extends EventTarget {
  constructor(){super();this.style={};this.dataset={};this.captures=new Set();this.clientWidth=800;this.clientHeight=600;}
@@ -17,7 +20,7 @@ class Element extends EventTarget {
  setPointerCapture(id){this.captures.add(id);} hasPointerCapture(id){return this.captures.has(id);} releasePointerCapture(id){this.captures.delete(id);}
 }
 function emit(target,type,values={}){const event=new Event(type,{cancelable:true});for(const [key,value] of Object.entries(values))Object.defineProperty(event,key,{configurable:true,value});target.dispatchEvent(event);return event;}
-function fixture({field='position.x',admission,workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
+function fixture({readPose,field='position.x',admission,workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
  const document=new Element(),window=new Element(),viewport=new Element(),input=new Element(),grip=new Element(),status=new Element(),historyControl=new Element(),numberControl=new Element(),historyScope=new Element();
  historyControl.tagName='INPUT';historyControl.type='range';numberControl.tagName='INPUT';numberControl.type='number';numberControl.closest=()=>numberControl;historyScope.contains=target=>target===historyControl||target===numberControl;
  document.body=new Element();document.activeElement=new Element();
@@ -31,7 +34,7 @@ function fixture({field='position.x',admission,workerProjection=false,overlaysVi
  let pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},allowed=true,busy=false;
  const sceneObject={userData:{kaminosSceneObject:{label:'kiln'}},updateWorldMatrix(){}};
  let frames=0;
- const tools=installScenePlacementTools({viewport,camera,controls,gizmo,selected,overlaysVisible,read:()=>structuredClone(pose),write:(_,p)=>pose=structuredClone(p),object:()=>workerProjection?null:sceneObject,refresh(){},localOrientation,transformSettings,allowed:()=>allowed,busy:admission??(()=>busy),viewHeld,frameSelected:()=>frames++,historyScopes:[historyScope]});
+ const tools=installScenePlacementTools({viewport,camera,controls,gizmo,selected,overlaysVisible,read:()=>readPose?.()??structuredClone(pose),write:(_,p)=>pose=structuredClone(p),object:()=>workerProjection?null:sceneObject,refresh(){},localOrientation,transformSettings,allowed:()=>allowed,busy:admission??(()=>busy),viewHeld,frameSelected:()=>frames++,historyScopes:[historyScope]});
  return {tools,input,grip,document,window,viewport,status,controls,gizmo,helper,historyControl,numberControl,historyScope,get frames(){return frames;},get pose(){return pose;},set allowed(v){allowed=v;},set busy(v){busy=v;},
    set position(value){pose.position=[...value];tools.draw();},
    get hud(){return viewport.children.find(child=>child.id==='scene-edit-hud');},get overlay(){return viewport.children.find(child=>child.id==='scene-edit-overlay');},
@@ -182,9 +185,15 @@ test('starting a field edit can refresh the inspector without dropping the first
  }finally{stop();}
 });
 
-for(const locked of [false,true])for(const rotation of [false,true]){
+function enablePointerLock(document,input){
+ input.requestPointerLock=()=>{document.pointerLockElement=input;emit(document,'pointerlockchange');};
+ document.exitPointerLock=()=>{document.pointerLockElement=null;emit(document,'pointerlockchange');};
+ document.createElement=()=>Object.assign(new Element(),{remove(){}});
+}
+
+for(const [locked,x] of [[false,100],[true,100],[true,100.2]])for(const rotation of [false,true]){
  const field=rotation?'rotation.y':'position.y';
- test(`Returning a ${locked?'locked':'captured'} ${field} drag preserves the pending move`,()=>{
+ test(`Returning a ${locked?'locked':'captured'} ${field} drag from ${x} preserves the pending move`,()=>{
   const f=fixture({field}),{document,input,tools}=f;
   const {edits}=tools,angle=90.01*Math.PI/180;
   if(rotation)edits.apply('kiln',{rotation:[0,angle,0]});
@@ -192,19 +201,15 @@ for(const locked of [false,true])for(const rotation of [false,true]){
   edits.apply('kiln',{position:[2,0,0]});
   assert.ok(edits.undo());
   const start=f.pose,before=edits.state();
-  if(locked){
-   input.requestPointerLock=()=>{document.pointerLockElement=input;emit(document,'pointerlockchange');};
-   document.exitPointerLock=()=>{document.pointerLockElement=null;emit(document,'pointerlockchange');};
-   document.createElement=()=>Object.assign(new Element(),{remove(){}});
-  }
+  if(locked)enablePointerLock(document,input);
   const move=clientX=>emit(input,'pointermove',{pointerId:1,clientX,clientY:50});
-  emit(input,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:50});
-  move(110);
+  emit(input,'pointerdown',{button:0,pointerId:1,clientX:x,clientY:50});
+  move(x+10);
   assert.notDeepEqual(f.pose,start);
   if(locked){
    for(const movementX of [20,-30])emit(document,'mousemove',{movementX,movementY:0});
    emit(document,'mouseup',{button:0});
-  }else{move(130);move(100);emit(input,'pointerup',{pointerId:1});}
+  }else{move(x+30);move(x);emit(input,'pointerup',{pointerId:1});}
   assert.deepEqual(f.pose,start);
   assert.deepEqual(edits.state(),before);
   assert.ok(edits.redo());
@@ -213,6 +218,67 @@ for(const locked of [false,true])for(const rotation of [false,true]){
   input.value='0.0000001';emit(input,'input');emit(input,'change');
   assert.equal(edits.state().redoCount,0);
   assert.equal(rotation?f.pose.rotation[1]:f.pose.position[1],1e-7*(rotation?Math.PI/180:1));
+ });
+}
+
+function mixedSelection(orientation='world'){
+ const root=x=>({position:[x,0,0],rotation:[0,90.01*Math.PI/180,0],scale:[1,1,1]});
+ let frame=root(0),members={actor:{...root(8),position:[8,0,4]},companion:root(1.5)},other=root(12),target;
+ const preferences=()=>({pivot:'median',orientation,explicit:true});
+ const f=fixture({field:'position.y',selected:()=> '@selection-transform',readPose:()=>target?.pose(),
+  localOrientation:()=>frame.rotation,transformSettings:preferences});
+ const {edits}=f.tools;
+ target=createSelectionTransformTarget({edits,preferences,
+  selection:()=>({ids:['other','@group:pair'],activeId:'@group:pair'}),
+  groups:()=>[{id:'pair',objectIds:Object.keys(members)}],
+  read:id=>structuredClone(id==='other'?other:{...frame,frame,members}),
+  check:(_,value)=>checkedPose(value),
+  write:(id,value)=>{
+   if(id==='other')other=checkedPose(value);
+   else{members=moveGroupMembers(value.frame,value,value.members);frame=checkedPose(value);}
+  }});
+ target.apply({position:[8,0,0]});
+ const accepted=target.read();
+ assert.ok(Math.abs(members.actor.position[0]-10)<1e-12);
+ assert.ok(edits.undo());
+ const start=target.read(),before=edits.state();
+ assert.deepEqual(members.actor.position,[8,0,4]);
+ return {f,actor:()=>members.actor,checkReturn(){
+  assert.deepEqual(target.read(),start);
+  assert.deepEqual(edits.state(),before);
+  assert.ok(edits.redo());
+  assert.deepEqual(target.read(),accepted);
+ }};
+}
+
+test('a long locked drag returns the nested group as well as the displayed field',()=>{
+ const {f,actor,checkReturn}=mixedSelection(),{document,input}=f;
+ enablePointerLock(document,input);
+ emit(input,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:50});
+ emit(input,'pointermove',{pointerId:1,clientX:104,clientY:50});
+ const step=movementX=>emit(document,'mousemove',{movementX,movementY:0});
+ for(let i=0;i<396;i++)step(1);
+ assert.ok(Math.abs(actor().position[1]-4)<1e-12);
+ for(let i=0;i<400;i++)step(-1);
+ emit(document,'mouseup',{button:0});
+ assert.equal(input.valueAsNumber,0);
+ checkReturn();
+});
+
+for(const orientation of ['world','local'])for(const [key,identity] of [['r','0'],['s','1']]){
+ test(`cycling the Y axis then confirming a neutral ${key} restores the ${orientation} selection frame`,()=>{
+  const {f,actor,checkReturn}=mixedSelection(orientation);
+  f.document.activeElement=f.document.body;
+  const press=key=>emit(f.document,'keydown',{key,shiftKey:false});
+  press(key);press('y');press('y');
+  assert.equal(f.tools.state().modal.frame,orientation==='world'?'local':'world');
+  if(key==='r'){
+   press('2');press('5');
+   assert.notEqual(actor().position[0],8);
+   press('Backspace');press('Backspace');
+  }
+  press(identity);press('Enter');
+  checkReturn();
  });
 }
 
