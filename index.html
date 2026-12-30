@@ -7015,9 +7015,9 @@ function renderSceneObjectList() {
     renderSceneObjectList();
     list.querySelector(`[data-outline-toggle="${CSS.escape(key)}"]`)?.focus();
   }));
-  bindSceneHierarchyRows(list,{scene:workingScene,onStale:()=>{
+  bindSceneHierarchyRows(list,{scene:workingScene,available:()=>sceneDocument.state().phase!=='applying',onStale:()=>{
     sceneSelectionHistory?.refuse();
-    setInfo('Scene changed · select an object in the current scene before editing');
+    setInfo(sceneDocument.state().phase==='applying'?'Scene is loading · select an object when it finishes':'Scene changed · select an object in the current scene before editing');
   },selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,selectField:window.selectSceneField,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
   list.querySelectorAll('[data-scene-object-remove-id]').forEach(button => {
     button.addEventListener('click', event => {
@@ -11578,6 +11578,7 @@ async function initScene() {
   window.kaminosSceneVisibility=installSceneVisibility({document,viewport:viewportEl,outliner:document.getElementById('authoring-hierarchy'),edits:scenePlacementTools.edits,scene:sceneVisibilityContext,
     readHidden:()=>viewportDisplay.hiddenIds,writeHidden:hiddenIds=>{viewportDisplay=checkedViewportDisplay({...viewportDisplay,hiddenIds});syncSceneSimulationVisibility();syncEditorHelperVisibility();},
     selection:()=>{const value=readSceneSelection();return {ids:value.ids,activeId:value.activeId};},setSelection:restoreVisibilitySelection,
+    assertTarget:()=>sceneSelectionHistory.assertTarget(),
     blocked:()=>polyEdit?.active()?'Leave Edit Mode to hide objects':sceneCommandBlocked(),changed:()=>{syncEditorHelperVisibility();renderSceneObjectList();updateSelectionFeedback();markDirty();},onError:error=>setInfo(error.message)});
   window.kaminosCommandSearch=installCommandSearch({document,viewport:viewportEl,button:document.getElementById('authoring-search'),
     blocked:sceneCommandBlocked,onError:error=>setInfo(error.message),commands:()=>{

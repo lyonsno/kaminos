@@ -1286,7 +1286,7 @@ test('Duplicate cannot strand a copy on failed acknowledgement or overwrite a ne
  }finally{await f.shell.retire(f.ctx);}
 });
 
-for(const scenario of ['live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-failed-arrival','live-glaze-during-failed-full','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
+for(const scenario of ['live-cancel-load','live-hidden','live-switch','live-switch-early','live-name','live-slots','live-glaze-slots','live-glaze-during-first','live-glaze-during-arrival','live-glaze-during-failed-arrival','live-glaze-during-failed-full','live-glaze-during-rejection','live-glaze-edited-arrival','live-light-arrival','live-shadow-arrival','live-failed-view-arrival','live-edited-arrival','live-retry-arrival','live-reapply-arrival','live-replace-arrival','live-success','live-light','live-remove-light','live-undo-light','live-camera','live-return','live-snapshot','live-arrival','live-layout-delete','live-layout-replace','live-change','live-detail','live-disable','live-reenable','live-delete','live-replace','live-loss','live-edit','live-device-retry-lit','live-undo-lit','ordinary','smoke-only','pending','retry','disable','disable-pending','disable-retry','plain-rejected','deletion','newer','undo-lit','undo-unlit','device-lit','device-unlit','device-retry-lit'])test('receiving preparation '+scenario+' respects the current worker scene',async()=>{
  const live=scenario.startsWith('live-'),glaze=scenario.startsWith('live-glaze-');
  const during=glaze&&scenario.startsWith('live-glaze-during-')?scenario.slice('live-glaze-during-'.length):null;
  const fullArrival=during==='failed-full',failedArrival=fullArrival||during==='failed-arrival';
@@ -1508,6 +1508,30 @@ for(const scenario of ['live-hidden','live-switch','live-switch-early','live-nam
    assert.ok(wall.material===authored);
    assert.equal(f.shell.ordinary.surfaceLighting.state().mounted,false);
    assert.equal(commits,0);
+   if(next==='cancel-load'){
+    const scene=f.shell.ordinary.workingScene,generation=scene.generation;
+    const edit=(name,payload)=>f.shell.foregroundCommands['scene.'+name](payload,f.ctx);
+    edit('select',{ids:[box.objectId],activeId:box.objectId});
+    const before=edit('transformComponent',{id:box.objectId,field:'position.x',value:9}).ui;
+    const controller=new AbortController(),ctx={...f.ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}};
+    const disconnected=Promise.withResolvers(),setConsumer=volume.setSceneSourceFrameConsumer;
+    volume.setSceneSourceFrameConsumer=(fn,p)=>{setConsumer(fn,p);if(!fn)disconnected.resolve();};
+    const applying=f.shell.commands['scene.applyDocument']({document:saved('replacement')},ctx);
+    await Promise.race([disconnected.promise,applying.then(()=>assert.fail('skipped outgoing disposal'))]);
+    assert.equal(active,false);
+    controller.abort(Error('canceled during lighting disposal'));
+    release.resolve();await failure;
+    await assert.rejects(applying,/canceled during lighting disposal/);
+    const after=(await call('editorState')).ui;
+    assert.equal(active,true);assert.equal(typeof consume,'function');
+    assert.equal(scene.generation,generation);assert.equal(scene.find(fire.objectId).type,'flame-emitter');
+    assert.equal(scene.find(box.objectId).object.position.x,9);
+    assert.deepEqual(after.selection,before.selection);assert.equal(after.history.undoCount,before.history.undoCount);
+    assert.equal(after.document.blocked,true);
+    await lamp.whenRebuilt();await solve(true);assert.equal(draw(),true);
+    assert.equal((await call('undo')).changed,true);assert.equal(scene.find(box.objectId).object.position.x,0);
+    assert.equal(active,true);return;
+   }
    if(!restore){
     if(['disable','reenable','delete','replace','loss'].includes(next)){
      const interrupt=async()=>{

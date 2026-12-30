@@ -1,4 +1,4 @@
-import {interruptedOutlinePress} from './scene-hierarchy-interaction.mjs';
+import {interruptedOutlinePress,isOutlineChoice} from './scene-hierarchy-interaction.mjs';
 import {projectedBoxEdges} from './scene-selection.mjs';
 import { Box3, Vector2, Vector3, Raycaster, Plane } from '../lib/three.core.js';
 import { beginContinuousPointer } from './continuous-pointer.mjs';
@@ -422,10 +422,10 @@ export function installScenePlacementTools({
     }
     if(placementEdits && !modal && (event.ctrlKey||event.metaKey))return;
     if (modal) { steal(event); modalKey(event); return; }
-    // Selecting an object from the scene list leaves focus on the document
-    // body. Its transform keys should work without a second viewport hover;
-    // focused sidebar controls still retain their own keyboard input.
-    const neutralPageFocus = document.activeElement === document.body;
+    // Choosing the highlighted row leaves focus on the row itself.
+    // Its nested controls and the rest of the sidebar keep their keys.
+    const neutralPageFocus = document.activeElement === document.body ||
+      (event.target === document.activeElement && isOutlineChoice(event.target));
     const viewportScoped = hover || viewport.contains(document.activeElement);
     const historyScopedUndo = historyScopeArmed && (event.ctrlKey || event.metaKey) && key === 'z';
     if (!(viewportScoped || neutralPageFocus || historyScopedUndo || placementEdits && event.target?.closest?.('[data-scene-worker-item-id]'))) return;

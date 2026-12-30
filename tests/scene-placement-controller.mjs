@@ -536,6 +536,19 @@ test('an outliner press spanning the worker reply after Escape or Enter selects 
  }
 });
 
+test('choosing the highlighted row again admits placement with focus still on the row',()=>{
+ const f=fixture();
+ f.viewport.contains=()=>false;
+ const choices=[],row=outlineRow('kiln',{},id=>choices.push(id));
+ f.document.activeElement=row;
+ emit(row,'click',{detail:1});
+ assert.deepEqual(choices,['kiln']);
+ for(const key of ['g','x','2','Enter'])emit(f.document,'keydown',{key,target:row});
+ assert.equal(f.pose.position[0],2);
+ assert.equal(f.tools.edits.state().undoCount,1);
+ f.tools.edits.undo();assert.equal(f.pose.position[0],0);
+});
+
 test('a primary outliner release on a replacement row keeps the interrupted selection gesture',()=>{
  const f=fixture(),actions=[];
  f.viewport.contains=()=>false;

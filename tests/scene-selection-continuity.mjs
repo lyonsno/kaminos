@@ -47,6 +47,25 @@ for(const shiftKey of [false,true])test('a recovered press belongs to the file i
  assert.equal(c.scenePlacementTools.edits.state().undoCount,1);
 });
 
+test('an outliner press on the incoming preview waits for a new choice after loading',()=>{
+ const c=context();
+ let applying=true;
+ vm.runInContext(grab('setupSelectionHistory'),c);c.setupSelectionHistory();
+ const row=Object.assign(new EventTarget(),{dataset:{sceneObjectId:'source'},querySelector:()=>new EventTarget(),closest:()=>null});
+ bindSceneHierarchyRows({querySelectorAll:()=>[row]},{
+  scene:c.workingScene,available:()=>!applying,onStale:()=>c.sceneSelectionHistory.refuse(),selectObject:c.window.selectSceneObject,
+ });
+ row.dispatchEvent(new Event('click'));
+ assert.equal(c.workingScene.selection.activeId,'mesh');
+ assert.equal(c.sceneSelectionHistory.refused,true);
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,0);
+ applying=false;
+ row.dispatchEvent(new Event('click'));
+ assert.equal(c.workingScene.selection.activeId,'source');
+ assert.equal(c.sceneSelectionHistory.refused,false);
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,1);
+});
+
 test('a simulation and a mesh share one selection with the latest active inspector',()=>{
  const c=context();c.setSceneSelection(['flame-field','mesh'],'mesh');assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field','mesh']);assert.equal(c.activeSceneObjectId,'mesh');assert.equal(c.activeSceneFieldId,null);
  c.setSceneSelection(['mesh','water-field'],'water-field');assert.deepEqual(Array.from(c.readSceneSelection().ids),['mesh','water-field']);assert.equal(c.activeSceneFieldId,'water-field');assert.equal(c.activeSceneObjectId,null);

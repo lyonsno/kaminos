@@ -1,6 +1,7 @@
 // A reply to a previous selection or placement can replace the pressed row.
 // Recover only a lost click on the same item in the same outliner.
 const choices = new WeakMap();
+export const isOutlineChoice = target => choices.has(target);
 export function bindOutlineChoice(row, id, select, rename) {
   const activate = event => select({extend: !!event.shiftKey});
   choices.set(row, {id, activate});
@@ -38,10 +39,10 @@ export function interruptedOutlinePress(event) {
 }
 
 // Selection owns the row; naming is an explicit second gesture.
-export function bindSceneHierarchyRows(list,{scene,onStale,selectObject,selectGroup,selectField,renameObject,renameGroup}) {
+export function bindSceneHierarchyRows(list,{scene,available=()=>true,onStale,selectObject,selectGroup,selectField,renameObject,renameGroup}) {
   const generation=scene?.generation;
   function choose(select,id,options){
-    if(scene?.generation!==generation)return onStale?.();
+    if(scene?.generation!==generation||!available())return onStale?.();
     return select(id,options);
   }
   for(const row of list.querySelectorAll('[data-scene-object-id], [data-scene-group-id], [data-scene-field-id]')) {

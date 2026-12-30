@@ -355,7 +355,7 @@ export function createSceneWorkerSceneResources(context){
       // Switching domains can retire live fire and water. Wait for the
       // old drawing before touching either, and preserve history until clear.
       return {
-       afterRetire:()=>domains.document.beforeReplace(data,plan,meta),
+       afterRetire:()=>domains.document.beforeReplace(data,plan,{...meta,deferCommit:true}),
        commitReplacement(){
         const state=lightingPreparation.state();
         outgoingLightingFailure=state.held&&state.error?state.revision:null;
