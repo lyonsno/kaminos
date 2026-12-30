@@ -6,8 +6,11 @@ const palette = ['#73f2ce','#ffad82','#ba9eff','#80ceff','#ffd970','#ff92cf','#c
 const color = id => palette[(id-1)%palette.length];
 const onscreen = () => document.visibilityState==='visible' && document.hasFocus();
 const historyMs = 4000;
+// Fixed visual response with room for large raw values. 64 is a display
+// midpoint, not a calibrated force. Never renormalize one finger by another.
+const strength = p => p/(p+64);
 let mode='idle', current, selected, metadata, anchor, clock=0, index=0, animation;
-let frames=[], recent=[], points=[], serial=0, peak=0, last, valid, generation=0;
+let frames=[], recent=[], points=[], serial=0, last, valid, generation=0;
 const counts = new Map(), headers = new Map();
 
 function state(label, kind, message) {
@@ -28,7 +31,7 @@ function buttons() {
 }
 
 function reset() {
-  recent=[]; points=[]; clock=serial=index=peak=0;
+  recent=[]; points=[]; clock=serial=index=0;
   last=valid=undefined;
   counts.clear();
   headers.clear();
@@ -47,7 +50,6 @@ function consume({ms,id,bytes}) {
   valid=!!frame;
   points=frame ? followContacts(points,frame.contacts,()=>++serial,ms-last) : [];
   last=ms;
-  for (const p of points) if (p.pressure!==null) peak=Math.max(peak,p.pressure);
   recent.push({ms,points});
   while (recent[0].ms<ms-historyMs) recent.shift();
 }
@@ -85,7 +87,7 @@ function paint(visible) {
     const x=(p.x-left)*w/(right-left), y=(top-p.y)*h/(top-bottom);
     const ink=color(p.id);
     if (p.pressure!==null) {
-      const r=19+Math.sqrt(p.pressure/(peak||1))*Math.min(40,w/16);
+      const r=19+strength(p.pressure)*Math.min(54,w/14);
       c.strokeStyle=ink;
       c.lineWidth=1.5;
       c.fillStyle=ink+'24';
@@ -100,19 +102,31 @@ function paint(visible) {
     c.fillText(String(p.id),x,y,27);
   }
   const {c:g,w:gw,h:gh}=context('graph');
-  g.fillStyle='#29343e';
-  for (let i=0;i<=4;i++) {
-    g.fillRect(0,4+i*(gh-8)/4,gw,1);
-    g.fillRect(i*(gw-1)/4,4,1,gh-8);
+  const margin=38;
+  const level=p=>gh-7-(gh-14)*strength(p);
+  g.font='11px ui-monospace,monospace';
+  g.textAlign='right';
+  g.textBaseline='middle';
+  for (const value of [0,32,64,192,1024]) {
+    const y=level(value);
+    g.fillStyle='#a7b5c0';
+    g.fillText(String(value),margin-8,y);
+    g.fillStyle='#29343e';
+    g.fillRect(margin,y,gw-margin,1);
   }
+  for (let i=0;i<=4;i++) g.fillRect(margin+i*(gw-margin-1)/4,4,1,gh-8);
+  g.save();
+  g.beginPath();
+  g.rect(margin,0,gw-margin,gh);
+  g.clip();
   let prev=new Map();
   g.lineWidth=2;
   for (const sample of recent) {
-    const x=gw-2+(sample.ms-clock)*(gw-2)/historyMs;
+    const x=gw-2+(sample.ms-clock)*(gw-margin-2)/historyMs;
     const next=new Map();
     for (const p of sample.points) {
       if (p.pressure===null) continue;
-      const y=gh-4-(gh-8)*p.pressure/(peak||1);
+      const y=level(p.pressure);
       const before=prev.get(p.id);
       g.strokeStyle=g.fillStyle=color(p.id);
       if (before) {
@@ -122,6 +136,7 @@ function paint(visible) {
     }
     prev=next;
   }
+  g.restore();
 }
 
 function rows(visible) {
@@ -168,12 +183,11 @@ function draw() {
   $('hint').textContent=!index ? live ? 'Waiting for the first report' : 'Connect above or open a saved trace'
     : stale ? 'Last positions hidden' : valid ? 'No active contacts in this frame' : 'Inspect the raw reports below';
   $('last').textContent=index ? (live ? 'Capture' : 'Frame')+' · '+(clock/1000).toFixed(2)+' s' : 'No samples';
-  $('scale').textContent=peak ? '0 – '+peak+' raw' : 'Raw units';
   $('now').textContent=live || !index ? 'Now' : 'Frame';
   $('source').textContent=valid&&!stale ? 'Candidate layout' : index ? 'No current sample' : 'No data';
   $('empty').hidden=!!count;
   $('total').textContent=index.toLocaleString()+(live || !index ? ' received' : ' / '+frames.length.toLocaleString());
-  $('device').textContent=metadata ? String(metadata.productName || 'Recorded device')+' · Offered '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
+  $('device').textContent=metadata ? metadata.productName+' · Offered '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
   $('packets').textContent=Array.from(counts,([id,r])=>
     hex(id)+' · '+r.n.toLocaleString()+(r.n===1 ? ' report · ' : ' reports · ')+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
   $('details').hidden=!index;

@@ -117,6 +117,8 @@ export function importTrace(trace) {
   const ids=trace.device?.ids;
   if (!Array.isArray(ids) || !ids.length || ids.some(id=>!allowedIds.includes(id)))
     throw new Error('Missing or invalid device report IDs.');
+  if (typeof trace.device.productName!=='string' || !trace.device.productName.trim())
+    throw new Error('Missing or invalid device product name.');
   let previous=0;
   return trace.frames.map(({ms,id,data})=>{
     if (!Number.isFinite(ms) || ms<previous || !ids.includes(id) ||

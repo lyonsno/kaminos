@@ -49,7 +49,8 @@ section { background:#11171d; border:1px solid var(--edge); border-radius:17px; 
 }
 canvas { display:block; width:100% }
 #map { aspect-ratio:156/96 }
-#graph { height:125px }
+#graph { height:139px }
+.plot .legend { margin-left:38px }
 #rest { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; pointer-events:none; color:var(--soft); gap:5px; text-align:center; font-size:14px }
 #rest[hidden] { display:none }
 #rest svg { color:#81bcb4; margin-bottom:9px; filter:drop-shadow(0 0 24px #7bf4d14f) }

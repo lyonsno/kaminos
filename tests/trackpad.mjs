@@ -168,3 +168,9 @@ test('replay cannot invent an offered report or accept a missing declaration',()
   delete trace.device.ids;
   assert.throws(()=>scope.importTrace(trace),/report/i);
 });
+
+test('reject invalid product names before the caller can replace its active recording',()=>{
+  const trace=scope.exportTrace([{ms:0,id:63,bytes:Uint8Array.of(2)}],
+    {productName:{toString:null},ids:[63]});
+  assert.throws(()=>scope.importTrace(trace),/product name/i);
+});
