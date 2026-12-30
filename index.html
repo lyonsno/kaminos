@@ -13238,6 +13238,13 @@ async function installOwnerWorkbenchEntry() {
   },scene:{
     async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
     refreshPresentation:refreshWorkbenchAssetPresentation,
+    clearSelection:()=>clearActiveSceneObjectSelection(),
+    placeSpotLight({label,transform,light}){
+      const id=makeSceneObjectId('light');
+      const {object:root}=mountSceneSpotLight({id,type:'light',source:'kaminos:scene-spot-light',label,fileName:label,createdAt:new Date().toISOString(),transform,light});
+      renderSceneObjectList();
+      return {id,active:()=>workingScene.find(id)?.object===root,dispose:()=>sceneMembership.removeOwned({id,root})};
+    },
     rendering:()=>workbenchSceneHost.rendering(),
     isVisible:id=>isSceneItemVisible(id),
     renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),

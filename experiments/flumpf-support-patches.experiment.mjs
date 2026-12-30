@@ -3,7 +3,7 @@ import {
 } from '../lib/three.core.js';
 import {StorageInstancedBufferAttribute} from '../lib/three.webgpu.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
-import {surfaceViews} from '../ash/surface-inspection.mjs';
+import {surfaceViews,ashResponse} from '../ash/surface-inspection.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 
 import {prepareCrossings,dustCrossings,readCrossings} from './flumpf-crossed-bed.mjs';
@@ -32,7 +32,7 @@ function prime(field) {
 export default {
   id: 'flumpf-support-patches',
   title: 'Flumpf — pipe and scrape',
-  async create({host, inputs, record}) {
+  async create({host, inputs, record, updateInputs}) {
     const session = await host.scene.open();
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
@@ -42,13 +42,18 @@ export default {
     const packing=shoes && inputs.packing===true;
     let comparison,preparePacking,transferButton,pressButton;
     const crossings = inputs.fixture === 'crossings' || shoes;
-    let study, shoeAPI, selected, compared, crossAfterSettling, comparisonMode='drag';
+    const crossed=shoes && !packing && inputs.setup==='crossed';
+    let study, shoeAPI, selected, compared, crossAfterSettling, secondPass;
+    let comparisonMode=crossed?'cross':shoes && !packing ? inputs.setup??'drag' : 'drag';
+    let inspection,keyButton,shot=inputs.shot??(crossed?'bank':'overview');
     if (shoes) {
       try {
         if (packing) ({preparePacking}=await import('./flumpf-packing-fixture.mjs'));
         shoeAPI=await import('./flumpf-shoe-fixture.mjs');
         study=await shoeAPI.makeShoeFixture(fixture,base);
-        selected=study.tools.find(t=>t.id===(packing ? 'bear' : 'comb'));
+        if(!packing)inspection=shoeAPI.inspectShoes(host.scene,session,base);
+        selected=study.tools.find(t=>t.id===(packing ? 'bear' : inputs.shoe??'comb'));
+        if(!selected)throw Error('Unknown ash contact mesh');
       } catch(error) {await session.dispose();throw error;}
     }
     fixture.name = yard ? 'Firing yard' : crossings ? 'Matched ash beds' : kilnField ? 'Ten kilns and stockroom parts' : 'Pipe and ash bed';
@@ -145,6 +150,7 @@ export default {
     let field = makeField();
     function prepareBeds() {
       crossAfterSettling=shoeAPI.prepareShoes(field,study,selected,packing ? 'packing' : comparisonMode);
+      secondPass=crossAfterSettling?'pending':null;
       if (packing) comparison=preparePacking(field,study.tools[0].map);
       compared=selected;
     }
@@ -189,13 +195,15 @@ export default {
         })),
       }),
       ...surface.read(), view: session.readView(),
+      ashResponse:ashResponse(surface.read().surfaceView,workedFloor),
+      ...(inspection && {warmKeyId:inspection.keyId(),secondPass}),
     });
     const position = () => [tool.position.x, tool.position.y - base, tool.position.z];
     function syncView() {
       if (viewSelect) {
         viewSelect.value=surface.read().surfaceView;
-        viewKey.textContent=({packing:'Blue is loose. Gold is fully packed through the deposit.',sliding:'Blue is zero exposed directional sliding. Gold is strong.',rake:'Fixed low light reveals the shape of the deposit.'})[viewSelect.value]??'';
-        viewKey.hidden=!viewKey.textContent;
+        const response=ashResponse(viewSelect.value,workedFloor);
+        viewKey.textContent=response.detail+(response.kind==='diagnostic' && viewSelect.value!=='rake' ? ' Unlit data.' : '');
       }
     }
     const sync = () => {
@@ -217,9 +225,9 @@ export default {
         if (pressButton) pressButton.disabled=stage!=='transferred'||field.active();
       } else if (status && shoes) {
         const prepared=comparisonMode==='cross'
-          ? compared.label+(crossAfterSettling ? ' · settling before the second pass' : ' · one pass on left, crossed on right')
+          ? compared.label+({pending:' · settling before the second pass',applied:' · one pass on left, crossed on right',missed:' · second pass missed the ash',cancelled:' · second pass interrupted'})[secondPass]
           : comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right';
-        status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : prepared;
+        status.textContent=lastScrape ? (secondPass==='cancelled'?'Cross interrupted · ':'')+study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : prepared;
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
@@ -264,6 +272,7 @@ export default {
         if (!result) continue;
         moved=true;
         if (result.floorContact || result.removed>0 || result.compacted>0) {
+          if(crossAfterSettling)secondPass='cancelled';
           crossAfterSettling=null;
           lastScrape=result;
           record({kind:'flumpf.shoeScrape',phase:'applied',effective:result});
@@ -309,24 +318,47 @@ export default {
       }
       field.advance(dt);
       if(crossAfterSettling && !field.active()){
-        crossAfterSettling();
+        const cut=crossAfterSettling();
+        secondPass=cut.removed>0 || cut.compacted>0 ? 'applied':'missed';
         crossAfterSettling=null;
       }
     };
 
     const shoeOverview=shoes ? {position:[0,base+3.3,2.5],target:[0,base+.02,0]} : null;
+    // Only the reproducible starting strokes and inspection choices belong
+    // to the bench recipe. read() reports the live camera and later edits.
+    function remember(){
+      if(inspection)updateInputs?.({...inputs,setup:comparisonMode==='cross'?'crossed':comparisonMode,
+        shoe:compared.id,shot,warmKey:!!inspection.keyId(),inspection:surface.read().surfaceView});
+    }
+    function frameShoes(name){
+      if(name==='overview')session.setView(shoeOverview);
+      else inspection.frame(name);
+      shot=name;
+    }
     let fixtureAsset, toolAsset;
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
       if (shoes) {
         for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
-        toolAsset=selected.handle;host.scene.select(toolAsset.id);
+        toolAsset=selected.handle;
+        if(!inspection || shot==='overview')host.scene.select(toolAsset.id);
+        else host.scene.clearSelection();
       } else if(!yard) toolAsset = await session.attach(tool, {owned:true, metadata:{label:tool.name, source:'flumpf:scraper', type:'experiment'}});
-      session.setView(inspectionPose ?? (yard ? {position:[4.2,base+2.9,7.5],target:[0,base+.78,0]} : shoes ? shoeOverview : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
+      if(inspection){
+        inspection.setKey(inputs.warmKey??crossed);
+        if(inputs.inspection!==undefined)surface.setView(inputs.inspection);
+        frameShoes(shot);
+      }
+      else session.setView(inspectionPose ?? (yard ? {position:[4.2,base+2.9,7.5],target:[0,base+.78,0]} : shoes ? shoeOverview : crossings ? {position:[0,base+4.1,2.35],target:[0,base+.025,0]} : kilnField
         ? {position:[4.7,base+8.4,19.5],target:[0,base+.5,0]}
         : {position:[2.45,base+2.05,3.35],target:[0,base+.16,-.06]}));
       redraw();
       session.onFrame(({deltaSeconds}) => {
+        if(keyButton){
+          const label=inspection.keyId()?'Remove warm key':'Add warm key';
+          if(keyButton.textContent!==label)keyButton.textContent=label;
+        }
         const moved = shoes ? moveShoes() : !yard && applyMove(position());
         if (!fallout && !field.active() && !crossAfterSettling) {
           if (moved) redraw();
@@ -339,6 +371,7 @@ export default {
         if (due || moved) redraw();
       });
     } catch (error) {
+      inspection?.setKey(false);
       surface.dispose();
       await session.dispose();
       throw error;
@@ -377,9 +410,26 @@ export default {
         if ((view==='packing' && !poreFraction) || (view==='sliding' && !shoes)) throw Error('This fixture does not record that signal');
         surface.setView(view);
         syncView();
+        remember();
         session.redraw();
+        record({kind:'flumpf.surfaceView',phase:'applied',target:fixtureAsset.id,effective:view});
         return read();
       },
+      ...(inspection && {
+        frameAsh(name){
+          frameShoes(name);
+          remember();
+          record({kind:'flumpf.frameAsh',phase:'applied',target:fixtureAsset.id,effective:session.readView()});
+          return read();
+        },
+        setWarmKey(enabled){
+          inspection.setKey(enabled);
+          remember();
+          session.redraw();
+          record({kind:'flumpf.warmKey',phase:'applied',target:fixtureAsset.id,effective:inspection.keyId()});
+          return read();
+        },
+      }),
       ...(packing && {
         transferSamples(){comparison.transfer();redraw();return read();},
         pressDeposits(){comparison.press();redraw();return read();},
@@ -465,7 +515,10 @@ export default {
         surface.clear();
         if (shoes) {
           for (const t of study.tools) host.scene.refreshPresentation(t.handle);
-          session.setView(shoeOverview);
+          if(inspection){
+            frameShoes(comparisonMode==='cross'?'bank':'overview');
+            remember();
+          }else session.setView(shoeOverview);
         }
         else if(!yard) {
           tool.position.set(start[0], base + start[1], start[2]);
@@ -493,7 +546,11 @@ export default {
           return b;
         };
         falloutButton = button('Start fallout', () => invoke('setFallout', !fallout));
-        root.append(intro);
+        if(inspection)intro.textContent='Use Both beds to pick a tool. Drag it through the ash.';
+        const identity=document.createElement('strong');
+        identity.textContent=workedFloor?'Worked ash · analytic, no neural model':'Ash · analytic, no neural model';
+        identity.style.cssText='display:block;margin:6px 0';
+        root.append(identity);
         if(yard){
           const fire=button('Light kiln',async()=>{
             fire.disabled=true;
@@ -503,8 +560,9 @@ export default {
           root.append(fire);
         }
         const viewLabel=document.createElement('label');
-        viewLabel.textContent='Ash surface ';
+        viewLabel.textContent='Ash inspection ';
         viewSelect=document.createElement('select');
+        viewSelect.setAttribute('aria-label','Ash inspection');
         for (const [value,text] of Object.entries(surfaceViews)) {
           if ((value==='packing' && !poreFraction) || (value==='sliding' && !shoes)) continue;
           const option=document.createElement('option');
@@ -513,8 +571,19 @@ export default {
         viewSelect.addEventListener('change',()=>invoke('setSurfaceView',viewSelect.value).catch(e=>{status.textContent=e.message;}));
         viewLabel.append(viewSelect);
         viewKey=document.createElement('p');
+        viewKey.style.cssText=intro.style.cssText='font-size:12px;margin:5px 0;line-height:1.4';
         root.append(viewLabel,viewKey);
         syncView();
+        if(inspection){
+          keyButton=button(inspection.keyId()?'Remove warm key':'Add warm key',()=>invoke('setWarmKey',!inspection.keyId()));
+          const frames=document.createElement('div');
+          frames.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin:6px 0';
+          for(const [name,label] of [['beds','Both beds'],['bank','Right bank'],['close','Close detail']])
+            frames.append(button(label,()=>invoke('frameAsh',name)));
+          frames.append(keyButton);
+          root.append(frames,status);
+        }
+        root.append(intro);
         if (shoes) {
           const label=document.createElement('label'), select=document.createElement('select');
           label.textContent=packing ? 'Contact mesh ' : 'Right-hand shoe ';
@@ -587,10 +656,11 @@ export default {
           label.append(input);
           root.append(label);
         }
-        root.append(status);
+        if(!inspection)root.append(status);
         sync();
       },
       async dispose() {
+        inspection?.setKey(false);
         ignition.abort();
         if(fireRequest)await fireRequest.catch(()=>{});
         kilnFire?.dispose();

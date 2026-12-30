@@ -8,6 +8,20 @@ import {MeshStandardNodeMaterial,TSL} from '../lib/three.webgpu.js';
 import {createInvestigationRecording} from '../src/investigation-recording.mjs';
 import {openExperiment} from '../src/workbench-experiments.mjs';
 import definition from '../experiments/flumpf-facets.experiment.mjs';
+import shoes from '../experiments/flumpf-mesh-shoes.experiment.mjs';
+import {surfaceViews} from '../ash/surface-inspection.mjs';
+
+test('an unknown linked mesh setup cannot silently open the straight scrape',async()=>{
+  const host={scene:{open(){throw Error('tried to mount the default')}}};
+  await assert.rejects(openExperiment(shoes,{host,inputs:{setup:'missing'}}),/Unknown ash setup/);
+  await assert.rejects(openExperiment(shoes,{host,inputs:{shot:'missing'}}),/Unknown ash framing/);
+});
+
+test('the floor identifies its analytic scene material and separates diagnostic views',()=>{
+  assert.match(surfaceViews.material,/analytic/i);
+  assert.match(surfaceViews.sliding,/sliding/i);
+  assert.match(surfaceViews.rake,/shape/i);
+});
 
 test('the live appearance receives the packing source used to draw a new bed', () => {
   const tracked = [];
@@ -72,17 +86,24 @@ test('an investigation retains the light edit, display, tool contact and reset',
   const session={attach:async root=>({id:root.name}),dispose(){},redraw(){},setView(){},onFrame(){}};
   const scene={open:async()=>session,select(){},ground:()=>({height:0}),refreshPresentation(){},
     rendering:()=>({renderer:{domElement:new EventTarget()}})};
-  const experiment=await openExperiment(definition,{host:{scene},inputs:{view:'facets'}});
+  let bench;
+  const experiment=await openExperiment(definition,{host:{scene},inputs:{view:'facets'},onInputsChange:value=>{bench=value;}});
   const recording=createInvestigationRecording({id:'ash',source:{kind:'fixture'},initial:{},startingConditions:{kind:'bed'}});
   try{
+    assert.equal((await experiment.read()).ashResponse.neural,false);
+    assert.equal((await experiment.read()).ashResponse.kind,'analytic');
+    await experiment.invoke('setView','normals');
+    assert.equal((await experiment.read()).ashResponse.kind,'diagnostic');
     await experiment.invoke('setParameters',{azimuth:50,coherence:.85,spacing:.021,scrub:.6});
     await experiment.invoke('setView','integral');
+    assert.equal(bench?.view,'integral');
+    assert.equal(bench.parameters.azimuth,50);
     await experiment.invoke('moveTool',{id:'disk',position:[-.12,.025,-.08]});
     await experiment.invoke('resetBed');
     const result=recording.snapshot();
     assert.equal(result.complete,true,JSON.stringify(result.issues));
-    assert.deepEqual(result.operations.map(row=>row.target),['Ash bed','Ash bed','Round press','Ash bed']);
-    const [light,view,contact,reset]=result.operations;
+    assert.deepEqual(result.operations.map(row=>row.target),['Ash bed','Ash bed','Ash bed','Round press','Ash bed']);
+    const [,light,view,contact,reset]=result.operations;
     assert.equal(light.effective.azimuth,50);
     assert.equal(light.effective.coherence,.85);
     assert.equal(light.effective.scrub,.6);

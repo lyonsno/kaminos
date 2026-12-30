@@ -17,6 +17,37 @@ const origin=new Vector3(), tilt=new Quaternion(), angles=new Euler(0,0,0,'YXZ')
 const identityPose={pitch:0,roll:0,scale:[1,1,1],yaw:0};
 const park=(index)=>[(index-2.5)*.43,.012,-.78];
 
+// The crossing is a reproducible starting setup. Subsequent framing and
+// lighting operations leave the worked bed and the selected shoe intact.
+export function inspectShoes(scene,session,base){
+  const point=(x,y,z)=>[x,base+y,z];
+  const bank=point(.64,.05,0);
+  const frames={
+    bank:{position:point(.70,.95,.41),target:bank},
+    close:{position:point(.58,.215,.147),target:point(.54,.05,.034)},
+    beds:{position:point(.08,2.7,.98),target:point(0,.05,0)},
+  };
+  let key;
+  function setKey(enabled){
+    if(typeof enabled!=='boolean')throw Error('Expected a warm key switch');
+    if(!enabled){key?.dispose();key=null;return;}
+    if(key?.active())return;
+    const position=point(-.09,.23,-.27);
+    const aim=new Vector3(...bank).sub(new Vector3(...position));
+    // Keep the editable light marker outside the crop. Its Z scale also
+    // multiplies the aim distance in the native spot-light inspector.
+    const scale=.12,aimDistance=aim.length()/scale;
+    const rotation=new Euler().setFromQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0,0,-1),aim.normalize()));
+    key=scene.placeSpotLight({label:'Ash · warm key',
+      transform:{position,rotation:[rotation.x,rotation.y,rotation.z],scale:[scale,scale,scale]},
+      light:{kind:'spot',enabled:true,intensity:9,angle:43,penumbra:.7,aimDistance,color:'#ffca89'}});
+  }
+  return {setKey,keyId:()=>key?.active()?key.id:null,frame(name){
+    if(!Object.hasOwn(frames,name))throw Error('Unknown ash framing');
+    session.setView({...frames[name],fov:40,zoom:1});
+  }};
+}
+
 function fit(model,span) {
   const root=new Group();
   root.add(model);
@@ -132,7 +163,7 @@ export function prepareShoes(field,study,selected,mode='drag') {
     function stroke(x,yaw){
       const dx=.32*Math.sin(yaw),dz=.32*Math.cos(yaw);
       const from=[x-dx,.037,-dz],to=[x+dx,.037,dz];
-      field.sweep(from,to,map.radius,shoeSweep(map,from,to,yaw));
+      return field.sweep(from,to,map.radius,shoeSweep(map,from,to,yaw));
     }
     const angle=Math.PI/6;
     for(const x of [-.64,.64])stroke(x,angle);

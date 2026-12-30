@@ -132,7 +132,7 @@ test('the diagonal comparison crosses only the settled right bed',async()=>{
     assert.ok(f.height('floor',x+.12,.12*Math.sqrt(3))<.05);
     assert.ok(f.height('floor',x+.12*Math.sqrt(3),-.12)>.05);
   }
-  cross();
+  assert.ok(cross()?.removed>0,'a crossed bed needs a real second cut');
   assert.ok(f.active() && f.parcels.length);
   while(f.active())f.advance(1/30);
   assert.deepEqual(left(),before);

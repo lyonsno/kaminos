@@ -83,7 +83,7 @@ function installToolDrag({renderer,camera},tools,select,refresh){
 
 export default {
   id:'flumpf-facets',title:'Flumpf — ash facets and their integral',
-  async create({host,inputs={},record}){
+  async create({host,inputs={},record,updateInputs}){
     const inspection=createFacetInspection(inputs.parameters);
     inspection.set(inputs.view??'compare');
     const session=await host.scene.open(), base=host.scene.ground().height+.025;
@@ -102,6 +102,7 @@ export default {
       } else if(inspection.mode!=='compare' && stopComparison){stopComparison();stopComparison=null;}
     };
     const read=()=>({view:inspection.mode,parameters:inspection.read(),lastContact,
+      ashResponse:{kind:inspection.mode==='normals'?'diagnostic':'analytic',neural:false,label:facetViews[inspection.mode]},
       tools:tools.map(t=>({id:t.id,objectId:t.handle.id,position:t.pose.position.slice()})),
       volume:field.volume(),surface:surface.read()});
     function work(tool){
@@ -111,9 +112,13 @@ export default {
       record({kind:'flumpf.facetStroke',phase:'applied',target:tool.handle.id,effective:{...result,pose:tool.pose}});
       return true;
     }
+    function changed(){
+      sync();session.redraw();
+      updateInputs?.({...inputs,view:inspection.mode,parameters:inspection.read()});
+    }
     const operations={
-      setParameters(changes){inspection.configure(changes);sync();session.redraw();record({kind:'flumpf.facetParameters',phase:'applied',target:bedHandle.id,effective:inspection.read()});return read();},
-      setView(view){inspection.set(view);comparison();sync();session.redraw();record({kind:'flumpf.facetView',phase:'applied',target:bedHandle.id,effective:view});return read();},
+      setParameters(changes){inspection.configure(changes);changed();record({kind:'flumpf.facetParameters',phase:'applied',target:bedHandle.id,effective:inspection.read()});return read();},
+      setView(view){inspection.set(view);comparison();changed();record({kind:'flumpf.facetView',phase:'applied',target:bedHandle.id,effective:view});return read();},
       moveTool({id,position,yaw}){
         const tool=tools.find(t=>t.id===id);
         if(!tool||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||(yaw!==undefined&&!Number.isFinite(yaw)))throw Error('Invalid ash tool pose');
@@ -155,14 +160,19 @@ export default {
     } catch(error){await dispose();throw error;}
     return {operations,read,dispose,mount({document,root,invoke}){
       const intro=document.createElement('p');
-      intro.textContent='Drag a tool in either pane to scrape. Shift-drag it down to press or up to lift.';
+      intro.textContent='Drag to scrape. Shift-drag down to press or up to lift.';
+      const identity=document.createElement('strong');
+      identity.textContent='Analytic facets · no neural model';
+      identity.style.cssText='display:block;margin:6px 0';
       const viewLabel=document.createElement('label'), view=document.createElement('select');
-      viewLabel.textContent='Surface response ';viewLabel.append(view);
+      viewLabel.textContent='Ash inspection ';viewLabel.append(view);
+      view.setAttribute('aria-label','Ash inspection');
       for(const [value,text] of Object.entries(facetViews)){const option=document.createElement('option');option.value=value;option.textContent=text;view.append(option);}
       const status=document.createElement('p');status.setAttribute('role','status');
+      status.style.cssText=intro.style.cssText='font-size:12px;margin:5px 0;line-height:1.4';
       const error=e=>{status.textContent=e.message;};
       view.addEventListener('change',()=>invoke('setView',view.value).catch(error));
-      root.append(intro,viewLabel,status);
+      root.append(identity,viewLabel,status,intro);
       const fields={},rows={};
       for(const [key,spec] of Object.entries(facetParameters)){
         const label=document.createElement('label'),grip=document.createElement('span'),input=document.createElement('input');
