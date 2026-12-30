@@ -12,15 +12,19 @@ const radius=side/2, width=side-step+2*radius;
 const local=new Uint16Array(width*width);
 const offsets=new Uint16Array(4*radius*radius);
 const weights=new Float64Array(offsets.length);
+const shares=new Float64Array(offsets.length);
 
 // Match erodeWork's overlap with the mobile slice. Removing clean cover
 // alone releases nothing. Average over the actual area of each old mark.
-function excavate(mark,k,depth,out,index,scale,area=0xffff){
+function excavate(mark,k,depth,out,index,scale,area=0xffff,cleared=false){
   const parts=mark.surface.samples?.[k]??mark.surface.uniform;
   const bottom=mark.cover-depth;
   for(const {mask,layers} of parts)for(const layer of layers){
-    if(bottom>=layer.at || !layer.work)continue;
-    const amount=Math.min(1,(layer.at-bottom)/(layer.at-layer.bottom));
+    // Local cover can be deeper than the remaining stock at this probe.
+    // A sole clearing it lifts every exposed contribution in its contour.
+    // Partial cuts and slope slices still stop at their excavation depth.
+    if(!layer.work || (!cleared && bottom>=layer.at))continue;
+    const amount=cleared ? 1 : Math.min(1,(layer.at-bottom)/(layer.at-layer.bottom));
     const gain=scale*amount*uncovered(layer.at,mark.cover)*coveredFraction(mask & area);
     out[index+1]+=gain*layer.work;
     // A printed groove belongs to its receiver. Only free material
@@ -32,7 +36,7 @@ function excavate(mark,k,depth,out,index,scale,area=0xffff){
 
 // The solver already measured each probe's cut depth. Store fractions of
 // the ejected bulk so every outlet can share one immutable footprint.
-export function cutFootprint(cuts,x,z,previous,mask){
+export function cutFootprint(cuts,x,z,previous,mask,cleared){
   const samples=new Float32Array(4*n*n);
   let sum=0;
   for(let k=0;k<cuts.length;k++)sum+=cuts[k];
@@ -43,7 +47,7 @@ export function cutFootprint(cuts,x,z,previous,mask){
     if(!previous)continue;
     const scale=skinDepth/(sum*step*step);
     for(let b=j*step;b<(j+1)*step;b++)for(let a=i*step;a<(i+1)*step;a++){
-      excavate(previous,a+b*side,cuts[k],samples,4*k,scale,mask[a+b*side]);
+      excavate(previous,a+b*side,cuts[k],samples,4*k,scale,mask[a+b*side],cleared & (1<<k));
     }
   }
   return {samples,x,z};
@@ -98,14 +102,16 @@ export function landFootprint(hit,parcel,pitch,receiver){
   }
   // The probes are an integral number of texels apart. Reuse one
   // radial stencil, then normalise each probe over its own support.
-  let count=0,total=0;
+  let count=0,total=0,kernel=0;
   for(let b=0;b<2*radius;b++)for(let a=0;a<2*radius;a++){
     const r2=((a-(startX-left))**2+(b-(startZ-top))**2)/(radius*radius);
     if(r2>=1)continue;
     offsets[count]=a+b*width;
-    weights[count++]=(1-r2)**2;
+    weights[count]=(1-r2)**2;
+    kernel+=weights[count++];
   }
   for(let k=0;k<samples.length;k+=4)total+=samples[k];
+  const bulk=receiver(hit.i,hit.j);
   const scale=parcel.volume*(side/pitch)**2;
   function add(k,w,depth,dose,ax,az){
     const result=cells[k].samples??=new Float64Array(4*side*side),dst=local[k];
@@ -118,20 +124,33 @@ export function landFootprint(hit,parcel,pitch,receiver){
     const src=4*(i+j*n);
     if(!samples[src])continue;
     const base=(i+j*width)*step;
-    let sum=0;
-    for(let t=0;t<count;t++)if(cells[base+offsets[t]])sum+=weights[t];
+    // A neighbouring deposit can take only the fraction of the optical
+    // layer it supports. Keep the balance on the actual mass receiver,
+    // distributed over the part of this probe that overlaps it.
+    let own=0,missing=0;
+    for(let t=0;t<count;t++){
+      const cell=cells[base+offsets[t]],w=weights[t];
+      if(cell===bulk)own+=w;
+      const share=cell===bulk ? w : cell ? w*Math.min(1,cell.h/skinDepth) : 0;
+      shares[t]=share;
+      missing+=w-share;
+    }
     const depth=scale*samples[src]/total,work=depth*speed/skinDepth;
     const dose=work+scale*samples[src+1]/skinDepth;
     const ax=work*mx+scale*samples[src+2]/skinDepth,az=work*mz+scale*samples[src+3]/skinDepth;
-    if(!sum){
-      // Even when the rest of the packet hits ash, an individual probe
-      // can miss. Use its nearest texel on the actual bulk receiver.
+    const extra=own ? missing/own : 0;
+    if(!own && missing){
+      // The translated probe misses the receiving cell altogether.
+      // Put only its unsupported part on that cell's nearest texel.
       const a=Math.max(hit.i*side,Math.min((hit.i+1)*side-1,Math.round(startX+i*step)));
       const b=Math.max(hit.j*side,Math.min((hit.j+1)*side-1,Math.round(startZ+j*step)));
-      add(a-left+(b-top)*width,1,depth,dose,ax,az);
-    }else for(let t=0;t<count;t++){
+      add(a-left+(b-top)*width,missing/kernel,depth,dose,ax,az);
+    }
+    for(let t=0;t<count;t++){
       const k=base+offsets[t];
-      if(cells[k])add(k,weights[t]/sum,depth,dose,ax,az);
+      if(!shares[t])continue;
+      const w=shares[t]*(cells[k]===bulk ? 1+extra : 1);
+      add(k,w/kernel,depth,dose,ax,az);
     }
   }
 }

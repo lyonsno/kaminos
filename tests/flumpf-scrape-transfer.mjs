@@ -5,6 +5,7 @@ import {BoxGeometry,Mesh} from '../lib/three.core.js';
 import {createFlumpf} from '../ash/support-patches.mjs';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
+import {exposed,skinDepth} from '../ash/floor-work.mjs';
 import {createFacetInspection} from '../ash/facet-response.mjs';
 
 function bed(poreFraction=0){
@@ -363,4 +364,76 @@ test('a zero-volume shoe move reports when it touches the floor history',async()
     assert.equal(event.removed+event.compacted+event.packets,0);
     assert.equal(Boolean(event.floorContact),touching);
   }
+});
+
+test('clearing a thin rubbed margin lifts its exposed work after a neighbouring delivery',()=>{
+  function replay(h,rub){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+    f.add('floor',.37,.31,h*f.pitch**2);
+    const first=rub ? sweep(f,sole(.0049,.006),[.3625,h,.29],[.3625,h,.33])
+      : sweep(f,sole(.0049,.0198),[.3625,.04,.31],[.3625,h,.31]);
+    assert.equal(first.removed+first.compacted,0);
+    const pad=sole(.0198,.0198);
+    f.add('floor',.33,.31,.04*f.pitch**2);
+    sweep(f,pad,[.33,.08,.31],[.33,0,.31]);
+    const before=texel(settled(f),.36125,.30875);
+    assert.ok(Math.abs(f.height('floor',.37,.31)-h)<1e-12);
+    assert.equal(f.settlement().slumpedVolume,0);
+    // The sole covers all contour samples. A complete cut reaches
+    // everything still visible, even when the optical cover exceeds h.
+    const mark=f.floorHistory.sample(.37,.31);
+    const visible=mark.surface.samples.reduce((sum,parts)=>{
+      assert.equal(parts.length,1);
+      return sum+exposed(parts[0].layers,mark.cover).work;
+    },0);
+    const cut=sweep(f,pad,[.37,.04,.31],[.37,0,.31]);
+    assert.equal(f.height('floor',.37,.31),0);
+    const work=f.parcels.reduce((sum,q)=>sum+q.volume*q.footprint.samples.reduce(
+      (v,a,k)=>v+(k%4===1 ? a : 0),0),0)/cut.removed;
+    const recovered=work*h*mark.surface.samples.length/skinDepth;
+    assert.ok(Math.abs(recovered-visible)<1e-5,'picked up '+recovered+' of '+visible);
+    return {before,work,removed:cut.removed,after:settled(f)};
+  }
+  for(const h of [.001,.0022,.01]){
+    const plain=replay(h,false),rubbed=replay(h,true);
+    assert.equal(plain.removed,rubbed.removed);
+    assert.ok(plain.before[0]>rubbed.before[0]);
+    assert.ok(rubbed.work>plain.work,'work at '+h+' m: '+[plain.work,rubbed.work]);
+    assert.ok(rubbed.after.some((v,k)=>v!==plain.after[k]));
+  }
+});
+
+test('trace ash beside a corner cannot take the work away from the next cut',()=>{
+  const source=bed();
+  source.floorHistory.record(.31,.31,.04,Math.SQRT1_2,Math.SQRT1_2,1);
+  sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
+  const p=source.parcels.find(p=>p.vx>0);
+  function replay(depth){
+    const f=createFlumpf({rail:null,floorHistory:true});
+    if(depth)f.add('floor',.29,.29,depth*f.pitch**2);
+    f.parcels.push({...p,x:.30000001,z:.30000001,y:.001,vx:.03,vz:0,vy:-.25});
+    assert.equal(f.advance(1/240),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const pixels=atlas(f);
+    let work=0,x=0,z=0;
+    for(let j=0;j<16;j++)for(let i=0;i<16;i++){
+      const u=.28+(i+.5)*.0025,v=.28+(j+.5)*.0025;
+      const w=255-texel(pixels,u,v)[0];
+      work+=w;x+=u*w;z+=v*w;
+    }
+    const cut=sweep(f,sole(.019,.019),[.31,.01,.31],[.31,0,.31]);
+    assert.ok(Math.abs(cut.removed-p.volume)<1e-14);
+    const pickup=c=>f.parcels.reduce((sum,q)=>sum+q.volume*q.footprint.samples.reduce(
+      (v,a,k)=>v+(k%4===c ? a : 0),0),0)/cut.removed;
+    return {x:x/work,z:z/work,dose:pickup(1),axis:pickup(3)};
+  }
+  const isolated=replay(0),dust=replay(1e-6),partial=replay(.006),deep=replay(.016);
+  const shift=q=>Math.hypot(q.x-isolated.x,q.z-isolated.z);
+  assert.ok(isolated.dose>0 && isolated.axis>0);
+  assert.ok(shift(dust)<.0001,'1 µm of dust shifted the mark '+shift(dust)+' m');
+  for(const c of ['dose','axis']){
+    assert.ok(Math.abs(dust[c]/isolated[c]-1)<.001);
+    assert.ok(dust[c]>partial[c] && partial[c]>deep[c]);
+  }
+  assert.ok(shift(dust)<shift(partial) && shift(partial)<shift(deep));
 });
