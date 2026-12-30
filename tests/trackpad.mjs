@@ -44,9 +44,9 @@ test('unknown, ambiguous or partial packets do not produce touches and a lift cl
   for(const [id,b] of [[2,data],[63,data],[68,data.subarray(0,-1)],[68,new Uint8Array(1751)]]) {
     assert.equal(scope.decodePad(id,b),null);
   }
-  const ambiguous = new Uint8Array(1751);
-  ambiguous.set(data);
-  assert.equal(scope.decodePad(68,ambiguous)?.contacts.length,2);
+  const padded = new Uint8Array(1751);
+  padded.set(data);
+  assert.equal(scope.decodePad(68,padded)?.contacts.length,2);
   data[22]=3;
   assert.equal(scope.decodePad(68,data),null);
   data[22]=2;
@@ -59,7 +59,7 @@ test('unknown, ambiguous or partial packets do not produce touches and a lift cl
 
 test('local traces round-trip bytes and timing, reject non-pad data, never import derived pressure',()=>{
   const frame={ms:41.75,id:68,bytes:packet()};
-  const trace=scope.exportTrace([frame],{productName:pad.productName});
+  const trace=scope.exportTrace([frame],{productName:pad.productName,ids:[63,68]});
   trace.frames[0].pressure=999;
   const copy=scope.importTrace(JSON.parse(JSON.stringify(trace)));
   assert.deepEqual(copy,[frame]);
@@ -124,4 +124,47 @@ test('an unsupported pressure reading preserves both positions and the other fin
   assert.deepEqual(decoded?.contacts.map(p=>[p.x,p.y,p.pressure,p.rawPressure]),[
     [-2000,1111,310,310],[500,75,null,-1],
   ]);
+});
+
+test('a padded hover cannot lock out the subsequent active layout',()=>{
+  const hover=new Uint8Array(1751);
+  Object.assign(hover,{21:1,22:1,38:4,39:2,43:1,45:16,55:64});
+  const active=new Uint8Array(1751);
+  Object.assign(active,{22:1,38:4,39:4,43:1,45:16,56:1,57:1,58:80,64:60});
+  const first=scope.decodePad(68,hover);
+  assert.equal(first,null);
+  const result=scope.decodePad(68,active,37);
+  assert.equal(result?.header,38);
+  assert.deepEqual(result?.contacts.map(p=>[p.x,p.y,p.pressure]),[[256,4096,60]]);
+  const ambiguous=active.slice();
+  Object.assign(ambiguous,{30:1,47:4,50:20,52:50,64:100,66:60});
+  assert.equal(scope.decodePad(68,ambiguous,38),null);
+  active[22]=17;
+  assert.equal(scope.decodePad(68,active),null);
+});
+
+test('lifting then touching down restarts just that finger, and report streams never share a trace',()=>{
+  let count=0;
+  function step(before,id,state,x,pressure) {
+    const data=packet();
+    const view=new DataView(data.buffer,data.byteOffset);
+    data[69]=state;
+    view.setInt16(72,x,true);
+    view.setInt16(94,pressure,true);
+    return scope.followContacts(before,scope.decodePad(id,data).contacts,()=>++count,10);
+  }
+  const a=step([],68,4,-5000,60);
+  const b=step(a,68,5,-5000,5);
+  const c=step(b,68,3,6900,240);
+  assert.deepEqual(b.map(p=>p.id),[1,2]);
+  assert.deepEqual(c.map(p=>p.id),[1,3]);
+  assert.deepEqual(step(c,117,4,6900,80).map(p=>p.id),[4,5]);
+});
+
+test('replay cannot invent an offered report or accept a missing declaration',()=>{
+  const frame={ms:0,id:68,bytes:packet()};
+  const trace=scope.exportTrace([frame],{productName:pad.productName,ids:[63]});
+  assert.throws(()=>scope.importTrace(trace),/report/i);
+  delete trace.device.ids;
+  assert.throws(()=>scope.importTrace(trace),/report/i);
 });

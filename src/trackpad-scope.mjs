@@ -43,6 +43,7 @@ function consume({ms,id,bytes}) {
   if (id===0x3f) return; // A separate status report can arrive between contact frames.
   const frame=decodePad(id,bytes,headers.get(id));
   if (frame) headers.set(id,frame.header);
+  else headers.delete(id);
   valid=!!frame;
   points=frame ? followContacts(points,frame.contacts,()=>++serial,ms-last) : [];
   last=ms;
@@ -163,7 +164,7 @@ function draw() {
   $('count').textContent=valid&&!stale ? count+(count===1 ? ' contact' : ' contacts') : '— contacts';
   $('rest').hidden=!!count;
   $('prompt').textContent=!index ? live ? 'Touch the pad' : 'Waiting for a trackpad'
-    : stale ? 'Input quiet' : valid ? 'Fingers lifted' : 'No contact map yet';
+    : stale ? 'Input quiet' : valid ? 'No active fingers' : 'Contact layout unresolved';
   $('hint').textContent=!index ? live ? 'Waiting for the first report' : 'Connect above or open a saved trace'
     : stale ? 'Last positions hidden' : valid ? 'No active contacts in this frame' : 'Inspect the raw reports below';
   $('last').textContent=index ? (live ? 'Capture' : 'Frame')+' · '+(clock/1000).toFixed(2)+' s' : 'No samples';
@@ -172,9 +173,9 @@ function draw() {
   $('source').textContent=valid&&!stale ? 'Candidate layout' : index ? 'No current sample' : 'No data';
   $('empty').hidden=!!count;
   $('total').textContent=index.toLocaleString()+(live || !index ? ' received' : ' / '+frames.length.toLocaleString());
-  $('device').textContent=metadata ? metadata.productName+' · '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
+  $('device').textContent=metadata ? String(metadata.productName || 'Recorded device')+' · Offered '+metadata.ids.map(hex).join(' / ') : 'WebHID · No device selected';
   $('packets').textContent=Array.from(counts,([id,r])=>
-    hex(id)+' · '+r.n.toLocaleString()+' reports · '+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
+    hex(id)+' · '+r.n.toLocaleString()+(r.n===1 ? ' report · ' : ' reports · ')+r.bytes.length+' B'+(headers.has(id) ? ' · offset '+headers.get(id) : ' · raw')).join('\n');
   $('details').hidden=!index;
   showBytes();
   rows(visible);
@@ -320,8 +321,7 @@ $('file').onchange=async()=>{
   try {
     const trace=JSON.parse(await file.text());
     const imported=importTrace(trace);
-    const ids=[...new Set(imported.map(f=>f.id))];
-    metadata={...trace.device,productName:String(trace.device?.productName || 'Recorded device'),ids};
+    metadata=trace.device;
     frames=imported;
     replay();
   } catch (e) {

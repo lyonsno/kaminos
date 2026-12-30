@@ -42,12 +42,13 @@ export async function openPad(hid, focused, onSelected = () => {}) {
 // tp_header, tp_finger and magicmouse_raw_event_mtp. 38 bytes before contacts,
 // or an 8-byte mouse prefix as on SPI. WebHID separates out the report ID.
 // Depending on transport the ID may belong to that prefix or an outer wrapper.
-function readFrame(bytes, header, known) {
+function readFrame(bytes, header) {
   const size = bytes.byteLength;
   if (size < header || ((size-header)%30 !== 0 && size !== 1751)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, size);
   const n = bytes[header-16];
-  if (header + 30*n > size) return null;
+  // MAX_CONTACTS in Asahi's driver. Keep unrecognized packets for replay.
+  if (n>16 || header + 30*n > size) return null;
   const contacts = [];
   for (let i=0; i<n; i++) {
     const start = header + 30*i;
@@ -60,17 +61,25 @@ function readFrame(bytes, header, known) {
         minor<0) return null;
     // Force can be unsupported even when the same record locates a finger.
     const pressure=rawPressure<0 ? null : rawPressure;
-    contacts.push({tag:bytes[start],x,y,major,minor,pressure,rawPressure,angle:value(16),palm:bytes[start+2]===7});
+    contacts.push({tag:bytes[start],state,x,y,major,minor,pressure,rawPressure,angle:value(16),palm:bytes[start+2]===7});
   }
-  // Idle frames alone can't identify the layout.
-  return contacts.length || known ? {header,contacts} : null;
+  return {header,contacts,slots:n};
 }
 
 export function decodePad(id, bytes, knownHeader) {
   if (id!==0x44 && id!==0x75) return null;
-  const headers = knownHeader ? [knownHeader] : [38,37,45,46];
-  const candidates = headers.map(h=>readFrame(bytes,h,!!knownHeader)).filter(Boolean);
-  return candidates.length===1 ? candidates[0] : null;
+  // Padded packets can fit several offsets. Recheck on every report, including
+  // hover records. Only use history for a lift after an unambiguous contact.
+  const candidates = [38,37,45,46].map(h=>readFrame(bytes,h)).filter(Boolean);
+  const occupied = candidates.filter(f=>f.slots>0);
+  if (occupied.length>1) return null;
+  const frame = occupied[0] ?? candidates.find(f=>f.header===knownHeader);
+  if (!frame || (!frame.contacts.length && frame.header!==knownHeader)) return null;
+  for (const point of frame.contacts) {
+    point.reportId=id;
+    point.header=frame.header;
+  }
+  return frame;
 }
 
 // Prefer a unique contact separator. If the firmware repeats tags, fall back
@@ -81,6 +90,9 @@ export function followContacts(previous, points, nextId, elapsed=0) {
   const useTags=hasTags(previous) && hasTags(points);
   const pairs = [];
   for (const p of previous) for (const q of points) {
+    // State 5 ends a press, state 3 starts a new one. Neither contact tags
+    // nor proximity establish continuity across a report source change.
+    if (p.state===5 || q.state===3 || p.reportId!==q.reportId || p.header!==q.header) continue;
     if (p.palm===q.palm && (!useTags || p.tag===q.tag)) pairs.push({p,q,d:Math.hypot(p.x-q.x,p.y-q.y)});
   }
   const used=new Set(), matches=new Map();
@@ -102,11 +114,14 @@ export function exportTrace(frames, device) {
 export function importTrace(trace) {
   if (trace?.type!==traceType || !Array.isArray(trace.frames) || !trace.frames.length)
     throw new Error('Choose a trackpad trace with recorded input.');
+  const ids=trace.device?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.some(id=>!allowedIds.includes(id)))
+    throw new Error('Missing or invalid device report IDs.');
   let previous=0;
   return trace.frames.map(({ms,id,data})=>{
-    if (!Number.isFinite(ms) || ms<previous || !allowedIds.includes(id) ||
+    if (!Number.isFinite(ms) || ms<previous || !ids.includes(id) ||
         typeof data!=='string' || !data.length || data.length%2 || /[^a-f0-9]/i.test(data))
-      throw new Error('Invalid timing or touchpad packet.');
+      throw new Error('Invalid timing, packet or undeclared report ID.');
     previous=ms;
     const bytes = new Uint8Array(data.length/2);
     for (let i=0; i<bytes.length; i++) bytes[i]=Number.parseInt(data.slice(2*i,2*i+2),16);
