@@ -357,6 +357,68 @@ test('translating the whole narrow cut moves its bank within the bulk pitch',()=
   assert.ok(Math.abs(b-a-.01)<.0025 && Math.abs(c-b-.01)<.0025,'centres '+[a,b,c]);
 });
 
+test('clipping a rub to an isolated landing preserves each probe’s work and axis',()=>{
+  for(const prior of [.305,.315,true])for(const [x,z] of [
+    [.35,.300001],[.35,.31],[.35,.319999],[.340001,.300001],[.359999,.319999],
+  ]){
+    const p=lift(prior),f=createFlumpf({rail:null,floorHistory:true}),dt=1/30;
+    const {samples,x:u,z:v}=p.footprint;
+    // Count the incoming optical dose before saturation and take out
+    // the rubbing earned on this flight. A mask cannot change either.
+    const dx=x-u,dz=z-v,speed=Math.hypot(p.vx,p.vz)/.09;
+    const incoming=[1,speed,speed*(dx*dx-dz*dz)/(dx*dx+dz*dz),speed*2*dx*dz/(dx*dx+dz*dz)];
+    for(let k=0;k<samples.length;k++)if(k%4)incoming[k%4]+=samples[k];
+    assert.ok(incoming[1]>speed);
+    const received=[0,0,0,0],{settle}=f.floorHistory;
+    f.floorHistory.settle=(cx,cz,h,parts,...rest)=>{
+      assert.ok(Math.abs(cx-.35)<1e-9 && Math.abs(cz-.31)<1e-9);
+      for(let i=0;i<parts.length;i++)received[i%4]+=parts[i];
+      settle(cx,cz,h,parts,...rest);
+    };
+    f.parcels.push({...p,x:x-p.vx*dt,z:z-p.vz*dt,y:.001,vy:-.25});
+    assert.equal(f.advance(dt),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    for(let i=0;i<4;i++){
+      const amount=received[i]*.0025**2*(i ? .012 : 1)/p.volume;
+      assert.ok(Math.abs(amount-incoming[i])<1e-7,
+        'prior '+prior+' at '+[x,z]+' channel '+i+': '+amount+' expected '+incoming[i]);
+    }
+  }
+});
+
+test('a corner landing can raise a cell while all its optical cover falls next door',()=>{
+  function replay(neighbour){
+    const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25}),area=f.pitch**2;
+    f.add('floor',.32,.32,.021*f.tileSize**2,0);
+    f.add('floor',.29,.31,.019*area);
+    f.add('floor',.31,.29,.019*area);
+    f.add('floor',.33,.29,neighbour*area);
+    const pad=sole(.018,.011),tip=sole(.004,.004);
+    for(let i=0;i<5;i++)sweep(f,pad,[.31,.021,.306],[.31,.021,.314]);
+    const press=y=>sweep(f,tip,[.3025,.08,.3025],[.3025,y,.3025]);
+    press(.019);
+    const before=texel(atlas(f),.31125,.31125);
+    assert.ok(before[0]<255);
+    // These two feet release a corner packet and a second packet whose
+    // landing frame depends on the height of the adjacent patch.
+    const feet=new Mesh(new BoxGeometry(.004,.02,.004).translate(-.0275,.048,.0075));
+    feet.add(new Mesh(new BoxGeometry(.004,.02,.004).translate(-.0075,.010,-.0125)));
+    sweep(f,bakeUnderside(feet),[.309,.001,.31],[.31,.001,.31]);
+    const after=texel(settled(f),.31125,.31125);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const mark=f.floorHistory.sample(.31,.31);
+    assert.ok(mark.height>.021);
+    const contact=press(.01974);
+    return {before,after,top:mark.top,height:mark.height,strength:mark.strength,
+      touches:contact.floorContact,compacted:contact.compacted};
+  }
+  const early=replay(.010),together=replay(.009);
+  assert.deepEqual(early,together);
+  assert.deepEqual(early.after,early.before);
+  assert.equal(early.top,early.height);
+  assert.ok(early.touches && early.compacted>0);
+});
+
 test('a corner cut landing by an isolated corner stays on its supporting ash',()=>{
   const source=bed(),f=createFlumpf({rail:null,floorHistory:true});
   sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
