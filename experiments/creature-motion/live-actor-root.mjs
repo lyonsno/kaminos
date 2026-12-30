@@ -32,8 +32,12 @@ export function createLiveActorRoot({THREE,placement,getGuide=()=>null}) {
   assign(placement,authored.matrix.clone().multiply(translation(offset)));guide();placement.updateMatrixWorld(true);presented=placement.matrix.clone();
   return translation(offset.clone().negate()).multiply(actor).toArray();
  }
- const poseMatrix=pose=>new THREE.Matrix4().compose(new THREE.Vector3().fromArray(pose.position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...pose.rotation)),new THREE.Vector3().fromArray(pose.scale));
- const poseOf=matrix=>{const root=new THREE.Group();assign(root,matrix);return {position:root.position.toArray(),rotation:[root.rotation.x,root.rotation.y,root.rotation.z],scale:root.scale.toArray()};};
- const history={capture:pose=>poseOf(poseMatrix(pose).multiply(translation(offset.clone().negate()))),restore:pose=>poseOf(poseMatrix(pose).multiply(translation(offset)))};
+ // Right-multiplying by the pelvis translation changes only position.
+ // Preserve the exact angles and scale, including near a quarter turn.
+ function shifted(pose,sign){
+  const delta=offset.clone().multiplyScalar(sign).multiply(new THREE.Vector3(...pose.scale)).applyEuler(new THREE.Euler(...pose.rotation));
+  return {...pose,position:new THREE.Vector3(...pose.position).add(delta).toArray()};
+ }
+ const history={capture:pose=>shifted(pose,-1),restore:pose=>shifted(pose,1)};
  return {apply,capture,rollback,sync,guide,history,read(){sync();return {position:authored.position.toArray(),quaternion:authored.quaternion.toArray(),scale:authored.scale.toArray()};}};
 }

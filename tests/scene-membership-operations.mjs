@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createWorkingScene} from '../src/working-scene.mjs';
-import {Group} from '../lib/three.core.js';
+import {registerSceneObjectPoseHistory,scenePlacementHistory} from '../src/scene-object-pose-history.mjs';
+import {Group,Vector3} from '../lib/three.core.js';
 import {checkedGroupEdit,identityGroupPose,moveGroupMembers} from '../src/scene-group.mjs';
 import {applySceneObjectTransformState,sceneObjectTransformState} from '../src/scene-object-state.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
@@ -166,7 +167,7 @@ function pairPlacement(scene,edits){
 }
 
 test('An accepted successor keeps its group slot through grouping, selection and movement history',()=>{
-  const {scene,edits,operations,add}=fixture();
+  const {scene,edits,operations,add,messages}=fixture();
   const actor=placedMember(add,'actor',0),cube=placedMember(add,'cube',2);
   const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
   edits.register('@scene-groups',{read:()=>({groups:scene.groups}),check:v=>v,write:v=>scene.setGroups(v.groups)});
@@ -179,6 +180,7 @@ test('An accepted successor keeps its group slot through grouping, selection and
   assert.ok(operations.removeOwned({id:'actor',root:actor.object}));
   assert.deepEqual(scene.groups[0].objectIds,['next','cube']);
   assert.equal(next.object.userData.kaminosSceneObject.groupId,'pair');
+  assert.match(messages.at(-1),/Updated.*next/);
   assert.ok(edits.undo());assert.equal(cube.object.position.x,2);
   assert.equal(next.object.position.x,7);
   assert.ok(edits.redo());assert.equal(next.object.position.x,8);
@@ -218,8 +220,79 @@ test('An incoming placement follows earlier moves on either side of the current 
   }
 });
 
+for(const mixed of [false,true])for(const pending of [false,true]){
+  test(`Group ${pending?'redo':'undo'} uses authored placement after a seek (${mixed?'mixed':'direct'})`,()=>{
+    const {scene,edits,operations,add}=fixture({poses:{
+      history:scenePlacementHistory(id=>scene.find(id)?.object),
+    }});
+    const actor=placedMember(add,'actor',0);
+    placedMember(add,'cube',2);
+    scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+    const group=pairPlacement(scene,edits);
+    const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+    selection.set(['@group:pair']);
+    const move=x=>edits.apply('@group:pair',{position:[x,0,0]});
+    if(mixed){
+      const transform=createSelectionTransformTarget({edits,selection:()=>scene.selection,groups:()=>scene.groups,
+        preferences:()=>({pivot:'median',orientation:'world'}),check:(_,v)=>checkedGroupEdit(v),
+        read:group.read,write:(_,v)=>group.write(v)});
+      transform.apply({position:[2,0,0]});
+    }else move(2);
+    if(pending)edits.undo();
+    const next=placedMember(add,'next',8);
+    let offset=1;
+    const shift=(pose,dz)=>({...pose,position:[pose.position[0],pose.position[1],pose.position[2]+dz]});
+    next.object.isObject3D=true;
+    registerSceneObjectPoseHistory(next.object,{capture:p=>shift(p,-offset),restore:p=>shift(p,offset)});
+    next.object.position.z=offset;
+    selection.replace('actor','next');
+    operations.removeOwned({id:'actor',root:actor.object});
+    next.object.position.z=++offset;
+    const step=pending?'redo':'undo',back=pending?'undo':'redo';
+    assert.ok(edits[step]());
+    assert.deepEqual(next.object.position.toArray(),[pending?10:6,0,offset]);
+    assert.ok(edits[back]());
+    assert.deepEqual(next.object.position.toArray(),[8,0,offset]);
+    move(3);
+    next.object.position.z=++offset;
+    assert.ok(edits.undo());
+    assert.deepEqual(next.object.position.toArray(),[8,0,offset]);
+  });
+}
+
+for(const pending of [false,true])test(`A near-quarter turn follows the new orientation on ${pending?'redo':'undo'}`,()=>{
+  const skipped=[];
+  const {scene,edits,operations,add}=fixture({poses:{settled:event=>{
+    if(event.operation!=='commit')skipped.push(...(event.after.skippedStretchIds??[]));
+  }}});
+  const actor=placedMember(add,'actor',0);
+  placedMember(add,'cube',2);
+  scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
+  pairPlacement(scene,edits);
+  const selection=createSelectionHistory({scene,edits,write:v=>scene.select(v.ids,v.activeId)});
+  edits.apply('@group:pair',{rotation:[0,Math.PI/2,0]});
+  if(pending)edits.undo();
+  const next=placedMember(add,'next',8);
+  const sign=pending?1:-1,angle=sign*Math.PI/18000;
+  next.object.rotation.y=angle;
+  selection.replace('actor','next');
+  operations.removeOwned({id:'actor',root:actor.object});
+  const {position,rotation}=next.object;
+  const direction=()=>new Vector3(1,0,0).applyEuler(rotation);
+  assert.ok(edits[pending?'redo':'undo']());
+  assert.ok(position.distanceTo(new Vector3(0,0,-8*sign))<1e-9);
+  assert.ok(direction().distanceTo(new Vector3(1,0,0).applyAxisAngle(new Vector3(0,1,0),angle+sign*Math.PI/2))<1e-9);
+  assert.deepEqual(skipped,[]);
+  assert.ok(edits[pending?'undo':'redo']());
+  assert.deepEqual(position.toArray(),[8,0,0]);
+  assert.ok(Math.abs(rotation.y-angle)<1e-9);
+});
+
 test('Older group turns use the new location and keep a placement that cannot take an old stretch',()=>{
-  const {scene,edits,operations,add}=fixture();
+  const skipped=[];
+  const {scene,edits,operations,add}=fixture({poses:{settled:event=>{
+    if(event.operation!=='commit')skipped.push(event.after.skippedStretchIds??[]);
+  }}});
   const actor=placedMember(add,'actor',0),cube=placedMember(add,'cube',2);
   scene.setGroups([{id:'pair',objectIds:['actor','cube']}]);
   pairPlacement(scene,edits);
@@ -240,6 +313,12 @@ test('Older group turns use the new location and keep a placement that cannot ta
   assert.ok(edits.redo());assert.equal(cube.object.position.x,4);
   assert.ok(edits.redo());
   assert.equal(position.x,8);assert.equal(rotation.z,Math.PI/4);
+  assert.deepEqual(skipped,[[],['next'],['next'],[]]);
+  placedMember(add,'aligned',8).object.rotation.z=Math.PI/2;
+  selection.replace('next','aligned');
+  assert.ok(operations.removeOwned({id:'next',root:next.object}));
+  assert.ok(edits.undo());assert.ok(edits.undo());
+  assert.deepEqual(skipped.slice(-2),[[],[]]);
 });
 
 test('Undoing removal of a companion restores the group order around the replacement',async()=>{
