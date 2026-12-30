@@ -146,6 +146,33 @@ function outlinerFixture(ids){
  return {list,scene,put,commands,projection,ctx,mount,errors};
 }
 
+for(const timing of ['outgoing','focused'])test('a transform field keeps its displayed document and target when '+timing,async()=>{
+ const {scene,commands,projection,ctx,mount,errors}=outlinerFixture(['mesh']);
+ scene.select(['mesh']);
+ const input=Object.assign(domNode(),{dataset:{transformField:'position.x'}});
+ const document={getElementById:id=>id.startsWith('transform-inspector-')?domNode():null,querySelectorAll:()=>[input]};
+ const read=()=>({...projection(),objects:scene.objects.map(({id,type,object})=>({id,type,transform:{position:object.position.toArray()}}))});
+ let ui=read();
+ const editor=mount((op,input)=>{
+  const output=commands[op](input,ctx);ui=read();
+  return {completion:Promise.resolve({output})};
+ },{document,readUi:()=>ui});
+ const change=async x=>{input.value=String(x);input.dispatchEvent(new Event('change'));await new Promise(resolve=>setImmediate(resolve));};
+ try{
+  editor.render(ui);assert.equal(input.value,'0');assert.equal(input.disabled,false);
+  document.activeElement=input;
+  scene.invalidateArrivals();const object=new THREE.Object3D();object.position.x=-2;
+  scene.put({id:'mesh',type:'glb',object});scene.select(['mesh']);
+  if(timing==='focused'){ui=read();editor.render(ui);}
+  await change(-9);
+  assert.equal(object.position.x,-2);assert.equal(projection().history.undoCount,0);
+  assert.match(errors[0],/scene was replaced/);
+  document.activeElement=null;ui=read();editor.render(ui);
+  assert.equal(input.value,'-2');await change(-3);
+  assert.equal(object.position.x,-3);assert.equal(projection().history.undoCount,1);
+ }finally{editor.dispose();}
+});
+
 test('Shift-clicking a nonactive outliner member preserves the active target',async()=>{
  const {list,scene,commands,projection,ctx,mount,errors}=outlinerFixture(['a','b','c']);
  scene.select(['a','b','c'],'a');

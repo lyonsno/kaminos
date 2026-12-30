@@ -7015,7 +7015,10 @@ function renderSceneObjectList() {
     renderSceneObjectList();
     list.querySelector(`[data-outline-toggle="${CSS.escape(key)}"]`)?.focus();
   }));
-  bindSceneHierarchyRows(list,{selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,selectField:window.selectSceneField,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
+  bindSceneHierarchyRows(list,{scene:workingScene,onStale:()=>{
+    sceneSelectionHistory?.refuse();
+    setInfo('Scene changed · select an object in the current scene before editing');
+  },selectObject:window.selectSceneObject,selectGroup:window.selectSceneGroup,selectField:window.selectSceneField,renameObject:renameSceneObject,renameGroup:renameSceneGroup});
   list.querySelectorAll('[data-scene-object-remove-id]').forEach(button => {
     button.addEventListener('click', event => {
       event.stopPropagation();
@@ -11405,7 +11408,7 @@ async function initScene() {
     camera,
     controls,
     gizmo: transformControls,
-    selected: () => selectedPlacementEntry()?.id || null,
+    selected: () => sceneSelectionHistory?.refused ? null : selectedPlacementEntry()?.id || null,
     prepare:()=>{if(!sceneComponents?.ownsTransforms()&&workingScene.selection.ids.length&&!workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))selectionTransforms?.prepare();},
     overlaysVisible:()=>viewportDisplay.overlays&&!selectionCaptureSuspended,
     viewReference:id=>{const state=sceneCameras?.state();return state?.mode==='camera'&&id===state.activeId?{point:controls.target.toArray(),screen:[state.frame.x+state.frame.width/2,state.frame.y+state.frame.height/2]}:null;},
@@ -24869,7 +24872,9 @@ function duplicateSceneGroup(id,options={}) {
   assertSceneConstructionAvailable();
   return sceneMembershipBatch.duplicateGroup(id,{...options,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
-function duplicateSceneSelection(id,options={}){if(workingScene.selection.ids.length>1||assemblyEditing?.scope())return duplicateSelectedSceneObjects(options);return workingScene.groups.some(g=>g.id===id)?duplicateSceneGroup(id,{interactive:options.interactive===true}):duplicateSceneObject(id,{interactive:options.interactive===true});}
+function duplicateSceneSelection(id,options={}){
+  sceneSelectionHistory?.assertTarget();
+  if(workingScene.selection.ids.length>1||assemblyEditing?.scope())return duplicateSelectedSceneObjects(options);return workingScene.groups.some(g=>g.id===id)?duplicateSceneGroup(id,{interactive:options.interactive===true}):duplicateSceneObject(id,{interactive:options.interactive===true});}
 
 async function importSceneMesh(file,{generation:origin=null,label=null,assetOrigin=null,bytes:preparedBytes=null,telemetryOp=null}={}) {
   assertSceneConstructionAvailable();if(!file?.name?.toLowerCase().endsWith('.glb'))throw Error('Choose a binary GLB mesh');
@@ -25383,8 +25388,8 @@ function installSceneConstruction() {
   scenePlacementTools.addHistoryScope(sceneRepetitionInspector.panel);
   document.getElementById('object-parent').onchange=e=>{try{attachSceneObject(workingScene.activeObjectId,e.target.value||null);}catch(error){setInfo(error.message);}};
   document.getElementById('object-duplicate').onclick=()=>{try{duplicateSceneSelection(workingScene.activeObjectId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
-  document.getElementById('group-duplicate').onclick=()=>{try{duplicateSceneGroup(workingScene.activeGroupId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
-  document.getElementById('object-ungroup').onclick=()=>{try{window.kaminosSceneAuthoring.ungroup(workingScene.activeGroupId);}catch(error){setInfo(error.message);}};
+  document.getElementById('group-duplicate').onclick=()=>{try{sceneSelectionHistory?.assertTarget();duplicateSceneGroup(workingScene.activeGroupId,{interactive:true});document.activeElement?.blur?.();}catch(error){setInfo(error.message);}};
+  document.getElementById('object-ungroup').onclick=()=>{try{sceneSelectionHistory?.assertTarget();window.kaminosSceneAuthoring.ungroup(workingScene.activeGroupId);}catch(error){setInfo(error.message);}};
   edits.subscribe(syncSceneDataInspector);
   document.addEventListener('keydown',event=>{
     if(!polyEdit?.active()&&event.shiftKey&&event.key.toLowerCase()==='d'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.target.closest?.('input,textarea,select,[contenteditable=true]')){
@@ -25535,7 +25540,7 @@ function setupSelectionTransforms(){
   sceneMembershipBatch.attachHistory(scenePlacementTools.edits);
   window.kaminosSelection={duplicate:duplicateSelectedSceneObjects,remove:removeSelectedSceneObjects,group:groupSelectedObjects,ungroup:ungroupSelectedObjects,read:readSceneSelection,
     set:(ids,activeId)=>sceneSelectionHistory.set(ids,activeId),all:()=>assemblyEditing?.scope()?sceneSelectionHistory.set(assemblyEditing.scope().objectIds):sceneSelectionHistory.set([...workingScene.groups.filter(g=>isSceneItemVisible('@group:'+g.id)).map(g=>'@group:'+g.id),...workingScene.objects.filter(o=>isSceneItemVisible(o.id)).map(o=>o.id)]),clear:()=>sceneSelectionHistory.set([],null),
-    transform:patch=>{if(workingScene.selection.ids.length===1&&workingScene.activeFieldId==='water-field')return scenePlacementTools.edits.apply('@water-domain',patch,'Transform water volume');if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Transform simulation volumes individually');return selectionTransforms.apply(patch);},settings:patch=>{scenePlacementTools.finish(false);const next={...transformPreferences,...patch};selectionFrame({test:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}},'test',next);transformPreferences=next;if(workingScene.selection.ids.length)setSceneSelection(workingScene.selection.ids,workingScene.selection.activeId);return {...next};}};
+    transform:patch=>{sceneSelectionHistory.assertTarget();if(workingScene.selection.ids.length===1&&workingScene.activeFieldId==='water-field')return scenePlacementTools.edits.apply('@water-domain',patch,'Transform water volume');if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Transform simulation volumes individually');return selectionTransforms.apply(patch);},settings:patch=>{scenePlacementTools.finish(false);const next={...transformPreferences,...patch};selectionFrame({test:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}},'test',next);transformPreferences=next;if(workingScene.selection.ids.length)setSceneSelection(workingScene.selection.ids,workingScene.selection.activeId);return {...next};}};
 }
 
 function createPageSceneMembershipBatch(){
@@ -25581,6 +25586,7 @@ function detachSelectionMember(id){
 
 async function writeSelectionMembership(raw){return sceneMembershipBatch.write(raw);}
 function removeSelectedSceneObjects(){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const ids=sceneSelectionMembers();
   const removed=sceneMembershipBatch.remove(ids);
@@ -25673,16 +25679,19 @@ async function originToPolySelection(){
   return {id:newId,point,offset:moved.offset,shift};
 }
 function duplicateSelectedSceneObjects({interactive=false}={}){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   assertSceneConstructionAvailable();const roots=selectedRootIds(),members=sceneSelectionMembers(roots);
   if(roots.length===1&&!assemblyEditing?.scope()&&!roots[0].startsWith('@group:'))return [duplicateSceneObject(roots[0],{interactive})];
   return sceneMembershipBatch.duplicateSelection(roots,members,{interactive,scope:assemblyEditing?.scope()?.id,start:(mode,complete)=>scenePlacementTools.start(mode,complete)});
 }
 function groupSelectedObjects(label='Group'){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   const ids=sceneSelectionMembers();if(!ids.length)throw Error('Choose objects to group');setSceneSelection(ids,ids.at(-1));return groupSceneObjects(ids,label);
 }
 function ungroupSelectedObjects(){
+  sceneSelectionHistory?.assertTarget();
   if(workingScene.selection.ids.some(id=>id==='flame-field'||id==='water-field'))throw Error('Select scene objects without simulation volumes for this operation');
   const ids=sceneSelectionMembers();setSceneSelection(ids,ids.at(-1));
   editSceneGroups(groups=>{for(const group of groups)group.objectIds=group.objectIds.filter(id=>!ids.includes(id));groups.splice(0,groups.length,...groups.filter(g=>g.objectIds.length));},'Unparent selected');

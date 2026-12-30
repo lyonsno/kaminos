@@ -40,7 +40,7 @@ test('immediate selection Duplicate keeps a single light in its group across Und
  const {context:c,state,edits,add}=fixture();
  add('other');state.select(['lamp'],'lamp');
  Object.assign(c,{
-  duplicateSceneRecord,placeSceneDuplicate,assemblyEditing:null,
+  duplicateSceneRecord,placeSceneDuplicate,assemblyEditing:null,sceneSelectionHistory:null,
   FLAME_EMITTER_TYPE:'flame-emitter',LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',ASH_SOURCE_TYPE:'ash-source',PROCEDURAL_MESH_TYPE:'procedural-mesh',CAMERA_TYPE:'camera',
   selectedRootIds:()=>state.selection.ids,sceneSelectionMembers:ids=>ids,
   sceneObjectDisplayLabel:entry=>entry.label,setActiveSceneObject:id=>state.select([id],id),

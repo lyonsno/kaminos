@@ -11,6 +11,7 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
  const list=document.getElementById('scene-object-list'),empty=document.getElementById('scene-object-empty');
  const inspector=document.getElementById('transform-inspector'),fields=document.getElementById('transform-inspector-fields'),none=document.getElementById('transform-inspector-empty');
  const inputs=[...document.querySelectorAll('[data-transform-field]')],collapsed=new Set(),stops=[];
+ const displayedFields=new WeakMap();
  const particleQualityHost=document.getElementById('selected-flame-fields')?document.createElement('div'):null;
  let closed=false,pending=0,gesturePending=0,materialInspector=null,fireInspector=null;const historyListeners=new Set();
  let pendingPose=null,barrier=null,pendingView=null,sceneGeneration=0;
@@ -223,7 +224,15 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   const trigger=document.getElementById('scene-add-menu-trigger');
   if(trigger)trigger.disabled=!ui?.history||editingBusy;
   for(const listener of historyListeners)listener();
-  for(const input of inputs){input.disabled=!selected||editingBusy;const [group,axis]=input.dataset.transformField.split('.');const value=selected?.transform?.[group]?.[{x:0,y:1,z:2}[axis]];if(document.activeElement!==input)input.value=value===undefined?'':String(group==='rotation'?value*180/Math.PI:value);}
+  for(const input of inputs){
+   input.disabled=!selected||editingBusy||!targetAvailable(lastChoice);
+   // A focused input still shows the value the user started editing.
+   if(document.activeElement===input)continue;
+   const [group,axis]=input.dataset.transformField.split('.');
+   const value=selected?.transform?.[group]?.[{x:0,y:1,z:2}[axis]];
+   input.value=value===undefined?'':String(group==='rotation'?value*180/Math.PI:value);
+   displayedFields.set(input,{id:selected?.id,sceneGeneration:ui?.sceneGeneration??null});
+  }
   const materialRoot=document.getElementById('authoring-material-properties');
   if(materialRoot&&!materialInspector)materialInspector=createSceneWorkerMaterialInspector({document,root:materialRoot,readUi,call,busy:()=>pending>0,report});
   materialInspector?.render();
@@ -231,7 +240,15 @@ export function mountSceneWorkerEditor({document,window,page,readCamera,readUi,r
   if(fireRoot&&fireSection&&!fireInspector)fireInspector=createSceneWorkerFireInspector({document,root:fireRoot,section:fireSection,particleQualityHost,readUi,call,available:()=>page.read?.().initialized??true,busy:()=>pending+gesturePending>0||!!readUi()?.history?.active||!!readUi()?.history?.replaying,report});
   fireInspector?.render();
  }
- for(const input of inputs)listen(input,'change',()=>{const id=readUi()?.selection?.activeId,value=input.value.trim()?Number(input.value):NaN;if(!id||!Number.isFinite(value)){report('Enter a finite transform value');return;}void run(()=>call('scene.transformComponent',{id,field:input.dataset.transformField,value:input.dataset.transformField.startsWith('rotation.')?value*Math.PI/180:value}));});
+ for(const input of inputs){
+  listen(input,'blur',()=>render(readUi()));
+  listen(input,'change',()=>{
+   const target=displayedFields.get(input),field=input.dataset.transformField,value=input.value.trim()?Number(input.value):NaN;
+   if(!target?.id||!targetAvailable(lastChoice)){report('Select an object before editing');return;}
+   if(!Number.isFinite(value)){report('Enter a finite transform value');return;}
+   void run(()=>call('scene.transformComponent',{...target,field,value:field.startsWith('rotation.')?value*Math.PI/180:value}));
+  });
+ }
  async function save({result=false,saveAs=false,promptName=false,name=null}={}){
   try{
    const intent=await call('scene.beginSave');

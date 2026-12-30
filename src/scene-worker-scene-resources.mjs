@@ -291,12 +291,16 @@ export function createSceneWorkerSceneResources(context){
      surfaceLighting:{registerProxyRoot:registerLightingProxy},
      onRungLoaded:(_owner,root)=>{materials.sync();void prepareNavigationGeometry(root);},onRepresentationChanged:()=>materials.sync(),onRepresentationReleased:(_root,representation)=>materials.releaseObject(representation),canDisplayRung:(...args)=>materials.canDisplay(...args)});
     materials=createSceneMaterials({sourceMaterial:sceneRadianceSourceMaterial,materialChain:sceneRadianceMaterialChain,entries:()=>[...workingScene.objects,...workingScene.suspendedObjects()],retainedEntries:()=>workingScene.retainedObjects(),definitions:sceneMaterialPrograms,representations:entry=>beautyLods.materialRoots(entry.object)});
+    const retireScene=async()=>{
+     await queue()?.onSubmittedWorkDone();
+     await domains.replacement?.context?.retire?.();
+    };
     authored=createAuthoredSceneRuntime({scene,workingScene,readers:{transform:sceneObjectTransformState,materials:object=>materials.withSource(object,()=>getMaterialStateForObject(object)),...domains.recordReaders},
      roots:{...domains.roots,prepare(entry){if(entry.giProxy){const task=entry.giProxy.enabled?giProxies.select(entry.object,entry.giProxy.selection):giProxies.disable(entry.object,{retainLevels:true});Promise.resolve(task).catch(()=>{});}domains.roots?.prepare?.(entry);},restore(entry,record){restoreAuthoredSceneRecord(entry,record,{transform:applySceneObjectTransformState,materials:applyMaterialStateToObject,...domains.restoreOperations});domains.roots?.restore?.(entry,record);materials.sync();},dispose(root){domains.roots?.dispose?.(root);disposeRoot(root);}},
      membership:{...domains.membership,
       prepareRecord:record=>prepareMesh(record),
       prepareMutation:run=>authoring.prepare(run),commitMutation:run=>authoring.commit(run)},
-     replacement:{...domains.replacement,context:{...domains.replacement?.context,retire:async()=>{await queue()?.onSubmittedWorkDone();await domains.replacement?.context?.retire?.();}}},
+     replacement:{...domains.replacement,context:{...domains.replacement?.context,retire:retireScene}},
      assertRecordSupported(record,loaders){if(record.type==='glb')return;
       if(ordinaryObjectType(record.type)){
        if(record.surface?.fieldBinding)throw Error('Flame-bound surface response requires the standard editor');
@@ -346,16 +350,19 @@ export function createSceneWorkerSceneResources(context){
     let outgoingLightingFailure;
     document=createSceneDocumentApplication({runtime:authored,assertSupported:assertOrdinarySupport,
      async prepareDocument(data,plan,meta){await materials.prepare(plan.materialLibrary??{recipes:[],bindings:[]});await domains.document.prepareDocument(data,plan,meta);},
-     async beforeReplace(data,plan,meta){
+     beforeReplace(data,plan,meta){
       startupPhase?.('Loading scene objects');
-      await domains.document.beforeReplace(data,plan,meta);
-      current(meta.context);
-      // Keep the outgoing history and settings until preparation succeeds.
-      applySettings(data,meta.context);authoring?.clear();
-      // Domain disposal waits for the old receiver's work to settle. A
-      // failed exclusive preparation still owns a hold independently of it.
-      const state=lightingPreparation.state();
-      outgoingLightingFailure=state.held&&state.error?state.revision:null;
+      // Switching domains can retire live fire and water. Wait for the
+      // old drawing before touching either, and preserve history until clear.
+      return {
+       afterRetire:()=>domains.document.beforeReplace(data,plan,meta),
+       commitReplacement(){
+        const state=lightingPreparation.state();
+        outgoingLightingFailure=state.held&&state.error?state.revision:null;
+        applySettings(data,meta.context);
+        authoring?.clear();
+       },
+      };
      },
      async afterReplace(data,plan,meta){
       materials.write(plan.materialLibrary??{recipes:[],bindings:[]});

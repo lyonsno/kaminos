@@ -38,11 +38,16 @@ export function interruptedOutlinePress(event) {
 }
 
 // Selection owns the row; naming is an explicit second gesture.
-export function bindSceneHierarchyRows(list,{selectObject,selectGroup,selectField,renameObject,renameGroup}) {
+export function bindSceneHierarchyRows(list,{scene,onStale,selectObject,selectGroup,selectField,renameObject,renameGroup}) {
+  const generation=scene?.generation;
+  function choose(select,id,options){
+    if(scene?.generation!==generation)return onStale?.();
+    return select(id,options);
+  }
   for(const row of list.querySelectorAll('[data-scene-object-id], [data-scene-group-id], [data-scene-field-id]')) {
     const field = row.dataset.sceneFieldId;
     if (field) {
-      bindOutlineChoice(row, field, options => selectField(field, options));
+      bindOutlineChoice(row, field, options => choose(selectField, field, options));
       continue;
     }
     const group=!!row.dataset.sceneGroupId,id=row.dataset.sceneGroupId || row.dataset.sceneObjectId;
@@ -63,7 +68,7 @@ export function bindSceneHierarchyRows(list,{selectObject,selectGroup,selectFiel
     });
     const select = group ? selectGroup : selectObject;
     bindOutlineChoice(row, group ? '@group:'+id : id, options => {
-      if (!editing) select(id, options);
+      if (!editing) choose(select, id, options);
     }, edit);
     input.addEventListener('blur',()=>end());
   }

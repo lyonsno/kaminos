@@ -109,7 +109,15 @@ export function createSceneWorkerAuthoring({THREE,ordinary,fields=()=>[],domainG
    return reply();
   },
   'scene.transform'({id,transform}={},ctx){ctx.assertCurrent();assertPlacementAvailable();const pose=validate(id,transform);edits.apply(id,pose,'Transform '+(entry(id).label??id));return reply();},
-  'scene.transformComponent'({id,field,value}={},ctx){ctx.assertCurrent();assertPlacementAvailable();const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;edits.apply(id,validate(id,pose),'Edit '+field);return reply();},
+  'scene.transformComponent'({id,field,value,sceneGeneration}={},ctx){
+   ctx.assertCurrent();assertSelectionScene(scene,{sceneGeneration});
+   if(sceneGeneration!==undefined&&(scene.selection.activeId!==id||scene.selection.ids.length!==1))throw Error('The selected object changed');
+   assertPlacementAvailable();
+   const [group,axis]=String(field).split('.'),index={x:0,y:1,z:2}[axis];
+   if(!['position','rotation','scale'].includes(group)||index===undefined||!Number.isFinite(value))throw Error('Transform component requires a valid field and finite value');
+   const pose=sceneObjectTransformState(entry(id).object);pose[group][index]=value;
+   edits.apply(id,validate(id,pose),'Edit '+field);return reply();
+  },
   'scene.undo'(_input,ctx){ctx.assertCurrent();edits.undo();return reply();},
   'scene.redo'(_input,ctx){ctx.assertCurrent();edits.redo();return reply();},
  };

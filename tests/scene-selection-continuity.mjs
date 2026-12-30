@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {checkedSelection,changeSelection,createSceneSelectionHistory} from '../src/scene-selection.mjs';
+import {bindSceneHierarchyRows,interruptedOutlinePress} from '../src/scene-hierarchy-interaction.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0,`missing ${name}`);return html.slice(a,html.indexOf('\n}',a)+2);};
@@ -21,6 +22,31 @@ function context(){
  else {const a=html.indexOf('window.selectSceneField=function'),b=html.indexOf('\n};',a)+3;vm.runInContext(html.slice(a,b),c);}
  return c;
 }
+for(const shiftKey of [false,true])test('a recovered press belongs to the file in which it began, Shift='+shiftKey,()=>{
+ const c=context(),list={};
+ vm.runInContext(grab('setupSelectionHistory'),c);c.setupSelectionHistory();
+ const scene=c.workingScene;
+ const bind=()=>{
+  const row=Object.assign(new EventTarget(),{parentElement:list,dataset:{sceneObjectId:'source'},querySelector:()=>new EventTarget()});
+  row.closest=selector=>selector.includes('.scene-object-row')?row:null;
+  bindSceneHierarchyRows({querySelectorAll:()=>[row]},{scene,selectObject:c.window.selectSceneObject,onStale:()=>c.sceneSelectionHistory.refuse()});
+  return row;
+ };
+ const press=()=>interruptedOutlinePress({button:0,target:bind()});
+ const stale=press();
+ scene.invalidateArrivals();
+ stale({target:bind(),shiftKey});
+ assert.equal(scene.selection.activeId,'mesh');
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,0);
+ assert.equal(c.sceneSelectionHistory.refused,true);
+ c.window.selectSceneObject('mesh');
+ assert.equal(c.sceneSelectionHistory.refused,false,'a fresh choice of the same row admits edits');
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,0);
+ press()({target:bind(),shiftKey});
+ assert.deepEqual(Array.from(scene.selection.ids),shiftKey?['mesh','source']:['source']);
+ assert.equal(c.scenePlacementTools.edits.state().undoCount,1);
+});
+
 test('a simulation and a mesh share one selection with the latest active inspector',()=>{
  const c=context();c.setSceneSelection(['flame-field','mesh'],'mesh');assert.deepEqual(Array.from(c.readSceneSelection().ids),['flame-field','mesh']);assert.equal(c.activeSceneObjectId,'mesh');assert.equal(c.activeSceneFieldId,null);
  c.setSceneSelection(['mesh','water-field'],'water-field');assert.deepEqual(Array.from(c.readSceneSelection().ids),['mesh','water-field']);assert.equal(c.activeSceneFieldId,'water-field');assert.equal(c.activeSceneObjectId,null);

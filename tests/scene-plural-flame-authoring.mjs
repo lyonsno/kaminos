@@ -102,7 +102,7 @@ for(const follow of [true,false])for(const toolbar of [false,true])test('ordinar
   CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'procedural-mesh',LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',
   scenePlacementTools:{edits,finish(){},startDuplicate(complete){finish=complete;return true;}},
   sceneObjectDisplayLabel:entry=>entry.label,makeSceneObjectId:()=>'copy-'+(++serial),
-  assertSceneConstructionAvailable(){},assemblyEditing:null,selectedRootIds:()=>[original],sceneSelectionMembers:ids=>ids,
+  assertSceneConstructionAvailable(){},assemblyEditing:null,sceneSelectionHistory:null,selectedRootIds:()=>[original],sceneSelectionMembers:ids=>ids,
   sceneCameras:null,setActiveSceneObject:select,setSceneSelection:(ids,id)=>scene.select(ids,id,['flame-field']),
   registerSceneObject(object,data){const entry={...data,object};object.userData.kaminosSceneObject={...data};scene.put(entry);return entry;},
   serializeSceneObject({object,...data}){return {...data,transform:sceneObjectTransformState(object)};},

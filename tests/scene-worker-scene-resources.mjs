@@ -328,6 +328,43 @@ for(const failure of ['invalid glb','afterReplace']){
  });
 }
 
+for(const cancel of [false,true])test('interrupted retirement keeps the outgoing scene, settings and history, cancel='+cancel,async()=>{
+ globalThis.self=globalThis;const f=fixture({document:saved()});
+ const queue=f.device.queue,settle=queue.onSubmittedWorkDone;
+ try{
+  await f.shell.initialize(f.ctx);await f.shell.attachVolume({volume:{},context:f.ctx});
+  const call=(name,input,ctx=f.ctx)=>f.shell.commands['scene.'+name](input,ctx);
+  const scene=f.shell.ordinary.workingScene,object=scene.find('mesh').object;
+  f.shell.foregroundCommands['scene.transformComponent']({id:'mesh',field:'position.x',value:2},f.ctx);
+  const old=f.shell.ordinary.readSettings(),position=f.camera.position.toArray();
+  const next=saved('other');next.environment.exposure=4;
+  next.camera={position:[4,5,6],target:[1,0,0],up:[0,1,0],fov:57,near:.2,far:120};
+  const controller=new AbortController(),ctx={...f.ctx,signal:controller.signal,assertCurrent(){controller.signal.throwIfAborted();}};
+  let retired=false,switched=false;
+  f.domain.document.beforeReplace=()=>{switched=true;};
+  // The earlier volume hold also waits on the queue. Interfere only
+  // with the retirement of the existing document.
+  f.domain.document.prepareDocument=()=>{
+   queue.onSubmittedWorkDone=async()=>{
+    queue.onSubmittedWorkDone=settle;retired=true;
+    if(cancel)controller.abort(Error('cancel at retire'));else throw Error('retirement fence failed');
+   };
+  };
+  await assert.rejects(call('applyDocument',{document:next},ctx),cancel?/cancel at retire/:/retirement fence failed/);
+  assert.equal(retired,true);
+  assert.equal(scene.find('mesh')?.object===object,true);
+  assert.equal(object.position.x,2);assert.deepEqual(scene.selection.ids,['mesh']);
+  const ui=(await call('editorState')).ui;
+  assert.equal(ui.history.undoCount,1);assert.equal(ui.document.blocked,true);
+  assert.equal(switched,false);
+  assert.deepEqual(f.camera.position.toArray(),position);assert.deepEqual(f.shell.ordinary.readSettings(),old);
+  assert.throws(()=>call('beginSave'),/blocked/);
+  f.shell.applyFrameInputs({now:1},f.ctx);f.shell.frames.setForegroundServiceActive(true);
+  assert.equal(f.shell.frames.runForegroundFrame(()=>({})).sceneDrawn,true);
+  assert.equal((await call('undo')).changed,true);assert.equal(object.position.x,1);
+ }finally{queue.onSubmittedWorkDone=settle;await f.shell.retire(f.ctx);delete globalThis.self;}
+});
+
 for(const stage of ['prepareDocument','beforeReplace'])for(const cancel of [true,false]){
  test('interruption in '+stage+' preserves viable history and blocks save, cancel='+cancel,async()=>{
   globalThis.self=globalThis;const f=fixture({document:saved()});try{

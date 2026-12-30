@@ -23,6 +23,15 @@ export function createSceneSelectionHistory({
   const check=value=>checkedSelection(value.ids,value.activeId);
   const read=()=>check(scene.selection);
   const available=()=>scene.selectableIds(fields());
+  // A rejected press leaves a selection visible. Do not treat it as
+  // the user's target until a fresh choice or a change of selection.
+  const same=(a,b)=>a.activeId===b.activeId&&a.ids.length===b.ids.length&&a.ids.every((id,i)=>b.ids[i]===id);
+  let rejected=null;
+  function refuse(){rejected={generation:scene.generation,selection:scene.selection};}
+  function refused(){
+    if(rejected&&(rejected.generation!==scene.generation||!same(rejected.selection,scene.selection)))rejected=null;
+    return !!rejected;
+  }
   const restore=value=>write(survivingSelection(value,available()));
   edits.register(id,{read,check,write:restore});
 
@@ -31,8 +40,7 @@ export function createSceneSelectionHistory({
     const valid=available();
     if(next.ids.some(item=>!valid.has(item)))throw Error('Selection contains an absent scene item');
     const current=read();
-    if(next.activeId===current.activeId&&next.ids.length===current.ids.length
-      &&next.ids.every((item,i)=>item===current.ids[i]))return current;
+    if(same(next,current)){rejected=null;return current;}
 
     // The page detaches the copy in prepare. A worker can still be waiting
     // for cancellation. In both cases record the choice between live targets.
@@ -43,11 +51,12 @@ export function createSceneSelectionHistory({
     const before=copy && prior.activeId===copy.id ? copy.previousSelection : prior;
     const after=survivingSelection(next,live);
     edits.assertCanRecordApplied(id);
-    write(after);
+    write(after);rejected=null;
     edits.recordApplied(id,survivingSelection(before,live),after,after.ids.length?'Change selection':'Clear selection');
     return after;
   }
-  return {set};
+  return {set,refuse,get refused(){return refused();},
+    assertTarget(){if(refused())throw Error('Select an object in the current scene before editing');}};
 }
 
 export function changeSelection(previous,id,{extend=false,groups=[],scope=null}={}) {
