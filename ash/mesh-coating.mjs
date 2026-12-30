@@ -216,21 +216,23 @@ export function meshCoating(grid,index,poreFraction) {
       const crest=top(c)+ashRepose*run(c,cell);
       if(crest<limit){limit=crest;cell.next=c;}
     }
-    for(const {f,i} of cell.incident){
-      if(i===6)for(let j=0;j<6;j++)consider(knot(f,j));
-      else {
-        consider(knot(f,6));
-        consider(knot(f,(i+1)%6));
-        consider(knot(f,(i+5)%6));
-      }
-    }
     prepare(cell);
     if(!cell.area)return 0;
+    // A ridge can divide the support of a neighbour as well as this
+    // knot. Read the same connected piece that contributes to the draw.
+    for(const {tri,cells} of cell.faces)for(const root of cells){
+      if(root===cell)continue;
+      if(!root.rim)prepare(root);
+      const c=tri.local?.get(root)??root;
+      if(c!==cell)consider(c);
+    }
     return Math.max(0,Math.min(limit-top(cell),cell.clearance-cell.thickness))*cell.area;
   }
   function land(cell,volume,closed=0,x,z,room=landingRoom(cell),region){
-    if(region && !region.open)return 0;
-    const amount=Math.min(room,volume);
+    if(!cell.area || (region && !region.open))return 0;
+    // Another arrival can have built pressure against this wall since
+    // the simultaneous intake was apportioned.
+    const amount=Math.max(0,Math.min(room,volume,(cell.clearance-cell.thickness)*cell.area));
     if(!amount)return 0;
     cell.volume+=amount;
     bulkVolume+=amount;
@@ -299,6 +301,7 @@ export function meshCoating(grid,index,poreFraction) {
     // Snapping up to an unrelated fold's coating relaunches the same grain.
     const y=region.open && !region.dir ? shares.reduce((s,v)=>s+v.weight*top(v.cell),0) : fromY;
     const start={x,y,z};
+    next??=shares.map(s=>s.cell).filter(c=>c!==cell).sort((a,b)=>top(a)-top(b))[0];
     // Choose the escape direction once. Pushing excess into the next
     // triangle does not give it a fresh impulse back toward the source.
     let dir=region.dir;
@@ -320,11 +323,17 @@ export function meshCoating(grid,index,poreFraction) {
       const crossing=index.crossing(start,end);
       const q=crossing??end;
       if(q.y>start.y+ashRepose*run(q,start)+1e-9)return null;
+      // No crossing lies strictly between start and q. Check the open
+      // interval too, since contact at both ends can hide an entire glide
+      // inside a thin fold. A glide on an exposed face belongs to the air.
+      if(face.shell && index.inMetal((x+q.x)/2,(y+q.y)/2+1e-10,(z+q.z)/2))return null;
       const other=crossing?.face??across(face,side);
       if(!other){
         const x=end.x+bearing.x*1e-7,z=end.z+bearing.z*1e-7;
         if(face.shell && index.inMetal(x,end.y-1e-7,z))return null;
-        return {x,z,y:end.y,via:[end],startY:y,shed:true,dir:bearing};
+        // Keep the outgoing heading for the next collision. Air breaks
+        // the pressure connection to every knot on this ledge.
+        return {x,z,y:end.y,via:[end],startY:y,shed:true,dir:{x:bearing.x,z:bearing.z}};
       }
       const at=sample(other,q.x,q.z);
       const part=impactShares(at,q.x,q.z,{dir:bearing})[0];
@@ -342,6 +351,19 @@ export function meshCoating(grid,index,poreFraction) {
       if(options.length)return options.sort((a,b)=>a.y-b.y)[0];
     }
     if(backfill(dir.trail,volume,closed,true))return {retained:true};
+    // At the tip of a fold several faces can terminate together. None
+    // of their projected edges need to point into the open side. Only
+    // detach where the step off the tip and the fall both clear metal.
+    if(face.shell){
+      for(const [u,v] of [[0,0],[1,0],[0,1],[0,-1],[-1,0]]){
+        const dx=(u*dir.x-v*dir.z)*1e-7,dz=(u*dir.z+v*dir.x)*1e-7;
+        const below={x:x+dx,y:y-1e-7,z:z+dz};
+        // A point above the bare metal may still be inside the coating.
+        if(contact(below.x,below.z,below.y,below.y) || index.inMetal(below.x,below.y,below.z) ||
+           index.inMetal(x+dx/2,y-5e-8,z+dz/2) || index.crossing(start,below))continue;
+        return {x:below.x,z:below.z,y,via:[],startY:y,shed:true,dir:{x:dir.x,z:dir.z}};
+      }
+    }
     throw Error('casting pocket has no available volume at '+[x,y,z]);
   }
   function coatingTriangles(block){

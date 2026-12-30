@@ -295,3 +295,41 @@ test('the grate reports the current bulk on metal as it fills and sheds, indepen
     assert.ok(Math.abs(grate.bulkVolume+floor-4*dose)<1e-12);
   }
 });
+
+test('a free fall severs the old lip from the pressure at a lower ramp',()=>{
+  const f=rain([-.012,.14,.08, 0,.14,.16, 0,.14,0, -.002,.04,0, -.002,.04,.16, .004,.13,.08]);
+  const stock=()=>f.footprints[0].occupied().filter(c=>c.y>.135).reduce(
+    ([v,h],c)=>[v+c.volume,h+c.closed],[0,0]);
+  f.emit({x:-.001,y:.16,z:Math.fround(.08),volume:1.5e-6,closed:3e-7});
+  for(let i=0;i<100 && f.parcels.some(p=>p.y>.12);i++)f.advance(1/30);
+  const upper=stock();
+  assert.ok(upper[0]>0 && f.active() && f.parcels.every(p=>p.y<.12));
+  drain(f);
+  assert.deepEqual(stock(),upper,'pressure crossed a free fall');
+  const held=[...f.footprints[0].occupied(),...f.patches('floor')];
+  assert.ok(Math.abs(held.reduce((s,c)=>s+c.volume,0)-1.5e-6)<1e-13);
+  assert.ok(Math.abs(held.reduce((s,c)=>s+c.closed,0)-3e-7)<1e-13);
+});
+
+test('preloading a dry ridge on the near side cannot change the far side spill',()=>{
+  const strip=(z,y,d,h)=>[0,y,z, 0,h,d, .063,h,d, .063,h,d, .063,y,z, 0,y,z];
+  function fill(preload){
+    const f=rain([...plate(0,0,.063,.105,.249),...strip(.045,.249,.0495,.275),...strip(.0495,.275,.054,.249)]);
+    function pour(x,z){
+      f.emit({x,y:.35,z,volume:1.5e-6});
+      drain(f);
+    }
+    if(preload)pour(.024,.042);
+    const floor=()=>f.patches('floor').reduce((s,c)=>s+c.volume,0);
+    const floorStart=floor();
+    const trace=[];
+    for(let i=0;i<11;i++){
+      pour(.021,.07);
+      const y=f.column(.021,.07).y;
+      assert.ok(y<.275);
+      trace.push([y,floor()-floorStart]);
+    }
+    return trace;
+  }
+  assert.deepEqual(fill(true),fill(false));
+});
