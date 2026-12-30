@@ -713,7 +713,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   followState=follow.encode(encoder,{particles,source,fine,grouping:exchangeState,dims,settings:s,model,stepDelta,reactionDelta,staggered,profileWrites});
   stagedAcquisition={key,step:source.step};return followState;
  }
- function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,incident=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
+ function encode(encoder,{view,format,source,fine,reactants,model=REACTANT_MODEL,material={},dims,invViewProj,settings,cameraValues,depth,identity,depthZeroToOne=false,profileWrites=()=>({}),gridExtinction=null,allowUnavailableGridExtinction=false,emitter=null,solid=emitter?.solid,incident=null,opticalView:inspectionView=null,inspectionPaused=false,materialTransform=null,afterMaterialSubmit=null,materialSourceIsCurrent=null,residentVolume=null}){
   let materialRevision=materialHandoff.invalidate();
   if(!reactants)throw Error('Actual particle composition requires the current grid oxidizer texture');
   if(source.world||source.middle)throw Error('Carried-composition candidate currently requires a single Fine grid');
@@ -753,7 +753,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   const refreshAppearance=incident?.appearanceEdit!=null&&incident.appearanceEdit!==lastLightAppearanceEdit;
   // A deliberate lighting edit also relights stationary carriers in a held frame.
   const refreshThisDraw=!!incident&&(refreshAppearance||(!held&&refreshDue));
-  const initializeAirLight=!!airSlots(s)&&dt>0&&!!emitter?.solid&&!!incident&&!refreshThisDraw;
+  const initializeAirLight=!!airSlots(s)&&dt>0&&!!solid&&!!incident&&!refreshThisDraw;
   const initializeBirthLight=(!!emitterPlan&&!!incident&&!refreshThisDraw)||initializeAirLight;
   if((refreshThisDraw||initializeBirthLight)&&!refreshModule){
    refreshModule=device.createShaderModule({code:REFRESH_COMPUTE,label:'same-carrier shared incident light'});
@@ -794,7 +794,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   statisticsResources={source,fine};
   // A cold site past its unmixed limit must leave before it can donate
   // oxygen or pick up fuel, including advances with the emitter offline.
-  ambient.prepare(encoder,{s,advancing,particles,options,profileWrites});
+  ambient.prepare(encoder,{s,stepping:!held&&requestedDt>0,particles,options,cellCount:velocityPlan.cellCount,profileWrites});
   if(!stagedAcquisition||stagedAcquisition.key!==key||stagedAcquisition.step!==step)exchangeState=exchange.encode(encoder,{particles,velocities,slots,dims,pitch:2/dims[0],stepDelta:(held?0:requestedDt)*(source.reactionStepScale??1),step,frame,...fieldSettings(s,dims),mixFuelReference:!!airSlots(s),peerGenerations:s.reactingFadeStrength>0?birthGenerations:null,burnReference:model.appearanceBurnReference,peerBurnScale:s.reactingFadePeerBurn,refineEmitter:s.exchangeRefineEmitter&&emitterMode?emitter:null,requireGrouping:false,profileWrites});
   stagedAcquisition=null;
   // Paint current anchors against the resident bins, even during held edits.
@@ -825,7 +825,7 @@ export function createOpticalParticles(device,{transparent=false,indexedQuads=tr
   // Claim after the current reduction and before advection. New parcels
   // first exchange on the next reduction, just like new emitter material.
   const air=ambient.encode(encoder,{s,step,advancing,exchange:exchangeState,particles,options,source:source.uniform,
-   fine,reactants,solid:emitter?.solid,profileWrites,generations:birthGenerations,velocities:velocities??unusedVelocity});
+   fine,reactants,solid,profileWrites,generations:birthGenerations,velocities:velocities??unusedVelocity});
   if(updatePass){const c=encoder.beginComputePass({label:'particle carried reaction, survival and native grid flow',...profileWrites('update')});c.setPipeline(compute);c.setBindGroup(0,device.createBindGroup({layout:compute.getBindGroupLayout(0),entries:[... [particles,source.buffer,fine,source.uniform,options,pool].map((buffer,binding)=>({binding,resource:{buffer}})),{binding:7,resource:reactants.createView()},{binding:8,resource:{buffer:thermal}},{binding:16,resource:{buffer:birthGenerations}},{binding:17,resource:{buffer:velocities??unusedVelocity}}]}));c.dispatchWorkgroups(Math.ceil(slots/64));c.end();}
   const stretchInputs={flow:s.flow,backtrace:source.backtrace,referenceStepScale:source.reactionStepScale??1};
   if(advancing){

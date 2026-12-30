@@ -19,12 +19,11 @@ struct AirParams {
  lifetime:f32,
  accept:u32,
 }
-struct AirNode {state:vec4<f32>,mass:vec4<f32>}
 @group(0) @binding(9) var<uniform> air:AirParams;
-@group(0) @binding(10) var<storage,read> sheet:array<AirNode>;
+@group(0) @binding(10) var<storage,read> binOffsets:array<u32>;
 @group(0) @binding(11) var<storage,read_write> airFree:array<atomic<u32>>;
 @group(0) @binding(12) var<storage,read_write> sites:array<vec4<f32>>;
-@group(0) @binding(13) var<storage,read_write> vacant:array<atomic<u32>>;
+@group(0) @binding(13) var<storage,read> binIds:array<u32>;
 @group(0) @binding(14) var solids:texture_3d<u32>;
 @group(0) @binding(15) var<storage,read_write> inlet:array<f32>;
 
@@ -51,17 +50,30 @@ fn airWidth(c:vec3<u32>)->vec3<f32>{
 fn airCenter(c:vec3<u32>)->vec3<f32>{
  return vec3<f32>(c)*air.controls.x+0.5*airWidth(c)-1.0;
 }
-fn richContact(c:vec3<u32>)->bool{
- let band=vec3<u32>(air.allocation.y);
- let lo=max(c,band)-band;
- let hi=min(c+1u+band,air.dims.xyz);
- let n=air.dims.xyz+1u;
- for(var z=lo.z;z<=hi.z;z++){for(var y=lo.y;y<=hi.y;y++){for(var x=lo.x;x<=hi.x;x++){
-  let node=sheet[x+n.x*(y+n.y*z)];
-  if(node.mass.x>0.0&&node.state.x-node.state.w/u.chemistry.x>air.controls.w){return true;}
- }}}
+// The exchange owns fresh bins at this point. Test the actual separation
+// from rich carriers. Corner overlap alone flickers under bulk translation.
+// The original eight-corner support at a cell center is three cells wide.
+fn richContact(pos:vec3<f32>)->bool{
+ let h=air.controls.x;
+ let halfWidth=(1.5+f32(air.allocation.y))*h;
+ let dims=air.dims.xyz;
+ let center=pos+1.0;
+ let lo=min(vec3<u32>(max(center-halfWidth,vec3<f32>(0))/h),dims-1u);
+ let hi=min(vec3<u32>((center+halfWidth)/h),dims-1u);
+ for(var z=lo.z;z<=hi.z;z++){for(var y=lo.y;y<=hi.y;y++){
+  let row=dims.x*(y+dims.y*z);
+  let end=binOffsets[row+hi.x+1u];
+  for(var j=binOffsets[row+lo.x];j<end;j++){
+   let p=particles[binIds[j]];
+   if(p.anchor.w>0.0&&all(abs(p.anchor.xyz-pos)<=vec3<f32>(halfWidth))&&
+      p.state.x-p.state.w/u.chemistry.x>air.controls.w){return true;}
+  }
+ }}
  return false;
 }
+// Append the candidate free stack after the parcel free list. This keeps
+// the claim shader within eight storage bindings, including both bin arrays.
+fn stackBase()->u32{return 3u+u.size.z-air.allocation.x;}
 // Each cell initially contributes one inexpensive moving quadrature point.
 // It has no optics, chemistry or carrier slot until the field spends it.
 // A spent point cannot spread back into its neighbors by interpolation.
@@ -71,8 +83,8 @@ fn siteShare(c:vec3<u32>)->f32{
 }
 fn releaseSite(i:u32){
  sites[i].w=0.0;
- let n=atomicAdd(&vacant[0],1u);
- atomicStore(&vacant[n+1u],i);
+ let n=atomicAdd(&airFree[stackBase()],1u);
+ atomicStore(&airFree[stackBase()+n+1u],i);
 }
 @compute @workgroup_size(64) fn claimAir(@builtin(global_invocation_id) id:vec3<u32>){
  let i=id.x+air.allocation.z*id.y;
@@ -87,9 +99,8 @@ fn releaseSite(i:u32){
  var supply=min(site.w,clamp(gas.w-u.chemistry.x*gas.x,0.0,1.0));
  if(all(textureDimensions(solids)==vec3<u32>(u.fine.xyz))&&textureLoad(solids,vec3<i32>((pos+1.0)/source.flow.z),0).x!=0u){supply=0.0;}
  if(supply<=0.0){releaseSite(i);return;}
- let c=min(vec3<u32>((pos+1.0)/air.controls.x),air.dims.xyz-1u);
  let flow=particleFineVelocity(pos);
- if(air.accept!=0u&&supply>=air.controls.z&&richContact(c)){
+ if(air.accept!=0u&&supply>=air.controls.z&&richContact(pos)){
   let rank=atomicAdd(&airFree[1],1u);
   if(rank<atomicLoad(&airFree[0])){
    let slot=atomicLoad(&airFree[3u+rank]);
@@ -132,12 +143,12 @@ fn releaseSite(i:u32){
  if(incoming<=0.0){return;}
  let amount=inlet[i]+incoming;
  inlet[i]=min(1.0,amount);
- if(amount<1.0&&(air.accept==0u||amount*share<air.controls.z||!richContact(c))){return;}
+ if(amount<1.0&&(air.accept==0u||amount*share<air.controls.z||!richContact(pos))){return;}
  // All releases happened in the preceding dispatch. A failed pop leaves
  // the boundary sample waiting and cannot resurrect a spent interior point.
- let n=atomicSub(&vacant[0],1u);
- if(n==0u||n>air.dims.w){atomicAdd(&vacant[0],1u);return;}
- let slot=atomicLoad(&vacant[n]);
+ let n=atomicSub(&airFree[stackBase()],1u);
+ if(n==0u||n>air.dims.w){atomicAdd(&airFree[stackBase()],1u);return;}
+ let slot=atomicLoad(&airFree[stackBase()+n]);
  sites[slot]=vec4<f32>(pos,min(amount,1.0)*share);
  inlet[i]=max(amount-1.0,0.0);
 }
@@ -150,16 +161,16 @@ export function createParticleAir(device,computeWgsl,retire){
   if(free)retire([...(banks??[]),free,params]);
   banks=free=params=null;fresh=true;
  }
- function prepare(encoder,{s,advancing,particles,options,profileWrites}){
+ function prepare(encoder,{s,stepping,particles,options,cellCount,profileWrites}){
   const slots=airSlots(s);
-  if(!slots||!advancing)return;
+  if(!slots||!stepping)return;
   if(!pipes){
    const module=device.createShaderModule({label:'ambient air at the fuel sheet',code:computeWgsl+WGSL});
    pipes=Object.fromEntries(['findAirSlots','claimAir','admitInflow'].map(entryPoint=>
     [entryPoint,device.createComputePipeline({label:entryPoint,layout:'auto',compute:{module,entryPoint}})]));
   }
   if(!free){
-   free=make('air candidates and free slots',4*(3+slots),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC);
+   free=make('air candidates and free slots',4*(3+slots+1+cellCount),GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST|GPUBufferUsage.COPY_SRC);
    params=make('ambient air settings',64,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST);
   }
   const data=new Uint32Array(16);data[4]=s.capacity;
@@ -185,7 +196,6 @@ export function createParticleAir(device,computeWgsl,retire){
   if(advancing&&solid){
    if(!banks)banks=[
     make('advected unclaimed air points',16*plan.cellCount),
-    make('retired air point indices',4*(plan.cellCount+1)),
     make('incoming air volume',4*plan.cellCount),
    ];
    const groups=Math.ceil(plan.cellCount/64),stride=Math.min(device.limits.maxComputeWorkgroupsPerDimension,groups);
@@ -194,10 +204,11 @@ export function createParticleAir(device,computeWgsl,retire){
    f.set([plan.spacing,s.airVolume,s.airOxygenMin,s.airFuelMin,s.airLifetime],8);
    data[13]=Number(reason==='sampling');
    device.queue.writeBuffer(params,0,data);
-   // A buffer is mandatory even on a held exchange cadence. No node
-   // is read until a fresh species reduction exists.
-   const buffers={0:particles,2:fine,3:source,4:options,9:params,10:exchange.field?.buffer??fine,
-    11:free,12:banks[0],13:banks[1],15:banks[2],16:generations,17:velocities};
+   // The current grouping excludes all free slots. Claiming one cannot
+   // mutate any carrier visited by richContact in the same dispatch.
+   // No lookup is made on a held species cadence.
+   const buffers={0:particles,2:fine,3:source,4:options,9:params,10:exchange.offsets??fine,
+    11:free,12:banks[0],13:exchange.ids??fine,15:banks[1],16:generations,17:velocities};
    const views={7:reactants.createView(),14:solid.createView()};
    const pass=encoder.beginComputePass({label:'finite ambient air',...profileWrites('air')});
    function run(pipe,bindings,x=stride,y=Math.ceil(groups/stride)){
@@ -208,7 +219,7 @@ export function createParticleAir(device,computeWgsl,retire){
    }
    run(pipes.claimAir,[0,2,3,4,7,9,10,11,12,13,14,16,17]);
    if(s.transportEnabled&&s.flow>0){
-    run(pipes.admitInflow,[2,3,4,9,10,12,13,15]);
+    run(pipes.admitInflow,[0,2,3,4,9,10,11,12,13,15]);
    }
    pass.end();fresh=false;
   }
