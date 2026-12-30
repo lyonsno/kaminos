@@ -33,10 +33,16 @@ export default {
   id: 'flumpf-support-patches',
   title: 'Flumpf — pipe and scrape',
   async create({host, inputs, record}) {
+    const yard = inputs.fixture === 'yard';
+    function checkGrate(value){
+      if(typeof value!=='boolean')throw Error('meshGrate must be a boolean');
+      return value;
+    }
+    let meshGrate=yard && inputs.meshGrate!==undefined && checkGrate(inputs.meshGrate);
+    let meshReceiver,grateToggle,grateIndex;
     const session = await host.scene.open();
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
-    const yard = inputs.fixture === 'yard';
     const kilnField = yard || inputs.fixture === 'kilns';
     const shoes=inputs.fixture==='shoes';
     const packing=shoes && inputs.packing===true;
@@ -57,6 +63,12 @@ export default {
       try {
         const {makeKilnFixture} = await import('./flumpf-kiln-fixture.mjs');
         kilnScene = await makeKilnFixture(fixture,yard);
+        if(yard){
+          const {yardGrateSurface}=await import('./flumpf-grate-support.mjs');
+          grateIndex=kilnScene.receivers.indexOf(kilnScene.grateReceiver);
+          if(grateIndex<0)throw Error('The yard is missing its grate');
+          meshReceiver={...kilnScene.grateReceiver,createSurface:yardGrateSurface};
+        }
       } catch (error) {
         await session.dispose();
         throw error;
@@ -84,6 +96,10 @@ export default {
           field.depositColumn(x+i*step,z+j*step,.007*step*step,region.y);
       };
     } else if(yard){
+      if(detail==='grate'){
+        const g=kilnScene.emission[grateIndex],x=g.minX+.5*g.width,z=g.minZ+.5*g.depth;
+        inspectionPose={target:[x,base+.055,z],position:[x+.4,base+.83,z+.88]};
+      }
       // An old dusting on the front ledge makes arriving flakes distinguishable
       // from the ash already resting on the hardware.
       const region=kilnScene.emission[0], pitch=kilnScene.receivers[0].pitch;
@@ -103,8 +119,9 @@ export default {
           field.depositColumn(x-(i+.5)*step,rail.z+j*step,.007*step*step,rail.y+.2);
       };
     }
-    const makeField = () => kilnField
-      ? createFlumpf({rail:null,receivers:kilnScene.receivers,depth:4,poreFraction})
+    const makeField = (useMesh=meshGrate) => kilnField
+      ? createFlumpf({rail:null,depth:4,poreFraction,receivers:useMesh
+        ? kilnScene.receivers.with(grateIndex,meshReceiver) : kilnScene.receivers})
       : createFlumpf({rail:crossings ? null : rail, floorHistory:crossings,poreFraction, receivers:study ? [study.receiver] : []});
     fixture.position.y = base;
     const supportMaterial = new MeshStandardMaterial({color: 0x33373c, roughness: .53});
@@ -168,13 +185,15 @@ export default {
       });
     }
     chooseRoofs();
+    const grateCm3=()=>field.footprints[grateIndex].bulkVolume*1e6;
     const read = () => ({
       route: 'support-local thickness and ballistic packets',
       fixtureId: fixtureAsset.id, toolId: selected?.handle?.id ?? toolAsset?.id ?? null, tool: selected?.pose.position ?? last.slice(), fallout,
       floorPatches: field.patchCount('floor'), railPatches: field.patchCount('rail'),
       volume: field.volume(), airborne: field.parcels.length, lastScrape,
       settling: field.active(), ...field.settlement(),
-      ...(yard && {packetCm3}),
+      ...(yard && {packetCm3,meshGrate:field.footprints[grateIndex].kind==='casting',
+        gratePatches:field.footprints[grateIndex].count,grateCm3:grateCm3()}),
       ...(packing && {packing:comparison.read()}),
       ...(shoes && {selected:selected.id,compared:compared.id,pressOnly:comparisonMode==='press',comparisonMode,yaw:selected.pose.yaw, shoes:study.tools.map(t=>({id:t.id,label:t.label,asset:t.asset??null,contactSamples:t.map.hits})),
         sections:[shoeAPI.shoeSection(field,-.64),shoeAPI.shoeSection(field,.64)],
@@ -198,6 +217,7 @@ export default {
       }
     }
     const sync = () => {
+      if(grateToggle)grateToggle.checked=meshGrate;
       if (undersideView && lastMap!==selected.map) {
         lastMap=selected.map;
         const context=undersideView.getContext('2d');
@@ -216,6 +236,10 @@ export default {
         if (pressButton) pressButton.disabled=stage!=='transferred'||field.active();
       } else if (status && shoes) {
         status.textContent=lastScrape ? study.tools.find(t=>t.id===lastScrape.shoe).label+' · '+(lastScrape.compacted*1e6).toFixed(1)+' cm³ compressed · '+(lastScrape.removed*1e6).toFixed(1)+' cm³ displaced' : (comparisonMode==='turn' ? compared.label+' · press on left, turn on right' : 'Smooth shoe on left · '+compared.label+' on right');
+      } else if(status && yard) {
+        const volume=grateCm3();
+        const amount=volume>0 && volume<.05 ? '<0.1' : volume.toFixed(1);
+        status.textContent=`${amount} cm³ on grate · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       } else if (status) status.textContent = `${field.patchCount('floor')} floor patches · ${kilnField ? field.footprints.reduce((sum,support)=>sum+support.count,0) + ' object patches' : field.patchCount('rail') + ' pipe patches'} · ${field.parcels.length} packets moving${field.settlement().queuedSlopeCells ? ' · settling floor' : ''}`;
       if (falloutButton) falloutButton.textContent = fallout ? 'Stop fallout' : 'Start fallout';
     };
@@ -356,6 +380,20 @@ export default {
     const operations = {
       ...(yard && {
         lightKiln,
+        setMeshGrate(value){
+          if(checkGrate(value)===meshGrate)return read();
+          // Changing supports invalidates resting ash and pending runoff.
+          // Keep the fire, camera and fallout controls, replay the same rain.
+          const next=makeField(value);
+          seedDetail(next);
+          field=next;
+          meshGrate=value;
+          emissionTick=elapsed=0;
+          redraw();
+          const state=read();
+          record({kind:'flumpf.meshGrate',phase:'applied',effective:state.meshGrate});
+          return state;
+        },
         setPacketCm3(value) {
           if (!Number.isFinite(value) || !(value/1e6>0)) throw Error('Enter a positive volume in cm³');
           packetCm3=value;
@@ -491,7 +529,15 @@ export default {
             try {await invoke('lightKiln');fire.textContent='Tune kiln fire';}
             finally {fire.disabled=false;}
           });
-          root.append(fire);
+          const casting=document.createElement('label');
+          grateToggle=document.createElement('input');
+          grateToggle.type='checkbox';
+          grateToggle.addEventListener('change',()=>invoke('setMeshGrate',grateToggle.checked).catch(error=>{
+            grateToggle.checked=meshGrate;
+            status.textContent=error.message;
+          }));
+          casting.append(grateToggle,' Use grate mesh (restarts yard ash)');
+          root.append(fire,casting);
         }
         const viewLabel=document.createElement('label');
         viewLabel.textContent='Ash surface ';

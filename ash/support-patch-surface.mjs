@@ -73,6 +73,10 @@ function smoothCoatingCorners(geometry,corners) {
 }
 
 function makeFootprintSurface(surface,showHistory,block,bounds=null) {
+  if(surface.coatingTriangles){
+    const {positions,indices,coverage,packing}=surface.coatingTriangles(block);
+    return geometryFor(positions,indices,coverage,packing);
+  }
   const intactCorners=new Map();
   function shareNormal(key,index) {
     const group=intactCorners.get(key);

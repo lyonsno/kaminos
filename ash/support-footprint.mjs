@@ -36,6 +36,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       typeof sample !== 'function') throw Error('Invalid ash receiving footprint');
   const cells = new Array(width * depth);
   const occupied = new Set();
+  let bulkVolume=0;
   const neighbors = (i, j) => i >= 0 && i < width && j >= 0 && j < depth ? cells[i + j * width] : undefined;
   const area = pitch * pitch;
   const maxX = minX + width*pitch, maxZ = minZ + depth*pitch;
@@ -132,7 +133,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
 
   function change(cell, delta, closed=0, pressed=false) {
     if (!delta && !closed) return;
-    const wasWet=cell.thickness>0;
+    const before=cell.thickness,wasWet=before>0;
     // Bulk outflow takes a well-mixed share of the surviving material.
     if(delta<0 && cell.banks && !pressed){
       const keep=1+delta/cell.thickness;
@@ -158,6 +159,8 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
       cell.thickness+=delta;
       cell.closed=Math.max(0,cell.closed+closed);
     }
+    // Account for what actually remains after compaction or outflow.
+    bulkVolume+=(cell.thickness-before)*cellArea(cell);
     if (!measuredContour && cell.mark && cell.thickness < cell.mark.elevation) {
       if (cell.thickness <= cell.mark.bottom) delete cell.mark;
       else {
@@ -497,6 +500,7 @@ export function createFootprintSurface({id, pitch, minX, minZ, width, depth, sam
   }
 
   return {
+    get bulkVolume(){return occupied.size ? Math.max(0,bulkVolume) : 0;},
     id, pitch, width, depth, blockCols, area, cellArea, poreFraction, neighbors, land, contact, relax, transfer,
     impactShares:measuredContour ? (cell,x,z)=>impactShares(cell,x,z,pitch,incident) : null,
     landingRoom:measuredContour ? room : null,

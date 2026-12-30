@@ -81,6 +81,24 @@ export function receivingSurface(root, id, bounds, pitch, trees) {
       }
       return y;
     },
+    // Use the same frozen receiver frame even after Workbench places the fixture.
+    visitGeometry(visit){
+      for(const {tree,frame,material} of meshes)visit(tree.geometry,frame,material);
+    },
+    // Keep every projected hit accepted by this mesh, including steep bevels.
+    heights(x,z,oriented=false){
+      worldRay.origin.set(x,bounds.max.y+pitch,z);
+      const heights=new Map();
+      for(const {tree,inverse,frame,material,normals} of meshes){
+        localRay.copy(worldRay).applyMatrix4(inverse);
+        for(const hit of tree.raycast(localRay,material.side)){
+          const y=point.copy(hit.point).applyMatrix4(frame).y;
+          heights.set(y,localNormal.copy(hit.face.normal).applyNormalMatrix(normals).y>0);
+        }
+      }
+      const sorted=[...heights.keys()].sort((a,b)=>b-a);
+      return oriented ? sorted.map(y=>({y,front:heights.get(y)})) : sorted;
+    },
   };
 }
 
@@ -117,10 +135,11 @@ function crucibleStandIn(){
   return root;
 }
 
-export async function makeKilnFixture(group, yard=false) {
-  const layout=yard ? yardPlacements : placements;
+export async function makeKilnFixture(group, yard=false, {grateOnly=false}={}) {
+  const layout=grateOnly ? yardPlacements.filter(row=>row[0]===grate) : yard ? yardPlacements : placements;
   const sourceMeshes = new Map(), trees = new Map();
   const receivers = [], emission = [];
+  let grateReceiver;
   const loader = new GLTFLoader();
   try {
     for (const asset of new Set(layout.map(row=>row[0]))) {
@@ -143,6 +162,7 @@ export async function makeKilnFixture(group, yard=false) {
       root.updateMatrixWorld(true);
       const bounds = new Box3().setFromObject(root);
       receivers.push(receivingSurface(root,id,bounds,.035,trees));
+      if(asset===grate)grateReceiver=receivers.at(-1);
       emission.push({
         minX:bounds.min.x, minZ:bounds.min.z, y:bounds.max.y+.35,
         minRoofHeight:bounds.min.y+.65*(bounds.max.y-bounds.min.y),
@@ -150,7 +170,7 @@ export async function makeKilnFixture(group, yard=false) {
       });
       group.add(root);
     }
-    if(yard){
+    if(yard && !grateOnly){
       const root=crucibleStandIn();root.updateMatrixWorld(true);
       const bounds=new Box3().setFromObject(root);
       receivers.push(receivingSurface(root,root.name,bounds,.035,trees));
@@ -161,5 +181,5 @@ export async function makeKilnFixture(group, yard=false) {
     throw error;
   }
   const kilnCount = layout.filter(([asset]) => asset === kiln).length;
-  return {receivers, emission, kilnCount, partCount:receivers.length-kilnCount, kilnAsset:kiln};
+  return {receivers, emission, grateReceiver, kilnCount, partCount:receivers.length-kilnCount, kilnAsset:kiln};
 }

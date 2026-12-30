@@ -69,7 +69,7 @@ export function createFlumpf({
   if (!Number.isFinite(poreFraction) || poreFraction<0 || poreFraction>=1) throw Error('Invalid ash pore fraction');
   rail = rail && Object.freeze({...rail});
   const railU = (rail?.length ?? 0) / 2, railV = (rail?.radius ?? 0) * Math.PI / 2;
-  const footprints = receivers.map(receiver=>createFootprintSurface(receiver,poreFraction));
+  const footprints = receivers.map(receiver=>(receiver.createSurface??createFootprintSurface)(receiver,poreFraction));
   const railArea = (u, v, size) => Math.max(0, Math.min(u + size, railU) - Math.max(u, -railU)) *
     Math.max(0, Math.min(v + size, railV) - Math.max(v, -railV));
   const measuredHeight = (support, node, u, v, size) => {
@@ -430,37 +430,75 @@ export function createFlumpf({
 
   function splitImpact(hit,parcel) {
     const {surface,cell,x,z}=hit;
-    const parts=surface.impactShares?.(cell,x,z);
-    return parts?.map(({cell,weight,region})=>({
-      hit:{support:'footprint',surface,cell,x,z,region},
-      parcel:{volume:parcel.volume*weight,closed:(parcel.closed??0)*weight,floorLevel:parcel.floorLevel},
-    }));
+    const parts=surface.impactShares?.(cell,x,z,parcel);
+    if(!parts)return;
+    // Give rounding residue to the largest share. A positive parent can
+    // have children too small to represent, even after a valid split.
+    let bulk=parcel.volume,space=parcel.closed??0;
+    const pieces=[];
+    parts.sort((a,b)=>a.weight-b.weight);
+    for(const part of parts){
+      const {cell,weight,region}=part,last=part===parts.at(-1);
+      const volume=last ? bulk : Math.min(bulk,parcel.volume*weight);
+      if(!volume)continue;
+      const closed=volume===bulk ? space : Math.min(space,(parcel.closed??0)*weight);
+      pieces.push({hit:{support:'footprint',surface,cell,x,z,region,y:hit.y},
+        parcel:{volume,closed,floorLevel:parcel.floorLevel}});
+      bulk-=volume;space-=closed;
+    }
+    return pieces;
   }
 
   function landOnFootprint(hit, parcel, capacity) {
     const {surface,cell,x,z}=hit;
     const retained = surface.land(cell,parcel.volume,parcel.closed,x,z,capacity,hit.region);
-    const ratio=(parcel.closed??0)/parcel.volume;
-    settledVolume += retained*(1+ratio);
+    const closed=parcel.closed??0,stored=closed*(retained/parcel.volume);
+    settledVolume += retained+stored;
     const excess = parcel.volume - retained;
     if (excess > 0) {
-      startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,excess*ratio);
+      return retained+startFootprintGlide(surface,cell,x,z,excess,parcel.floorLevel,closed-stored,hit.y,hit.region);
     }
     return retained;
   }
 
-  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed) {
-    const target=surface.transfer(cell,cell.next,x,z);
-    airborne.push({x,z,y:cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
+  function startFootprintGlide(surface,cell,x,z,volume,floorLevel,closed,fromY,region) {
+    const target=surface.transfer(cell,cell.next,x,z,fromY,region,volume,closed);
+    if(target.retained){
+      settledVolume+=volume+closed;
+      return volume;
+    }
+    airborne.push({x,z,y:target.startY??cell.y+cell.thickness,volume,closed,floorLevel,glide:{surface,cell,target}});
+    return 0;
   }
 
   function glideOnFootprint(parcel, dt, pending, landings) {
     const {surface,cell,target} = parcel.glide;
-    const next = cell.next;
+    // A cast lip can turn several times in one step. Traverse the segments
+    // along the metal before resuming free fall at the open end.
+    let stride=.8*dt;
+    if(target.via){
+      let cursor=parcel.glide.cursor??0;
+      while(cursor<target.via.length){
+        const q=target.via[cursor];
+        const dx=q.x-parcel.x,dy=q.y-parcel.y,dz=q.z-parcel.z;
+        const length=Math.hypot(dx,dy,dz);
+        if(length>stride){
+          const t=stride/length;
+          pending.push({...parcel,x:parcel.x+t*dx,y:parcel.y+t*dy,z:parcel.z+t*dz,
+            glide:{...parcel.glide,cursor}});
+          return;
+        }
+        parcel={...parcel,x:q.x,y:q.y,z:q.z};
+        stride-=length;cursor++;
+      }
+      parcel.glide={...parcel.glide,cursor};
+    }
+    // Neighbouring deposits can redirect a later landing. Keep the
+    // destination chosen for this glide until the packet arrives.
+    const next = target.destination ?? cell.next;
     const dx = target.x - parcel.x, dz = target.z - parcel.z;
-    const remaining = Math.hypot(dx,dz);
-    const stride = .8 * dt;
-    const y = target.shed ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
+    const remaining = target.via ? Math.hypot(dx,target.y-parcel.y,dz) : Math.hypot(dx,dz);
+    const y = target.shed || target.destination ? target.y : cell.drop || next.i===undefined ? cell.y : next.y+next.thickness;
     if (remaining > stride) {
       const fraction = stride / remaining;
       pending.push({
@@ -471,10 +509,10 @@ export function createFlumpf({
       if(target.shed)footprintShedVolume+=parcel.volume;
       pending.push({
         x:target.x, z:target.z, y:y - 1e-7,
-        vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,
+        vx:0, vy:-.08, vz:0, volume:parcel.volume, closed:parcel.closed, floorLevel:parcel.floorLevel,dir:target.dir,
       });
-    } else if (next.i !== undefined) {
-      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z}, parcel});
+    } else if (target.destination || next.i !== undefined) {
+      landings.push({hit:{support:'footprint',surface,cell:next,x:target.x,z:target.z,y,region:target.region}, parcel});
     } else {
       const exitX = next.x - cell.x, exitZ = next.z - cell.z;
       footprintShedVolume += parcel.volume;
@@ -584,7 +622,7 @@ export function createFlumpf({
     // the first packet emitted while filling the available clearance.
     for(let i=firstSpill;i<airborne.length;i++){
       const q=airborne[i],cell=q.glide?.cell;
-      if(cell && groups?.has(cell))q.y=cell.y+cell.thickness;
+      if(cell && groups?.has(cell))q.y=q.glide.target.startY??cell.y+cell.thickness;
     }
     return landed;
   }
