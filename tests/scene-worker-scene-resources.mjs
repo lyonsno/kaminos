@@ -1043,7 +1043,7 @@ test('worker starts shared sources in a blank document, without replacing the sc
  }finally{await fresh.shell.retire(fresh.ctx);}
 });
 
-for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared release sampling through membership edits and reopen, second target '+target,async()=>{
+async function finiteWaterFixture(){
  const {createSceneWorkerFireResources}=await import('../src/scene-worker-fire-resources.mjs');
  const {authoredMlsSetup}=await import('../src/authored-mls-water.mjs');
  const createDomain=input=>({...createSceneWorkerFireResources({...input,readFlameControls:()=>({}),applyFlameControls(){}},{
@@ -1056,6 +1056,49 @@ for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared 
   await f.shell.initialize(f.ctx);await f.shell.prepareVolume({volume,context:f.ctx});await f.shell.attachVolume({volume,context:f.ctx});
   return f;
  };
+ return {open,view,authoredMlsSetup};
+}
+
+for(const savedCase of ['walls','grid','omitted width','omitted container']){
+ test('Add water uses restored simulation bounds and source defaults, '+savedCase,async()=>{
+  const {open,view,authoredMlsSetup}=await finiteWaterFixture();
+  const add=(f,kind)=>f.shell.commands['scene.addObject']({kind,camera:view},f.ctx);
+  const save=async f=>(await f.shell.commands['scene.save']({camera:view,saveAs:true,name:'finite'},f.ctx)).document;
+  const original=await open();
+  let saved;
+  try{await add(original,'water-volume');saved=await save(original);}
+  finally{await original.shell.retire(original.ctx);}
+  const drop=saved.objects.find(r=>r.localLiquidEmitter).localLiquidEmitter.drop;
+  const bounds={min:[-.5,-1,-2],max:[.5,3,2]},sampling=saved.localLiquid.waterSampling;
+  if(savedCase==='walls')sampling.container=bounds;
+  if(savedCase==='grid')Object.assign(sampling,{container:null,worldBounds:bounds});
+  if(savedCase==='omitted width')delete drop.width;
+  if(savedCase==='omitted container')delete drop.container;
+  const expected=savedCase.startsWith('omitted')?[.9,1,0]:[0,1.9,0];
+  const check=async f=>{
+   const doc=await save(f),sources=doc.objects.filter(r=>r.localLiquidEmitter);
+   const release=authoredMlsSetup(sources,doc.localLiquid);
+   const sites=new Set();
+   for(let i=0;i<release.initialParticles.length;i+=20)sites.add(release.initialParticles.subarray(i,i+3).join(','));
+   assert.equal(sites.size,13718);assert.deepEqual(sources[1].transform.position,expected);
+   return doc;
+  };
+  const restored=await open(saved);
+  try{
+   await add(restored,'water-emitter');
+   assert.deepEqual(restored.shell.ordinary.workingScene.objects[1].object.position.toArray(),expected);
+   await restored.shell.commands['scene.undo']({},restored.ctx);
+   await add(restored,'water-volume');await check(restored);
+   await restored.shell.commands['scene.undo']({},restored.ctx);
+   await restored.shell.commands['scene.redo']({},restored.ctx);
+   const reopened=await open(await check(restored));
+   try{await check(reopened);}finally{await reopened.shell.retire(reopened.ctx);}
+  }finally{await restored.shell.retire(restored.ctx);}
+ });
+}
+
+for(const target of [[0,0,0],[.6,0,0]])test('finite water preview tracks shared release sampling through membership edits and reopen, second target '+target,async()=>{
+ const {open,view,authoredMlsSetup}=await finiteWaterFixture();
  let setup;
  const check=(f,n)=>{
   const {objects}=f.shell.ordinary.workingScene,records=objects.map(row=>f.shell.ordinary.authored.records.serialize(row));

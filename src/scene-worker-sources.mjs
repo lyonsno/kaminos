@@ -27,7 +27,7 @@ export async function prepareFirstFlame(presetId,loader,ctx){
 
 export function newWaterSource({kind,camera},existing,setup,scene){
  const record=planWaterSource({id:'water:'+crypto.randomUUID(),mode:kind==='water-volume'?'finite_drop':'continuous',
-  target:checkedCameraView(camera).target,sources:existing,selectedId:scene.activeObjectId,objects:scene.objects});
+  target:checkedCameraView(camera).target,sources:existing,setup,selectedId:scene.activeObjectId,objects:scene.objects});
  if(setup)return {record};
  const defaults=defaultLocalLiquidSetup();
  return {record,field:{setup:normalizeLocalLiquidSetup({...defaults,waterSampling:resolveAuthoredWaterSampling([...existing,record],defaults)})}};

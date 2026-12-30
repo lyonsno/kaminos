@@ -13196,9 +13196,9 @@ function editAuthoredWaterSimulation(patch){
 async function addAuthoredWaterDrop({mode='finite_drop'}={}){
  assertSceneConstructionAvailable();
  const sources=localLiquidEmitterRecords(),id=makeSceneObjectId(LOCAL_LIQUID_EMITTER_TYPE);
- const record=planWaterSource({id,mode,sources,selectedId:selectedWaterSource()?.id,
-  objects:workingScene.objects,target:controls.target.toArray()});
  const setup=waterFeature.setup??defaultLocalLiquidSetup();
+ const record=planWaterSource({id,mode,sources,setup,selectedId:selectedWaterSource()?.id,
+  objects:workingScene.objects,target:controls.target.toArray()});
  waterFeature.setup=normalizeLocalLiquidSetup({...setup,waterSampling:resolveAuthoredWaterSampling(sources,setup)});
  const {object}=createLocalLiquidEmitterObject(THREE,record,{sampling:waterFeature.setup?.waterSampling});scene.add(object);registerSceneObject(object,record);await recordSceneObjectInsertion(id);syncLocalLiquidHostEmitters();authoredWaterControls?.refresh();sharedWorkbench?.update({source:'Authored water source',status:'Initial preview',clock:'Release starts water'});window._kaminosDirty?.();return id;
 }

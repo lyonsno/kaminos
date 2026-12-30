@@ -131,3 +131,21 @@ const fallback=planWaterSource({id:'new',mode:'finite_drop',sources:[crowded],ob
 assert.deepEqual(fallback.transform,crowded.transform);
 assert.notEqual(fallback.transform,crowded.transform);
 assert.equal(fallback.label,'Water volume 2');
+
+// An edited domain supersedes the bounds still saved on each source.
+for(const walls of [true,false]){
+ const bounds={min:[-.8,-1,-2],max:[.8,3,2]};
+ const waterSampling={spacing:1/48,particleTarget:13824,...(walls?{container:bounds}:{container:null,worldBounds:bounds})};
+ const legacy=structuredClone(neighbor);
+ delete legacy.localLiquidEmitter.drop.width;
+ delete legacy.localLiquidEmitter.drop.container;
+ legacy.transform.position=[0,1,0];
+ const before=structuredClone(legacy);
+ c.sceneObjects=[legacy];c.localLiquidEmitterRecords=()=>[legacy];c.selectedWaterSource=()=>legacy;
+ c.waterFeature.setup={...defaultLocalLiquidSetup(),waterSampling};
+ for(const mode of ['finite_drop','continuous']){
+  await c.addAuthoredWaterDrop({mode});
+  assert.deepEqual(created.at(-1).transform.position,[0,1.9,0]);
+ }
+ assert.deepEqual(legacy,before);
+}
