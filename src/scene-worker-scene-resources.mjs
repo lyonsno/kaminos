@@ -88,6 +88,20 @@ export function createSceneWorkerSceneResources(context){
   activeContext?.report?.({ui:{loading:value}});
  }});
  let activeContext=null;
+ // Page requests can outpace Three's independent worker animation tick.
+ // Claim a fresh node frame only for an admitted draw. Nested passes still
+ // share its ID, and a replacement renderer starts with its own clock.
+ const lastDrawIds=new WeakMap();
+ function beginSceneDraw(){
+  const active=renderer(),frame=active.inspector?.nodeFrame;
+  if(!frame)return;
+  if(lastDrawIds.get(frame)===frame.frameId)frame.update();
+  // Both a stalled animation tick and compileAsync can leave Info one
+  // frame behind. Preserve work already counted on a fresh animation tick.
+  if(active.info.autoReset&&active.info.frame!==frame.frameId)active.info.reset();
+  active.info.frame=frame.frameId;
+  lastDrawIds.set(frame,frame.frameId);
+ }
  function frameState(now){
   const value=domains.readFrameState(now);
   if(!value||typeof value.then==='function'||typeof value.radianceReady!=='boolean'||typeof value.transportRequired!=='boolean'
@@ -385,7 +399,9 @@ export function createSceneWorkerSceneResources(context){
     draw=createSceneDrawRuntime({THREE,readSettings:()=>({customToneMapping:false,giMode:gi.mode,giView:gi.view,matchFlameCamera:false,assetPreparationActive:false,capturing:false,
       beautyFrameOptions:{viewportHeight:viewport().height*viewport().pixelRatio,pinnedObjects:new Set(workingScene.selection.ids)},...domains.readDrawSettings(),held:retiring||presentationHeld||!attached}),
      readResources:()=>({...domains.readDrawResources(),...output,renderer:renderer(),renderPipeline:lighting().renderPipeline,sceneBeautyLods:beautyLods,transportFrame:frames.composition.transportFrame}),
-     operations:{...domains.drawOperations,beforeDraw:t=>{selection.suspend(!editorDisplay.overlays||!editorDisplay.outlines);selection.update(workingScene.objects.filter(e=>workingScene.selection.ids.includes(e.id)&&visible(e.id)),[workingScene.selection.activeId]);domains.drawOperations.beforeDraw(t);},
+     operations:{...domains.drawOperations,beforeDraw:t=>{
+      beginSceneDraw();
+      selection.suspend(!editorDisplay.overlays||!editorDisplay.outlines);selection.update(workingScene.objects.filter(e=>workingScene.selection.ids.includes(e.id)&&visible(e.id)),[workingScene.selection.activeId]);domains.drawOperations.beforeDraw(t);},
       readPhysicalCamera:()=>domains.drawOperations.readPhysicalCamera?.(),applyCamera:applySceneEmissiveCamera,planFrame:now=>frames.planFrame(now),
       withBeautyFrame:(options,run)=>withViewportVisibility(workingScene.objects,visible,()=>beautyLods.withFrame(camera,options,()=>{
        domains.prepareVisibleReceivers?.();

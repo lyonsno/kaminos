@@ -50,6 +50,68 @@ test('retained shell builds actual appearance, SSGI, display and ordinary frames
  assert.deepEqual(f.inputs,[{now:1}]);assert(f.events.indexOf('domain.prepareVolume')<f.events.indexOf('domain.attachVolume'));
  await f.shell.retire(f.ctx);assert.equal(f.shell.ordinary.appearance,null);
 });
+test('admitted worker draws refresh both SSGI passes once even on a stalled Three tick',async()=>{
+ const f=fixture(),{shell,ctx,renderer}=f;
+ const clock=new THREE.NodeFrame();
+ clock.update();
+ renderer._nodes={nodeFrame:clock};
+ renderer.inspector=new THREE.InspectorBase().setRenderer(renderer);
+ const info=renderer.info=new THREE.WebGPURenderer({canvas:{width:1,height:1}}).info;
+ info.frame=clock.frameId;
+ await shell.initialize(ctx);
+ try{
+  const {sceneGI,renderPipeline}=f.renderResources.lighting;
+  const calls=[];
+  for(const pass of [sceneGI.source,sceneGI.beauty])pass.updateBefore=frame=>{
+   calls.push([pass.name,frame.frameId]);
+   info.render.calls++;
+   info.render.frameCalls++;
+   info.update({isMesh:true},3,1);
+  };
+  renderPipeline.render=()=>{
+   // Two consumers of each pass must see the same texture within a draw.
+   for(const pass of [sceneGI.source,sceneGI.beauty,sceneGI.source,sceneGI.beauty])clock.updateBeforeNode(pass);
+  };
+  await shell.prepareVolume({volume:{},context:ctx});
+  await shell.attachVolume({volume:{},appHost:{},context:ctx});
+  shell.frames.setForegroundServiceActive(true);
+  const draw=()=>shell.frames.runForegroundFrame(()=>({})).sceneDrawn;
+  const expectDraw=(id,expectedCalls=2)=>{
+   calls.length=0;
+   const previous=info.render.calls;
+   assert.equal(draw(),true);
+   assert.deepEqual(calls,[[sceneGI.source.name,id],[sceneGI.beauty.name,id]]);
+   assert.equal(info.frame,id);
+   assert.equal(info.render.calls,previous+2);
+   assert.equal(info.render.drawCalls,expectedCalls,'draws counted for frame '+id);
+   assert.equal(info.render.frameCalls,expectedCalls);
+   assert.equal(info.render.triangles,expectedCalls);
+  };
+  expectDraw(1);
+  const frameState=f.domain.readFrameState;
+  f.domain.readFrameState=()=>({...frameState(),radianceReady:false});
+  assert.equal(draw(),false);
+  assert.equal(clock.frameId,1);
+  assert.equal(info.render.drawCalls,2);
+  f.domain.readFrameState=frameState;
+  expectDraw(2);
+  expectDraw(3);
+  // Three's animation callback already reset the counters. Keep earlier work on this tick.
+  info.reset();
+  clock.update();
+  info.frame=clock.frameId;
+  info.render.frameCalls++;
+  info.update({isMesh:true},3,1);
+  expectDraw(4,3);
+  expectDraw(5);
+  clock.update(); // Compilation advances NodeFrame without resetting info.
+  expectDraw(6);
+  info.autoReset=false;
+  expectDraw(7,4);
+  clock.update();
+  expectDraw(8,6);
+ }finally{await shell.retire(ctx);}
+});
 test('saved GLB reaches actual parser, registry, transform/material restore and lighting before applied marker',async()=>{
  globalThis.self=globalThis;const f=fixture({document:saved()});
  try{
