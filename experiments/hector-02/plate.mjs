@@ -1,6 +1,7 @@
 import {abdomen,thorax,shape} from './body.mjs';
 import {drivesFor} from './chest.mjs';
 import {task} from './task.mjs';
+import {reaches} from './feasibility.mjs';
 
 const cream='#fff1d0',cyan='#57ead8',pink='#ff8c87',gold='#ffc268';
 const ink='#061c26',dim='#9bbfc1';
@@ -155,7 +156,9 @@ export function paint(c,view,tracks,{mode,choice,hover,part,focusedDrive}) {
     line([[m[0]-6,floor+12],[m[0],floor+4],[m[0]+6,floor+12]],pink,3);
     if(panes.length>1){
       const x=left+16,y=83;
-      const label=lane==='A'?'A   ORIGINAL':'B   YOUR TAKE';
+      const label=Object.hasOwn(reaches,body.sandbox)
+        ?lane+'   '+(body.sandbox==='reachDome'?'DIAPHRAGM':'CHEST')+'   /   REACH '+(body.sandbox==='reachLater'?'0.50':'0.25')+' s'
+        :lane==='A'?'A   ORIGINAL':'B   YOUR TAKE';
       text(label,x,y,13,lane==='A'?dim:gold);
       const pins=[...Object.keys(body.overrides),...body.pulls.map(p=>p.node)];
       const active=body.held?.drive??body.held?.node;

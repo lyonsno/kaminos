@@ -155,3 +155,38 @@ test('Workbench can select the loaded animal separately from the control',async(
   assert.equal(actual.id,'hector-03');
   assert.equal(actual.title,found[0].title);
 });
+
+test('the two reach comparisons replay one free-body breath, including the delayed loss of balance',()=>{
+  assert.throws(()=>diagnostic({sandbox:{trial:'reachLater'}}),/trial/);
+  for(const trial of ['reachLater','reachDome']){
+    const run=diagnostic({chest:{},sandbox:{trial},playing:false});
+    const start=run.read();
+    assert.equal(start.reference.sandbox,'reachEarly');
+    assert.equal(start.playing,false);
+    assert.deepEqual(start.q,start.reference.q);
+    const first=run.invoke('step',61);
+    assert.equal(first.reference.action[12],.2);
+    assert.equal(first.action[12],trial==='reachLater'?0:.2);
+    const peak=run.invoke('step',59);
+    if(trial==='reachDome'){
+      assert.ok(peak.reference.fresh>0);
+      assert.ok(Math.abs(peak.fresh-peak.reference.fresh)<1e-8*start.gas);
+      assert.ok(peak.respiration.abdominalPressure>2*peak.reference.respiration.abdominalPressure);
+      assert.equal(peak.activation[32],0);
+    }
+    const release=run.invoke('step',1);
+    assert.equal(release.reference.action[12],0);
+    assert.equal(release.action[12],trial==='reachLater'?.2:0);
+    const end=run.invoke('step',599);
+    assert.ok(end.reference.nodes.H.y<.35&&end.nodes.H.y>1.9);
+    assert.equal(end.strength,1);assert.equal(end.reference.strength,1);
+    assert.equal(end.reference.action[32],0);assert.equal(end.action[30],0);
+    const replay=diagnostic({chest:{},run:copy(run.invoke('exportRun'))});
+    replay.invoke('restart');replay.advance(840);
+    const y=replay.read();
+    assert.equal(y.playing,false);assert.equal(y.tick,720);
+    assert.deepEqual(y.q,end.q);assert.deepEqual(y.reference.q,end.reference.q);
+    assert.equal(replay.invoke('fresh').reference.sandbox,'reachEarly');
+    assert.equal(replay.invoke('sandbox',{trial:'ribs'}).reference,null);
+  }
+});

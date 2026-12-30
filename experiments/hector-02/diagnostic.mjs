@@ -1,6 +1,6 @@
 import {create,applyAction,restore,step,inspect} from './cpu.mjs';
 import {drivesFor,chestSettings} from './chest.mjs';
-import {command,trialsFor,startsHigh} from './feasibility.mjs';
+import {command,trialsFor,startsHigh,reaches,pairsWithEarly} from './feasibility.mjs';
 import {task} from './task.mjs';
 
 // Open-loop commands for the feasibility sandbox only. Never training inputs.
@@ -98,7 +98,8 @@ function advance(t) {
   const {body:s}=t;
   // Advance the unedited program underneath all temporary and pinned drives.
   s.action=t.program;
-  if(t.sandbox&&s.tick%(task.hz/task.controlHz)===0) {
+  const interval=Object.hasOwn(reaches,t.sandbox)?task.hz/4:task.hz/task.controlHz;
+  if(t.sandbox&&s.tick%interval===0) {
     const next=command(s,t.sandbox);
     if(t.automatic) next[30]=s.action[30];
     applyAction(s,next);
@@ -217,10 +218,17 @@ export function diagnostic(inputs={}) {
         if(reference)seek(reference,tick);
         throw error;
       }
-      if(live&&trial.state.demo&&at(trial)===endTick){playing=false;break;}
+      if(live&&((trial.state.demo&&at(trial)===endTick)||
+         (Object.hasOwn(reaches,trial.state.sandbox)&&at(trial)===3*task.hz))){
+        playing=false;break;
+      }
     }
   }
   function start(t) {trial=lane(t);reference=null;failure=null;playing=true;}
+  function startSandbox(input){
+    start(plan(input,chest));
+    if(pairsWithEarly(input.trial))reference=lane(plan({trial:'reachEarly'},chest));
+  }
   function invoke(name,input) {
     switch(name) {
       case 'inspect':break;
@@ -260,13 +268,14 @@ export function diagnostic(inputs={}) {
       }
       case 'fresh': {
         const {body,sandbox,demo,automatic}=trial.origin;
-        start(sandbox?plan({trial:sandbox},chest):{...fresh({stance:body.stance,seed:body.seed,automatic,chest}),demo});
+        if(sandbox)startSandbox({trial:sandbox});
+        else start({...fresh({stance:body.stance,seed:body.seed,automatic,chest}),demo});
         break;
       }
       case 'reset':
         if(input&&Object.hasOwn(input,'chest'))throw Error('Chest settings belong to the initial body');
         start(fresh({...(input??inputs),chest}));break;
-      case 'sandbox':start(plan(input,chest));break;
+      case 'sandbox':startSandbox(input);break;
       case 'replay': {
         if(input!==undefined&&(!Number.isInteger(input?.tick)||input.tick<0||input.tick>endTick||
             typeof (input.fork??false)!=='boolean'))throw Error('Expected a replay tick from 0 to '+endTick);
@@ -283,7 +292,7 @@ export function diagnostic(inputs={}) {
   }
   if(inputs.sandbox!==undefined) {
     if(['cue','stance','automatic','seed'].some(k=>inputs[k]!==undefined))throw Error('Conflicting sandbox inputs');
-    trial=lane(plan(inputs.sandbox,chest));
+    startSandbox(inputs.sandbox);playing=bool(inputs.playing??true);
   }
   if(inputs.cue!==undefined)invoke('replay',inputs.cue);
   if(inputs.run!==undefined)invoke('loadRun',inputs.run);

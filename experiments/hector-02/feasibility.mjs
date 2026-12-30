@@ -132,12 +132,30 @@ function travel(s,low,start=.45,up=false,brisk=false) {
 
 export const trials={rise:'Rise & walk',crawl:'Crawl',miss:'Topple',stroll:'Stroll',walk:'Walk from high'};
 const breaths={ribs:'Chest only',dome:'Diaphragm only',together:'Chest + diaphragm'};
-export const trialsFor=chest=>chest?{...breaths,...trials}:trials;
-export const startsHigh=trial=>trial==='walk'||Object.hasOwn(breaths,trial);
+export const reaches={
+  reachEarly:'Chest · early reach',reachLater:'Delay the reach',reachDome:'Switch the breath',
+};
+export const trialsFor=chest=>chest?{...breaths,...reaches,...trials}:trials;
+export const startsHigh=trial=>trial==='walk'||Object.hasOwn(breaths,trial)||Object.hasOwn(reaches,trial);
+export const pairsWithEarly=trial=>trial==='reachLater'||trial==='reachDome';
+
+// One breath and a left-arm pulse, timed as manual inputs on the 240 Hz
+// diagnostic clock. The diaphragm command matches fresh intake at 0.5 s
+// during the early reach on the default body. Never track a target live.
+function reach(s,trial){
+  const a=s.action.slice(),on=s.tick<task.hz/2,dome=trial==='reachDome';
+  const onset=trial==='reachLater'?task.hz/2:task.hz/4;
+  a[12]=s.tick>=onset&&s.tick<onset+task.hz/4?.20:0;
+  a[30]=on&&dome?.4999285973608494:0;
+  a[32]=on&&!dome?.8:0;
+  a[33]=on&&!dome?.65:0;
+  return a;
+}
 
 // The high diagnostic posture keeps the original constant support commands.
 // Only the three named breathing commands cycle. The free body can still fall.
 export function command(s,trial) {
+  if(s.chest&&Object.hasOwn(reaches,trial))return reach(s,trial);
   if(s.chest&&Object.hasOwn(breaths,trial)){
     const on=s.tick%task.hz<task.hz/2;
     const a=s.action.slice();
