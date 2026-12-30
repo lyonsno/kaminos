@@ -53,13 +53,16 @@ export function validateLivingSetup(inputs){
 }
 export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySources,prepare=async()=>{},checkCurrent}){
  validateLivingSetup(inputs);
- const bodies=inputs.actors.some(actor=>actor.motor)?[]:null;
+ const bodies=inputs.encounters?.response==='physical'?[]:null;
  for(const actor of inputs.actors){
   const first=inputs.zones&&actor.places?.find(usesZone);
   const initialZone=inputs.zones?.find(zone=>zone.id===first?.zoneId)?.transform;
   await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,
    initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone),
-   prepareBody:bodies?(shapes,pivot)=>bodies.push({shapes,pivot,motor:actor.motor}):null});
+   prepareBody:bodies?(shapes,pivot,walking)=>{
+    if(walking&&(actor.active??true)&&!actor.preview&&!shapes.length)throw Error('Physical walking requires a contact body');
+    bodies.push({shapes,pivot,motor:actor.motor});
+   }:null});
  }
  if(bodies)checkRestartClock(bodies);
  await prepare(inputs);
@@ -122,6 +125,13 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  };
  const deps={...dependencies,publishInspector:false,loadSources:cache(sourceCache,dependencies.loadSources??loadFullBodySources),loadSkin:cache(skinCache,dependencies.loadSkin??loadFullBodySkin)};
  const active=()=>{if(disposed)throw Error('Living scene is disposed');};
+ // A paused scene can still advance exactly. Its active walkers need a
+ // contact body before their first command, even before they have a motor.
+ function checkWalker(row,{active=row.active,preview=row.preview,places=row.places,run=running,starting=false}={}){
+  if(inputs.encounters?.response!=='physical'||!active||preview)return;
+  if((starting||run&&places.some(usesZone)||row.entry.read().action.kind==='wander')&&!row.entry.operations.encounterBody().mounted)
+   throw Error('Physical walking requires a contact body');
+ }
  const get=id=>{active();const row=actors.get(id);if(!row)throw Error(`Unknown actor: ${id}`);return row;};
  const transformOf=root=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
  const zoneRead=row=>({id:row.id,label:row.root.userData.kaminosSceneObject?.label??row.label,transform:transformOf(row.root),hostId:row.asset.id,mounted:Boolean(row.root.parent)});
@@ -186,8 +196,8 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    setup.append(summary,save,open);options.properties.append(setup);
    return host.controls.mountObject(options);
   };
-  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row),autoWander:startsWander(running,row,row.places.some(usesZone))},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
-  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,replacing,encounterContext:encounters?.actor(spec.id)});active();return row;}
+  const extra=authored?{allowClipReplay:()=>row.preview,zoneProvider:{roots:()=>liveZones(row),shouldRun:()=>startsWander(running,row,true),autoWander:startsWander(running,row,row.places.some(usesZone))},mountProperties:options=>{const panel=mountCreatureProperties({...options,behaviorContext:{read:()=>({behavior:behavior(row),places:structuredClone(row.places),zones:[...zones.values()].map(zoneRead)}),setActive:active=>operations.setActive({id:row.id,active}),setPlaces:places=>operations.setPlaces({id:row.id,places}),setPreview:preview=>operations.setPreview({id:row.id,preview}),selectZone:id=>operations.selectZone({id}),addZone:()=>operations.addZone({actorId:row.id})}});row.refreshPanel=panel.update;return panel;}}:{};
+  try{row.entry=await createWalkingCreature({host:scopedHost,inputs:roomCreature(inputs,spec),record:event=>record({...event,actor:spec.id})},{...deps,...extra,replacing,encounterContext:encounters?.actor(spec.id)});active();checkWalker(row);return row;}
   catch(error){await row.entry?.dispose();throw error;}finally{pending.delete(spec.id);}
  }
  function seat(row){
@@ -204,7 +214,11 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    // Keep clip bytes out of frequent scene reads. Only the walking owner
    // knows which take is assigned when the editor displays a preview.
    const recipe=read().recipe;
-   for(const actor of recipe.actors)actor.creature=get(actor.id).entry.operations.saveSetup();
+   for(const actor of recipe.actors){
+    const row=get(actor.id);
+    actor.creature=row.entry.operations.saveSetup();
+    checkWalker(row);
+   }
    validateLivingSetup(recipe);
    return recipe;
   },
@@ -221,10 +235,13 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
    refreshBodyGuide();return read();
   },
   actor:async({id,operation,input}={})=>{const row=get(id);if(!Object.hasOwn(row.entry.operations,operation))throw Error(`Unknown actor operation: ${operation}`);if(authored&&operation==='action'){if(!['preview','wander'].includes(input?.kind))throw Error('Unknown creature action');return operations.setPreview({id,preview:input.kind==='preview'});}if(authored&&!row.preview){if(operation==='play'||operation==='pause')return operations.setActive({id,active:operation==='play'});if(['replay','seek','mode'].includes(operation))throw Error('Enter explicit motion preview before clip playback');}return row.entry.operations[operation](input);},
-  setRunning:({running:value}={})=>serialEdit(async()=>{if(!authored||typeof value!=='boolean')throw Error('Scene behavior requires an explicit running flag');running=value;for(const row of actors.values()){if(!running)row.entry.operations.pause();else await applyGate(row);}refreshAll();record({kind:'living.run',running});return read();}),
-  setActive:({id,active:value}={})=>serialEdit(async()=>{if(typeof value!=='boolean')throw Error('Behavior active must be boolean');const row=get(id);row.active=value;await applyGate(row);refreshAll();record({kind:'living.active',id,active:value});return read();}),
-  setPlaces:({id,places}={})=>serialEdit(async()=>{const next=checkPlaces(places,new Set(zones.keys())),row=get(id);row.places=next;await applyGate(row);refreshAll();record({kind:'living.places',id,places:next});return read();}),
-  setPreview:({id,preview}={})=>serialEdit(async()=>{if(typeof preview!=='boolean')throw Error('Preview must be boolean');const row=get(id),state=row.entry.read();if(preview||liveZones(row).length||state.recipe.held_wander||state.recipe.wander)await row.entry.operations.action({kind:preview?'preview':'wander'});row.preview=preview;if(preview)row.entry.operations.pause();else await applyGate(row);refreshAll();return read();}),
+  setRunning:({running:value}={})=>serialEdit(async()=>{if(!authored||typeof value!=='boolean')throw Error('Scene behavior requires an explicit running flag');if(value)for(const row of actors.values())checkWalker(row,{run:true});running=value;for(const row of actors.values()){if(!running)row.entry.operations.pause();else await applyGate(row);}refreshAll();record({kind:'living.run',running});return read();}),
+  setActive:({id,active:value}={})=>serialEdit(async()=>{if(typeof value!=='boolean')throw Error('Behavior active must be boolean');const row=get(id);checkWalker(row,{active:value});row.active=value;await applyGate(row);refreshAll();record({kind:'living.active',id,active:value});return read();}),
+  setPlaces:({id,places}={})=>serialEdit(async()=>{const next=checkPlaces(places,new Set(zones.keys())),row=get(id);checkWalker(row,{places:next});row.places=next;await applyGate(row);refreshAll();record({kind:'living.places',id,places:next});return read();}),
+  setPreview:({id,preview}={})=>serialEdit(async()=>{if(typeof preview!=='boolean')throw Error('Preview must be boolean');const row=get(id),state=row.entry.read();if(preview||liveZones(row).length||state.recipe.held_wander||state.recipe.wander){
+   checkWalker(row,{preview,starting:!preview});
+   await row.entry.operations.action({kind:preview?'preview':'wander'});
+  }row.preview=preview;if(preview)row.entry.operations.pause();else await applyGate(row);refreshAll();return read();}),
   selectZone:({id}={})=>{const zone=zones.get(id);if(!zone?.root.parent)throw Error('Unknown Wander zone');(host.scene.select??globalThis.window?.selectSceneObject)?.(zone.asset.id);return zoneRead(zone);},
   addZone:({actorId,spec}={})=>serialEdit(async()=>{if(!authored)throw Error('Shared zones are unavailable');const row=actorId?get(actorId):null;if(!spec){const p=row?.entry.read().transform.position??[0,0,0];let id;do{id=`zone-${++serial}`;}while(zones.has(id));spec={id,label:`Wander zone ${serial}`,transform:{position:[p[0],inputs.zoneHeight??p[1],p[2]],quaternion:[0,0,0,1],scale:[1,1,1]}};}const result=await addZone(spec);if(row){row.places.push({zoneId:spec.id,enabled:true,preference:1});await applyGate(row);}refreshAll();return result;}),
   add:spec=>serialEdit(()=>add(spec)),
@@ -246,7 +263,11 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
      // registrations are live. A click during the load still wins.
      host.scene.replaceSelection?.(old.entry.read().host.id,next.entry.read().host.id);
     }catch(error){await next.entry.dispose();throw error;}
-    await old.entry.dispose();actors.set(id,next);refreshAll();return read();
+    await old.entry.dispose();actors.set(id,next);
+    // Rejected candidates never reach this point. The replacement owns
+    // the logical ID now, including a restart that has not stepped yet.
+    if(inputs.encounters?.response==='physical'&&!next.entry.operations.encounterBody().mounted)encounters.forgetMotor(id);
+    refreshAll();return read();
    });
   },
   duplicate:({id}={})=>serialEdit(async()=>{

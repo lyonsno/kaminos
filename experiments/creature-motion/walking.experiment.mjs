@@ -26,7 +26,7 @@ function checkAuthoredTransform(t){
 }
 function groundHeightInPlacement(height,transform,{allowTilt=false}={}){
  const m=transform?new THREE.Matrix4().compose(new THREE.Vector3(...transform.position),new THREE.Quaternion(...transform.quaternion),new THREE.Vector3(...transform.scale)):new THREE.Matrix4();
- if(Math.abs(m.elements[1])+Math.abs(m.elements[9])>1e-8){
+ if(m.elements[5]<=0||Math.abs(m.elements[1])+Math.abs(m.elements[9])>1e-8){
   if(allowTilt)return null;
   throw Error('Grounded walk currently requires an upright authored placement');
  }
@@ -237,7 +237,7 @@ function checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody){
   }
   const point=p=>new THREE.Vector3(...p).applyMatrix4(matrix).toArray();
   const [x,z]=motion?.read().path.position??[0,0];
-  prepareBody(shapes.map(s=>({a:point(s.a),b:point(s.b),radius:s.radius*scale})),new THREE.Vector3(x,0,z).applyMatrix4(frame).toArray());
+  prepareBody(shapes.map(s=>({a:point(s.a),b:point(s.b),radius:s.radius*scale})),new THREE.Vector3(x,0,z).applyMatrix4(frame).toArray(),Boolean(motion));
  }
  return loaded;
 }
@@ -376,7 +376,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const areas=rows.map(row=>({id:row.id,preference:row.preference,area:wanderAreaInPlacement({THREE,areaRoot:row.root,placement:frame})})),key=JSON.stringify(areas);
    const prior=areaKey?JSON.parse(areaKey):null,same=Array.isArray(prior)&&prior.length===areas.length&&areas.every((row,i)=>row.id===prior[i].id&&row.preference===prior[i].preference&&[...row.area.center,...row.area.radii,row.area.yaw].every((v,j)=>Math.abs(v-[...prior[i].area.center,...prior[i].area.radii,prior[i].area.yaw][j])<=1e-9*Math.max(1,Math.abs(v))));
    if(!same){wander.setAreas(areas);areaKey=key;refreshGuide();}
-   const selected=rows.find(row=>row.id===wander.read().path.zoneId)??rows[0];areaRoot=selected.root;areaAsset=selected.asset;actionError=null;return true;
+   const selected=rows.find(row=>row.id===wander.read().path.zoneId)??rows[0];areaRoot=selected.root;areaAsset=selected.asset;
+   // An invalid placement paused this player, but only the room knows
+   // whether a correction or cancellation should resume it now.
+   const recovered=actionError!==null;
+   actionError=null;
+   if(recovered&&zoneProvider.shouldRun?.()&&placement.parent&&!disposed){player.play();startClock();}
+   return true;
   }catch(error){actionError=error.message;unsubscribe();player.pause();refresh();return false;}}
   if(!areaRoot?.parent){actionError='Wander area was removed; current pose is held';unsubscribe();player.pause();refresh();return false;}
   try{const area=wanderAreaInPlacement({THREE,areaRoot,placement:authoredPlacement()}),key=JSON.stringify(area),prior=areaKey?JSON.parse(areaKey):null;
@@ -386,6 +392,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  }
  function presentWander(delta,playing,physicalSeconds=delta){
   if(!syncArea())return read();
+  if(encounterContext?.response==='physical'&&physicalSeconds>0&&!hasContactBody())throw Error('Physical walking requires a contact body');
   if(attention&&encounterContext){
    const frame=authoredPlacement();frame.updateMatrixWorld(true);
    resolvedOverlay=poseOverlay.resolve(wander.frame(wander.read().frame),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));
@@ -483,7 +490,11 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   return attachGivenPalettePlayback({THREE,runtime,adapter:derivedAdapter,source,document,mountRoot:instruments,mountControls:false,posePresentation:liveRoot,now:()=>motionClock,
    poseModifier:attention?state=>{if(!resolvedOverlay)attention.modify({...state,time:clock/1000,placement});}:null,dirty:()=>session.redraw(),isMounted:()=>Boolean(placement.parent)});
  }
+ function hasContactBody(){
+  return Boolean(placement.parent&&(inputs.flesh||runtime.bones.has('pelvis')&&runtime.bones.has('spine-chest')));
+ }
  function contactState(pose=null){
+  if(!hasContactBody())return {mounted:false};
   if(pose)pose=composedPose(pose);
   placement.updateMatrixWorld(true);const projected=pose?runtime.flesh.project(pose):null,matrix=pose?authoredPlacement().matrixWorld.clone().multiply(new THREE.Matrix4().fromArray(pose.actorMatrix)):runtime.group.matrixWorld,scale=new THREE.Vector3().setFromMatrixScale(matrix);
   if(inputs.flesh&&(!(scale.x>0)||Math.max(scale.x,scale.y,scale.z)-Math.min(scale.x,scale.y,scale.z)>1e-5))throw Error('Physical creature requires positive uniform world scale');

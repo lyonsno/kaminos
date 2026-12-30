@@ -375,10 +375,10 @@ async function groundedRoom(yaw=0){
  const [take,other]=await Promise.all([7,4].map(seed=>sessionMotions.add({...motion,seed})));
  const channels=['fixed',...jointNames],weights=new Float32Array(3*channels.length);
  for(let i=0;i<3;i++)weights[i*channels.length+1]=1;
- const scene=new THREE.Scene(),host={controls:{document},scene:{open:async()=>{
+ const scene=new THREE.Scene(),callbacks=new Set(),host={controls:{document},scene:{open:async()=>{
   const owned=new Set();
   return {attach:async root=>{owned.add(root);scene.add(root);return {id:'owned',root};},
-   onFrame:()=>()=>{},redraw(){},readView:()=>({}),setView(){},
+   onFrame(fn){callbacks.add(fn);return ()=>callbacks.delete(fn);},redraw(){},readView:()=>({}),setView(){},
    dispose(){for(const root of owned)root.removeFromParent();}};
  }}};
  const loadSources=async input=>({
@@ -389,7 +389,7 @@ async function groundedRoom(yaw=0){
  const creature={motion_generation:{},motion:'session:'+take.id,motion_sha256:take.id,motion_data:take.text,blend_frames:0,grounded_walk:true,grounded_ground_height:0,transform};
  const inputs={actors:[{id:'a',label:'A',places:[{zoneId:'field',enabled:true,preference:1}],creature}],zones:[{id:'field',label:'Field',transform:{...transform,position:[0,0,0],scale:[10,1,10]}}]};
  const open=(_,inputs)=>createLivingScene({host,inputs},{loadSources});
- return {room:await open(null,inputs),other,take,scene,loadSources,reopen:inputs=>openLivingSetup({inputs,entry:{open},loadSources})};
+ return {room:await open(null,inputs),other,take,scene,callbacks,loadSources,reopen:inputs=>openLivingSetup({inputs,entry:{open},loadSources})};
 }
 
 for(const held of [false,true])test('Raising the mounted actor keeps the assigned '+(held?'held':'active')+' step on its new support plane',async()=>{
@@ -520,6 +520,69 @@ test('Scale Y uses the same grounded basis across repeated inspector inputs and 
    await reopened.operations.setPreview({id:'a',preview:true});close(scene.getObjectByName('A').position.y,previewY);
   }finally{await reopened.dispose();}
  }
+});
+
+for(const recovery of ['cancel','correct','pause','hold','preview','no places'])test('A running room respects the current playback gate after tilt and '+recovery,async()=>{
+ const {room,scene,callbacks}=await groundedRoom();
+ const tick=()=>{for(const fn of [...callbacks])fn({deltaSeconds:.04});};
+ const actor=()=>room.read().actors[0].state;
+ try{
+  await room.operations.setRunning({running:true});
+  const root=scene.getObjectByName('A');
+  const read=()=>({position:root.position.toArray(),rotation:root.rotation.toArray().slice(0,3),scale:root.scale.toArray()});
+  const edits=createSceneEdits({read,history:()=>sceneObjectPoseHistory(root),write:(_,pose)=>{
+   root.position.fromArray(pose.position);root.rotation.fromArray(pose.rotation);room.read();
+  }});
+  const current=()=>actor().action.motion;const before=current();tick();const start=current();assert.notDeepEqual(start,before);
+  edits.begin('a');edits.preview({rotation:[Math.PI/18,0,0]});
+  assert.match(actor().action.error,/upright/);
+  tick();assert.deepEqual(current(),start);
+  if(recovery==='cancel')edits.cancel();
+  else{
+   edits.commit();
+   if(recovery==='pause')await room.operations.setRunning({running:false});
+   if(recovery==='hold')await room.operations.setActive({id:'a',active:false});
+   if(recovery==='preview')await room.operations.setPreview({id:'a',preview:true});
+   if(recovery==='no places')await room.operations.setPlaces({id:'a',places:[]});
+   edits.begin('a');edits.preview({rotation:[0,0,0]});edits.commit();
+  }
+  const runs=recovery==='cancel'||recovery==='correct';
+  assert.equal(actor().action.error,null);
+  assert.equal(callbacks.size,Number(runs));
+  tick();
+  if(runs)assert.notDeepEqual(current(),start);
+  else if(recovery==='preview')assert.equal(actor().action.kind,'preview');
+  else assert.deepEqual(current(),start);
+ }finally{await room.dispose();}
+});
+
+for(const axis of ['x','z'])for(const held of [false,true])test('An inverted '+(held?'held':'active')+' grounded step can recover on '+axis,async()=>{
+ const {room,reopen,loadSources,scene}=await groundedRoom();
+ let restored;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  if(held)await room.operations.setPreview({id:'a',preview:true});
+  const inverted=room.operations.saveSetup(),root=scene.getObjectByName('A');
+  inverted.encounters={response:'physical'};
+  inverted.actors[0].creature.transform.quaternion=axis==='x'?[1,0,0,0]:[0,0,1,0];
+  root.rotation[axis]=Math.PI;
+  assert.throws(()=>room.operations.saveSetup(),/upright/);
+  await assert.rejects(openLivingSetup({inputs:inverted,loadSources,entry:{open(){assert.fail('Replaced the room');}}}),/upright/);
+  const read=()=>({position:root.position.toArray(),rotation:root.rotation.toArray().slice(0,3),scale:root.scale.toArray()});
+  const edits=createSceneEdits({read,history:()=>sceneObjectPoseHistory(root),write:(_,pose)=>{
+   root.position.fromArray(pose.position);root.rotation.fromArray(pose.rotation);room.read();
+  }});
+  edits.begin('a');edits.preview({rotation:[0,0,0]});edits.cancel();
+  assert.throws(()=>room.operations.saveSetup(),/upright/);
+  edits.begin('a');edits.preview({rotation:[0,0,0]});edits.commit();
+  assert.ok(edits.undo());assert.throws(()=>room.operations.saveSetup(),/upright/);
+  assert.ok(edits.redo());
+  const corrected=room.operations.saveSetup();corrected.encounters={response:'physical'};
+  restored=await reopen(corrected);
+  if(held)await restored.operations.setPreview({id:'a',preview:false});
+  await restored.operations.advance({seconds:.08});
+  assert.ok(restored.operations.saveSetup().actors[0].motor);
+ }finally{await restored?.dispose();await room.dispose();}
 });
 
 test('An inspector edit can return a tilted walking actor to upright',async()=>{

@@ -161,6 +161,56 @@ test('Reopen a moving actor beside a held preview without a physical body',async
  saved.actors[0].motor.vx=5e15;
  await assert.rejects(f.open(saved),/clock resolution/,'Small stationary participants still constrain the moving neighbour');
 });
+async function guestRoom(t){
+ const f=await mountedRoom(t),body=restartBody(f),setup=structuredClone(f.setup);
+ f.deps.loadSources=async input=>input.motion==='moving'?body:f.data;
+ setup.encounters={response:'physical'};
+ const guest=structuredClone(setup.actors[0]);
+ Object.assign(guest,{id:'guest',label:'Guest',active:false,preview:true});
+ guest.creature.action='preview';
+ setup.actors[0].creature.motion='moving';
+ setup.actors.push(guest);
+ await f.open(setup);
+ const invoke=(op,args)=>f.entry.invoke(op,args);
+ await invoke('advance',{seconds:.24});
+ return {...f,setup,invoke};
+}
+test('Physical commands require a participating body before replacement, even without a saved motor',async t=>{
+ const {invoke,open,setup,scene}=await guestRoom(t);
+ const prior=await invoke('saveSetup'),roots=[...scene.children];
+ for(const source of [setup,prior]){
+  const bad=structuredClone(source),guest=bad.actors[1];
+  guest.active=true;guest.preview=false;guest.creature.action='wander';
+  await assert.rejects(open(bad),/contact/i);
+  assert.ok(roots.every(root=>root.parent===scene));
+  assert.deepEqual(await invoke('saveSetup'),prior);
+ }
+});
+test('A held preview cannot start an unsupported physical journey',async t=>{
+ const {invoke,open}=await guestRoom(t);
+ await invoke('setPreview',{id:'guest',preview:false});
+ await assert.rejects(invoke('setActive',{id:'guest',active:true}),/contact/i);
+ const saved=await invoke('saveSetup');assert.equal(saved.actors[1].active,false);
+ await open(saved);await invoke('advance',{seconds:.08});
+ await invoke('setPreview',{id:'guest',preview:true});
+ await invoke('setActive',{id:'guest',active:true});
+ await assert.rejects(invoke('setPreview',{id:'guest',preview:false}),/contact/i);
+ assert.equal((await invoke('saveSetup')).actors[1].preview,true);
+});
+for(const pending of [false,true])test('Replacing a walker with a guest retires its '+(pending?'pending':'live')+' motor only on acceptance',async t=>{
+ const {invoke,open,setup}=await guestRoom(t);
+ const id='one',creature=setup.actors[1].creature;
+ await invoke('setActive',{id,active:false});
+ await invoke('setPreview',{id,preview:true});
+ const saved=await invoke('saveSetup');assert.ok(saved.actors[0].motor);
+ if(pending)await open(saved);
+ await assert.rejects(invoke('replace',{id,creature:{...creature,rate:-1}}),/rate/);
+ assert.deepEqual((await invoke('saveSetup')).actors[0].motor,saved.actors[0].motor);
+ await invoke('replace',{id,creature});
+ const next=await invoke('saveSetup');assert.equal(next.actors[0].motor,undefined);
+ await open(next);assert.equal((await invoke('saveSetup')).actors[0].motor,undefined);
+});
+
 test('valid flesh with an unsupported starting pose cannot destroy the current room',async()=>{
  const f=fixture(),matrix=z=>[[1,0,0,0],[0,1,0,0],[0,0,1,z],[0,0,0,1]],names=['pelvis','spine-lumbar','spine-chest'];
  const bones=names.map((name,i)=>({name,parent:i?names[i-1]:null,restMatrix:matrix(i/2),tail:[0,0,i/2+.2]})),rest=[],weights=[];
