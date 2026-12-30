@@ -237,7 +237,24 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  let chosen=opening,chosenInputs={...inputs,deformation};
  placement.name='Creature · authored placement';placement.userData.kaminosFrameContentOnly=true;
  let reachEdit,session,runtime,asset,floor,floorAsset,footGuide,player,attention=null,attentionSkin=null,flames=null,lightTimer=null,lightBusy=false,skinSelection,presentation,seating,stop=null,clock=0,cycle=0,mode='source',rate=inputs.rate??1,disposed=false,disposal,motionRequest=0,restoreGround=()=>{},restoreGizmos=()=>{},refresh=()=>{};
- const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,liveRoot.history):()=>{};
+ const releaseHistory=liveRoot?registerSceneObjectPoseHistory(placement,{
+  ...liveRoot.history,
+  preview(pose,start){
+   // Presenting the grounded pose moves the pelvis back after each edit.
+   // Remove only the change in support since this gesture began. Keep live
+   // gait and horizontal travel independent of how many inputs arrived.
+   const ground=zoneProvider&&wander?.read().grounding;
+   if(!ground)return pose;
+   const initial=groundHeightInPlacement(chosenInputs.grounded_ground_height,{
+    position:start.position,scale:start.scale,
+    quaternion:new THREE.Quaternion().setFromEuler(new THREE.Euler(...start.rotation)).toArray()
+   });
+   const shift=ground.groundHeight-initial;
+   if(!shift)return pose;
+   const delta=new THREE.Vector3(0,shift*pose.scale[1],0).applyEuler(new THREE.Euler(...pose.rotation));
+   return {...pose,position:delta.add(new THREE.Vector3(...pose.position)).toArray()};
+  }
+ }):()=>{};
  const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;

@@ -6,6 +6,9 @@ import {createWalkingCreature,prepareWalkingSetup} from '../experiments/creature
 import {createLivingScene,openLivingSetup} from '../experiments/creature-motion/living-scene.experiment.mjs';
 import {sessionMotions,motionDigest} from '../experiments/creature-motion/motion-collection.mjs';
 import {Element, controlDocument} from './helpers/control-document.mjs';
+import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {sceneObjectPoseHistory} from '../src/scene-object-pose-history.mjs';
+import {mountCreatureProperties} from '../experiments/creature-motion/creature-properties.mjs';
 
 class AssignmentElement extends Element {
  replaceChildren(...children) {
@@ -430,6 +433,124 @@ for(const held of [false,true])test('Raising the mounted actor keeps the assigne
   await opened.operations.advance({seconds:.1});
   assert.ok(opened.read().actors[0].state.action.motion.elapsed>before.elapsed);
  }finally{await opened.dispose();}
+});
+
+test('Grounded height follows the endpoint of one gesture through history, preview and Open',async()=>{
+ for(const samples of [[.25],[.10,.15,.20,.25],[.10,.15,.20,.25,0]]){
+  const {room,scene,reopen}=await groundedRoom();
+  let saved,previewY;
+  const wanted=1.2+samples.at(-1);
+  try{
+   await room.operations.setPreview({id:'a',preview:false});
+   await room.operations.advance({seconds:.2});
+   const root=scene.getObjectByName('A'),start=root.position.y;
+   const read=()=>({position:root.position.toArray(),rotation:root.rotation.toArray().slice(0,3),scale:root.scale.toArray()});
+   const edits=createSceneEdits({read,history:()=>sceneObjectPoseHistory(root),write:(_,pose)=>{
+    root.position.fromArray(pose.position);
+    room.read(); // The inspector refresh presents the planted paws between inputs.
+   }});
+   const close=(x,y)=>assert.ok(Math.abs(x-y)<1e-10,`expected ${y}, received ${x} for ${samples}`);
+   function checkHeight(expected){
+    const c=room.operations.saveSetup().actors[0].creature;
+    close(c.transform.position[1],expected);
+    close(c.wander.motion.grounding.groundHeight,-expected/.5);
+    close(root.position.y,start);
+   }
+   edits.begin('a','Edit position.y');
+   for(const delta of samples){
+    const pose=read();pose.position[1]=start+delta;edits.preview(pose);
+    checkHeight(1.2+delta);
+   }
+   edits.commit();
+   if(samples.at(-1)){
+    assert.ok(edits.undo());checkHeight(1.2);
+    assert.ok(edits.redo());checkHeight(wanted);
+   }else assert.equal(edits.state().undoCount,0);
+   edits.begin('a');edits.preview({position:[root.position.x,start+.1,root.position.z]});
+   edits.cancel();checkHeight(wanted);
+   await room.operations.setPreview({id:'a',preview:true});
+   previewY=root.position.y;
+   await room.operations.setPreview({id:'a',preview:false});
+   await room.invoke('a','restoreMotion');
+   checkHeight(wanted);
+   saved=JSON.parse(JSON.stringify(room.operations.saveSetup()));
+  }finally{await room.dispose();}
+  const opened=await reopen(saved);
+  try{
+   const c=opened.operations.saveSetup().actors[0].creature;
+   assert.ok(Math.abs(c.transform.position[1]-wanted)<1e-10);
+   assert.deepEqual(c.wander.motion,saved.actors[0].creature.wander.motion);
+   await opened.operations.setPreview({id:'a',preview:true});
+   assert.ok(Math.abs(scene.getObjectByName('A').position.y-previewY)<1e-10);
+  }finally{await opened.dispose();}
+ }
+});
+
+test('The inspector distinguishes grounded height from the height saved for preview',async()=>{
+ const {room,scene}=await groundedRoom();
+ const doc=controlDocument(),make=doc.createElement;
+ doc.createElement=tag=>Object.assign(make(tag),{tag,
+  append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n);}},
+  querySelector(name){return this.children.find(n=>n.tag===name);},
+  replaceChildren(...nodes){this.children=nodes;}
+ });
+ let panel;
+ try{
+  await room.operations.setPreview({id:'a',preview:false});
+  await room.operations.advance({seconds:.2});
+  const read=()=>room.read().actors[0];
+  panel=mountCreatureProperties({document:doc,read:()=>read().state,behaviorContext:{read:()=>({...read(),zones:[]})}});
+  const nodes=n=>[n,...n.children.flatMap(nodes)];
+  const note=nodes(panel.properties).find(n=>n['aria-label']==='Grounded placement');
+  assert.ok(note&&!note.hidden);
+  assert.ok(note.textContent.includes('1.20'));
+  scene.getObjectByName('A').position.y+=.25;
+  panel.update();
+  assert.ok(note.textContent.includes('1.45'));
+  await room.operations.setPreview({id:'a',preview:true});
+  panel.update();
+  assert.equal(note.hidden,true);
+ }finally{panel?.dispose();await room.dispose();}
+});
+
+test('A damaged motor cannot displace the current room',async()=>{
+ const {room,loadSources}=await groundedRoom();
+ try{
+  const setup=room.operations.saveSetup(),entry={open(){assert.fail('Invalid motor reached the live room');}};
+  const valid={vx:.1,vz:-.2,yawRate:.3,turn:{x:.01,z:.02,rate:.03}};
+  for(const motor of [null,{}, {...valid,vx:'0'}, {...valid,yawRate:Infinity}, {...valid,turn:{x:1,z:2}}]){
+   setup.encounters={response:'physical'};
+   setup.actors[0].motor=motor;
+   await assert.rejects(openLivingSetup({inputs:setup,loadSources,entry}),/motor state/i);
+  }
+  setup.encounters={response:'admission'};
+  setup.actors[0].motor=valid;
+  await assert.rejects(openLivingSetup({inputs:setup,loadSources,entry}),/motor state/i);
+ }finally{await room.dispose();}
+});
+
+test('The first physical step after Open matches uninterrupted travel and turning',async()=>{
+ for(const yaw of [0,4*Math.PI/180]){
+  const {room,reopen}=await groundedRoom(yaw);
+  let live,opened;
+  try{
+   await room.operations.setPreview({id:'a',preview:false});
+   const start=room.operations.saveSetup();
+   start.encounters={response:'physical',avoidance:false};
+   live=await reopen(start);
+   await live.operations.advance({seconds:.24});
+   const save=r=>JSON.parse(JSON.stringify(r.operations.saveSetup()));
+   const toes=r=>r.pose('a',{bones:['forelimb-left-toe','hindlimb-right-toe']}).bones.map(b=>b.matrix);
+   const saved=save(live);
+   opened=await reopen(saved);
+   assert.deepEqual(toes(opened),toes(live));
+   assert.deepEqual(save(opened),saved,'An immediate second save must retain a pending restart');
+   for(const r of [live,opened])await r.operations.advance({seconds:.08});
+   assert.equal(live.read().encounters.physics.contacts.length,0);
+   assert.deepEqual(toes(opened),toes(live),'The same motor command must yield the same next step');
+   assert.deepEqual(save(opened).actors[0].creature.wander.motion,save(live).actors[0].creature.wander.motion);
+  }finally{await opened?.dispose();await live?.dispose();await room.dispose();}
+ }
 });
 
 test('A paused vertical edit presents the same planted toes before and after Restore and reopen',async()=>{

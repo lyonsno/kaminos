@@ -34,6 +34,15 @@ export function createLiveActorRoot({THREE,placement,getGuide=()=>null}) {
  }
  const poseMatrix=pose=>new THREE.Matrix4().compose(new THREE.Vector3().fromArray(pose.position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...pose.rotation)),new THREE.Vector3().fromArray(pose.scale));
  const poseOf=matrix=>{const root=new THREE.Group();assign(root,matrix);return {position:root.position.toArray(),rotation:[root.rotation.x,root.rotation.y,root.rotation.z],scale:root.scale.toArray()};};
- const history={capture:pose=>poseOf(poseMatrix(pose).multiply(translation(offset.clone().negate()))),restore:pose=>poseOf(poseMatrix(pose).multiply(translation(offset)))};
+ const history={
+  capture:pose=>poseOf(poseMatrix(pose).multiply(translation(offset.clone().negate()))),
+  restore:pose=>poseOf(poseMatrix(pose).multiply(translation(offset))),
+  // Factoring the moving pelvis back out can leave round-off at the origin.
+  // Use the same matrix tolerance that sync uses to recognize an edit.
+  same(a,b){
+   const other=poseMatrix(b);
+   return poseMatrix(a).elements.every((v,i)=>Math.abs(v-other.elements[i])<=1e-12);
+  }
+ };
  return {apply,capture,rollback,sync,guide,history,read(){sync();return {position:authored.position.toArray(),quaternion:authored.quaternion.toArray(),scale:authored.scale.toArray()};}};
 }

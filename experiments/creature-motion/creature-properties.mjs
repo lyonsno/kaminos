@@ -57,7 +57,7 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
    if(name==='step')return invoke('seek',{frame:Math.min(p.frames-1,Math.max(0,(p.frame??0)+input.direction))});
    return invoke(name,input);
   }});
- let behaviorUI=null;
+ let behaviorUI=null,placementNote=null;
  if(behaviorContext){
   const hiddenStyle=el('style','.creature-properties [hidden]{display:none}');properties.append(hiddenStyle);
   action.parentElement?.remove();editArea.remove();actionNote.remove();setup.remove();
@@ -66,7 +66,10 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
   const controls=el('div'),activeLabel=el('label','Behavior active'),active=el('input'),status=el('p'),places=el('div'),heading=el('h3','Places'),add=el('select'),create=el('button','New zone'),previewLabel=el('label','Preview motion clip'),preview=el('input'),localPreview=el('div');
   active.type=preview.type='checkbox';active.setAttribute('aria-label','Creature behavior active');preview.setAttribute('aria-label','Preview motion clip');status.setAttribute('role','status');status.style.margin='0';
   activeLabel.style.cssText=previewLabel.style.cssText='display:flex;align-items:center;justify-content:space-between';activeLabel.append(active);previewLabel.append(preview);add.setAttribute('aria-label','Add existing Wander zone');create.type='button';
-  properties.querySelector('h3').textContent='Body & motion';controls.append(el('h3','Behavior'),activeLabel,status,heading,places,add,create,previewLabel);properties.prepend(controls);
+  placementNote=el('p');
+  placementNote.setAttribute('aria-label','Grounded placement');
+  placementNote.style.cssText='margin:0;color:#b8cbcf;line-height:1.4';
+  properties.querySelector('h3').textContent='Body & motion';controls.append(el('h3','Behavior'),activeLabel,status,placementNote,heading,places,add,create,previewLabel);properties.prepend(controls);
   localPreview.className='creature-local-preview';localPreview.append(playback.node);properties.append(localPreview);
   const extra=el('style',`.creature-place{display:grid;grid-template-columns:20px minmax(0,1fr) 64px 24px;gap:5px;align-items:center;margin:6px 0}.creature-place button{overflow:hidden;text-overflow:ellipsis}.creature-place input[type=number]{min-width:0;width:100%;box-sizing:border-box;background:#292e32;color:inherit;border:1px solid #505d64;padding:5px}.creature-local-preview[hidden]{display:none}.creature-local-preview .playback-controls{position:relative;grid-template-columns:1fr;grid-template-rows:auto;gap:7px;padding:8px 0}.creature-local-preview .playback-timeline{grid-row:2}.creature-local-preview .playback-options{grid-row:3;justify-self:start}.creature-local-preview .playback-controls output{width:13ch;flex-basis:13ch}`);properties.append(extra);
   const handle=fn=>perform('behavior',fn);active.onchange=()=>handle(()=>behaviorContext.setActive(active.checked));preview.onchange=()=>handle(()=>behaviorContext.setPreview(preview.checked));
@@ -80,6 +83,13 @@ export function mountCreatureProperties({document,read,invoke,save,open,behavior
  }
  function update(){
   if(disposed)return;const r=read(),s=r.currentSkin;
+  if(placementNote){
+   placementNote.hidden=!r.action.motion?.grounding;
+   if(!placementNote.hidden){
+    const height=r.actorRoot.authoredTransform.position[1].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
+    placementNote.textContent=`Saved Y ${height} · Position Y follows the pelvis. Height edits shift the clip preview while the paws stay grounded.`;
+   }
+  }
   // The selector owns Cast/Attachment errors, including requests made through
   // the agent invoker. Other properties cannot supersede that domain state.
   error.textContent=[s?.error,r.action?.error,...failures.values()].filter(Boolean).join('\n');

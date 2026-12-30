@@ -96,9 +96,9 @@ export function encounterSteering(self,others,{seconds,avoidance=true}={}){
 
 // One timestamp means one shared observation, independent of actor callback
 // order. No timer, pose authority or private simulation is owned here.
-export function createEncounterWorld({avoidance=true,response='admission'}={}){
+export function createEncounterWorld({avoidance=true,response='admission'}={},initialMotors=[]){
  if(!['physical','admission'].includes(response))throw Error('Unknown encounter response');
- const physics=response==='physical'?createPhysicalEncounterWorld():null;let staged=new Map();
+ const physics=response==='physical'?createPhysicalEncounterWorld(initialMotors):null;let staged=new Map();
  const actors=new Map();let stamp=null,snapshot=[],last=new Map(),committed=new Map();
  function observe(time){if(time!==stamp){snapshot=[...actors].map(([id,stack])=>({id,...stack.at(-1)()})).filter(a=>a.mounted);committed=new Map();staged=new Map();stamp=time;}return snapshot;}
  let frame=null;
@@ -117,7 +117,8 @@ export function createEncounterWorld({avoidance=true,response='admission'}={}){
   for(const c of commands)c.after();
  }
  return {finishStep,beginStep(){const observation={};observe(observation);return observation;},setAvoidance(value){if(typeof value!=='boolean')throw Error('Boolean avoidance required');avoidance=value;stamp=null;},read:()=>({avoidance,response,physics:physics?{...physics.read(),...frame}:null,actors:actors.size,last:[...last].map(([id,state])=>({id,...state}))}),
-  actor(id){return {response,finishStep,stage(command){observe(command.time);if(staged.has(id))throw Error('Duplicate physical command');staged.set(id,{...command,id});},register(get){const stack=actors.get(id)??[];stack.push(get);actors.set(id,stack);stamp=null;return()=>{const i=stack.indexOf(get);if(i>=0)stack.splice(i,1);if(!stack.length){actors.delete(id);last.delete(id);}stamp=null;};},
+  motorState:id=>physics?.motorState(id),
+  actor(id){return {response,finishStep,stage(command){observe(command.time);if(staged.has(id))throw Error('Duplicate physical command');staged.set(id,{...command,id});},register(get){const stack=actors.get(id)??[];stack.push(get);actors.set(id,stack);stamp=null;return()=>{const i=stack.indexOf(get);if(i>=0)stack.splice(i,1);if(!stack.length){actors.delete(id);last.delete(id);physics?.forget(id);}stamp=null;};},
    steer({time,seconds,direction,speed}){const rows=observe(time),self=rows.find(r=>r.id===id);if(!self)return {direction,distanceScale:1};const result=encounterSteering({...self,direction,speed},rows,{seconds,avoidance});last.set(id,result);return result;},
    limit({time,body,motion,nextBody=null,turnOnly=false}){const rows=observe(time).map(r=>committed.get(r.id)??r),result=limitTorsoMotion({id,...body},rows,motion,nextBody),prior=last.get(id);last.set(id,{...prior,motion:{...prior?.motion,[turnOnly?'turn':'travel']:{...result,...motion,shape:body.movementCores?.length?'axial-inner-spheres':'torso-material-targets',proposedPose:Boolean(nextBody)}}});return result;},
    commit(time,body){observe(time);committed.set(id,{id,...body});},

@@ -8,10 +8,31 @@ function updateCompoundInertia(body){
  if(body.mass)body.shapes.forEach((s,i)=>{const m=s.radius**3,r=body.shapeOffsets[i];inertia[0]+=m*(.4*s.radius**2+r.y*r.y+r.z*r.z);inertia[1]+=m*(.4*s.radius**2+r.x*r.x+r.z*r.z);inertia[2]+=m*(.4*s.radius**2+r.x*r.x+r.y*r.y);});
  body.inertia.set(...inertia);body.invInertia.set(...inertia.map(x=>x?1/x:0));body.updateInertiaWorld(true);
 }
+// Only the world-space XZ drive and yaw survive between solves. Positions,
+// inertia and articulation are constructed from the current posed creature.
+export function checkedMotorState(motor){
+ const {vx,vz,yawRate,turn}=motor??{};
+ const {rate,x,z}=turn??{};
+ if(![vx,vz,yawRate,rate,x,z].every(Number.isFinite))throw Error('Invalid physical motor state');
+ return {vx,vz,yawRate,turn:{rate,x,z}};
+}
+
 // Upright physical bodies, coupled by the engine's contact equations. Animation
 // supplies a velocity drive, not an imposed pose. Dense flesh stays on WebGPU.
-export function createPhysicalEncounterWorld(){
+export function createPhysicalEncounterWorld(initialMotors=[]){
  const world=new CANNON.World({gravity:new CANNON.Vec3(0,0,0)}),bodies=new Map(),turns=new WeakMap();
+ const pending=new Map(initialMotors.map(([id,motor])=>[id,checkedMotorState(motor)]));
+ function motorState(id){
+  if(pending.has(id))return checkedMotorState(pending.get(id));
+  const body=bodies.get(id),turn=turns.get(body);
+  if(!turn)return undefined;
+  return checkedMotorState({vx:body.velocity.x,vz:body.velocity.z,yawRate:body.angularVelocity.y,turn});
+ }
+ function forget(id){
+  pending.delete(id);
+  const body=bodies.get(id);
+  if(body){world.removeBody(body);bodies.delete(id);}
+ }
  world.solver.iterations=30;world.solver.tolerance=1e-8;
  world.defaultContactMaterial.friction=.15;world.defaultContactMaterial.restitution=0;
  // Cannon accounts for root linear/angular velocity, but not animated offsets
@@ -44,7 +65,7 @@ export function createPhysicalEncounterWorld(){
   if(!Number.isFinite(seconds)||seconds<0)throw Error('Finite nonnegative physical time required');
   const requested=new Map(commands.map(c=>[c.id,c]));
   if(requested.size!==commands.length)throw Error('Duplicate body command');
-  const ids=new Set(rows.map(r=>r.id));for(const [id,b]of bodies)if(!ids.has(id)){world.removeBody(b);bodies.delete(id);}
+  const ids=new Set(rows.map(r=>r.id));for(const id of bodies.keys())if(!ids.has(id))forget(id);
   const prepared=[];shapeVelocity.clear();
   for(const row of [...rows].sort((a,b)=>a.id.localeCompare(b.id))){
    const shapes=row.movementCores?.length?row.movementCores:row.capsules;
@@ -63,6 +84,13 @@ export function createPhysicalEncounterWorld(){
    for(const s of spheres)body.addShape(new CANNON.Sphere(s.radius),v(sub(s.point,center)));
    body.shapes.forEach((shape,i)=>shapeVelocity.set(shape,v(offsets[i].map(x=>seconds?x/seconds:0))));
    body.updateMassProperties();updateCompoundInertia(body);body.aabbNeedsUpdate=true;
+   const restart=pending.get(row.id);
+   if(restart){
+    body.velocity.set(restart.vx,0,restart.vz);
+    body.angularVelocity.set(0,restart.yawRate,0);
+    turns.set(body,restart.turn);
+    pending.delete(row.id);
+   }
    if(!cmd){body.velocity.set(0,0,0);body.angularVelocity.set(0,0,0);turns.delete(body);}
    const turn=turns.get(body)??{rate:0,x:0,z:0};
    if(cmd)turns.set(body,turn);
@@ -132,5 +160,5 @@ export function createPhysicalEncounterWorld(){
   const motions=new Map();for(const p of prepared)motions.set(p.row.id,{...acceptedPose(p),journey:p.journey});
   last={contacts,steps};return {motions,...last};
  }
- return {solve,read:()=>({backend:'cannon-es-cpu',engineVersion:'0.20.0',degreesOfFreedom:'world-xz-and-yaw',...last,bodies:bodies.size,shapes:[...bodies].flatMap(([id,b])=>b.shapes.map((s,i)=>({id,position:b.pointToWorldFrame(b.shapeOffsets[i]).toArray(),radius:s.radius})))}),dispose(){disposed=true;for(const b of bodies.values())world.removeBody(b);bodies.clear();}};
+ return {solve,motorState,forget,read:()=>({backend:'cannon-es-cpu',engineVersion:'0.20.0',degreesOfFreedom:'world-xz-and-yaw',...last,bodies:bodies.size,shapes:[...bodies].flatMap(([id,b])=>b.shapes.map((s,i)=>({id,position:b.pointToWorldFrame(b.shapeOffsets[i]).toArray(),radius:s.radius})))}),dispose(){disposed=true;pending.clear();for(const b of bodies.values())world.removeBody(b);bodies.clear();}};
 }

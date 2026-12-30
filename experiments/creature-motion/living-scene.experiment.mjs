@@ -3,6 +3,7 @@ import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
 import {createEncounterWorld} from './encounters.mjs';
+import {checkedMotorState} from './physical-body.mjs';
 
 function checkZone(spec){const t=spec?.transform;if(typeof spec?.id!=='string'||!spec.id.trim()||typeof spec.label!=='string'||!spec.label.trim()||t?.position?.length!==3||t?.quaternion?.length!==4||t?.scale?.length!==3||![...t.position,...t.quaternion,...t.scale].every(Number.isFinite)||t.scale.some(v=>v<=0)||Math.abs(Math.hypot(...t.quaternion)-1)>1e-5)throw Error('Invalid authored zone');}
 function checkPlaces(places,ids){if(!Array.isArray(places))throw Error('Creature requires zone references');const seen=new Set();for(const p of places){if(!ids.has(p?.zoneId)||seen.has(p.zoneId)||typeof p.enabled!=='boolean'||!Number.isFinite(p.preference)||p.preference<0)throw Error('Unknown/duplicate zone or invalid preference');seen.add(p.zoneId);}return structuredClone(places);}
@@ -26,7 +27,14 @@ export function validateLivingSetup(inputs){
  if(!Array.isArray(inputs?.actors))throw Error('Living scene requires explicit actors');
  if(typeof(inputs.running??false)!=='boolean'||inputs.zones!==undefined&&!Array.isArray(inputs.zones))throw Error('Invalid scene run state or zones');
  if(inputs.encounters!==undefined&&(!inputs.encounters||typeof(inputs.encounters.avoidance??true)!=='boolean'))throw Error('Invalid encounter settings');
- const ids=new Set();for(const spec of inputs.actors){checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);}
+ const ids=new Set();
+ for(const spec of inputs.actors){
+  checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);
+  if(spec.motor!==undefined){
+   if(inputs.encounters?.response!=='physical')throw Error('A motor state requires physical encounters');
+   checkedMotorState(spec.motor);
+  }
+ }
  if(inputs.zones!==undefined){
   const zones=new Map();
   for(const zone of inputs.zones){
@@ -60,7 +68,8 @@ export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySour
 export async function createLivingScene({host,inputs={},record=()=>{}},dependencies={}) {
  validateLivingSetup(inputs);
  const actors=new Map(),pending=new Set(),sourceCache=new Map(),skinCache=new Map(),zones=new Map();
- const encounters=inputs.encounters?createEncounterWorld(inputs.encounters):null;
+ const initialMotors=inputs.actors.filter(a=>a.motor!==undefined).map(a=>[a.id,a.motor]);
+ const encounters=inputs.encounters?createEncounterWorld(inputs.encounters,initialMotors):null;
  const frameCallbacks=new Set();let frameSession=null,stopFrame=null,bodyGuide=null;
  // A physical step can only hand off a goal after the coupled solve. Give
  // delayed frames another steering opportunity each motor response interval.
@@ -125,7 +134,11 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   const asset=await zoneSession.attach(root,{owned:true,metadata:{fileName:spec.label,label:spec.label,source:null}});const row={id:spec.id,label:spec.label,root,asset};zones.set(spec.id,row);seatZone(row);return zoneRead(row);
  }
  const serialEdit=fn=>{const operation=tail.then(()=>{active();return fn();});tail=operation.catch(()=>{});return operation;};
- function read(){active();return {schema:'kaminos.living-scene.v1',encounters:encounters?.read()??null,...(authored?{running,zones:[...zones.values()].map(zoneRead)}:{}),actors:[...actors.values()].map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,places:structuredClone(row.places),behavior:behavior(row)}:{}),state:row.entry.read()})),recipe:{...structuredClone(inputs),...(encounters?{encounters:{avoidance:encounters.read().avoidance,response:encounters.read().response}}:{}),...(authored?{running,zones:[...zones.values()].filter(row=>row.root.parent).map(row=>{const {hostId,mounted,...spec}=zoneRead(row);return spec;})}:{}),actors:[...actors.values()].filter(row=>row.entry.read().playback.status!=='removed').map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,preview:row.preview,places:structuredClone(row.places)}:{}),creature:row.entry.read().recipe}))}};}
+ function motorRecipe(id){
+  const motor=encounters?.motorState(id);
+  return motor?{motor}:{};
+ }
+ function read(){active();return {schema:'kaminos.living-scene.v1',encounters:encounters?.read()??null,...(authored?{running,zones:[...zones.values()].map(zoneRead)}:{}),actors:[...actors.values()].map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,places:structuredClone(row.places),behavior:behavior(row)}:{}),state:row.entry.read()})),recipe:{...structuredClone(inputs),...(encounters?{encounters:{avoidance:encounters.read().avoidance,response:encounters.read().response}}:{}),...(authored?{running,zones:[...zones.values()].filter(row=>row.root.parent).map(row=>{const {hostId,mounted,...spec}=zoneRead(row);return spec;})}:{}),actors:[...actors.values()].filter(row=>row.entry.read().playback.status!=='removed').map(row=>({id:row.id,label:row.label,...(authored?{active:row.active,preview:row.preview,places:structuredClone(row.places)}:{}),...motorRecipe(row.id),creature:row.entry.read().recipe}))}};}
  function guardRoom(){
   // Logical IDs survive replacement. Keep the actual bodies and their
   // checks from file selection until the owner is about to close the room.

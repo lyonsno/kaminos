@@ -104,7 +104,10 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     if (!active) throw new Error('No scene edit is active');
     const pose = check(active.id, { ...get(active.id), ...patch });
-    put(active.id, pose);
+    // Absolute previews share the gesture's original coordinates. Some live
+    // roots update their presentation between two inputs of that gesture.
+    const owner = history(active.id);
+    put(active.id, owner?.preview ? check(active.id, owner.preview(pose, active.historyBefore)) : pose);
     notify();
     return clone(pose);
   }
@@ -116,7 +119,9 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     assertAvailable();
     const after = get(active.id);
     const entry = { ...active, after, historyAfter:captureHistory(active.id,after) };
-    if (JSON.stringify(entry.historyBefore) !== JSON.stringify(entry.historyAfter)) {
+    const same = history(entry.id)?.same?.(entry.historyBefore,entry.historyAfter)
+      ?? (JSON.stringify(entry.historyBefore) === JSON.stringify(entry.historyAfter));
+    if (!same) {
       settled({ operation: 'commit', id: entry.id, before: clone(entry.before), after: clone(after),
         beforeContext: clone(entry.beforeContext) });
       entry.afterContext = clone(captureContext(entry.id));
