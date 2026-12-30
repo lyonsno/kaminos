@@ -54,7 +54,8 @@ export function installScenePlacementTools({
     controls.enabled = prior.controls;
     if(gizmo){gizmo.enabled = prior.gizmo; gizmo.getHelper().visible = prior.helper;}
   };
-  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext,history:scenePlacementHistory(object),
+  const history = scenePlacementHistory(object);
+  const edits = placementEdits ?? createSceneEdits({ read, write, settled, captureContext, history,
     changed: () => { refresh(); draw(); }, admit: (target, phase) => {
     if (!allowed()) throw new Error('Finish preview or correction before editing placement');
     if (busy(target, phase)) throw new Error('Wait for the current authoring action before editing placement');
@@ -163,6 +164,13 @@ export function installScenePlacementTools({
     if (error) hud.textContent = error.message;
     return !error;
   }
+  // Start each group preview from the accepted placements, expressed at
+  // the current live handles. A grounded pelvis can move between two inputs.
+  function groupStart({id,before,historyBefore}) {
+    if (placementEdits || !(before?.roots || before?.members)) return null;
+    const owner = history(id);
+    return () => owner.restore(historyBefore);
+  }
   function begin(id, label) {
     try { prepare(); edits.begin(id, label); return true; }
     catch (error) { hud.textContent = error.message; return false; }
@@ -178,8 +186,9 @@ export function installScenePlacementTools({
     }
     // Operation changes are alternatives within one gesture. Always restart
     // from the accepted pose captured by begin(), then preview only this mode.
-    modal.base = structuredClone(edits.state().active.before);
-    edits.preview(modal.base);
+    const active = edits.state().active;
+    modal.startPose = groupStart(active) ?? (() => active.before);
+    edits.preview(modal.startPose());
     modal.operation = operation;
     modal.anchor = { ...lastPointer };
     modal.awaitViewportEntry = !pointerInViewport(lastPointer);
@@ -207,8 +216,9 @@ export function installScenePlacementTools({
     const {camera,rect,height} = view;
     const current = modal;
     const dx = lastPointer.x - current.anchor.x, dy = lastPointer.y - current.anchor.y;
-    const reference=viewReference(selected(),current.base);
-    const pivot = new Vector3(...(reference?.point||current.base.position)), forward = camera.getWorldDirection(new Vector3()).negate();
+    const original = current.startPose();
+    const reference=viewReference(selected(),original);
+    const pivot = new Vector3(...(reference?.point||original.position)), forward = camera.getWorldDirection(new Vector3()).negate();
     let planeNormal = forward.clone(), axis = current.axis ? axisVector(current.axis, current.frame, current.frameRotation) : null;
     if (axis && !current.plane) {
       planeNormal.addScaledVector(axis, -planeNormal.dot(axis));
@@ -239,7 +249,7 @@ export function installScenePlacementTools({
       }
     }
     const snap = current.snap ? (current.operation === 'rotate' ? Math.PI / 36 : .1) : 0;
-    let base=current.base;
+    let base=original;
     if(base.roots){
       // The selected roots stay at gesture-start identity; constraint cycling
       // changes only the frame used to apply this alternative transform.
@@ -250,7 +260,7 @@ export function installScenePlacementTools({
     // A temporary constraint frame is meaningful only if the snapped gesture
     // actually moves the selection. A return also restores its original frame.
     const neutral=base.roots && ['position','rotation','scale'].every(part=>next[part].every((v,i)=>v===base[part][i]));
-    edits.preview(neutral ? current.base : {...base,...next});
+    edits.preview(neutral ? original : {...base,...next});
     current.amount = amount;
     draw();
   }
@@ -469,18 +479,18 @@ export function installScenePlacementTools({
     const index = { x: 0, y: 1, z: 2 }[axis], factor = group === 'rotation' ? Math.PI / 180 : 1;
     if (!field) {
       if (!begin(selected(), `Edit ${input.dataset.transformField}`)) { input.value = String(current[group][index] / factor); return; }
-      // Number fields are absolute. Reapplying deltas to already transformed
-      // members would accumulate decomposition error over a long drag.
-      const before = edits.state().active.before;
-      field = { input, startValue:current[group][index], base:before.roots || before.members ? before : null };
+      field = { input, startValue:current[group][index], groupStart:groupStart(edits.state().active) };
     }
     // The inspector shows degrees. A return drag must recover the accepted
     // radians exactly, even when converting the displayed value loses a bit.
-    const component = [...(field.base ?? current)[group]];
-    component[index] = returned ? field.startValue : requested * factor;
-    // A single live actor still receives only the edited component group.
-    // Its owner supplies the placement basis from the start of the gesture.
-    try { edits.preview({...field.base, [group]:component}); } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
+    try {
+      const base = field.groupStart?.();
+      const component = [...(base ?? current)[group]];
+      component[index] = returned ? field.startValue : requested * factor;
+      // A single live actor still receives only the edited component group.
+      // Its owner supplies the placement basis from the start of the gesture.
+      edits.preview({...base, [group]:component});
+    } catch (error) { finish(false); input.value = String(pose()[group][index] / factor); hud.textContent = error.message; }
   }
   for (const input of (placementEdits ? [] : document.querySelectorAll('[data-transform-field]'))) {
     input.step = 'any';
