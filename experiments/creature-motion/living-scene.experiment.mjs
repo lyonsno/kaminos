@@ -1,4 +1,4 @@
-import {createWalkingCreature,prepareWalkingSetup,prepareWalkingPlacement} from './walking.experiment.mjs';
+import {checkPeerAttention,createWalkingCreature,prepareWalkingSetup,prepareWalkingPlacement} from './walking.experiment.mjs';
 import {loadFullBodySources,loadFullBodySkin} from './full-body-source.mjs';
 import * as THREE from '../../lib/three.core.js';
 import {mountCreatureProperties} from './creature-properties.mjs';
@@ -31,6 +31,7 @@ export function validateLivingSetup(inputs){
  const ids=new Set();
  for(const spec of inputs.actors){
   checkActor(spec);if(ids.has(spec.id))throw Error(`Duplicate actor: ${spec.id}`);ids.add(spec.id);
+  checkPeerAttention(spec.creature.attention===undefined?inputs.attention:spec.creature.attention,inputs.encounters?.response);
   if(spec.motor!==undefined){
    if(inputs.encounters?.response!=='physical')throw Error('A motor state requires physical encounters');
    checkedMotorState(spec.motor);

@@ -124,6 +124,17 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
   motorState:id=>physics?.motorState(id),
   forgetMotor:id=>physics?.forget(id),
   actor(id){return {response,finishStep,stage(command){observe(command.time);if(staged.has(id))throw Error('Duplicate physical command');staged.set(id,{...command,id});},register(get){const stack=actors.get(id)??[];stack.push(get);actors.set(id,stack);stamp=null;return()=>{const i=stack.indexOf(get);if(i>=0)stack.splice(i,1);if(!stack.length){actors.delete(id);last.delete(id);physics?.forget(id);}stamp=null;};},
+   // Perception and steering start from the same bodies, before any
+   // proposed motion. Give the observer just the visible torso geometry.
+   sight(time){
+    const peers=observe(time).map(row=>{
+     const [x,z]=row.position,{a,b}=row.capsules[0];
+     return {id:row.id,point:[x,(a[1]+b[1])/2,z],radius:row.radius};
+    });
+    const self=peers.find(row=>row.id===id);
+    if(!self)throw Error('Peer observation requires a mounted body');
+    return {self,peers};
+   },
    steer({time,seconds,direction,speed}){const rows=observe(time),self=rows.find(r=>r.id===id);if(!self)return {direction,distanceScale:1};const result=encounterSteering({...self,direction,speed},rows,{seconds,avoidance});last.set(id,result);return result;},
    limit({time,body,motion,nextBody=null,turnOnly=false}){const rows=observe(time).map(r=>committed.get(r.id)??r),result=limitTorsoMotion({id,...body},rows,motion,nextBody),prior=last.get(id);last.set(id,{...prior,motion:{...prior?.motion,[turnOnly?'turn':'travel']:{...result,...motion,shape:body.movementCores?.length?'axial-inner-spheres':'torso-material-targets',proposedPose:Boolean(nextBody)}}});return result;},
    commit(time,body){observe(time);committed.set(id,{id,...body});},

@@ -1,6 +1,7 @@
 import {checkLimbAttachmentReach,limbAttachmentGroups,withLimbAttachmentReach,registerLimbAttachmentReach} from './limb-attachment-reach.mjs';
 import {motionDigest,motionText,sessionMotions,skeletonMotionKey} from './motion-collection.mjs';
 import {mountMotionWorkspace} from './motion-workspace.mjs';
+import {creatureInterests} from './encounter-engagement.mjs';
 import {createEngagement} from './engagement.mjs';
 import {createPoseOverlay} from './pose-overlay.mjs';
 import {loadCreatureFlesh,createCreatureFleshDeformer,validateCreatureFleshPoses,movementProjector} from '../creature-flesh/creature.mjs';
@@ -246,8 +247,15 @@ function checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody){
  return loaded;
 }
 
+export function checkPeerAttention(attention,response){
+ if(attention?.peers!==undefined&&typeof attention.peers!=='boolean')throw Error('Peer attention must be boolean');
+ if(attention?.peers&&response!=='physical')throw Error('Peer attention requires a physical encounter');
+ return attention?.peers===true;
+}
+
 export async function createWalkingCreature({host,inputs={},record=()=>{}},{loadSources=loadFullBodySources,loadSkin=loadFullBodySkin,publishInspector=true,replacing=false,mountProperties=mountCreatureProperties,zoneProvider=null,allowClipReplay=()=>true,encounterContext=null,loadGpuDeformer=async()=>(await import('./gpu-skin-deformer.mjs')).createGpuSkinDeformer}={}) {
  if(typeof host?.scene?.open!=='function'||!host.controls?.document)throw Error('Walking creature requires the actual shared Workbench host');
+ const watchPeers=checkPeerAttention(inputs.attention,encounterContext?.response);
  let pathGuide;
  const setup=await loadWalkingSetup(inputs,loadSources,!!zoneProvider,()=>pathGuide);
  if(replacing&&zoneProvider){
@@ -296,6 +304,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  }):()=>{};
  const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
+ let peerInterests=[];
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;
  const relatedAssets=[];
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
@@ -397,30 +406,40 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  function presentWander(delta,playing,physicalSeconds=delta){
   if(!syncArea())return read();
   if(encounterContext?.response==='physical'&&physicalSeconds>0&&!hasContactBody())throw Error('Physical walking requires a contact body');
+  const sight=watchPeers?encounterContext.sight(frameStamp):null;
+  if(sight)peerInterests=creatureInterests({selfId:sight.self.id,peers:sight.peers});
+  const frame=authoredPlacement();frame.updateMatrixWorld(true);
+  const {path,travel,frame:index}=wander.read();
   if(attention&&encounterContext){
-   const frame=authoredPlacement();frame.updateMatrixWorld(true);
-   resolvedOverlay=poseOverlay.resolve(wander.frame(wander.read().frame),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));
+   resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));
   }
-  let moving=delta;
+  let moving=delta,constraint;
+  const forward=new THREE.Vector3(path.direction[0],0,path.direction[1]).transformDirection(frame.matrixWorld);
+  const direction=[forward.x,forward.z],speed=travel.unitsPerSecond*frame.getWorldScale(new THREE.Vector3()).x;
   if(attention&&chosenInputs.attention.engage===true){
-   const a=attention.read(),frame=authoredPlacement();frame.updateMatrixWorld(true);
-   const path=wander.read().path,position=new THREE.Vector3(path.position[0],0,path.position[1]).applyMatrix4(frame.matrixWorld).toArray();
-   const prior=engagement.read();
-   const intent=a.enabled?engagement.update({time:clock/1000,position,observed:a.perceived,focus:a.focus,alarm:a.startle,interrupted:Boolean(a.interruption),arrived:prior.phase==='approaching'&&path.status==='arrived'}):engagement.reset();
-   attention.setEngagement(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null);
-   if(intent.destination){
+   const a=attention.read(),prior=engagement.read();
+   // Compare like torso centres. Prediction asks what happens at the
+   // intended pace. Using the last braked speed here cancels the yield.
+   const position=sight?.self.point??new THREE.Vector3(path.position[0],0,path.position[1]).applyMatrix4(frame.matrixWorld).toArray();
+   const route=sight?{radius:sight.self.radius,velocity:direction.map(v=>path.status==='arrived'?0:v*speed)}:null;
+   const intent=a.enabled?engagement.update({time:clock/1000,position,route,observed:a.perceived,focus:a.focus,alarm:a.startle,interrupted:Boolean(a.interruption),arrived:prior.phase==='approaching'&&path.status==='arrived'}):engagement.reset();
+   attention.setEngagement(intent.watch?.id??(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null));
+   if(intent.preserveDestination){
+    // Scale the proposed turn and advance together. Stage the entire
+    // physical interval below, including residual travel and foot landings.
+    moving*=intent.speedScale;
+   }else if(intent.destination){
     const local=frame.worldToLocal(new THREE.Vector3(...intent.destination)),next=[local.x,local.z],old=wander.snapshot().path.destination;
     if(!old||Math.hypot(...next.map((v,i)=>v-old[i]))>.25)wander.setDestination(next);
-   }else if(intent.phase!=='inspecting')wander.setDestination(null);
+   }else if(!watchPeers&&intent.phase!=='inspecting')wander.setDestination(null);
    if(intent.hold)moving=0;
   }
-  let constraint;
-  if(encounterContext&&moving>0){const frame=authoredPlacement(),path=wander.read().path;frame.updateMatrixWorld(true);const direction=new THREE.Vector3(path.direction[0],0,path.direction[1]).transformDirection(frame.matrixWorld),scale=frame.getWorldScale(new THREE.Vector3()).x;
-   constraint=encounterContext.steer({time:frameStamp,seconds:physicalSeconds,direction:[direction.x,direction.z],speed:wander.read().travel.unitsPerSecond*scale});
+  if(encounterContext&&moving>0){
+   constraint=encounterContext.steer({time:frameStamp,seconds:physicalSeconds,direction,speed});
    const local=new THREE.Vector3(constraint.direction[0],0,constraint.direction[1]).transformDirection(frame.matrixWorld.clone().invert());constraint={...constraint,direction:[local.x,local.z]};
   }
   if(encounterContext&&encounterContext.response!=='physical'){
-   const body=contactState(),frame=authoredPlacement();frame.updateMatrixWorld(true);const matrix=frame.matrixWorld.clone();
+   const body=contactState(),matrix=frame.matrixWorld.clone();
    const point=p=>new THREE.Vector3(p[0],0,p[1]).applyMatrix4(matrix),axis=new THREE.Vector3(0,-1,0).transformDirection(matrix).toArray();
    constraint={...constraint,admit:({from,to,turnOnly})=>{const pivot=point(from.position),end=point(to.position),a=from.direction,b=to.direction,angle=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
     let nextBody=null;
@@ -433,7 +452,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   const present=()=>{try{cycle=state.cycle;source.presentation.cycle=cycle;player.seek(state.frame);attention?.positionReticle(placement);if(playing)player.play();}finally{resolvedOverlay=null;}};
   const after=()=>{stepFlesh(physicalSeconds);if(guideSegment!==state.path.segments||state.path.navigation)refreshGuide();refresh();};
   if(encounterContext?.response==='physical'&&physicalSeconds>0){
-   const frame=authoredPlacement();frame.updateMatrixWorld(true);const matrix=frame.matrixWorld.clone(),inverse=matrix.clone().invert(),from=readWanderPath(before.path),to=state.path;
+   const matrix=frame.matrixWorld.clone(),inverse=matrix.clone().invert(),from=readWanderPath(before.path),to=state.path;
    const point=p=>new THREE.Vector3(p[0],0,p[1]).applyMatrix4(matrix),pivot=point(from.position),end=point(to.position),axis=new THREE.Vector3(0,-1,0).transformDirection(matrix).toArray();
    const a=from.direction,b=to.direction,angle=Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
    encounterContext.stage({time:frameStamp,seconds:physicalSeconds,nextBody:contactState(wander.frame(state.frame)),motion:{pivot:pivot.toArray(),translation:end.sub(pivot).toArray(),angle,axis},accept:motion=>{
@@ -525,7 +544,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    const props=sceneObjectInterests({THREE,root:sceneRoot,specs:inputs.attention.interests});
    // The scene's flame, when asked for, through the shared flame workbench.
    if(inputs.attention.flame)Promise.resolve(globalThis.window?.kaminosFlameWorkbench?.open?.()).then(workbench=>{if(workbench&&!disposed)flames=flameInterests({THREE,root:sceneRoot,workbench,interest:inputs.attention.flame.interest??1.5});}).catch(error=>record({kind:'attention.flame',phase:'unavailable',error:error.message}));
-   attention=createCreatureAttention({THREE,rigFrame:data.frame,profile:deriveHeadProfile({skin:data,frame:data.frame}),interests:()=>[...props(),...(flames?.read()??[])],
+   attention=createCreatureAttention({THREE,rigFrame:data.frame,profile:deriveHeadProfile({skin:data,frame:data.frame}),interests:()=>[...props(),...(flames?.read()??[]),...peerInterests],
     // Each creature's idle glances replay identically but differ from its neighbours'.
     options:{document,seed:[...(inputs.label??inputs.case??'creature')].reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619)>>>0,2166136261),onEvent:event=>record({...event,kind:`attention.${event.kind}`})}});
    attentionSkin=data.source.caseSha256;placement.add(attention.reticle);
@@ -742,8 +761,8 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     }
    }),
    engagement:operation('engagement',input=>{if(!attention)throw Error('This creature has no attention setup');if(typeof input?.enabled!=='boolean')throw Error('Engagement enabled must be boolean');chosenInputs={...chosenInputs,attention:{...chosenInputs.attention,engage:input.enabled}};
-    if(!input.enabled){engagement.reset();attention.setEngagement(null);wander?.setDestination(null);refreshGuide();}host.scene.refreshPresentation?.(asset);return read();}),
-   attention:operation('attention',input=>{if(!attention)throw Error('This creature has no attention setup');if(typeof input?.enabled!=='boolean')throw Error('Attention enabled must be boolean');attention.setEnabled(input.enabled);if(!input.enabled){engagement.reset();wander?.setDestination(null);}chosenInputs={...chosenInputs,attention:{...chosenInputs.attention,enabled:input.enabled}};
+    if(!input.enabled){engagement.reset();attention.setEngagement(null);if(!watchPeers)wander?.setDestination(null);refreshGuide();}host.scene.refreshPresentation?.(asset);return read();}),
+   attention:operation('attention',input=>{if(!attention)throw Error('This creature has no attention setup');if(typeof input?.enabled!=='boolean')throw Error('Attention enabled must be boolean');attention.setEnabled(input.enabled);if(!input.enabled){engagement.reset();if(!watchPeers)wander?.setDestination(null);}chosenInputs={...chosenInputs,attention:{...chosenInputs.attention,enabled:input.enabled}};
     // While not playing no frame will come to clear or apply the turn: show
     // the displayed source frame again without moving time.
     if(player.read().status!=='playing'){player.represent();host.scene.refreshPresentation?.(asset);}

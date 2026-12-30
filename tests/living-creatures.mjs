@@ -14,6 +14,11 @@ const data={manifest:{bones,channels:['fixed','pelvis'],vertices:3,triangles:1},
 let loads=0;const deps={loadSources:async()=>{loads++;return data;}};
 const template={case:'fixture',case_sha256:'c'.repeat(64),motion:'fixture-motion',motion_sha256:'a'.repeat(64),frame:'fixture-frame',frame_sha256:'b'.repeat(64),blend_frames:0};
 const inputs={template,actors:[{id:'heavy',label:'Heavy',creature:{...template,transform:{position:[-5,0,0],quaternion:[0,0,0,1],scale:[1,1,1]}}},{id:'lean',label:'Lean',creature:{...template,transform:{position:[5,0,0],quaternion:[0,0,0,1],scale:[1,1,1]}}}]};
+// Reject an unsupported peer route before Open replaces the current scene.
+for(const peers of [true,'true']){
+ const invalid={...inputs,attention:{interests:[],peers},encounters:{response:'admission'}};
+ assert.throws(()=>module.validateLivingSetup(invalid),/peer attention/i);
+}
 const room=await module.createLivingScene({host,inputs},deps);
 assert.equal(loads,1,'Identical authenticated sources should be shared, not refetched per actor');
 assert.equal(scene.children.length,2);assert.equal(new Set(room.read().actors.map(a=>a.state.host.id)).size,2);

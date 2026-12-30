@@ -184,6 +184,47 @@ try{
    assert.notDeepEqual(walker.pose({bones:['spine-chest']}).bones,chestBefore.bones,'Chest overlay must change the presented support');
   }finally{await walker?.dispose();world.dispose();globalThis.setInterval=timers.set;globalThis.clearInterval=timers.clear;delete window.kaminosFireLightProbe;}
  }
+ // One peer enters the sightline before a turn. A second callback cannot
+ // rewrite the sample taken at the start of the shared physical interval.
+ {
+  const world=createEncounterWorld({response:'physical',avoidance:false});
+  const goal=[3,-5],area={center:[0,0],radii:[10,10],yaw:0};
+  const wander={area:{position:[0,0,0],quaternion:[0,0,0,1],scale:[10,1,10]},motion:{
+   schema:'kaminos.creature-wander-motion.v1',sourceKey:data.source.motionSha256+':'+data.source.frameSha256,
+   elapsed:0,heldFrame:null,contactRate:1,travel:'source',path:{schema:'kaminos.creature-wander-locomotion.v1',
+   area,position:[0,0],direction:[0,-1],goal,destination:goal,rng:7,distance:0,segments:1,bodyLength:1.8,referenceSpeed:.3}}};
+  const setup={...inputs,choices:[],action:'wander',play:false,wander,attention:{interests:[],peers:true,engage:true}};
+  const amber=await createWalkingCreature({host,inputs:setup},{...dependencies,encounterContext:world.actor('amber')});
+  let x=0;
+  const release=world.actor('ochre').register(()=>({mounted:true,position:[x,-2.1],radius:.6,direction:[1,0],speed:0,
+   capsules:[{a:[x,.3,-2.1],b:[x,.3,-2.1],radius:.6}]}));
+  const step=async(afterSample=()=>{})=>{
+   scene.updateMatrixWorld(true);const observation=world.beginStep();afterSample();
+   await amber.operations.advance({seconds:1/30,observation});world.finishStep();
+   const state=amber.read();
+   assert.deepEqual(state.recipe.wander.motion.path.destination,goal,'Watching a peer must keep the original destination');
+   return state;
+  };
+  try{
+   const before=amber.read().action.motion.path;
+   const held=await step(()=>{x=.1;});
+   assert.deepEqual(held.attention.perceived.map(p=>[p.id,p.point]),[['creature:ochre',[0,.3,-2.1]]]);
+   assert.equal(held.action.engagement.phase,'yielding');
+   assert.equal(held.action.engagement.speedScale,0);
+   assert.ok(world.read().physics.steps>=4);assert.equal(world.read().physics.contacts.length,0);
+   assert.deepEqual(held.action.motion.path.position,before.position);
+   assert.deepEqual(held.action.motion.path.direction,before.direction,'Braking travel alone still lets a held actor turn');
+   const next=await step();assert.equal(next.action.engagement.phase,'yielding');
+   x=1.6;const clear=await step();
+   assert.equal(clear.action.engagement.phase,'resuming');assert.equal(clear.action.engagement.reason,'observed route clear');
+   assert.ok(clear.action.engagement.speedScale>0&&clear.action.engagement.speedScale<1);
+   let resumed;for(let i=0;i<13;i++)resumed=await step();
+   assert.equal(resumed.action.engagement.speedScale,1);assert.ok(resumed.action.motion.path.distance>0);
+   assert.ok(resumed.action.motion.path.direction[0]>0);
+   amber.operations.engagement({enabled:false});await step();
+   amber.operations.engagement({enabled:true});amber.operations.attention({enabled:false});await step();
+  }finally{release();await amber.dispose();world.dispose();}
+ }
  // Wander held-endpoint and removed-area cases return with the Wander action
  // (not on this host yet).
 }finally{if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;}
