@@ -17,7 +17,8 @@ function solve(mode,{yaw=0,side=0,goal=[.8,-1.25,0],toe=[.15,-.55,0],knee=[.25,-
  assert.ok(Math.abs(stifle.length()-b.position.length())<1e-9);
  assert.ok(Math.abs(hock.distanceTo(stifle)-c.position.length())<1e-9);
  assert.ok(Math.abs(hock.distanceTo(at(foot))-foot.position.length())<1e-9);
- return {stifle,hock,bend:stifle.clone().projectOnPlane(hock.clone().normalize()).normalize(),residual:result.residual};
+ const orientation=group.quaternion.clone().invert().multiply(c.getWorldQuaternion(new THREE.Quaternion()));
+ return {stifle,hock,orientation,bend:stifle.clone().projectOnPlane(hock.clone().normalize()).normalize(),residual:result.residual};
 }
 const before=solve(undefined),geometry=solve('geometry');
 assert.ok(before.bend.x<0,'Original thigh projection changes sides when the hock passes the hip');
@@ -42,3 +43,24 @@ assert.ok(soft.residual<1e-9&&soft.stifle.distanceTo(solve('restrained',{...stre
 assert.ok(solve('restrained',{goal:[0,-4,0]}).residual>1);
 assert.ok(solve('geometry',{...easy,knee:[0,-.8,0]}).bend.x>.99,'An exactly straight source uses the pelvis frame');
 assert.throws(()=>solve('unknown'),/solver/);
+// A tiny onset of tension must not inherit a finite twist from the parents.
+for(const sign of [-1,1])for(const yaw of [0,2.3]){
+ const knee=[.2,-.8,sign*.2],slack=.82*2*Math.hypot(...knee);
+ const at=r=>solve('restrained',{yaw,knee,goal:[0,-Math.sqrt(.91)*r,sign*.3*r],toe:[.48,-.22,0]});
+ for(const d of [1e-4,1e-7,1e-9]){
+  const a=at(slack-d),b=at(slack+d);
+  assert.ok(a.residual<1e-9&&b.residual<1e-9);
+  const radians=a.orientation.angleTo(b.orientation);
+  assert.ok(radians<10*d+1e-7,'The foot twisted on first tension by '+radians+' radians');
+ }
+}
+// Near collinearity, an extension spring has little leverage at the hock.
+// With equal tracking stiffness, its displacement can never cost more
+// than all the stretch energy available before the correction.
+for(const direction of [-1,1]){
+ const options={goal:[direction*.01,-1.45,0],toe:[0,.50,0]};
+ const free=solve('geometry',options),biased=solve('restrained',options);
+ const stretch=free.hock.length()-.82*(2*Math.hypot(.25,.8));
+ const shift=free.hock.distanceTo(biased.hock);
+ assert.ok(shift<=stretch+1e-9,'The hock moves farther than the available extension energy permits: '+shift+' > '+stretch);
+}

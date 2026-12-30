@@ -42,12 +42,28 @@ export function sampleLegGroups({THREE,walking,base,front,rear,legTimes={}}){
  })};
 }
 
-// The opt-in hind-leg comparison has two passive, tension-only restraints.
-// One spans hip to hock. The other is an opposing pair with constant moment
-// arms around the hip-hock axis. With equal tracking and ligament stiffness,
-// min 1/2 (x-xSource)^2 + 1/2 max(0, x-slack)^2 takes up half the excess.
-// Both thresholds are provisional for the Amber walk, in reach and radians.
-const passiveEquilibrium=(x,slack)=>x-.5*Math.max(0,x-slack);
+// Quasi-static, tension-only hip-hock band. The hock H can move on the
+// sphere around the fixed toe T. Track the geometric hock G with unit
+// stiffness and minimize (|H-G|² + max(0, |H-hip|-slack)²)/2.
+// For tension per length w, H-T points along (G-T)-w*(T-hip). The reach
+// decreases with w. Bisect to match the band law, including its moment arm.
+function restrainHock(goal,hip,toe,distal,slack){
+ const reach=goal.distanceTo(hip);
+ if(reach<=slack||!distal)return false;
+ const fromToe=goal.clone().sub(toe),line=toe.clone().sub(hip),candidate=goal.clone();
+ let low=0,high=1-slack/reach;
+ while(high-low>1e-10){
+  const w=(high+low)/2;
+  candidate.copy(fromToe).addScaledVector(line,-w);
+  if(!candidate.lengthSq())return false;
+  candidate.setLength(distal).add(toe);
+  if(candidate.distanceTo(hip)*(1-w)>slack)low=w;
+  else high=w;
+ }
+ goal.copy(candidate);
+ return true;
+}
+
 export function checkHindLegSolver(mode){
  if(mode!==undefined&&mode!=='geometry'&&mode!=='restrained')throw Error('Unknown hind leg solver');
 }
@@ -61,24 +77,6 @@ export function solveLegTarget({THREE,chain,target,mode,across}){
  const pa=position(a),pb=position(b),pc=position(c),pt=position(toe),orientation=c.getWorldQuaternion(new THREE.Quaternion());
  const goal=target.clone().sub(pt.clone().sub(pc)),l1=pa.distanceTo(pb),l2=pb.distanceTo(pc),distal=pc.distanceTo(pt);
  let ankleAdjusted=false;
- if(mode==='restrained'&&distal>0){
-  // Adjust the hock on the sphere about the *same* toe. The closest point
-  // on its intersection circle keeps the original distal direction as far
-  // as the extension spring allows. Never shorten past the reach of the toe.
-  const reach=goal.distanceTo(pa),line=target.clone().sub(pa),d=line.length();
-  const radius=Math.max(Math.abs(d-distal),Math.abs(l1-l2),passiveEquilibrium(Math.min(reach,l1+l2),.82*(l1+l2)));
-  if(radius<reach&&radius<l1+l2&&d>1e-10){
-   line.divideScalar(d);
-   const along=(d*d+radius*radius-distal*distal)/(2*d);
-   const radial=goal.clone().sub(pa).projectOnPlane(line);
-   if(radial.lengthSq()<1e-12)radial.copy(pc).sub(pa).projectOnPlane(line);
-   if(radial.lengthSq()<1e-12)radial.crossVectors(across,line);
-   if(radial.lengthSq()>1e-12){
-    goal.copy(pa).addScaledVector(line,along).addScaledVector(radial.normalize(),Math.sqrt(Math.max(0,radius*radius-along*along)));
-    ankleAdjusted=true;
-   }
-  }
- }
  if(goal.distanceTo(pa)>l1+l2&&distal>0){
   // Use the ankle's articulation before declaring a contact unreachable.
   const axis=target.clone().sub(pa),d=axis.length(),radius=l1+l2-1e-8;axis.normalize();
@@ -90,6 +88,10 @@ export function solveLegTarget({THREE,chain,target,mode,across}){
   }
   ankleAdjusted=true;
  }
+ // Provisional Amber thresholds. The extension band starts to pull
+ // beyond 82% reach and can only adjust the hock on reachable steps.
+ if(mode==='restrained'&&Math.abs(target.distanceTo(pa)-distal)<l1+l2&&
+    restrainHock(goal,pa,target,distal,Math.max(.82*(l1+l2),Math.abs(l1-l2))))ankleAdjusted=true;
  const offset=goal.clone().sub(pa),distance=offset.length();
  if(!(l1>0&&l2>0))throw Error('Grounded leg has a zero-length segment');
  const axis=distance>1e-12?offset.divideScalar(distance):pc.clone().sub(pa).normalize();
@@ -105,7 +107,9 @@ export function solveLegTarget({THREE,chain,target,mode,across}){
   if(mode==='restrained'&&neutral.lengthSq()&&pole.lengthSq()){
    pole.normalize();
    const swivel=Math.atan2(axis.dot(neutral.clone().cross(pole)),neutral.dot(pole));
-   const angle=passiveEquilibrium(Math.abs(swivel),Math.PI/12);
+   // Opposing check bands with constant moment arms and 15° of slack.
+   // Equal tracking and restraint stiffness take up half the excess.
+   const angle=Math.abs(swivel)-.5*Math.max(0,Math.abs(swivel)-Math.PI/12);
    if(angle<Math.abs(swivel))pole.applyAxisAngle(axis,Math.sign(swivel)*angle-swivel);
   }
  }else pole.addScaledVector(axis,-pole.dot(axis));
@@ -119,7 +123,18 @@ export function solveLegTarget({THREE,chain,target,mode,across}){
   bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));bone.updateWorldMatrix(false,true);
  };
  orient(a,b,elbow);orient(b,c,end);
- if(ankleAdjusted)orient(c,toe,target);else{c.quaternion.copy(c.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation));c.updateWorldMatrix(false,true);}
+ if(ankleAdjusted&&!mode)orient(c,toe,target);
+ else{
+  // Keep the same distal twist reference through the slack boundary.
+  // Swing the *source* toe vector onto the solution, independent of the
+  // two rotations just applied to the proximal bones.
+  if(ankleAdjusted){
+   const from=pt.clone().sub(pc).normalize(),to=target.clone().sub(position(c)).normalize();
+   orientation.premultiply(new THREE.Quaternion().setFromUnitVectors(from,to));
+  }
+  c.quaternion.copy(c.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation));
+  c.updateWorldMatrix(false,true);
+ }
  return {...(mode?{solver:mode}:{}),residual:position(toe).distanceTo(target),reached:position(toe).toArray(),target:target.toArray()};
 }
 
