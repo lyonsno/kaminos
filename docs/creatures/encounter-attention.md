@@ -42,9 +42,11 @@ An update returns:
   movement destination survives. Do not run the curiosity branch's
   `setDestination(null)` when this flag is present.
 - `watch`: source id, observed/predicted point, last observation time,
-  `remembered` and confidence. Keep that source in `attention.setEngagement(id)`
-  while it matters, then clear it. This sustains a perceived look; it does not
-  confer sight of an unseen peer.
+  `remembered` and confidence, or null. An active crossing and its pace recovery
+  sustain this feedback. Once requested pace has resumed, `watch` becomes null
+  even if the peer remains nearby; ordinary attention and familiarity own that
+  peer again. Use `attention.setEngagement(intent.watch?.id ?? null)`. This
+  sustains a perceived look; it does not confer sight of an unseen peer.
 - `prediction`: observed relative-motion estimate, closest approach, time to
   enter the combined body/clearance envelope and whether velocity is known.
   This is diagnostic evidence of the decision, not another motion command.
@@ -54,9 +56,16 @@ needs consecutive observed positions. A gap breaks velocity estimation across
 that gap. A previously observed crossing may retain its last motion for 0.8
 seconds, with declining confidence and explicit remembered status. Expiry says
 `observation expired`, not that the way was observed clear. Fresh observed
-separation releases yielding and requested pace returns over 0.35 seconds.
+separation says `observed route clear`; extrapolated separation says
+`predicted route clear`. Missing observations are remembered even on a repeated
+timestamp. Separation releases yielding and requested pace returns over 0.35
+seconds. Creature motion novelty also requires consecutive actual observations;
+hidden transform changes cannot prime a faster look on reacquisition.
 Existing startle/caution/interruption retains priority; `hold` from those older
-responses keeps its existing meaning in that older consumer.
+responses keeps its existing meaning in that older consumer. These priority
+responses retain their legacy shapes without social `speedScale` or
+`preserveDestination`; the movement connection must distinguish them before
+consuming social pace fields.
 
 Typical movement connection, inside its existing observation/decision phase:
 

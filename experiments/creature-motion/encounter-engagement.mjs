@@ -4,7 +4,7 @@
 export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,resumeSeconds=.35,clearanceFraction=.25}={}){
  for(const [key,value]of Object.entries({horizonSeconds,memorySeconds,resumeSeconds,clearanceFraction}))if(!Number.isFinite(value)||value<0||key==='horizonSeconds'&&value===0)throw Error(`Invalid encounter ${key}`);
  const tracks=new Map();let lastTime=null,pace=1,yielding=false,lastReason='no perceived creature';
- const finite=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite);
+ const finite=(p,n)=>Array.isArray(p)&&p.length===n&&Array.from(p).every(Number.isFinite);
  const copy=value=>structuredClone(value);
  function update({time,position,route,observed=[]}){
   if(!Number.isFinite(time)||lastTime!==null&&time<lastTime||!finite(position,3))throw Error('Encounter requires finite monotone time and world position');
@@ -34,7 +34,7 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
    const crossing=distance<radius||Boolean(track.velocity&&dot<0&&miss<radius&&timeToClosest>0);
    let entry=0;
    if(crossing&&distance>=radius){const discriminant=dot*dot-speed2*(distance*distance-radius*radius);entry=Math.max(0,(-dot-Math.sqrt(Math.max(0,discriminant)))/speed2);}
-   predictions.push({id,point,observedAt:track.time,remembered:age>0,confidence:age===0?1:Math.max(0,1-age/Math.max(memorySeconds,Number.EPSILON)),velocityKnown:track.velocity!==null,velocity:track.velocity?[...track.velocity]:null,distance,clearance:radius,timeToClosest,miss,timeToEntry:entry,crossing,speedScale:crossing?Math.min(1,entry/horizonSeconds):1});
+   predictions.push({id,point,observedAt:track.time,remembered:!ids.has(id),confidence:age===0?1:Math.max(0,1-age/Math.max(memorySeconds,Number.EPSILON)),velocityKnown:track.velocity!==null,velocity:track.velocity?[...track.velocity]:null,distance,clearance:radius,timeToClosest,miss,timeToEntry:entry,crossing,speedScale:crossing?Math.min(1,entry/horizonSeconds):1});
   }
   predictions.sort((a,b)=>a.speedScale-b.speedScale||a.distance-b.distance||a.id.localeCompare(b.id));
   const target=predictions[0]??null,wasYielding=yielding;
@@ -44,10 +44,13 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
   else{
    pace=resumeSeconds>0?Math.min(1,pace+dt/resumeSeconds):1;
    phase=wasYielding||pace<1?'resuming':target?'watching':'wandering';
-   if(expired&&!target)lastReason='observation expired';else if(target)lastReason='observed route clear';else if(lastReason!=='observation expired')lastReason='no perceived creature';
+   if(expired&&!target)lastReason='observation expired';else if(target)lastReason=target.remembered?'predicted route clear':'observed route clear';else if(lastReason!=='observation expired')lastReason='no perceived creature';
   }
+  // Presence alone must not pin a familiar peer in gaze. Only the active
+  // crossing and its pace recovery sustain the encounter's watch feedback.
+  const watch=target&&(yielding||pace<1)?{id:target.id,point:[...target.point],remembered:target.remembered,observedAt:target.observedAt,confidence:target.confidence}:null;
   return {phase,id:target?.id??null,hold:false,speedScale:pace,destination:null,preserveDestination:true,reason:lastReason,
-   watch:target?{id:target.id,point:[...target.point],remembered:target.remembered,observedAt:target.observedAt,confidence:target.confidence}:null,prediction:target?copy(target):null};
+   watch,prediction:target?copy(target):null};
  }
  function reset(){tracks.clear();lastTime=null;pace=1;yielding=false;lastReason='no perceived creature';}
  return Object.freeze({update,reset});
@@ -63,7 +66,7 @@ export function creatureInterests({selfId,peers,interest=1,noticeRadius=3}){
  return peers.flatMap(peer=>{
   if(typeof peer.id!=='string'||!peer.id||ids.has(peer.id))throw Error('Creature interests require unique stable actor ids');ids.add(peer.id);
   if(peer.id===selfId||peer.mounted===false)return [];
-  if(!Array.isArray(peer.point)||peer.point.length!==3||!peer.point.every(Number.isFinite)||!Number.isFinite(peer.radius)||peer.radius<=0)throw Error('Creature interest requires a current world point and positive body radius');
+  if(!Array.isArray(peer.point)||peer.point.length!==3||!Array.from(peer.point).every(Number.isFinite)||!Number.isFinite(peer.radius)||peer.radius<=0)throw Error('Creature interest requires a current world point and positive body radius');
   return [{id:`creature:${peer.id}`,kind:'creature',peerId:peer.id,label:peer.label??peer.id,point:[...peer.point],radius:peer.radius,interest,noticeRadius,approach:false,sensed:peer.sensed!==false}];
  });
 }

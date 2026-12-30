@@ -20,10 +20,11 @@ assert.equal(state.watch.remembered,false);
 assert.ok(Math.abs(state.prediction.timeToClosest-.95)<1e-8);
 // A stationary movement body retains its intended route. Braking cannot make
 // the threat disappear merely by removing self velocity from the prediction.
-assert.equal(encounter.update(input(.2,[peer(1,-.8)],{velocity:[0,0]})).phase,'yielding');
+state=encounter.update(input(.2,[peer(1,-.8)]));assert.equal(state.phase,'yielding');
+const yieldedPace=state.speedScale;
 state=encounter.update(input(.3,[peer(1,2)]));
 assert.equal(state.phase,'resuming','Observed separation releases yielding');
-assert.ok(state.speedScale>0&&state.speedScale<1,'Resumption ramps pace on the independent observation clock');
+assert.ok(state.speedScale>yieldedPace&&state.speedScale<1,'Resumption increases pace from the preceding yield on the independent observation clock');
 state=encounter.update(input(2,[peer(1,4)]));
 assert.equal(state.speedScale,1,'Pace returns fully without a new play or destination command');
 assert.equal(state.preserveDestination,true);
@@ -52,7 +53,7 @@ assert.equal(state.speedScale,1);
 const curiosity=createEngagement(),prop={id:'bronze',point:[5,0,0],approach:true};
 assert.equal(curiosity.update({time:0,position:[0,0,0],observed:[prop],focus:prop}).phase,'watching');
 assert.equal(curiosity.update({time:2,position:[0,0,0],observed:[prop],focus:prop}).phase,'approaching');
-console.log('Observed crossing watches, yields without owning the gait clock, and releases to the retained journey');
+
 
 // An alarm keeps the established interruption priority over social pace.
 const startled=createEngagement();
@@ -62,3 +63,5 @@ assert.equal(startled.update(input(.1,[peer(1,-.9)],{interrupted:true})).phase,'
 const validated=createEngagement();validated.update(input(0,[peer(1,-1)]));
 assert.throws(()=>validated.update(input(.1,[{...peer(1,-.9),radius:NaN}])),/positive radii/);
 assert.equal(validated.update(input(.1,[peer(1,-.9)])).phase,'yielding');
+
+console.log('Observed crossing watches, yields without owning the gait clock, and releases to the retained journey');

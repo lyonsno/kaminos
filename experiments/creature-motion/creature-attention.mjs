@@ -212,9 +212,10 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     // actual perception owns updates; alertness cannot see hidden transforms.
     const s=m.alerted&&source.transient&&active?sight(source.point,range,2*Math.PI):plain;
     const observed=perceivedNow&&plain.visible;
-    let pursuing=false;
+    let pursuing=false,observedMovement=0;
     if(observed){
      const prior=m.track,elapsed=prior?time-prior.time:0;
+     if(prior?.continuous&&elapsed>0)observedMovement=Math.hypot(...source.point.map((v,i)=>v-prior.point[i]));
      const velocity=prior?.continuous&&elapsed>0?source.point.map((v,i)=>(v-prior.point[i])/elapsed):[0,0,0];
      // Observed world displacement relative to current distance includes radial
      // approach/recession. Observer travel alone leaves source velocity zero.
@@ -223,7 +224,9 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
      m.track={point:[...source.point],velocity,time,rate:speed,continuous:true};
      pursuing=focus?.id===source.id&&speed>o.pursuitRate;
     }else if(m.track)m.track.continuous=false;
-    const moved=m.last?Math.hypot(...source.point.map((v,i)=>v-m.last[i])):0;
+    // A creature's unseen transform cannot prime novelty or turn urgency on
+    // reacquisition. Its displacement needs consecutive actual observations.
+    const moved=source.kind==='creature'?observedMovement:m.last?Math.hypot(...source.point.map((v,i)=>v-m.last[i])):0;
     m.impulse*=decay;m.urgency=(m.urgency??0)*Math.exp(-dt/o.lingerSeconds);
     const visual=source.visual??visualSources.get(source.id);
     let visualEvent=null;
@@ -248,7 +251,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
      else if(!m.seen&&!m.inspected&&m.eventAt!==time&&!source.transient){m.impulse=Math.max(m.impulse,significance*(1-m.familiarity));m.cause=m.forgotten?names.again:m.started?'back to it':'first sight';}
      m.everSeen=true;
     }else{if(m.everSeen&&moved>o.moveDistance)m.movedUnseen=true;if(lit)m.litUnseen=true;if(changed&&active)m.changedUnseen=true;}
-    m.seen=s.visible;m.last=[...source.point];
+    m.seen=s.visible;if(source.kind!=='creature'||observed)m.last=[...source.point];
     const attended=focus?.id===source.id;
     // Inspected once familiar enough; forgotten only after it fades well below.
     if(attended){m.started=true;m.familiarity+=(1-m.familiarity)*smooth(o.inspectSeconds,dt);if(m.familiarity>=o.inspectedAt){m.inspected=true;m.forgotten=false;}}
