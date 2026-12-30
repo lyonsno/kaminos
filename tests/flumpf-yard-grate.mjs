@@ -476,3 +476,31 @@ test('a floor scrape leaves an untouched metal receiver and its draw alone',()=>
     assert.equal(geometry.attributes.position.version,version);
   }finally{draw.dispose();}
 });
+
+// A V groove narrows to two flat ledges. A grain driven across the
+// groove reaches the crease and must be able to turn along it.
+test('a spill between steep faces can walk the crease to a shallow end',()=>{
+  const a=[.04,.08,.02],b=[.04,.08,.08],left=[.02,.11,.05],right=[.06,.11,.05];
+  const f=rain([...left,...b,...a,...a,...b,...right,
+    ...plate(0,.08,.08,.05,.08),...plate(0,-.03,.08,.05,.08)]);
+  f.emit({x:.035,y:.12,z:.05,volume:1.5e-6,closed:3e-7});
+  drain(f);
+  const s=f.footprints[0];
+  assert.ok(Math.abs(s.bulkVolume-1.5e-6)<1e-13);
+  assert.ok(Math.abs(s.occupied().reduce((v,c)=>v+c.closed,0)-3e-7)<1e-13);
+  assert.ok(s.occupied().every(c=>c.z<=.02 || c.z>=.08-1e-8));
+});
+
+// Four steep faces meet at a low point. The crease climbs 8.3 mm to
+// either end. A skid across the valley keeps arriving at the same wall.
+test('a trapped fragment can turn up the shallow crease without building on either wall',()=>{
+  const a=[0,.0883,-.01],b=[0,.0883,.01],l=[-.01,.1,0],r=[.01,.1,0],p=[0,.08,0];
+  const f=rain([...l,...b,...p,...l,...p,...a,...a,...p,...r,...p,...b,...r,
+    ...plate(-.04,.01,.08,.05,.0883),...plate(-.04,-.06,.08,.05,.0883)]);
+  f.emit({x:0,y:.12,z:0,volume:1.5e-6,closed:3e-7});
+  drain(f);
+  const s=f.footprints[0];
+  assert.ok(Math.abs(s.bulkVolume-1.5e-6)<1e-13);
+  assert.ok(Math.abs(s.occupied().reduce((v,c)=>v+c.closed,0)-3e-7)<1e-13);
+  assert.ok(s.occupied().every(c=>Math.abs(c.z)>=.01-1e-8));
+});

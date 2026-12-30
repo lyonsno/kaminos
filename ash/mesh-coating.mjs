@@ -267,7 +267,7 @@ export function meshCoating(grid,index,poreFraction) {
   // A jam can support more than the lowest open edge would. Only
   // the connected footprint under this contact can take that pressure.
   // The skin's projected area and its actual headroom bound the depth.
-  function pocket(region,volume,closed){
+  function pocket(region,volume,closed,probe=false){
     if(!region.open)return false;
     let room=0;
     const cells=[],seen=new Set();
@@ -288,6 +288,7 @@ export function meshCoating(grid,index,poreFraction) {
       }
     }
     if(room<volume)return false;
+    if(probe)return true;
     for(const item of cells){
       const {c,spare}=item;
       const amount=item===cells.at(-1) ? volume : Math.min(volume,spare*(volume/room));
@@ -297,6 +298,40 @@ export function meshCoating(grid,index,poreFraction) {
       volume-=amount;closed-=space;room-=spare;
     }
     return true;
+  }
+
+  // Head-on flow in a fold may have no outlet along either downhill
+  // normal. Follow the crease to nearby support. Only an actual glide
+  // can deliver the grain there, and its room is checked again on arrival.
+  function alongFold(start,dir,volume){
+    const queue=[{p:start}],seen=new Set();
+    const head=start.y+ashRepose*Math.cbrt(volume);
+    for(const entry of queue){
+      const a=entry.p;
+      let goal;
+      index.trace(a.x,a.z,(f,h)=>{
+        if(goal || Math.abs(h-a.y)>1e-8)return;
+        if(entry.prev && f.bearing){
+          const at=impactShares(sample(f,a.x,a.z),a.x,a.z,{dir})[0];
+          if(pocket(at.region,volume,0,true)){
+            const via=[];
+            for(let e=entry.prev;e.prev;e=e.prev)via.push(e.p);
+            goal={x:a.x,y:h,z:a.z,via:via.reverse(),startY:start.y,
+              destination:at.cell,region:{...at.region,pressed:true}};
+            return;
+          }
+        }
+        for(const b of f.points){
+          if(seen.has(b) || b.y>head || b.y>a.y+ashRepose*run(a,b)+1e-9 ||
+             index.blocked(a,b) || index.crossing(a,b))continue;
+          if(f.shell && (index.inMetal((a.x+b.x)/2,(a.y+b.y)/2+1e-10,(a.z+b.z)/2) ||
+             index.inMetal(b.x,b.y+1e-10,b.z)))continue;
+          seen.add(b);
+          queue.push({p:b,prev:entry});
+        }
+      });
+      if(goal)return goal;
+    }
   }
 
   function transfer(cell,next,x,z,fromY,region,volume,closed){
@@ -339,21 +374,38 @@ export function meshCoating(grid,index,poreFraction) {
       if(!other){
         const x=end.x+bearing.x*1e-7,z=end.z+bearing.z*1e-7;
         if(face.shell && index.inMetal(x,end.y-1e-7,z))return null;
+        // An unmatched edge can still abut another ledge. Starting free
+        // fall one epsilon below the seam would skip that ledge entirely.
+        const ledge=contact(x,z,end.y+1e-8,end.y-1e-8);
+        if(ledge && ledge.y<=end.y+1e-8 && ledge.cell.face!==face && ledge.cell.face.bearing){
+          const at=impactShares(ledge.cell,x,z,{dir:bearing})[0];
+          return {x,z,y:ledge.y,via:[end],startY:y,destination:at.cell,region:at.region};
+        }
         // Keep the outgoing heading for the next collision. Air breaks
         // the pressure connection to every knot on this ledge.
-        return {x,z,y:end.y,via:[end],startY:y,shed:true,dir:{x:bearing.x,z:bearing.z}};
+        return {x,z,y:end.y,via:[end],startY:y,shed:true,dir:{x:bearing.x,z:bearing.z,turns:bearing.turns}};
       }
       const at=sample(other,q.x,q.z);
       const part=impactShares(at,q.x,q.z,{dir:bearing})[0];
       return {x:q.x,y:q.y,z:q.z,destination:part.cell,region:part.region,via:[],startY:y};
     }
+    if(region.pressed && pocket(region,volume,closed))return {retained:true};
     const straight=outlet(dir);
     if(straight)return straight;
     if(pocket(region,volume,closed))return {retained:true};
+    // Preserve the blocked faces across short detachments. A second
+    // reversal at the same wall needs a different path out of the fold.
+    const turns=dir.turns??new Set();
+    const reversing=turns.has(face) || (!face.bearing && dir.turned);
+    if(reversing){
+      const turn=alongFold(start,dir,volume);
+      if(turn)return turn;
+    }
+    turns.add(face);
     if(!dir.turned){
       const options=[];
       for(const [u,v] of [[0,1],[0,-1],[-1,0]]){
-        const target=outlet({x:u*dir.x-v*dir.z,z:u*dir.z+v*dir.x,turned:true});
+        const target=outlet({x:u*dir.x-v*dir.z,z:u*dir.z+v*dir.x,turned:true,turns});
         if(target)options.push(target);
       }
       if(options.length)return options.sort((a,b)=>a.y-b.y)[0];
@@ -371,7 +423,7 @@ export function meshCoating(grid,index,poreFraction) {
     });
     if(caught)return {retained:true};
     if(!face.bearing){
-      const lower=outlet({...face.downhill,turned:true});
+      const lower=outlet({...face.downhill,turned:true,turns});
       if(lower && lower.y<y-1e-8)return lower;
     }
     // A fold can turn the fall several times. If gravity points out
@@ -385,7 +437,7 @@ export function meshCoating(grid,index,poreFraction) {
          !index.inMetal((x+end.x)/2,y,(z+end.z)/2) &&
          !index.inMetal(end.x,y-1e-7,end.z) &&
          !contact(end.x,end.z,y-1e-7,y-1e-7)){
-        return {...end,via:[],startY:y,shed:true,dir:heading};
+        return {...end,via:[],startY:y,shed:true,dir:{...heading,turns}};
       }
     }
     // At the tip of a fold several faces can terminate together. None
@@ -398,7 +450,7 @@ export function meshCoating(grid,index,poreFraction) {
         // A point above the bare metal may still be inside the coating.
         if(contact(below.x,below.z,below.y,below.y) || index.inMetal(below.x,below.y,below.z) ||
            index.inMetal(x+dx/2,y-5e-8,z+dz/2) || index.crossing(start,below) || index.blocked(start,below))continue;
-        return {x:below.x,z:below.z,y,via:[],startY:y,shed:true,dir:{x:dir.x,z:dir.z}};
+        return {x:below.x,z:below.z,y,via:[],startY:y,shed:true,dir:{x:dir.x,z:dir.z,turns}};
       }
     }
     // A clipped shelf may have no room where it meets the wall.
@@ -411,10 +463,14 @@ export function meshCoating(grid,index,poreFraction) {
       const centre=knot(f,6);
       const dx=centre.x-x,dz=centre.z-z,d=Math.hypot(dx,dz);
       if(d<=1e-9)continue;
-      const exit=outlet({x:dx/d,z:dz/d,turned:true},f);
+      const exit=outlet({x:dx/d,z:dz/d,turned:true,turns},f);
       if(exit && run(start,exit)>1e-8 && (!escape || exit.y<escape.y))escape=exit;
     }
     if(escape)return escape;
+    if(!reversing){
+      const turn=alongFold(start,dir,volume);
+      if(turn)return turn;
+    }
     return {blocked:true,startY:y};
   }
   function coatingTriangles(block){
