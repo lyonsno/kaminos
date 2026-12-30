@@ -1,15 +1,20 @@
+import {createEncounterEngagement} from './encounter-engagement.mjs';
 // A short-lived intention, separate from momentary gaze. Positions supplied
 // here are observations; after losing sight only the last seen place survives.
 export function createEngagement(){
+ const encounter=createEncounterEngagement();
  let current=null,lastAlarm=null,caution=null,cooldowns=new Map(),state={phase:'wandering',hold:false,destination:null};
  const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
  const read=()=>structuredClone(state);
- function reset(){current=null;caution=null;lastAlarm=null;cooldowns.clear();state={phase:'wandering',hold:false,destination:null};return read();}
- function update({time,position,observed=[],focus=null,alarm=null,interrupted=false,arrived=false}){
-  if(!Number.isFinite(time)||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))throw Error('Engagement requires finite time and position');
-  if(interrupted){if(current)cooldowns.set(current.id,time+6);current=null;state={phase:'wandering',hold:false,destination:null};return read();}
+ function reset(){encounter.reset();current=null;caution=null;lastAlarm=null;cooldowns.clear();state={phase:'wandering',hold:false,destination:null};return read();}
+ function update({time,position,observed=[],focus=null,alarm=null,interrupted=false,arrived=false,route=null}){
+  if(!Number.isFinite(time)||!Array.isArray(position)||position.length!==3||!Array.from(position).every(Number.isFinite))throw Error('Engagement requires finite time and position');
+  const social=route?encounter.update({time,position,route,observed:observed.filter(x=>x.kind==='creature')}):null;
+  if(!route)encounter.reset();
+  if(interrupted){encounter.reset();if(current)cooldowns.set(current.id,time+6);current=null;state={phase:'wandering',hold:false,destination:null};return read();}
   if(alarm&&alarm.since!==lastAlarm){lastAlarm=alarm.since;caution={id:alarm.id,since:time,until:time+1+3*alarm.strength,strength:alarm.strength};current=null;}
   if(caution&&time<caution.until){state={phase:'cautious',id:caution.id,hold:true,destination:null,standOff:1+2*caution.strength};return read();}
+  if(social){current=null;state=social;return read();}
   if(current){
    const seen=observed.find(x=>x.id===current.id);
    if(seen){if(distance(seen.point,current.point)>.1){arrived=false;delete current.inspectAt;}current.point=[...seen.point];current.lastSeen=time;}
