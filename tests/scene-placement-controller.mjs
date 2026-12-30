@@ -4,7 +4,11 @@ import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as placementTools from '../src/scene-placement-tools.mjs';
 import {checkedPose} from '../src/scene-edit-session.mjs';
-import {moveGroupMembers} from '../src/scene-group.mjs';
+import * as THREE from '../lib/three.core.js';
+import {createLiveActorRoot} from '../experiments/creature-motion/live-actor-root.mjs';
+import {registerSceneObjectPoseHistory} from '../src/scene-object-pose-history.mjs';
+import {applySceneObjectTransformState,sceneObjectTransformState} from '../src/scene-object-state.mjs';
+import {checkedGroupEdit,moveGroupMembers} from '../src/scene-group.mjs';
 import {createSelectionTransformTarget} from '../src/scene-selection.mjs';
 
 class Element extends EventTarget {
@@ -14,7 +18,7 @@ class Element extends EventTarget {
  setPointerCapture(id){this.captures.add(id);} hasPointerCapture(id){return this.captures.has(id);} releasePointerCapture(id){this.captures.delete(id);}
 }
 function emit(target,type,values={}){const event=new Event(type,{cancelable:true});for(const [key,value] of Object.entries(values))Object.defineProperty(event,key,{configurable:true,value});target.dispatchEvent(event);return event;}
-function fixture({readPose,field='position.x',workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
+function fixture({resolveObject,readPose,field='position.x',workerProjection=false,overlaysVisible=()=>true,selected=()=> 'kiln',localOrientation=()=>[0,0,0],transformSettings=()=>({orientation:"world",explicit:true}),viewHeld=()=>null}={}){
  const document=new Element(),window=new Element(),viewport=new Element(),input=new Element(),grip=new Element(),status=new Element(),historyControl=new Element(),numberControl=new Element(),historyScope=new Element();
  historyControl.tagName='INPUT';historyControl.type='range';numberControl.tagName='INPUT';numberControl.type='number';numberControl.closest=()=>numberControl;historyScope.contains=target=>target===historyControl||target===numberControl;
  document.body=new Element();document.activeElement=new Element();
@@ -28,7 +32,7 @@ function fixture({readPose,field='position.x',workerProjection=false,overlaysVis
  let pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},allowed=true,busy=false;
  const sceneObject={userData:{kaminosSceneObject:{label:'kiln'}},updateWorldMatrix(){}};
  let frames=0;
- const tools=installScenePlacementTools({viewport,camera,controls,gizmo,selected,overlaysVisible,read:()=>readPose?.()??structuredClone(pose),write:(_,p)=>pose=structuredClone(p),object:()=>workerProjection?null:sceneObject,refresh(){},localOrientation,transformSettings,allowed:()=>allowed,busy:()=>busy,viewHeld,frameSelected:()=>frames++,historyScopes:[historyScope]});
+ const tools=installScenePlacementTools({viewport,camera,controls,gizmo,selected,overlaysVisible,read:()=>readPose?.()??structuredClone(pose),write:(_,p)=>pose=structuredClone(p),object:resolveObject??(()=>workerProjection?null:sceneObject),refresh(){},localOrientation,transformSettings,allowed:()=>allowed,busy:()=>busy,viewHeld,frameSelected:()=>frames++,historyScopes:[historyScope]});
  return {tools,input,grip,document,window,viewport,status,controls,gizmo,helper,historyControl,numberControl,historyScope,get frames(){return frames;},get pose(){return pose;},set allowed(v){allowed=v;},set busy(v){busy=v;},
    set position(value){pose.position=[...value];tools.draw();},
    get hud(){return viewport.children.find(child=>child.id==='scene-edit-hud');},get overlay(){return viewport.children.find(child=>child.id==='scene-edit-overlay');},
@@ -214,6 +218,47 @@ for(const [locked,x] of [[false,100],[true,100],[true,100.2]])for(const rotation
   assert.equal(rotation?f.pose.rotation[1]:f.pose.position[1],1e-7*(rotation?Math.PI/180:1));
  });
 }
+
+for(const method of ['number drag','keyboard'])test(`group ${method} follows the live pelvis when support moves between previews`,()=>{
+ const placement=new THREE.Group(),live=createLiveActorRoot({THREE,placement});
+ const show=height=>live.apply({actorMatrix:new THREE.Matrix4().toArray(),
+  bones:[{parent:null,localMatrix:new THREE.Matrix4().makeTranslation(0,height,0).toArray()}]});
+ const release=registerSceneObjectPoseHistory(placement,live.history);
+ try{
+  show(0);
+  const id='@group:pair';
+  let frame=sceneObjectTransformState(placement),other={...frame,position:[2,0,0]};
+  const {input,document,tools:{edits}}=fixture({field:'position.y',selected:()=>id,
+   readPose:()=>structuredClone(frame),resolveObject:key=>key==='walker'?placement:null});
+  edits.register(id,{check:checkedGroupEdit,
+   read:()=>({...frame,frame,members:{walker:sceneObjectTransformState(placement),other}}),
+   write:value=>{
+    const moved=moveGroupMembers(value.frame,value,value.members);
+    applySceneObjectTransformState(placement,moved.walker);
+    frame=checkedPose(value);other=moved.other;
+   }});
+  edits.apply(id,{position:[2,0,0]});
+  assert.ok(edits.undo());
+  if(method==='number drag'){
+   const move=clientX=>emit(input,'pointermove',{pointerId:1,clientX,clientY:50});
+   emit(input,'pointerdown',{button:0,pointerId:1,clientX:100,clientY:50});
+   move(110);show(-.1);move(130);
+   assert.ok(Math.abs(live.read().position[1]-.3)<1e-12,`saved height ${live.read().position[1]}`);
+   show(-.3);move(100);emit(input,'pointerup',{pointerId:1});
+  }else{
+   document.activeElement=document.body;
+   const press=key=>emit(document,'keydown',{key,shiftKey:false});
+   press('g');press('y');press('1');
+   assert.equal(live.read().position[1],1);
+   show(-1);press('Backspace');press('0');press('Enter');
+  }
+  assert.ok(Math.abs(live.read().position[1])<1e-12,`saved height ${live.read().position[1]}`);
+  assert.deepEqual(other.position,[2,0,0]);
+  assert.ok(edits.redo());
+  assert.equal(live.read().position[0],2);
+  assert.deepEqual(other.position,[4,0,0]);
+ }finally{release();}
+});
 
 function mixedSelection(orientation='world'){
  const root=x=>({position:[x,0,0],rotation:[0,90.01*Math.PI/180,0],scale:[1,1,1]});
