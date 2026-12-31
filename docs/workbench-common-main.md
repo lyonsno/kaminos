@@ -51,6 +51,16 @@ domain-state or recording service, and state the continuation actually supported
 Choose flexibility that serves the next useful interaction; a generic framework
 is a separate investment.
 
+## Bring a study into Workbench
+
+**Material studies** in the Assets sidebar lists local catalogue entries. A pinned setup opens a fresh Workbench tab at its published revision. The original tab keeps the working specimen. **Coastal basalt** opens locally through the normal experiment switch. **Paint** resumes the last panel stored by this Workbench origin.
+
+Use the same catalogue for the UI and the capture setup. The server reads `KAMINOS_MATERIAL_EXPERIMENTS` or `~/.config/kaminos/material-experiments.json`. Each item in `entries` has a stable lowercase `id`, a `title` and an oldest-first `snapshots` array. For a new setup supply the full clean Git `revision`, the `experiment` ID, the complete saved `inputs` including the view, and any required local file read URLs in `assets`. Keep earlier versions. Use the registration tool for shared files and concurrent updates.
+
+Two optional fields belong to the snapshot. Use `response` for what the setup requests, such as “Analytic ash” or “Learned enamel”. Use `tip` for one motion and the detail it reveals. State what is reconstructed if the setup cannot continue freehand work. Updating this copy keeps the same snapshot key. The receiving experiment must report its actual response, including any fallback, in its own controls and readout.
+
+To check the handoff, reopen Material studies, choose the saved setup, and compare the new tab’s experiment, source revision, camera and effective response with the published example. A changed key, missing asset or mismatched source must leave the original tab available.
+
 ## Showing where a material can be pulled
 
 In Paint, open **Hand peel**. Slide along the gold seam before pressing. The bright spot marks the catch and the amber patch shows what will move with your hand at first. Try the corner, then the middle. A corner, a tear or a strip still stuck to the metal can narrow your grip. The hand has a fixed reach, so pressing harder or waiting longer has no effect. Your drag determines how the tear travels.

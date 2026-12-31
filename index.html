@@ -3424,6 +3424,7 @@ import {installViewPie} from './view-navigation-pie.mjs';
 import {installExperimentWorkspace} from './experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './scene-environment-controls.mjs';
+import {installMaterialStudies} from './material-studies.mjs';
 import {installPaintBench} from './paint-bench.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './owner-experiment-entry.mjs';
 import {createInvestigationEntry} from './investigation-entry.mjs';
@@ -13279,6 +13280,8 @@ async function installOwnerWorkbenchEntry() {
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
   window.kaminosPaint=paint;
+  installMaterialStudies({document,root,open:(...args)=>ownerExperimentEntry.open(...args),
+    expanded:new URLSearchParams(location.search).get('materials')==='open'});
   const {id,inputsText}=readOwnerExperimentAddress(location);
   const target=new URLSearchParams(location.search).get('paint');
   if(id&&history.state?.paintPanel&&performance.getEntriesByType('navigation')[0]?.type==='reload')

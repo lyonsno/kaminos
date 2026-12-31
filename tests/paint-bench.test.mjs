@@ -225,3 +225,31 @@ test('idle orbit updates cannot take the bench back from another sheet or inspec
  assert.deepEqual(reload().last().inputs.view,snapshot());
  assert.equal(reload().last().inputs.removed,22);
 }));
+
+test('leaving during a fall saves the moving strip at departure, including its next step',()=>twoTabs(async(tab,reload,visited)=>{
+ const {createSheet}=await import('../experiments/coating-peel/hand-sheet.mjs');
+ const {damage,restore}=await import('../experiments/coating-peel/hand-state.mjs');
+ const a=tab(),sheet=createSheet();
+ await a.go('peel');
+ assert.ok(sheet.grab(1248));
+ sheet.pull([-.63,.85,-.56]);sheet.release();
+ a.work({damage:damage(sheet)});
+ // The animator advances between the release event and the next navigation.
+ sheet.advance(.103);
+ const leaving=damage(sheet);
+ assert.ok(leaving.fall);
+ a.read().damage=leaving;
+ await a.go('blue');
+ const home=tab();
+ await home.go(visited());
+ const back=restore(home.read().damage);
+ assert.deepEqual(damage(back),leaving);
+ for(const elapsed of [.053,4]){
+  back.advance(elapsed);sheet.advance(elapsed);
+  assert.deepEqual(damage(back),damage(sheet));
+ }
+ assert.equal(damage(back).fall,null);
+ home.work({damage:damage(back)});
+ assert.notEqual(home.key(),visited());
+ assert.deepEqual(reload().read(visited()).inputs.damage,leaving);
+}));

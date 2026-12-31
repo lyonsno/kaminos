@@ -123,3 +123,22 @@ body.experiment-workspace #authored-mix-panel-content { display:block; }
 .coastal-swell output { position:absolute; width:122px; top:22px; padding:4px 0; text-align:center; background:#092330e8; color:#c9f4ff; border-radius:5px; font:600 12px/1.35 system-ui; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .coastal-swell .swell-arrow { position:absolute; left:0; top:-2px; width:73px; height:4px; background:currentColor; transform-origin:0 50%; filter:drop-shadow(0 1px 2px #082636); }
 .coastal-swell .swell-arrow::after { content:""; position:absolute; right:-10px; top:-6px; border-left:15px solid; border-block:8px solid transparent; }
+
+#experiment-instruments .material-studies { border:0; border-bottom:1px solid #43464e; margin:0; padding:0 0 9px; font:12px/1.4 system-ui; color:#e2e5e8; }
+#experiment-instruments .material-studies summary { display:flex; align-items:center; gap:8px; font:600 13px system-ui; list-style:none; padding:9px 0; margin:0; color:#e2e5e8; }
+.material-studies summary::before { content:""; width:24px; height:14px; border-radius:3px; background:linear-gradient(110deg,#8fbdbc 34%,#1b1c1e 35% 40%,#e2ad89 41% 66%,#1b1c1e 67% 72%,#b3a8d3 73%); }
+.material-studies summary::after { content:""; width:6px; height:6px; margin:0 5px 3px auto; border:solid #aeb6c2; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+.material-studies[open] summary::after { transform:rotate(225deg); margin-bottom:-3px; }
+.material-studies :is(button,select) { width:100%; font:inherit; padding:7px 9px; border:1px solid #444a53; border-radius:5px; background:#292c32; color:inherit; cursor:pointer; }
+.material-studies [data-coast] { display:flex; align-items:center; justify-content:space-between; background:#283949; border-color:#43627b; }
+.material-studies [data-coast] span { color:#b3d9fa; }
+.material-studies p { margin:5px 0 9px; color:#bec4cc; }
+.material-studies form { border-top:1px solid #383e46; padding:10px 0 2px; }
+.material-studies fieldset { min-width:0; margin:0; border:0; padding:0; }
+.material-studies [hidden] { display:none !important; }
+.material-studies label { display:block; font-weight:600; }
+.material-studies select { display:block; font-weight:400; margin:6px 0; }
+.material-studies [data-response] { color:#bddece; }
+.material-studies [role=status]:not(:empty) { color:#ffbb88; overflow-wrap:anywhere; }
+.material-studies [type=submit] { color:#c9f2e4; background:#203d37; border-color:#447365; }
+.material-studies :is(summary,button,select):hover { filter:brightness(1.18); }
