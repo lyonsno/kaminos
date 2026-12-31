@@ -140,10 +140,11 @@ export function createWebGpuAdaptiveCommandDutyPlanner(input = {}) {
 // The executor owns the range log. Keep the standalone planner's API and
 // observation receipts separate from the fixed/adaptive execution protocol.
 export function createAdaptiveRangePlanner(input, ranges) {
-  const { planner, hasPendingRange } = createPlanner(input, ranges);
+  const { planner, hasPendingRange, interrupt } = createPlanner(input, ranges);
   return Object.freeze({
     ...planner,
     hasPendingRange,
+    interrupt,
     completeRange(rangeId, detail) {
       const receipt = planner.observeRange({ ...detail, rangeId });
       return {
@@ -197,7 +198,9 @@ function createPlanner(input, ranges) {
   }
 
   function nextRange() {
-    if (state.status === 'failed') throw new Error('failed planner cannot produce another range');
+    if (state.status === 'failed' || state.status === 'interrupted') {
+      throw new Error(`${state.status} planner cannot produce another range`);
+    }
     if (state.status === 'complete') return null;
     if (state.pendingRange) throw new Error(`pending range ${state.pendingRange.rangeId} must be observed or failed first`);
 
@@ -360,6 +363,12 @@ function createPlanner(input, ranges) {
   });
   return {
     planner,
+    interrupt() {
+      if (state.status !== 'active') return;
+      if (state.pendingRange) state.ranges[state.pendingRange.rangeIndex].status = 'interrupted';
+      state.pendingRange = null;
+      state.status = 'interrupted';
+    },
     hasPendingRange(rangeId) {
       return state.pendingRange !== null && state.pendingRange.rangeId === rangeId;
     },

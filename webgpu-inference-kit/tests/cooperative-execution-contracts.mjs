@@ -1566,4 +1566,119 @@ assert.throws(
   /requires cooperative scheduling/,
 );
 
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  const execution = createWebGpuCooperativeExecution({ runtime, manifest, invocationId: 'issued-only', now });
+  await assert.rejects(execution.run(async cooperative => {
+    cooperative.startBoundary('spn-window-tiles').nextRange();
+    throw new Error('adapter stopped before submission');
+  }), /adapter stopped/);
+  const report = execution.finish();
+  const [gpu] = report.boundaries;
+  assert.equal(gpu.ranges[0].status, 'interrupted');
+  assert.equal(gpu.planner.pendingRangeId, null);
+  assert.equal(gpu.planner.status, 'interrupted');
+  assert.equal(report.progress.completedItems, 0);
+  assert.equal(report.submittedGpuDutyCount, 0);
+}
+
+for (const destination of ['gpu', 'cpu']) {
+  const [first, second] = downstreamManifest.phases;
+  const next = destination === 'cpu' ? second.boundaries[0]
+    : { ...first.boundaries[0], boundaryId: 'next-stage' };
+  const flow = defineWebGpuCooperativeBoundaryManifest({
+    manifestId: 'interrupted-' + destination, routeId: ROUTE_ID,
+    phases: [{ phaseId: first.phaseId, boundaries: first.boundaries }, { phaseId: second.phaseId, boundaries: [next] }],
+  });
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(new Error('first fence failed'));
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: flow, invocationId: 'transition-' + destination,
+    completionPolicy: 'bounded-prefix', maxInFlightGpuDuties: 2, now,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const a = cooperative.startBoundary(first.boundaries[0].boundaryId);
+    await a.runGpuDuty(a.nextRange(), { encode: () => ({}) });
+    const b = cooperative.startBoundary(next.boundaryId);
+    if (destination === 'gpu') await b.runGpuDuty(b.nextRange(), { encode: assert.fail });
+    else await b.runCpuDuty(b.nextRange(), { work: assert.fail });
+  }), /first fence failed/);
+  const report = execution.finish();
+  const [a, b] = report.boundaries;
+  assert.equal(report.failure.boundaryId, a.boundaryId);
+  assert.equal(a.ranges[0].status, 'failed');
+  assert.equal(b.ranges[0].status, 'interrupted');
+  assert.equal(b.status, 'interrupted');
+  assert.equal(b.planner.status, 'interrupted');
+  assert.equal(b.planner.pendingRangeCount, 0);
+  assert.equal(report.progress.phases[1].status, 'interrupted');
+  assert.equal(report.progress.completedItems, 0);
+  assert.deepEqual(report.gpuDuties.map(duty => duty.boundaryId), [a.boundaryId]);
+}
+
+const oneDuty = defineWebGpuCooperativeBoundaryManifest({
+  manifestId: 'single-duty', routeId: ROUTE_ID, phases: [{ phaseId: 'texture-bake', boundaries: downstreamManifest.phases[0].boundaries }],
+});
+for (const fault of ['start', 'before-submit', 'end']) {
+  let broken = fault === 'start';
+  const clock = () => broken ? NaN : now();
+  const execution = createWebGpuCooperativeExecution({
+    runtime: createFakeRuntime({ calls: [], now }), manifest: oneDuty,
+    invocationId: 'clock-' + fault, now: clock,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode() {
+      broken = fault === 'before-submit';
+      return {};
+    } });
+    broken = fault === 'end';
+  }), /clock/);
+  const report = execution.finish();
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.phase, 'timing');
+  assert.equal(report.durationMs, null);
+  assert.equal(report.submittedGpuDutyCount, Number(fault === 'end'));
+  if (fault === 'before-submit') {
+    assert.equal(report.failure.boundaryId, 'texture-bake-channel-ranges');
+    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+  }
+}
+
+{
+  let time = 0;
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.submit = () => { time += 2; };
+  runtime.queue.onSubmittedWorkDone = async () => {
+    time += 8;
+    await Promise.resolve();
+    time += 5;
+  };
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: oneDuty, invocationId: 'capture-cost', now: () => time,
+    completionPolicy: 'bounded-prefix', maxInFlightGpuDuties: 2,
+  });
+  await execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  });
+  const [duty] = execution.finish().gpuDuties;
+  assert.equal(duty.submittedAtMs, 2);
+  assert.equal(duty.rawQueueDurationMs, 13);
+}
+
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(new DOMException('queue aborted', 'AbortError'));
+  const execution = createWebGpuCooperativeExecution({ runtime, manifest, invocationId: 'queue-abort', now });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  }), /queue aborted/);
+  const report = execution.finish();
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.phase, 'queue-completion');
+  assert.equal(report.boundaries[0].planner.failure.phase, report.failure.phase);
+}
+
 console.log('cooperative execution contracts passed');
