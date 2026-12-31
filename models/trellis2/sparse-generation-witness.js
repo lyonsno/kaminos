@@ -149,7 +149,7 @@ export async function runGenerationWitness(expectedSha,{memoryMonitor=false,shar
     }
     setPhase('profile');report.profile=actual.runtime.finishProfile({requiredStages,evidence:{mode:'live',source:'actual-image-to-learned-fields'}});report.profileStatus='passed';
     const validation=await device.popErrorScope();scope=false;if(validation)errors.push(validation.message);if(errors.length)throw Error(errors.join('\n'));
-    report.status='succeeded';validateGenerationResult(report,m);report.phase=null;
+    report.status='succeeded';validateGenerationResult(report,m,{hardwarePolicy});report.phase=null;
     report.handoff=assetMode==='retained-fields-only'
       ?'complete retained WebGPU learned fields; cleanup/UV/PBR finishing is a separate model-free consumer'
       :'actual borrowed learned fields become retained PBR GLB; Kaminos inspection/placement/save/reopen outstanding';

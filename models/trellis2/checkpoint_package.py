@@ -1,8 +1,8 @@
 """Prepare original checkpoints for browser generation without a model forward.
 
-The only MLX operations are the small established RoPE/activation tables.
-Checkpoint tensors are converted one at a time, retaining the existing F32 ABI
-and lossless BF16/F16 storage. This module is invoked by pack-generation.py.
+Checkpoint tensors are converted on the CPU one at a time, retaining the
+existing F32 ABI and lossless BF16/F16 storage. Verified mathematical tables
+are included; setup needs neither MLX nor a GPU. Invoked by pack-generation.py.
 """
 import argparse
 import hashlib
@@ -106,19 +106,36 @@ def image_encoder_identity(identity, config):
             'config': config, 'files': {}}
 
 
+def load_math_tables():
+    root = Path(__file__).with_name('assets')
+    metadata = json.loads((root / 'generation-math-tables.json').read_text())
+    file = root / metadata['file']
+    if file.name != metadata['file'] or digest(file) != metadata['sha256']:
+        raise ValueError('unchanged setup mathematical-table artifact required')
+    with np.load(file, allow_pickle=False) as stored:
+        if set(stored.files) != set(metadata['tables']):
+            raise ValueError('complete setup mathematical-table coverage required')
+        arrays = {key: np.ascontiguousarray(stored[key]) for key in stored.files}
+    for key, array in arrays.items():
+        row = metadata['tables'][key]
+        if (array.dtype != np.dtype('<f4') or list(array.shape) != row['shape']
+                or array.nbytes != row['byteLength'] or hashlib.sha256(array.tobytes()).hexdigest() != row['sha256']):
+            raise ValueError('setup mathematical-table content identity mismatch: ' + key)
+    return arrays, metadata
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ['repo-root', 'source-root', 'trellis-snapshot', 'dino-snapshot', 'occupancy-checkpoint', 'out']:
+    for name in ['repo-root', 'trellis-snapshot', 'dino-snapshot', 'occupancy-checkpoint', 'out']:
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--expected-commit', required=True)
-    p.add_argument('--expected-source-commit', required=True)
     p.add_argument('--pipeline-type', choices=['512', '1024_cascade'], default='512')
     p.add_argument('--steps', type=int, help='Explicit sampler steps; otherwise use original pipeline defaults')
     a = p.parse_args(argv)
     a.out = a.out.resolve()
     # Reject unsafe output locations before mkdir or any failure-report write.
     # An invalid destination cannot receive a report; stderr carries this phase.
-    for path in [a.trellis_snapshot, a.dino_snapshot, a.occupancy_checkpoint.parent, a.source_root, a.repo_root]:
+    for path in [a.trellis_snapshot, a.dino_snapshot, a.occupancy_checkpoint.parent, a.repo_root]:
         source_path = path.resolve()
         if a.out == source_path or a.out in source_path.parents or source_path in a.out.parents:
             print(json.dumps({'status': 'failed', 'phase': 'output-admission', 'modelCalls': 0,
@@ -154,6 +171,8 @@ def main(argv=None):
         if a.steps is not None and a.steps < 1:
             raise ValueError('positive sampler step count required')
         m['phase'] = 'source-identity'
+        if Path(__file__).resolve() != a.repo_root.resolve() / 'models/trellis2/checkpoint_package.py':
+            raise ValueError('effective checkpoint preparer differs from requested source root')
         def source(root, expected):
             git = lambda *v: subprocess.check_output(['git', '-C', str(root), *v], text=True).strip()
             identity = {'root': str(root.resolve()), 'commit': git('rev-parse', 'HEAD'), 'dirty': git('status', '--porcelain')}
@@ -162,10 +181,6 @@ def main(argv=None):
             return identity
         m['producer'] = source(a.repo_root, a.expected_commit)
         m['producer']['scriptSha256'] = digest(__file__)
-        m['tableSource'] = source(a.source_root, a.expected_source_commit)
-        for name in ['trellmlx/models/dinov3.py', 'trellmlx/sparse_flow_rope.py', 'trellmlx/modules/rope.py',
-                     'trellmlx/decoder_turing_silu.py', 'trellmlx/models/source_cuda_bf16_gelu_tanh_table.npy']:
-            m['tableSource'][name] = digest(a.source_root / name)
         m['pipeline'] = {'path': str(pipeline_file.resolve()), 'sha256': digest(pipeline_file),
                          'defaultPipelineType': pipeline['default_pipeline_type']}
         if pipeline['default_pipeline_type'] != '1024_cascade':
@@ -194,20 +209,10 @@ def main(argv=None):
             print(json.dumps({'phase': m['phase'], 'checkpoint': path.name, 'tensorCount': len(rows)}), flush=True)
             return rows, identity
         m['phase'] = 'mathematical-tables'
-        sys.path.insert(0, str(a.source_root.resolve()))
-        import mlx.core as mx
-        from trellmlx.sparse_flow_rope import build_sparse_flow_rope_phases
-        from trellmlx.decoder_turing_silu import silu
-        bits = np.load(a.source_root / 'trellmlx/models/source_cuda_bf16_gelu_tanh_table.npy', allow_pickle=False)
-        if bits.dtype != np.uint16 or bits.shape != (65536,):
-            raise ValueError('complete source BF16 GELU table required')
-        gelu = save('shared.gelu', (bits.astype('<u4') << 16).view('<f4'))
-        half = mx.array(np.arange(65536, dtype=np.uint16).view(np.float16))
-        table = silu(half); phases = build_sparse_flow_rope_phases(16, 128)
-        mx.eval(table, phases)
-        silu_name = save('shared.silu', np.asarray(table, dtype='<f4'))
-        phase_name = save('sparse.phases', np.asarray(phases, dtype='<f4'))
-        m['tableSource']['mlxVersion'] = mx.__version__
+        tables, m['tableSource'] = load_math_tables()
+        gelu = save('shared.gelu', tables['gelu'])
+        silu_name = save('shared.silu', tables['silu'])
+        phase_name = save('sparse.phases', tables['phases'])
         m['phase'] = 'dino-checkpoint'
         config = json.loads((a.dino_snapshot / 'config.json').read_text())
         for key, expected in {'hidden_size': 1024, 'num_attention_heads': 16, 'num_hidden_layers': 24,
@@ -284,15 +289,14 @@ def main(argv=None):
                 'tensors': {k[len(role) + 1:]: v for k, v in rows.items()}}
         m['phase'] = 'package-admission'
         # Use the actual browser contract, including every model's tensor shape.
-        candidate = a.out / 'candidate.json'
-        candidate.write_text(json.dumps({**m, 'status': 'succeeded', 'phase': None}) + '\n')
         command = ['node', '--input-type=module', '-e',
                    "import fs from 'node:fs';import {pathToFileURL} from 'node:url';"
                    "const {validateGenerationCheckpoints}=await import(pathToFileURL(process.argv[1]));"
-                   "validateGenerationCheckpoints(JSON.parse(fs.readFileSync(process.argv[2])));",
-                   str(a.repo_root / 'models/trellis2/generation-inputs.js'), str(candidate)]
-        subprocess.run(command, check=True, capture_output=True, text=True)
-        source(a.repo_root, a.expected_commit); source(a.source_root, a.expected_source_commit)
+                   "validateGenerationCheckpoints(JSON.parse(fs.readFileSync(0,'utf8')));",
+                   str(a.repo_root / 'models/trellis2/generation-inputs.js')]
+        subprocess.run(command, input=json.dumps({**m, 'status': 'succeeded', 'phase': None}),
+                       check=True, capture_output=True, text=True)
+        source(a.repo_root, a.expected_commit)
         m.update(status='succeeded', phase=None)
     except Exception as error:
         m['error'] = {'class': type(error).__name__, 'message': str(error),

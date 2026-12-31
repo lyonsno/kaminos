@@ -27,8 +27,8 @@ Materials include color, roughness and metallic textures.
   pipeline progresses instead of keeping all models in GPU memory together.
 
 The ordinary Kaminos route prepares the image, runs the model and finishes the
-textured mesh in the browser. A one-time checkpoint preparation command uses
-Python and the MLX source's small mathematical lookup tables.
+textured mesh in the browser. A one-time CPU checkpoint preparation command uses Python/NumPy and the
+verified mathematical tables included here; it does not require MLX.
 
 ## Using the port
 
@@ -39,8 +39,8 @@ a browser package.
 
 Start with the [developer setup and generation guide](developer-guide.md).
 It gives the checkpoint download and conversion commands, registration, image
-generation and GLB inspection steps. Apple Silicon is the current preparation
-and reference target; an explicit experimental hardware path preserves
+generation and GLB inspection steps. Preparation is CPU-only. Apple Silicon is the current inference
+reference target; an explicit experimental hardware path preserves
 capability and first-failure reports for other native WebGPU adapters.
 
 For application integration, the two main entrypoints are:
@@ -62,8 +62,8 @@ preparation happens before the model sees the image; mesh cleanup is for the
 generated surface, not for removing a photographed background.
 
 Start with the 512 profile and eight sampling steps. The 1024 profile adds a
-second shape-generation pass for more detail and takes longer. The finishing
-command lets you choose the target triangle count independently of generation.
+second shape-generation pass for more detail and takes longer. The ordinary Generate route targets 200,000 faces. Retained-output developer
+finishing tools can choose another target without rerunning the model.
 These profile sizes describe the model's 3D grid, not the texture dimensions;
 the ordinary route bakes 1K textures.
 

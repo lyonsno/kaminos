@@ -11,12 +11,17 @@ are 3D grid sizes; exported textures default to 1024 × 1024.
 
 ## Requirements
 
-The current setup target is a high-memory Apple Silicon Mac with Node.js 22+
-and a WebGPU-capable Chromium browser. This is not a memory-fit claim for
-16–18 GB machines. The one-time converter below uses a clean
-[TRELLIS2MLX checkout](https://github.com/lyonsno/trellis2mlx) for its small
-mathematical lookup tables. It does **not** execute an MLX model. The ordinary
-browser generation and finisher do not require an MLX inference process.
+You need Python 3.11+ with NumPy, Node.js 22+, and a WebGPU-capable Chromium
+browser with `shader-f16` and sufficient buffer limits/memory. Preparation is
+CPU-only and does not require MLX, a GPU, or a second repository. The package
+retains the verified deterministic mathematical tables used by this port;
+those tables contain no learned weights.
+
+The exercised inference target is high-memory Apple Silicon. Other adapters
+are experimental until witnessed on physical hardware. This is not a memory-fit
+claim for 16–18 GB machines. The ordinary browser generation and finisher do
+not require an MLX process. For automation, use an independent current Chrome
+for Testing executable; the cold application exercise uses version152.0.7977.65.
 
 You obtain weights under their own terms: [Microsoft TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B),
 [the TRELLIS occupancy decoder](https://huggingface.co/microsoft/TRELLIS-image-large),
@@ -27,7 +32,7 @@ account before downloading it. Kaminos does not distribute these weights.
 ## 1. Check out the code and obtain checkpoints
 
 These examples use a POSIX shell. Choose durable, writable directories outside
-both source checkouts. In a fresh checkout `npm ci` installs the tooling;
+the source checkout. In a fresh checkout `npm ci` installs the tooling;
 worktrees sharing another install must keep that shared install intact.
 
 ~~~sh
@@ -37,18 +42,14 @@ npm ci
 TRELLIS_KAMINOS_ROOT="$(pwd)"
 TRELLIS_KAMINOS_REV="$(git rev-parse HEAD)"
 TRELLIS_SETUP="$HOME/trellis-webgpu"
-TRELLIS_MLX="$TRELLIS_SETUP/trellis2mlx"
 TRELLIS_DOWNLOADS="$TRELLIS_SETUP/original-checkpoints"
 TRELLIS_WEIGHTS="$TRELLIS_SETUP/checkpoints-512-8"
 mkdir -p "$TRELLIS_SETUP"
-git clone https://github.com/lyonsno/trellis2mlx.git "$TRELLIS_MLX"
-git -C "$TRELLIS_MLX" checkout 55c2a63e5e5666127fb1aaba9ec84eb55d5c1590
-(cd "$TRELLIS_MLX" && uv sync)
-TRELLIS_PYTHON="$TRELLIS_MLX/.venv/bin/python"
-TRELLIS_MLX_REV="$(git -C "$TRELLIS_MLX" rev-parse HEAD)"
-uv pip install --python "$TRELLIS_PYTHON" huggingface_hub
+python3 -m venv .venv
+TRELLIS_PYTHON="$TRELLIS_KAMINOS_ROOT/.venv/bin/python"
+"$TRELLIS_PYTHON" -m pip install -r requirements.txt huggingface_hub
 # If your account is not already authenticated:
-"$TRELLIS_MLX/.venv/bin/hf" auth login
+"$TRELLIS_KAMINOS_ROOT/.venv/bin/hf" auth login
 ~~~
 
 Download the files for the 512 profile. Revisions are pinned so the commands
@@ -88,7 +89,6 @@ retry. No replacement encoder is silently selected.
 ~~~sh
 "$TRELLIS_PYTHON" models/trellis2/pack-generation.py --from-checkpoints \
   --repo-root "$TRELLIS_KAMINOS_ROOT" --expected-commit "$TRELLIS_KAMINOS_REV" \
-  --source-root "$TRELLIS_MLX" --expected-source-commit "$TRELLIS_MLX_REV" \
   --trellis-snapshot "$TRELLIS_DOWNLOADS/trellis2" \
   --dino-snapshot "$TRELLIS_DOWNLOADS/dinov3" \
   --occupancy-checkpoint "$TRELLIS_DOWNLOADS/occupancy/ckpts/ss_dec_conv3d_16l8_fp16.safetensors" \
@@ -137,7 +137,10 @@ If **TRELLIS 2** is unavailable, open
 [/api/runtime-config](http://127.0.0.1:8090/api/runtime-config) and inspect
 `trellisPage` and `modelAvailability.trellisPage`. The response distinguishes a
 missing installation from an invalid/unavailable manifest and identifies the
-selected package. An app-GPU-host error concerns the running page/worker host;
+selected package. Availability here establishes a mounted manifest; it does
+not certify conversion or model execution. Check `manifest.json` has
+`status: succeeded` and run the package validator in Step 2 before registering
+it. Browser admission rejects a failed package. An app-GPU-host error concerns the running page/worker host;
 a weight package alone cannot supply that host. Reload the ordinary Kaminos
 page rather than using an obsolete standalone model shell.
 
@@ -152,9 +155,9 @@ prepare a **separate** package with `--pipeline-type 1024_cascade` (normally
 
 The established reference evidence is from Apple hardware. Other physical
 WebGPU adapters are an experimental test target, not an established support
-claim. A package prepared above can be used by its authorized recipient on a
-second machine; MLX is a preparation dependency, not a browser inference
-requirement. Keep its manifest and checkpoint provenance with it.
+claim. A package can be prepared from the recipient's authorized checkpoint downloads
+on the test machine itself, using CPU NumPy and Node. No Mac or transferred
+weight package is required. Keep the manifest and checkpoint provenance.
 
 The ordinary application supplies the real shared-device consumer. For a
 controlled developer diagnostic, the generation witness additionally accepts
@@ -167,10 +170,16 @@ and the first failing phase, including failure before a GLB. A successful
 experimental result retains that evidence class; it does not become an Apple
 numerical-reference result.
 
+The ordinary app path above already accepts native non-Apple adapters without
+an Apple vendor gate. Start there. This explicit witness policy is for collecting
+a controlled diagnostic, not a substitute for that application consumer.
+
 The diagnostic runner consumes a **per-image** generation-input package, not
-the checkpoint-only package above. `pack-prepared-generation.py` prepares that
-input using `trellmlx.preprocess`; see its `--help` for the exact image digest
-and source arguments. A receiver with an already prepared input can run:
+the checkpoint-only package above. `pack-prepared-generation.py` accepts both checkpoint-only and older per-image
+bases. It prepares that input using the CPU `trellmlx.preprocess` helper from
+a separate reference checkout; its `--help` lists the exact image digest and
+preprocessing source arguments. This optional reference-image diagnostic has
+additional dependencies; the ordinary browser preparation above does not. A receiver with an already prepared input can run:
 
 ~~~sh
 node models/trellis2/run-sparse-prefix-witness.mjs \
@@ -326,7 +335,7 @@ the process sum is not unique physical RAM usage. Measurements for smaller
 
 ### Setting a memory allowance
 
-The generation command accepts `--gpu-buffer-budget-mib` and
+The isolated diagnostic witness accepts `--gpu-buffer-budget-mib` and
 `--process-memory-budget-mib`. Both are optional; they stop a run that exceeds
 your allowance rather than changing its precision, image, steps or model.
 
@@ -336,7 +345,7 @@ runner and its browser's process footprints once per second on macOS. If the
 allowance is exceeded or observation fails, the command stops its own
 independent browser and retains the failure report and any reached outputs.
 
-For a quick refusal check, add these options to the generation command:
+For a quick refusal check, add these options to the isolated diagnostic witness:
 
 ~~~sh
 --gpu-buffer-budget-mib 4096 --process-memory-budget-mib 8192

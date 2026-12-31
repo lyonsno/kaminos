@@ -14,6 +14,15 @@ import checkpoint_package as package
 
 
 class CheckpointPreparation(unittest.TestCase):
+    def test_setup_math_tables_load_without_mlx_or_another_checkout(self):
+        self.assertTrue(callable(getattr(package, 'load_math_tables', None)),
+                        'Original-checkpoint setup must not require MLX for deterministic math tables')
+        arrays, provenance = package.load_math_tables()
+        self.assertNotIn('mlx.core', sys.modules)
+        self.assertEqual(set(arrays), {'gelu', 'silu', 'phases'})
+        self.assertEqual(arrays['phases'].shape, (4096, 64, 2))
+        for key, array in arrays.items():
+            self.assertEqual(package.hashlib.sha256(array.tobytes()).hexdigest(), provenance['tables'][key]['sha256'])
     def test_directory_names_are_not_model_revision_evidence(self):
         identity = package.image_encoder_identity({'path': '/downloads/dinov3/model.safetensors', 'sha256': 'a' * 64}, {})
         self.assertNotIn('revision', identity)
@@ -24,9 +33,8 @@ class CheckpointPreparation(unittest.TestCase):
             source = Path(folder) / 'source'
             source.mkdir()
             command = [sys.executable, str(ROOT / 'models/trellis2/pack-generation.py'),
-                       '--from-checkpoints', '--repo-root', str(ROOT), '--expected-commit', '0' * 40,
-                       '--source-root', str(source), '--expected-source-commit', '0' * 40,
-                       '--trellis-snapshot', str(Path(folder) / 'missing'), '--dino-snapshot', folder,
+                       '--from-checkpoints', '--repo-root', str(source), '--expected-commit', '0' * 40,
+                       '--trellis-snapshot', str(Path(folder) / 'missing'), '--dino-snapshot', str(Path(folder) / 'dino'),
                        '--occupancy-checkpoint', str(Path(folder) / 'missing.safetensors'), '--out', str(source)]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
@@ -66,7 +74,6 @@ class CheckpointPreparation(unittest.TestCase):
             out = Path(folder) / 'package'
             command = [sys.executable, str(ROOT / 'models/trellis2/pack-generation.py'),
                        '--from-checkpoints', '--repo-root', str(ROOT), '--expected-commit', '0' * 40,
-                       '--source-root', str(Path(folder) / 'mlx'), '--expected-source-commit', '0' * 40,
                        '--trellis-snapshot', str(Path(folder) / 'trellis'), '--dino-snapshot', str(Path(folder) / 'dino'),
                        '--occupancy-checkpoint', str(Path(folder) / 'occupancy/ss_dec_conv3d_16l8_fp16.safetensors'),
                        '--pipeline-type', '512', '--out', str(out)]
