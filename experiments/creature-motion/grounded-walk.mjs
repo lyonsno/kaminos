@@ -194,6 +194,9 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  }
  const sourceFloors=legs.map(l=>l.sourceGround).sort((a,b)=>a-b),sourceFloor=(sourceFloors[1]+sourceFloors[2])/2;
  let state={schema:'kaminos.grounded-walk.v1',groundHeight,...(gait?{gait}:{}),frontTime:time,rearTime:time,baseTime:time,legTimes:Object.fromEntries(legs.map(l=>[l.name,time])),velocities:{},feet:{}};
+ // Zero is a valid initial landing velocity. A missing value cannot
+ // distinguish a fresh seek from a swing whose filter history was lost.
+ if(gait)state.phaseVelocities=Object.fromEntries(legs.map(l=>[l.name,[0,0]]));
  const phase=t=>{
   const raw=((t%period)+period)%period*walking.fps,nearest=Math.round(raw);
   // Frame boundaries carry discrete contact meaning. Modulo of an accumulated
@@ -291,7 +294,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     while(leg.stance[(index+length)%count])length++;
     // Center the expected sweep around the middle of the source stance.
     const middle=leg.samples[(index+Math.floor(length/2))%count].clone();
-    const motion=state.phaseVelocities?.[leg.name]??[0,0];
+   const motion=state.phaseVelocities[leg.name];
     const lead=new THREE.Vector3(motion[0],0,motion[1]).applyAxisAngle(axis,-yaw);
     middle.addScaledVector(lead,length/(2*fps));
     stride.lerp(middle,.5*Math.min(1,Math.hypot(...motion)/speed));
@@ -314,7 +317,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     const elapsed=old?0:(span-after+f-i)/fps;
     releaseTime=clock-elapsed;
     const start=anchor??feasible(path,leg,hip,at(leg.chain[3]),true);
-    step={start:start.toArray(),excess:d.outside,until:clock+(i+after-f)/fps,index:(i+after)%count,elapsed,duration:span/fps,velocity:state.phaseVelocities?.[leg.name]??[0,0]};
+    step={start:start.toArray(),excess:d.outside,until:clock+(i+after-f)/fps,index:(i+after)%count,elapsed,duration:span/fps,velocity:state.phaseVelocities[leg.name]};
    }else step.elapsed=d.progress;
    const u=step.elapsed/step.duration,weight=u*u*(3-2*u);
    const end=place(step.index,step.duration-step.elapsed,step.velocity);
@@ -377,14 +380,8 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  function restore(value){
   if(!validGrounding(value,groundHeight))throw Error('Invalid grounded walk snapshot');
   if(value.gait!==gait)throw Error('Grounded gait differs from snapshot');
-  // A fresh seek has no velocity history. Once an attachment pair
-  // moves, both filtered velocities are needed to resume its landing.
-  if(gait)for(const group of ['front','rear']){
-   const pair=legs.filter(l=>l.group===group);
-   const moved=pair.some(({name})=>value.velocities?.[name]||value.phaseVelocities?.[name]||value.feet[name].step?.velocity.some(v=>v!==0));
-   if(moved&&pair.some(({name})=>!value.phaseVelocities?.[name]))throw Error('Incomplete grounded velocity snapshot');
-  }
   if(gait)for(const {name,group,stance} of legs){
+   if(!value.phaseVelocities?.[name])throw Error('Incomplete grounded velocity snapshot');
    const foot=value.feet[name],step=foot.step;
    if(value.legTimes[name]!==value[group+'Time']||!Number.isFinite(foot.stance?foot.until:step.until)||
     !foot.stance&&(!Number.isInteger(step.index)||!stance[step.index]||!Number.isFinite(step.excess)||step.excess<0||
@@ -441,7 +438,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
       // Let a turn redirect the expected landing over a steering allowance
       // of travel. An infinitesimal reversal must not flip the whole lead.
       if(gait){
-       const prior=state.phaseVelocities?.[leg.name]??[0,0];
+       const prior=state.phaseVelocities[leg.name];
        const weight=-Math.expm1(-distance/(.1*leg.reach));
        for(let k=0;k<2;k++)velocity[k]=prior[k]+weight*(velocity[k]-prior[k]);
       }

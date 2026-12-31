@@ -341,8 +341,7 @@ for(let i=0;i<60;i++){
 }
 assert.ok(movingAir>2);
 
-// The held starting pose and a fresh seek have no velocity samples.
-// Once a pair moves its filtered velocity is part of the landing.
+// The filtered velocity is part of the landing, even across a stop.
 const forHistory=feature.createGroundedWalk({...coordinated,snapshot:JSON.parse(JSON.stringify(midStride))});
 const uninterrupted=feature.createGroundedWalk(coordinated);
 for(let i=1;i<=13;i++)uninterrupted.advance({position:[0,(i-1)/30],direction:[0,1]},{position:[0,i/30],direction:[0,1]},i/30,1/30);
@@ -357,6 +356,29 @@ for(const affected of [[nowSwing],Object.keys(midStride.legTimes)]){
  const damaged=structuredClone(midStride);
  for(const n of affected)delete damaged.phaseVelocities[n];
  assert.throws(()=>feature.createGroundedWalk({...coordinated,snapshot:damaged}),/snapshot/);
+}
+
+// The paw was already in swing at setup. Its launch velocity stays zero
+// even after its landing has learned from the accepted journey.
+const early=feature.createGroundedWalk({...coordinated,time:24/30});
+const shortStride={position:[0,1/30],direction:[0,1]};
+early.advance(initial,shortStride,25/30,1/30);
+const earlyState=JSON.parse(JSON.stringify(early.snapshot())),swingName='forelimb-right';
+assert.deepEqual(earlyState.feet[swingName].step.velocity,[0,0]);
+assert.ok(Math.hypot(...earlyState.phaseVelocities[swingName])>0);
+const earlyCopy=feature.createGroundedWalk({...coordinated,initial:shortStride,snapshot:earlyState});
+const earlyToe=g=>g.frame(baseFrame(25/30,shortStride)).grounding.feet[swingName].reached;
+const leavingToe=earlyToe(early);
+assert.deepEqual(earlyToe(earlyCopy),leavingToe);
+for(const g of [early,earlyCopy])g.advance(shortStride,shortStride,25/30,1e-8);
+assert.deepEqual(earlyToe(earlyCopy),earlyToe(early));
+assert.ok(Math.hypot(...earlyToe(early).map((x,i)=>x-leavingToe[i]))<1e-5);
+for(const raw of [undefined,{}]){
+ const damaged=structuredClone(earlyState);
+ delete damaged.phaseVelocities;
+ if(raw)damaged.velocities=raw;else delete damaged.velocities;
+ assert.throws(()=>earlyCopy.restore(damaged),/velocity snapshot/);
+ assert.deepEqual(earlyCopy.snapshot(),early.snapshot());
 }
 
 // A planted wrist below the source upper arm can make the projection
