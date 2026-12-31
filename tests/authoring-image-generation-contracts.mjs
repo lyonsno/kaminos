@@ -101,16 +101,18 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
  return {service,device,log,delivered,handoff,prototype,generations,swaps,pipelines,loads:()=>loads};
 }
 
-test('private foreground authoring keeps failed work out of the image inbox until recovery',async()=>{
- const h=harness(),request={prompt:'lantern',seed:1,size:256};
- h.device.queue.onSubmittedWorkDone=()=>undefined;
+for(const stage of ['load','generate'])test('private foreground authoring keeps failed '+stage+' out of the image inbox until recovery',async()=>{
+ let fail=true;
+ const invalidate=()=>{if(fail)h.device.queue.onSubmittedWorkDone=()=>undefined;};
+ const h=harness(stage==='load'?{onLoad:invalidate}:{onGenerate:invalidate}),request={prompt:'lantern',seed:1,size:256};
  await assert.rejects(h.service.run(request),{gpuRouteHeld:true});
  assert.equal(h.delivered.length,0);
  assert.ok(!h.log.includes('finish'));
  await assert.rejects(h.service.destroy(),{gpuRouteHeld:true});
+ fail=false;
  h.device.queue.onSubmittedWorkDone=async()=>{};
  await h.service.destroy();
- assert.equal(h.log.filter(row=>row==='finish').length,1);
+ assert.equal(h.log.filter(row=>row==='finish').length,stage==='load'?0:1);
  await h.service.run(request);
  assert.equal(h.delivered.length,1);
  await h.service.destroy();

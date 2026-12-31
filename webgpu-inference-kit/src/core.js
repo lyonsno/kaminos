@@ -1,3 +1,5 @@
+export { createWebGpuBufferGroup } from './buffer-group.js';
+export { captureQueuePrefix as captureWebGpuQueuePrefix } from './queue-prefix.js';
 export { createWebGpuApplicationRunner } from './application-runner.js';
 export { createWebGpuLinearShader } from './linear-kernel.js';
 export {

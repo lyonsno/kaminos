@@ -50,7 +50,7 @@ function generationCommands(prefix,getAdapter){
 export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imageOptions=null,meshOptions=null,assetOptions=null,samRequirements=null,services={}}={}){
  if(!THREE||typeof createSceneResources!=='function')throw Error('scene worker needs its Three namespace and actual scene resource constructor');
  return ({payload,lifecycle})=>{
-  let shared=null,renderResources=null,view=null,sceneResources=null,volume=null,appHost=null,frames=null,mutations=null,image=null,mesh=null,assets=null;
+  let shared=null,sharedQueue=null,renderResources=null,view=null,sceneResources=null,volume=null,appHost=null,frames=null,mutations=null,image=null,mesh=null,assets=null;
   let commands=null,foregroundCommands=null,started=false,queueSettled=false,appRetired=false;
   let acquireDevice,createHost,createVolume,recovery,playback=null;
   let retiring=false,held=false,recoveredUi=null,pickObjects;
@@ -94,7 +94,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
     if(!next?.device||next.device===shared?.device||next.queue&&next.queue!==next.device.queue)throw Error('Replacement must supply a fresh shared GPU device and its queue');
    }catch(error){if(next?.device!==shared?.device)next?.device?.destroy();throw error;}
    watch(next.device);
-   const previous=shared;shared=next;queueSettled=false;previous.device.destroy();
+   const previous=shared;shared=next;sharedQueue=next.device.queue;queueSettled=false;previous.device.destroy();
    await renderResources.replaceRenderer(next,ctx);assertCurrent();
    await sceneResources.restoreRendererPresentation(ctx);assertCurrent();
    appHost=createHost();appRetired=false;volume=createVolume();
@@ -140,8 +140,8 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
      createWebGpuInferenceSession:async options=>(await import('./scene-worker-generation.mjs')).createWebGpuInferenceSession(options)};
     acquireDevice=()=> (services.requestDevice??api.requestKaminosSharedWebGpuDevice)({hostRequirements:sharedDeviceHostRequirements({sam:samRequirements})});
     ctx.report({phase:'Requesting GPU device'});
-    shared=await acquireDevice();ctx.assertCurrent();
-    if(!shared?.device||shared.queue&&shared.queue!==shared.device.queue)throw Error('scene worker acquisition did not return one shared device and queue');
+    shared=await acquireDevice();sharedQueue=shared?.device?.queue;ctx.assertCurrent();
+    if(!sharedQueue||shared.queue&&shared.queue!==sharedQueue)throw Error('scene worker acquisition did not return one shared device and queue');
     const device=shared.device;
     if(device.lost?.then)recovery=createDeviceRecovery({device,automatic:false,rebuild,stop(){
      if(retiring)return;
@@ -248,11 +248,11 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    async retire(ctx){
     retiring=true;recovery?.dispose();
     await releaseHost();
-    if(shared&&!queueSettled){await captureQueuePrefix(shared.device.queue);queueSettled=true;}
+    if(shared&&!queueSettled){await captureQueuePrefix(sharedQueue);queueSettled=true;}
     if(sceneResources){await sceneResources.retire(ctx);sceneResources=null;}
     if(volume){await volume.dispose();volume=null;}
     if(renderResources){await renderResources.retire();renderResources=null;}
-    if(shared){shared.device.destroy();shared=null;}
+    if(shared){shared.device.destroy();shared=null;sharedQueue=null;}
     appHost=null;frames=null;mutations=null;view=null;commands=null;foregroundCommands=null;assets=null;
     return {retired:true};
    },

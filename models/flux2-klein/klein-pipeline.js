@@ -12,8 +12,7 @@ import { QwenTokenizer } from './qwen-tokenizer.js';
 import { kleinSchedule, transformerTime } from './klein-schedule.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 import { kleinWeightUrls } from './klein-weights.js';
-import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
-import { createWebGpuLatentPreview } from '../../webgpu-inference-kit/src/core.js';
+import { captureWebGpuQueuePrefix, createWebGpuLatentPreview } from '../../webgpu-inference-kit/src/core.js';
 import { LATENT_PREVIEW_FIT, LATENT_PREVIEW_WEIGHTS, LATENT_PREVIEW_BIAS } from './klein-latent-preview.js';
 
 // fetch that names the URL when the request fails outright: browsers report a blocked or missing
@@ -224,6 +223,7 @@ export class KleinPipeline {
     await this.vae.load(vb); this.residentBytes.vae = vb.byteLength;
     // Live previews: decoder-space latents to RGB, up to 1024 x 1024 (128 x 128 latent pixels).
     this.preview = await createWebGpuLatentPreview({ device: this.device, channels: 32, weights: LATENT_PREVIEW_WEIGHTS,
+      retain: destroy => { this.preview = { destroy }; },
       bias: LATENT_PREVIEW_BIAS, kernel: LATENT_PREVIEW_FIT.kernel ?? 1, maxPixels: 128 * 128 });
     await this.precompile({ runWarmup });
     // Lean: the first generation needs the text encoder, so it takes the transformer's place now
@@ -244,7 +244,7 @@ export class KleinPipeline {
     // The standalone demo has no application lifetime. Keep any partial swap
     // until destruction or the next retry on that pipeline.
     if (this.partialTransformer) {
-      await captureQueuePrefix(this.device.queue);
+      await captureWebGpuQueuePrefix(this.device.queue);
       await this.partialTransformer.destroy();
       this.partialTransformer = null;
     }
@@ -370,9 +370,7 @@ export class KleinPipeline {
     this.seal();
     this.destroying = Promise.resolve().then(async () => {
       await this.sched.discard();
-      const fence = this.device.queue.onSubmittedWorkDone();
-      if (typeof fence?.then !== 'function') throw new TypeError('Klein retirement requires a queue completion Promise');
-      await fence;
+      await captureWebGpuQueuePrefix(this.device.queue);
       for (const name of ['textEncoder', 'transformer', 'partialTransformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
         await this[name]?.destroy(); this[name] = null;
       }

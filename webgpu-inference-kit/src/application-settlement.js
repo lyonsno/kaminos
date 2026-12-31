@@ -1,4 +1,4 @@
-import { quarantineForegroundRun } from './foreground-opportunity.js';
+import { observeForegroundRun, quarantineForegroundRun } from './foreground-opportunity.js';
 import { captureQueuePrefix } from './queue-prefix.js';
 
 // A retry resumes at the first unfinished action, including async model callbacks.
@@ -17,10 +17,18 @@ function detach(session, route) {
   return cleanup([() => route.drain(), () => session.unregisterRoute(route.routeId)]);
 }
 
+function loadingCauses(signal, ...errors) {
+  if (signal.aborted) errors.unshift(signal.reason);
+  return [...new Set(errors)];
+}
+
 // One owner per model instance. Runs come and go; the submitting queue and any
 // obligations left by a failed run must survive until the last resource is gone.
 export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
   const queue = device?.queue;
+  const host = session[Symbol.for('kaminos.webgpu.applicationHost')];
+  if (host && foreground === host.foreground) foreground = host;
+  const uploads = host ?? foreground;
   let flight, held, retirement, releaseAll, loadFailure;
   function assertOpen() {
     if (releaseAll) throw Error('application is retiring');
@@ -58,8 +66,16 @@ export function createApplicationLifetime({ session, device = session.device, fo
       try {
         signal.throwIfAborted();
         assertOpen();
-        // Remember the acquired handle even if a forwarding adapter loses it.
-        const frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
+        // The owner can recover the actual handle even when a forwarding
+        // adapter filters options, throws after acquisition or returns stale data.
+        const observe = (host ?? foreground)[observeForegroundRun]?.(runId);
+        let frames;
+        try {
+          frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
+        } finally {
+          run.frames = observe?.() ?? run.frames;
+        }
+        if (observe && !run.frames) throw Error('foreground run was not acquired');
         if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
           throw Error('invalid foreground run handle');
         }
@@ -125,33 +141,34 @@ export function createApplicationLifetime({ session, device = session.device, fo
     loaded = false;
     if (detachUpload) await detachUpload();
     detachUpload = null;
-    releaseUpload?.();
-    releaseUpload = null;
   }
 
   // Some loaders invoke a scheduled warmup between uploads. Holding a FIFO job
   // around the loader would deadlock that warmup. Track the outer upload on
   // the host instead; a quarantined inner run already holds the same prefix.
   let preparing;
-  function prepare(jobPrefix, work) {
+  function prepare(jobPrefix, work, discard) {
     assertOpen();
     if (preparing || loading || loaded) throw Error('another weight set is already owned');
     preparing = Promise.resolve().then(() => {
       assertOpen();
-      return foreground?.retainUpload ? trackedPreparation(jobPrefix, work) : work();
+      return trackedPreparation(jobPrefix, work, discard);
     }).finally(() => { preparing = null; });
     return preparing;
   }
 
-  async function trackedPreparation(jobPrefix, work) {
-    releaseUpload = foreground.retainUpload(`${jobPrefix}:${crypto.randomUUID()}`);
+  async function trackedPreparation(jobPrefix, work, discard) {
+    releaseUpload = uploads?.retainUpload?.(`${jobPrefix}:${crypto.randomUUID()}`);
     const failures = [];
     try { return await work(); }
     catch (error) { failures.push(error); throw error; }
     finally {
       try {
         if (!held?.quarantined) await captureQueuePrefix(queue);
-        releaseUpload();
+        // On failure the partial model is still ours until its teardown
+        // succeeds, or explicit retirement retries that same callback.
+        if (failures.length && !held && !releaseAll) await discard?.();
+        releaseUpload?.();
         releaseUpload = null;
       } catch (error) {
         loadFailure = Object.assign(new AggregateError([...failures, error],
@@ -172,7 +189,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
     loading = (async () => {
       signal.throwIfAborted();
       const jobId = `${jobPrefix}:${crypto.randomUUID()}`;
-      releaseUpload = foreground?.retainUpload?.(jobId);
+      releaseUpload = uploads?.retainUpload?.(jobId);
       const route = await session.registerRoute({ routeId, runtimeOptions });
       detachUpload = detach(session, route);
       let job, failure;
@@ -190,6 +207,9 @@ export function createApplicationLifetime({ session, device = session.device, fo
             const retain = cleanup => { releaseWeights = cleanup; };
             await upload(route, progress, { checkRoute, retain });
             releaseWeights = release;
+            // Retirement owns the prefix if it cancelled this upload. Do not
+            // report a second settlement error as an unrelated load failure.
+            if (releaseAll) signal.throwIfAborted();
             await captureQueuePrefix(queue);
             signal.throwIfAborted();
           } catch (error) {
@@ -201,7 +221,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
                 await captureQueuePrefix(queue);
                 if (!releaseAll) { await releaseWeights(); releaseWeights = null; }
               } catch (cleanupError) {
-                failure = loadFailure = Object.assign(new AggregateError([error, cleanupError], 'load cleanup failed'), { gpuRouteHeld: true });
+                failure = loadFailure = Object.assign(new AggregateError(loadingCauses(signal, error, cleanupError), 'load cleanup failed'), { gpuRouteHeld: true });
                 onFatal(failure);
               }
             }
@@ -211,7 +231,11 @@ export function createApplicationLifetime({ session, device = session.device, fo
         signal.addEventListener('abort', cancel, { once: true });
         if (signal.aborted) cancel();
         const result = await job.completion;
-        if (failure && releaseWeights && !releaseAll) throw failure;
+        if (failure) {
+          if (failure === loadFailure || !signal.aborted || failure === signal.reason) throw failure;
+          if (failure.name === 'AbortError') throw signal.reason;
+          throw new AggregateError(loadingCauses(signal, failure), 'load stopped with an upload failure');
+        }
         if (signal.aborted && releaseWeights && !releaseAll) {
           // Abort can race the queue delivering a successfully fenced upload.
           try { await releaseWeights(); releaseWeights = null; }
@@ -273,7 +297,13 @@ export function createApplicationLifetime({ session, device = session.device, fo
       unload,
       ...(Array.isArray(release) ? release : release ? [release] : []),
     ]);
-    retirement = Promise.resolve().then(releaseAll).catch(error => { retirement = null; throw error; });
+    retirement = Promise.resolve().then(releaseAll).then(result => {
+      // A failed preparation can leave partial buffers in the model itself.
+      // Keep the host reservation until the last release callback succeeds.
+      releaseUpload?.();
+      releaseUpload = null;
+      return result;
+    }).catch(error => { retirement = null; throw error; });
     return retirement;
   }
 
@@ -355,7 +385,7 @@ function createRunSettlement({ session, queue, settle, message, onFatal, signal 
   }
 
   async function drain(admission, failure) {
-    if (!heldError && failure) executionError = failure;
+    if (!heldError && failure) executionError ??= failure;
     pendingAdmission = detach(session, admission);
     try { await releaseAdmission(); }
     catch (error) { errors.push(error); await hold(); }

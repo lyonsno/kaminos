@@ -89,6 +89,11 @@ function checkCapture({summary: s, frames, hidden, error, callbacks}, arm) {
       x.submissions[0].submissionStatus === 'queue-submit-returned' && x.submissions[0].commandBufferCount > 0 &&
       x.submissions[0].submittedAtMs === submit.submittedAtMs &&
       x.submissions[0].returnedAtMs === submit.returnedAtMs), 'missing ordinary submission or draw ' + (i + 1));
+    // The scene has its own counter origin. A locally valid +1 can still
+    // repeat the previous draw or skip an intervening one in every copy.
+    const {sceneFrameCountBefore: start, sceneFrameCountAfter: end} = f.result;
+    assert.ok(Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(end) &&
+      (i === 0 || start === frames[i - 1].result.sceneFrameCountAfter), 'discontinuous scene draw ' + (i + 1));
     assert.ok(ordered([frames[i - 1]?.settledAtMs ?? id.startedAtMs, f.requestedAtMs, a.startedAtMs,
       f.startedAtMs, submit.submittedAtMs, submit.returnedAtMs, f.settledAtMs, a.settledAtMs, id.finishedAtMs]),
       'invalid foreground clock ' + (i + 1));
@@ -168,7 +173,7 @@ function backboneTiming(raw, {probe, warm}) {
   return {clockBinding: clock ? binding.source : 'unbound', coop};
 }
 
-function checkDutyTimings(coop, identity) {
+function checkDutyTimings(coop, identity, full) {
   const {stageDuties: duties, queueFences, browserYields} = coop.adapterTelemetry;
   const boundary = coop.boundaries?.[0], last = coop.lastTrustworthyBoundary;
   const histories = [boundary, boundary?.planner, last, last?.planner]
@@ -177,22 +182,48 @@ function checkDutyTimings(coop, identity) {
     boundary.kind === 'gpu-command' && (!last || last.boundaryId === boundary.boundaryId) &&
     histories.every(rows => Array.isArray(rows) && rows.length === duties.length), 'incompatible backbone range history');
   const {runId, routeId, clock, timeOrigin} = identity;
-  const expected = Object.entries({runId, routeId, clock, timeOrigin, invocationId: coop.invocationId,
-    timingAuthority: 'queue-work-done'});
+  const rangeSource = Object.entries({routeId, manifestId: coop.manifestId,
+    phaseId: backbone, boundaryId: boundary?.boundaryId});
+  const expected = [...rangeSource, ...Object.entries({runId, clock, timeOrigin, invocationId: coop.invocationId,
+    timingAuthority: 'queue-work-done'})];
+  for (const snapshot of [last, last?.boundary]) {
+    for (const [key, value] of rangeSource) {
+      if (snapshot?.[key] !== undefined) assert.equal(snapshot[key], value, 'inconsistent boundary ' + key);
+    }
+  }
+  // SF3D copies the active stage into both callbacks. Its local rangeIndex
+  // is distinct from the Kit range index, which counts every duty.
+  const stageKeys = ['kind', 'ownerId', 'tileIndex', 'tileCount', 'rangeIndex', 'rangeCount',
+    'rowStart', 'rowCount', 'rowEnd'];
   for (const [i, d] of duties.entries()) {
     const f = queueFences[i], y = browserYields[i];
     assert.ok(d?.dutyId && [d, f, y].every(e => e?.dutyIndex === i && e.dutyId === d.dutyId) &&
       ordered([duties[i - 1]?.dutyCompletedAtMs ?? coop.startedAtMs, d.dutyStartedAtMs, d.encodeStartedAtMs,
         d.encodeCompletedAtMs, f.startedAtMs, f.completedAtMs, y.startedAtMs, y.completedAtMs,
         d.dutyCompletedAtMs, coop.endedAtMs]), 'invalid duty timeline ' + i);
-    const check = (row, key, value) => {
-      if (Object.hasOwn(row, key)) assert.equal(row[key], value, 'inconsistent ' + key + ' at duty ' + i);
+    const check = (row, key, value, required = false) => {
+      assert.ok(Object.hasOwn(row, key) ? row[key] === value : !required,
+        'missing or inconsistent ' + key + ' at duty ' + i);
     };
+    for (const key of stageKeys) {
+      if (full) assert.ok(d[key] !== undefined, 'missing ' + key + ' at duty ' + i);
+      check(f, key, d[key], full);
+      check(y, key, d[key], full);
+    }
+    // createTwoStreamAttentionDutyPlan also identifies each tile or linear
+    // range in the duty ID, independently of the three copied stage records.
+    if (full && (d.kind === 'attention-tile' || d.ownerId != null || d.tileIndex != null || d.rangeIndex != null)) {
+      const tile = d.kind === 'attention-tile';
+      const index = tile ? d.tileIndex : d.rangeIndex, count = tile ? d.tileCount : d.rangeCount;
+      assert.ok(typeof d.ownerId === 'string' && d.ownerId && Number.isSafeInteger(index) &&
+        Number.isSafeInteger(count) && index >= 0 && index < count &&
+        d.dutyId === d.ownerId + (tile ? '-tile-' : '-range-') + index, 'inconsistent dutyId at duty ' + i);
+    }
     const wait = f.completedAtMs - f.startedAtMs;
-    check(f, 'queueWaitMs', wait);
-    check(y, 'elapsedMs', y.completedAtMs - y.startedAtMs);
-    check(d, 'encodeMs', d.encodeCompletedAtMs - d.encodeStartedAtMs);
-    check(d, 'dutyMs', d.dutyCompletedAtMs - d.dutyStartedAtMs);
+    check(f, 'queueWaitMs', wait, full);
+    check(y, 'elapsedMs', y.completedAtMs - y.startedAtMs, full);
+    check(d, 'encodeMs', d.encodeCompletedAtMs - d.encodeStartedAtMs, full);
+    check(d, 'dutyMs', d.dutyCompletedAtMs - d.dutyStartedAtMs, full);
     // The current producer leaves all three submit fields null.
     if (d.submitStartedAtMs != null || d.submitCompletedAtMs != null || d.submitMs != null) {
       assert.ok(ordered([d.encodeCompletedAtMs, d.submitStartedAtMs, d.submitCompletedAtMs, f.startedAtMs]),
@@ -202,8 +233,13 @@ function checkDutyTimings(coop, identity) {
     const ranges = histories.map(rows => rows[i]);
     let duration;
     for (const r of ranges) {
-      assert.ok(r?.rangeIndex === i && r.rangeId === ranges[0].rangeId, 'inconsistent range at duty ' + i);
-      if (!Object.hasOwn(r, 'observedDurationMs')) continue;
+      assert.ok(r?.rangeIndex === i && r.rangeId === ranges[0].rangeId &&
+        r.itemStart === i && r.itemEnd === i + 1 && r.itemCount === 1, 'inconsistent range at duty ' + i);
+      if (full) {
+        assert.ok(r.metadata, 'missing range metadata at duty ' + i);
+        for (const [key, value] of rangeSource) check(r.metadata, key, value, true);
+        check(r, 'timingAuthority', 'queue-work-done', true);
+      } else if (!Object.hasOwn(r, 'observedDurationMs')) continue;
       // The Kit starts before submit and finishes after the fence, before
       // yielding. Its range duration may legitimately exceed queueWaitMs.
       const ms = r.observedDurationMs;
@@ -304,7 +340,10 @@ export function replaySf3dSchedule(raw, arm) {
   // A rejected producer timeline cannot erase independent service evidence
   // or expose a partially accumulated join as a successful schedule.
   try {
-    if (coop) checkDutyTimings(coop, s.identity);
+    // A runTiming capture contains the producer's full records, including
+    // those from before the page recorded a call binding. Standalone older
+    // excerpts may omit fields and can never authorize the join.
+    if (coop) checkDutyTimings(coop, s.identity, raw.runTiming != null);
     if (clockBinding === 'producer.run') {
       result.backbone.waitOverlap = joinBackbone(coop, model);
       result.worstGap.waitOverlap = next.waitOverlap;

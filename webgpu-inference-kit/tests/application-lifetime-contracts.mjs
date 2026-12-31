@@ -91,7 +91,8 @@ test('the owner waits for initial preparation even without an external pending p
   gate.resolve();
   await Promise.all([loading, retirement]);
   assert.deepEqual(prior, []);
-  assert.deepEqual(calls, ['uploaded', 'fence', 'released']);
+  // Preparation fences its own writes; retirement checks the final prefix.
+  assert.deepEqual(calls, ['uploaded', 'fence', 'fence', 'released']);
 });
 
 test('the owner rejects another model device before any work', async t => {
@@ -206,4 +207,20 @@ test('one failed pause observed by execute and close is one cause, apart from th
   assert.notEqual(held.errors[0],held.errors[1]);
   h.block(false);
   await h.runner.retire();
+});
+
+test('a failed unregister after Stop and model failure retains each cause once',async t=>{
+  const model=Error('model'),detach=Error('detach');
+  const h=await fixture(t,{execute(){h.runner.stop('stopped');throw model;}});
+  const unregister=h.host.unregisterRoute;
+  h.host.unregisterRoute=id=>{
+    if(id.endsWith(':admission'))throw detach;
+    return unregister(id);
+  };
+  const error=await h.runner.run().catch(e=>e);
+  h.host.unregisterRoute=unregister;
+  await h.runner.retire();
+  const errors=error.errors.flatMap(e=>e.errors??e);
+  assert.equal(errors[0].name,'AbortError');
+  assert.deepEqual(errors.slice(1),[model,detach]);
 });

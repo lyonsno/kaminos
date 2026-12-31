@@ -2,6 +2,8 @@ import {
   WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
   WEBGPU_MODEL_RESOURCE_SHARING_POLICIES,
   WEBGPU_MODEL_RESOURCE_TENSOR_SCHEMA,
+  createModelUpload,
+  destroyResidentModelBuffer,
   validateWebGpuModelResourceManifest,
 } from './model-resource-manifest.js';
 import {
@@ -506,12 +508,6 @@ function errorWithChunkReport(cause, report) {
   return wrapped;
 }
 
-// Residency keeps a resource's disposer for its lifetime; defined beside create() it would share create()'s
-// closure context (plan, sources, input) and keep them alive, so it lives at module scope.
-function destroyResidentChunkBuffer(buffer) {
-  if (typeof buffer.destroy === 'function') buffer.destroy();
-}
-
 export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
   const fetchOptionsSnapshot = snapshotWebGpuModelFetchOptions(input.fetchOptions, {
     label: 'model resource chunk',
@@ -535,6 +531,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
   const startedAtMs = now();
   const progress = [];
   const leases = [];
+  const upload = createModelUpload(input.retainPartial, leases, releaseLeases);
   const loadedAllocations = [];
   let failedAllocationId = null;
   let failedChunkId = null;
@@ -599,6 +596,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
                 size: allocation.byteLength,
                 usage: allocation.usage,
               });
+              upload.allocated(buffer);
               for (let chunkIndex = 0; chunkIndex < allocation.chunks.length; chunkIndex += 1) {
                 const chunk = allocation.chunks[chunkIndex];
                 failedAllocationId = allocation.allocationId;
@@ -675,14 +673,14 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
                 if (!error.chunkSourceReport && failedChunkReport) error.chunkSourceReport = failedChunkReport;
                 if (!error.completedChunkReports) error.completedChunkReports = [...chunkReports];
               } catch {}
-              if (buffer && typeof buffer.destroy === 'function') buffer.destroy();
+              if (buffer) destroyResidentModelBuffer(buffer);
               throw error;
             }
           },
-          dispose: destroyResidentChunkBuffer,
+          dispose: destroyResidentModelBuffer,
         });
       } catch (error) {
-        const cleanup = releaseLeases(leases);
+        const cleanup = upload.cleanup();
         const failedAllocationChunks = error?.completedChunkReports || chunkReports;
         const report = deepFreeze({
           schema: WEBGPU_MODEL_RESOURCE_CHUNK_LOAD_REPORT_SCHEMA,
@@ -709,11 +707,9 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
         });
         throw errorWithChunkReport(error, report);
       }
-      leases.push(lease);
+      upload.acquired(lease);
       const provenance = chunkAllocationProvenance.get(lease.resource);
       if (!provenance) {
-        lease.release();
-        leases.pop();
         throw new Error(`chunk-authenticated resource ${allocation.resourceId} has no verification provenance`);
       }
       const allocationReport = deepFreeze({
@@ -727,7 +723,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
     }
   } catch (error) {
     if (error?.chunkReport) throw error;
-    const cleanup = releaseLeases(leases);
+    const cleanup = upload.cleanup();
     const report = deepFreeze({
       schema: WEBGPU_MODEL_RESOURCE_CHUNK_LOAD_REPORT_SCHEMA,
       status: error?.name === 'AbortError' ? 'canceled' : 'failed',
@@ -815,7 +811,7 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
   });
 
   let released = false;
-  return Object.freeze({
+  const lease = Object.freeze({
     schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
     identity: plan.identity,
     modelId: plan.manifest.modelId,
@@ -857,4 +853,5 @@ export async function loadWebGpuModelResourceChunksFromSources(input = {}) {
       });
     },
   });
+  return upload.complete(lease);
 }

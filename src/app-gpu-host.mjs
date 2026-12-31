@@ -35,18 +35,24 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
     owner.setForegroundOpportunityRequester(requester);
     host.setForegroundServiceActive(true);installedOn=owner;
   }
-  return {
+  const app={
     adapter:sharedGpu.adapter,device,queue,foreground,requester,frameOwner,
     // Worker-owned ordinary frames use this host before any model beginRun.
     // Reuse the same owner installation and scene activation as model runs.
     activateFrames:ensureFrames,
     session(){
       requireOpen();
-      return session||=kit.createWebGpuInferenceSession({sessionId,adapter:sharedGpu.adapter,device,queue,
+      return session||=kit.createWebGpuInferenceSession({sessionId,[Symbol.for('kaminos.webgpu.applicationHost')]:app,adapter:sharedGpu.adapter,device,queue,
         adapterName:sharedGpu.adapter?.info?.description||sharedGpu.adapter?.info?.device||'kaminos-shared-device',deviceOwnership:'borrowed'});
     },
     // Uploads may retain model buffers without ever starting a foreground run.
     retainUpload:reserve,
+    // An adapter may return an old handle or drop onAcquired. Retain the
+    // actual handback on the reservation, never on a reusable display ID.
+    [Symbol.for('kaminos.webgpu.observeForegroundRun')](id){
+      const before=unsettled.get(id);
+      return ()=>{const token=unsettled.get(id);return token!==before?token?.frames:null;};
+    },
     async beginRun(runId,{routeId,onAcquired}={}){
       requireOpen();starting++;
       try{
@@ -64,6 +70,7 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
       const finish=(...args)=>run.finish(...args).then(receipt=>{release();return receipt;},
         error=>{throw Object.assign(error instanceof Error?error:Error(String(error)),{gpuRouteHeld:true});});
       const tracked=Object.freeze({...run,finish});
+      release.frames=tracked;
       onAcquired?.(tracked);
       return tracked;
       }finally{starting--;}
@@ -87,4 +94,5 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
     released(){installedOn=null;},
     snapshot:()=>({foreground:foreground.snapshot(),framesOn:installedOn?.foregroundGpuContext?.().renderer??null}),
   };
+  return app;
 }

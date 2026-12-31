@@ -3,6 +3,7 @@
 // and 27, concatenated per token into [L][3 * hidden]. Residual stream f32;
 // weights f16 from pack-text-encoder.py. Token embeddings are gathered on the
 // host from rows fetched by the caller (HTTP range requests in the browser).
+import { KleinBundledModel } from './klein-bundles.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 import { scoreHeads, gemmShader, gemmShaderV2, gemmShaderV3, gemmVersionFor, rmsNormShader, qwenQkvPrepShader, maskedSoftmaxShader, swigluShader, copyColumnsShader,
   headsToRowsShader } from './klein-kernels.js';
@@ -25,14 +26,15 @@ export function qwenRopeTable(L, theta, positions = null) {
   return out;
 }
 
-export class KleinTextEncoder {
+export class KleinTextEncoder extends KleinBundledModel {
   constructor(device, manifest, { attentionMode = 'materialized' } = {}) {
     if (!['materialized', 'causal-tiled'].includes(attentionMode)) throw Error(`unsupported attentionMode: ${attentionMode}`);
+    super(device, manifest);
     this.attentionMode = attentionMode;
-    this.device = device; this.manifest = manifest; this.cfg = manifest.config;
+    this.cfg = manifest.config;
     this.D = this.cfg.hidden_size; this.QH = this.cfg.num_attention_heads; this.KVH = this.cfg.num_key_value_heads;
     this.F = this.cfg.intermediate_size; this.layers = manifest.layers; this.taps = manifest.taps;
-    this.weights = {}; this.pipelines = {};
+    this.pipelines = {};
     this.sched = new KleinDutyScheduler(device, { label: 'klein.te' });
   }
 
@@ -55,26 +57,8 @@ export class KleinTextEncoder {
     const pass = e.beginComputePass(); pass.setPipeline(pipe); pass.setBindGroup(0, bind); pass.dispatchWorkgroups(x, y, z); pass.end();
   }
 
-  async loadBundles(fetchBundle, onProgress) {
-    for (const [name, bundle] of Object.entries(this.manifest.bundles)) {
-      const bytes = await fetchBundle(bundle.file, bundle);
-      const buf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-      this.device.queue.writeBuffer(buf, 0, bytes);
-      this.weights[name] = { buf, tensors: Object.fromEntries(bundle.tensors.map(t => [t.name, t])) };
-      onProgress?.(name, bytes.byteLength);
-    }
-  }
-
   // Free the activations and the weights; the instance is unusable afterwards.
   destroy() { for (const b of Object.values(this.act ?? {})) b.destroy(); this.act = null; this.unloadWeights(); }
-
-  // Free the weights but keep the compiled pipelines, so loadBundles can bring them back.
-  unloadWeights() { for (const w of Object.values(this.weights)) w.buf?.destroy(); this.weights = {}; }
-  get weightsResident() { return Object.values(this.weights).some(w => w.buf); }
-  // Tensor layouts without GPU buffers, for recording pipelines while the weights are not resident.
-  stubWeights() {
-    for (const [name, bundle] of Object.entries(this.manifest.bundles)) this.weights[name] = { buf: null, tensors: Object.fromEntries(bundle.tensors.map(t => [t.name, t])) };
-  }
 
   w(layer, name) {
     const b = this.weights[`layer${String(layer).padStart(2, '0')}`]; const t = b.tensors[name];

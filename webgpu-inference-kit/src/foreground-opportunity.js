@@ -454,6 +454,7 @@ export const WEBGPU_FOREGROUND_SERVICE_SCHEMA = 'kaminos.webgpu-foreground-servi
 
 // Internal capability inherited by a host's tracked run. Never call an
 // arbitrary host's successful finish to report an unresolved GPU handback.
+export const observeForegroundRun = Symbol.for('kaminos.webgpu.observeForegroundRun');
 export const quarantineForegroundRun = Symbol.for('kaminos.webgpu.quarantineForegroundRun');
 
 /**
@@ -612,6 +613,7 @@ export function createWebGpuForegroundService(input = {}) {
     return idleTail.then(() => {
       const frames = Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
         finish: () => seal(), [quarantineForegroundRun]: quarantine });
+      run.frames = frames;
       runOptions.onAcquired?.(frames);
       return frames;
     });
@@ -648,5 +650,9 @@ export function createWebGpuForegroundService(input = {}) {
     schema: WEBGPU_FOREGROUND_SERVICE_SCHEMA, routeId: options.routeId,
     device: options.device, queue: options.queue,
     request, beginRun, snapshot, dispose,
+    [observeForegroundRun](id) {
+      const before = current;
+      return () => current !== before && current?.runId === id ? current.frames : null;
+    },
   });
 }

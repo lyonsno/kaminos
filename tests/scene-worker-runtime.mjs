@@ -538,3 +538,18 @@ test('worker retirement retries an absent shared queue fence before disposal',as
  await runtime.retire(f.context);
  assert.equal(f.calls.filter(x=>x==='device.dispose').length,1);
 });
+
+test('worker retirement checks the acquired generation even when the device wrapper changes',async()=>{
+ const f=fixture(),runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ const original=f.device.queue;
+ let replaced=0;
+ original.onSubmittedWorkDone=async()=>{throw Error('original still busy');};
+ f.device.queue={...original,async onSubmittedWorkDone(){replaced++;}};
+ await assert.rejects(runtime.retire(f.context),/original still busy/);
+ assert.equal(f.calls.includes('device.dispose'),false);
+ original.onSubmittedWorkDone=async()=>{};
+ await runtime.retire(f.context);
+ assert.equal(replaced,0);
+ assert.equal(f.calls.filter(x=>x==='device.dispose').length,1);
+});

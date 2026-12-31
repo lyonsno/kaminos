@@ -176,7 +176,8 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     await owner.prepare(spec.routeId+':load',()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
       set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
-    },app?{runWarmup:work=>runWarmup(resource,work)}:undefined));
+    },app?{runWarmup:work=>runWarmup(resource,work)}:undefined),
+      async()=>{await pipeline.destroy();resource.pipeline=null;});
     return resource;
     }catch(error){
       retiring=resource;

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import * as api from '../models/supermat/index.js';
-import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
+import { createWebGpuInferenceSession, createWebGpuForegroundService, defineWebGpuModelResourceManifest } from '../webgpu-inference-kit/src/core.js';
 assert.equal(typeof api.createSuperMatApp, 'function', 'the model package must expose the cooperative application entry point');
 const { createSuperMatApp } = api;
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -17,7 +17,7 @@ function device() { return { features: new Set(), limits: {}, lost: new Promise(
 
 // Real adapter construction, package loader, leases and borrowed host. Only
 // transport and the device are fixtures. No inference is required for setup.
-async function weightHost(t) {
+async function weightHost(t, fetchWeight) {
   const dev = device(), bytes = new Uint8Array(4);
   const writes = [];
   dev.createBuffer = ({ label }) => ({ label, destroy() {} });
@@ -34,13 +34,13 @@ async function weightHost(t) {
   t.mock.method(globalThis, 'fetch', async url => {
     if (new URL(url).pathname === '/package.json') return Response.json({ schema: 'supermat.browser-weight-package.v0',
       status: 'succeeded', constants: { vScale: 1 }, resources });
-    return new Response(bytes);
+    return fetchWeight ? fetchWeight(new URL(url).pathname) : new Response(bytes);
   });
   const options = { session, foreground: host, routeId: 'mat', weightsUrl: 'https://example.invalid/', load: false };
   function check(leases, holds) {
     const state = session.snapshot();
     assert.equal(state.residency.activeLeaseCount, leases);
-    assert.deepEqual(state.routes.map(r => r.routeId), leases ? ['mat:weights'] : []);
+    assert.deepEqual(state.routes.map(r => r.routeId), leases || holds ? ['mat:weights'] : []);
     assert.equal(host.unsettledRuns().length, holds);
     assert.equal(dev.destroyed, 0);
   }
@@ -112,6 +112,117 @@ await test('SuperMat holds partial weights through failed fences and permits rep
   assert.equal(dev.destroyed, 0);
 });
 
+for (const mode of ['second chunk', 'first write', 'second allocation']) {
+  await test(`SuperMat retains unpublished weights on failed ${mode} through recovery and host reuse`, async t => {
+    const bytes = new Uint8Array(8), half = bytes.subarray(0, 4);
+    const sha = data => createHash('sha256').update(data).digest('hex');
+    let failing = true;
+    const { dev, host, options, resources, check } = await weightHost(t, path => {
+      if (path === '/tail' && failing) return new Response(null, { status: 503 });
+      return new Response(path === '/first' ? bytes : half);
+    });
+    const [row, other] = resources;
+    resources.pop();
+    row.manifest.bundle = { byteLength: 8, sha256: sha(bytes) };
+    const [allocation] = row.manifest.allocations;
+    if (mode === 'second allocation') {
+      row.manifest.allocations.push({ ...other.manifest.allocations[0], allocationId: 'second', byteOffset: 4 });
+    } else {
+      allocation.byteLength = 8;
+      Object.assign(allocation.tensors[0], { byteLength: 8, shape: [2] });
+    }
+    if (mode === 'second chunk') {
+      row.chunks = { files: { head: 'head', tail: 'tail' }, allocations: [{ allocationId: 'weights',
+        chunks: ['head', 'tail'].map((chunkId, i) => ({ chunkId, byteOffset: 4 * i, byteLength: 4, sha256: sha(half) })) }] };
+    }
+    const queue = dev.queue, events = [], buffers = [];
+    dev.createBuffer = () => {
+      const buffer = { destroys: 0, destroy() { this.destroys++; events.push('destroy'); } };
+      buffers.push(buffer);
+      return buffer;
+    };
+    const prior = mode === 'second allocation' ? 1 : 0;
+    queue.writeBuffer = () => {
+      events.push('write');
+      if (failing && mode !== 'second chunk' && buffers.length === prior + 1) throw Error('weight write failed');
+    };
+    queue.onSubmittedWorkDone = async () => { events.push('fence'); throw Error('unsafe upload'); };
+    const app = await createSuperMatApp(options);
+    const error = await app.load().catch(error => error);
+    assert.equal(error.gpuRouteHeld, true);
+    assert.match(error.errors[0].message, mode === 'second chunk' ? /503/ : /weight write failed/);
+    assert.match(error.errors[1].message, /unsafe upload/);
+    assert.deepEqual(events, [...Array(prior + 1).fill('write'), 'fence']);
+    if (mode === 'second chunk') {
+      assert.equal(error.errors[0].chunkReport.failedChunkId, 'tail');
+      assert.deepEqual(error.errors[0].chunkReport.failedAllocation.chunks.map(c => c.chunkId), ['head']);
+    }
+    const partial = buffers.at(-1);
+    if (mode === 'first write') {
+      t.mock.method(partial, 'destroy', () => { throw Error('buffer busy'); }, { times: 1 });
+    }
+    check(prior, 1);
+    dev.queue = { async onSubmittedWorkDone() { throw Error('wrong queue'); } };
+    await assert.rejects(app.destroy(), /unsafe upload/);
+    await assert.rejects(host.retire(), { gpuRouteHeld: true });
+    const gate = deferred();
+    queue.onSubmittedWorkDone = () => gate.promise;
+    const closing = app.destroy();
+    await tick();
+    assert.equal(partial.destroys, 0);
+    check(prior, 1);
+    gate.resolve();
+    if (mode === 'first write') {
+      await assert.rejects(closing, /buffer busy/);
+      check(prior, 1);
+      assert.equal(partial.destroys, 0);
+      await app.destroy();
+    } else await closing;
+    assert.equal(partial.destroys, 1);
+    check(0, 0);
+    dev.queue = queue;
+    failing = false;
+    const replacement = await createSuperMatApp({ ...options, load: true });
+    check(prior + 1, 0);
+    assert.equal(replacement.snapshot().loaded, true);
+    assert.equal(buffers.length, prior + 2, 'the incomplete allocation must be loaded again');
+    await replacement.destroy();
+    await host.retire();
+    assert.deepEqual(buffers.map(buffer => buffer.destroys), buffers.map(() => 1));
+  });
+}
+
+for (const shared of [false, true]) {
+  await test(`canceling SuperMat in the first write leaves destruction to ${shared ? 'the other resident' : 'queue recovery'}`, async t => {
+    const { dev, session, host, options, resources } = await weightHost(t);
+    const other = shared && await session.registerRoute({ routeId: 'other' });
+    const app = await createSuperMatApp(options);
+    const fence = deferred(), entered = deferred();
+    let closing, joined, destroys = 0;
+    dev.createBuffer = () => ({ destroy() { destroys++; } });
+    dev.queue.onSubmittedWorkDone = () => { entered.resolve(); return fence.promise; };
+    dev.queue.writeBuffer = () => {
+      if (other) joined = other.loadResidentModelResources({ manifest: defineWebGpuModelResourceManifest(resources[0].manifest) });
+      closing = app.destroy();
+    };
+    const failed = assert.rejects(app.load());
+    try {
+      await entered.promise;
+      assert.equal(destroys, 0);
+      assert.equal(host.unsettledRuns().length, 1);
+    } finally { fence.resolve(); }
+    await Promise.all([failed, closing]);
+    assert.equal(destroys, shared ? 0 : 1);
+    if (other) {
+      const lease = await joined;
+      assert.equal(lease.release().status, 'released');
+      session.unregisterRoute(other.routeId);
+    }
+    await host.retire();
+    assert.equal(destroys, 1);
+  });
+}
+
 await test('SuperMat retries only the unfinished lease after construction fails beyond the last acquisition', async t => {
   const { host, options, session, check } = await weightHost(t);
   const releases = [], construction = Error('load clock failed'), cleanup = Error('second lease blocked');
@@ -142,8 +253,28 @@ await test('SuperMat retries only the unfinished lease after construction fails 
   await host.retire();
 });
 
+await test('standalone SuperMat keeps a failed write retryable on the submitting queue', async t => {
+  const { dev, host, session, options } = await weightHost(t);
+  const route = await session.registerRoute({ routeId: 'standalone' });
+  const queue = dev.queue;
+  let destroys = 0;
+  dev.createBuffer = () => ({ destroy() { destroys++; } });
+  queue.writeBuffer = () => { throw Error('write refused'); };
+  queue.onSubmittedWorkDone = async () => { throw Error('fence refused'); };
+  const error = await api.createSuperMatAdapter({ weightsUrl: options.weightsUrl, route }).catch(e => e);
+  assert.equal(destroys, 0);
+  assert.match(error.errors[0].message, /write refused/);
+  assert.match(error.errors[1].message, /fence refused/);
+  dev.queue = { async onSubmittedWorkDone() { throw Error('wrong queue'); } };
+  queue.onSubmittedWorkDone = async () => {};
+  await error.retryCleanup();
+  session.unregisterRoute(route.routeId);
+  await host.retire();
+  assert.equal(destroys, 1);
+});
+
 await test('standalone SuperMat unwinds setup and preserves a refused release for retry', async t => {
-  const { host, session, options, resources, check } = await weightHost(t);
+  const { dev, host, session, options, resources, check } = await weightHost(t);
   const route = await session.registerRoute({ routeId: 'mat:weights' });
   resources[1].manifest.modelId = '';
   let attempts = 0;
@@ -161,6 +292,7 @@ await test('standalone SuperMat unwinds setup and preserves a refused release fo
   assert.match(error.errors[0].message, /modelId/);
   assert.match(error.errors[1].message, /weight busy/);
   check(1, 0);
+  dev.queue.onSubmittedWorkDone = async () => { throw Error('unrelated later work'); };
   await error.retryCleanup();
   session.unregisterRoute(route.routeId);
   check(0, 0);

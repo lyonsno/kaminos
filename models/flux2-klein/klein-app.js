@@ -58,6 +58,12 @@ export async function createKleinApp({ device, session, foreground, gpu = global
 
   const runWarmup = work => runner.warmup(work);
 
+  async function releasePipeline() {
+    await pipeline?.destroy();
+    pipeline = null;
+    loaded = false;
+  }
+
   function loadWeights(progress = onProgress) {
     assertOpen();
     if (loading) return loading;
@@ -65,14 +71,9 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     loading = Promise.resolve().then(async () => {
       assertOpen();
       pipeline ??= new Pipeline(device, pipelineOptions);
-      try { await runner.prepareWeights(() => pipeline.load(progress, { runWarmup })); assertOpen(); loaded = true; }
-      catch (error) {
-        if (error?.gpuRouteHeld) throw error;
-        // A failed load cannot leave a half-built instance for a retry to overwrite.
-        try { await pipeline.destroy(); pipeline = null; }
-        catch (cleanup) { fatal = new AggregateError([error, cleanup], 'Klein load and cleanup failed'); throw fatal; }
-        throw error;
-      }
+      await runner.prepareWeights(() => pipeline.load(progress, { runWarmup }), releasePipeline);
+      assertOpen();
+      loaded = true;
     }).finally(() => { loading = null; });
     return loading;
   }
@@ -97,7 +98,7 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     stop('Klein app destroyed');
     return runner.retire(loading, [
       async () => {
-        try { await pipeline?.destroy(); pipeline = null; loaded = false; }
+        try { await releasePipeline(); }
         catch (error) { throw new AggregateError([error], 'Klein app destruction failed'); }
       },
       () => ownsForeground && foreground.dispose(),

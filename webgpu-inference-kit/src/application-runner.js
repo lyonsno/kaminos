@@ -105,7 +105,7 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
     return owner.retire(Promise.allSettled([active?.promise, pending]), release);
   }
 
-  return Object.freeze({ run, warmup, retire, load, prepareWeights: work => owner.prepare(runtimeLabel, work),
+  return Object.freeze({ run, warmup, retire, load, prepareWeights: (work, discard) => owner.prepare(runtimeLabel, work, discard),
     get loading() { return owner.loading; },
     get loaded() { return owner.loaded; },
     settleUploads: () => captureQueuePrefix(owner.queue),

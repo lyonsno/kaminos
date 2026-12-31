@@ -2,6 +2,7 @@
 // Mirrors diffusers Flux2Transformer2DModel: embedders, shared timestep
 // modulation, double-stream blocks, single-stream blocks, AdaLN output norm and
 // projection. Weights come from pack-transformer.py bundles (f16 [out, in]).
+import { KleinBundledModel } from './klein-bundles.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 import { LN_EPS, scoreHeads, gemmShader, layerNormModulateShader, qkvPrepShader, softmaxShader, swigluShader,
   headsToRowsShader, siluShader, axpyShader, gemmShaderV2, gemmShaderV3, gemmVersionFor } from './klein-kernels.js';
@@ -39,15 +40,13 @@ export function ropeTable(ids, theta = 2000, axes = [32, 32, 32, 32]) {
   return out;
 }
 
-export class KleinTransformer {
+export class KleinTransformer extends KleinBundledModel {
   constructor(device, manifest) {
-    this.device = device;
-    this.manifest = manifest;
+    super(device, manifest);
     this.cfg = manifest.config;
     this.D = this.cfg.num_attention_heads * this.cfg.attention_head_dim;
     this.H = this.cfg.num_attention_heads;
     this.F = Math.round(this.D * this.cfg.mlp_ratio);
-    this.weights = {};
     this.pipelines = {};
     this.sched = new KleinDutyScheduler(device, { label: 'klein.dit' });
   }
@@ -87,17 +86,6 @@ export class KleinTransformer {
     });
     this.profile = null;
     return { dispatches: labels.length, byLabel };
-  }
-
-  async loadBundles(fetchBundle, onProgress) {
-    for (const [name, bundle] of Object.entries(this.manifest.bundles)) {
-      const bytes = await fetchBundle(bundle.file, bundle);
-      const buf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-      const weight = this.weights[name] = { buf };
-      this.device.queue.writeBuffer(buf, 0, bytes);
-      weight.tensors = Object.fromEntries(bundle.tensors.map(t => [t.name, t]));
-      onProgress?.(name, bytes.byteLength);
-    }
   }
 
   w(bundle, name) {
@@ -236,19 +224,6 @@ export class KleinTransformer {
 
   // Free the activations and the weights; the instance is unusable afterwards.
   destroy() { this.release(); this.unloadWeights(); }
-  // Free the weights but keep the compiled pipelines, so loadBundles can bring them back.
-  unloadWeights() {
-    for (const [name, weight] of Object.entries(this.weights)) {
-      weight.buf?.destroy();
-      delete this.weights[name];
-    }
-  }
-  get weightsResident() { return Object.values(this.weights).some(w => w.buf); }
-  // Tensor layouts without GPU buffers, for recording pipelines while the weights are not resident.
-  stubWeights() {
-    for (const [name, bundle] of Object.entries(this.manifest.bundles)) this.weights[name] = { buf: null, tensors: Object.fromEntries(bundle.tensors.map(t => [t.name, t])) };
-  }
-
   // One transformer evaluation. `taps(name, buffer, rows, cols, byteOffset)` lets a witness read
   // boundaries; it receives the encoder state after the boundary's work was encoded.
   // Upload per-image inputs once: initial latents, prompt embeddings, RoPE table.

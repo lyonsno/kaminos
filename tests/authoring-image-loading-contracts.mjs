@@ -652,15 +652,79 @@ for (const failure of ['download', 'write']) test('Klein keeps a partial transfo
  assert.equal(h.saved.length,2);
 });
 
-test('a stale foreground replacement cannot redirect handback to a previous run',async t=>{
+for(const filter of [false,true])test('a stale foreground handle cannot redirect handback; drop callback '+filter,async t=>{
  const h=await fixture(t);
  const stale=await h.app.beginRun('old',{routeId:'earlier'});await stale.finish();
- const foreground={...h.app,async beginRun(...args){await h.app.beginRun(...args);return stale;}};
+ const foreground={...h.app,async beginRun(id,options){await h.app.beginRun(id,filter?{routeId:options.routeId}:options);return stale;}};
  let runs=0;
  const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){runs++;}})});
  await assert.rejects(model.infer({cooperative:false}),/foreground run/);
  assert.equal(runs,0);
  assert.deepEqual(h.app.unsettledRuns(),[]);
  assert.equal(h.app.foreground.snapshot().activeRun,null);
+ await model.destroy();
+});
+
+test('passing the host service directly cannot lose the initial Klein upload',async t=>{
+ const h=await fixture(t);
+ const app=await createKleinApp({session:h.session,foreground:h.app.foreground,load:false,
+   Pipeline:WarmupProducer,pipelineOptions:deferred()});
+ const upload=Error('late write'),fence=Error('queue still busy');
+ app.pipeline.afterLoad=()=>{h.app.queue.onSubmittedWorkDone=async()=>{throw fence;};throw upload;};
+ const error=await app.load().catch(e=>e);
+ assert.equal(error.gpuRouteHeld,true);
+ assert.deepEqual(error.errors,[upload,fence]);
+ assert.equal(h.app.unsettledRuns().length,1);
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ h.app.queue.onSubmittedWorkDone=async()=>{};
+ await app.destroy();assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+for(const rejectFence of [false,true])test('a stopped transformer swap retains its write error, failed fence '+rejectFence,async t=>{
+ const h=await swapping(t),controller=new AbortController();
+ const write=Error('bad write'),fence=Error('queue still busy');
+ h.device.createBuffer=()=>({destroy(){}});
+ h.device.queue.writeBuffer=()=>{
+  controller.abort(Error('stop'));
+  if(rejectFence)h.device.queue.onSubmittedWorkDone=async()=>{throw fence;};
+  throw write;
+ };
+ const error=await h.operation.run({...request,level:'3-bit',signal:controller.signal}).catch(e=>e);
+ assert.equal(h.operation.read().status,'failed');
+ assert.equal(error.errors[0].name,'AbortError');
+ assert.deepEqual(error.errors.slice(1),rejectFence?[write,fence]:[write]);
+ h.app.queue.onSubmittedWorkDone=async()=>{};
+ await h.operation.destroy();
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+for(const where of ['public','editor'])test(where+' Klein cleanup can fail after a settled preparation and still block host retirement',async t=>{
+ const write=Error('upload'),disposal=Error('dispose');
+ let producer,attempts=0;
+ const afterLoad=()=>{
+  const destroy=producer.destroy.bind(producer);
+  producer.destroy=async()=>{if(!attempts++)throw disposal;return destroy();};
+  throw write;
+ };
+ const h=await fixture(t,{afterLoad:()=>{producer=h.pipelines[0];afterLoad();}});
+ const app=where==='public'?await publicKlein(h):null;
+ if(app){producer=app.pipeline;producer.afterLoad=afterLoad;}
+ const error=await (app?app.load():h.operation.run(request)).catch(e=>e);
+ assert.deepEqual(error.errors,[write,disposal]);
+ assert.equal(h.app.unsettledRuns().length,1);
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ if(app)await app.destroy();else await h.operation.recoverHeld();
+ assert.equal(attempts,2);assert.equal(producer.retired,true);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+});
+
+test('a stale wrapper cannot invent a run without an acquisition',async t=>{
+ const h=await fixture(t);
+ const stale=await h.app.beginRun('old',{routeId:'prior'});await stale.finish();
+ const foreground={...h.app,async beginRun(){return stale;}};
+ let ran=false;
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){ran=true;}})});
+ await assert.rejects(model.infer({cooperative:false}),/foreground run/);
+ assert.equal(ran,false);
  await model.destroy();
 });

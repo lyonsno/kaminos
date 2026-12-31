@@ -5,6 +5,7 @@
 // and Decoder (conv_in, mid block with single-head attention, four up blocks,
 // GroupNorm + SiLU, conv_out). Weights come from pack-vae.py.
 import { SCORE_BYTES, gemmShader, gemmShaderV2, softmaxShader } from './klein-kernels.js';
+import { createWebGpuBufferGroup } from '../../webgpu-inference-kit/src/core.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 
 const GN_EPS = 1e-6;
@@ -247,14 +248,15 @@ export class KleinVaeDecoder {
     this.device = device; this.manifest = manifest; this.pipelines = {};
     this.sched = new KleinDutyScheduler(device, { label: 'klein.vae' });
     this.actType = 'f16';
+    this.weightBuffers = createWebGpuBufferGroup(device);
     this.tensors = Object.fromEntries(manifest.bundle.tensors.map(t => [t.name, t]));
   }
 
   async load(bytes) {
-    this.wbuf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.wbuf = this.weightBuffers.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.device.queue.writeBuffer(this.wbuf, 0, bytes);
     const bnMean = this.tensors['bn.running_mean'], bnVar = this.tensors['bn.running_var'];
-    this.bn = this.buffer(256 * 4);
+    this.bn = this.weightBuffers.createBuffer({ size: 256 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.device.queue.writeBuffer(this.bn, 0, bytes, bnMean.offset, 512);
     this.device.queue.writeBuffer(this.bn, 512, bytes, bnVar.offset, 512);
   }
@@ -397,7 +399,7 @@ export class KleinVaeDecoder {
   }
   release() { this.releaseWork(); this.prepped?.destroy(); this.prepped = null; }
   // Free everything, weights included; the instance is unusable afterwards.
-  destroy() { this.release(); this.wbuf?.destroy(); this.bn?.destroy(); this.wbuf = null; this.bn = null; }
+  destroy() { this.release(); this.weightBuffers.destroy(); this.wbuf = null; this.bn = null; }
 
   // Live preview: x0 = latents - sigma * velocity for packed latents of latH x latW tokens, written
   // as decoder-space channels-last [2h*2w][32] f32 into `out`.
