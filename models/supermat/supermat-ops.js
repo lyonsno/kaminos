@@ -7,7 +7,7 @@ import {
   affineShader, gemmSubgroupMatrixShader, SUBGROUP_MATRIX_TILE, flashAttentionShader, flashAttentionVec4Shader, FLASH_HEAD_DIM, FLASH_QUERY_TILE,
 } from './supermat-kernels.js';
 import { chooseTiledGemmTile } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
-import { captureQueuePrefix, observeQueuePrefix, submitQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
+import { captureQueuePrefix, observeQueuePrefix, readQueueTime, submitQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import {
   createWebGpuTiledFlashAttentionShader, flashAttentionParams, flashAttentionDispatch, FLASH_ATTENTION_BLOCK_QUERIES,
 } from '../../webgpu-inference-kit/src/flash-attention-kernel.js';
@@ -58,10 +58,15 @@ export function subgroupMatrixUsable(device) {
     && info?.subgroupMinSize === 32 && info?.subgroupMaxSize === 32;
 }
 
+function elapsedMs(start, end) {
+  return start == null || end == null ? null : end - start;
+}
+
 // A duty's own execution time: from when it can start (submitted, and the work
 // queued ahead of it has completed) to its fence.
 export function dutyExecutionMs({ submittedAt, precedingDoneAt, doneAt }) {
-  return doneAt - Math.max(submittedAt, precedingDoneAt ?? submittedAt);
+  if (submittedAt == null || precedingDoneAt == null) return null;
+  return elapsedMs(Math.max(submittedAt, precedingDoneAt), doneAt);
 }
 
 // Next duty FLOP budget: geometric step toward the size that would take
@@ -106,6 +111,8 @@ export function createSuperMatOps(device, options = {}) {
   const kitAttention = attentionKernel === 'kit-tiled';
   const attentionHeadDimSupported = headDim => kitAttention
     ? Number.isInteger(headDim) && headDim >= 16 && headDim <= 256 && headDim % 16 === 0 : headDim === FLASH_HEAD_DIM;
+  // Submission and a later discard must fence the same queue.
+  const queue = device.queue;
   const pipelines = new Map();
   const pool = new Map();
   const owned = new Set();
@@ -121,7 +128,7 @@ export function createSuperMatOps(device, options = {}) {
     return adaptiveFlops ?? schedule.dutyFlops ?? 4e9;
   }
   function observeDuty(flops, ownMs) {
-    if (!schedule?.targetDutyMs) return;
+    if (!schedule?.targetDutyMs || !(ownMs > 0)) return;
     adaptiveFlops = adaptDutyFlops({ current: currentDutyFlops(), flops, ownMs, targetMs: schedule.targetDutyMs,
       bounds: schedule.dutyFlopsBounds ?? [5e8, 6.4e10] });
   }
@@ -295,13 +302,13 @@ export function createSuperMatOps(device, options = {}) {
     const buffers = transient;
     transient = [];
     return fenceOutcome.then(async done => {
-      if (!done.ok) {
-        // Keep scratch for a recovery fence alongside any work encoded since.
-        transient = buffers.concat(transient);
-        throw done.error;
-      }
-      try { await measure?.(done.completedAtMs); }
-      finally { for (const buffer of buffers) buffer.destroy(); }
+      if (!done.ok) throw done.error;
+      try { await measure?.(done); }
+      finally { destroyBuffers(buffers); }
+    }).catch(error => {
+      // Keep only unfinished scratch alongside any work encoded since.
+      if (buffers.length) transient = buffers.concat(transient);
+      throw error;
     });
   }
 
@@ -319,7 +326,7 @@ export function createSuperMatOps(device, options = {}) {
     pendingFlops = 0;
     await lastFence;
     const { runtime, invocation, control } = schedule;
-    const gateStart = now();
+    const gate = readQueueTime(now);
     let preceding, prefix;
     const work = async () => {
       throwIfStopped();
@@ -329,20 +336,28 @@ export function createSuperMatOps(device, options = {}) {
       throwIfStopped();
       // Bracket only the model submission. Control can queue a pause fence
       // or more foreground work as soon as this callback returns.
-      preceding = observeQueuePrefix(device.queue, now);
-      prefix = submitQueuePrefix(device.queue, [commands], now);
+      preceding = observeQueuePrefix(queue, now);
+      prefix = submitQueuePrefix(queue, [commands], now);
       if (!prefix.fenceOutcome) throw prefix.error;
     };
     if (control) await control.runDuty(work); else await work();
     const submitted = prefix.submittedAtMs;
     stats.duties++;
-    const row = { label, estimatedFlops: flops, submittedAt: submitted, gateWaitMs: submitted - gateStart };
+    const row = { label, estimatedFlops: flops, submittedAt: submitted, gateWaitMs: elapsedMs(gate.time, submitted) };
+    function recordClockError(sample, { timingError }) {
+      if (timingError) (row.timingErrors ??= []).push({ sample, name: timingError.name, message: timingError.message });
+    }
+    recordClockError('gate', gate);
+    recordClockError('submit', prefix);
     stats.dutyHistory.push(row);
     row.dutyFlopsBudget = currentDutyFlops();
-    lastFence = retire(prefix.fenceOutcome, async doneAt => {
+    lastFence = retire(prefix.fenceOutcome, async done => {
       const prior = await preceding;
+      recordClockError('preceding', prior);
+      recordClockError('completion', done);
       if (!prior.ok) throw prior.error;
-      row.queueMs = doneAt - submitted;
+      const doneAt = done.completedAtMs;
+      row.queueMs = elapsedMs(submitted, doneAt);
       row.ownMs = dutyExecutionMs({ submittedAt: submitted, precedingDoneAt: prior.completedAtMs, doneAt });
       row.gpuMs = readGpuMs ? await readGpuMs() : null;
       // GPU timestamps when available; the fence-derived estimate otherwise
@@ -367,21 +382,33 @@ export function createSuperMatOps(device, options = {}) {
     if (pendingFlops >= currentDutyFlops()) await submitDuty(label);
   }
 
-  // Drop unsubmitted work after a failed or stopped run so the next run starts clean.
+  function destroyBuffers(buffers) {
+    while (buffers.length) {
+      buffers.at(-1).destroy();
+      buffers.pop();
+    }
+  }
+
+  // A failed fence or partial release must survive the end of this invocation.
+  let discardPending = false;
   async function discard() {
-    if (pass) { pass.end(); pass = null; }
+    discardPending = true;
+    const unfinished = pass;
+    pass = null;
     encoder = null;
     dutyQuery = profileQuery = null;
     pendingFlops = 0;
+    unfinished?.end();
     await lastFence.catch(() => {});
-    await captureQueuePrefix(device.queue);
-    for (const buffer of transient) buffer.destroy();
-    transient = [];
+    await captureQueuePrefix(queue);
+    destroyBuffers(transient);
     schedule = null;
     lastFence = Promise.resolve();
+    discardPending = false;
   }
 
   function setSchedule(next) {
+    if (discardPending) throw new Error('SuperMat discard must complete before changing the schedule');
     if (encoder || pass) throw new Error('cannot change the SuperMat schedule with unsubmitted work');
     if (next && (typeof next.runtime?.prepareCommandDutyAtBoundary !== 'function'
       || typeof next.runtime?.settleCommandDuty !== 'function' || !next.invocation)) {
@@ -405,11 +432,11 @@ export function createSuperMatOps(device, options = {}) {
       return;
     }
     if (pass) { pass.end(); pass = null; }
-    if (!encoder) return captureQueuePrefix(device.queue);
+    if (!encoder) return captureQueuePrefix(queue);
     const readProfile = resolveProfile();
     const commands = encoder.finish();
     encoder = null;
-    const prefix = submitQueuePrefix(device.queue, [commands], now);
+    const prefix = submitQueuePrefix(queue, [commands], now);
     if (!prefix.fenceOutcome) throw prefix.error;
     stats.flushes++;
     await retire(prefix.fenceOutcome, readProfile);
@@ -627,7 +654,7 @@ export function createSuperMatOps(device, options = {}) {
 
   function upload(shape, data, name = 'upload') {
     const t = alloc(shape, name, { fresh: true, dtype: 'f32' });
-    device.queue.writeBuffer(t.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
+    queue.writeBuffer(t.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
     return t;
   }
 
@@ -635,23 +662,33 @@ export function createSuperMatOps(device, options = {}) {
     if (storageKind(tensor) !== 'f32') throw new Error('readback needs an F32 tensor');
     const view = bindingView(tensor, 'readback');
     const staging = device.createBuffer({ label: `${label}.readback`, size: view.size, usage: 0x0001 | COPY_DST });
-    copy(tensor, { buffer: staging, offset: 0, byteLength: view.size }, { size: view.size });
-    await flush();
-    await waitOutside(() => staging.mapAsync(0x0001));
-    const values = new Float32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return values;
+    try {
+      copy(tensor, { buffer: staging, offset: 0, byteLength: view.size }, { size: view.size });
+      await flush();
+      await waitOutside(() => staging.mapAsync(0x0001));
+      const values = new Float32Array(staging.getMappedRange().slice(0));
+      staging.unmap();
+      staging.destroy();
+      return values;
+    } catch (error) {
+      track(staging);
+      throw error;
+    }
   }
 
   function destroy() {
-    for (const list of pool.values()) for (const buffer of list) buffer.destroy();
-    for (const buffer of owned) buffer.destroy();
+    if (discardPending || transient.length) return discard().then(destroy);
+    for (const list of pool.values()) destroyBuffers(list);
     pool.clear();
-    owned.clear();
+    for (const buffer of owned) {
+      buffer.destroy();
+      owned.delete(buffer);
+    }
+    stats.liveBytes = 0;
   }
 
   return { alloc, release, gemm, conv2d, groupNorm, layerNorm, softmax, geglu, affine, copy, upload, read, flush, yieldPoint,
-    setSchedule, scheduleState, discard, destroy, stats, flashAttention, attentionHeadDimSupported, attentionKernel,
+    setSchedule, scheduleState, discard, get discardPending() { return discardPending; },
+    destroy, stats, flashAttention, attentionHeadDimSupported, attentionKernel,
     attentionMode: attention, gemmTile: tileShape, gemmPrecision, activations, fuseNorm, gemmKernel: subgroupMatrix ? 'subgroup-matrix' : 'tiled' };
 }
