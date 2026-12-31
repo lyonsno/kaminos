@@ -11,7 +11,8 @@ are 3D grid sizes; exported textures default to 1024 × 1024.
 
 ## Requirements
 
-You need Python 3.11+ with NumPy, Node.js 22+, and a WebGPU-capable Chromium
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) for the
+Python environment, Python 3.12, Node.js 22+, and a WebGPU-capable Chromium
 browser with `shader-f16` and sufficient buffer limits/memory. Preparation is
 CPU-only and does not require MLX, a GPU, or a second repository. The package
 retains the verified deterministic mathematical tables used by this port;
@@ -45,9 +46,9 @@ TRELLIS_SETUP="$HOME/trellis-webgpu"
 TRELLIS_DOWNLOADS="$TRELLIS_SETUP/original-checkpoints"
 TRELLIS_WEIGHTS="$TRELLIS_SETUP/checkpoints-512-8"
 mkdir -p "$TRELLIS_SETUP"
-python3 -m venv .venv
+uv venv --python 3.12 .venv
 TRELLIS_PYTHON="$TRELLIS_KAMINOS_ROOT/.venv/bin/python"
-"$TRELLIS_PYTHON" -m pip install -r requirements.txt huggingface_hub
+uv pip install --python "$TRELLIS_PYTHON" -r requirements.txt huggingface_hub
 # If your account is not already authenticated:
 "$TRELLIS_KAMINOS_ROOT/.venv/bin/hf" auth login
 ~~~
@@ -96,7 +97,8 @@ retry. No replacement encoder is silently selected.
 node --input-type=module - "$TRELLIS_WEIGHTS/manifest.json" <<'VALIDATE'
 import fs from 'node:fs';
 import {validateGenerationCheckpoints} from './models/trellis2/generation-inputs.js';
-console.log(validateGenerationCheckpoints(JSON.parse(fs.readFileSync(process.argv[2]))));
+const result = validateGenerationCheckpoints(JSON.parse(fs.readFileSync(process.argv[2])));
+console.log({tensorCount: result.tensorCount});
 VALIDATE
 python3 server/model_installations.py register trellisPage --root "$TRELLIS_WEIGHTS"
 python3 server/model_installations.py status
