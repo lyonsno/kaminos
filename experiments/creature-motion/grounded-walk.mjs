@@ -294,12 +294,24 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     while(leg.stance[(index+length)%count])length++;
     // Center the expected sweep around the middle of the source stance.
     const middle=leg.samples[(index+Math.floor(length/2))%count].clone();
-   const motion=state.phaseVelocities[leg.name];
+    const motion=state.phaseVelocities[leg.name];
     const lead=new THREE.Vector3(motion[0],0,motion[1]).applyAxisAngle(axis,-yaw);
     middle.addScaledVector(lead,length/(2*fps));
     stride.lerp(middle,.5*Math.min(1,Math.hypot(...motion)/speed));
     const end=stride.applyAxisAngle(axis,yaw).add(hip);
     end.x+=velocity[0]*delta;end.z+=velocity[1]*delta;
+    // Reserve room for the chest to turn over the inside forepaw.
+    // Project the toe's forward offset onto the intended heading, even
+    // when a brake brings the swing to earth before the turn starts.
+    if(path.target&&leg.group==='front'&&(d.step||!lands)){
+     const [x,z]=path.target.map((p,k)=>p-path.position[k]);
+     const turn=(x*path.direction[1]-z*path.direction[0])/Math.max(Math.hypot(x,z),leg.reach);
+     const root=new THREE.Vector3(path.position[0],hip.y,path.position[1]);
+     const toe=coordinates(path,root,end);
+     const room=leg.halfWidth+Math.max(0,leg.side*turn*toe.z);
+     const widen=room-leg.side*toe.x;
+     if(widen>0)end.addScaledVector(new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),leg.side*widen);
+    }
     return feasible(path,leg,hip,end);
    };
    let step=d.step,releaseTime=old?.releaseTime??clock;
@@ -421,7 +433,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
    // A delayed stationary callback only finishes the pending handoff. Once
    // every foot lands, further catch-up must not trigger another release.
    if(bound<=roundoff&&!pendingSwing())break;
-   const t=step/steps,angle=start+delta*t,next={position:to.position.map((v,i)=>from.position[i]+(v-from.position[i])*t),direction:[Math.sin(angle),Math.cos(angle)]};
+   const t=step/steps,angle=start+delta*t,next={target:to.target,position:to.position.map((v,i)=>from.position[i]+(v-from.position[i])*t),direction:[Math.sin(angle),Math.cos(angle)]};
    for(const leg of legs){const v=hip(next,leg).sub(hip(previous,leg));if(v.length()>64*Number.EPSILON*Math.max(1,...next.position.map(Math.abs),...leg.offset.map(Math.abs)))state.velocities[leg.name]=[v.x,v.z];}
    const increments={};
    for(const name of ['front','rear']){

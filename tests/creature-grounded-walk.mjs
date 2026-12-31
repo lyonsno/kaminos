@@ -390,3 +390,32 @@ const joint=part=>new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().
 const axisArm=joint('wrist').sub(joint('shoulder')).normalize();
 assert.ok(braced.grounding.feet['forelimb-left'].residual<1e-7);
 assert.ok(joint('elbow').sub(joint('shoulder')).projectOnPlane(axisArm).x>0,'A coordinated elbow changed sides over the planted toe');
+
+// A narrow forepaw finishes its step as the body brakes. On restart,
+// the chest sweeps toward the plant while the other front is in flight.
+// Give the landing room for the turn, without shifting the planted toe.
+for(const sign of [1,-1]){
+ const name=sign>0?'forelimb-left':'forelimb-right',time=(sign>0?56:26)/30;
+ const narrow={...cycle,frame(i){
+  const p=cycle.frame(i);
+  p.bones.find(b=>b.name===name+'-toe').localMatrix[12]=-sign*.18;
+  return p;
+ }};
+ const start={...initial,target:[sign*.7,5]};
+ const g=feature.createGroundedWalk({...coordinated,walking:narrow,initial:start,time});
+ assert.equal(g.snapshot().feet[name].stance,false);
+ g.advance(start,start,time,1/30);
+ const landed=g.snapshot().feet[name];
+ assert.ok(landed.stance);
+ let from=start;
+ for(let i=1;i<=12;i++){
+  const yaw=sign*.004*i,to={target:start.target,position:[0,i/30],direction:[Math.sin(yaw),Math.cos(yaw)]};
+  g.advance(from,to,time+i/30,1/30);
+  const f=g.snapshot().feet[name];
+  assert.ok(f.stance,`${name} abandoned the new plant on restart tick ${i}`);
+  assert.deepEqual(f.anchor,landed.anchor);
+  const solved=g.frame(baseFrame(time+i/30,to)).grounding.feet[name];
+  assert.ok(solved.residual<1e-7);
+  from=to;
+ }
+}
