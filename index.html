@@ -3428,6 +3428,7 @@ import {installExperimentWorkspace} from './src/experiment-workspace.mjs';
 import {createSceneEnvironmentState} from './src/scene-environment-state.mjs';
 import {ENVIRONMENT_CONTROL_FIELDS,environmentLegacySettings,bindSceneEnvironmentControls} from './src/scene-environment-controls.mjs';
 import {installOwnerExperimentEntry,readOwnerExperimentAddress,sceneOwnerExperimentAddress,writeOwnerExperimentAddress} from './src/owner-experiment-entry.mjs';
+import {loadWorkbenchHost} from './src/workbench-host/compose.mjs';
 import {createInvestigationEntry} from './src/investigation-entry.mjs';
 import {createWorkbenchFrameService,createWorkbenchSceneHost,disposeOwnedSceneTree} from './src/workbench-scene-host.mjs';
 import { checkedSceneLightRecord } from './src/scene-spot-light.mjs';
@@ -13242,46 +13243,9 @@ function installSharedWorkbench() {
 async function installOwnerWorkbenchEntry() {
   if(ownerExperimentEntry)return;
   sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
-  const host={controls:{document,installNumberDrag:installRelativeNumberDrag,mountObject:sceneOwnerControls.mount,transformSettings:()=>({...transformPreferences}),components:{register:(id,adapter)=>sceneComponents.register(id,adapter)}},fluid:{
-    async open(setup){
-      await workbenchViewerReady;
-      const capability=await waterFeature.openExperiment(setup);
-      setActiveTab('finger-fluid-bench');return capability;
-    },
-  },scene:{
-    async open(){await workbenchViewerReady;if(!workbenchSceneHost)throw Error('Shared scene host unavailable');setActiveTab('assets');return workbenchSceneHost.open();},
-    refreshPresentation:refreshWorkbenchAssetPresentation,
-    rendering:()=>workbenchSceneHost.rendering(),
-    isVisible:id=>isSceneItemVisible(id),
-    renderer:()=>renderer,objects:()=>workingScene.objects,select:id=>window.selectSceneObject(id),
-    materials:{create:options=>materialInspector.create(options),edit:(id,patch)=>materialInspector.edit(id,patch),read:()=>sceneMaterials.read(),subscribe:fn=>scenePlacementTools.edits.subscribe(fn)},
-    ground:()=>({center:[groundPlane.position.x,groundPlane.position.y,groundPlane.position.z],height:groundPlane.position.y,radius:5,visible:groundPlane.visible}),
-    frame:objects=>{frameObjects(objects,camera,controls);window._kaminosDirty?.();},
-    setTransform:(id,pose)=>window.kaminosSetSceneObjectTransform(id,pose),
-    enterWorkbench:()=>{authoringWorkspace.setMode('workbench');setActiveTab('assets',{reveal:false});},
-  },volume:{get ready(){return ownerVolumeReady;},get:()=>volumePrototype,
-    followObject:object=>volumePrototype.bindFollowingDomain({getPosition:()=>object.getWorldPosition(new THREE.Vector3()).toArray(),onTranslation:translation=>{
-      flameDomainTranslation=[...translation];flameDomainFollowSource=false;flameDomainDraft=null;
-      writeAuthoredFlameEmitterPose(flameEmitterPose);refreshFlameDomainPreview();return volumePrimitivesInFlameDomain();
-    }}),
-  },
-  fire:{async placeBasin(preset,options){
-      const id=await addFireUnitFromBasin(preset,options);
-      const root=authoredFireUnits.get(id).owner.root;
-      return {id,active:()=>workingScene.find(id)?.object===root,dispose:()=>sceneMembership.removeOwned({id,root})};
-    },
-    add:id=>window.kaminosSceneAuthoring.addFlameEmitter(id,{lightingRoute:Object.fromEntries([...fireLightFieldRouteParams()].filter(([key])=>key.startsWith('volume_light_field')||key==='volume_collision'))}),
-    setEnabled:enabled=>scenePlacementTools.edits.apply('@flame-source-enabled',{enabled},enabled?'Enable fire source':'Disable fire source'),
-    read:()=>window.kaminosFlameEmitterState(),settings:()=>window.kaminosFlameAuthoring.read(),
-    coverage:{read:readFineCoverageState,set:setFineCoverageSettings},
-    adaptiveMaterial:{read:readAdaptiveMaterialSettings,set:setAdaptiveMaterialSettings,adopt:adoptAdaptiveMaterialExperiment},
-    select:()=>window.selectSceneObject(primaryAuthoredFlameSource()?.id),setVisible:visible=>{volumePrototype.canvasElement().style.opacity=visible?'1':'0';window._kaminosDirty?.();}},
-  atmosphere:{async open(settings){await workbenchViewerReady;await ownerVolumeReady;const {createAshAtmosphere}=await import('./ash/atmosphere-gpu.mjs');return createAshAtmosphere({scene,camera,renderer,volume:{sharedAshAtmosphere:()=>structuredClone(sceneAshAtmosphereSettings),setSharedAshAtmosphere(value){sceneAshAtmosphereSettings=structuredClone(value);volumePrototype?.setSharedAshAtmosphere(value);}},groundY:groundPlane.position.y,settings});}},
-  rendering:{gi:value=>setSceneGIControls(value),readGI:()=>({...sceneGISettings}),
-    reflections:value=>window.kaminosSceneReflections.set(value),readReflections:()=>window.kaminosSceneReflections.read(),
-    openGISourceComparison:(root,candidates)=>{if(!window.kaminosGISourceComparison)throw Error('Open this comparison with ?experiment=gi-source-study');return window.kaminosGISourceComparison.open(root,candidates);},
-    readFireLighting:()=>window.kaminosFireLightFieldDebugState(),muteFireLighting:value=>window.kaminosFireLightFieldSetWitnessMute(value)},
-  flame:{async open(){await workbenchViewerReady;return openFlameWorkbench();}}};
+  // The host is composed from src/workbench-host/*.host.mjs. Add a capability by adding a file there.
+  // Each file names the page bindings it needs; this hands it a live accessor for each one.
+  const host=await loadWorkbenchHost({bind:name=>eval(`({get value(){return ${name};},set value(next){${name}=next;}})`)});
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
     onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),

@@ -164,6 +164,48 @@ serve contains the capability you choose. Extend the shared host through its
 owner when a new feature needs an additional service; preserve the existing
 working scene and ordinary editing behavior.
 
+### Adding a host capability
+
+The `host` an experiment receives is composed from the `*.host.mjs` files under
+`src/workbench-host/`. To give experiments a new capability, add a file there;
+leave `index.html` and the other capability files as they are. `serve.py` lists
+the directory at `/api/workbench-host`, so there is no list to append to. A file
+may add members to a group another file already provides (`scene`, `controls`,
+`fire` and so on); two files providing the same member is refused when the page
+composes the host.
+
+```js
+// src/workbench-host/scene-camera.host.mjs
+import {live} from './contract.mjs';
+
+export const group='scene';
+export const needs=['camera'];
+export const members={camera:live('returns the live Three camera')};
+export function install(page){return {camera:()=>page.camera};}
+```
+
+- `needs` names the page bindings the file reads and `writes` the ones it
+  assigns. `page.<name>` is the live page binding, read at the moment of use; a
+  name the file did not list throws. A binding has to be declared at the top
+  level of the page's module to be named.
+- `members` declares each member the file provides, keyed by its path under the
+  group (`'materials.create'`). The kinds are in
+  `src/workbench-host/contract.mjs`: `mount` and `live` members are page-only
+  and say why; an `operation` states its object handles, its revision and its
+  disposal; a `snapshot` says what it returns. A member that returns live Three
+  objects, a render context, callbacks or textures is page-only.
+- `install(page)` returns the members. It runs once, when the Workbench entry is
+  installed.
+
+`node tools/workbench-host-check.mjs --repo-root "$PWD"` composes the host from
+the checkout and fails when a capability file names a page binding the page does
+not declare or cannot assign, when two files provide one member, or when an
+experiment, a `src/` module or a test fixture uses a `host` member that nothing
+provides. `tests/workbench-host.test.mjs` and
+`tests/owner-experiment-recovery.test.mjs` run the same checks. The worker
+editor at `?scene_worker=1` builds its own smaller host in
+`src/scene-worker-page-entry.mjs`.
+
 ## Application API
 
 Owners use their own discovered `*.experiment.mjs` definition with the ordinary Kaminos scene, camera, selection and frame loop. `serve.py` discovers `experiments/` by default; `KAMINOS_EXPERIMENTS_DIR` selects a directory inside the served checkout. The common entry and retention modules remain the same modules used by the feature host. This main join supplies scene capabilities; numerical Fluid host capabilities remain separate.

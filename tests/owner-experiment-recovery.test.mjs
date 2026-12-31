@@ -10,6 +10,7 @@ import * as ownerAddress from '../src/owner-experiment-entry.mjs';
 import {fireAtBoot} from '../src/fire-boot.mjs';
 import {createSceneOwnerControls} from '../src/scene-owner-controls.mjs';
 import {resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
+import {loadHostContributions,pageBindingProblems} from '../tools/workbench-host-check.mjs';
 const html=fs.readFileSync(process.env.KAMINOS_RECOVERY_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
 const start=html.indexOf('// --- Init ---'),end=html.indexOf('</script>',start);assert.ok(start>=0&&end>start);
 const tail=html.slice(start,end);
@@ -37,10 +38,18 @@ function destination(recovery){const url=new URL(recovery),target='http://localh
 async function openActualEntry(url){
  let opened=null,onChange;
  const location={href:url.href,search:url.search,hash:url.hash};
- const c={readFineCoverageState:()=>({}),setFineCoverageSettings(){},readAdaptiveMaterialSettings:()=>({enabled:false,options:{}}),setAdaptiveMaterialSettings(){},adoptAdaptiveMaterialExperiment(){},URL,URLSearchParams,JSON,...ownerAddress,createSceneOwnerControls,sceneOwnerControls:null,selectedPlacementEntry:()=>null,ownerExperimentEntry:null,document:{getElementById:()=>({})},installRelativeNumberDrag(){},workbenchViewerReady:Promise.resolve(),workbenchSceneHost:{open(){}},setActiveTab(){},refreshWorkbenchAssetPresentation(){},location,history:{state:null,replaceState(_state,_title,value){const u=new URL(String(value));Object.assign(location,{href:u.href,search:u.search,hash:u.hash});}},window:{},
+ const c={loadWorkbenchHost:async()=>({}),URL,URLSearchParams,JSON,...ownerAddress,createSceneOwnerControls,sceneOwnerControls:null,selectedPlacementEntry:()=>null,ownerExperimentEntry:null,document:{getElementById:()=>({})},location,history:{state:null,replaceState(_state,_title,value){const u=new URL(String(value));Object.assign(location,{href:u.href,search:u.search,hash:u.hash});}},window:{},
  setActiveSceneObject(){},async installOwnerExperimentEntry(options){onChange=options.onChange;return {async open(id,inputs){opened={id,inputs};}};}};
  vm.createContext(c);vm.runInContext(entry,c);await c.installOwnerWorkbenchEntry();return {opened,close:()=>onChange({id:null,inputs:null}),location};
 }
+test('the page declares every binding its Workbench host capabilities name',async()=>{
+ const open=html.indexOf('>',html.indexOf('<script',html.indexOf('<template id="kaminos-legacy-page-module">')))+1,pageModule=html.slice(open,html.indexOf('</script>',open));
+ const contributions=await loadHostContributions(new URL('..',import.meta.url).pathname);
+ assert.ok(contributions.length>=8);assert.match(entry,/loadWorkbenchHost\(\{bind:/,'the entry composes its host from those modules');
+ assert.deepEqual(await pageBindingProblems({pageModule,contributions}),[]);
+ const unknown=[{source:'fixture.host.mjs',module:{needs:['notDeclaredAnywhereInThePage'],writes:['installOwnerWorkbenchEntry','THREE']}}];
+ assert.deepEqual((await pageBindingProblems({pageModule,contributions:unknown})).map(problem=>[problem.kind,problem.name]),[['undeclared','notDeclaredAnywhereInThePage'],['unwritable','THREE']]);
+});
 test('mismatched and absent presets retain full owner setup through actual wrapper and destination installer',async()=>{
  for(const missing of [false,true]){const url=new URL(incoming);if(missing)url.searchParams.delete('settings_preset');const result=await startup(url);assert.equal(result.redirects.length,1);
   const recovery=new URL(result.redirects[0]);assert.deepEqual([...recovery.searchParams.keys()],['preset'],'frontend owner inputs stay outside canonical recipe parameters');
