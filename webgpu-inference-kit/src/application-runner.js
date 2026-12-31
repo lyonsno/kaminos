@@ -81,7 +81,7 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
         const result = await current.job.completion;
         if (settlement.error) throw settlement.error;
         checkResult(abort.signal);
-        if (result.status !== 'succeeded') throw Object.assign(new Error(result.failure?.message ?? result.status), {
+        if (result.status !== 'succeeded') throw settlement.failure ?? Object.assign(new Error(result.failure?.message ?? result.status), {
           name: result.failure?.name ?? 'Error' });
         return result.output;
       } finally {

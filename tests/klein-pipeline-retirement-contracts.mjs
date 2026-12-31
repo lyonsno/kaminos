@@ -15,6 +15,14 @@ function fixture({settle=async()=>{},failTransformer=()=>false}={}){
  return {pipeline,calls};
 }
 const expected={textEncoder:1,transformer:1,vae:1,referenceEncoder:1,preview:1,previewInput:1,promptCache:1};
+test('a missing completion Promise cannot authorize retiring borrowed-device buffers',async()=>{
+ let broken=true;
+ const {pipeline,calls}=fixture({settle:()=>broken?undefined:Promise.resolve()});
+ await assert.rejects(pipeline.destroy(),/Promise/);
+ assert.deepEqual(calls,{});
+ broken=false;await pipeline.destroy();
+ assert.deepEqual(calls,expected);
+});
 test('failed queue settlement retains actual pipeline resources for a real destruction retry',async()=>{
  let failing=true,waits=0;
  const {pipeline,calls}=fixture({settle:async()=>{waits++;if(failing)throw Error('queue unsettled');}});

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {KleinPipeline} from '../models/flux2-klein/klein-pipeline.js';
+import {createKleinApp} from '../models/flux2-klein/klein-app.js';
 import {createSuperMatApp} from '../models/supermat/supermat-app.js';
 import {createKleinAuthoringImageGeneration} from '../src/authoring-image-operation.mjs';
 import {createAppGpuHost} from '../src/app-gpu-host.mjs';
@@ -27,7 +28,7 @@ class WarmupProducer extends KleinPipeline{
 async function fixture(t,{settled=async()=>{},afterDispatch=null,afterLoad=null,clock,deliver=null}={}){
  const preparing=deferred(),submissions=[],pipelines=[],saved=[];
  let app;
- const device={features:new Set(['shader-f16']),lost:new Promise(()=>{}),createCommandEncoder:()=>({finish:()=>({})}),
+ const device={features:new Set(['shader-f16']),lost:new Promise(()=>{}),destroy(){assert.fail('borrowed device destroyed');},createCommandEncoder:()=>({finish:()=>({})}),
   queue:{submit:()=>submissions.push(app.foreground.snapshot().activeRun?.routeId??null),onSubmittedWorkDone:()=>settled({submitted:submissions.length})}};
  app=createAppGpuHost({sharedGpu:{device},kit,host:{setForegroundServiceActive(){},runForegroundFrame:work=>work()},frameOwner:()=>({setForegroundOpportunityRequester(){}})});
  const session=await app.session();
@@ -39,6 +40,133 @@ async function fixture(t,{settled=async()=>{},afterDispatch=null,afterLoad=null,
  return {preparing,submissions,pipelines,saved,operation,app,session};
 }
 const request={prompt:'A brass hinge',seed:1,size:256};
+
+// Use the installed frame requester, not just the run ledger. A stranded
+// callback must fail the test without waiting forever on its completion.
+function pendingDraw(app){
+ const drawn=[];
+ const draw=requestId=>app.requester({requestId,run:service=>{
+  service.submit([requestId]);drawn.push(requestId);
+ }}).completion;
+ const pending=draw('pending');
+ return async()=>{
+  const later=draw('later');
+  await tick();
+  assert.deepEqual(drawn,['pending','later']);
+  assert.equal((await pending).status,'completed');
+  assert.equal((await later).status,'completed');
+  assert.equal((await later).runId,null);
+  const run=app.foreground.snapshot().activeRun;
+  assert.equal(run.finishing,true);
+  assert.equal(run.pressure.pendingRequestCount,0);
+  assert.deepEqual(app.unsettledRuns(),[run.runId]);
+  await assert.rejects(app.retire(),{gpuRouteHeld:true});
+ };
+}
+
+async function publicKlein(h){
+ return createKleinApp({session:h.session,foreground:h.app,load:false,Pipeline:WarmupProducer,pipelineOptions:deferred()});
+}
+
+for(const mode of ['throw','reject','missing'])test(`public Klein retains an unfenced generation and serves frames: ${mode}`,async t=>{
+ const h=await fixture(t),klein=await publicKlein(h);
+ await klein.load();
+ const primary=Error('scheduler fence failed'),recovery=Error('recovery fence failed');
+ let checkDraws,attempts=0;
+ h.app.queue.onSubmittedWorkDone=()=>{
+  checkDraws??=pendingDraw(h.app);
+  const error=attempts++?recovery:primary;
+  if(mode==='throw')throw error;
+  if(mode==='reject')return Promise.reject(error);
+ };
+ const error=await klein.generate(request).catch(e=>e);
+ assert.equal(error.gpuRouteHeld,true);
+ assert.ok(attempts>=2);
+ if(mode!=='missing')assert.ok(error.errors.flatMap(e=>e.errors??[e]).includes(primary),'initiating fence error is retained');
+ assert.ok(h.session.snapshot().routes.some(route=>route.routeId===klein.routeId));
+ await checkDraws();
+ await assert.rejects(klein.destroy(),{gpuRouteHeld:true});
+ assert.equal(klein.pipeline.retired,false);
+});
+
+test('public Klein recovers a failed submission fence without losing the error or poisoning the next generation',async t=>{
+ const h=await fixture(t),klein=await publicKlein(h);
+ await klein.load();
+ const primary=Error('scheduler fence failed'),cleanup=Error('discard fence failed');
+ const failures=[primary,cleanup];
+ h.app.queue.onSubmittedWorkDone=()=>{
+  if(failures.length)throw failures.shift();
+  return Promise.resolve();
+ };
+ const error=await klein.generate(request).catch(e=>e);
+ assert.deepEqual(error.errors,[primary,cleanup]);
+ assert.ok(!error.gpuRouteHeld);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ assert.equal((await klein.generate(request)).rgba[0],1);
+ await klein.destroy();
+});
+
+test('public Klein warmup holds the same borrowed host and pipeline as authoring on settlement failure',async t=>{
+ const h=await fixture(t),klein=await publicKlein(h),pipeline=klein.pipeline;
+ let checkDraws;
+ h.app.queue.onSubmittedWorkDone=()=>{
+  if(!h.submissions.length)return Promise.resolve();
+  checkDraws??=pendingDraw(h.app);
+  return Promise.reject(Error('warmup fence failed'));
+ };
+ await assert.rejects(klein.load(),{gpuRouteHeld:true});
+ await checkDraws();
+ assert.equal(h.submissions[0],klein.routeId);
+ assert.equal(klein.pipeline,pipeline);
+ pipeline.assertUsable();
+ assert.ok(pipeline.transformer);
+ await assert.rejects(klein.destroy(),{gpuRouteHeld:true});
+});
+
+for(const result of [undefined,{then:false}])test(`authoring rejects a non-Promise handback without losing the prior image: ${typeof result}`,async t=>{
+ const h=await fixture(t);
+ await h.operation.run(request);
+ const previous=h.operation.read().results;
+ h.pipelines[0].afterDispatch=()=>{h.app.queue.onSubmittedWorkDone=()=>result;};
+ await assert.rejects(h.operation.run({...request,seed:2}),{gpuRouteHeld:true});
+ assert.deepEqual(h.operation.read().results,previous);
+ assert.equal(h.saved.length,1);
+ assert.equal(h.app.unsettledRuns().length,1);
+});
+
+for(const mode of ['fence','missing','malformed','unregister'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
+ const h=await fixture(t);
+ let checkDraws;
+ const session={...h.session,unregisterRoute(id){
+  if(mode==='unregister'&&id===materials.routeId)throw Error('model unregister failed');
+  return h.session.unregisterRoute(id);
+ }};
+ const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){},run(){
+  h.app.queue.submit(['model']);
+  checkDraws=pendingDraw(h.app);
+  if(mode==='fence')h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
+  if(mode==='missing')h.app.queue.onSubmittedWorkDone=()=>undefined;
+  if(mode==='malformed')h.app.queue.onSubmittedWorkDone=()=>({then:1});
+  return {};
+ }})});
+ await assert.rejects(materials.infer({}),{gpuRouteHeld:true});
+ await checkDraws();
+ assert.ok(h.session.snapshot().routes.some(route=>route.routeId===materials.routeId));
+});
+
+test('SuperMat execution error survives a later admission unregister failure even when the model fence succeeds',async t=>{
+ const h=await fixture(t),primary=Error('failed execution'),cleanup=Error('failed admission cleanup');
+ const session={...h.session,unregisterRoute(id){
+  if(id.endsWith(':admission'))throw cleanup;
+  return h.session.unregisterRoute(id);
+ }};
+ const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){},run(){throw primary;}})});
+ const error=await materials.infer({}).catch(e=>e);
+ await materials.destroy();
+ assert.equal(error.gpuRouteHeld,true);
+ assert.deepEqual(error.errors,[primary,cleanup]);
+});
 
 async function holdOtherModel(t,h){
  const release=deferred(),entered=deferred();t.after(()=>release.resolve());

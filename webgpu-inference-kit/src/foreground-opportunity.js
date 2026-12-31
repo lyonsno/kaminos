@@ -452,6 +452,10 @@ function createInterlock(input, outsideRun = false) {
 
 export const WEBGPU_FOREGROUND_SERVICE_SCHEMA = 'kaminos.webgpu-foreground-service.v0';
 
+// Internal capability inherited by a host's tracked run. Never call an
+// arbitrary host's successful finish to report an unresolved GPU handback.
+export const quarantineForegroundRun = Symbol.for('kaminos.webgpu.quarantineForegroundRun');
+
 /**
  * One foreground requester across sequential model runs on a borrowed device.
  * beginRun(runId, { routeId }) identifies the model for that run; omitting
@@ -561,7 +565,7 @@ export function createWebGpuForegroundService(input = {}) {
       }
     }
 
-    function finish() {
+    function seal(failure) {
       if (run.finishing) return run.finishing;
       assertRunning();
       // Seal admission synchronously. New requests join idleTail behind this
@@ -570,6 +574,7 @@ export function createWebGpuForegroundService(input = {}) {
       let rejectFinish;
       run.finishing = new Promise((resolve, reject) => { resolveFinish = resolve; rejectFinish = reject; });
       run.service('foreground-run-finish').then(() => {
+        if (failure) { rejectFinish(failure); return; }
         const report = interlock.finish();
         current = null;
         resolveFinish(report);
@@ -590,7 +595,8 @@ export function createWebGpuForegroundService(input = {}) {
     });
     // Reservation occurs before awaiting idle work: newly arriving frames join
     // the new run instead of prolonging startup indefinitely.
-    return idleTail.then(() => Object.freeze({ runId, routeId, foregroundOpportunities, withForeground, finish }));
+    return idleTail.then(() => Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
+      finish: () => seal(), [quarantineForegroundRun]: seal }));
   }
 
   function snapshot() {

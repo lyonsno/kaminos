@@ -146,6 +146,19 @@ export function gaussianNoise(n, seed) {
 }
 
 export class KleinPipeline {
+  #discardPending = false;
+
+  async #discardFailure(error) {
+    try { await this.sched.discard(); }
+    catch (cleanup) {
+      this.#discardPending = true;
+      if (cleanup !== error) {
+        throw new AggregateError([error, cleanup], 'Klein execution and discard failed', { cause: error });
+      }
+    }
+    throw error;
+  }
+
   // Product kernels default to GEMM v2 with f16 shared tiles (about 1.7x faster than the
   // parity kernel; final-velocity drift about 5e-3, small next to int4 weight drift).
   // residency 'all' keeps every model's weights on the GPU. 'lean' (for 8 GB machines and phones)
@@ -342,7 +355,9 @@ export class KleinPipeline {
     this.destroyed = true;
     this.destroying = Promise.resolve().then(async () => {
       await this.sched.discard();
-      await this.device.queue.onSubmittedWorkDone?.();
+      const fence = this.device.queue.onSubmittedWorkDone();
+      if (typeof fence?.then !== 'function') throw new TypeError('Klein retirement requires a queue completion Promise');
+      await fence;
       for (const name of ['textEncoder', 'transformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
         this[name]?.destroy(); this[name] = null;
       }
@@ -413,7 +428,7 @@ export class KleinPipeline {
       try {
         await this.generateScheduled({ prompt: 'x', seed: 0, width: 64, height: 64, steps: 1, textLength: 'fit0', dry: true });
         await this.sched.flush('warm');
-      } catch (error) { await this.sched.discard(); throw error; }
+      } catch (error) { return this.#discardFailure(error); }
       this.sched.stats.history.length = 0;
       this.timings.warmMs = performance.now() - t1;
     });
@@ -440,6 +455,12 @@ export class KleinPipeline {
   // the clean-image estimate at latent resolution (an eighth of the output), mapped linearly to RGB.
   async generate({ prompt, seed = 0, width = 512, height = 512, steps = 4, textLength = 512, onStep = null, onPhase = null, onPreview = null, shouldDecode = null, reference = null, schedule = null }) {
     this.assertUsable();
+    // A later host fence can recover ownership without clearing a scheduler's
+    // unfenced buffers. Retry discard before installing a new schedule.
+    if (this.#discardPending) {
+      await this.sched.discard();
+      this.#discardPending = false;
+    }
     this.sched.setSchedule(schedule);
     let previewActive = true, lastPreviewStep = 0;
     const deliverPreview = onPreview ? image => {
@@ -448,13 +469,13 @@ export class KleinPipeline {
       return onPreview(image);
     } : null;
     try {
-      return await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview: deliverPreview, shouldDecode, reference });
+      const image = await this.generateScheduled({ prompt, seed, width, height, steps, textLength, onStep, onPhase, onPreview: deliverPreview, shouldDecode, reference });
+      if (this.sched.cooperative) this.sched.setSchedule(null);
+      return image;
     } catch (error) {
-      await this.sched.discard();
-      throw error;
+      return this.#discardFailure(error);
     } finally {
       previewActive = false;
-      if (this.sched.cooperative) this.sched.setSchedule(null);
     }
   }
 
