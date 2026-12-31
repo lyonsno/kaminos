@@ -257,7 +257,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  // Read all four source phases before changing any contacts. The two
  // attachment clocks own the rotations. A paw can leave early or finish
  // landing during a stop without skipping a single source rotation.
- function coordinate(path,seconds,increments){
+ function coordinate(path,seconds,increments,previous){
   const yaw=Math.atan2(...path.direction),count=samples.length,fps=walking.fps;
   const decisions=legs.map(leg=>{
    const clock=state.legTimes[leg.name],f=phase(clock),i=Math.floor(f),hip=at(leg.chain[0]);
@@ -299,24 +299,35 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     const lead=new THREE.Vector3(motion[0],0,motion[1]).applyAxisAngle(axis,-yaw);
     middle.addScaledVector(lead,length/(2*fps));
     stride.lerp(middle,.5*Math.min(1,Math.hypot(...motion)/speed));
+    // A stopped swing can land before the source stance. Reserve
+    // the extra sweep on restart, within the normal stroke and reach.
+    // The hind foot can lead the hip. Only bring a trailing front
+    // foot up to the shoulder so the inside plant still has turn room.
+    if(step&&(leg.group==='rear'||stride.z<0)){
+     const early=Math.max(0,Math.min(step.until,releaseTime+step.duration)-clock-delta);
+     const sweep=Math.max(0,lead.z)*early;
+     stride.z=leg.group==='rear'?stride.z+sweep:Math.min(0,stride.z+sweep);
+    }
     const end=stride.applyAxisAngle(axis,yaw).add(hip);
     end.x+=velocity[0]*delta;end.z+=velocity[1]*delta;
     // Reserve room for the chest to turn over the inside forepaw.
     // Project the toe's forward offset onto the intended heading, even
     // when a brake brings the swing to earth before the turn starts.
-    if(path.target&&leg.side&&leg.group==='front'&&(d.step||!lands)){
-     const [dx,dz]=path.target.map((p,k)=>p-path.position[k]);
-     const turn=(dx*path.direction[1]-dz*path.direction[0])/Math.max(Math.hypot(dx,dz),leg.reach);
+    if(leg.side&&leg.group==='front'&&(d.step||!lands)){
+     const [dx,dz]=path.steeringDirection??path.target?.map((p,k)=>p-path.position[k])??[0,0];
+     const turn=(dx*path.direction[1]-dz*path.direction[0])/(path.steeringDirection?1:Math.max(Math.hypot(dx,dz),leg.reach));
      const root=new THREE.Vector3(path.position[0],hip.y,path.position[1]);
      const toe=coordinates(path,root,end);
      const room=leg.halfWidth+Math.max(0,leg.side*turn*toe.z);
      let x=leg.side*Math.max(room,leg.side*toe.x);
-     // A new goal can redirect the current swing only as fast as it
-     // travels. The preceding landing already survives a saved approach.
+     // Measure each endpoint in its own body frame. Yaw must not
+     // spend the swing's lateral allowance or drag the outside foot.
+     // Keep this bound when a goal disappears just before touchdown.
      if(d.step){
-      const previous=coordinates(path,root,new THREE.Vector3(...d.step.landing)).x;
+      const priorRoot=new THREE.Vector3(previous.position[0],hip.y,previous.position[1]);
+      const priorX=coordinates(previous,priorRoot,new THREE.Vector3(...d.step.landing)).x;
       const travel=speed*d.swingTime;
-      x=Math.max(previous-travel,Math.min(previous+travel,x));
+      x=Math.max(priorX-travel,Math.min(priorX+travel,x));
      }
      end.addScaledVector(new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),x-toe.x);
     }
@@ -352,9 +363,9 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
    state.feet[leg.name]={stance:false,earlyLift:Boolean(planted&&leg.stance[i]),anchor:null,release:null,releaseTime,target:target.toArray(),step,phase};
   }
  }
- function update(path,seconds=0,increments={front:0,rear:0}){
+ function update(path,seconds=0,increments={front:0,rear:0},previous=path){
   load(localPose(baseFrame(state.baseTime,path)));
-  if(gait)return coordinate(path,seconds,increments);
+  if(gait)return coordinate(path,seconds,increments,previous);
   for(const leg of legs){
    let clock=state.legTimes[leg.name],f=phase(clock),index=Math.floor(f),stance=leg.stance[index],earlyLift=false;
    const previous=state.feet[leg.name],hip=at(leg.chain[0]),seatedHip=hip.clone().add(new THREE.Vector3(0,groundHeight-sourceFloor,0));
@@ -441,7 +452,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
    // A delayed stationary callback only finishes the pending handoff. Once
    // every foot lands, further catch-up must not trigger another release.
    if(bound<=roundoff&&!pendingSwing())break;
-   const t=step/steps,angle=start+delta*t,next={target:to.target,position:to.position.map((v,i)=>from.position[i]+(v-from.position[i])*t),direction:[Math.sin(angle),Math.cos(angle)]};
+   const t=step/steps,angle=start+delta*t,next={target:to.target,steeringDirection:to.steeringDirection,position:to.position.map((v,i)=>from.position[i]+(v-from.position[i])*t),direction:[Math.sin(angle),Math.cos(angle)]};
    for(const leg of legs){const v=hip(next,leg).sub(hip(previous,leg));if(v.length()>64*Number.EPSILON*Math.max(1,...next.position.map(Math.abs),...leg.offset.map(Math.abs)))state.velocities[leg.name]=[v.x,v.z];}
    const increments={};
    for(const name of ['front','rear']){
@@ -466,7 +477,7 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
      }
     }
    }
-   state.baseTime+=(baseTime-state.baseTime)/(steps-step+1);update(next,activeSeconds/steps,increments);previous=next;
+   state.baseTime+=(baseTime-state.baseTime)/(steps-step+1);update(next,activeSeconds/steps,increments,previous);previous=next;
   }
  }
  function frame(base){
