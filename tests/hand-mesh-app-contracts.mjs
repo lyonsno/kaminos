@@ -16,21 +16,21 @@ const producers = [];
 async function Route(options) {
   const resident = await options.session.registerRoute({ routeId: `${options.routeId}:weights` });
   const producer = { options, faces: new Uint32Array([0,1,2]), identity: { backend: 'webgpu-local', fixture: true },
-    released: false, before: null, last: null,
+    releases: 0, get released() { return this.releases > 0; }, before: null, last: null,
     async infer(input) {
       this.last = input;
       await this.before?.();
       if (input.fail) throw Error('model failed');
       return { hasHand: false, identity: this.identity, acquisition: input.acquisition, inputSource: input.source };
     },
-    release() { this.released = true; options.session.unregisterRoute(resident.routeId); },
+    release() { this.releases++; options.session.unregisterRoute(resident.routeId); },
     async readCropBytes() { return new Uint8Array(4); },
   };
   producers.push(producer); return producer;
 }
 const input = { source: { frame: 1 }, width: 640, height: 480 };
-await checkUploadRetirement(device, (dev, load) => createHandMeshApp({ device: dev, load, Route }),
-  (dev, done, mode) => assert.equal(producers.at(-1).released, done, mode));
+await checkUploadRetirement(device, options => createHandMeshApp({ ...options, Route }),
+  (dev, done, mode) => assert.equal(producers.at(-1).releases, Number(done), mode), 'load');
 {
   const dev = device(), app = await createHandMeshApp({ device: dev, Route }), model = app.route;
   dev.queue.onSubmittedWorkDone = () => undefined;

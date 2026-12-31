@@ -1,6 +1,7 @@
 // kaminos-test: node
 // Real kit ownership/admission/control; small producer replaces expensive numerical kernels.
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import * as api from '../models/supermat/index.js';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
@@ -29,7 +30,21 @@ async function Adapter(options) {
     } };
   created.push(producer); return producer;
 }
-await checkUploadRetirement(device, (dev, load) => createSuperMatApp({ device: dev, load, Adapter }),
+await test('SuperMat waits for async adapter release before retiring weights', async () => {
+  const gate = deferred(), entered = deferred();
+  const app = await createSuperMatApp({ device: device(), Adapter: async () => ({
+    async release() { entered.resolve(); await gate.promise; },
+  }) });
+  let closed = false;
+  const closing = app.destroy().then(() => { closed = true; });
+  await entered.promise; await tick();
+  const premature = closed;
+  const resident = app.session.snapshot().routes.some(route => route.routeId === `${app.routeId}:weights`);
+  gate.resolve(); await closing;
+  assert.equal(premature, false, 'destroy resolved before adapter release');
+  assert.equal(resident, true, 'weights unregistered during adapter release');
+});
+await checkUploadRetirement(device, options => createSuperMatApp({ ...options, Adapter }),
   (dev, done, mode) => assert.equal(created.at(-1).released, Number(done), mode));
 {
   const dev = device(), gate = deferred(), entered = deferred();
