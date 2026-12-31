@@ -18,16 +18,16 @@ const renderer = 'ordinary-volume';
 // Use the Kit's real request, submission and service records with a test clock.
 // The two timing rows and three intervening callback arrivals reproduce the
 // longest observed gap, rounded to 0.1 ms. The surrounding run is synthetic.
-async function example() {
+async function example(timeline = [
+  [172187, 174375, 174376.3, 174377.5],
+  [175397.7, 180190.2, 180412.6, 180478.4],
+]) {
   let now;
   const service = createWebGpuForegroundOpportunityInterlock({
     runId, routeId, device: {}, queue: {submit() {}}, now: () => now,
   });
   const frames = [];
-  for (const [requested, started, returned, settled] of [
-    [172187, 174375, 174376.3, 174377.5],
-    [175397.7, 180190.2, 180412.6, 180478.4],
-  ]) {
+  for (const [requested, started, returned, settled] of timeline) {
     const n = frames.length + 1;
     now = requested;
     const handle = service.request({requestId: 'flame-' + n, run(ctx) {
@@ -59,7 +59,7 @@ async function example() {
       effectiveRouteId: routeId, backend: {kind: 'webgpu-local'}, kernel: {commit: 'producer', kitVersion: 'kit'}},
     presentation: {status: 'registered', objectId: 'chair', source: '/api/read?root=example', sha256: arm.glb, runId},
     deviceTopology: 'same-device', foregroundScheduling, deviceReceipt, inferenceGaps: {count: 5, maxMs: 2000},
-    flameProgress: {before: {frameCount: 0, simStepCount: 0}, after: {frameCount: 2, simStepCount: 2}},
+    flameProgress: {before: {frameCount: 0, simStepCount: 0}, after: {frameCount: frames.length, simStepCount: frames.length}},
     framesDuringInference: 5, duties: {[phase]: 3}, cooperativeStatuses: {[phase]: 'succeeded'},
     backboneSchedule: {fences: 3, yields: 3, linearRowsPerDuty: 256, queueCompletionAuthority: 'per-gpu-duty-prefix-fence'},
     foregroundOpportunityReport: service.finish()};
@@ -157,6 +157,7 @@ function withDutyClocks(raw) {
 
 function withCapture(raw) {
   withDutyClocks(raw);
+  addDutyEvidence(raw);
   raw.clock = {clock: 'performance.now', timeOrigin: 123, connectedAtMs: 80};
   raw.all = [{runId: null}, ...structuredClone(raw.frames)];
   raw.inputs = [{seq: 1, delta: 20}];
@@ -172,27 +173,126 @@ function withBinding(raw) {
 
 // SF3D times the fence inside the range's submit-to-completion interval.
 // The same range appears in the boundary, planner and last boundary snapshot.
-function withDutyEvidence(raw) {
-  withBinding(raw);
+function addDutyEvidence(raw) {
   const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
   const boundary = raw.coop.boundaries[0];
   for (const [i, duty] of stageDuties.entries()) {
     const fence = queueFences[i], pause = browserYields[i];
+    // Match the producer's activeStage shared by all three rows, including
+    // the explicit nulls recorded for a duty without a linear row range.
+    for (const row of [duty, fence, pause]) Object.assign(row, {
+      kind: 'attention-tile', ownerId: 'block-3-fuse-out', tileIndex: i + 6, tileCount: 216,
+      dutyId: 'block-3-fuse-out-tile-' + (i + 6), rangeIndex: null, rangeCount: null,
+      rowStart: null, rowCount: null, rowEnd: null,
+    });
     duty.encodeMs = duty.encodeCompletedAtMs - duty.encodeStartedAtMs;
     duty.dutyMs = duty.dutyCompletedAtMs - duty.dutyStartedAtMs;
     duty.submitStartedAtMs = duty.submitCompletedAtMs = duty.submitMs = null;
     fence.queueWaitMs = fence.completedAtMs - fence.startedAtMs;
     pause.elapsedMs = pause.completedAtMs - pause.startedAtMs;
     Object.assign(boundary.ranges[i], {timingAuthority: 'queue-work-done',
-      observedDurationMs: fence.queueWaitMs + 1, metadata: {routeId, phaseId: phase, boundaryId: boundary.boundaryId}});
+      observedDurationMs: fence.queueWaitMs + 1,
+      metadata: {routeId, manifestId: raw.coop.manifestId, phaseId: phase, boundaryId: boundary.boundaryId}});
   }
   boundary.planner = {ranges: structuredClone(boundary.ranges)};
   raw.coop.lastTrustworthyBoundary = {boundaryId: boundary.boundaryId, ranges: structuredClone(boundary.ranges)};
 }
 
+test('a complete capture cannot lose duration or change the active stage to justify a different overlap', async t => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  const valid = replaySf3dSchedule(raw, arm);
+  assert.equal(valid.backbone.clockBinding, 'producer.run');
+  for (const [field, change] of [
+    ['queueWaitMs', (d, f) => { delete f.queueWaitMs; f.completedAtMs = f.startedAtMs; }],
+    ['queueWaitMs', (d, f) => { delete f.queueWaitMs; }],
+    ['elapsedMs', (d, f, y) => { delete y.elapsedMs; }],
+    ['encodeMs', d => { delete d.encodeMs; }],
+    ['dutyMs', d => { delete d.dutyMs; }],
+    ['ownerId', (d, f) => { f.ownerId = 'another'; f.tileIndex = 8; }],
+    ['tileIndex', (d, f) => { f.tileIndex = 8; }],
+    ['tileCount', d => { d.tileCount--; }],
+    ['kind', (d, f, y) => { y.kind = 'setup'; }],
+    ['rangeIndex', (d, f) => { f.rangeIndex = 1; }],
+    ['rowStart', (d, f, y) => { delete y.rowStart; }],
+    ['ownerId', (d, f, y) => { for (const row of [d, f, y]) delete row.ownerId; }],
+    ['dutyId', (d, f, y) => { for (const row of [d, f, y]) row.tileIndex = 8; }],
+    ['dutyId', (d, f, y) => { for (const row of [d, f, y]) row.ownerId = 'another'; }],
+    ['boundaryId', (d, f, y, b) => { b.ranges[1].metadata.boundaryId = 'other'; }],
+    ['boundaryId', (d, f, y, b) => { delete b.ranges[1].metadata.boundaryId; }],
+    ['phaseId', (d, f, y, b, last) => { last.phaseId = 'another'; }],
+    ['range', (d, f, y, b) => { b.planner.ranges[1].itemStart = 0; }],
+    ['phaseId', (d, f, y, b) => { b.planner.ranges[1].metadata.phaseId = 'other'; }],
+    ['manifestId', (d, f, y, b, last) => { last.ranges[1].metadata.manifestId = 'other'; }],
+    ['metadata', (d, f, y, b) => { delete b.ranges[1].metadata; }],
+    ['observedDurationMs', (d, f, y, b) => { delete b.ranges[1].observedDurationMs; }],
+    ['timingAuthority', (d, f, y, b) => { delete b.ranges[1].timingAuthority; }],
+  ]) await t.test(String(change), () => {
+    const bad = structuredClone(raw), c = bad.coop, a = c.adapterTelemetry;
+    change(a.stageDuties[1], a.queueFences[1], a.browserYields[1], c.boundaries[0], c.lastTrustworthyBoundary);
+    assert.throws(() => replaySf3dSchedule(bad, arm), error => {
+      assert.match(error.message, new RegExp(field));
+      assert.equal(error.serviceOnly.backbone.clockBinding, 'rejected');
+      assert.equal(error.serviceOnly.backbone.waitOverlap, null);
+      assert.equal(error.serviceOnly.worstGap.waitOverlap, null);
+      assert.equal(error.serviceOnly.worstGap.requestToStartMs, valid.worstGap.requestToStartMs);
+      return true;
+    });
+  });
+});
+
+test('an unbound full recording cannot silently discard a fence duration', async () => {
+  const {raw, arm} = await example();
+  withCapture(raw);
+  delete raw.coop.adapterTelemetry.queueFences[1].queueWaitMs;
+  assert.throws(() => replaySf3dSchedule(raw, arm), /queueWaitMs/);
+});
+
+test('a linear duty keeps its local range identity independently of its position in the Kit history', async () => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
+  const rows = [stageDuties[1], queueFences[1], browserYields[1]];
+  for (const row of rows) Object.assign(row, {
+    kind: 'fuse-attention-linear-range', ownerId: 'block-0-fuse-out-attention-projection',
+    dutyId: 'block-0-fuse-out-attention-projection-range-0', tileIndex: null, tileCount: null,
+    rangeIndex: 0, rangeCount: 108, rowStart: 0, rowCount: 256, rowEnd: 256,
+  });
+  assert.equal(replaySf3dSchedule(raw, arm).backbone.clockBinding, 'producer.run');
+  for (const row of rows) row.rangeIndex = 1;
+  assert.throws(() => replaySf3dSchedule(raw, arm), /dutyId/);
+});
+
+test('ordinary scene draws must advance continuously even if all receipt copies agree', async t => {
+  const {raw, arm} = await example([
+    [172187, 174375, 174376.3, 174377.5],
+    [175397.7, 176171, 176172, 176173],
+    [176200, 180190.2, 180412.6, 180478.4],
+  ]);
+  withBinding(raw);
+  // Scene counters have their own origin, independent of flame progress.
+  const setDraw = (r, i, before) => {
+    const {receipts} = r.summary.foregroundOpportunityReport;
+    for (const row of [r.frames[i], receipts[i], r.all[i + 1]]) Object.assign(row.result, {
+      sceneFrameCountBefore: before, sceneFrameCountAfter: before + 1, sceneFrameCount: before + 1,
+    });
+  };
+  for (const i of [0, 1, 2]) setDraw(raw, i, 3045 + i);
+  assert.equal(replaySf3dSchedule(raw, arm).submissions, 3);
+  for (const before of [3045, 3047, 3046.5]) await t.test('middle draw starts at ' + before, () => {
+    const bad = structuredClone(raw);
+    setDraw(bad, 1, before);
+    assert.throws(() => replaySf3dSchedule(bad, arm), error => {
+      assert.match(error.message, /scene.*draw.*2/i);
+      assert.equal(error.serviceOnly, undefined);
+      return true;
+    });
+  });
+});
+
 test('a fence timestamp cannot shorten attributed overlap while the supplied wait remains 2750 ms', async () => {
   const {raw, arm} = await example();
-  withDutyEvidence(raw);
+  withBinding(raw);
   const fence = raw.coop.adapterTelemetry.queueFences[1];
   assert.equal(fence.queueWaitMs, 2750);
   const valid = replaySf3dSchedule(raw, arm);
@@ -214,7 +314,7 @@ test('a fence timestamp cannot shorten attributed overlap while the supplied wai
 
 test('reject supplied per-duty timing, clock and completion contradictions before joining', async t => {
   const {raw, arm} = await example();
-  withDutyEvidence(raw);
+  withBinding(raw);
   for (const change of [
     (a, b) => { b.ranges[1].timingAuthority = 'host-submit-call-only'; },
     (a, b) => { b.planner.ranges[1].timingAuthority = 'host-submit-call-only'; },
@@ -245,7 +345,7 @@ test('reject supplied per-duty timing, clock and completion contradictions befor
 
 test('the range includes submit work and must contain the fence within the encode-to-yield window', async () => {
   const {raw, arm} = await example();
-  withDutyEvidence(raw);
+  withBinding(raw);
   const {boundaries: [b], lastTrustworthyBoundary: last, adapterTelemetry: a} = raw.coop;
   Object.assign(a.queueFences[1], {runId, routeId, clock: 'performance.now', timeOrigin: 123,
     queueCompletionAuthority: 'immediate-prefix-fence', extra: true});
@@ -438,7 +538,7 @@ test('command preserves the failed source and reports failure before producing a
   assert.equal(invalid.schedule, undefined);
   assert.equal(invalid.serviceOnly, undefined);
   assert.deepEqual(JSON.parse(readFileSync(file('registry.json'))), raw);
-  withDutyEvidence(raw);
+  withBinding(raw);
   delete raw.stages;
   delete raw.coop;
   raw.runTiming.cooperativeReports[phase].adapterTelemetry.queueFences[1].queueWaitMs = 0;
