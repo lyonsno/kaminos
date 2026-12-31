@@ -29,7 +29,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
  let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,panel,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
  let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
  let restoredStep=checkpoint?.step??null,preparedLift=false,originLabel;
- let saving=false,saveError=null,leaveButton,discardButton,releaseButton,leaveChoice,visit;
+ let saving=false,saveError=null,saveNotice,leaveButton,discardButton,releaseButton,leaveChoice,visit;
  if(checkpoint){
   paused=true;
   gripGain=checkpoint.physics.controls.gripGain;
@@ -142,7 +142,13 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
   for(const input of materialFields)input.disabled=blocked||Boolean(inspecting);
   if(packingButton){packingButton.disabled=blocked||Boolean(inspecting);packingButton.textContent=packingVisible?'Hide packing':'Show packing';packingButton.setAttribute('aria-pressed',String(packingVisible));}
   if (!status) return;
-  if(saving||saveError){status.textContent=saving?'Saving Earth in this browser…':'Save failed · '+saveError;return;}
+  // A blocked switch can coexist with an active inspection or a solver error.
+  if(saveNotice){
+   const message=saving?'Saving Earth in this browser…':saveError?'Save failed · '+saveError:'';
+   saveNotice.hidden=!message;
+   if(saveNotice.textContent!==message)saveNotice.textContent=message;
+  }
+  if(failure){status.textContent=failure;return;}
   if(integral?.failure){status.textContent=integral.failure;return;}
   if(integral?.phase==='preparing'){
    const progress=integral.progress;
@@ -174,7 +180,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     : 'Drag the corner grip to peel.';
    return;
   }
-  if(!failure&&clodPair&&gripGain===0){status.textContent=paused?'Grip released · Play to let the clods settle.':'Grip released · the clods are free to settle.';return;}
+  if(clodPair&&gripGain===0&&!packingVisible){status.textContent=paused?'Grip released · Play to let the clods settle.':'Grip released · the clods are free to settle.';return;}
   if(!failure&&restoredStep!==null&&paused&&solver.read().steps===restoredStep&&!packingVisible){
    status.textContent=clodPair?'Grip held · Play to resume, or release the grip first.':'Play to continue shaping.';return;
   }
@@ -342,13 +348,13 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
    const previous=solver.read();
    solver.control(values);
    saveError=null;
-   if(Object.keys(values).some(key=>values[key]!==previous[key]))visit.edit();
+   if(Object.keys(values).some(key=>values[key]!==undefined&&values[key]!==previous[key]))visit.edit();
    for(const field of materialFields){
     const key=field.dataset.key;
     if(values[key]!==undefined&&field.valueAsNumber!==values[key])field.value=String(values[key]);
    }
    if(!checkpoint&&clay&&values.clayCohesion!==undefined)updateInputs?.({...inputs,clayCohesion:values.clayCohesion});
-   record({kind:'grist.material',value:values});return read();
+   record({kind:'grist.material',value:values});update();return read();
   },
  }:{}),...(mixing?{refine}:{}),...(compaction?{packing:showPacking}:{}),
   pause(value){
@@ -465,6 +471,9 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     discardButton.title='Keep the previous Earth save. You can return to it and try a different move.';
     discardButton.onclick=()=>{leaveChoice='discard';void leave().catch(update);};
     ui.append(leaveButton,discardButton);
+    saveNotice=document.createElement('p');
+    saveNotice.setAttribute('role','status');
+    ui.append(saveNotice);
    }
    const mixture=document.createElement('div');mixture.className='mixture';ui.append(mixture);
    const fields=[['Breakability','breakability'],['Grit uptake','pickup']];
