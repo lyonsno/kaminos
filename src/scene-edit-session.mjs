@@ -219,12 +219,20 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (!targets.has(id)) throw new Error(`Scene edit target "${id}" is not registered`);
   }
 
-  function discard(predicate, { preserveUnrelatedActive = false } = {}) {
+  function discard(predicate, { preserveUnrelatedActive = false, project = null } = {}) {
     assertAvailable();
     if (typeof predicate !== 'function') throw new Error('History discard requires an entry predicate');
     if (active && (!preserveUnrelatedActive || predicate(clone(active)))) cancel();
-    past = past.filter(entry => !predicate(clone(entry)));
-    future = future.filter(entry => !predicate(clone(entry)));
+    // A closing owner can remove just its part of a compound edit. Project
+    // copies of both stacks before publishing either to history observers.
+    const retained = entries => entries.flatMap(entry => {
+      const copy = clone(entry);
+      if (predicate(copy)) return [];
+      if (!project) return [entry];
+      const next = project(copy);
+      return next ? [next] : [];
+    });
+    [past,future] = [retained(past),retained(future)];
     notify();
     return state();
   }

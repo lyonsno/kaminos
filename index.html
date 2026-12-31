@@ -2941,7 +2941,7 @@ import {createFireUnitObject} from './src/fire-unit-runtime.mjs';
 import {mountFireUnitControls} from './src/fire-unit-controls.mjs';
 import {mountFireUnitAuthoring,createFireUnitControlDocument,setFireUnitControlValue} from './src/fire-unit-authoring.mjs';
 import {createSceneDocumentSession} from './src/scene-document-session.mjs';
-import {createSceneMembershipOperations, membershipEditTargetId as sceneMembershipTargetId} from './src/scene-membership-operations.mjs';
+import {createSceneMembershipOperations} from './src/scene-membership-operations.mjs';
 import {createSceneMembershipBatch} from './src/scene-membership-batch.mjs';
 import {ASH_OBJECT_TYPE,ASH_OBJECT_SOURCE,defaultAshSettings,checkedAshSettings,checkedAshPose} from './ash/scene-record.mjs';
 import {ashMembershipEntry} from './ash/history-record.mjs';
@@ -13264,9 +13264,7 @@ async function installOwnerWorkbenchEntry() {
         async dispose(){
           await edits.waitForReplay();
           // Only closing the experiment retires this temporary lamp and its edits.
-          const targets=new Set([id,sceneMembershipTargetId(id),'@mesh-data:'+id]);
-          edits.discard(entry=>targets.has(entry.id),{preserveUnrelatedActive:true});
-          sceneMembership.removeOwned({id,root});
+          sceneMembership.removeOwned({id,root,retireHistory:true});
           // The next experiment can select a tool as soon as close() resolves.
           await sceneLightingPreparation?.whenIdle();
         },

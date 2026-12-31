@@ -458,7 +458,7 @@ test('a full pickup recovers incoming work and both moments even at a saturated 
 
 test('a continuous thin bed has no optical jump at the mass boundary',()=>{
   const p=lift(false,.04);
-  for(const h of [.001,.006]){
+  for(const h of [1e-6,.0001,.00025,.0005,.00075,.001,.006]){
     const a=land(p,.359999,1,h),b=land(p,.360001,1,h);
     assert.ok(Math.abs(a.centroid-b.centroid)<.0001,'centres '+[a.centroid,b.centroid]);
     assert.ok(Math.abs(b.centroid-.36)<.00075);
@@ -537,31 +537,33 @@ test('a stepped sole closing the pores under one foot exports that work on clear
 
 test('the same level rub earns the same portable work at different input cadences',async()=>{
   const {moveShoe}=await import('../experiments/flumpf-shoe-fixture.mjs');
-  function replay(steps){
+  function replay(steps,width,length,x){
     const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
     f.add('floor',.31,.31,.001*f.pitch**2);
-    const root=new Mesh(new BoxGeometry(.03,.024,.07).translate(0,.012,0));
-    const tool={root,map:bakeUnderside(root),pose:{position:[.31,.001,.29],
+    const root=new Mesh(new BoxGeometry(width,.024,length).translate(0,.012,0));
+    const tool={root,map:bakeUnderside(root),pose:{position:[x,.001,.29],
       yaw:0,roll:0,pitch:0,scale:[1,1,1]}};
     for(let i=1;i<=steps;i++){
-      root.position.set(.31,.001,.29+.04*i/steps);
+      root.position.set(x,.001,.29+.04*i/steps);
       const s=moveShoe(f,tool,0);
       assert.equal(s.removed+s.compacted,0);
     }
     const before=atlas(f);
-    const cut=sweep(f,sole(.05,.05),[.31,.04,.31],[.31,0,.31]);
+    const cut=sweep(f,sole(.0198,.0198),[.31,.04,.31],[.31,0,.31]);
     assert.ok(cut.removed>0);
     const work=carried(f.parcels);
     assert.ok(work>0);
     return {before,work,after:settled(f)};
   }
-  const a=replay(1);
-  assert.ok(Math.abs(a.work/(.001*.02**2)-.04/.025)<1e-6);
-  for(const steps of [8,16]){
-    const b=replay(steps);
-    assert.deepEqual(a.before,b.before);
-    assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', '+steps+' events '+b.work);
-    assert.deepEqual(a.after,b.after);
+  for(const [width,length,x,share] of [[.03,.07,.31,1],[.0198,.004,.31,1],[.0049,.006,.3025,.25]]){
+    const a=replay(1,width,length,x);
+    assert.ok(Math.abs(a.work/(.001*.02**2)-share*Math.min(.04,length)/.025)<1e-6);
+    for(const steps of [8,16,40,80]){
+      const b=replay(steps,width,length,x);
+      assert.ok(Math.abs(b.work/a.work-1)<1e-6,'one event '+a.work+', '+steps+' events '+b.work);
+      assert.ok(a.before.every((v,i)=>v===b.before[i]),'rubbed atlas at '+steps+' updates');
+      assert.ok(a.after.every((v,i)=>v===b.after[i]),'settled atlas at '+steps+' updates');
+    }
   }
 });
 

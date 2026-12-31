@@ -28,7 +28,7 @@ function excavate(mark,k,depth,out,index,scale){
 // The 4 x 4 mechanical probes remove columns. The measured contour
 // determines how much NEW work each of the 8 x 8 texels earns. A groove
 // stays on the receiver, so this work has no transported direction.
-export function cutFootprint(cuts,x,z,previous,mask,relief,mean,rubbed,surface,partition){
+export function cutFootprint(cuts,x,z,previous,mask,relief,mean,rubbed,surface,partition,travel){
   const {removed,material}=partition;
   const samples=removed>0 ? new Float32Array(4*n*n) : null;
   const h=surface.plane;
@@ -42,14 +42,14 @@ export function cutFootprint(cuts,x,z,previous,mask,relief,mean,rubbed,surface,p
   for(let k=0;k<cuts.length;k++){
     const i=k%n,j=Math.floor(k/n);
     if(samples)samples[4*k]=cuts[k]/sum;
-    if(!clearing && !cuts[k] && !rubbed[k])continue;
+    if(!clearing && !cuts[k] && !rubbed[k] && !travel)continue;
     const left=Math.max(0,mean+relief[k]);
     const lifted=cuts[k]*material;
     const compression=left>0 ? left/(left+cuts[k]-lifted) : 1;
-    const work=rubbed[k]*Math.min(1,left/skinDepth);
+    const exposed=Math.min(1,left/skinDepth);
     for(let b=j*step;b<(j+1)*step;b++)for(let a=i*step;a<(i+1)*step;a++){
       const t=a+b*side,old=stock?.[t];
-      const dose=work*coveredFraction(mask[t]);
+      const dose=exposed*(travel ? travel.mean[t] : rubbed[k]*coveredFraction(mask[t]));
       if(!old && !dose)continue;
       stock??=new Array(side*side).fill(undefined);
       const under=take(old,h,h-lifted,h,compression,samples,4*k,scale,clearing || (left<=1e-8 && removed>0));
@@ -96,8 +96,10 @@ export function landFootprint(hit,parcel,pitch,receiver){
   const startZ=(hit.v/pitch-.5)*side+step*.5-.5;
   const left=Math.floor(startX)-radius+1,top=Math.floor(startZ)-radius+1;
   const cells=new Array(width*width);
+  let sheet=Infinity;
   for(let j=Math.floor(top/side);j*side<top+width;j++)for(let i=Math.floor(left/side);i*side<left+width;i++){
     const cell=receiver(i,j);
+    sheet=Math.min(sheet,cell ? Math.max(0,cell.h-cell.depth) : 0);
     if(!cell)continue;
     const ox=i*side-left,oz=j*side-top;
     const a0=Math.max(0,-ox),b0=Math.max(0,-oz),a1=Math.min(side,width-ox),b1=Math.min(side,width-oz);
@@ -121,11 +123,11 @@ export function landFootprint(hit,parcel,pitch,receiver){
   const bulk=receiver(hit.i,hit.j);
   // An uninterrupted shallow bed can support the whole optical kernel.
   // Compare neighbouring support with the bed BEFORE this batch arrived.
-  // Blend from bare support to relative support over one probe's
-  // worth of working skin spread across the cell. A trace of dust
-  // cannot suddenly make another trace a full optical receiver.
+  // A continuous film supports a mark even below one probe's depth.
+  // Without that shared film, fade isolated receivers in over one
+  // probe's worth of working skin spread across the cell.
   const bed=Math.max(0,bulk.h-bulk.depth);
-  const span=Math.min(1,bed*n*n/skinDepth);
+  const span=bed ? Math.min(1,Math.max(sheet/bed,bed*n*n/skinDepth)) : 0;
   const blend=span*span*(3-2*span);
   const needed=bed>0 ? Math.min(bed,skinDepth) : skinDepth;
   const scale=parcel.volume*(side/pitch)**2;

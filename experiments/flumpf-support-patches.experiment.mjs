@@ -45,10 +45,21 @@ export default {
     const crossed=shoes && !packing && inputs.setup==='crossed';
     let study, shoeAPI, selected, compared, crossAfterSettling, secondPass;
     let comparisonMode=crossed?'cross':shoes && !packing ? inputs.setup??'drag' : 'drag';
-    let inspection,keyButton,shot=inputs.shot??(crossed?'bank':'overview');
+    let inspection,keyButton,keyHint,shot=inputs.shot??(crossed?'bank':'overview');
     function keyLabel(){
       const state=inspection.keyState();
+      if(keyHint){
+        const hidden=state!=='on'||viewSelect.value!=='material';
+        if(keyHint.hidden!==hidden)keyHint.hidden=hidden;
+      }
       return state==='absent'?'Add warm key':state==='off'?'Remove warm key (off)':'Remove warm key';
+    }
+    async function closeStudy(errors=[]){
+      for(const release of [()=>inspection?.dispose(),()=>surface.dispose(),()=>session.dispose()]){
+        try{await release();}catch(error){errors.push(error);}
+      }
+      if(errors.length===1)throw errors[0];
+      if(errors.length)throw new AggregateError(errors,'Failed to close the ash study');
     }
     if (shoes) {
       try {
@@ -375,10 +386,7 @@ export default {
         if (due || moved) redraw();
       });
     } catch (error) {
-      await inspection?.dispose();
-      surface.dispose();
-      await session.dispose();
-      throw error;
+      await closeStudy([error]);
     }
 
     let kilnFire=null, fireRequest=null;
@@ -579,13 +587,16 @@ export default {
         root.append(viewLabel,viewKey);
         syncView();
         if(inspection){
+          keyHint=document.createElement('p');
+          keyHint.style.cssText=viewKey.style.cssText;
+          keyHint.textContent='The warm key starts on the right bed. Remove it to compare both beds.';
           keyButton=button(keyLabel(),()=>invoke('setWarmKey',!inspection.keyId()));
           const frames=document.createElement('div');
           frames.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin:6px 0';
           for(const [name,label] of [['beds','Both beds'],['bank','Right bank'],['close','Close detail']])
             frames.append(button(label,()=>invoke('frameAsh',name)));
           frames.append(keyButton);
-          root.append(frames,status);
+          root.append(frames,keyHint,status);
         }
         root.append(intro);
         if (shoes) {
@@ -664,14 +675,12 @@ export default {
         sync();
       },
       async dispose() {
-        await inspection?.dispose();
         ignition.abort();
         if(fireRequest)await fireRequest.catch(()=>{});
         kilnFire?.dispose();
         if(yard){tool.geometry.dispose();toolMaterial.dispose();}
-        surface.dispose();
         if (!flakes) {flakeGeometry.dispose();flakeMaterial.dispose();}
-        await session.dispose();
+        await closeStudy();
       },
     };
   },

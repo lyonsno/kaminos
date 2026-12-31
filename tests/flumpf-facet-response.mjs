@@ -161,3 +161,22 @@ test('switching from the integral to scene lights hands lighting back to the ren
     assert.equal(m.normalNode,null);
   }finally{m.dispose();}
 });
+test('a lighting preparation failure still releases every warm key and retires the inspection',async()=>{
+  const {inspectShoes}=await import('../experiments/flumpf-shoe-fixture.mjs');
+  const released=[];
+  let count=0;
+  const inspection=inspectShoes({placeSpotLight(){
+    const id=++count;
+    let active=true;
+    return {id,active:()=>active,remove(){active=false;},async dispose(){
+      released.push(id);
+      if(id===1)throw Error('lighting preparation failed');
+    }};
+  }},{},0);
+  inspection.setKey(true);
+  inspection.setKey(false);
+  inspection.setKey(true);
+  await assert.rejects(inspection.dispose(),/lighting preparation failed/);
+  assert.deepEqual(released,[1,2]);
+  assert.equal(inspection.keyId(),null);
+});

@@ -2,6 +2,36 @@ import {restoreSceneObjectGroups} from './scene-membership-history.mjs';
 
 export const membershipEditTargetId = id => `@scene-membership:${encodeURIComponent(id)}`;
 
+// Both the raw snapshots (rollback) and the captured snapshots (replay)
+// must forget a closed experiment's light. Leave other edits in order.
+function withoutMember(entry,id){
+  const target=entry.id;
+  if(!['@scene-selection','@selection-membership','@selection-transform'].includes(target))return entry;
+  for(const key of ['before','after','historyBefore','historyAfter']){
+    const value=entry[key];
+    if(!value)continue;
+    if(target==='@selection-transform'){
+      delete value.roots[id];
+      if(!Object.keys(value.roots).length)return null;
+      continue;
+    }
+    const gone=new Set([id]);
+    if(target==='@selection-membership'){
+      value.objects=value.objects.filter(record=>record.id!==id);
+      if(value.liveIds)value.liveIds=value.liveIds.filter(member=>member!==id);
+      value.groups=value.groups.filter(group=>{
+        group.objectIds=group.objectIds.filter(member=>member!==id);
+        if(!group.objectIds.length)gone.add('@group:'+group.id);
+        return group.objectIds.length;
+      });
+    }
+    const selected=value.selection??value;
+    selected.ids=selected.ids.filter(member=>!gone.has(member));
+    if(gone.has(selected.activeId))selected.activeId=selected.ids.at(-1)??null;
+  }
+  return JSON.stringify(entry.historyBefore)===JSON.stringify(entry.historyAfter) ? null : entry;
+}
+
 // Application membership and its chronological history share this instance.
 // Domain adapters own root behavior; this service owns when it is invoked.
 // Presentation callbacks are optional. No DOM, window, or page state is read.
@@ -217,6 +247,17 @@ export function createSceneMembershipOperations({
   }
 
   function removeOwned(handle, disposeTree) {
+    if(handle.retireHistory && edits){
+      const {id,root}=handle;
+      const owner=scene.find(id)??scene.retainedObjects().find(row=>row.id===id)??scene.suspendedObjects?.().find(row=>row.id===id);
+      if(owner && owner.object!==root)return false;
+      const direct=new Set([id,membershipEditTargetId(id),'@mesh-data:'+id]);
+      edits.discard(entry=>direct.has(entry.id) ||
+        (!entry.after && entry.id==='@selection-transform' && Object.hasOwn(entry.before.roots,id)),
+        {preserveUnrelatedActive:true,project:entry=>withoutMember(entry,id)});
+      compoundTargets.delete(id);
+      releaseUnreferenced();
+    }
     const suspended=scene.forgetSuspended?.(handle.id,handle.root);
     if(suspended){
       roots.detach(suspended);domain(suspended).removed?.(suspended);

@@ -95,7 +95,34 @@ export function erodeWork(surface,h,slice){
   return {plane:h,samples,stock};
 }
 
-export function pressWork(surface,h,masks,side,n,retained,fresh){
+// Equal travel can share a layer. A leading or trailing edge can give
+// different pieces of a single texel different contact times.
+function rubParts(parts,h,hit,travel,k){
+  if(travel.mean[k]===travel.work){
+    const w=-Math.expm1(-travel.work);
+    return parts.map(({mask,layers})=>({mask,layers:apply(layers,h,1-w,w,w*travel.x,w*travel.z,true)}));
+  }
+  const start=k*16;
+  const result=[];
+  for(const {mask,layers} of parts){
+    if(mask&~hit)result.push({mask:mask&~hit,layers});
+    let left=mask&hit;
+    while(left){
+      const dose=travel.doses[start+31-Math.clz32(left&-left)];
+      let group=left&-left;
+      for(let bits=left^group;bits;bits&=bits-1){
+        const bit=bits&-bits;
+        if(Math.abs(travel.doses[start+31-Math.clz32(bit)]-dose)<1e-12)group|=bit;
+      }
+      const work=-Math.expm1(-dose);
+      result.push({mask:group,layers:apply(layers,h,1-work,work,work*travel.x,work*travel.z,true)});
+      left&=~group;
+    }
+  }
+  return result;
+}
+
+export function pressWork(surface,h,masks,side,n,retained,fresh,travel){
   const samples=new Array(masks.length);
   // Four texels under one probe often have identical inputs. Share the
   // result until a different contour actually passes through them.
@@ -107,6 +134,7 @@ export function pressWork(surface,h,masks,side,n,retained,fresh){
       const k=start+v*side+u;
       const parts=surface?.samples?.[k]??surface?.uniform??clean, hit=masks[k];
       if(!hit){samples[k]=parts;continue;}
+      if(travel){samples[k]=rubParts(parts,h,hit,travel,k);continue;}
       if(parts!==prior || hit!==priorMask){
         prior=parts;priorMask=hit;
         result=[];

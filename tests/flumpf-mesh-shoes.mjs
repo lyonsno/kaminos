@@ -339,25 +339,27 @@ function graze(bed,diskX) {
   const h=field.height('floor',x,z), down=[diskX,h,up[2]], end=[diskX,h,-.02125];
   sweep(up,down);
   const before=pixel(x,z), adjacent=pixel(inside,z);
-  const slip={};
-  shoeSweep(bed.pad,down,end,0).height(-.0125,-.0325,slip,h);
   sweep(down,end);
   const during=pixel(x,z), rubbed=pixel(inside,z);
   sweep(end,[diskX,.11,end[2]]);
   settle();
-  return {x,z,before,during,adjacent,rubbed,keep:slip.keep,after:pixel(x,z)};
+  return {x,z,before,during,adjacent,rubbed,after:pixel(x,z)};
 }
 
 test('the measured quarter of a texel turns while the other three quarters keep their own history',()=>{
   const bed=workedFloor(createFacetInspection());
   try{
-    const {before,during,adjacent,rubbed,keep,after}=graze(bed,.0421);
+    const {before,during,rubbed,after}=graze(bed,.0421);
     assert.ok(before[1]>150 && rubbed[1]<100);
+    // Only the last of four sample columns is inside the 24-sided
+    // disk. Its chord near the tip is much shorter than the inner
+    // texel's. Calculate it from the apothem angle, independently of
+    // the triangle sweep and the coarser mechanical probe.
+    const chord=2*(.055-(.0421+.0128125))/Math.tan(Math.PI/24);
+    const keep=Math.exp(-chord/.025);
     for(const pixel of [during,after])for(const k of [1,0,2]){
-      // The same rubbing dose acts across the probe. The two texels
-      // can now start with different amounts of worked material.
-      const full=rubbed[k]+keep*(before[k]-adjacent[k]);
-      const expected=.75*before[k]+.25*full;
+      const saturated=[0,1,128][k]; // Z travel gives a negative X moment.
+      const expected=before[k]+.25*(1-keep)*(saturated-before[k]);
       assert.ok(Math.abs(pixel[k]-expected)<=1,'channel '+k+' expected '+expected+' got '+pixel[k]);
     }
   }finally{bed.close();}

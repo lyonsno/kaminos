@@ -46,7 +46,13 @@ export function inspectShoes(scene,session,base){
   }
   return {setKey,keyId:()=>current()?.id??null,
     keyState(){const key=current();return !key?'absent':key.lit()?'on':'off';},
-    async dispose(){for(const key of keys)await key.dispose();keys.clear();},
+    async dispose(){
+      const closing=Array.from(keys,async key=>key.dispose());
+      keys.clear();
+      const failures=(await Promise.allSettled(closing)).filter(r=>r.status==='rejected').map(r=>r.reason);
+      if(failures.length===1)throw failures[0];
+      if(failures.length)throw new AggregateError(failures,'Failed to close ash lights');
+    },
     frame(name){
       if(!Object.hasOwn(frames,name))throw Error('Unknown ash framing');
       session.setView({...frames[name],fov:40,zoom:1});
