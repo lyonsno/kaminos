@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {runGenerationWitness} from '../sparse-generation-witness.js';
 import {m} from './generation-input-fixture.js';
+import {observeGenerationHardware} from '../generation-hardware.js';
 
 // Synthetic policy/runner boundary, not evidence of a physical GPU. Stop at
 // requestDevice so no model work or fabricated inference result is possible.
@@ -41,4 +42,10 @@ for(const [description,fallback] of [['SwiftShader',true],['Microsoft WARP',fals
 test('an unknown policy cannot silently become experimental or default hardware admission',async t=>{
  const {result,requested}=await probe(t,{policy:'all-hardware'});
  assert.equal(requested,false);assert.match(result.error.message,/hardware policy/);
+});
+test('adapter observations retain WebIDL prototype getters rather than an empty JSON object',()=>{
+ class Limits{get maxBufferSize(){return 2147483648;}get maxComputeInvocationsPerWorkgroup(){return 256;}}
+ const observed=observeGenerationHardware({info:{vendor:'fixture',isFallbackAdapter:false},
+  features:new Set(['shader-f16']),limits:new Limits()},'experimental-native-webgpu');
+ assert.deepEqual(observed.hardware.adapterLimits,{maxBufferSize:2147483648,maxComputeInvocationsPerWorkgroup:256});
 });

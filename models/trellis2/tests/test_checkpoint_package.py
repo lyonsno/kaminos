@@ -1,3 +1,4 @@
+# kaminos-test: python
 """Cold preparation failures must be durable before any weight/model work."""
 import json
 from pathlib import Path
