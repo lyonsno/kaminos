@@ -95,7 +95,7 @@ async function twoTabs(run){
    }});
   return {go:action=>lab.navigate(action),key:lab.panel,read:()=>inputs,
    work:delta=>{Object.assign(inputs,delta);lab.changed(study.id);},
-   orbit:view=>{inputs.view=view;events.end();},exit:events.pagehide,entry:()=>page.history.state};
+   orbit:view=>{inputs.view=view;events.end();},exit:events.pagehide,show:()=>events.pageshow?.({persisted:true}),entry:()=>page.history.state};
  }
  try{await run(tab,reload,()=>new URLSearchParams(visit.hash.slice(1)).get('paint_panel'));}
  finally{for(const [k,v] of Object.entries(globals))if(v===undefined)delete globalThis[k];else globalThis[k]=v;}
@@ -240,6 +240,13 @@ test('leaving during a fall saves the moving strip at departure, including its n
  assert.ok(leaving.fall);
  a.read().damage=leaving;
  await a.go('blue');
+ // A fresh frame or settlement can still arrive before the redirect commits.
+ const later=restore(leaving);later.advance(.05);
+ a.work({damage:damage(later)});
+ a.exit();
+ assert.equal(reload().all().length,1,'the outgoing animation created an unsolicited panel');
+ assert.equal(reload().last().key,visited());
+ assert.equal(a.entry().paintPanel,visited());
  const home=tab();
  await home.go(visited());
  const back=restore(home.read().damage);
@@ -252,4 +259,19 @@ test('leaving during a fall saves the moving strip at departure, including its n
  home.work({damage:damage(back)});
  assert.notEqual(home.key(),visited());
  assert.deepEqual(reload().read(visited()).inputs.damage,leaving);
+}));
+
+test('a failed or restored departure does not disable later edits',()=>twoTabs(async(tab,reload,visited)=>{
+ const a=tab();await a.go('peel');
+ const assign=location.assign;
+ try{
+  location.assign=()=>{throw Error('navigation refused');};
+  await assert.rejects(a.go('blue'),/navigation refused/);
+ }finally{location.assign=assign;}
+ a.work({removed:8});
+ assert.equal(reload().last().inputs.removed,8);
+ await a.go('blue');a.exit();a.show();
+ a.work({removed:9});
+ assert.equal(reload().last().inputs.removed,9);
+ assert.equal(reload().read(visited()).inputs.removed,8);
 }));

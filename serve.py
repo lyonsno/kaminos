@@ -4814,12 +4814,22 @@ class KaminosHandler(http.server.SimpleHTTPRequestHandler):
             if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin"):
                 return self.send_json({"error": "Open material experiments from the library"}, 403)
             params = parse_qs(parsed.query, keep_blank_values=True)
-            visit = params.get("visit") == ["1"]
+            visit = params.get("visit") in (["1"], ["launch"])
             try:
-                keys = params.get("key", [])
-                if visit and (len(keys) != 1 or not keys[0]):
+                ids, keys = params.get("id", []), params.get("key", [])
+                if ("visit" in params and not visit or len(ids) != 1 or not ids[0]
+                        or len(keys) > 1 or keys == [""] or (visit and not keys)):
                     raise ValueError("Select a specific material setup")
-                target = open_snapshot(read_catalogue(), params.get("id", [""])[0], keys[0] if keys else None)
+                entries = read_catalogue()
+                if params.get("visit") == ["launch"]:
+                    from material_experiment_library import launch_page
+                    body = launch_page(entries, ids[0], keys[0])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    return self.wfile.write(body)
+                target = open_snapshot(entries, ids[0], keys[0] if keys else None)
             except (OSError, ValueError) as error:
                 if visit:
                     return self.send_error(409, "Cannot open this material setup", str(error))

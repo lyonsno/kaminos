@@ -108,7 +108,7 @@ export function installPaintBench({root,document,open,controls}){
    <div class="paint-title"><strong>Paint</strong><span></span></div>
    <button type="button" data-paint="return">← Return to my panel</button>
    <div class="paint-studies"><button type="button" data-paint="peel">Hand peel</button><button type="button" data-paint="compare">Compare fits</button></div>
-   <button type="button" data-paint="blue">Scored blue · third reflection <span>↗</span></button>
+   <button type="button" data-paint="blue" title="Visit the scored-loop teacher here, then return to this panel">Scored blue · teacher <span>↔</span></button>
    <select aria-label="Saved Paint panels"></select>
   </div><div role="status"></div>`;
  root.prepend(node);
@@ -116,7 +116,7 @@ export function installPaintBench({root,document,open,controls}){
  const button=name=>node.querySelector('[data-paint="'+name+'"]');
  const status=node.querySelector('[role=status]');
  const page=document.defaultView??window;
- let current=null,key,baseline,history,fromHand,busy=false;
+ let current=null,key,baseline,history,fromHand,busy=false,departing=false;
  const records=()=>history??=paintHistory(page.localStorage);
  const warn=error=>{status.textContent=error.message||String(error);};
  function returnKey(panels){
@@ -147,7 +147,11 @@ export function installPaintBench({root,document,open,controls}){
   if(nav.state?.paintPanel!==key)nav.replaceState({...nav.state,paintPanel:key},'');
   status.textContent='';show();
  }
- const checkpoint=()=>{try{save();}catch(e){warn(e);}};
+ // A cold redirect can leave the outgoing sheet animating until pagehide.
+ // Its later poses must not turn into new working copies after interruption.
+ const checkpoint=()=>{if(!departing)try{save();}catch(e){warn(e);}};
+ const stay=()=>{departing=false;};
+ for(const event of ['pageshow','pointerdown','keydown','wheel'])page.addEventListener(event,stay,{capture:true,passive:true});
  const restore=p=>open(p.id,p.inputs,{panel:p.key,baseline:p});
  async function visit(){
   if(!current&&!records().last())await open(hand,{});
@@ -160,7 +164,8 @@ export function installPaintBench({root,document,open,controls}){
   const target=current?.id===hand?records().interrupt(baseline):fromHand??key;
   const url=blueStudy(source,target);
   status.textContent='Opening the scored blue panel on its own revision…';
-  location.assign(url);
+  departing=true;
+  try{location.assign(url);}catch(error){stay();throw error;}
  }
  async function navigate(action){
   if(busy)return;
@@ -205,6 +210,7 @@ export function installPaintBench({root,document,open,controls}){
    current=null;key=undefined;baseline=undefined;show();
   },
   mounted(study,context){
+   stay();
    if(!titles.has(study.id))return;
    current=study;key=context?.panel;baseline=context?.baseline;
    // A saved comparison owns its particular return, even across reloads.

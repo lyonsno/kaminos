@@ -10,8 +10,9 @@ export function installMaterialStudies({document,root,open,expanded=false}){
  drawer.className='material-studies';
  drawer.innerHTML=`
   <summary>Material studies</summary>
+  <button type="button" hidden data-resume></button>
   <button type="button" data-coast><strong>Coastal basalt</strong><span>Wave 8 →</span></button>
-  <p>Open here. Advance shore exposure to 9, then 10. Watch the peach ledge under the blue lip.</p>
+  <p>Start here at wave 8. Advance to 9, then 10. Watch the peach ledge under the blue lip.</p>
   <div role="status"></div>
   <form hidden method="post" target="_blank" rel="noopener">
    <label>Published studies<select aria-label="Material study"></select></label>
@@ -29,8 +30,8 @@ export function installMaterialStudies({document,root,open,expanded=false}){
  function showSetup(){
   const entry=entries.find(item=>item.id===study.value);
   const shot=entry.snapshots.find(snapshot=>snapshot.key===version.value);
-  form.action='/api/material-experiments/open?'+new URLSearchParams({id:entry.id,key:shot.key,visit:'1'});
-  find('[data-response]').textContent=shot.response||shot.experiment;
+  form.action='/api/material-experiments/open?'+new URLSearchParams({id:entry.id,key:shot.key,visit:'launch'});
+  find('[data-response]').textContent='Setup · '+(shot.response||shot.experiment);
   find('[data-tip]').textContent=shot.tip||'Reopens the published setup on its original revision.';
  }
  function chooseStudy(preferred){
@@ -38,8 +39,10 @@ export function installMaterialStudies({document,root,open,expanded=false}){
   actions.hidden=actions.disabled=!study.value;
   if(!study.value){form.removeAttribute('action');return;}
   const {snapshots}=entries.find(item=>item.id===study.value);
-  version.replaceChildren(...snapshots.slice().reverse().map(({revision,key},i)=>
-   new Option((i?'Earlier '+(snapshots.length-i):'Latest')+' · '+revision.slice(0,9),key)));
+  // Named conditions follow the author's order. Older catalogues list history.
+  const choices=snapshots.every(s=>s.label)?snapshots:snapshots.slice().reverse();
+  version.replaceChildren(...choices.map(({label,revision,key},i)=>
+   new Option((label||(i?'Earlier '+(snapshots.length-i):'Latest'))+' · '+revision.slice(0,9),key)));
   if(preferred&&snapshots.some(s=>s.key===preferred))version.value=preferred;
   showSetup();
  }
@@ -77,14 +80,40 @@ export function installMaterialStudies({document,root,open,expanded=false}){
   }
  }
  drawer.ontoggle=()=>{if(drawer.open)void load();};
- local.onclick=async()=>{
-  local.disabled=true;
+ const resume=find('[data-resume]');
+ const storageKey='kaminos.workbench.coast.v1';
+ const storage=()=>document.defaultView.sessionStorage;
+ let previous;
+ try{
+  previous=JSON.parse(storage().getItem(storageKey));
+  if(previous?.storm>=0)showReturn();
+ }catch(error){message.textContent='Coast unavailable. '+error.message;}
+ function showReturn(){
+  resume.textContent='Resume coast · Wave '+previous.storm;
+  resume.hidden=false;
+ }
+ async function visitCoast(inputs){
+  local.disabled=resume.disabled=true;
   try{
-   await open('grist-basalt-front',structuredClone(coast));
+   await open('grist-basalt-front',structuredClone(inputs));
    drawer.open=false;
   }catch(error){message.textContent=error.message;}
-  finally{local.disabled=false;}
- };
+  finally{local.disabled=resume.disabled=false;}
+ }
+ local.onclick=()=>visitCoast(coast);
+ resume.onclick=()=>visitCoast(previous);
  root.prepend(drawer);
  drawer.open=expanded;
+ return {
+  beforeClose(study){
+   if(study.id!=='grist-basalt-front')return;
+   const snapshot=study.snapshotInputs();
+   storage().setItem(storageKey,JSON.stringify(snapshot));
+   previous=snapshot;
+   showReturn();
+  },
+  mounted(study){
+   if(study.id==='grist-basalt-front')resume.hidden=true;
+  },
+ };
 }

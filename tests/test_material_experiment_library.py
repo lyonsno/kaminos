@@ -36,17 +36,34 @@ class MaterialLibraryTest(unittest.TestCase):
 
     def test_each_setup_has_its_own_author_hint_and_response_without_rekeying(self):
         first, last = ENTRY["snapshots"]
-        described = dict(last, response="Learned", tip="Orbit the dark ridge.")
+        described = dict(last, label="Deeper peel · 0.95", response="Learned", tip="Orbit the dark ridge.")
         item, = library.catalogue({"entries": [dict(ENTRY, snapshots=[first, described])]})
         older, current = library.public_catalogue([item])[0]["snapshots"]
         self.assertIsNone(older.get("response"))
         self.assertEqual(current.get("response"), "Learned")
+        self.assertEqual(current.get("label"), "Deeper peel · 0.95")
         self.assertEqual(current.get("tip"), described["tip"])
         self.assertEqual(current["key"], self.entry["snapshots"][-1]["key"])
         self.assertNotIn("inputs", current)
         self.assertNotIn("assets", current)
         with self.assertRaisesRegex(library.LibraryError, "response"):
             library.catalogue({"entries": [dict(ENTRY, snapshots=[dict(last, response=7)])]})
+
+    def test_duplicate_snapshots_cannot_pick_the_wrong_description(self):
+        first = ENTRY["snapshots"][0]
+        with self.assertRaisesRegex(library.LibraryError, "uplicate"):
+            library.catalogue({"entries": [dict(ENTRY, snapshots=[first, dict(first, tip="Another ridge")])]})
+
+    def test_malformed_runtime_never_reaches_the_workbench(self):
+        for url in [7, None, {}, []]:
+            with self.subTest(url=url), self.assertRaises(library.LibraryError):
+                self.open_with_runtime(url)
+
+    def open_with_runtime(self, url):
+        def request(target):
+            self.assertTrue(target.startswith(library.HUB))
+            return {"url": url, "running": True, "sha": SHA}
+        return library.open_snapshot([self.entry], "grist", request=request)
 
     def test_current_and_saved_view_have_distinct_keys_on_same_revision(self):
         original, current = self.entry["snapshots"]

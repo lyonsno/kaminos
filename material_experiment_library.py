@@ -37,7 +37,7 @@ def _snapshot(value):
     record = dict(revision=revision, experiment=experiment, inputs=inputs, assets=assets)
     # Author notes describe this setup. Editing one should not duplicate its history.
     notes = {}
-    for name in ("response", "tip"):
+    for name in ("label", "response", "tip"):
         if name in value:
             if not isinstance(value[name], str) or not value[name].strip():
                 raise LibraryError(f"Material {name} must be nonempty text")
@@ -59,7 +59,10 @@ def catalogue(document):
         if not isinstance(title, str) or not title.strip() or not isinstance(snapshots, list) or not snapshots:
             raise LibraryError(f"{name} needs a title and at least one snapshot")
         ids.add(name)
-        entries.append({"id": name, "title": title, "snapshots": [_snapshot(item) for item in snapshots]})
+        setups = [_snapshot(item) for item in snapshots]
+        if len({s["key"] for s in setups}) != len(setups):
+            raise LibraryError(f"Duplicate setup in {name}. Edit its label or instructions in place.")
+        entries.append({"id": name, "title": title, "snapshots": setups})
     return entries
 
 
@@ -76,7 +79,7 @@ def read_catalogue(path=None):
 
 def public_catalogue(entries):
     return [{**entry, "snapshots": [
-        {field: item[field] for field in ("key", "revision", "experiment", "response", "tip") if field in item}
+        {field: item[field] for field in ("key", "revision", "experiment", "label", "response", "tip") if field in item}
         for item in entry["snapshots"]
     ]} for entry in entries]
 
@@ -103,12 +106,34 @@ def _snapshot_for(entries, entry_id, key):
     raise LibraryError(f"Saved snapshot for {entry_id} is unavailable")
 
 
+def launch_page(entries, entry_id, key):
+    """Show the exact choice in the visiting tab while its revision starts."""
+    from html import escape
+    snapshot = _snapshot_for(entries, entry_id, key)
+    title = next(item["title"] for item in entries if item["id"] == entry_id)
+    name = snapshot.get("label", snapshot["experiment"])
+    action = "?" + urlencode({"id": entry_id, "key": key, "visit": "1"})
+    return f"""<!doctype html>
+<meta charset="utf-8"><title>Opening {escape(title)} · Kaminos</title>
+<style>
+body {{margin:12vh auto;padding:2rem;max-width:34rem;color:#ebeef1;background:#181b20;font:16px/1.5 system-ui}}
+small {{color:#98dbcb;letter-spacing:.12em}} h1 {{margin:.5rem 0}} progress {{accent-color:#98dbcb;width:100%}}
+</style>
+<small>KAMINOS / MATERIAL STUDIES</small>
+<h1>{escape(title)}</h1>
+<p>{escape(name)} · {snapshot['revision'][:9]}</p>
+<progress aria-label="Opening study"></progress>
+<p role="status">Starting the saved revision and checking its files. Your bench is still open in the original tab.</p>
+<form method="post" action="{escape(action)}"><noscript><button>Continue</button></noscript></form>
+<script>document.forms[0].submit()</script>""".encode("utf-8")
+
+
 def open_snapshot(entries, entry_id, key=None, *, request=_request):
     snapshot = _snapshot_for(entries, entry_id, key)
     revision, experiment = snapshot["revision"], snapshot["experiment"]
     try:
         unit = request(f"{HUB}/api/ensure?ref={revision}")
-        if not isinstance(unit, dict):
+        if not isinstance(unit, dict) or not isinstance(unit.get("url"), str):
             raise LibraryError("Revision Hub returned an invalid runtime")
         origin = urlsplit(unit.get("url", ""))
         if (unit.get("sha") != revision or unit.get("running") is not True

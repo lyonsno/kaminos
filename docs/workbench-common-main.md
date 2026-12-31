@@ -53,13 +53,13 @@ is a separate investment.
 
 ## Bring a study into Workbench
 
-**Material studies** in the Assets sidebar lists local catalogue entries. A pinned setup opens a fresh Workbench tab at its published revision. The original tab keeps the working specimen. **Coastal basalt** opens locally through the normal experiment switch. **Paint** resumes the last panel stored by this Workbench origin.
+**Material studies** opens a published example beside your working tab, using the Workbench UI of the pinned revision. A fresh example rebuilds the authored setup. It carries no later hand edits. Inside the working tab, **Paint** reopens its last panel on this browser origin. **Scored blue · teacher** visits the earlier scored-loop teacher in this tab with a return link to the interrupted panel. **Coastal basalt** starts at wave 8. Switching away saves the worked coast for **Resume coast** in this tab.
 
-Use the same catalogue for the UI and the capture setup. The server reads `KAMINOS_MATERIAL_EXPERIMENTS` or `~/.config/kaminos/material-experiments.json`. Each item in `entries` has a stable lowercase `id`, a `title` and an oldest-first `snapshots` array. For a new setup supply the full clean Git `revision`, the `experiment` ID, the complete saved `inputs` including the view, and any required local file read URLs in `assets`. Keep earlier versions. Use the registration tool for shared files and concurrent updates.
+The reader uses `KAMINOS_MATERIAL_EXPERIMENTS` or `~/.config/kaminos/material-experiments.json`. Each item in `entries` has a stable lowercase `id`, a `title` and an oldest-first `snapshots` array. Each setup needs the full clean Git `revision`, the `experiment` ID, the complete saved `inputs` including the view, and any required existing local file read URLs in `assets`. Retain older setups. This branch only reads the catalogue and checks referenced files. It provides no asset installer.
 
-Two optional fields belong to the snapshot. Use `response` for what the setup requests, such as “Analytic ash” or “Learned enamel”. Use `tip` for one motion and the detail it reveals. State what is reconstructed if the setup cannot continue freehand work. Updating this copy keeps the same snapshot key. The receiving experiment must report its actual response, including any fallback, in its own controls and readout.
+Give each condition a short `label` such as “First peel · 0.89” or “Deeper peel · 0.95”. When all conditions have names, the picker respects the author’s order. Unnamed history opens latest first. Use `response` for the requested response and `tip` for one motion and the detail it reveals. Say what gets reconstructed. Edit these fields in place. A duplicate setup key is ambiguous.
 
-To check the handoff, reopen Material studies, choose the saved setup, and compare the new tab’s experiment, source revision, camera and effective response with the published example. A changed key, missing asset or mismatched source must leave the original tab available.
+To exercise the same setup headlessly, select an entry and key from `GET /api/material-experiments`, then `POST /api/material-experiments/open?id=<id>&key=<key>` to this Workbench. Open the returned `url` in the witness and confirm the experiment, source revision, camera and effective response with its own readout. The link starts a visit. Only the receiving experiment can report what actually loaded, including fallback. A verified capture requires checking that result separately.
 
 ## Showing where a material can be pulled
 

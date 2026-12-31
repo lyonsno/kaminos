@@ -13267,9 +13267,12 @@ async function installOwnerWorkbenchEntry() {
   flame:{async open(){await workbenchViewerReady;return openFlameWorkbench();}}};
   const root=document.getElementById('experiment-owner-slot');
   const paint=installPaintBench({root,document,controls,open:(...args)=>ownerExperimentEntry.open(...args)});
+  const studies=installMaterialStudies({document,root,open:(...args)=>ownerExperimentEntry.open(...args),
+    expanded:new URLSearchParams(location.search).get('materials')==='open'});
   host.controls.beforeFreshSpecimen=paint.beforeFreshSpecimen;
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root,host,
-    beforeClose:paint.beforeClose,onMounted:paint.mounted,
+    beforeClose(study){paint.beforeClose(study);studies.beforeClose(study);},
+    onMounted(study,context){paint.mounted(study,context);studies.mounted(study);},
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
     onChange:({id,inputs})=>{
       paint.changed(id);
@@ -13280,8 +13283,6 @@ async function installOwnerWorkbenchEntry() {
   });
   window.kaminosWorkbenchExperiments=ownerExperimentEntry;
   window.kaminosPaint=paint;
-  installMaterialStudies({document,root,open:(...args)=>ownerExperimentEntry.open(...args),
-    expanded:new URLSearchParams(location.search).get('materials')==='open'});
   const {id,inputsText}=readOwnerExperimentAddress(location);
   const target=new URLSearchParams(location.search).get('paint');
   if(id&&history.state?.paintPanel&&performance.getEntriesByType('navigation')[0]?.type==='reload')
