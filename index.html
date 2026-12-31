@@ -3017,6 +3017,7 @@ import {
   volumeSettingsPresetControlValuesEqual,
   volumeSettingsPresetLabelReuseBlock,
 } from './src/volume-settings-preset-contract.mjs';
+import { installFirstFlameChoices } from './src/first-flame-basin-picker.mjs';
 import { migrateRetiredVolumeSettingsPresetDocument } from './src/volume-retired-control-migration.mjs';
 import {
   collectVolumeCockpitControlElements,
@@ -20904,7 +20905,7 @@ async function writeFirstFlameFieldStateUnchecked(value) {
   window.__kaminosFirstFlameMount=mounting;
   return mounting;
 }
-async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
+async function addFirstFlameField(presetId,{signal,lightingRoute={},expectPreview}={}) {
   signal?.throwIfAborted();
   assertSceneConstructionAvailable();
   if(activeSceneComposition)return addBurnerObject('flame-source');
@@ -20917,6 +20918,9 @@ async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
   let settings;
   try{settings=await loadAuthoredFlameBasin(presetId);}finally{authoringBusy=false;}
   signal?.throwIfAborted();
+  const preview=Boolean(settings.source.runtimeFallback);
+  if(expectPreview!==undefined&&(preview!==expectPreview||(!preview&&settings.source.presetId!==presetId)))
+    throw Error('Basin availability changed. Reopen Add Flame to check the current choices.');
   if(JSON.stringify(firstFlameFieldState())!==before||JSON.stringify(scenePlacementTools.edits.state())!==ledger)throw Error('Scene changed while loading the flame basin; add it again');
   if(settings.domControls['volume-emitter-source-law'].value!=='immersed-source')throw Error('Choose an immersed-source basin for a placeable scene emitter');
   if(settings.domControls['volume-pressure-solver'].value!=='converged-open-top')throw Error('Scene flame requires a converged open-top basin');
@@ -20927,7 +20931,9 @@ async function addFirstFlameField(presetId,{signal,lightingRoute={}}={}) {
   if(!activeSceneComposition)throw Error('Flame creation was undone during mount');
   setActiveSceneObject(FLAME_EMITTER_ID);
   const clamped=globalThis.__kaminosFlameBasinClamps||[];
-  setInfo(clamped.length?`Added flame from the saved basin, clamped to range (${clamped.map(clamp=>clamp.message).join('; ')}). Move its source; Undo removes the field.`:'Added flame from the saved basin. Move its source; Undo removes the field.');
+  const added=preview?'Added the Reactant preview':'Added flame from the saved basin';
+  const limits=clamped.length?`, clamped to range (${clamped.map(clamp=>clamp.message).join('; ')})`:'';
+  setInfo(`${added}${limits}. Move its source. Undo removes the field.`);
   return FLAME_EMITTER_ID;
 }
 async function openFirstFlameFieldDialog({unit=false}={}) {
@@ -20940,20 +20946,25 @@ async function openFirstFlameFieldDialog({unit=false}={}) {
   const dialog=document.createElement('dialog');
   const request=new AbortController();let pendingAdd=false;
   dialog.id='scene-first-flame-dialog';
-  dialog.innerHTML='<form method="dialog"><h2>Add Flame</h2><p>Choose a saved immersed-source basin. Its settings initialize the fire; the current scene and camera stay in place.</p><label>Fire basin <select id="scene-first-flame-basin"></select></label><p role="status"></p><button type="button" class="btn">Add Flame</button><button value="cancel" class="btn">Cancel</button></form>';
+  dialog.innerHTML='<form method="dialog"><h2>Add Flame</h2><p>Choose a basin for the first flame. Your scene and camera stay in place.</p><label>Fire basin <select id="scene-first-flame-basin"></select></label><p role="status"></p><button type="button" class="btn">Add Flame</button><button value="cancel" class="btn">Cancel</button></form>';
   const select=dialog.querySelector('select');
   const prompt=document.createElement('option');prompt.value='';prompt.textContent='Choose an immersed-source basin…';select.append(prompt);
-  for(const entry of index.entries){const option=document.createElement('option');option.value=entry.presetId;option.textContent=entry.label||entry.presetId;select.append(option);}
-  dialog.querySelector('[type="button"]').disabled=!select.value;
-  select.onchange=()=>{dialog.querySelector('[type="button"]').disabled=pendingAdd||!select.value;};
-  dialog.querySelector('[type="button"]').onclick=async event=>{
-    if(pendingAdd||request.signal.aborted)return;
-    event.target.disabled=true;select.disabled=true;pendingAdd=true;
-    try{if(unit)await addFireUnitFromBasin(select.value,{signal:request.signal});else await addFirstFlameField(select.value,{signal:request.signal});if(!request.signal.aborted)dialog.close();}
-    catch(error){if(!request.signal.aborted)dialog.querySelector('[role="status"]').textContent=error.message;}
-    finally{pendingAdd=false;if(!request.signal.aborted){select.disabled=false;event.target.disabled=!select.value;}}
+  const add=dialog.querySelector('[type="button"]'),status=dialog.querySelector('[role="status"]');
+  const choice=installFirstFlameChoices({document,entries:index.entries,select,add,status,unit,allowPreview:!unit});
+  add.onclick=async()=>{
+    const selected=choice();
+    if(pendingAdd||request.signal.aborted||!selected||selected.blocked)return;
+    add.disabled=true;select.disabled=true;pendingAdd=true;
+    status.textContent=selected.preview?'Starting the Reactant preview and preparing scene lighting…':'Starting fire and preparing scene lighting…';
+    try{
+      if(unit)await addFireUnitFromBasin(select.value,{signal:request.signal});
+      else await addFirstFlameField(select.value,{signal:request.signal,expectPreview:selected.preview});
+      if(!request.signal.aborted)dialog.close();
+    }
+    catch(error){if(!request.signal.aborted)status.textContent=error.message;}
+    finally{pendingAdd=false;if(!request.signal.aborted){select.disabled=false;add.disabled=!select.value;}}
   };
-  const cancelRequest=()=>{request.abort();if(pendingAdd&&scenePlacementTools.edits.state().active?.id==='@first-flame-field')scenePlacementTools.edits.cancel();};
+  const cancelRequest=()=>{request.abort();status.textContent='';if(pendingAdd&&scenePlacementTools.edits.state().active?.id==='@first-flame-field')scenePlacementTools.edits.cancel();};
   dialog.querySelector('[value="cancel"]').onclick=cancelRequest;
   dialog.addEventListener('cancel',cancelRequest);
   dialog.addEventListener('close',()=>{cancelRequest();dialog.remove();},{once:true});document.body.append(dialog);dialog.showModal();

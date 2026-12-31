@@ -1498,6 +1498,46 @@ def _volume_settings_schema_key(schema):
     return hashlib.sha256(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _runtime_basin_replacement_reason(document):
+    """Keep the library's preview warning and actual runtime choice in sync."""
+    controls = document["preset"].get("domControls") or {}
+    projection = document.get("schemaProjection") or {}
+
+    def value(key):
+        return _settings_preset_descriptor_value(controls.get(key, {}))
+
+    if (value("volume-reaction-law") != "reactant-v0"
+            or "volume-reaction-law" in (projection.get("defaultsApplied") or [])
+            or any(entry.get("id") == "volume-reaction-law"
+                   for entry in projection.get("unsupportedValuesDefaulted") or [])):
+        return "This basin uses a retired combustion model."
+    if (value("volume-emitter-source-law") not in ("inflow-boundary", "immersed-source")
+            or value("emitter-assay-family") == "cluster"):
+        return "This source cannot feed Reactant combustion."
+    if (value("volume-advection-scheme") not in ("maccormack", "maccormack-velocity")
+            and value("volume-common-gas-transport") is not True):
+        return "This basin lacks shared gas transport."
+    if (value("volume-pressure-solver") != "converged-open-top"
+            or not float(value("volume-projection") or 0) > 0.001):
+        return "This basin lacks open-top pressure projection."
+    return None
+
+
+def _scene_flame_choice(document):
+    reason = _runtime_basin_replacement_reason(document)
+    if reason:
+        return {"mode": "preview", "reason": reason}
+    # Some runnable basins are not placeable in a scene. The editor still
+    # checks the actual loaded settings before starting an edit.
+    controls = document["preset"]["domControls"]
+    if controls.get("volume-emitter-source-law", {}).get("value") != "immersed-source":
+        return {"mode": "unavailable", "reason": "A movable flame needs an immersed source."}
+    if (controls.get("volume-advection-scheme", {}).get("value") != "maccormack"
+            or controls.get("volume-time-step", {}).get("value") != "uniform"):
+        return {"mode": "unavailable", "reason": "Scene flames need MacCormack with uniform time steps."}
+    return {"mode": "saved"}
+
+
 def _volume_settings_preset_summary_from_document(document):
     preset = document.get("preset") or {}
     projection = document.get("schemaProjection") or {}
@@ -1509,6 +1549,7 @@ def _volume_settings_preset_summary_from_document(document):
         "controlCount": document["controlCount"],
         "rendererControlCount": len(preset.get("rendererControls") or {}),
         "presentationControlCount": len(preset.get("presentationControls") or {}),
+        "sceneFlame": _scene_flame_choice(document),
         "schemaProjection": {
             field: list(projection.get(field) or [])
             for field in ("defaultsApplied", "retiredControlsStripped", "carriedControls", "unsupportedValuesDefaulted")
@@ -1539,7 +1580,7 @@ def read_volume_settings_preset_summary(store_path, preset_ref, schema, schema_k
         summary = _volume_settings_preset_summary_from_document(read_volume_settings_preset(store, ref, schema))
         if identity is not None:
             _VOLUME_SETTINGS_PRESET_SUMMARIES[key] = (identity, summary)
-    return {**summary, "schemaProjection": copy.deepcopy(summary["schemaProjection"])}
+    return {**summary, "sceneFlame": dict(summary["sceneFlame"]), "schemaProjection": copy.deepcopy(summary["schemaProjection"])}
 
 
 def list_volume_settings_presets(store_path, schema=None):
@@ -1594,6 +1635,7 @@ def list_volume_settings_presets(store_path, schema=None):
             "controlCount": document["controlCount"],
             "rendererControlCount": document["rendererControlCount"],
             "presentationControlCount": document["presentationControlCount"],
+            "sceneFlame": document["sceneFlame"],
             "defaultsApplied": (document.get("schemaProjection") or {}).get("defaultsApplied") or [],
             "retiredControlsStripped": (document.get("schemaProjection") or {}).get("retiredControlsStripped") or [],
             "carriedControls": (document.get("schemaProjection") or {}).get("carriedControls") or [],
@@ -2078,21 +2120,9 @@ def read_runtime_volume_settings_preset(layers, preset_ref, schema=None):
     schema = _load_volume_settings_preset_schema(schema)
     try:
         document = read_volume_settings_preset_layered(layers, preset_ref, schema)
-        law = (document["preset"].get("domControls") or {}).get("volume-reaction-law", {})
-        added = (document.get("schemaProjection") or {}).get("defaultsApplied") or []
-        replaced = (document.get("schemaProjection") or {}).get("unsupportedValuesDefaulted") or []
-        controls = document["preset"].get("domControls") or {}
-        value = lambda key: _settings_preset_descriptor_value(controls.get(key, {}))
-        supported_source = value("volume-emitter-source-law") in ("inflow-boundary", "immersed-source") and value("emitter-assay-family") != "cluster"
-        shared_transport = value("volume-advection-scheme") in ("maccormack", "maccormack-velocity") or value("volume-common-gas-transport") is True
-        pressure_source = (value("volume-pressure-solver") == "converged-open-top"
-                           and float(value("volume-projection")) > 0.001)
-        if (_settings_preset_descriptor_value(law) == "reactant-v0"
-                and "volume-reaction-law" not in added
-                and not any(entry.get("id") == "volume-reaction-law" for entry in replaced)
-                and supported_source and shared_transport and pressure_source):
+        reason = _runtime_basin_replacement_reason(document)
+        if reason is None:
             return document
-        reason = "The basin uses retired combustion or a source/transport/pressure configuration that cannot feed Reactant combustion"
     except (OSError, ValueError, json.JSONDecodeError) as error:
         reason = str(error)
     source = json.loads((ROOT / "artifacts/default-basin/reactant-preview-source.json").read_text())
@@ -2121,7 +2151,7 @@ def read_runtime_volume_settings_preset(layers, preset_ref, schema=None):
     builtin = preset_ref == "@reactant-preview"
     if builtin:
         reason = "No saved basin selected"
-    warning = "Built-in cheap Reactant preview (no saved basin selected)." if builtin else f"BASIN REPLACED: {preset_ref}: {reason}. Loaded cheap Reactant preview instead; the historical look is not reproduced. Original basin is unchanged."
+    warning = "Built-in cheap Reactant preview (no saved basin selected)." if builtin else f"BASIN REPLACED: {preset_ref}: {reason.rstrip('.')}. Loaded cheap Reactant preview instead; the historical look is not reproduced. Original basin is unchanged."
     return {
         "identity": VOLUME_SETTINGS_PRESET_ARTIFACT_IDENTITY,
         "schemaIdentity": schema["identity"], "presetId": effective,

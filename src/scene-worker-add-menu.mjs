@@ -1,3 +1,4 @@
+import {installFirstFlameChoices} from './first-flame-basin-picker.mjs';
 import {validateVolumeSettingsPresetIndex} from './volume-settings-preset-contract.mjs';
 
 async function chooseBasin(document,owner,signal){
@@ -10,13 +11,10 @@ async function chooseBasin(document,owner,signal){
  dialog.id='scene-first-flame-dialog';
  dialog.innerHTML='<form method="dialog"><h2>Add Flame</h2><p>Choose an immersed-source basin for the shared fire simulation. Further sources will use the same field.</p><label>Fire basin <select id="scene-first-flame-basin"><option value="">Choose a basin…</option></select></label><p role="status"></p><button type="button" class="btn" disabled>Add Flame</button> <button type="submit" class="btn">Cancel</button></form>';
  const select=dialog.querySelector('select'),add=dialog.querySelector('[type=button]'),status=dialog.querySelector('[role=status]'),cancel=dialog.querySelector('[type=submit]');
- for(const entry of index.entries){
-  const option=document.createElement('option');option.value=entry.presetId;option.textContent=entry.label||entry.presetId;select.append(option);
- }
- if(!index.entries.length)status.textContent='Save a fire basin before adding a flame.';
- select.onchange=()=>{add.disabled=!select.value;status.textContent='';};
+ const choice=installFirstFlameChoices({document,entries:index.entries,select,add,status});
  dialog.oncancel=event=>{if(select.disabled)event.preventDefault();};
  add.onclick=async()=>{
+  if(select.disabled||!choice()||choice().blocked)return;
   select.disabled=add.disabled=cancel.disabled=true;
   status.textContent='Starting fire…';
   try{await owner.editor.addObject('flame-emitter',{presetId:select.value});dialog.close();}
