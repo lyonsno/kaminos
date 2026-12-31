@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { readPageSource } from './helpers/page-source.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out = process.env.KAMINOS_SAM_LAYOUT_OUTPUT;
@@ -18,7 +17,7 @@ try {
   assert.ok(process.env.PLAYWRIGHT_MODULE, 'PLAYWRIGHT_MODULE is required');
   assert.ok(process.env.CHROME_PATH && !process.env.CHROME_PATH.includes('/Google Chrome.app/'), 'independent CHROME_PATH is required');
   report.phase = 'source'; saveReport();
-  const html = readPageSource();
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const samCss = fs.readFileSync(path.join(root, 'src/sam-image-tools.css'), 'utf8');
   const workspaceCss = fs.readFileSync(path.join(root, 'src/authoring-workspace.css'), 'utf8');
   report.source = Object.fromEntries(['index.html', 'src/sam-image-tools.css', 'src/authoring-workspace.css'].map(file => [file, createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')]));
