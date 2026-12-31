@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join, parse, resolve} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {judgeSf3dSmoke} from '../src/sf3d-host-device.mjs';
+import {sf3dBackboneTimingError} from '../src/sf3d-live-flame-inject.mjs';
+import {validateWebGpuCooperativeExecutionReport} from '../webgpu-inference-kit/src/cooperative-report-validation.js';
 
 const backbone = 'two-stream-backbone';
 const ordered = times => times.every((t, i) => Number.isFinite(t) && (!i || times[i - 1] <= t));
@@ -44,7 +47,8 @@ function checkCapture({summary: s, frames, hidden, error, callbacks}, arm) {
     route.kernel.commit === id.producerCommit && arm.glb === s.glbSha256 && arm.bytes === s.glbBytes &&
     arm.total === s.wallMs, 'mismatched observer arm');
   assert.ok(id.runId && id.runId === s.runId && id.clock === 'performance.now' && Number.isFinite(id.timeOrigin) &&
-    ordered([id.startedAtMs, id.finishedAtMs]) && id.finishedAtMs - id.startedAtMs === id.durationMs,
+    ordered([0, id.startedAtMs, id.finishedAtMs]) && id.finishedAtMs - id.startedAtMs === id.durationMs &&
+    id.durationMs > 0 && Number.isFinite(s.wallMs) && id.durationMs <= s.wallMs,
     'invalid producer clock');
   assert.ok(observed.preset && observed.preview.effectivePresetId === observed.preset &&
     observed.preview.requestedPresetRef === observed.route.settingsPreset && fire.active && !fire.error &&
@@ -111,21 +115,46 @@ function countPendingCallbacks(frames, arrivals) {
   return counts;
 }
 
-// Sweep the two ordered streams. Service IDs advance on demand only, so their
-// numeric suffixes cannot identify the model duty active during a wait.
-function joinBackbone({coop, stages, summary}, rows) {
-  if (coop === undefined && stages === undefined) return null;
-  const span = stages?.find(s => s.name === backbone);
+// The driver writes runTiming directly. Older callers also unpacked two of
+// its fields. Never let those copies override a conflicting captured record.
+function backboneTiming(raw, {probe, warm}) {
+  const {summary, frames, runTiming: timing} = raw;
+  const id = summary.identity;
+  const clock = raw.clock ?? raw.foregroundClock;
+  for (const c of [raw.clock, raw.foregroundClock, probe?.clock]) {
+    if (c !== undefined) assert.ok(c?.clock === id.clock && c.timeOrigin === id.timeOrigin &&
+      (!clock || c.connectedAtMs === clock.connectedAtMs) && ordered([0, c.connectedAtMs, warm.frames[0]]),
+      'conflicting foreground clock');
+  }
+  if (probe?.clock !== undefined) assert.ok(ordered([probe.clock.connectedAtMs, probe.start, warm.frames[0],
+    warm.frames.at(-1), warm.end, id.startedAtMs]), 'invalid probe or warm-up interval');
+  if (raw.all !== undefined) assert.ok(Array.isArray(raw.all) &&
+    isDeepStrictEqual(raw.all.filter(f => f?.runId === id.runId), frames), 'inconsistent connection history');
+  let {stages, coop} = raw;
+  if (timing != null) {
+    assert.equal(timing.error, null, 'capture timing error: ' + timing.error);
+    assert.ok(timing.runId === id.runId && ['runId', 'routeId', 'clock', 'timeOrigin', 'startedAtMs',
+      'finishedAtMs', 'durationMs', 'producerCommit', 'kitVersion', 'deviceTopology'].every(k =>
+      timing.identity?.[k] === id[k]), 'conflicting capture identity');
+    const report = timing.cooperativeReports?.[backbone];
+    assert.ok((stages === undefined || isDeepStrictEqual(stages, timing.stageSpans)) &&
+      (coop === undefined || isDeepStrictEqual(coop, report)), 'conflicting copies of producer timing');
+    stages = timing.stageSpans;
+    coop = report;
+  }
+  if (!timing && coop === undefined && stages === undefined) return {clockBinding: 'unavailable'};
+  const excerpt = !timing && coop?.schema === undefined;
+  const error = sf3dBackboneTimingError(id, stages, coop, {excerpt});
+  assert.equal(error, null, error);
   const n = summary.duties[backbone];
-  const {stageDuties: duties, queueFences, browserYields, declaredDutyCount} = coop?.adapterTelemetry ?? {};
-  assert.ok(span && coop?.status === 'succeeded' && coop.routeId === summary.identity.routeId &&
-    (coop.runId === undefined || coop.runId === summary.runId) &&
-    (coop.timeOrigin === undefined || coop.timeOrigin === summary.identity.timeOrigin) &&
-    (!summary.backboneSchedule || coop.adapterTelemetry?.linearRowsPerDuty === summary.backboneSchedule.linearRowsPerDuty) &&
-    coop.completionPolicy === 'strict-prefix' && [declaredDutyCount, coop.submittedGpuDutyCount,
-      coop.observedPrefixFenceCount, duties?.length, queueFences?.length, browserYields?.length].every(k => k === n) &&
-    ordered([summary.identity.startedAtMs, span.start, coop.startedAtMs, coop.endedAtMs, span.end,
-      summary.identity.finishedAtMs]), 'incomplete or incompatible backbone clocks');
+  if (!excerpt) {
+    const check = validateWebGpuCooperativeExecutionReport(coop, {expectedRouteId: id.routeId,
+      expectedSchedulingMode: 'cooperative', expectedCompletionPolicy: 'strict-prefix', expectedGpuDutyCount: n});
+    assert.ok(check.ok, check.errors.join(', '));
+  }
+  const {stageDuties: duties, queueFences, browserYields, linearRowsPerDuty} = coop.adapterTelemetry;
+  assert.ok(duties.length === n && (!summary.backboneSchedule || linearRowsPerDuty === summary.backboneSchedule.linearRowsPerDuty),
+    'incomplete or incompatible backbone clocks');
   for (const [i, d] of duties.entries()) {
     const f = queueFences[i], y = browserYields[i];
     assert.ok(d.dutyId && [d, f, y].every(e => e.dutyIndex === i && e.dutyId === d.dutyId) &&
@@ -133,6 +162,25 @@ function joinBackbone({coop, stages, summary}, rows) {
         d.encodeCompletedAtMs, f.startedAtMs, f.completedAtMs, y.startedAtMs, y.completedAtMs,
         d.dutyCompletedAtMs, coop.endedAtMs]), 'invalid duty timeline ' + i);
   }
+  // Earlier captures can still establish service waits. Invocation names,
+  // similar intervals and a shared outer identity cannot bind a duty to a run.
+  const binding = timing?.backboneClock;
+  if (binding == null) return {clockBinding: 'unbound'};
+  assert.ok(binding.source === 'producer.run' && binding.runId === id.runId && binding.clock === id.clock &&
+    binding.timeOrigin === id.timeOrigin && ['routeId', 'invocationId', 'startedAtMs', 'endedAtMs'].every(k =>
+      binding[k] === coop[k]) && ordered([0, binding.connectedAtMs, warm.end ?? warm.frames.at(-1),
+      binding.callStartedAtMs, id.startedAtMs, id.finishedAtMs, binding.callFinishedAtMs]) &&
+    binding.callFinishedAtMs - binding.callStartedAtMs === summary.wallMs &&
+    (!clock || clock.connectedAtMs === binding.connectedAtMs), 'conflicting backbone capture clock');
+  if (!clock) return {clockBinding: 'unbound'};
+  return {clockBinding: binding.source, coop};
+}
+
+// Sweep the two ordered streams. Service IDs advance on demand only, so their
+// numeric suffixes cannot identify the model duty active during a wait.
+function joinBackbone(coop, rows) {
+  const {stageDuties: duties, queueFences, browserYields} = coop.adapterTelemetry;
+  const n = duties.length;
   const totals = {encodeMs: 0, fenceMs: 0, yieldMs: 0, unclassifiedMs: 0, dutiesCompleted: 0};
   let i = 0;
   for (const row of rows) {
@@ -172,7 +220,8 @@ export function replaySf3dSchedule(raw, arm) {
   if (schedule) assert.ok(schedule.queueCompletionAuthority === 'per-gpu-duty-prefix-fence' &&
     schedule.fences === duties && schedule.yields === duties &&
     Number.isSafeInteger(schedule.linearRowsPerDuty) && schedule.linearRowsPerDuty > 0, 'inconsistent strict-prefix schedule');
-  const waitOverlap = joinBackbone(raw, model);
+  const {clockBinding, coop} = backboneTiming(raw, arm);
+  const waitOverlap = coop ? joinBackbone(coop, model) : null;
   const waits = frames.map(f => f.startedAtMs - f.requestedAtMs);
   const services = frames.map(f => f.settledAtMs - f.startedAtMs);
   const between = frames.slice(1).map((f, i) => f.requestedAtMs - frames[i].settledAtMs);
@@ -193,7 +242,7 @@ export function replaySf3dSchedule(raw, arm) {
       betweenRequests: sum(between), requestToStart: sum(waits), service: sum(services),
       afterLast: s.identity.finishedAtMs - frames.at(-1).settledAtMs},
     submitGaps: distribution(gaps),
-    backbone: {duties, schedule: schedule ?? null, submissions: model.length, waitOverlap,
+    backbone: {duties, schedule: schedule ?? null, submissions: model.length, clockBinding, waitOverlap,
       requestToStartMs: sum(model.map(({frame}) => frame.startedAtMs - frame.requestedAtMs)),
       submitGaps: distribution(model.slice(1).map((r, i) => r.returned - model[i].returned))},
     worstGap: {from: previous.frame.requestId, to: f.requestId, phase: f.boundary.phase,
@@ -222,13 +271,14 @@ if (import.meta.main) {
     const metadata = readFileSync(join(dir, 'report.json'));
     report.observerSha256 = sha(metadata);
     const source = JSON.parse(metadata);
-    const arm = source.arm ?? source.arms.find(a => a.name === name);
+    report.source = {ok: source.ok, phase: source.phase, kaminos: source.kaminos, browser: source.browser,
+      archive: source.archive, manifest: source.manifest, sourceKind: source.sourceKind};
+    const arm = source.arm ?? source.arms?.find(a => a.name === name);
     assert.ok(arm && typeof source.ok === 'boolean' && source.preset && source.preset === arm.route.preset &&
       arm.served && (source.arm ? source.bundle === arm.served : arm.route.tag?.name === name &&
         arm.route.tag.source === arm.source), 'mismatched observer configuration');
     const {resolution, raySteps, renderScale} = arm.fire.controls;
-    report.source = {ok: source.ok, phase: source.phase, kaminos: source.kaminos, browser: source.browser,
-      sourceKind: source.sourceKind, model: raw.summary.routeReceipt.model, preview: arm.route.preview,
+    report.source = {...report.source, model: raw.summary.routeReceipt.model, preview: arm.route.preview,
       fire: {route: arm.fire.route, backend: arm.fire.backend, resolution, raySteps, renderScale},
       image: source.image, weights: source.weights, served: arm.served, preset: arm.route.preset,
       requestedPreset: arm.route.route.settingsPreset, vendor: arm.route.vendor, architecture: arm.route.architecture,

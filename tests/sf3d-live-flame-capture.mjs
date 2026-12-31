@@ -50,10 +50,14 @@ function createProducer(options) {
       const end = performance.now();
       produced = {
         runId, identity: {runId, routeId, clock: 'performance.now', timeOrigin: performance.timeOrigin,
-          deviceTopology: 'host-injected-device', startedAtMs: start, finishedAtMs: end},
+          deviceTopology: 'host-injected-device', startedAtMs: start, finishedAtMs: end, durationMs: end - start},
         stageSpans: [{name: phase, start, end}],
-        cooperativeReports: {[phase]: {status: 'succeeded', submittedGpuDutyCount: 1,
-          adapterTelemetry: {stageDuties: [{dutyId: 'one'}], queueFences: [{completedAtMs: end}], browserYields: [{}]}},
+        cooperativeReports: {[phase]: {routeId, invocationId: 'model', startedAtMs: start, endedAtMs: end,
+          durationMs: end - start, status: 'succeeded', submittedGpuDutyCount: 1, observedPrefixFenceCount: 1,
+          schedulingMode: 'cooperative', completionPolicy: 'strict-prefix', queueCompletionAuthority: 'per-gpu-duty-prefix-fence',
+          unfencedSubmittedGpuDutyCount: 0, inFlightGpuDutyCount: 0, inFlightGpuDutyIds: [], retention: 'uncapped',
+          adapterTelemetry: {declaredDutyCount: 1, stageDuties: [{dutyId: 'one'}],
+            queueFences: [{completedAtMs: end}], browserYields: [{}]}},
           'texture-bake': {status: 'succeeded', submittedGpuDutyCount: 2}},
         glb: new Uint8Array([1, 2]), foregroundOpportunityReport,
       };
@@ -135,6 +139,23 @@ test('SF3D ordinary frame and producer clocks on the mounted host', async t => {
     assert.equal(s.runTiming.cooperativeReports, produced.cooperativeReports);
     assert.equal(first.cooperativeReports, undefined);
   });
+  await t.test('bind the returned backbone to the measured call without stamping synthetic IDs on the report', () => {
+    const {backboneClock: binding} = JSON.parse(JSON.stringify(s.runTiming));
+    const report = produced.cooperativeReports[phase];
+    assert.equal(binding?.source, 'producer.run');
+    assert.equal(binding.runId, first.runId);
+    assert.equal(binding.routeId, routeId);
+    assert.equal(binding.clock, s.foregroundClock.clock);
+    assert.equal(binding.timeOrigin, s.foregroundClock.timeOrigin);
+    assert.equal(binding.connectedAtMs, s.foregroundClock.connectedAtMs);
+    assert.equal(binding.invocationId, report.invocationId);
+    assert.equal(binding.startedAtMs, report.startedAtMs);
+    assert.equal(binding.endedAtMs, report.endedAtMs);
+    assert.equal(binding.callFinishedAtMs - binding.callStartedAtMs, first.wallMs);
+    assert.ok(binding.callStartedAtMs <= first.identity.startedAtMs && first.identity.finishedAtMs <= binding.callFinishedAtMs);
+    assert.equal(report.runId, undefined);
+    assert.equal(report.timeOrigin, undefined);
+  });
   await t.test('failure and retry never reuse old timing or erase connection history', async t => {
     t.mock.method(console, 'error', () => {});
     const history = s.allForegroundFrames;
@@ -170,6 +191,30 @@ test('SF3D ordinary frame and producer clocks on the mounted host', async t => {
       assert.ok(s.runTiming?.error, 'invalid producer clocks need an explicit error');
       assert.equal(s.runTiming.identity, produced.identity);
     }
+  });
+  await t.test('flag contradictions at capture and keep the original telemetry through presentation', async () => {
+    for (const change of [
+      r => { r.identity.durationMs++; },
+      r => { r.identity.finishedAtMs += 500000; r.identity.durationMs += 500000; },
+      r => { r.cooperativeReports[phase].runId = first.runId; },
+      r => { r.cooperativeReports[phase].timeOrigin = 999; },
+      r => { r.cooperativeReports[phase].clock = 'wall'; },
+      r => { r.cooperativeReports[phase].routeId = 'fallback'; },
+      r => { r.cooperativeReports[phase].startedAtMs--; },
+      r => { r.cooperativeReports[phase].endedAtMs++; },
+      r => { r.cooperativeReports[phase].unfencedSubmittedGpuDutyCount = 1; },
+      r => { r.cooperativeReports[phase].queueCompletionAuthority = 'unknown'; },
+      r => { r.cooperativeReports[phase].adapterTelemetry.queueFences.pop(); },
+    ]) {
+      changeResult = change;
+      await generate();
+      assert.ok(s.lastResult);
+      assert.ok(s.runTiming.error, String(change));
+      assert.equal(s.runTiming.backboneClock, null);
+      assert.equal(s.runTiming.cooperativeReports, produced.cooperativeReports);
+      assert.equal(s.runTiming.stageSpans, produced.stageSpans);
+    }
+    changeResult = null;
   });
   await t.test('remount starts a fresh history while an old receipt is still outstanding', async () => {
     const history = s.allForegroundFrames;

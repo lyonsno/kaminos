@@ -161,25 +161,61 @@ function summarizeGaps(gaps) {
     over33_3: xs.filter(g => g > 33.3).length, over100: xs.filter(g => g > 100).length };
 }
 
+// The two-stream invocation name is reused between runs. Check the clocks
+// supplied by the producer before binding its exact return to this call.
+export function sf3dBackboneTimingError(identity, stageSpans, report, {excerpt = false} = {}) {
+  const spans = Array.isArray(stageSpans) ? stageSpans.filter(s => s?.name === 'two-stream-backbone') : [];
+  if (!report || spans.length !== 1 || !stageSpans.every(span =>
+      Number.isFinite(span?.start) && Number.isFinite(span.end) &&
+      identity.startedAtMs <= span.start && span.start <= span.end && span.end <= identity.finishedAtMs)) {
+    return 'missing backbone report or invalid stage spans';
+  }
+  const {startedAtMs, endedAtMs, submittedGpuDutyCount: n, adapterTelemetry: telemetry} = report;
+  // Standalone historical excerpts can omit fields. Their independent
+  // foreground records remain usable, but they never get a capture binding.
+  const agrees = (field, value) => report[field] === value || (excerpt && report[field] === undefined);
+  if (report.routeId !== identity.routeId || !report.invocationId ||
+      [report, spans[0]].some(row => ['runId', 'clock', 'timeOrigin'].some(k =>
+        row[k] !== undefined && row[k] !== identity[k])) ||
+      !Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs) ||
+      startedAtMs < spans[0].start || endedAtMs < startedAtMs || endedAtMs > spans[0].end ||
+      !agrees('durationMs', endedAtMs - startedAtMs)) return 'incompatible backbone clock';
+  if (report.status !== 'succeeded' || report.failure != null || !agrees('schedulingMode', 'cooperative') ||
+      !agrees('retention', 'uncapped') || report.completionPolicy !== 'strict-prefix' ||
+      !agrees('queueCompletionAuthority', 'per-gpu-duty-prefix-fence') ||
+      !Number.isSafeInteger(n) || n <= 0 || report.observedPrefixFenceCount !== n ||
+      !agrees('unfencedSubmittedGpuDutyCount', 0) || !agrees('inFlightGpuDutyCount', 0) ||
+      (!(excerpt && report.inFlightGpuDutyIds === undefined) &&
+        (!Array.isArray(report.inFlightGpuDutyIds) || report.inFlightGpuDutyIds.length)) ||
+      telemetry?.declaredDutyCount !== n || ![telemetry.stageDuties, telemetry.queueFences, telemetry.browserYields]
+        .every(rows => Array.isArray(rows) && rows.length === n)) return 'inconsistent backbone completion';
+  return null;
+}
+
 // Keep the producer's full records off the compact result used by existing
 // smokes. Flag an unusable join without suppressing the raw data or the GLB.
-function captureRunTiming(result, requestedRunId) {
+function captureRunTiming(result, requestedRunId, clock, callStartedAtMs, callFinishedAtMs) {
   const {runId, identity, stageSpans, cooperativeReports} = result;
-  const clock = state.foregroundClock;
+  const report = cooperativeReports?.['two-stream-backbone'];
   let error = null;
   if (runId !== requestedRunId || identity?.runId !== runId ||
       identity.routeId !== window.__compositionRoute.producer || identity.deviceTopology !== 'host-injected-device' ||
+      clock !== state.foregroundClock || clock?.clock !== 'performance.now' || clock.timeOrigin !== performance.timeOrigin ||
       identity.clock !== clock.clock || identity.timeOrigin !== clock.timeOrigin ||
-      !Number.isFinite(identity.startedAtMs) || !Number.isFinite(identity.finishedAtMs) ||
-      identity.startedAtMs < clock.connectedAtMs) {
+      !Number.isFinite(clock.timeOrigin) || !Number.isFinite(clock.connectedAtMs) || clock.connectedAtMs > callStartedAtMs ||
+      !Number.isFinite(callStartedAtMs) || !Number.isFinite(callFinishedAtMs) ||
+      !Number.isFinite(identity.startedAtMs) || !Number.isFinite(identity.finishedAtMs) || identity.durationMs <= 0 ||
+      identity.durationMs !== identity.finishedAtMs - identity.startedAtMs ||
+      identity.startedAtMs < callStartedAtMs || identity.finishedAtMs > callFinishedAtMs) {
     error = 'producer run, route or clock mismatch';
-  } else if (!Array.isArray(stageSpans) || !stageSpans.some(span => span?.name === 'two-stream-backbone') ||
-      !stageSpans.every(span => Number.isFinite(span?.start) && Number.isFinite(span.end) &&
-        identity.startedAtMs <= span.start && span.start <= span.end && span.end <= identity.finishedAtMs) ||
-      !cooperativeReports?.['two-stream-backbone']) {
-    error = 'missing backbone report or invalid stage spans';
+  } else {
+    error = sf3dBackboneTimingError(identity, stageSpans, report);
   }
-  return Object.freeze({runId, identity, stageSpans, cooperativeReports, error});
+  // This is a host observation. Leave the producer's own fields untouched.
+  const backboneClock = error ? null : Object.freeze({...clock, source: 'producer.run', runId: requestedRunId,
+    callStartedAtMs, callFinishedAtMs, routeId: report.routeId, invocationId: report.invocationId,
+    startedAtMs: report.startedAtMs, endedAtMs: report.endedAtMs});
+  return Object.freeze({runId, identity, stageSpans, cooperativeReports, backboneClock, error});
 }
 
 async function runSf3d(producer, image, host, prototype) {
@@ -201,6 +237,7 @@ async function runSf3d(producer, image, host, prototype) {
   hud('sf3d-progress').value = 0;
   const runId = `sf3d-live-flame-${Date.now()}`;
   state.activeRunId = runId;
+  const clock = state.foregroundClock;
   const t0 = performance.now();
   try {
     const result = await producer.run(image, {
@@ -213,8 +250,9 @@ async function runSf3d(producer, image, host, prototype) {
     });
     state.inferring = false;
     const flameAfter = prototype.debugState();
-    const wallMs = performance.now() - t0;
-    state.runTiming = captureRunTiming(result, runId);
+    const t1 = performance.now();
+    const wallMs = t1 - t0;
+    state.runTiming = captureRunTiming(result, runId, clock, t0, t1);
     const glbSha256 = await sha256Hex(result.glb);
     const canonical = glbSha256 === CANONICAL_DEMO_CHAIR_GLB_SHA256;
     const duties = ['dinov2-tokenizer', 'two-stream-backbone', 'post-processor', 'texture-bake']
