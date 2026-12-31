@@ -112,7 +112,7 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
    direction=heading([c*direction[0]-s*direction[1],s*direction[0]+c*direction[1]]);
    total+=travel*fraction;
    source?.accept(travel*fraction);
-   onStep?.({from,to:{position:[...position],direction:[...direction]},seconds:h});
+   onStep?.({from,to:{position:[...position],direction:[...direction],target:[...goal]},seconds:h});
   }
   intent=null;return read();
  }

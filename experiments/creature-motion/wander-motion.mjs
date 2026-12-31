@@ -160,7 +160,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
     if(!Array.isArray(journey)||!journey.length||journey.some((p,i)=>!Number.isFinite(p.seconds)||p.seconds<=0||i&&p.seconds<=journey[i-1].seconds||!Array.isArray(p.position)||p.position.length!==2||!p.position.every(Number.isFinite)||!Array.isArray(p.direction)||p.direction.length!==2||!p.direction.every(Number.isFinite)||Math.abs(Math.hypot(...p.direction)-1)>1e-8))throw Error('Grounded physical contact needs a complete accepted journey');
     const last=journey.at(-1);if(Math.hypot(...last.position.map((x,i)=>x-position[i]),...last.direction.map((x,i)=>x-direction[i]))>1e-8)throw Error('Accepted journey does not end at the physical pose');
     feet.restore(before.grounding);let from=prior,previousSeconds=0;
-    for(const point of journey){feet.advance(from,point,before.elapsed+(elapsed-before.elapsed)*point.seconds/last.seconds,point.seconds-previousSeconds);from=point;previousSeconds=point.seconds;}
+    for(const point of journey){feet.advance(from,{...point,target:proposed.target},before.elapsed+(elapsed-before.elapsed)*point.seconds/last.seconds,point.seconds-previousSeconds);from=point;previousSeconds=point.seconds;}
    }else if(changed)throw Error('Grounded physical contact requires accepted substeps');
    // Identity feedback preserves the already integrated curved journey.
   }
