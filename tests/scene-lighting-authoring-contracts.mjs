@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {createEnvironmentLoader} from '../src/scene-environment-loader.mjs';
 import {applySceneEnvironmentMap} from '../src/scene-environment-map.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 const {createSceneAppearanceResources}=await loadSceneAppearance();
 import {bindSceneExposureControls,createSceneEmissiveCamera} from '../src/scene-emissive-camera.mjs';
 import {createSceneDisplayGraph,prepareSceneEmissionSource} from '../src/scene-display-graph.mjs';
@@ -14,7 +15,7 @@ import {resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
 
 import {createSceneEnvironmentState,normalizeEnvironmentRecipe} from '../src/scene-environment-state.mjs';
 import {bindSceneEnvironmentControls,environmentLegacySettings} from '../src/scene-environment-controls.mjs';
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const displayOwnerSource=readFileSync(new URL('../src/scene-display-owner.mjs',import.meta.url),'utf8');
 const lightingGraphSource=readFileSync(new URL('../src/scene-lighting-graph.mjs',import.meta.url),'utf8');
 const between = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));

@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
+import {readPageSource} from './helpers/page-source.mjs';
 const root=new URL('../',import.meta.url);
-const html=await readFile(new URL('index.html',root),'utf8');
+const html=readPageSource();
 const map=JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
 const page=html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
 // Let the JS parser classify dependencies rather than matching import text.

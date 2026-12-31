@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const cockpit = readPageSource();
 
 assert.match(
   cockpit,

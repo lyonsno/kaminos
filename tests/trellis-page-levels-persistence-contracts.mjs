@@ -1,13 +1,14 @@
 // kaminos-test: node — GI proxy levels never cost the Generate result: once the hero mesh is stored, a levels
 // failure of any kind (runner module fails to load, worker fails, dispatch throws) becomes a levels report
 import test from 'node:test';import assert from 'node:assert/strict';
-import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
+import path from 'node:path';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createTrellisPageAuthoringGeneration} from '../src/authoring-trellis-page.mjs';
 import {createTrellisAuthoringPersistence} from '../src/authoring-trellis-persistence.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const html=readPageSource();
 const start=html.indexOf('const trellisPersistence='),end=html.indexOf('\n  // TRELLIS in this page',start);
 // The page function, with its dynamic import routed through an injected loader.
 const source=html.slice(start,end).replaceAll('await import(','await loadModule(');

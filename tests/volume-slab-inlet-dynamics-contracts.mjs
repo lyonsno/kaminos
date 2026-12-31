@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import * as core from '../src/volume-core.js';
 import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
 import { InletPerturbationField } from '../src/volume-inlet-perturbation.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const kernel = source.slice(source.indexOf('const WGSL = /* wgsl */`'));
 const main = kernel.slice(kernel.indexOf('\nfn cs(@builtin'), kernel.indexOf('\nfn ', kernel.indexOf('\nfn cs(@builtin') + 10));
 

@@ -2,9 +2,9 @@
 // Actual current-main mount callback; layout/guide constructors are fixtures.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 function fixture(){
  let mounted=null,tool=null,mode='authoring';const events=[];
  const document={querySelectorAll:()=>[{dataset:{tab:'assets'}},{dataset:{tab:'volume'}}]};

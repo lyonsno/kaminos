@@ -5,6 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import * as opticalNative from '../src/volume-optical-native.mjs';
 import {opticalSteppingConfig,resolveOpticalStepping,validateOpticalPreviewArm,installOpticalSteppingPreview} from '../src/volume-optical-native.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 test('main composition retains fresh burn and separates ray-noise binding from reactants', () => {
@@ -16,7 +17,7 @@ test('main composition retains fresh burn and separates ray-noise binding from r
   assert.doesNotMatch(core, /constants:\s*\{GRID:/);
 });
 test('one authored ray step survives the slider, gamut, route and GPU clamp', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   const input = html.match(/<input[^>]*id="volume-steps"[^>]*>/)[0];
   assert.equal(Number(input.match(/min="([^"]+)"/)[1]), 1, 'Ray Steps must admit one for preview');
   assert.match(html,/Math\.max\(1, Math\.min\(160, routeRaySteps\)\)/);

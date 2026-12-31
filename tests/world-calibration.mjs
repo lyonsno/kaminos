@@ -5,6 +5,7 @@ import {worldWindAcceleration} from '../src/volume-world-smoke.mjs';
 import {resolveImmersedSourceConfig,immersedSourceWeights,immersedBackWallCells,immersedSourceUniformValues} from '../src/volume-core.js';
 import {IMMERSED_COLLECTION_WGSL} from '../src/volume-immersed-source-collection-wgsl.mjs';
 import {resolveReactantCombustionConfig} from '../src/volume-reactant-combustion.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const reference={calibrationMode:'world',simulationWorldScale:2,calibrationMaterialCells:48,calibrationVelocityCells:24};
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 test('world wind is independent of Fine cell count and coverage at a fixed authored scale',()=>{
@@ -111,7 +112,7 @@ test('capture preserves the baseline and its reference survives subsequent detai
 });
 test('normal scene and basin settings retain all calibration references',()=>{
  const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  for(const id of ['volume-calibration-mode','volume-simulation-world-scale','volume-calibration-material-cells','volume-calibration-velocity-cells']){
   assert.ok(schema.controls.some(c=>c.key===id),`schema missing ${id}`);
   assert.ok(html.includes(`id="${id}"`),`DOM missing ${id}`);

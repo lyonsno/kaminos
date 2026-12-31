@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const source=html.slice(html.indexOf('function updateAutomaticFineCoverage('),html.indexOf('function readFineCoverageState('));
 function fixture({mode='fire',present=true,active=null}={}){
  const calls=[];const ctx={performance,readFineCoverageSettings:()=>({mode}),fineCoverageStatus:{},authoringBusy:false,sceneDocument:{state:()=>({})},scenePlacementTools:{edits:{state:()=>({active})}},flameDomainDraft:null,

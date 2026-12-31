@@ -1,11 +1,11 @@
 // kaminos-test: node
 import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
 import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
 import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
 import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import nodeVm from 'node:vm';
 import { volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
 const vm = {
@@ -19,7 +19,7 @@ const vm = {
 // press (begin validates the whole state). The page lists every invalid control
 // when it loads, using the same check the edit session runs, so the warning
 // fires exactly when edits would be refused.
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const grab = head => index.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
 const problemsSource = grab('function flameSettingsStateProblems(');
 const checkSource = grab('function checkFlameSettingsState(');

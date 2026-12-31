@@ -2,9 +2,9 @@
 import test from 'node:test';
 import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const page=readPageSource();
 const a=page.indexOf('    const localWaterActive = waterFeature.active;');
 const b=page.indexOf('  compositionHost = {',a);
 assert.ok(a>0&&b>a,'actual animation admission block');

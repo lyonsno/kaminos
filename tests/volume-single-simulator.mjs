@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { collectVolumeCockpitControlElements, VOLUME_COCKPIT_CONTROL_ROOT_IDS } from '../src/volume-cockpit-layout.mjs';
 import { DEFAULT_VOLUME_SCENE, normalizeVolumeScene, volumeSceneReceipt } from '../src/volume-scene-ontology.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 assert.equal(DEFAULT_VOLUME_SCENE, 'flame');
 for (const previous of ['tall_plume', 'compact_plume', 'canonical_plume', 'bonfire_plume']) {
@@ -44,7 +45,7 @@ for (const scenario of [...scenarios.COMPACT_MATRIX_SCENARIOS, ...scenarios.PERF
   assert.ok(!scenario.id.includes('bonfire'), 'retired-law scenario is not presented as an active comparison');
 }
 
-const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const setter = html.slice(html.indexOf('function setVolumeControlValue('), html.indexOf('function normalizeVolumeHexColor('));
 const select = { value: 'flame', dataset: {} };
 const context = { document: { getElementById: () => select }, normalizeVolumeScene };

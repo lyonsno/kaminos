@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const page=readPageSource();
 const body=readFileSync(new URL('../src/scene-burn-body.mjs',import.meta.url),'utf8');
 const a=body.indexOf('    // Detached fragments remain'),b=body.indexOf('    structure=createSceneBurnStructure',a);
 assert.ok(a>=0&&b>a);

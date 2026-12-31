@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const fluid = await import('../src/finger-fluid-webgpu-core.js');
 const {
@@ -24,7 +25,7 @@ const {
 } = fluid;
 
 const source = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
-const benchSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const benchSource = readPageSource();
 const witnessSource = readFileSync(new URL('../tools/finger-fluid-truth-witness.mjs', import.meta.url), 'utf8');
 
 assert.equal(

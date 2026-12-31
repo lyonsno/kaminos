@@ -23,11 +23,11 @@ import {createSceneLoadRequests} from '../../src/scene-load-generation.mjs';
 import {planSceneRestore} from '../../src/scene-persistence-core.js';
 import {compositionRestoreUrl,savedSceneLocation} from '../../src/scene-authoring.mjs';
 import {readOwnerExperimentAddress,sceneOwnerExperimentAddress} from '../../src/owner-experiment-entry.mjs';
-import {readFileSync} from 'node:fs';
 import {releasePreparedRoot} from '../../src/scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../../src/scene-lod-budget.mjs';
+import {readPageSource} from './page-source.mjs';
 
-const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+const page=readPageSource();
 const recordStart=page.indexOf('const sceneRecords = createSceneRecordOperations(');
 const recordEnd=page.indexOf('\n});',recordStart)+4;
 if(recordStart<0||recordEnd<recordStart)throw Error('Missing production scene-record installation');

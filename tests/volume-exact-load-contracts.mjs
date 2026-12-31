@@ -1,15 +1,15 @@
 import {volumeAperturePatternValue as sharedVolumeAperturePatternValue} from '../src/volume-runtime-control-values.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { volumeSettingsPresetAppliedDifferences, volumeSettingsPresetControlValuesEqual } from '../src/volume-settings-preset-contract.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // A saved basin loads with the values it was saved with, as far as the
 // renderer can draw them. The renderer clamps each control to its slider's
 // range, so a value outside it loads at the limit (the readback reports it);
 // an in-range value keeps its saved precision instead of snapping to the step
 // grid; a select takes any option it offers.
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const grab = head => index.match(new RegExp(`${head.replace(/[()]/g, '\\$&')}[^]*?\\n\\}`))?.[0];
 const setterSource = grab('function applyVolumeRangeSavedValue(');
 assert.ok(setterSource, 'a saved-value range setter exists');

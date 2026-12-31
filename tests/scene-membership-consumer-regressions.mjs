@@ -1,6 +1,5 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {createSceneMaterials} from '../src/scene-material-recipes.mjs';
@@ -17,8 +16,9 @@ import {checkedProceduralMesh, createProceduralMesh, PROCEDURAL_MESH_TYPE} from 
 import {isReloadableSceneObjectRecord} from '../src/scene-persistence-core.js';
 import {releasePreparedRoot} from '../src/scene-asset-preparation.mjs';
 import {releaseInitialBeautyLevels} from '../src/scene-lod-budget.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const disposeStart = html.indexOf('function disposeObjectTree(');
 const disposeEnd = html.indexOf('function shouldClearSceneForImport(', disposeStart);
 assert.ok(disposeStart >= 0 && disposeEnd > disposeStart, 'production object disposal must be extractable');

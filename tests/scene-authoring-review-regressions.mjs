@@ -1,11 +1,11 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { normalizeBurner } from '../src/annular-burner.mjs';
 import { volumeSettingsPresetControlValuesEqual } from '../src/volume-settings-preset-contract.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const between = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 let intensity = 1;
 const gainControl = { value: '0' };

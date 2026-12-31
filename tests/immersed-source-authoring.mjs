@@ -1,6 +1,7 @@
 // kaminos-test: node
 import {rayHistorySettings} from '../src/volume-history-allocation.mjs';
 import {WORLD_CALIBRATION_FIELDS,SIMULATION_LEVER_FIELDS,readWorldCalibrationControls as readCalibration,resolveWorldCalibration,resolveSimulationLevers} from '../src/volume-world-calibration.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 const readWorldCalibrationControls=controls=>readCalibration({...Object.fromEntries([...WORLD_CALIBRATION_FIELDS,...SIMULATION_LEVER_FIELDS].map(f=>[f.id,{value:f.value}])),...controls});
 import {GRID_TUNING_FIELDS} from '../src/volume-grid-tuning.mjs';
 import {readAdaptiveMaterialControls,ADAPTIVE_MATERIAL_FIELDS} from '../src/volume-adaptive-material-controls.mjs';
@@ -90,7 +91,7 @@ test('new source properties exclude old analytic knobs, while legacy source cont
 test('whole-settings check clamps apertures outside the scaled source contract and reports them', async () => {
   const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
   const {normalizeFlameEmitterPose,immersedControlsForFlamePose,immersedRadiusClamp}=await import('../src/scene-flame-emitter.mjs');
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const grab=name=>html.slice(html.indexOf(`function ${name}(`)).split('\n}')[0]+'\n}';
   let current;const controls={'volume-emitter-source-law':{tagName:'SELECT',options:[{value:'immersed-source'}]},'volume-immersed-radius':{tagName:'INPUT',type:'range',min:'.02',max:'.5'}};
   Object.assign(controls,Object.fromEntries(ADAPTIVE_MATERIAL_FIELDS.map(f=>[f.id,{tagName:'INPUT',type:f.type}])));

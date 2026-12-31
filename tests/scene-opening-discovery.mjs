@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chooseSavedSceneFromLibrary} from '../src/scene-library-client.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 test('Load mounts a cancellable chooser before discovery or document reads finish',async()=>{
  let mounted=false; const reads=[];
  const c={
@@ -35,7 +36,7 @@ test('cold catalogue publishes names before waiting for metadata; changed metada
 
 test('startup Scenes sidebar lists metadata without fetching all saved documents',async()=>{
  const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const source=html.slice(html.indexOf('let sceneBrowseGeneration ='),html.indexOf('async function grBrowseScratch()'));
  const reads=[]; const element={style:{},dataset:{},appendChild(){},append(){},innerHTML:''};
  const c={document:{getElementById:()=>element,createElement:()=>({...element})},sceneDocument:{state:()=>({})},escapeHtml:x=>x,

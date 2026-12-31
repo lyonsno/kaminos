@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {createSceneBurning} from '../src/scene-burning.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 test('LOD completion refreshes assets without replacing resident burn history', async () => {
-  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const page = readPageSource();
   const a = page.indexOf('const refreshSceneObjectsForLodSource ='), b = page.indexOf('\nwindow.__kaminosRefreshLodSource', a);
   assert.ok(a >= 0 && b > a);
   const source = 'a'.repeat(64), object = {}, entry = {id: 'burning', object, burnable: {enabled: true}};

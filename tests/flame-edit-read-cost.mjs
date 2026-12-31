@@ -3,12 +3,12 @@ import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {volumeSettingsPresetControlValuesEqual} from '../src/volume-settings-preset-contract.mjs';
 import {flamePresetForLocalControls} from '../src/flame-authoring.mjs';
 import {flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
 import {DEFAULT_VOLUME_SCENE} from '../src/volume-scene-ontology.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const values={domControls:{a:{value:1}},rendererControls:{},presentationControls:{}};
 function context(){return sceneContext({structuredClone,DEFAULT_VOLUME_SCENE,document:{getElementById:()=>({dataset:{}})},activeVolumeSettingsPresetReceipt:{label:'Accepted',preset:structuredClone(values)},readVolumeSettingsValues:()=>structuredClone(values),volumeSettingsPresetControlValuesEqual,flamePresetForLocalControls,flamePoseToDomain,flameDomainTranslation:[0,0,0],flameDomainScale:1,buildVolumeSettingsPreset(){throw Error('capture URL constructed during live authoring read');},flameEmitterPose:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}});}
 test('inspector modified state compares current values without building a capture route',()=>{

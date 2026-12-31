@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {lightingDirections} from '../src/scene-volume-gather.mjs';
 import {progressiveSourcePoint} from '../src/scene-source-aware.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const select=html.match(/<select id="rendering-angular-samples">([\s\S]*?)<\/select>/);
 assert(select,'live direction selector must exist');
 const options=[...select[1].matchAll(/<option([^>]*)>(\d+)<\/option>/g)].map(m=>({value:Number(m[2]),selected:/\bselected\b/.test(m[1])}));

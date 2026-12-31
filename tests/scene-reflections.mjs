@@ -8,6 +8,7 @@ import {createViewProjection} from '../src/view-projection.mjs';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {readPageSource} from './helpers/page-source.mjs';
 test('reflection requests retain caller budgets and reject unrepresentable values',()=>{
  const s=resolveReflectionSettings({enabled:true,steps:4096,resolutionScale:.75,maxDistance:120});
  assert.equal(s.steps,4096);assert.equal(s.resolutionScale,.75);assert.equal(s.maxDistance,120);
@@ -82,7 +83,7 @@ test('glossy capture admission rejects repeated reflection and pyramid frames',a
 
 test('the document reflection writer synchronizes initialized controls without adding history',async()=>{
  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
- const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const source=readPageSource();
  const a=source.indexOf('  restoreSceneReflectionSettings='),b=source.indexOf('\n',a);
  let runtime={enabled:false,resolutionScale:.5,steps:64},display={...runtime},writes=0;
  let resetReason;const context={writeReflections:value=>{runtime={...runtime,...value};writes++;},reflectionControls:{sync:()=>{display={...runtime};}},sceneGI:{reflections:{reset:reason=>{resetReason=reason;}}}};
@@ -104,7 +105,7 @@ test('crossing refinement is a distinct saved budget, with zero allowed and call
 });
 
 test('legacy scene restoration uses the renderer-owned writer without leaking its scope',()=>{
- const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const source=readPageSource();
  const writerStart=source.indexOf('  restoreSceneReflectionSettings='),writerEnd=source.indexOf('\n',writerStart);
  const callerStart=source.indexOf('  restoreSceneReflectionSettings(restorePlan.reflections);'),callerEnd=source.indexOf('  if (data.postprocessing)',callerStart);
  assert.ok(writerStart>=0&&writerEnd>writerStart&&callerStart>=0&&callerEnd>callerStart);

@@ -7,8 +7,9 @@ import {defaultLocalLiquidSetup, normalizeLocalLiquidSetup} from '../src/local-l
 import {buildSceneDocument, planSceneRestore} from '../src/scene-persistence-core.js';
 import {loadFingerFluidRuntime} from '../src/finger-fluid-feature.mjs';
 import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 async function harness() {
   const start=html.indexOf('async function applyLocalLiquidPerformance(values) {');
   const end=html.indexOf('\nfunction refreshLocalLiquidPerformance',start);

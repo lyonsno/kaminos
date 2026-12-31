@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {sharedDeviceHostRequirements} from '../src/authoring-image-generation.mjs';
 import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
 import {createSceneRenderObjects} from '../src/scene-render-bootstrap.mjs';
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source = readPageSource();
 const start = source.indexOf('async function initScene()');
 const setupEnd = source.indexOf('  if (samHostConfig?.mounted) {', start);
 assert.ok(start >= 0 && setupEnd > start, 'host bootstrap through shared-device acquisition is present');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostSurfaceCorePath = join(root, 'src/host-surface-core.js');
@@ -16,7 +17,7 @@ assert.ok(existsSync(lermsHostCorePath), 'LERMS moving timeline host adapter exi
 assert.ok(existsSync(indexPath), 'Kaminos app shell exists');
 
 const hostSurfaceWitnessSource = readFileSync(hostSurfaceWitnessPath, 'utf8');
-const indexSource = readFileSync(indexPath, 'utf8');
+const indexSource = readPageSource();
 
 assert.match(hostSurfaceWitnessSource, /kaminosHostSurfaceDebugState/, 'generic witness reads host-surface debug state');
 assert.match(hostSurfaceWitnessSource, /--expected-host-id/, 'generic witness can assert host adapter identity');

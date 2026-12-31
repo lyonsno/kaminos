@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as core from '../src/volume-core.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Converged pressure solver: an opt-in red-black SOR projection that replaces the
 // legacy 1-3 pass damped Jacobi with material-weighted partial projection. These
@@ -13,7 +14,7 @@ import * as core from '../src/volume-core.js';
 // converged solve preserves the operator's basin is a live comparison.
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {

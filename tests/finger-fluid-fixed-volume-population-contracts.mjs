@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   createFingerFluidTruthScenePopulation,
   measureFingerFluidRepresentedVolume,
@@ -53,7 +54,7 @@ assert.throws(
 );
 
 const root = new URL('..', import.meta.url).pathname;
-const indexSource = readFileSync(join(root, 'index.html'), 'utf8');
+const indexSource = readPageSource();
 const solverSource = readFileSync(join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 assert.match(indexSource, /finger_fluid_fixed_volume_reference_count/,
   'the live bench route exposes the fixed-volume comparison reference');

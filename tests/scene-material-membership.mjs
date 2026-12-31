@@ -1,7 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {sceneContext} from './helpers/scene-context.mjs';
@@ -11,7 +10,8 @@ import {createSceneMembershipOperations} from '../src/scene-membership-operation
 import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {normalizeFlameDomainTranslation,normalizeFlameDomainScale} from '../src/scene-flame-emitter.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource(),pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 test('production batch removal and source reconstruction restore the recipe and rendered material',async()=>{
  const state=createWorkingScene(),scene=new THREE.Scene(),edits=createSceneEdits({read:()=>null,write(){}});
  const serialize=entry=>({id:entry.id,type:entry.type,label:entry.label,source:entry.source,transform:pose,burnable:entry.burnable});

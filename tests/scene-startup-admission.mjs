@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {fireAtBoot} from '../src/fire-boot.mjs';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
-const html=readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource({file:process.env.KAMINOS_STARTUP_TEST_INDEX||undefined});
 const start=html.indexOf('  const startupSceneRedirect =');
 const admissionEnd=html.indexOf('let startupSceneAdmitted',start);
 const volumeStart=html.indexOf('  const volumeLoaded =',admissionEnd);

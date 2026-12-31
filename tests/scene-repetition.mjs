@@ -6,6 +6,7 @@ import {checkedRepetition,repetitionMatrices,createRepetitionView,withoutRepetit
 import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
 import {createSceneColliderCollection} from '../src/scene-collider.mjs';
 import {collectStaticSceneGeometry} from '../src/scene-light-geometry.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const pose=(position=[0,0,0],rotation=[0,0,0],scale=[1,1,1])=>({position,rotation,scale});
 const config=(patch={})=>({schema:'kaminos.repetition.v1',mode:'circle',count:6,axis:'y',angle:360,step:[1,0,0],space:'world',center:[0,0,0],mirror:[false,false,false],...patch});
 const point=(m,p)=>new T.Vector3(...p).applyMatrix4(m).toArray();
@@ -71,9 +72,9 @@ test('mirrored analytic water support preserves the reflected surface and repeat
  const reflected=mesh();reflected.scale.set(-1,1,1);const collider=sceneLiquidCollider({...record,object:reflected});assert.ok(sceneLiquidDistance(collider,[0,0,0]).distance>=0);assert.ok(sceneLiquidDistance(collider,[0,-.7,0]).distance<0);
 });
 
-import fs from 'node:fs';import vm from 'node:vm';import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import vm from 'node:vm';import {createSceneEdits} from '../src/scene-edit-session.mjs';
 test('an absent repetition begins, previews, cancels and undoes through the real edit ledger',()=>{
- const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),start=html.indexOf('function ensureRepetitionTarget('),end=html.indexOf('\nfunction ',start+1),source=html.slice(start,end);
+ const html=readPageSource(),start=html.indexOf('function ensureRepetitionTarget('),end=html.indexOf('\nfunction ',start+1),source=html.slice(start,end);
  let settings=null;const record={id:'source'},edits=createSceneEdits({read(){throw Error('unexpected pose read');},write(){throw Error('unexpected pose write');}}),context={repetitionOwner:()=>({id:'source',record}),polyEdit:null,repetitionEditTargets:new Set(),scenePlacementTools:{edits},checkedRepetition,writeSceneRepetition:(id,value)=>{settings=value;record.repetition=value;}};vm.createContext(context);vm.runInContext(source,context);
  const id=context.ensureRepetitionTarget('source');edits.begin(id,'Array');edits.preview({settings:config()});assert.equal(settings.count,6);edits.cancel();assert.equal(settings,null);edits.apply(id,{settings:config()});assert.equal(settings.count,6);edits.apply(id,{settings:null});assert.equal(settings,null);edits.undo();assert.equal(settings.count,6);edits.undo();assert.equal(settings,null);
 });

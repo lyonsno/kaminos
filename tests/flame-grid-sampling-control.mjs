@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const body=html.slice(html.indexOf('function installAuthoringParameterEditing()'));
 const source=body.slice(body.indexOf('const check=state=>{'),body.indexOf('const id=`@parameter:'));
 // Exercise the actual authoring parameter admission function. The runtime owns

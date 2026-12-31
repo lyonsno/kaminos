@@ -1,11 +1,11 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createRuntimeConfigLoader} from '../src/runtime-config-once.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const host=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const host=readPageSource();
 for(const name of ['src/volume-core.js','src/volume-emitter-runtime.mjs','src/volume-emitter-basis.mjs']){
  test(`host and feature imports share the ${name} module instance`,async()=>{
   // Resolve the real host specifier, then let the module loader determine

@@ -7,7 +7,8 @@ import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 import {resolveBoundaryFieldExecutionPlan} from '../src/volume-core.js';
 import {OPTICAL_STEPPING_WGSL} from '../src/volume-optical-native.mjs';
 import {RAY_START_WGSL} from '../src/volume-ray-start.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 test('Quality offers saved animation and flame guidance, preserving older basins',()=>{
  const fields=FLAME_PROPERTY_GROUPS.find(g=>g.name==='Ray marching').fields;
  const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));

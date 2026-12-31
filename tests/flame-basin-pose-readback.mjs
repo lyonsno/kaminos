@@ -5,8 +5,9 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {DEFAULT_VOLUME_SCENE} from '../src/volume-scene-ontology.mjs';
 import {flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds} from '../src/scene-flame-emitter.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const observed=JSON.parse(readFileSync(new URL('./fixtures/immersed-basin-pose-readback.json',import.meta.url)));
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const start=html.indexOf('function flameSettingsState(');
 const code=html.slice(start,html.indexOf('\n}\n',start)+3);
 

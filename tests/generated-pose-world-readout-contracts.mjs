@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   buildGeneratedPoseTemporalBehaviorState,
@@ -12,7 +13,6 @@ import {
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 const registry = normalizeGeneratedPoseTemporalRegistry(JSON.parse(readFileSync(registryPath, 'utf8')));
@@ -31,7 +31,7 @@ for (const t of [0.1, 1.2, 2.4, 4.8]) {
   assert.notEqual(state.state, 'wandering', `cautious-sneak must not fall back to wandering at ${t}s`);
 }
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 assert.match(index, /createWorldSpaceBehaviorReadout/, 'browser creates a world-space behavior readout visual');
 assert.match(index, /generated-pose-temporal-behavior-ground-ring/, 'readout includes a named ground ring');
 assert.match(index, /generated-pose-temporal-behavior-ground-label/, 'readout includes a named ground label');

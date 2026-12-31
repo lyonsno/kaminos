@@ -1,6 +1,7 @@
 // kaminos-test: node — who supplies frames to model runs (index.html frameOwner): the fire volume only while it renders
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const a=html.indexOf('  const frameOwner=()=>{');const b=html.indexOf('  window.kaminosAppFrameSource=',a);
 assert.ok(a>0&&b>a,'the page frame owner must be present');
 function page(volumePrototype){

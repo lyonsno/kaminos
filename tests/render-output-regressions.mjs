@@ -3,6 +3,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {r
 import {installRenderOutput} from '../src/render-output-ui.mjs';
 import {captureStill} from '../src/render-output.mjs';
 import SceneGIHistory from '../src/scene-gi-history.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const source=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 function heldFixture(){
  const at=source.indexOf('    async holdPresentationForStill('),end=source.indexOf('    setCapturePaused(',at);
@@ -67,7 +68,7 @@ for(const outcome of ['success','failure','cancel'])test(`host-composed still ke
 // Execute the actual page output owner: it must request the composed frame
 // during GI refinement and never overlay the stale private flame canvas.
 for(const asynchronous of [false,true])test(`page still output captures presented host pixels after ${asynchronous?'asynchronous refinement':'responsive history'}`,async()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const start=html.indexOf('  const renderOutput=captureStill('),end=html.indexOf('  const viewportRecording=',start);
  const f=heldFixture(),released=[];let ratio=2,frames=0,canvasCurrent=false;
  const history=Object.assign(Object.create(SceneGIHistory.prototype),{refine:asynchronous,converged:false,checkFailure:null,pendingFrames:2});

@@ -1,8 +1,9 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
-import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';import {checkedObjectCollision,canCollideWithFire} from '../src/scene-collider.mjs';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 const grab=name=>{const at=source.indexOf(`function ${name}(`);return source.slice(at,source.indexOf('\n}',at)+2);};
 test('the actual collision history target admits a first edit from absent membership and restores it on undo',()=>{
  const entry={id:'baffle',type:'procedural-mesh',collision:null,object:{userData:{kaminosSceneObject:{}}}},edits=createSceneEdits({read(){},write(){}});

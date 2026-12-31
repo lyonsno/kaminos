@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 const start=source.indexOf('async function collectSceneComposition()');
 const collect=source.slice(start,source.indexOf('async function withAuthoringAction(',start));
 let phase='failed',checkpoints=0;

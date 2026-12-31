@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import * as volumeCore from '../src/volume-core.js';
 import * as emitterBasis from '../src/volume-emitter-basis.mjs';
@@ -7,7 +8,7 @@ import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.m
 
 const root = new URL('../', import.meta.url);
 const coreSource = readFileSync(new URL('src/volume-core.js', root), 'utf8');
-const cockpitSource = readFileSync(new URL('index.html', root), 'utf8');
+const cockpitSource = readPageSource();
 const settingsSchema = JSON.parse(readFileSync(new URL('schemas/volume-settings-preset-schema-v2.json', root), 'utf8'));
 const injectionShader = coreSource.match(
   /const ANALYTIC_EMITTER_INJECTION_WGSL = \/\* wgsl \*\/[\s\S]*?\n`;/,

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 
 test('the viewport Add menu exposes the live water-emitter scene action and Blender shortcut', () => {
   assert.match(html, /id="scene-add-menu"/);

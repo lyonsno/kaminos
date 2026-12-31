@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // The finger-fluid -> Pyro liquid-contact route hands the volume a descriptor
 // on the fluid solver's own GPUDevice, and the prototype refuses descriptors
 // from any other configured shared device. The host's kiln shared device must
 // therefore not be seated on the volume for that route. This evaluates the
 // real index.html wiring and the real prototype (stubbed DOM, no GPU).
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const routeStart = html.indexOf('function createPageVolumePrototype()');
 const constructAt = html.indexOf('volumePrototype = createKaminosVolumePrototype({', routeStart);
 assert.ok(routeStart >= 0 && constructAt > routeStart, 'volume route constructs the prototype');

@@ -7,7 +7,8 @@ import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {checkedSceneLightRecord} from '../src/scene-spot-light.mjs';
 import {sceneContext,composePageDocumentSession} from './helpers/scene-context.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 function context(){
  const c=sceneContext({FineCoverageController,fineCoverageController:null,fineCoverageStatus:null,THREE,checkedSceneLightRecord,scene:new THREE.Scene(),rimLight:new THREE.SpotLight(),RIM_LIGHT_ID:'@rim-light',viewportHelpersVisible:true,window:{},
   applySceneObjectTransformState(object,pose){object.position.fromArray(pose.position);object.rotation.set(...pose.rotation);object.scale.fromArray(pose.scale);}});

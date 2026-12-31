@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   buildGeneratedPoseTemporalHarness,
@@ -10,7 +11,6 @@ import {
 
 const root = new URL('..', import.meta.url).pathname;
 const registryPath = join(root, 'fixtures/generated-pose-temporal/kimodo-matrix.v0.json');
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 assert.ok(existsSync(registryPath), 'Kaminos must ship a generated-pose temporal clip registry fixture');
@@ -47,7 +47,7 @@ assert.equal(harness.registrySource, 'fixtures/generated-pose-temporal/kimodo-ma
 assert.match(harness.sourceRoute, /01_a_person_sneaks_forward_very_cautiously_crouching_\.npz/);
 assert.notEqual(harness.sourceRoute, bow.sourceRoute, 'harness must consume the selected clip rather than falling back to bow');
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 assert.match(index, /kaminos_generated_pose_temporal_clip/, 'browser route accepts a generated-pose temporal clip id');
 assert.match(index, /loadGeneratedPoseTemporalRegistry/, 'browser loads the temporal clip registry seam');
 assert.match(index, /generatedPoseTemporalClipById/, 'browser selects temporal clip by source-preserving id');

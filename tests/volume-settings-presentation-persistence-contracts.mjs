@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   buildVolumeSettingsPresetTarget,
   buildVolumeSettingsPresetVisualTarget,
@@ -12,7 +13,7 @@ import {
 
 const root = join(import.meta.dirname, '..');
 const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const witness = readFileSync(join(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
 const loader = readFileSync(join(root, 'pages/volume-settings-preset.html'), 'utf8');
 

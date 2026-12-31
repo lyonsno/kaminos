@@ -8,6 +8,7 @@ import {flameSourceInputs} from '../src/scene-fire-domain.mjs';
 import {visibleSceneIntersections} from '../src/scene-visible-picking.mjs';
 import {styleHelperLines} from '../src/scene-helper-lines.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const pose={position:[0,-.5,0],rotation:[0,0,0],scale:[.2,.2,.2]};
 test('zero authored radius remains zero and stops supply; positive scaling has no upper cap',()=>{
  assert.deepEqual(immersedRadiusBounds(pose),{min:0,max:null});
@@ -43,9 +44,8 @@ test('hidden simulation cancels pending activation and showing reuses its runtim
  visible=true;const resumed=sync();resolveBoot();await resumed;assert.equal(active,true);assert.equal(calls.length,4);
 });
 
-import fs from 'node:fs';
 import vm from 'node:vm';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
 test('continuous water runtime receives visible sources without deleting hidden document objects',()=>{
  const objects=['a','b'].map(id=>({id,type:'local-liquid-emitter',object:{},localLiquidEmitter:{rate:10}}));

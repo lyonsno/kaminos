@@ -1,6 +1,5 @@
 import test from 'node:test';
 import {bindSceneHierarchyRows} from '../src/scene-hierarchy-interaction.mjs';
-import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createLightingPreparation} from '../src/scene-lighting-compile.mjs';
@@ -9,6 +8,7 @@ import assert from 'node:assert/strict';
 import {PerspectiveCamera,OrthographicCamera,EventDispatcher} from '../lib/three.core.js';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as placementTools from '../src/scene-placement-tools.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 class Element extends EventTarget {
  constructor(){super();this.style={};this.dataset={};this.captures=new Set();this.clientWidth=800;this.clientHeight=600;}
@@ -363,7 +363,7 @@ function lightingFixture(){
  const gate=Promise.withResolvers(),entered=Promise.withResolvers();
  const prepare=()=>{entered.resolve();return gate.promise;};
  const lighting=createLightingPreparation({hold(){},compile:prepare,liveCompile:prepare});
- const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const page=readPageSource();
  const scope={workingScene,sceneLightingPreparation:lighting,authoringBusy:false,
   sceneDocument:{state:()=>({})},sceneMembershipTargetId:membershipEditTargetId,window:{}};
  const part=(start,end)=>page.slice(page.indexOf(start),page.indexOf(end,page.indexOf(start)));

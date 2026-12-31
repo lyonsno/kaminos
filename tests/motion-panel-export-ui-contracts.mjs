@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 
 assert.match(index, /id="motion-panel-export-view"/, 'motion panel exposes a current-view export button');
 assert.match(index, /id="motion-panel-export-resolution"/, 'motion panel exposes an export resolution selector');

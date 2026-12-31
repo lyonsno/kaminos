@@ -2,6 +2,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Emitter rewrite, slice 1 (flame-doctor, 2026-09-28): the source law
 // `inflow-boundary`. The emitter stops being an interior push: its footprint
@@ -15,7 +16,7 @@ const core = await import('../src/volume-core.js');
 const basis = await import('../src/volume-emitter-basis.mjs');
 const runtime = await import('../src/volume-emitter-runtime.mjs');
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {

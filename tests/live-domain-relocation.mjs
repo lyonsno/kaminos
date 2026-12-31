@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 import {resolveWorldCalibration} from '../src/volume-world-calibration.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const source = fs.readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 const method = source.match(/    relocateOrdinaryDomain\([\s\S]*?\n    },/)[0].replace(/,$/, '');
@@ -32,7 +33,7 @@ context.followingDomain = {};
 assert.throws(() => runtime.relocateOrdinaryDomain([0, 0, 0]), /following/);
 console.log('Live domain edits retain allocation and coalesce from the applied pose');
 
-const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const preview = html.match(/function writeFlameDomainPreview\(value\) \{[\s\S]*?\n\}/)[0];
 let moves = 0, sources = 0;
 const ui = {flameDomainDraft: null, checkedFlameDomainPose: x => x, refreshFlameDomainPreview() {},

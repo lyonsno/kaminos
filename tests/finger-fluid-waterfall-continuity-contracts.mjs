@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'src/finger-fluid-webgpu-core.js');
 const coreSource = readFileSync(corePath, 'utf8');
 const witnessSource = readFileSync(join(root, 'tools/finger-fluid-bench-witness.mjs'), 'utf8');
-const indexSource = readFileSync(join(root, 'index.html'), 'utf8');
+const indexSource = readPageSource();
 const core = await import(corePath);
 
 assert.equal(core.KAMINOS_FINGER_FLUID_DEFAULT_PARTICLE_COUNT, 49_152);

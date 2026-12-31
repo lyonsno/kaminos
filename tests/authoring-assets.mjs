@@ -3,6 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {createAuthoringAssets,assetSource} from '../src/authoring-assets.mjs';
 import {createAuthoringGeneration} from '../src/authoring-generation.mjs';
 import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 test('held catalog selections retain their identity but cannot load, prepare or generate',async()=>{
  let calls=0;const c=createAuthoringAssets({request:async()=>({schema:'kaminos.authoring-assets.v1',collection:'greenroom',entries:[]}),addMesh:async()=>calls++,prepareImage:async()=>calls++,generator:()=>({preparesInput:true,read:()=>({status:'idle'}),run:async()=>calls++})});
@@ -63,7 +64,7 @@ test('stored fitted surface fields appear and add through their exact native sou
 // working-scene generation and membership as ordinary mesh arrivals.
 test('page surface arrival uses current scene generation and rolls back failed insertion',async()=>{
  const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const begin=html.indexOf('addMesh:async entry=>{'),end=html.indexOf('      if(entry.file)',begin);
  const code='('+html.slice(begin,end).replace('addMesh:','')+'})';
  let disposed=0,recorded=0,pending;

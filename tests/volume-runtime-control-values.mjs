@@ -1,5 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+import {readPageSource} from './helpers/page-source.mjs';
 const path=new URL('../src/volume-runtime-control-values.mjs',import.meta.url);
 const api=await import(path).catch(e=>{if(e.code!=='ERR_MODULE_NOT_FOUND'||e.url!==path.href)throw e;return {};});
 const fixtures=JSON.parse(fs.readFileSync(new URL('./fixtures/volume-runtime-controls/page-b99.json',import.meta.url),'utf8'));
@@ -27,7 +28,7 @@ for(const fixture of fixtures)test(`plain saved descriptors preserve surviving b
 });
 
 test('the actual page wrapper consumes the shared mapper and preserves pending grid dimensions',async()=>{
- const vm=await import('node:vm');const page=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const vm=await import('node:vm');const page=readPageSource();
  const start=page.indexOf('function readVolumeControls('),end=page.indexOf('\n}',start)+2;
  const f=fixtures[0],document={getElementById:id=>f.controls[id]},context={routedVolumePressureIterations:undefined,...f.route,document,window:{location:{search:f.params}},URLSearchParams,
   volumeAperturePatternValue:control=>api.volumeAperturePatternValue({value:control.value,requestedValue:control.dataset.volumeRetiredPatternRequest}),viewportDisplay:{quality:'full'},readVolumeRuntimeControlValues:api.readVolumeRuntimeControlValues,

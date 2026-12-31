@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const benchCorePath = join(root, 'src/finger-fluid-bench-core.js');
@@ -28,7 +29,7 @@ const benchCoreSource = readFileSync(benchCorePath, 'utf8');
 const webgpuCoreSource = readFileSync(webgpuCorePath, 'utf8');
 const benchWitnessSource = readFileSync(benchWitnessPath, 'utf8');
 const truthWitnessSource = readFileSync(truthWitnessPath, 'utf8');
-const indexSource = readFileSync(indexPath, 'utf8');
+const indexSource = readPageSource();
 const computeDensityLambdaSource = webgpuCoreSource.match(
   /fn compute_density_lambda[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn solve_position_delta)/,
 )?.[0] ?? '';

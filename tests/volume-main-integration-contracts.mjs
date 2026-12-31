@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { RAY_START_WGSL } from '../src/volume-ray-start.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const cockpit = readPageSource();
 const initialTabActivation = cockpit.indexOf("if (isKaminosVolumeSmokeRoute(initialViewerParams)) setActiveTab('volume');");
 assert.ok(initialTabActivation >= 0, 'volume routes select the volume tab at startup');
 for (const declaration of ['let fingerFluidBenchRunning = false;', 'let fingerFluidBenchAnimationFrame = null;']) {

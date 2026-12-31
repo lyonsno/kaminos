@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const lighting = readFileSync(join(root, 'src/scene-lighting-graph.mjs'), 'utf8');
 const persistence = readFileSync(join(root, 'src/scene-persistence-core.js'), 'utf8');
 

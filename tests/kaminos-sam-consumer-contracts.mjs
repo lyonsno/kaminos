@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
 import { persistSamCaptureObservation } from '../tools/sam-image-witness-report.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const witness = new URL('../tools/sam-image-witness.mjs', import.meta.url);
 assert.ok(existsSync(witness), 'the actual Kaminos consumer needs a rerunnable image-to-export witness');
@@ -100,7 +101,7 @@ staleFrame.result = { sceneFrameCount: 7, sceneFrameCountBefore: 7, sceneFrameCo
   sceneDrawn: true, sceneAuthority: 'three-render-returned-inside-service-not-presentation' };
 assert.throws(() => consumer.validateSamApplicationFrame(staleFrame), /draw|count/,
   'an already-positive cumulative count without a new draw cannot close the unload gate');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const {createSceneFrameRuntime}=await import('../src/scene-frame-runtime.mjs');
 const frameStart=html.indexOf('  const sceneFrameRuntime=createSceneFrameRuntime(');
 const frameEnd=html.indexOf('  let sceneFrameCount',frameStart);

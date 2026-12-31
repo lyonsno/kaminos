@@ -6,7 +6,8 @@ import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
 import {normalizeFlameEmitterPose,flamePoseToDomain} from '../src/scene-flame-emitter.mjs';
 import {flameSourceInputs,fireControlOwner} from '../src/scene-fire-domain.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const fn=name=>{const a=html.indexOf(`function ${name}(`);if(name==='primaryAuthoredFlameSource'||name==='writeSelectionMembership')return html.slice(a).split('\n')[0];if(name==='applyVolumeEmitterFamilyRuntimeToCockpit')return html.slice(a,html.indexOf('  applyFlameEmitterPose =',a));return html.slice(a,html.indexOf('\n}',a)+2);};
 test('selected radius bounds follow scale without changing the shared cockpit range',()=>{
  const text=fs.readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8'),a=text.indexOf('      function syncField('),code=text.slice(a,text.indexOf('\n      }',a)+8);

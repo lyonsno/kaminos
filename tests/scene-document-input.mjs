@@ -1,12 +1,12 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createSceneDocumentSession} from '../src/scene-document-session.mjs';
 import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {planSceneRestore} from '../src/scene-persistence-core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 const document=()=>({version:8,objects:[{id:'mesh',type:'pbr',source:'demos/cube.glb',transform:{position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]}}]});
 function fixture(){
  const applied=[],requests=createSceneLoadRequests();let plans=0;
@@ -45,7 +45,7 @@ test('a superseded parsed read cannot certify, apply or bind its document',async
 });
 
 test('the production startup-to-document adapter parses saved bytes once while keeping fresh planning',async()=>{
- const page=readFileSync(new URL('../index.html',import.meta.url),'utf8'),f=fixture(),text=JSON.stringify(document());
+ const page=readPageSource(),f=fixture(),text=JSON.stringify(document());
  const section=(start,end)=>{const a=page.indexOf(start),b=page.indexOf(end,a);assert.ok(a>=0&&b>a,start);return page.slice(a,b);};
  const admission=section('  const startupSceneData = startupSceneText.then(', 'let startupSceneAdmitted');
  const restore=section('  const startupSceneRestore = startupSceneAdmission.then(', '  startupSceneRestore.then(');

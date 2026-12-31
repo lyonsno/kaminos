@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const witness = readFileSync(join(root, 'tools/motion-witness.mjs'), 'utf8');
 
 assert.match(index, /kaminos_motion_tracks/, 'URL route can enable the motion-track harness');

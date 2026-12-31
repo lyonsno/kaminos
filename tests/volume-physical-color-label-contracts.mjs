@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { syncVolumeCockpitModeAvailability } from '../src/volume-cockpit-layout.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 // The physical mode and material law selects were retired with the legacy
 // material laws (2026-10-18): emissive transport under the Physics law is the
 // only route, so the composed label is the thermal-strength label alone.
-const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const page = readPageSource();
 const generic = page.slice(page.indexOf('function syncReactionFrontExtractorLabels('), page.indexOf('\nfunction applyCanonicalVolumeMacroPreset('));
 const updateStart = page.indexOf("  document.getElementById('volume-physical-thermal-label')");
 const updateEnd = page.indexOf('  syncReactionFrontExtractorLabels(c);\n', updateStart);

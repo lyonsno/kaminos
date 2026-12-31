@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from '../lib/three.core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 
 // Exercise the actual OrbitControls configuration; the adapter owns Blender mouse navigation.
 test('viewport reserves LMB for selection and leaves navigation buttons to the modal adapter', () => {
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const block=source.slice(source.indexOf('  controls.enableDamping ='),source.indexOf('  pmremGenerator =',source.indexOf('  controls.enableDamping =')));
   const controls={target:new THREE.Vector3()};
   Function('controls','THREE','camera',block)(controls,THREE,new THREE.PerspectiveCamera(40,1,.01,100));
@@ -49,7 +50,7 @@ test('depth samples unselected transformed visible triangles; empty space retain
  adoptNavigationDepth(c,target,miss.point);near(target,new THREE.Vector3(0,0,5));
 });
 test('ground is visible but cannot set authored-mesh navigation depth',()=>{
- const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const source=readPageSource();
  const roots=source.slice(source.indexOf('    roots: () => interactiveSceneRoots([...workingScene.objects.filter('),source.indexOf('    occluders:',source.indexOf('    roots: () => interactiveSceneRoots([...workingScene.objects.filter(')));
  assert.ok(roots.includes("workingScene.objects.filter(entry => isSceneItemVisible(entry.id) && entry.type !== 'splat' && entry.type!=='light' && entry.type!==CAMERA_TYPE)"));
  assert.ok(!roots.includes('groundPlane'),'ground belongs in the rendered scene, not the navigation depth candidates');
@@ -379,7 +380,7 @@ test('top and bottom orbit continue across each pole through the effective contr
 });
 
 test('actual scene camera fields retain expanded clipping and orientation through a fresh camera',()=>{
- const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const source=readPageSource();
  const build=source.indexOf('function buildSceneData('),start=source.indexOf('    camera:',build),end=source.indexOf('    environment:',start);
  const cameraFields=source.slice(start,end);
  const restore=source.slice(source.indexOf('  // Apply camera\n'),source.indexOf('  // Apply material state\n'));

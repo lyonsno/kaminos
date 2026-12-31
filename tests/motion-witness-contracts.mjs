@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must provide a reusable motion-agency witness');
@@ -18,7 +18,7 @@ assert.match(witness, /writeRgbaPng/, 'motion witness can write deterministic fi
 assert.match(witness, /Page\.captureScreenshot/, 'motion witness captures a browser screenshot');
 assert.match(witness, /catch \(error\)[\s\S]*writeReport\([\s\S]*ok:\s*false/, 'motion witness writes a report on failure');
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 assert.match(index, /motion-core\.js/, 'Kaminos imports the shared motion core');
 assert.match(index, /data-tab="motion"/, 'sidebar exposes a Motion tab');
 assert.match(index, /id="tab-motion"/, 'Motion tab content is present');

@@ -11,7 +11,8 @@ import{applyVolumeEmitterFamilyRuntime}from'../src/volume-emitter-runtime.mjs';
 import{gridTuningPlan}from'../src/volume-grid-tuning.mjs';
 import{resolveWorldCalibration}from'../src/volume-world-calibration.mjs';
 import{resolvePressureSolverConfig,resolveVelocityStaggeringConfig,resolveGridHeight,gridShapeAdmission,resolveImmersedSourceConfig,resolveDisplayReconstruction}from'../src/volume-core.js';
-const html=readFileSync(process.env.KAMINOS_HEIGHT_PAGE_SOURCE||new URL('../index.html',import.meta.url),'utf8'),grab=name=>{const at=html.indexOf(`function ${name}(`);return html.slice(at,html.indexOf('\n}',at)+2);};
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource({file:process.env.KAMINOS_HEIGHT_PAGE_SOURCE||undefined}),grab=name=>{const at=html.indexOf(`function ${name}(`);return html.slice(at,html.indexOf('\n}',at)+2);};
 const primary=html.match(/function primaryAuthoredFlameSource\(\)[^\n]+/)[0];
 const pose=y=>({position:[0,y,0],rotation:[0,0,0],scale:[1,1,1]});
 test('effective height admits the added rows and excludes removed rows through editor and immersed mapping',()=>{

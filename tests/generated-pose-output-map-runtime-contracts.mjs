@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE,
@@ -14,7 +15,7 @@ const witnessPath = join(root, 'tools/motion-witness.mjs');
 assert.ok(existsSync(indexPath), 'index.html must host the motion output-map route');
 assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must validate the motion output-map route');
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 const witness = readFileSync(witnessPath, 'utf8');
 
 assert.equal(DEFAULT_GENERATED_POSE_OUTPUT_MAP_FIXTURE.schema, 'kaminos.generated-pose-output-map.v0');

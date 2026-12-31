@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import {resolveSceneGIControlState} from '../src/scene-gi-settings.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 assert.equal(resolveSceneGIControlState().temporal,true,'Noah accepted temporal GI as the fresh-scene default');
 assert.equal(resolveSceneGIControlState({temporal:false}).temporal,false,'an explicit saved temporal setting remains authoritative');
 assert.equal(resolveSceneGIControlState({temporal:true,temporalWeight:.8}).temporalWeight,.8);
@@ -31,7 +32,7 @@ console.log('GI history settings, reset and alternating texture identity pass');
 
 // Exercise the actual ordinary RAF predicate, independently of inspection draws.
 const {readFileSync}=await import('node:fs');const {runInNewContext}=await import('node:vm');
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const begin=html.indexOf('  function animate() {'),end=html.indexOf('\n  compositionHost =',begin);
 for(const enabled of [true,false]) {
   let remaining=45,draws=0;

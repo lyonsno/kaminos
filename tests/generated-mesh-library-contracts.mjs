@@ -4,8 +4,9 @@ import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const app = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const app = readPageSource();
 const witness = readFileSync(new URL('../tools/sf3d-kiln-save-reopen-witness.mjs', import.meta.url), 'utf8');
 assert.ok(/const GR_OUTPUT_ROOTS = \[[^\]]*'generated-meshes'/.test(app),
   'the cockpit must browse persisted generated meshes for later scene import');

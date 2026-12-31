@@ -1,5 +1,5 @@
 // kaminos-test: node
-import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
+import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
 import experiment from '../experiments/inference-kiln-material.experiment.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
@@ -7,7 +7,8 @@ import {checkedPromptRelief,promptReliefRecord,restorePromptRelief} from '../src
 import {createSceneFlameHDR} from '../src/scene-flame-hdr.mjs';
 import {createSceneBloom,checkedSceneBloom} from '../src/scene-bloom.mjs';
 import {captureLodPreparation} from '../src/scene-lod-startup.mjs';
-const html=readFileSync(process.env.KAMINOS_RECOVERY_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource({file:process.env.KAMINOS_RECOVERY_TEST_INDEX||undefined});
 const section=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
 
 test('explicit fresh setup waits for volume initialization before admitting fire',async()=>{

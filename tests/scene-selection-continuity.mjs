@@ -2,12 +2,12 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import {checkedSelection,changeSelection,createSceneSelectionHistory} from '../src/scene-selection.mjs';
 import {bindSceneHierarchyRows,interruptedOutlinePress} from '../src/scene-hierarchy-interaction.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0,`missing ${name}`);return html.slice(a,html.indexOf('\n}',a)+2);};
 function context(){
  const c={structuredClone,checkedSelection,changeSelection,createSceneSelectionHistory,sceneObjects:[{id:'mesh',object:{}},{id:'source',object:{}}],sceneGroups:[],sceneSelection:{ids:['mesh'],activeId:'mesh'},activeSceneObjectId:'mesh',activeSceneGroupId:null,activeSceneFieldId:null,currentMesh:{},activeSceneComposition:{},localLiquidSetup:{},burnerGraphWriting:false,transformControls:null,sceneSelectionHistory:null,selectionHistory:null,splatCorrectionMode:null,

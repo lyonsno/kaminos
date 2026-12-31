@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { installSceneControlHistory } from '../src/scene-control-history.mjs';
 import { installRelativeNumberDrag } from '../src/scene-control-history.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 class Control extends EventTarget {
   constructor(){super();this.style={};}
@@ -271,7 +272,7 @@ test('transform fields keep a fixed number of decimals instead of three signific
  assert.equal(formatAuthoringNumber('-0.0001',3),'0','rounding to zero must not show a sign');
  assert.equal(formatAuthoringNumber('',3),'');
  const {readFileSync}=await import('node:fs');
- const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const index=readPageSource();
  for(const field of ['position.x','position.y','position.z','rotation.x','scale.z']){
   const tag=index.match(new RegExp(`<input[^>]*data-transform-field="${field.replace('.','\\.')}"[^>]*>`))?.[0]||'';
   assert.match(tag,/data-display-decimals="\d"/,`${field} declares its display decimals`);
@@ -336,7 +337,7 @@ test('one data control can select per-object targets without merging their histo
 
 test('flame aperture refusal ends its scrub so further pointer motion cannot escape history',async()=>{
   const {readFileSync}=await import('node:fs');const vm=await import('node:vm');
-  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const index=readPageSource();
   const start=index.indexOf("  for(const scope of ['#burner-controls','#selected-flame-fields'");
   const setup=index.slice(start,index.indexOf('  edits.subscribe(()=>{',start));
   for(const [scale,initial,motions] of [[.8,.05,[-20,-25]],[2,.2,[35,40]]]){

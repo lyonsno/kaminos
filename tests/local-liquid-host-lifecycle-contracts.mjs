@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createGenerationBoundLocalLiquidHostMount } from '../src/local-liquid-host-lifecycle.mjs';
 import { createSceneLoadRequests } from '../src/scene-load-generation.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const indexHtml = readFileSync(join(root, 'index.html'), 'utf8');
+const indexHtml = readPageSource();
 const hostSource = readFileSync(join(root, 'src/local-liquid-host.mjs'), 'utf8');
 
 test('local-liquid mount is generation-scoped so a stale async create cannot own a later scene', () => {

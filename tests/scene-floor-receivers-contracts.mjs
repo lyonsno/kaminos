@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const {THREE,createSceneAppearanceResources}=await loadSceneAppearance();
 
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource();
 const start=source.indexOf('  // Ground plane (subtle reflective floor)');
 const end=source.indexOf('  // Fire-light geometry witness set:',start);
 function floor(distributed) {

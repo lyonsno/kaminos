@@ -2,6 +2,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Emitter slice 2 (flame-doctor, 2026-10-01): aperture shapes as a CPU-built
 // floor coverage map, swirl (tangential inflow velocity), and a gusty wind
@@ -11,7 +12,7 @@ import { test } from 'node:test';
 const aperture = await import('../src/volume-inflow-aperture.mjs');
 const core = await import('../src/volume-core.js');
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 
 function wgslFunction(name) {
@@ -214,7 +215,7 @@ test('wind: the off model zeroes the effective wind whatever the strength slider
   assert.equal(off.requested.model, 'off');
   assert.equal(off.requested.strength, 0.7, 'the request keeps the slider so turning the model back on restores it');
   assert.equal(off.effective.angleDeg, 180);
-  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const index = readPageSource();
   assert.match(index, /<select id="volume-wind-model"[^>]*>\s*<option value="off">Off<\/option>\s*<option value="steady"/);
   assert.match(index, /Off: no wind at all, whatever Wind Strength holds/, 'the help says what off means');
   // Unknown models still fall back to steady; steady and gusty are unchanged.

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {createAuthoredWaterFeature} from '../src/authored-water-feature.mjs';
 import {sceneItemVisible} from '../src/scene-visibility.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const records=['visible','hidden','grouped'].map(id=>({id,type:'local-liquid-emitter',localLiquidEmitter:{mode:'finite_drop'}}));
 const scene={objects:records,groups:[{id:'off',objectIds:['grouped']}]};
 const display={hiddenIds:['water-field','hidden','@group:off']};let options,inputs;
@@ -12,7 +12,7 @@ const ctx={createAuthoredWaterExperimentHost:no,createAuthoredWaterFeature:o=>(o
  isSceneItemVisible:id=>sceneItemVisible(id,display.hiddenIds,scene),itemVisible:sceneItemVisible,
  viewportDisplay:display,sceneVisibilityContext:()=>scene,localLiquidEmitterState:()=>({emitters:[]}),sceneViewerPaused:null,
  setInfo:no,refreshAuthoredWaterSamplingPreviews:no,setAuthoredWaterPreviewVisible:no};
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const start=html.indexOf('const waterFeature = createAuthoredWaterFeature('),end=html.indexOf('\n});',start)+4;
 assert.ok(start>=0&&end>start,'actual page water feature installation is present');
 vm.runInNewContext(html.slice(start,end),ctx);

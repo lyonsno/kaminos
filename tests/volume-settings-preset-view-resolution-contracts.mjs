@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VOLUME_SETTINGS_PRESET_VISUAL_VIEWS } from '../src/volume-settings-preset-contract.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = join(import.meta.dirname, '..');
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 
 assert.deepEqual(Object.keys(VOLUME_SETTINGS_PRESET_VISUAL_VIEWS), ['raymarch-only']);
 assert.equal(index.includes('id="settings-preset-inspect-fresh"'), false);

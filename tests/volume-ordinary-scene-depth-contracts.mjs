@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createSceneFrameRuntime} from '../src/scene-frame-runtime.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 // Fail first on the pre-fix ordinary fragment, which always marches to infinity.
 const fragment=core.match(/fn fs\(in: VSOut\)[\s\S]*?\n}/)[0];
@@ -20,7 +21,7 @@ assert.equal(validateOrdinarySceneDepth({device,camera,texture:{...texture,sampl
 assert.throws(()=>validateOrdinarySceneDepth({device,camera,texture:{...texture,format:'rgba8unorm'}},{device,camera}),/format/);
 // Exercise the actual host provider before any prepass can submit: a failed
 // shared-device acquisition must report its own refusal, not a null dereference.
-const shell=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const shell=readPageSource();
 const providerStart=shell.indexOf('  ordinarySceneDepthProvider=');
 assert.ok(providerStart>0,'actual page depth delegate is present');
 const providerBody=shell.slice(providerStart,shell.indexOf('\n',providerStart));

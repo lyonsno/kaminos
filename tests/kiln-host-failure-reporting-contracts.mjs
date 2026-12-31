@@ -1,13 +1,13 @@
 import {sceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {fireAtBoot} from '../src/fire-boot.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Failure paths the kiln host added to index.html must report the actual
 // failure: the light-field debug fallback names the shared-device reason, and
 // only an authored composition restore failure blocks saving.
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const slice = (start, end) => {
   const at = html.indexOf(start);
   assert.ok(at >= 0, `missing ${start}`);

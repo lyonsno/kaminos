@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { createAuthoringAssets } from '../src/authoring-assets.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const start = html.indexOf('async function ensureSamImageTools()');
 const end = html.indexOf('async function samHostDeviceRequirements(', start);
 assert.ok(start >= 0 && end > start, 'actual SAM bootstrap must be present');

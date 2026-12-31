@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createSceneObjectPublicationGuard, publishSceneObjectIfCurrent } from '../src/scene-object-publication.mjs';
 import { createSceneLoadRequests } from '../src/scene-load-generation.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const overlapWitness = readFileSync(new URL('../tools/scene-object-publication-overlap-witness.mjs', import.meta.url), 'utf8');
 
 test('a delayed splat object from a superseded scene is disposed before scene membership publication', async () => {

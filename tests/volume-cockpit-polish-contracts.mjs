@@ -1,8 +1,9 @@
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
 
 function control(id) {

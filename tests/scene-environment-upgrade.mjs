@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
 import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const {THREE,createSceneAppearanceResources,SCENE_HDR_PRESETS}=await loadSceneAppearance();
 function appearance(options){
  return createSceneAppearanceResources({THREE,readRenderer:()=>({}),readPMREM:()=>null,readEntries:()=>[],
@@ -12,7 +12,7 @@ function appearance(options){
 }
 import {applySceneEnvironmentMap} from '../src/scene-environment-map.mjs';
 import {applySceneEnvironmentBackground} from '../src/scene-environment-background.mjs';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource();
 test('upgrading the environment preserves scene material versions and the authored intensity',()=>{
  const material=new THREE.MeshStandardMaterial(),root=new THREE.Mesh(new THREE.BoxGeometry(),material);
  const version=material.version,scene=new THREE.Scene(),map={};let dirty=0;

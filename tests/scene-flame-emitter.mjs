@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { buildSceneDocument, planSceneRestore, isReloadableSceneObjectRecord } from '../src/scene-persistence-core.js';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { flamePoseInDomain,effectiveFlameDomainControls } from '../src/scene-flame-emitter.mjs';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { readPageSource } from './helpers/page-source.mjs';
 
 test('a placed flame source is an authored, reloadable scene object', () => {
   const source = { id: 'flame-emitter', type: 'flame-emitter', source: 'kaminos:analytic-flame',
@@ -25,7 +25,7 @@ test('a rejected agent placement leaves no active transaction and preserves an e
     if(next.position[0]===99)throw Error('source out of bounds');
     pose=structuredClone(next);
   }});
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('window.kaminosSetSceneObjectTransform =');
   const source=html.slice(start,html.indexOf('window.kaminosSetSplatCorrectionDebug',start));
   const context={isSceneItemVisible:()=>true,scenePlacementTools:{edits},sceneObjects:[],LOCAL_LIQUID_EMITTER_TYPE:'local-liquid-emitter',window:{kaminosSceneObjectDebugState:()=>[]}};
@@ -39,7 +39,7 @@ test('a rejected agent placement leaves no active transaction and preserves an e
 });
 
 test('moving flame beyond analytic support keeps the authored pose and suspends injection', () => {
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('function writeAuthoredFlameEmitterPose(value,');
   const end=html.indexOf('window.kaminosFlameEmitterState =',start);
   assert.ok(start>0 && end>start);
@@ -74,7 +74,7 @@ test('moving flame beyond analytic support keeps the authored pose and suspends 
 });
 
 test('a legacy cluster composition reopens without placing an analytic source', () => {
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('  activeSceneComposition = restorePlan.composition;', html.indexOf('async function loadSceneFile'));
   const end=html.indexOf("  setInfo('Loading scene...');",start);
   assert.ok(start>0 && end>start);
@@ -89,7 +89,7 @@ test('a legacy cluster composition reopens without placing an analytic source', 
 });
 
 test('clearing a scene removes its old flame member before the next scene saves', async () => {
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};
   const removed=[];
   const context={activeSceneComposition:{flame:{presetId:'old'}},authoredFlamePresent:true,volumePrimitives:{primitives:[{id:'old'}]},VOLUME_PRIMITIVE_SCHEMA:'kaminos.volume-primitives.v0',setVolumePrimitivesState(value){context.volumePrimitives=value;},isSceneItemVisible:()=>true,sceneCameras:null,colliderEditTargets:new Set(),burnableEditTargets:new Set(),sceneColliderCollection:{clear(){}},groupProxies:new Map(),flameSourceDataTargets:new Set(),meshDataTargets:new Set(),groupEditTargets:new Set(),proceduralMeshes:new Map(),compoundInsertionTargets:new Set(),compoundRetentionTargets:new Set(),sceneSpotLights:new Map(),sceneGiProxies:{clear(){},release(){},attach(){}},giProxyEditTargets:new Set(),applyGiProxySetting(){},giProxySettingFor:()=>null,rimLight:null,
@@ -108,7 +108,7 @@ test('clearing a scene removes its old flame member before the next scene saves'
 });
 
 test('switching to cluster removes the analytic member from scene membership', () => {
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('function ensureAuthoredFlameEmitter(');
   const end=html.indexOf('function acceptedFlameDomainPose()',start);
   assert.ok(start>0 && end>start);
@@ -125,7 +125,7 @@ test('switching to cluster removes the analytic member from scene membership', (
 });
 
 test('a source-free analytic family retains the flame handle for editing and saving', () => {
-  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('function ensureAuthoredFlameEmitter(');
   const end=html.indexOf('function acceptedFlameDomainPose()',start);
   const flame={id:'flame-emitter',type:'flame-emitter',object:{}};

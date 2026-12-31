@@ -1,7 +1,7 @@
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createSceneDrawRuntime} from '../../src/scene-draw-runtime.mjs';
-const page=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
+import {readPageSource} from './page-source.mjs';
+const page=readPageSource();
 // Fixture-only domain services; the actual page adapter and production draw
 // factory execute together. These recording providers do not claim native GPU.
 export function installPageSceneDraw(context,source=page){

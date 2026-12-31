@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {immersedControlsForFlamePose,immersedRadiusClamp,immersedRadiusBounds,defaultFlameEmitterPose} from '../src/scene-flame-emitter.mjs';
 import {resolveImmersedSourceConfig} from '../src/volume-core.js';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {readPageSource} from './helpers/page-source.mjs';
 test('pose scaling preserves radii on both sides of the former upper bound',()=>{
  const pose={...defaultFlameEmitterPose(),scale:Array(3).fill(1.0000000000000002)};
  assert.equal(immersedControlsForFlamePose({immersedRadius:.5},pose).immersedRadius,.5*pose.scale[0]);
@@ -31,7 +31,7 @@ test('large saved aperture survives pose conversion and reaches the actual sourc
  assert.equal(gas.effective.radiusCells,radius*32);
 });
 test('saved radius expands the range before the browser can clamp it',()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const fn=html.slice(html.indexOf('function applyVolumeRangeSavedValue(')).split('\n}')[0]+'\n}';
  const apply=vm.runInNewContext(fn+';applyVolumeRangeSavedValue',{window:{}});
  const input={id:'volume-immersed-radius',min:'.02',max:'.5',step:'any',
@@ -40,7 +40,7 @@ test('saved radius expands the range before the browser can clamp it',()=>{
  apply(input,200);assert.equal(Number(input.value),200);
 });
 test('cold route setter preserves a large saved radius before native sanitization',()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const fn=html.slice(html.indexOf('function setVolumeControlValue(')).split('\n}')[0]+'\n}';
  const input={id:'volume-immersed-radius',type:'range',max:'.5',
   set value(v){this.raw=String(Math.min(Number(this.max),Number(v)));},get value(){return this.raw;}};

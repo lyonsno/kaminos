@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
 import {applySceneEnvironmentMap} from '../src/scene-environment-map.mjs';
-import {readFileSync} from 'node:fs';
-const source=readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX || new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource({file:process.env.KAMINOS_STARTUP_TEST_INDEX||undefined});
 const code=source.slice(source.indexOf('async function loadEnvironment('),source.indexOf('\nfunction applyEnvMap('));
 test('environment selection returns while actual HDR resource is unresolved',async()=>{
  let done=false;const node={style:{},classList:{toggle(){}}};

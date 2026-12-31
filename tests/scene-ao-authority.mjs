@@ -1,10 +1,10 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createSceneAOState,bindSceneAOControls,AO_CONTROL_FIELDS} from '../src/scene-ao-state.mjs';
-const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const page=readPageSource();
 test('undispatched AO drafts do not alter the effective accepted material-side strength',()=>{
  const a=page.indexOf('function effectiveAOIntensity('),b=page.indexOf('\n}',a)+2;
  const controls={'ao-toggle':{checked:true},'ao-intensity':{value:'2.9'}};

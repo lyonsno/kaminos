@@ -2,10 +2,10 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 function actual(name){const a=source.indexOf('function '+name+'(');assert.ok(a>=0,'Explicit restored-asset presentation operation is missing: '+name);const b=source.indexOf('\n}\n',a);assert.ok(b>a);return source.slice(a,b+2);}
 function fixture(){
  const root=new THREE.Group(),other=new THREE.Group();root.position.set(.08,.015,-.06);root.rotation.set(.05,.15,-.02);root.scale.set(1.05,.9,1.1);

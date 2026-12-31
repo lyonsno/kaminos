@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must remain the reusable motion witness');
@@ -16,7 +16,7 @@ assert.match(witness, /decisionComparison/, 'motion witness report records decis
 assert.match(witness, /anticipationDepth/, 'motion witness preserves anticipation evidence');
 assert.match(witness, /overshootDistance/, 'motion witness preserves overshoot evidence');
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 assert.match(index, /DEFAULT_DECISION_MOTION_PLAN/, 'browser imports the authored decision phrase plan');
 assert.match(index, /buildMotionDecisionComparison/, 'browser imports the comparison builder');
 assert.match(index, /sampleMotionPlan/, 'browser samples phrase plans directly');

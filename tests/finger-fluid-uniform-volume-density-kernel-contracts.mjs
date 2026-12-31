@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createWebGPUFingerFluidSolver, resolveFingerFluidPressureOptimizations } from '../src/finger-fluid-webgpu-core.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const shaderSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
-const browserSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const browserSource = readPageSource();
 const shaderFunctions = source => new Map(
   [...source.matchAll(/^fn ([A-Za-z_][A-Za-z0-9_]*)\b[\s\S]*?^\}/gm)]
     .map(match => [match[1], match[0]]),

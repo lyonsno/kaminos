@@ -1,8 +1,9 @@
 // kaminos-test: node
 import {sceneContext} from './helpers/scene-context.mjs';
-import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
+import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import {createInferenceKiln} from '../src/inference-kiln.mjs';import {buildSceneDocument,isReloadableSceneObjectRecord,planSceneRestore} from '../src/scene-persistence-core.js';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 test('the actual kiln record retains reloadable lettering geometry and source after prompt replacement',async()=>{
  const canvas={getContext:()=>ctx},ctx={measureText:s=>({width:s.length*30}),clearRect(){},fillText(){},getImageData(){const data=new Uint8ClampedArray(canvas.width*canvas.height*4);for(let y=40;y<120;y++)for(let x=200;x<700;x++)data[(y*canvas.width+x)*4+3]=255;return {data,width:canvas.width,height:canvas.height};}};
  const kiln=createInferenceKiln({document:{createElement:()=>canvas},representation:'relief',prompt:'ORIGINAL',appearance:'incineration'});

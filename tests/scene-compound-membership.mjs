@@ -1,7 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import * as THREE from '../lib/three.core.js';
@@ -11,7 +10,8 @@ import {createSceneMembershipOperations} from '../src/scene-membership-operation
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {duplicateSceneRecord,placeSceneDuplicate} from '../src/scene-duplicate.mjs';
 import {checkedRepetition} from '../src/scene-repetition.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 function fixture(){
  const state=createWorkingScene(),scene=new THREE.Scene(),edits=createSceneEdits({read:()=>null,write(){}}),lights=new Map();let next=0,failAttach=null;

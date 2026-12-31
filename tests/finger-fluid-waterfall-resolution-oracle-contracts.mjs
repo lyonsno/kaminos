@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   KAMINOS_FINGER_FLUID_DEFAULT_MAX_SPEED,
@@ -21,7 +22,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const coreSource = fs.readFileSync(path.join(root, 'src/finger-fluid-webgpu-core.js'), 'utf8');
 const witnessSource = fs.readFileSync(path.join(root, 'tools/finger-fluid-waterfall-oracle-witness.mjs'), 'utf8');
-const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexSource = readPageSource();
 
 assert.equal(
   KAMINOS_FINGER_FLUID_WATERFALL_ORACLE_CONTRACT,

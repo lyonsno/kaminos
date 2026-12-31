@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   DEFAULT_KIMODO_BOW_TEMPORAL_POSE_FIXTURE,
@@ -25,7 +26,7 @@ assert.ok(existsSync(indexPath), 'index.html must host generated pose temporal r
 assert.ok(existsSync(witnessPath), 'tools/motion-witness.mjs must validate generated pose temporal route');
 
 const extractor = readFileSync(extractorPath, 'utf8');
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 const witness = readFileSync(witnessPath, 'utf8');
 
 assert.match(extractor, /--temporal-samples/, 'feature extractor accepts a temporal sample budget');

@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0,`missing ${name}`);return html.slice(start,html.indexOf('\n}',start)+2);};
 test('selecting the water field exposes its native placement target',()=>{
  const root=new THREE.Object3D(),c={sceneComponents:null,workingScene:{selection:{ids:['water-field']},activeFieldId:'water-field'},waterDomainEditObject:()=>root,selectedSceneGroupEntry:()=>null,selectedSceneObjectEntry:()=>null,GROUP_TYPE:'group'};

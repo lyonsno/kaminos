@@ -2,8 +2,8 @@
 // Operator 2026-10-22: first panel groups combustion, temperature, soot and
 // emission by phenomenon. October23: emission first, combined combustion/thermal.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { FLAME_INSPECTOR_VIEWS, FLAME_PROPERTY_GROUPS } from '../src/flame-authoring.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const first = FLAME_INSPECTOR_VIEWS[0].id;
 const firstGroups = FLAME_PROPERTY_GROUPS.filter(group => group.view === first);
@@ -20,6 +20,6 @@ for (const id of ids) assert.equal(everywhere.filter(other => other === id).leng
 const emission=firstGroups.find(group=>group.name==='Emission & image');
 assert.equal(emission.open,true);
 assert.deepEqual(emission.fields.find(([id]) => id === 'volume-physical-thermal'), ['volume-physical-thermal', 'Glow gain'], 'the inspector calls it Glow gain');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 assert.match(index, /<span class="slider-label" id="volume-physical-thermal-label">Glow gain<\/span>/, 'the cockpit calls it Glow gain from the start');
 console.log('flame inspector combustion-first contracts passed');

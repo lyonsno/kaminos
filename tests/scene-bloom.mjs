@@ -1,9 +1,10 @@
 // kaminos-test: node
-import fs from 'node:fs';import vm from 'node:vm';
+import vm from 'node:vm';
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {checkedSceneBloom,createSceneBloom} from '../src/scene-bloom.mjs';
 import {installSceneBloomControls} from '../src/scene-bloom-controls.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 test('bloom preserves coverage, leaves the disabled scene alone and reuses its display graph',()=>{
  let allocations=0,rebuilds=0,redraws=0;const input={rgb:{add:emission=>({emission})},a:{identity:'coverage'}};
  const api=createSceneBloom({bloom:(_node,strength,radius,threshold)=>{allocations++;return {rgb:{},strength:{value:strength},radius:{value:radius},threshold:{value:threshold},dispose(){}};},convertToTexture:x=>x,vec4:(rgb,a)=>({rgb,a}),rebuild:()=>rebuilds++,redraw:()=>redraws++});
@@ -29,7 +30,7 @@ test('bloom uses a separate physical-emission input and refuses an ambiguous sou
 });
 
 test('ordinary page constructs bloom from its current query without an orphaned lighting binding',()=>{
- const page=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const page=readPageSource();
  const start=page.indexOf('  sceneBloom=createSceneBloom(');assert.ok(start>=0);
  const source=page.slice(start,page.indexOf('\n',start));
  for(const enabled of [false,true]){

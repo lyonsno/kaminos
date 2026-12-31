@@ -5,6 +5,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FLAME_PROPERTY_GROUPS } from '../src/flame-authoring.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   REACTANT_MODEL, REACTANT_CONTROL_DEFAULTS, REACTANT_CONTROL_RANGES,
   resolveReactantCombustionConfig, reactantCombustionUniformValues, reactantBurnStep,
@@ -37,7 +38,7 @@ assert.equal(Number(control.additiveDefault), REACTANT_MODEL.sootYield, 'older b
 assert.equal(control.additiveLineage, 'reactant-soot-yield', 'soot has an independent additive history across composed branches');
 assert.equal(control.additiveSinceControlCount, 1);
 assert.equal(schema.controls.length, schema.controlCount);
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 assert.match(index, /<input[^>]+id="volume-reactant-soot-yield"[^>]+data-volume-settings-param="volume_reactant_soot_yield"/, 'the cockpit has the slider');
 assert.equal(mapVolumeControlValues({'volume-reactant-soot-yield': 0.375}).reactantSootYield, 0.375, 'the snapshot carries it to the core');
 assert.match(index, /'volume-reactant-cooling-time',\s*'volume-reactant-soot-yield',/, 'its changes reach the core like the other reactant controls');

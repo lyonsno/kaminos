@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
 test('visible domain edge click selects field after emitter editing',()=>{
  const ctx={isSceneItemVisible:()=>true,performance,polyEdit:null,sceneComponents:null,assemblyEditing:null,workingScene:{groups:[]},vantageCaptureHeld:false,viewportSuppressedClick:null,viewportPointerDown:null,transformGizmoDragging:false,transformControls:null,

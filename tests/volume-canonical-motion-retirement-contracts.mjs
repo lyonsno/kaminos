@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as volumeCore from '../src/volume-core.js';
 import { balancedWgslBlock } from './helpers/wgsl-guard-ownership.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const cockpit = readPageSource();
 const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 
 function resolveIntegerExpression(expression, aliases) {

@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const start=html.indexOf('function syncAuthoredFlameSources(');assert.ok(start>=0);
 const source=html.slice(start,html.indexOf('\n}',start)+2);
 function replay({lightField=false,composition=null,records=[]}={}){

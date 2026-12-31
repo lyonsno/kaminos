@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-control-migration.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Bare kaminos_volume_smoke routes boot into the committed default basin
 // (Noah's cheap-blast-furnace export), applied with its exact saved values.
@@ -10,7 +11,7 @@ import {migrateRetiredVolumeSettingsPresetDocument} from '../src/volume-retired-
 const artifactUrl = new URL('../artifacts/default-basin/cheap-blast-furnace.json', import.meta.url);
 const artifact = JSON.parse(readFileSync(artifactUrl, 'utf8'));
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const witness = readFileSync(new URL('../tools/volume-witness.mjs', import.meta.url), 'utf8');
 
 assert.equal(artifact.identity, 'kaminos-volume-settings-preset-artifact-v2');

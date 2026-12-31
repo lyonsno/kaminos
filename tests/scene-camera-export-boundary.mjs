@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource();
 const start=source.indexOf('const GLB_EXPORT_SKIPPED_TYPES =');
 const end=source.indexOf('\n// --- Greenroom Browser ---',start);
 test('camera-only GLB export refuses before cloning its editor wire',async()=>{

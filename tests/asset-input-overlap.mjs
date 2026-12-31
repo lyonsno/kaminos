@@ -3,8 +3,8 @@ import test from 'node:test';
 import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const begin=html.indexOf('async function showGLB('),end=html.indexOf('// Scene-session owners borrow',begin);
 function fixture(){
  let release;const gate=new Promise(r=>release=r),events=[];let generation=1;

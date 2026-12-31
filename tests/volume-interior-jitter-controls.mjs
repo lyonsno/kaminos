@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 assert.equal(FLAME_PROPERTY_GROUPS.find(g=>g.name==='Ray marching').fields.filter(([id])=>id==='volume-quadrature-jitter').length,1,

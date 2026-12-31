@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {createSceneEnvironmentState} from '../src/scene-environment-state.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const {THREE,createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS}=await loadSceneAppearance();
 const ctx={assertCurrent(){}};
 const record=(id,x)=>({id,light:{enabled:true,color:'#ffeecc',intensity:3,angle:40,penumbra:.2,aimDistance:4},transform:{position:[x,2,3],rotation:[0,0,0],scale:[1,1,1]}});
@@ -63,7 +63,7 @@ test('device invalidation fences I/O before fallible retained environment cleanu
 });
 
 test('actual page consumes the shared catalog, owner, settings and environment map publication',async()=>{
- const f=fixture(),source=readFileSync(new URL('../index.html',import.meta.url),'utf8');let studioSyncs=0;
+ const f=fixture(),source=readPageSource();let studioSyncs=0;
  const loading={style:{}};
  const c={THREE,createSceneAppearanceResources,applySceneSpotRecord,SCENE_HDR_PRESETS,scene:f.scene,renderer:f.renderer,pmremGenerator:f.generator,
   sceneEnvironment:f.state,workingScene:{objects:f.entries},sceneAO:{read:()=>({radius:7})},effectiveAOIntensity:()=>.5,

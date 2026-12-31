@@ -7,6 +7,7 @@ import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
 import {localLiquidPresentationPlan} from '../src/local-liquid-presentation.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 test('saved viewport visibility rejects malformed target identity rather than accepting untracked hidden state',()=>{
  for(const hiddenIds of [false,{},[null],[17],['']])assert.throws(()=>checkedViewportDisplay({hiddenIds}),/hidden/i);
@@ -94,17 +95,16 @@ test('hide state survives ordinary scene serialization while physical sources re
  const document=buildSceneDocument({objects:[{id:'mesh',type:'glb',source:'/mesh.glb'}],editorDisplay:{hiddenIds:['mesh','water-field','flame-field']}});
  assert.deepEqual(planSceneRestore(document).editorDisplay.hiddenIds,['mesh','water-field','flame-field']);
 });
-import fs from 'node:fs';
 import vm from 'node:vm';
 test('visibility-owned selection cannot cancel its own shared edit and releases the guard after failure',()=>{
- const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8'),a=html.indexOf('function restoreVisibilitySelection('),b=html.indexOf('\n}',a)+2;
+ const html=readPageSource(),a=html.indexOf('function restoreVisibilitySelection('),b=html.indexOf('\n}',a)+2;
  const c={burnerGraphWriting:false,setSceneSelection(ids){assert.equal(c.burnerGraphWriting,true,'selection change must retain the visibility transaction');if(!ids.length)throw Error('selection failure');return ids;}};
  sceneContext(c);vm.runInContext(html.slice(a,b),c);assert.deepEqual(c.restoreVisibilitySelection(['mesh'],'mesh'),['mesh']);assert.equal(c.burnerGraphWriting,false);assert.throws(()=>c.restoreVisibilitySelection([],null),/selection failure/);assert.equal(c.burnerGraphWriting,false);
 });
 import * as THREE from '../lib/three.core.js';
 import {checkedSceneLightRecord} from '../src/scene-spot-light.mjs';
 test('actual viewport submission masks mounted light and group illumination while preserving authored settings',()=>{
- const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const grab=name=>{const a=html.indexOf(`function ${name}(`);return a<0?'':html.slice(a,html.indexOf('\n}',a)+2);};
  const c={THREE,checkedSceneLightRecord,sceneLightingPreparation:null,scene:new THREE.Scene(),sceneObjects:[],sceneSpotLights:new Map(),viewportHelpersVisible:true,window:{},applySceneObjectTransformState(root,pose){root.position.fromArray(pose.position);root.rotation.fromArray(pose.rotation);root.scale.fromArray(pose.scale);}};
  sceneContext(c);vm.runInContext(grab('mountSceneSpotLight')+grab('viewportVisibilityObjects'),c);

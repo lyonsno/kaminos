@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const refresh=html.slice(html.indexOf('function refreshRenderingControls()'),html.indexOf('let ordinarySceneDepthProvider'));
 const counts=html.slice(html.indexOf('let previousAngularCount='),html.indexOf("document.getElementById('rendering-angular-samples').addEventListener"));
 const initStart=html.indexOf("for(const [key,id]of [['rendering_angular_pattern'");

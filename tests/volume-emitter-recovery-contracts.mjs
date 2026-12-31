@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import { compileVolumeEmitterFamily } from '../src/volume-emitter-basis.mjs';
 import { applyVolumeEmitterFamilyRuntime } from '../src/volume-emitter-runtime.mjs';
 
 const core = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const cockpit = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const cockpit = readPageSource();
 
 const heldControls = Object.freeze({
   inputRadius: 0.12,

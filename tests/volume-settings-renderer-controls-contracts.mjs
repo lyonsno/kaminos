@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   buildVolumeSettingsPresetVisualTarget,
   validateVolumeSettingsPresetDocument,
@@ -8,7 +9,7 @@ import {
 
 const root = join(import.meta.dirname, '..');
 const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 
 const expectedRendererControls = [
   ['volume-raymarch-mode', 'volume_raymarch_mode'],

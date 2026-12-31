@@ -3,9 +3,9 @@ import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import {FIRE_DOMAIN_ID,fireControlOwner} from '../src/scene-fire-domain.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 test('shared fire edit retains source enablement and rejects non-boolean state',()=>{
  const start=source.indexOf('function installAuthoringParameterEditing() {');
  const setup=source.slice(start,source.indexOf('  authoringControlSessions.push(sceneControlHistory);',start))+'}';

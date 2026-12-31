@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {createKaminosVolumePrototype} from '../src/volume-core.js';
-const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const page=readPageSource();
 const core=readFileSync(new URL('../src/volume-core.js',import.meta.url),'utf8');
 
 test('the live host registers its fluid initializer before requesting a flame',async()=>{

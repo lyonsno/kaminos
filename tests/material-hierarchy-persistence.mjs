@@ -9,6 +9,7 @@ import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core
 import {projectFireSettingsToSchema} from '../src/scene-fire-domain.mjs';
 import experiment from '../experiments/material-hierarchy.experiment.mjs';
 import {readAdaptiveMaterialControls,patchAdaptiveMaterialControls,hasAuthoredAdaptiveMaterial} from '../src/volume-adaptive-material-controls.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const schema=JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json',import.meta.url)));
 const values={'volume-adaptive-material':true,'volume-adaptive-budget':.75,'volume-adaptive-spread':.5,'volume-adaptive-max-detail':4,'volume-adaptive-persistence':2,'volume-adaptive-lookahead':1.25,'volume-adaptive-reaction-weight':0,'volume-adaptive-mixing-weight':1,'volume-adaptive-thermal-weight':.3,'volume-adaptive-smoke-weight':.1};
 const descriptor=(id,value)=>({id,param:id.replaceAll('-','_'),tagName:'INPUT',type:typeof value==='boolean'?'checkbox':'number',value});
@@ -68,7 +69,7 @@ test('the experiment edits domain state, respects saved disabled state and leave
  await instance.dispose();assert.equal(directRuntimeWrites,0,'the panel never owns the runtime lifetime');assert.equal(state.enabled,true);
 });
 test('legacy adoption waits for basin admission and preserves authored disabled policy',async()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const source=html.slice(html.indexOf('function readAdaptiveMaterialSettings('),html.indexOf('function readVolumeDomControls()'));
  for(const authored of [false,true]){
   const controls=Object.fromEntries(schema.controls.filter(f=>f.key.startsWith('volume-adaptive-')).map(f=>[f.key,descriptor(f.key,f.additiveDefault)]));

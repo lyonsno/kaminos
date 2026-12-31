@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const witnessPath = join(root, 'tools/scene-object-witness.mjs');
@@ -10,7 +11,7 @@ assert.ok(existsSync(witnessPath), 'scene-object-witness.mjs must provide a reus
 assert.ok(existsSync(indexPath), 'index.html must provide the browser debug surface consumed by the witness');
 
 const witness = readFileSync(witnessPath, 'utf8');
-const indexHtml = readFileSync(indexPath, 'utf8');
+const indexHtml = readPageSource();
 
 assert.match(witness, /const scenario\s*=\s*args\.get\('--scenario'\) \|\| 'append-select-remove-keyboard'/, 'witness records an explicit default scenario');
 assert.match(witness, /local-liquid-live-host/, 'browser witness supports a current-host local-liquid smoke route');

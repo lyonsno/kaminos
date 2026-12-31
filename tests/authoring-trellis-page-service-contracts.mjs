@@ -1,6 +1,7 @@
 // kaminos-test: node — the Generate service for TRELLIS in this page: prepared cutout in, stages, Stop, saved GLB
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createTrellisPageAuthoringGeneration,trellisPageStage} from '../src/authoring-trellis-page.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const glb=new Uint8Array([0x67,0x6c,0x54,0x46,2,0,0,0,12,0,0,0]).buffer;
 const input={source:'/api/read?root=image-inbox&path=a.png',name:'a.png',preparation:{status:'complete',original:{sha256:'a'.repeat(64)},prepared:{source:'/api/read?root=image-preparations&path=x/cutout.png'}}};
@@ -61,7 +62,7 @@ test('a release failure while stopping is reported as a failure, not a clean sto
 
 test('page TRELLIS is reserved from its first step to its end (index.html wrapper)',async()=>{
   const fs=await import('node:fs'),vm=await import('node:vm');
-  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const a=html.indexOf('  const trellisPageRun=async options=>{'),b=html.indexOf('  // Witness hook',a);
   assert.ok(a>0&&b>a,'the reserving wrapper exists');
   let release,fail=false;const meshRunning={sf3d:false,trellis:false,trellisPage:false},events=[];

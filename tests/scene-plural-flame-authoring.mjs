@@ -11,8 +11,9 @@ import {createSceneMembershipOperations} from '../src/scene-membership-operation
 import {sceneObjectTransformState} from '../src/scene-object-state.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {checkedFireSourceRecord,flameSourceInputs} from '../src/scene-fire-domain.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const block=(name,next)=>html.slice(html.indexOf(`function ${name}(`),html.indexOf(`function ${next}(`));
 const pose=x=>({position:[x,-.5,0],rotation:[0,0,0],scale:[1,1,1]});
 const record=(id,x)=>({id,type:'flame-emitter',source:'kaminos:analytic-flame',label:id,emissionEnabled:true,transform:pose(x)});

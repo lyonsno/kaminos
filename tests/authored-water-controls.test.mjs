@@ -3,6 +3,7 @@ import {nativeWaterFrameArm,sceneContext} from './helpers/scene-context.mjs';
 import assert from 'node:assert/strict';
 import {mountAuthoredWaterControls} from '../src/authored-water-controls.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 function fixture({sourceRoot=null,simulationRoot=null}={}){
  const nodes=new Map(),numbers=[],boundInputs=[];
  const input=selector=>{if(!nodes.has(selector)){const node={value:'',checked:false,dataset:{},classList:{add(){}},listeners:{},addEventListener(k,fn){this.listeners[k]=fn;}};nodes.set(selector,node);}return nodes.get(selector);};
@@ -26,7 +27,7 @@ function fixture({sourceRoot=null,simulationRoot=null}={}){
 }
 console.log('Source drafts retain identity and current playback status does not overwrite pending edits');
 const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
-const application=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const application=readPageSource();
 for(const mode of ['continuous','finite_drop','failure']){
  const f=fixture();f.draftWidth(.75);let step=0,present=true,footer=null;
  const host={render(){if(mode==='failure')throw Error('frame rejected');step=12;},state:()=>mode==='continuous'?{solver:{stepCount:step,simulatedTimeSeconds:step/240}}:{mode,clock:{paused:false,step,timeSeconds:step/240}},dispose(){present=false;}};

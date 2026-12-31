@@ -3,15 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 
+// The page's address, which its imports resolve against. Its text comes from the helper.
 const hostURL=new URL('../index.html',import.meta.url);
+const pageSourceHelper=new URL('./helpers/page-source.mjs',import.meta.url).href;
 // The module script is larger than a pipe buffer. Read it in the VM
 // process so the synchronous parent never has to feed its stdin.
 function staticDependencies(extra=''){
  const result=spawnSync(process.execPath,['--experimental-vm-modules','--input-type=module','-e',String.raw`
  import {SourceTextModule} from 'node:vm';
  import {readFileSync} from 'node:fs';
+ import {readPageSource} from ${JSON.stringify(pageSourceHelper)};
  const base=${JSON.stringify(hostURL.href)};
- const host=readFileSync(new URL(base),'utf8');
+ const host=readPageSource();
  const source=host.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
  const imports=JSON.parse(host.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]).imports;
  const seen=new Set(),external=new Set();

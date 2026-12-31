@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {normalizeComposition, compositionRestoreUrl, forwardCompositionHash} from '../src/scene-authoring.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:`vsp-${'a'.repeat(64)}`,stationary:true},lightGainStops:0,route:{volume_light_field:'1'}};
 test('explicit kiln collision on and off survive saved-scene and preset-launch routing',()=>{
  for(const setting of ['kiln','off']) {
@@ -16,7 +16,7 @@ test('explicit kiln collision on and off survive saved-scene and preset-launch r
  assert.throws(()=>normalizeComposition({...composition,route:{...composition.route,volume_collision:'all'}}),/collision/);
 });
 test('live collision request updates only its route value and does not reload or clear the simulation',()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const start=html.indexOf('function writeKilnCollisionState(');
  assert.ok(start>=0,'a shared live collision setter is required');
  const location={href:'http://localhost/#authoring=1&scene=kiln.kaminos.json&volume_light_field=1',hash:'#authoring=1&scene=kiln.kaminos.json&volume_light_field=1'};

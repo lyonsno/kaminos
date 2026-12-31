@@ -4,12 +4,12 @@ import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
 import * as authoring from '../src/scene-authoring.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 const {compositionRestoreUrl}=authoring;
 import {checkedCameraView,cameraViewsMatch} from '../src/scene-camera-views.mjs';
 
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const section = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
 function mounted() {
   let status = '';

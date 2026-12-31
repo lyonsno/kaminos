@@ -1,11 +1,11 @@
 // kaminos-test: manual — needs an installed Playwright module path argument
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { BURNER_DEFAULTS, BURNER_SCHEMA, normalizeBurner } from '../src/annular-burner.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 assert.ok(process.argv[2], 'provide an installed Playwright module path');
 const { chromium } = await import(pathToFileURL(process.argv[2]).href);
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const ids = ['burner-radius', 'burner-flow', 'volume-input-radius', 'volume-flow-rate'];
 const inputs = ids.map(id => {
   const match = source.match(new RegExp('<input[^>]*id="' + id + '"[^>]*>'));

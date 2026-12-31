@@ -1,6 +1,7 @@
 // kaminos-test: node
 import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../src/volume-runtime-control-values.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 // Wavelet turbulence (Kim, Thürey, James & Gross 2008) as a spectral closure on
 // the fine grid: the sub-band the grid cannot sustain is relaxed toward a
 // divergence-free curl-noise field whose amplitude is extrapolated from the
@@ -228,7 +229,7 @@ test('WGSL: the kernel module carries the same slope, period and no trigonometri
 });
 
 test('cockpit: the two wavelet controls exist, are in the control table, and the snapshot builder forwards them', () => {
-  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const index = readPageSource();
   for (const id of ['volume-wavelet-turbulence', 'volume-wavelet-octaves', 'volume-wavelet-strength']) assert.ok(index.includes(`id="${id}"`), `${id} is in the cockpit`);
   // The live capture of 2026-10-16 found the sliders moving while the kernel stayed at gain 0:
   // the snapshot builder filtered the table to keys starting with `physical`.

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const consumerUrl = new URL('../src/liquid-fire-contact-consumer.mjs', import.meta.url);
 const coreUrl = new URL('../src/volume-core.js', import.meta.url);
-const indexUrl = new URL('../index.html', import.meta.url);
 const witnessUrl = new URL('../tools/finger-fluid-bench-witness.mjs', import.meta.url);
 
 const consumerSource = await readFile(consumerUrl, 'utf8');
 const volumeSource = await readFile(coreUrl, 'utf8');
-const indexSource = await readFile(indexUrl, 'utf8');
+const indexSource = readPageSource();
 const witnessSource = await readFile(witnessUrl, 'utf8');
 const consumer = await import(consumerUrl);
 const extractWgslFunctionBody = (source, name) => {

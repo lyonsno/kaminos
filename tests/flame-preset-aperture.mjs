@@ -1,13 +1,13 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {DEFAULT_VOLUME_SCENE} from '../src/volume-scene-ontology.mjs';
 import * as aperture from '../src/flame-authoring.mjs';
 import {volumeSettingsPresetControlValuesEqual,volumeSettingsPresetAppliedDifferences} from '../src/volume-settings-preset-contract.mjs';
 import {flamePoseToDomain,immersedControlsForFlamePose,immersedRadiusBounds} from '../src/scene-flame-emitter.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 // Exercise the actual authored consumer, with only DOM representation mocked.
 const source=html.slice(html.indexOf('function flameSettingsState('),html.indexOf('// Every reason the flame settings'));
 function load(radius,options={},space,scale=1){

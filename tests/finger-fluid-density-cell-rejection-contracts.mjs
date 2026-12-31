@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFingerFluidTruthScenePopulation, createWebGPUFingerFluidSolver, resolveFingerFluidPressureOptimizations } from '../src/finger-fluid-webgpu-core.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const shaderSource = readFileSync(new URL('../src/finger-fluid-webgpu-core.js', import.meta.url), 'utf8');
-const browserSource = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const browserSource = readPageSource();
 const lambda = shaderSource.match(/fn compute_density_lambda[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn solve_position_delta)/)?.[0] ?? '';
 const delta = shaderSource.match(/fn solve_position_delta[\s\S]*?(?=@compute @workgroup_size\([^\n]+\)\nfn apply_position_delta)/)?.[0] ?? '';
 

@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
 import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const code=html.slice(html.indexOf('// --- Init ---'),html.indexOf('sceneInitialization.then(async () => {'))
   +'\nglobalThis.initialization=sceneInitialization;';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));

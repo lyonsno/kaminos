@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = join(import.meta.dirname, '..');
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const layoutSource = readFileSync(join(root, 'src/volume-cockpit-layout.mjs'), 'utf8');
 const layoutModule = await import('../src/volume-cockpit-layout.mjs');
 

@@ -3,11 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {isSceneShortcutTarget} from '../src/scene-shortcuts.mjs';
-import {readFileSync} from 'node:fs';
 import {changeSelection} from '../src/scene-selection.mjs';
 import * as assembly from '../src/scene-assembly.mjs';
 import {restoreSceneObjectGroups} from '../src/scene-membership-history.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const start=html.indexOf('function '+name+'(');return start<0?'':html.slice(start,html.indexOf('\n}',start)+2);};
 const group={id:'burner',objectIds:['body','outlet','support'],assembly:{kind:'burner',roles:{body:'body',outlet:'outlet',support:'collision'}}};
 test('a hidden support exposed in assembly Edit Mode keeps the native gizmo',()=>{

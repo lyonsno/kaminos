@@ -8,12 +8,12 @@ import { createFireLightingHistory } from '../src/fire-lighting-history.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import * as THREE from '../lib/three.core.js';
 import vm from 'node:vm';
 import {createFireShadowCasters} from '../src/fire-shadow-casters.mjs';
 import {resolveFlameLightingRoute} from '../src/scene-authoring.mjs';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import { readPageSource } from './helpers/page-source.mjs';
+const source=readPageSource();
 
 test('capture completion refreshes the visible reduced caster diagnostics once',()=>{
   let statusKey='',syncs=0;

@@ -1,6 +1,5 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {createSceneDocumentSession} from '../src/scene-document-session.mjs';
@@ -8,6 +7,7 @@ import {createSceneLoadRequests} from '../src/scene-load-generation.mjs';
 import {createSceneRecordOperations} from '../src/scene-record-operations.mjs';
 import {planSceneRestore} from '../src/scene-persistence-core.js';
 import {compositionRestoreUrl} from '../src/scene-authoring.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]};
 const document=(source='demos/cube.glb')=>({version:8,objects:[{id:'root',type:'pbr',source,transform:pose}],composition:null});
 const file=data=>({name:'disk-name.kaminos.json',text:async()=>JSON.stringify(data)});
@@ -156,7 +156,7 @@ test('navigation retains the restore invocation address while file reading is pe
 });
 
 test('animate render hold pauses ordinary rendering while sceneDocument is applying and resumes after success or failure',async()=>{
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const html=readPageSource();
  const animStart=html.indexOf('  function animate() {');
  const guardMatch=html.slice(animStart,animStart+400).match(/if\((sceneLightingPreparation\?\.state\(\)\.held.+?)\)\{[^}]*return;\}/);
  assert.ok(guardMatch,'animate() must contain the scene-restore render hold predicate');

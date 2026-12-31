@@ -1,14 +1,14 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {createViewProjection} from '../src/view-projection.mjs';
 import {createFiniteFluidHost} from '../src/finite-fluid-host.mjs';
 import {createFireProxySync} from '../src/fire-proxy-sync.mjs';
 import {createProxySnapshotRegistry} from '../src/proxy-snapshot.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource();
 const start=source.indexOf('  function syncAuthoredWaterFlameTransport()');
 const end=source.indexOf('  window.kaminosWaterFlameRenderingState=',start);
 assert.ok(start>0&&end>start);

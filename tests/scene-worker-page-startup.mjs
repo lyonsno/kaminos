@@ -1,9 +1,9 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 const bootStart=source.indexOf('let startupSceneAdmitted = false;');
 const bootEnd=source.indexOf('settleStartupVeil(',bootStart);
 const continuation=source.indexOf('sceneInitialization.then(async () => {',bootEnd);

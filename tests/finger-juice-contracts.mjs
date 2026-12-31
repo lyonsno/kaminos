@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const corePath = join(root, 'src/lerms-finger-juice-core.js');
@@ -27,7 +28,7 @@ const pageSource = readFileSync(pagePath, 'utf8');
 const witnessSource = readFileSync(witnessPath, 'utf8');
 const tabWitnessSource = existsSync(tabWitnessPath) ? readFileSync(tabWitnessPath, 'utf8') : '';
 const hostPacketCliSource = existsSync(hostPacketCliPath) ? readFileSync(hostPacketCliPath, 'utf8') : '';
-const indexSource = readFileSync(indexPath, 'utf8');
+const indexSource = readPageSource();
 const previewBenchDocsSource = readFileSync(previewBenchDocsPath, 'utf8');
 
 assert.match(coreSource, /LERMS_WORLD_FINGER_JUICE_EMITTERS_SCHEMA\s*=\s*'lerms\.world-finger-juice-emitters\.v0'/, 'emitter packet schema is explicit');

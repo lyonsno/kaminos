@@ -3,8 +3,8 @@ import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import fs from 'node:fs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 test('formerly reserved light transforms use the ordinary object pose owner',()=>{
  const start=html.indexOf('function applyAuthoredScenePose('),end=html.indexOf('function validateLiveLocalLiquidEmitterPose',start);
  let applied=null;

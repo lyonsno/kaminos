@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Saving an authored composition must keep the loaded flame basin's identity
 // when the author did not change the flame. Preset content identity covers the
@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 // grew projects to the same effective controls but re-saves under a new id;
 // re-saving it on every Save As would silently repoint the scene and the
 // basin's label alias to a projected copy.
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = readPageSource();
 const start = html.indexOf('async function collectSceneComposition()');
 assert.ok(start >= 0, 'composition collection exists');
 const collect = html.slice(start, html.indexOf('\n}\n', start));

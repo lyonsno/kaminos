@@ -1,5 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';import {checkedFireRendering,readFireRendering,FIRE_RENDER_DEFAULTS} from '../src/scene-fire-render-settings.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 test('scene flame lighting defaults to matching the flame camera and preserves source softness and surface trim',()=>{
  assert.equal(FIRE_RENDER_DEFAULTS['rendering-match-flame-camera'],true,'match flame camera must default to true');
  const values={...FIRE_RENDER_DEFAULTS,'rendering-match-flame-camera':true,'rendering-source-softness':4,'rendering-surface-gain':-2.5,'rendering-angular-pattern':'guided','rendering-angular-samples':48};
@@ -24,7 +25,7 @@ test('legacy document restoration applies direction and pattern without history 
  const source={debugState:()=>({...state}),setDirections:v=>{state.directions=v;},setAngularPattern:v=>{state.angularPattern=v;},whenRebuilt:()=>Promise.resolve()};
  const edits=createSceneEdits({read:()=>null,write(){}});
  const context={document,window:{__kaminosSceneRadiance:source},sceneDocument:{state:()=>({phase})},setInfo:e=>errors.push(e),refreshRenderingControls(){source.setDirections(Number(document.getElementById('rendering-angular-samples').value));source.setAngularPattern(document.getElementById('rendering-angular-pattern').value);}};
- const html=readFileSync(new URL('../index.html',import.meta.url),'utf8'),start=html.indexOf('let sceneFireLightingHistory='),end=html.indexOf("document.getElementById('rendering-receiver-spacing')",start);
+ const html=readPageSource(),start=html.indexOf('let sceneFireLightingHistory='),end=html.indexOf("document.getElementById('rendering-receiver-spacing')",start);
  vm.createContext(context);vm.runInContext(html.slice(start,end),context);context.adapter=createFireLightingHistory({edits,getSource:()=>source,sync:context.syncFireLightingControls});vm.runInContext('sceneFireLightingHistory=adapter',context);
  restoreFireRendering(document,{...FIRE_RENDER_DEFAULTS,'rendering-angular-samples':48,'rendering-angular-pattern':'spatial'});
  await new Promise(resolve=>setImmediate(resolve));

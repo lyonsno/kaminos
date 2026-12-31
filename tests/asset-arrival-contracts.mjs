@@ -6,6 +6,7 @@ import * as THREE from '../lib/three.core.js';
 import * as assetArrival from '../src/asset-arrival.mjs';
 import {createCoarseRepetition} from '../src/scene-lod-startup.mjs';
 import {isSurfaceSplatResolve} from '../src/surface-splat-object.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   ASSET_ARRIVAL_TARGET_DIAGONAL,
   assetArrivalViewDirection,
@@ -164,7 +165,7 @@ test('arrival studio light rig plans warm key and cool rim spot records and appl
 });
 
 test('startup studio light lifecycle yields on scene spot lights, preserves promoted light edits, and records undo history', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   const syncStart = html.indexOf('function syncArrivalStudioLighting(');
   const syncEnd = html.indexOf('function autoCalibrateSceneGIFromScene(', syncStart);
   const syncBody = html.slice(syncStart, syncEnd);
@@ -222,7 +223,7 @@ test('fresh asset arrival framing resets tilted orbit camera.up so the horizon n
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   close(right.y, 0, 'camera right axis must stay level with the horizon after fresh arrival framing');
 
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   const frameStart = html.indexOf('function frameAssetArrival(');
   const frameEnd = html.indexOf('async function showGLB(', frameStart);
   assert.match(
@@ -244,7 +245,7 @@ test('studio look library defines curated looks and arrival rig materializes as 
     assert.equal(plan.lights[1].light.color, look.rimLight.color);
   }
 
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   const promoteStart = html.indexOf('function promoteArrivalStudioLightsToScene(');
   const promoteEnd = html.indexOf('function readSceneGIControls()', promoteStart);
   const promoteBody = html.slice(promoteStart, promoteEnd);
@@ -374,7 +375,7 @@ test('studio look library includes opticalFinish, supports ?look= deep link, exp
   );
 
   const workspaceSource = readFileSync(new URL('../src/authoring-workspace.mjs', import.meta.url), 'utf8');
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   assert.ok(
     workspaceSource.includes('id="viewport-studio-look-pill"') || html.includes('id="viewport-studio-look-pill"'),
     'viewport toolbar must expose #viewport-studio-look-pill for one-click look switching',
@@ -458,7 +459,7 @@ test('loading telemetry tracker reports byte progress, elapsed time, stall detec
   assert.equal(state.lastCompleted?.label, 'kiln.glb');
   assert.equal(state.lastCompleted?.durationMs, 6600);
 
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   assert.ok(html.includes('id="loading-telemetry-pill"'), 'index.html must include #loading-telemetry-pill');
   assert.ok(html.includes('window.kaminosLoadingTelemetry'), 'index.html must expose window.kaminosLoadingTelemetry');
 
@@ -506,7 +507,7 @@ test('geometry-first arrival promotes camera placement and 500-face low-LOD prox
     'surfel records with generation.meshSha256 resolve their hero mesh SHA for low-LOD proxy stand-ins',
   );
 
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
 
   // 1. initScene reports zero-cost startup phase telemetry to #kaminos-startup-veil
   const initStart = html.indexOf('async function initScene()');
@@ -555,7 +556,7 @@ test('geometry-first arrival promotes camera placement and 500-face low-LOD prox
 });
 
 test('low-LOD proxy stand-in helpers stage, adopt, frame, and dispose stand-ins cleanly in VM execution', async () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   const sliceStart = html.indexOf('let sceneLoadingStandInGroup = null;');
   const sliceEnd = html.indexOf('async function showGLB(', sliceStart);
   assert.ok(sliceStart > 0 && sliceEnd > sliceStart, 'stand-in helper slice exists');

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { flamePresetForLocalControls } from '../src/flame-authoring.mjs';
 import { flamePoseToDomain } from '../src/scene-flame-emitter.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   describeVolumeSettingsLibraryPublication,
   describeVolumeSettingsPresetProjection,
@@ -20,7 +21,7 @@ import {
 // what was carried, defaulted, or stripped when the basin is admitted.
 const root = join(import.meta.dirname, '..');
 const schema = JSON.parse(readFileSync(join(root, 'schemas/volume-settings-preset-schema-v2.json'), 'utf8'));
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const hash = '5'.repeat(64);
 
 function currentDocument(schemaProjection) {

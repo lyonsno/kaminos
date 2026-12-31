@@ -1,5 +1,5 @@
 // kaminos-test: node
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createSceneMembershipOperations} from '../src/scene-membership-operations.mjs';
@@ -8,7 +8,8 @@ import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {defaultLocalLiquidSetup,normalizeLocalLiquidSetup,LOCAL_LIQUID_EMITTER_TYPE,LOCAL_LIQUID_EMITTER_SCHEMA} from '../src/local-liquid-setup.mjs';
 import {createLocalLiquidEmitterSceneRecord,createLocalLiquidEmitterObject} from '../src/local-liquid-scene-object.mjs';
 import {resolveAuthoredWaterSampling} from '../src/authored-water-drop.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 function install(h,name,async=false){const a=html.indexOf((async?'async ':'')+'function '+name+'('),b=html.indexOf('\n}',a)+2;assert.ok(a>=0&&b>a);vm.runInContext(html.slice(a,b),h);}
 test('actual Add Water refuses preview before setup, construction, selection or history changes',async()=>{
  const workingScene=createWorkingScene(),scene=new THREE.Scene(),original=new THREE.Group();scene.add(original);workingScene.put({id:'original',type:'glb',object:original});workingScene.select(['original']);workingScene.suspendMembership();scene.remove(original);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const source = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../src/volume-retired-control-migration.mjs', import.meta.url), 'utf8');
@@ -63,7 +64,7 @@ const doc = {
   getElementById: id => id === 'volume-primary-control-root' ? root : nodes.get(id),
   querySelectorAll: () => [],
 };
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const start = index.indexOf('function refreshVolumeReadout() {');
 const hook = index.slice(start + 'function refreshVolumeReadout() {'.length,
   index.indexOf("  renderVolumeEmitterReceipt(window.__kaminosVolumeEmitterReceipt);", start));

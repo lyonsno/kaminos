@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
 import {opticalSteppingConfig,resolveOpticalStepping} from '../src/volume-optical-native.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 test('Quality exposes the marcher, continuous tolerance and optional GPU telemetry once',()=>{
   const fields=FLAME_PROPERTY_GROUPS.find(group=>group.name==='Ray marching').fields;
@@ -35,7 +36,7 @@ test('editable tolerance rejects values that cannot remain positive finite GPU c
   assert.equal(opticalSteppingConfig({tolerance:0.0025}).tolerance,0.0025);
 });
 test('parameter validation edits the renderer axis rather than inventing a basin control',()=>{
-  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const body=html.slice(html.indexOf('function installAuthoringParameterEditing()'));
   const source=body.slice(body.indexOf('const check=state=>{'),body.indexOf('const id=`@parameter:'));
   let checked;

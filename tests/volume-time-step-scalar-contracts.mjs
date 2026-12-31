@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Time step, scalar half (flame-doctor slice 4b). Slice 4 put dt on the
 // velocity side only; fuel consumption, heat-to-smoke conversion, the per-step
@@ -14,7 +15,7 @@ import { test } from 'node:test';
 
 const core = await import('../src/volume-core.js');
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 
 function wgslFunction(name) {
   const start = source.indexOf(`\nfn ${name}(`);

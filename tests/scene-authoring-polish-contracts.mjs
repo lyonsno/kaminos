@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { BURNER_DEFAULTS, normalizeBurner } from '../src/annular-burner.mjs';
 import { buildSceneDocument, planSceneRestore } from '../src/scene-persistence-core.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const lightingSource = readFileSync(new URL('../src/scene-lighting-graph.mjs', import.meta.url), 'utf8');
 const receiverSource = readFileSync(new URL('../src/scene-fire-light-receiver.mjs', import.meta.url), 'utf8');
 const between = (start, end, input=source) => {

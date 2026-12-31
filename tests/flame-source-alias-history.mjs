@@ -8,8 +8,9 @@ import {FLAME_PROPERTY_GROUPS,flameEmissionControlApplies} from '../src/flame-au
 import {fireControlOwner} from '../src/scene-fire-domain.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installSceneControlHistory} from '../src/scene-control-history.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const authoring=readFileSync(new URL('../src/flame-authoring.mjs',import.meta.url),'utf8');
 const handler=authoring.slice(authoring.indexOf('      field.addEventListener(eventName,()=>{'),authoring.indexOf('      source.addEventListener(\'input\',syncField);'));
 const start=html.indexOf("  for(const alias of document.querySelectorAll('#selected-flame-fields [data-authoring-alias]'))");

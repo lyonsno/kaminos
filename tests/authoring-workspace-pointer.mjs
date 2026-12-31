@@ -1,8 +1,8 @@
-import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
+import {readPageSource} from './helpers/page-source.mjs';
 const root = new URL('..', import.meta.url).pathname;
-const source=fs.readFileSync(`${root}/index.html`,'utf8');
+const source=readPageSource();
 const start=source.indexOf('function viewportEventHitsInteractiveOverlay(');
 const end=source.indexOf('function handleViewportDoubleClick(',start);
 assert.ok(start>=0 && end>start);

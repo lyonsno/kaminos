@@ -1,8 +1,9 @@
 // kaminos-test: node — the page's appGpuHost factory (index.html) hands every caller the one host
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const a=html.indexOf('  // Reserved before the first await');const b=html.indexOf('  window.kaminosAppGpu=appGpuHost;',a);
 assert.ok(a>0&&b>a,'the page factory must be present');
 const source=html.slice(a,b).replace("await import('./webgpu-inference-kit/src/core.js')",'await kitModule()');

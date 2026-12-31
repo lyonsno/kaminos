@@ -4,6 +4,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {createHash} from 'node:crypto';
 import * as THREE from '../lib/three.core.js';
 import {createGiProxyRegistry} from '../src/scene-gi-proxies.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const HERO='a'.repeat(64),SURF='b'.repeat(64);
 const tierBytes=faces=>new TextEncoder().encode(`tier-${faces}`).buffer;
@@ -140,7 +141,7 @@ test('GI-PROXY-01: clearing the registry (a cleared or reopened scene) disposes 
 });
 
 test('GI-PROXY-01: the page clears the registry when it clears a scene, and releases a removed object',async()=>{
-  const fs=await import('node:fs'),html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const fs=await import('node:fs'),html=readPageSource();
   const body=name=>{const a=html.indexOf(`function ${name}(`);let depth=0,i=html.indexOf(") {",a)+2;for(;i<html.length;i++){if(html[i]==='{')depth++;else if(html[i]==='}'&&--depth===0)break;}return html.slice(a,i);};
   const {createWorkingScene}=await import('../src/working-scene.mjs'),{createSceneLifecycle}=await import('../src/scene-lifecycle.mjs'),vm=await import('node:vm');
   const {registry}=world(),{root}=sceneObject(heroSource);await registry.attach(root);let disposed=0;
@@ -176,7 +177,7 @@ test('the registry knows whether any GI pass consumes proxies, so a setting that
 });
 
 test('Review N4: index.html wires window.kaminosGiProxies.prepare and importSceneMesh background tier preparation', () => {
-  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   assert.match(html, /prepare:\s*async\s*\(rootOrSha,\s*options\s*=\s*\{\}\)\s*=>/, 'window.kaminosGiProxies exposes prepare(rootOrSha, options)');
   const importStart = html.indexOf('async function importSceneMesh(');
   assert.ok(importStart > 0);
@@ -215,7 +216,7 @@ test('named .glb files in generated-meshes resolve through /api/mesh-lods and ad
 });
 
 for(const state of ['loaded','no-tiers','disabled'])test(`queued quality preparation preserves ${state} arrival without duplicate client ownership`,async()=>{
-  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const html=readPageSource();
   const start=html.indexOf('function applyGiProxySetting(entry){'),end=html.indexOf('\nfunction writeObjectGiProxy(',start);
   const entry={id:'existing',giProxy:{enabled:true,selection:{faces:1000}},object:{}};
   const h={state,heroSha:HERO,levels:state==='loaded'?TIERS:[],prepareQueued:true};
@@ -234,7 +235,7 @@ for(const state of ['loaded','no-tiers','disabled'])test(`queued quality prepara
 });
 
 test('applyGiProxySetting auto-prepares missing tiers once per heroSha and LOD refresh preserves live burn bodies', async () => {
-  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   assert.ok(html.includes('const autoPreparedLodSources = new Set(), inFlightLodPrepares = new Map();'), 'index.html defines autoPreparedLodSources and inFlightLodPrepares');
   const start = html.indexOf('function applyGiProxySetting(entry){');
   const end = html.indexOf('\nfunction writeObjectGiProxy(', start);
@@ -322,7 +323,7 @@ test('a cold shadow opt-out exposes catalog retrieval failure without loading ge
 
 test('the actual page source refresh publishes new levels to shadow opt-outs and retains them through a failed refresh', async () => {
   const vm = await import('node:vm');
-  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   let levels = [TIERS[2]], available = true, releases = 0;
   const {root} = sceneObject(heroSource);
   const registry = createGiProxyRegistry({THREE,

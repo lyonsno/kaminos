@@ -1,14 +1,14 @@
 // kaminos-test: node
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {planArrivalStudioLights,resolveStudioLook,inspectArrivalMaterialProfile,resolveEarlyLowLodMeshSha} from '../src/asset-arrival.mjs';
 import {createCoarseRepetition} from '../src/scene-lod-startup.mjs';
 import {sceneItemVisible,withViewportVisibility} from '../src/scene-visibility.mjs';
 import {prepareSceneAssetBatch} from '../src/scene-asset-preparation.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const section=(start,end)=>{const a=html.indexOf(start),b=html.indexOf(end,a);assert.ok(a>=0&&b>a,start);return html.slice(a,b);};
 
 test('ordinary bounds refresh preserves saved studio lights and rig; explicit look application replaces them',async()=>{

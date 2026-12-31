@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { COMPOSITION_SCHEMA, compositionRestoreUrl, forwardCompositionHash, captureComposedCanvases } from '../src/scene-authoring.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 const presetId = `vsp-${'a'.repeat(64)}`;
 const state = { schema: COMPOSITION_SCHEMA, flame: { presetId, stationary: true }, lightGainStops: 1,
   route: { volume_light_field: '1', volume_light_field_scene_depth: '1', composition_module_url: './consumer.mjs' } };
@@ -36,7 +36,7 @@ assert.deepEqual(shot.layers, ['mesh', 'ordinary-emissive-volume']);
 assert.throws(() => captureComposedCanvases({ host, volume: { ...volume, width: 0 }, document, label: 'A' }), /Flame canvas/);
 assert.throws(() => captureComposedCanvases({ host: null, document, label: 'A' }), /Host canvas/);
 assert.throws(() => captureComposedCanvases({ host, document, label: '' }), /label/);
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 assert.match(index, /id="composition-ground-visible"/, 'author can remove the inspection floor that clips a lowered kiln');
 const presenceExpression=index.match(/const firePresent=(.*);/)[1];
 for(const hasVolumePrimitiveScene of [false,true])for(const activeSceneComposition of [null,{}]) {

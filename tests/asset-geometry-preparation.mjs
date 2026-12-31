@@ -2,14 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {Worker as NodeWorker} from 'node:worker_threads';
 import * as THREE from '../lib/three.core.js';
 import * as arrival from '../src/asset-arrival.mjs';
 import {sceneObjectWorldGeometry} from '../src/asset-geometry-preparation.mjs';
 import {findRestingPlanes,chooseLevelingPlane,levelingWorldDelta} from '../src/asset-resting-plane.mjs';
 import {snapshotAssetGeometry,restoreAssetGeometry,assetWorldGeometry,prepareAssetGeometryArrival,prepareAssetGeometryOffThread,prepareAssetBoundsOffThread,createAssetBoundsCache} from '../src/asset-geometry-preparation.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const section=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
 function model(){
  const root=new THREE.Group(),nested=new THREE.Group();nested.position.set(.2,.1,-.3);nested.rotation.y=.3;root.add(nested);

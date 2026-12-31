@@ -1,10 +1,10 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import {FLAME_PROPERTY_GROUPS} from '../src/flame-authoring.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const a=html.indexOf(`function ${name}(`);assert.ok(a>=0);return html.slice(a,html.indexOf('\n}',a)+2);};
 test('quality tab contains simulation and sampling in distinct groups without duplicate aliases',()=>{
  const group={fields:FLAME_PROPERTY_GROUPS.filter(g=>g.view==='quality').flatMap(g=>g.fields)};

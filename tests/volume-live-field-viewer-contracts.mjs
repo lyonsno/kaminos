@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = join(import.meta.dirname, '..');
 const viewer = readFileSync(join(root, 'pages/volume-held-field-viewer.html'), 'utf8');
 const core = readFileSync(join(root, 'src/volume-core.js'), 'utf8');
-const app = readFileSync(join(root, 'index.html'), 'utf8');
+const app = readPageSource();
 
 assert.doesNotMatch(
   viewer,

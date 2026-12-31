@@ -1,14 +1,14 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
 import {renderComparedViewport} from '../src/viewport-comparison.mjs';
 import {createSceneFrameComposition} from '../src/scene-frame-composition.mjs';
 import {installPageSceneDraw} from './helpers/page-scene-draw.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const source=process.argv[2]
   ? execFileSync('git',['show',`${process.argv[2]}:index.html`],{encoding:'utf8',maxBuffer:Infinity})
-  : readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  : readPageSource();
 const calls=[];let mounted=false;
 const context={deviceRecoveryHeld:()=>false,sceneAssetPreparationActive:false,performance:{now:()=>100},document:{getElementById:()=>({value:'custom'})},THREE:{ACESFilmicToneMapping:1,AgXToneMapping:2},
  renderComparedViewport,scenePass:{},sceneGI:{source:{},beauty:{}},renderer:{},updateSelectionFeedback(){},updateAnnularBurnerFrame(){mounted=true;calls.push('burner');},

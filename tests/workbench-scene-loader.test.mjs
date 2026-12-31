@@ -2,12 +2,12 @@
 import test from 'node:test';
 import {createSceneGlbLoader} from '../src/scene-glb-loader.mjs';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createLoadingTelemetryTracker} from '../src/asset-arrival.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
-const source=fs.readFileSync(process.env.KAMINOS_LOADER_TEST_INDEX || new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource({file:process.env.KAMINOS_LOADER_TEST_INDEX||undefined});
 const body=source.slice(source.indexOf('async function showGLB('),source.indexOf('// --- OBJ Inspector ---'));
 function loader(){
  const loads=[],added=[],registered=[],disposed=[];

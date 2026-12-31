@@ -1,12 +1,13 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import * as T from 'three';import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {exportCloneInWorld} from '../src/scene-export.mjs';import {checkedRepetition,createRepetitionView,withoutRepetitionCopies} from '../src/scene-repetition.mjs';
 import {createSceneMembershipBatch} from '../src/scene-membership-batch.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {canRepeatSceneObject,createSceneRepetitionController} from '../src/scene-repetition-controller.mjs';import {createSceneEdits,checkedPose} from '../src/scene-edit-session.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const fn=name=>{const a=html.indexOf('function '+name+'('),b=html.indexOf('\nfunction ',a+1);assert.ok(a>=0&&b>a);return html.slice(a,b);};
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},repetition=checkedRepetition({mode:'circle',count:6});
 

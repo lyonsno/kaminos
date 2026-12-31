@@ -1,14 +1,14 @@
 // kaminos-test: node
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { runInContext } from 'node:vm';
 import {sceneContext} from './helpers/scene-context.mjs';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
 import { createWorkingScene } from '../src/working-scene.mjs';
 import { resolveFlameLightingRoute } from '../src/scene-authoring.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const start = source.indexOf('async function addFirstFlameField(');
 const end = source.indexOf('function installAuthoringParameterEditing()', start);
 

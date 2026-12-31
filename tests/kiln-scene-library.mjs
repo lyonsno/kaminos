@@ -1,15 +1,15 @@
 // kaminos-test: node
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createKilnRecipeStore,KILN_SELECTION_SCHEMA} from '../src/inference-kiln-selection.mjs';
 import {PREFERENCES_SCHEMA} from '../src/user-preferences.mjs';
 import {BoxGeometry,BufferGeometry,Mesh,MeshStandardMaterial} from '../lib/three.core.js';
 import {promptReliefRecord,promptReliefMetadata} from '../src/inference-kiln-record.mjs';
 import {COMPOSITION_SCHEMA} from '../src/scene-authoring.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 // Execute the actual Generate chooser, before and after the shared library
 // adapter. The baseline fails on the missing catalog, not a missing import.
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource();
 const start=source.indexOf('    async choose(){',source.indexOf('authoringGenerateLayout=installGenerateLayout'));
 const end=source.indexOf('\n  },createFlame:',start);assert.ok(start>0&&end>start);
 let chooseSavedSceneFromLibrary;

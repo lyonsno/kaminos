@@ -9,6 +9,7 @@ import {createSceneSimulationActivity} from '../src/scene-simulation-activity.mj
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {createWorkingScene} from '../src/working-scene.mjs';
 import {createWebGpuForegroundService} from '../webgpu-inference-kit/src/foreground-opportunity.js';
+import {readPageSource} from './helpers/page-source.mjs';
 
 // Execute the production renderer lifecycle against the exact kit service used
 // by Generate. GPU encoding is replaced; admission and callback ordering are real.
@@ -131,7 +132,7 @@ for(const changes of [[false,true],[true,false,true],[false,true,false]])test('v
  }finally{await f.close();}
 });
 
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 function authoredField(f){
  const initial={composition:{schema:'test'},sourcePresent:true,settings:{id:'old'},route:{volume_light_field:'1'}};
  const context={URL,URLSearchParams,structuredClone,burnerGraphWriting:false,

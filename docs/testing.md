@@ -100,6 +100,8 @@ Files that existed when the runner was introduced are classified in `tests/suite
 
 Prefer behavior tests that import a module and exercise it. Avoid new assertions that match the text of `index.html` with regular expressions: they break when code moves and hide whether the behavior still works.
 
+When a test does need the page's text, it gets it from `readPageSource()` in `tests/helpers/page-source.mjs` and never reads `index.html` itself. That helper is the one place that knows how the page is laid out on disk, so the layout can change without editing every test that reads it. A test that imports a module and exercises it is still better than either.
+
 ## Browser tests
 
 A browser-kind test runs when `KAMINOS_BROWSER` names an executable file and the test opts in to that route, with the `route` token on its declaration line or `"route": true` in its `tests/suite.json` entry:

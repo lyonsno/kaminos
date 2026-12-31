@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const hostCorePath = join(root, 'src/finger-juice-host-core.js');
@@ -13,7 +14,7 @@ assert.ok(existsSync(indexPath), 'Kaminos app shell exists');
 
 const hostCoreSource = readFileSync(hostCorePath, 'utf8');
 const hostWitnessSource = readFileSync(hostWitnessPath, 'utf8');
-const indexSource = readFileSync(indexPath, 'utf8');
+const indexSource = readPageSource();
 
 assert.match(hostCoreSource, /KAMINOS_FINGER_JUICE_HOST_STATE_SCHEMA\s*=\s*'kaminos\.finger-juice-host\.state\.v0'/, 'native host state schema is explicit');
 assert.match(hostCoreSource, /KAMINOS_FINGER_JUICE_HOST_ROUTE\s*=\s*'kaminos\/finger-juice-host'/, 'native host route identity is explicit');

@@ -1,15 +1,15 @@
 // kaminos-test: node
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 // Execute the actual main startup tail with controlled environment/restore I/O.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.core.js';
 import {createWorkbenchSceneHost,createWorkbenchFrameService} from '../src/workbench-scene-host.mjs';
 import {fireAtBoot} from '../src/fire-boot.mjs';
 import {newSceneDocument,sceneDefaultsFromDocument,sceneDefaultsApplyToLocation,resolveStartupSceneDefaults} from '../src/user-preferences.mjs';
-const source=fs.readFileSync(process.env.KAMINOS_STARTUP_TEST_INDEX||new URL('../index.html',import.meta.url),'utf8');
+const source=readPageSource({file:process.env.KAMINOS_STARTUP_TEST_INDEX||undefined});
 const a=source.indexOf('// --- Init ---'),b=source.indexOf('</script>',a);assert.ok(a>=0&&b>a);
 const tail=source.slice(a,b);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));

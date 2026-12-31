@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import * as optics from '../src/finger-fluid-webgpu-core.js';
 import {
@@ -405,10 +406,7 @@ const rendererSource = await readFile(
   new URL('../src/finger-fluid-webgpu-core.js', import.meta.url),
   'utf8',
 );
-const browserSource = await readFile(
-  new URL('../index.html', import.meta.url),
-  'utf8',
-);
+const browserSource = readPageSource();
 assert.match(
   rendererSource,
   /struct RenderParams \{[\s\S]*analyticCarrierControls: vec4<f32>,[\s\S]*fn vs_accumulate/,

@@ -12,6 +12,7 @@ import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {installScenePlacementTools} from '../src/scene-placement-tools.mjs';
 import * as THREE from '../lib/three.core.js';
 import {PerspectiveCamera, Vector3} from '../lib/three.core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 
 const HOST = 'kaminos-host-renderer-canvas', VOLUME = 'kaminos-volume-canvas';
 // The matrices a camera at `view` renders with on a 1600x900 viewport.
@@ -416,7 +417,7 @@ test('pictures carry the map unless asked not to', async () => {
 
 // --- index.html wiring, read from its source ---------------------------------
 
-const INDEX = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const INDEX = readPageSource();
 // The `const name=` statement in index.html, up to its top-level semicolon.
 function definition(name) {
   const start = INDEX.indexOf(`const ${name}=`);
@@ -1830,7 +1831,7 @@ test('a page reader can see a watch in progress and how many frames it has drawn
   await pilot.run('watch', {seconds: 1, fps: 2, until: 'settled', map: false});
   assert.deepEqual(seen[0], {pilot: 'bebop', until: 'settled', frames: 1});
   assert.equal(pilot.watching(), null, 'and that it has ended');
-  assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /watching:agentVantage\.watching/, 'window.kaminosAgentVantage.watching() is offered to page readers');
+  assert.match(readPageSource(), /watching:agentVantage\.watching/, 'window.kaminosAgentVantage.watching() is offered to page readers');
 });
 
 

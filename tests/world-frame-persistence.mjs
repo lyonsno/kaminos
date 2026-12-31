@@ -1,6 +1,7 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
 import {buildSceneDocument,planSceneRestore} from '../src/scene-persistence-core.js';
+import {readPageSource} from './helpers/page-source.mjs';
 const composition={schema:'kaminos.stationary-flame-composition.v1',flame:{presetId:`vsp-${'a'.repeat(64)}`,stationary:true},lightGainStops:0,route:{volume_light_field:'1'}};
 const descriptor=value=>({value,rawValue:String(value)});
 const settings={domControls:{'volume-world-smoke':descriptor('on'),'volume-resolution':descriptor(32)},rendererControls:{},presentationControls:{}};
@@ -23,8 +24,8 @@ test('malformed world frame fails before scene restore',()=>{
  domain.simulation.worldFrame={...worldFrame,referenceDims:[32,64,17]};assert.throws(()=>planSceneRestore(doc),/world.*frame/i);
 });
 
-import fs from 'node:fs';import vm from 'node:vm';
-const html=fs.readFileSync(process.env.KAMINOS_WORLD_SOURCE_HTML??new URL('../index.html',import.meta.url),'utf8');
+import vm from 'node:vm';
+const html=readPageSource({file:process.env.KAMINOS_WORLD_SOURCE_HTML});
 const extract=name=>{const begin=html.indexOf(`function ${name}(`);return html.slice(begin,html.indexOf('\n}\n',begin)+3);};
 test('world source pose passes legacy cockpit range readback without Fine-box clamping',()=>{
  const range=id=>({id,type:'range',tagName:'INPUT',min:'-1',max:'1',step:'any',held:'0',

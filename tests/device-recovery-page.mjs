@@ -1,12 +1,12 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {readFileSync} from 'node:fs';
 import {createSceneRecoveryResourceCallbacks} from '../src/scene-recovery-resources.mjs';
 import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
 import {loadSceneAppearance} from './helpers/load-scene-appearance.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const {createSceneAppearanceResources,THREE}=await loadSceneAppearance();
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const source=html.slice(html.indexOf('  let recoverySimulation=null;'),html.indexOf('  window.kaminosDeviceRecovery='));
 async function fixture({loading=false,fail=false,present=true,offscreen=false}={}){
  const devices=[],routes=[],events=[];let hooks;const no=()=>{};

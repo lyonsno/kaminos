@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 import {
   PHYSICS_MATERIAL_LAW,
   PHYSICS_APPEARANCE_DEFAULTS,
@@ -106,7 +107,7 @@ test('soot burnout: off at rate 0, needs heat and oxygen, and is a survival in (
 });
 
 test('the uncoupled-control list names real cockpit controls and the switch lives in the Emissive transport group', () => {
-  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const index = readPageSource();
   // The paintings were retired with the legacy material laws (2026-10-18); only the carrier drivers remain uncoupled.
   assert.equal(PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS.length, 1, 'only Shred remains an activity driver');
   assert.ok(PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS.every(c => c.reason === 'carriers-only'));

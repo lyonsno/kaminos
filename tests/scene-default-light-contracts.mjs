@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../lib/three.webgpu.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const end = source.indexOf('  // Transform gizmo');
 const start = source.lastIndexOf('  if (fireLightFieldRouteParams()', end);
 assert.ok(start > 0 && end > start, 'scene startup lighting section exists');

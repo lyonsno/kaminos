@@ -4,11 +4,11 @@ import {readOwnerExperimentAddress} from '../src/owner-experiment-entry.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
 import {savedSceneLocation} from '../src/scene-authoring.mjs';
 import {fireShadowSceneRoute} from '../src/fire-shadow-scene-settings.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const section=(start,end)=>{const at=html.indexOf(start);assert.ok(at>=0,start);return html.slice(at,html.indexOf(end,at));};
 const fn=name=>section(`function ${name}(`,'\n}')+'\n}';
 function mount({fire=true,existing=false,refused=true}={}) {

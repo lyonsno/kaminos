@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
-const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 function extract(name) { const start=source.indexOf(`async function ${name}(`); const end=source.indexOf('\n}\n',start)+2; return source.slice(start,end); }
 test('changing a composition basin uses the shared in-place authoring operation without save/navigation',async()=>{
  const calls=[];

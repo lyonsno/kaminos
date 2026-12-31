@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url);
 const moduleUrl = new URL('../src/finger-fluid-oracle-cockpit.js', import.meta.url);
@@ -9,7 +10,7 @@ assert.ok(existsSync(moduleUrl), 'waterfall oracle cockpit module exists');
 assert.ok(existsSync(indexUrl), 'Kaminos app shell exists');
 
 const cockpit = await import(moduleUrl);
-const indexSource = readFileSync(indexUrl, 'utf8');
+const indexSource = readPageSource();
 
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.schema, 'kaminos.finger-fluid.oracle-cockpit.adapter.v0');
 assert.equal(cockpit.FINGER_FLUID_ORACLE_COCKPIT_ADAPTER.routeGateKey, 'finger_fluid_waterfall_oracle_cockpit');

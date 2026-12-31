@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const presetWitness = readFileSync(join(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
 
 function sourceBetween(startNeedle, endNeedle, message) {

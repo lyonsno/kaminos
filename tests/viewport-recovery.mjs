@@ -2,12 +2,12 @@
 import {sceneContext,runInSceneContext} from './helpers/scene-context.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 import * as picker from '../src/scene-load-picker.mjs';
 import * as THREE from 'three';
 import {visibleSceneIntersections} from '../src/scene-visible-picking.mjs';
-const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const grab=name=>{const start=html.indexOf(`function ${name}(`);assert.ok(start>=0);return html.slice(start,html.indexOf('\n}',start)+2);};
 test('Load gives the author chosen file name precedence over inherited basin label',()=>{
  assert.equal(typeof picker.scenePickerTitle,'function','title policy must expose chosen filename');

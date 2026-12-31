@@ -5,12 +5,12 @@ import {createFlameWorkbench,observeFlameInvestigation,createFlameInvestigation}
 import {createInvestigationRecording,investigationOperations} from '../src/investigation-recording.mjs';
 import definition from '../experiments/flame.experiment.mjs';
 import {openExperiment} from '../src/workbench-experiments.mjs';
-import {readFileSync} from 'node:fs';
 import {runInSceneContext as runInNewContext} from './helpers/scene-context.mjs';
 import {createSceneEdits} from '../src/scene-edit-session.mjs';
 import {volumeSettingsPresetControlValuesEqual} from '../src/volume-settings-preset-contract.mjs';
 import * as THREE from '../lib/three.core.js';
 import * as framing from '../src/scene-frame-selected.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 function fixture() {
   let settings={domControls:{'volume-flow-rate':{value:1,rawValue:'1'},'volume-look-freeze':{value:0}},
@@ -139,7 +139,7 @@ test('deferred controls record confirmation separately from preview and cancella
 });
 
 test('the real host retains geometry, collision and confirmed-source notifications',()=>{
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const functionSource=source.slice(source.indexOf('function openFlameWorkbench() {'),source.indexOf('window.kaminosFlameWorkbench='));
   const f=fixture(),document=new EventTarget(),window=new EventTarget(),controls=new EventTarget();
   let objects=[{id:'box',type:'mesh',geometry:{kind:'box',parameters:{width:1}},collision:{enabled:false},transform:{position:[0,0,0]}}],collisionEnabled=false;
@@ -170,7 +170,7 @@ test('the real host retains geometry, collision and confirmed-source notificatio
 });
 
 test('explicit domain framing uses its actual bounds without admitting editor helpers as content',()=>{
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const functionSource=source.slice(source.indexOf('function frameAuthoredSelection() {'),source.indexOf('function groupEditState('));
   const imported=source.match(/import \{ ([^}]+) \} from '\.\/src\/scene-frame-selected\.mjs';/)[1].split(', ').map(name=>name.trim());
   const bindings=Object.fromEntries(imported.map(name=>[name,framing[name]]));
@@ -237,7 +237,7 @@ test('missing runtime and failed mounting cannot leak a recording or claim succe
 });
 
 test('ordinary Enable/Disable publishes its settled state to flame subscribers immediately',async()=>{
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const start=source.indexOf("  document.getElementById('volume-toggle').addEventListener('click', async () => {");
   const end=source.indexOf("  document.getElementById('volume-fit-camera')",start);
   assert.ok(start>=0&&end>start,'the actual toggle handler is available');

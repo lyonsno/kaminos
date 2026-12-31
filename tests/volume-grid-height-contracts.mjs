@@ -7,9 +7,10 @@ import * as shape from '../src/volume-grid-shape.mjs';
 import { effectiveMismatches } from '../tools/volume-arm-capture-checks.mjs';
 import { createSceneVolumeSource } from '../src/scene-volume-source.mjs';
 import { SCENE_SOURCE_GRID } from '../src/volume-emissive-transport.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const capture = readFileSync(new URL('../tools/volume-transport-arm-capture.mjs', import.meta.url), 'utf8');
 const closure = source.slice(source.indexOf('export function createKaminosVolumePrototype('));

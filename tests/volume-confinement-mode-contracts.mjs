@@ -2,6 +2,7 @@ import {mapVolumeControlValues} from './helpers/volume-control-values.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // Confinement mode (flame-doctor slice 3): retire the Curl slider as the driver
 // of vorticity confinement and thermal expansion under an opt-in mode, keep the
@@ -11,7 +12,7 @@ import { test } from 'node:test';
 
 const core = await import('../src/volume-core.js');
 const source = readFileSync(new URL('../src/volume-core.js', import.meta.url), 'utf8');
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 

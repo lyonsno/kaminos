@@ -4,10 +4,11 @@ import {REACTION_FRONT_EXTRACTOR_CONTROL_FIELDS} from '../src/volume-runtime-con
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const core = readFileSync(resolve(root, 'src/volume-core.js'), 'utf8');
-const index = readFileSync(resolve(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const witness = readFileSync(resolve(root, 'tools/volume-witness.mjs'), 'utf8');
 
 const expectedControls = [

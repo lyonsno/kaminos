@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8'),start=source.indexOf('function viewportEventHitsInteractiveOverlay(event) {'),end=source.indexOf('\n}',start)+2;
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource(),start=source.indexOf('function viewportEventHitsInteractiveOverlay(event) {'),end=source.indexOf('\n}',start)+2;
 assert.ok(start>=0&&end>start);
 const context={};vm.createContext(context);vm.runInContext(source.slice(start,end),context);
 for(const cls of ['playback-controls','scene-owner-playback']){

@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import * as fluid from '../src/finger-fluid-webgpu-core.js';
 import * as cockpit from '../src/finger-fluid-oracle-cockpit.js';
 import { createWebGPUFingerFluidSolver } from '../src/finger-fluid-webgpu-core.js';
+import { readPageSource } from './helpers/page-source.mjs';
 
 // CPU command-encoding witness only. This spy does not execute WGSL or claim
 // numerical/GPU parity. The real factory, step, and readback paths run unchanged.
@@ -191,7 +192,7 @@ test('unknown energy mode rejects before creating a GPU or silently substituting
 });
 
 test('bench URL selects the requested diagnostics mode and rejects misspellings', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const html = readPageSource();
   function sourceFunction(name) {
     const start = html.indexOf(`function ${name}(`);
     assert.ok(start >= 0);

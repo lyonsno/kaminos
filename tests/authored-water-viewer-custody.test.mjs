@@ -1,8 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const source=readPageSource();
 const begin=source.indexOf('function setActiveTab('),end=source.indexOf('window.__kaminosSetActiveTab',begin);
 let starts=0,stops=0;const panel={hidden:true};
 const context={URLSearchParams,location:{search:'?workspace=workbench'},window:{location:{search:'?workspace=workbench'}},authoringWorkspace:{state:()=>({mode:'workbench'})},sharedWorkbench:{setTool(){}},document:{body:{classList:{toggle(){}}},querySelectorAll:()=>[],getElementById:id=>id==='finger-fluid-bench-operator-panel'?panel:id==='sam-image-viewport'?{hidden:true}:null},samImageTools:null,startFingerFluidBench:()=>starts++,stopFingerFluidBench:()=>stops++,isFireLightFieldRoute:()=>false,requestAnimationFrame(){},drawFingerJuiceHostPreview(){},ensureFingerJuiceTabFrameLoaded(){}};

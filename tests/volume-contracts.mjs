@@ -8,9 +8,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {createSceneRenderResources} from '../src/scene-render-resources.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
-const index = readFileSync(join(root, 'index.html'), 'utf8');
+const index = readPageSource();
 const controlMapper = readFileSync(join(root, 'src/volume-runtime-control-values.mjs'), 'utf8');
 const receiver = readFileSync(join(root, 'src/scene-fire-light-receiver.mjs'), 'utf8');
 const volumeWitness = readFileSync(join(root, 'tools/volume-witness.mjs'), 'utf8');

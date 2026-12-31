@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 import {
   adaptMotionServerResultToGeneratedPoseTemporalClip,
@@ -8,7 +9,6 @@ import {
 } from '../src/motion-core.js';
 
 const root = new URL('..', import.meta.url).pathname;
-const indexPath = join(root, 'index.html');
 const witnessPath = join(root, 'tools/motion-witness.mjs');
 
 function somaFrame(frameIndex) {
@@ -72,7 +72,7 @@ assert.equal(harness.registrySource, 'motion-panel-memory');
 assert.equal(harness.sampleCount, 30);
 assert.notEqual(harness.registryClipId, 'kimodo_theatrical_bow_temporal_v0', 'panel bridge must not fall back to the bundled bow fixture');
 
-const index = readFileSync(indexPath, 'utf8');
+const index = readPageSource();
 assert.match(index, /motion-panel-orb-preview/, 'Motion tab exposes a panel-generated orb preview command');
 assert.match(index, /kaminosPreviewMotionServerResult/, 'browser exposes a callable motion server result preview bridge');
 assert.match(index, /adaptMotionServerResultToGeneratedPoseTemporalClip/, 'browser imports the motion server temporal adapter');

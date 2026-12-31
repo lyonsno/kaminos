@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VOLUME_CONTROL_DESCRIPTIONS, VOLUME_CONTROL_KINDS, volumeControlTooltip, applyVolumeControlDescriptions } from '../src/volume-control-descriptions.mjs';
 import { syncVolumeCockpitModeAvailability } from '../src/volume-cockpit-layout.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
 const ids = [...schema.controls, ...(schema.rendererControls || [])].map(control => control.key);
@@ -26,7 +27,7 @@ for (const id of Object.keys(VOLUME_CONTROL_DESCRIPTIONS)) {
 }
 assert.equal(volumeControlTooltip('volume-not-a-control'), null, 'unknown ids have no tooltip');
 
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 assert.match(index, /from '\.\/src\/volume-control-descriptions\.mjs'/, 'the cockpit imports the descriptions');
 assert.match(index, /applyVolumeControlDescriptions\(document\)/, 'the cockpit applies them to its rows at startup');
 const inspector = readFileSync(new URL('../src/flame-authoring.mjs', import.meta.url), 'utf8');

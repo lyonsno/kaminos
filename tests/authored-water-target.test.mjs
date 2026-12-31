@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {resolveAuthoredWaterSampling,normalizeAuthoredWaterSampling,describeAuthoredWaterDrop} from '../src/authored-water-drop.mjs';
 import {defaultLocalLiquidSetup,normalizeLocalLiquidSetup} from '../src/local-liquid-setup.mjs';
 import {authoredDropSetup} from '../src/authored-water-host.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 const bounds={min:[-2,-1,-2],max:[2,3,2]};
 const source=(id,width,x=0)=>({id,transform:{position:[x,1,0],rotation:[0,0,0],scale:[1,1,1]},localLiquidEmitter:{schema:'kaminos.local-liquid-emitter.v1',mode:'finite_drop',drop:{width,samplesPerUnit:20}}});
 const rows=[source('A',.6,-.5),source('B',.637,.5)],settings={...defaultLocalLiquidSetup(),waterSampling:{spacing:.04,particleTarget:8000,container:bounds}};
@@ -21,7 +22,7 @@ console.log('Rough shared target derives finite spacing, persists, migrates lega
 // The actual application must not seed a legacy target from partially restored
 // membership. Mount seeds the target once every saved source has been restored.
 const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const html=readPageSource();
 const initial=source('legacy',.6),legacyDescription=describeAuthoredWaterDrop(initial.localLiquidEmitter.drop,initial.transform,{spacing:.04,container:bounds});
 const p={count:legacyDescription.particleCount,userData:{kaminosWaterPreview:true,spacing:.04,requestedVolume:legacyDescription.requestedVolume}},row={...initial,type:'water',object:{pose:initial.transform,children:[p]}};
 const c={localLiquidSetup:{...defaultLocalLiquidSetup(),waterSampling:{spacing:.04,container:bounds}},sceneObjects:[row],LOCAL_LIQUID_EMITTER_TYPE:'water',normalizeLocalLiquidSetup,resolveAuthoredWaterSampling,describeAuthoredWaterDrop,sceneObjectTransformState:o=>o.pose,localLiquidEmitterRecords:()=>[initial],replaceAuthoredWaterSettings(){throw Error('Unchanged legacy preview must not be rebuilt');}};

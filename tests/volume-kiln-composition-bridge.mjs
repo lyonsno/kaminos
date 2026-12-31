@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readPageSource } from './helpers/page-source.mjs';
 
-const source = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = readPageSource();
 const expression = source.match(/const volumeBridgeActive = (.*);/)?.[1];
 assert.ok(expression, 'actual animation loop exposes its bridge decision');
 const evaluate = new Function('liquidFireCompositionActive', 'fireLightFieldRouteActive',

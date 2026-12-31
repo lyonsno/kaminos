@@ -1,8 +1,9 @@
 // kaminos-test: node
-import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';
 import {checkedFireUnitRecord,FIRE_UNIT_TYPE,FIRE_UNIT_SOURCE,moveLinkedFireEmitter} from '../src/fire-unit-record.mjs';
 import {flamePoseFromImmersedControls} from '../src/scene-flame-emitter.mjs';
-const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+import {readPageSource} from './helpers/page-source.mjs';
+const html=readPageSource();
 const source=html.slice(html.indexOf('async function addAuthoredFireUnit('),html.indexOf('\nasync function mountAuthoredAsh('));
 const pose={position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]},controls={emitterSourceLaw:'immersed-source',resolution:24,immersedCentreX:.1,immersedCentreY:-.75,immersedCentreZ:0};
 async function construct(options){let recorded;

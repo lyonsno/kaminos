@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {createSceneObjectRecord} from '../src/scene-object-record.mjs';
 import {getSceneObjectRecords} from '../src/scene-persistence-core.js';
 import {FLAME_EMITTER_ID,FLAME_EMITTER_TYPE,FLAME_EMITTER_SOURCE} from '../src/scene-flame-emitter.mjs';
+import {readPageSource} from './helpers/page-source.mjs';
 
 test('canonical scene normalization preserves disabled source state and refuses retyped state',()=>{
   const record={id:FLAME_EMITTER_ID,type:FLAME_EMITTER_TYPE,source:FLAME_EMITTER_SOURCE,emissionEnabled:false};
@@ -17,7 +18,7 @@ test('canonical scene normalization preserves disabled source state and refuses 
 });
 
 test('disabled authored emission survives serialization and source registration',()=>{
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const context={structuredClone,sceneObjects:[],sceneNavigation:null,window:{},
     createSceneObjectRecord,LOCAL_LIQUID_EMITTER_TYPE:'water',FLAME_EMITTER_TYPE,CAMERA_TYPE:'camera',PROCEDURAL_MESH_TYPE:'mesh',
     checkedObjectCollision:()=>null,canCollideWithFire:()=>false,setActiveSceneObject(){},giProxySettingFor:()=>null,applyGiProxySetting(){},

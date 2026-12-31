@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VOLUME_CONTROL_DESCRIPTIONS } from '../src/volume-control-descriptions.mjs';
 import { PHYSICS_APPEARANCE_UNCOUPLED_CONTROLS } from '../src/volume-physics-appearance.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const RETIRED = ['volume-smoke', 'volume-absorption', 'volume-fire', 'volume-pyro-carrier-view', 'volume-detail-scale'];
 const schema = JSON.parse(readFileSync(new URL('../schemas/volume-settings-preset-schema-v2.json', import.meta.url), 'utf8'));
-const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const index = readPageSource();
 const inspector = readFileSync(new URL('../src/flame-authoring.mjs', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../src/volume-cockpit-layout.mjs', import.meta.url), 'utf8');
 for (const id of RETIRED) {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultLocalLiquidSetup, normalizeLocalLiquidSetup, localLiquidInletPacket } from '../src/local-liquid-setup.mjs';
 import { createSceneEdits } from '../src/scene-edit-session.mjs';
+import { readPageSource } from './helpers/page-source.mjs';
 
 test('new water fields hide demonstration support; saved legacy fields retain it', () => {
   assert.equal(defaultLocalLiquidSetup().showSupportGeometry, false);
@@ -40,7 +41,7 @@ test('support visibility changes no inlet publication or source epoch', () => {
 });
 
 test('the actual frontend support control shares reversible scene history', () => {
-  const source=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const source=readPageSource();
   const a=source.indexOf("  scenePlacementTools.edits.register('@local-liquid-support-display',{");
   const b=source.indexOf('  scenePlacementTools.addHistoryScope',a);
   const c=source.indexOf('window.kaminosSetLocalLiquidSupportVisible =');

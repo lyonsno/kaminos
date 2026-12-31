@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { readPageSource } from './helpers/page-source.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const witness = readFileSync(resolve(root, 'tools/volume-settings-preset-witness.mjs'), 'utf8');
-const cockpit = readFileSync(resolve(root, 'index.html'), 'utf8');
+const cockpit = readPageSource();
 const server = readFileSync(resolve(root, 'serve.py'), 'utf8');
 
 assert.match(

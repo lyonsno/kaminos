@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+import { readPageSource } from './helpers/page-source.mjs';
+const html = readPageSource();
 assert.ok(html.includes('id="scene-gi-mode"'), 'operator must be able to select combined AO/GI in the actual scene');
 const { resolveSceneGISettings, sceneGIReceives, calibrateSceneGISettingsForBounds } = await import('../src/scene-gi-settings.mjs');
 const defaults = resolveSceneGISettings();
