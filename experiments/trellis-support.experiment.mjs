@@ -43,8 +43,11 @@ export default {
       const source=c.sourceKind==='raw-fields'?'Raw TRELLIS fields':'Finished GLB / PBR';
       const learner=c.checkpoint.coverage?'NeuMIP + coverage':'NeuMIP';
       const name=c.checkpoint.label;
-      if(c.trainingPending)return source+' · training pending';
-      if(c.modelError)return source+' · '+name+' unavailable. '+c.modelError.split(': ')[0]+'. Click the checkpoint to retry.';
+      if(c.trainingPending)return source+' · '+name+' · training pending';
+      if(c.modelError){
+        const action=c.requested==='learned'?'Click the checkpoint to retry Learned.':'Source selected. Click the checkpoint to reload weights.';
+        return source+' · '+name+' unavailable. '+c.modelError.split(': ')[0]+'. '+action;
+      }
       if(c.effective==='source-outside-trained-hemisphere')return source+' · outside the trained view for '+name;
       if(c.effective==='source')return source+' · source for '+name;
       return learner+' · '+name+' · '+c.checkpoint.resolution+'² · LOD '+c.lod;
@@ -63,7 +66,8 @@ export default {
         ...(inputs.frame==='region'?{frame:'region'}:{}),...(inputs.inspectionLight===false?{inspectionLight:false}:{})}};
     };
     // A rebuild may be midway through installing a new checkpoint.
-    const publish=()=>{if(!comparisonPending)updateInputs(read().shareInputs);};
+    let opening=true;
+    const publish=()=>{if(!opening&&!comparisonPending)updateInputs(read().shareInputs);};
     const sync=()=>{
       if(selector)selector.value=mode;
       if(outlineButton){outlineButton.disabled=!comparison;outlineButton.setAttribute('aria-pressed',String(comparison?.read().outline??false));}
@@ -119,7 +123,7 @@ export default {
       }catch(e){if(request===generation){pending=false;error=e.message;sync();}throw e;}
     }
     const clearComparison=()=>{comparisonVersion++;comparison?.dispose();comparison=null;checkpointId=null;comparisonPending=false;if(mode==='comparison')mode='partition';};
-    function frameRegion(){sourceMesh.updateWorldMatrix(true,false);const scale=mode==='comparison'&&comparison?comparison.read().tileSize/(2*recipe.radius):1,target=new Vector3().fromArray(recipe.origin).applyMatrix4(sourceMesh.matrixWorld),position=new Vector3().fromArray(worldPoint([3*scale,-3*scale,4.5*scale],candidate.frame)).applyMatrix4(sourceMesh.matrixWorld),size=recipe.radius*scale*sourceMesh.getWorldScale(new Vector3()).length();return session.setView({position:position.toArray(),target:target.toArray(),near:Math.max(size/10000,.00001)});}
+    function frameRegion(){sourceMesh.updateWorldMatrix(true,false);const scale=mode==='comparison'&&comparison?comparison.read().tileSize/(2*recipe.radius):1,target=new Vector3().fromArray(recipe.origin).applyMatrix4(sourceMesh.matrixWorld),position=new Vector3().fromArray(worldPoint([3*scale,-3*scale,4.5*scale],candidate.frame)).applyMatrix4(sourceMesh.matrixWorld),size=recipe.radius*scale*sourceMesh.getWorldScale(new Vector3()).length();const view=session.setView({position:position.toArray(),target:target.toArray(),near:Math.max(size/10000,.00001)});measure();return view;}
     function addComparisonLight(){
       const app=host.controls.document.defaultView;if(!app.kaminosSceneAuthoring?.addLight||!app.kaminosSetSceneObjectTransform)throw Error('Native scene light editing is unavailable');
       const prior=app.kaminosSelection.read(),f=candidate.frame,target=new Vector3().fromArray(recipe.origin);sourceMesh.updateWorldMatrix(true,false);
@@ -177,8 +181,22 @@ export default {
         if(!disposed&&request===generation&&token===lightingVersion)lightingResult=result;
       }finally{if(token===lightingVersion){lightingPending=false;sync();}}return read();
     }
-    try{await load(sourceUrl);}catch(e){sourceMaterial?.dispose();await loadSession?.dispose();await session.dispose();restoreLod();throw e;}
-    if(comparisonEntries.length){try{await setCheckpoint(inputs.checkpoint??comparisonEntries[0].id);}catch(e){comparisonError=e.message;sync();}}
+    // A named comparison cannot fall back to the default panel without its catalog.
+    const named=inputs.checkpoint!=null;
+    try{
+      if(named&&!comparisonEntries.some(e=>e.id===inputs.checkpoint))throw Error(comparisonError??'Checkpoint missing from catalog');
+      await load(sourceUrl);
+      if(named)await setCheckpoint(inputs.checkpoint);
+      else if(comparisonEntries.length){
+        try{await setCheckpoint(comparisonEntries[0].id);}catch(e){comparisonError=e.message;sync();}
+      }
+    }catch(e){
+      clearComparison();free();sourceMaterial?.dispose();
+      try{await loadSession?.dispose();await session.dispose();}finally{restoreLod();}
+      if(named)throw Error('Section '+inputs.checkpoint+' unavailable. '+e.message,{cause:e});
+      throw e;
+    }
+    opening=false;
     if(comparison&&inputs.inspectionLight!==false&&!host.scene.objects().some(o=>o.type==='light'))addComparisonLight();
     if(inputs.frame==='region')frameRegion();
     const stop=session.onFrame(()=>measure());
