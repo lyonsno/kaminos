@@ -5,19 +5,23 @@ import {installGenerationFlame} from './authoring-generation-flame.mjs';
 import {installImageZoom} from './authoring-image-zoom.mjs';
 import {assetSource,assetWithheld} from './authoring-assets.mjs';
 
-export function generationImageView({selected,preparedSource=null,showSegmented=true,preview=null}){
+// A turned grid is always shown as generated: a cut-out would treat its four views as one object.
+const rotationLabel=rotation=>`Four generated views, as generated. Asked for: ${rotation.views.map(v=>v.facing).join(', ')} (left to right, top to bottom)`;
+
+export function generationImageView({selected,preparedSource=null,showSegmented=true,preview=null,rotation=null}){
   if(preview)return {source:null,preview,label:preview.kind==='partial'?`Partial preview · step ${preview.step} of ${preview.steps}`:'Generated image · not yet saved'};
   if(selected?.kind!=='image'||assetWithheld(selected))return {source:null,preview:null,label:'No image selected'};
   const original=selected.source||assetSource(selected.root,selected.path);
+  if(rotation)return {source:original,preview:null,label:rotationLabel(rotation)};
   const source=showSegmented&&preparedSource?preparedSource:original;
   return {source,preview:null,label:source===original?'Original image':'Segmented image'};
 }
 
-export function generationComparisonView({selected,comparison,preparedSource=null,showSegmented=true,preview=null}){
+export function generationComparisonView({selected,comparison,preparedSource=null,showSegmented=true,preview=null,rotation=null}){
  const original=selected?.source||(selected?.root&&selected?.path?assetSource(selected.root,selected.path):null);
- const prepared=showSegmented&&!!comparison?.preparedSource&&!!preparedSource&&preparedSource!==original;
+ const prepared=!rotation&&showSegmented&&!!comparison?.preparedSource&&!!preparedSource&&preparedSource!==original;
  return {left:comparison&&!assetWithheld(comparison)?(prepared?comparison.preparedSource:comparison.source):null,
-  right:generationImageView({selected,preparedSource,showSegmented:prepared,preview}),label:prepared?'Segmented images':'Original images'};
+  right:generationImageView({selected,preparedSource,showSegmented:prepared,preview,rotation}),label:rotation&&!preview?rotationLabel(rotation):prepared?'Segmented images':'Original images'};
 }
 
 export function installGenerateLayout({document,trellisSettings=()=>null,queueLine=()=>'',openMasks=null,selected=()=>null,imageState=()=>null,createFlame=null,history=null,kiln=null,meshModel=null,meshUnavailableReason=null}){
@@ -99,7 +103,10 @@ export function installGenerateLayout({document,trellisSettings=()=>null,queueLi
     // Mesh step shows it, at the stage generation will actually use.
     const source=byId('asset-image'),state=imageState();ceremony?.render(state);
     const comparison=history?.comparison(),journal=history?.read();
-    const paired=generationComparisonView({selected:selected(),comparison,preparedSource:source&&!source.hidden?source.getAttribute('src'):null,showSegmented,preview:state?.preview});
+    // The journal keeps how an image was made; a new selection may not carry it yet.
+    const current=selected(),shown=current&&(current.source||assetSource(current.root,current.path)),viewed=journal?.viewed;
+    const rotation=viewed&&viewed.source===shown?viewed.provenance?.rotation??null:null;
+    const paired=generationComparisonView({selected:selected(),comparison,preparedSource:source&&!source.hidden?source.getAttribute('src'):null,showSegmented,preview:state?.preview,rotation});
     pair.dataset.comparing=String(comparing);inputFrame.hidden=!comparing;compareTools.hidden=!comparing;
     if(comparing){
      const candidates=journal?.entries.filter(e=>e.visibility?.status!=='withheld')||[];
@@ -109,7 +116,7 @@ export function installGenerateLayout({document,trellisSettings=()=>null,queueLi
      const input=paired.left;
      if(input){if(inputPreview.getAttribute('src')!==input){inputPreview.src=input;blink.src=input;}inputPreview.hidden=false;inputPreview.alt=`Comparison · ${comparison.name||'Input'}`;}else{inputPreview.removeAttribute('src');blink.removeAttribute('src');inputPreview.hidden=true;}
     }else blink.hidden=true;
-    const view=comparing?paired.right:generationImageView({selected:selected(),preparedSource:source&&!source.hidden?source.getAttribute('src'):null,showSegmented,preview:state?.preview});
+    const view=comparing?paired.right:generationImageView({selected:selected(),preparedSource:source&&!source.hidden?source.getAttribute('src'):null,showSegmented,preview:state?.preview,rotation});
     const identity=view.preview?.runId||selected()?.source||selected()?.path||null;
     if(identity!==viewIdentity){zoom.reset();viewIdentity=identity;}
     const showing=!!(view.source||view.preview);frame.hidden=!showing;preview.hidden=!view.source;canvas.hidden=!view.preview;

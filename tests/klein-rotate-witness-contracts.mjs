@@ -20,3 +20,8 @@ test('a blank image or another reference is not accepted',()=>{
   assert.throws(()=>check(run('rotate',{output:{width:512,height:512,distinctRgb:1}})),/nonblank/);
   assert.throws(()=>check(run('rotate',{provenance:{...run('rotate').provenance,reference:{sha256:'other'}}})),/supplied image/);
 });
+test('compressed ordinary bundles count as read weights',()=>{
+  // The installed ordinary package is served as .bin.gz, the rotation pack as .bin.
+  check(run('standard',{transformerFiles:['/klein-weights/dit/manifest.json','/klein-weights/dit/globals.bin.gz']}),'rotate');
+  assert.throws(()=>check(run('standard',{transformerFiles:['/klein-weights/dit/manifest.json']}),'rotate'),/weight files/);
+});

@@ -26,17 +26,23 @@ parent directory, independently of a server's working directory.
   "models": {
     "flux3": { "root": "/path/to/flux3-package" },
     "klein": { "root": "/path/to/flux2-package" },
+    "kleinRotate": { "root": "/path/to/voidless-rotate-package" },
     "pup": { "root": "/path/to/pup-browser-package" }
   }
 }
 ```
 
-The supported installation names are `flux3`, `klein`, `pup`, `sam3`, and
-`trellisPage`. Each uses its existing model-owned package format and serving
+The supported installation names are `flux3`, `klein`, `kleinRotate`, `pup`,
+`sam3`, and `trellisPage`. Each uses its existing model-owned package format and serving
 URL. FLUX and PUP admission checks required manifests, supported schema/layout,
 and payload presence/length without reading gigabytes of weights. TRELLIS and
 SAM startup checks establish the manifest; their runtimes own model admission.
 This is availability metadata, not a numerical model-validation result.
+
+`kleinRotate` holds only the Voidless Rotate transformer, in `dit-rotate/`. It is
+the ordinary FLUX.2 Klein transformer with a rotation adapter merged in, and
+**Make → Turn object** in Generate runs it with Klein's own text encoder and
+decoder. It has no hosted fallback.
 
 ## Invocation overrides
 
@@ -46,6 +52,7 @@ Existing model-specific environment variables remain explicit per-run overrides:
 | --- | --- | --- |
 | `flux3` | `KAMINOS_FLUX3_WEIGHTS_ROOT` | `/flux3-weights/` |
 | `klein` | `KAMINOS_KLEIN_WEIGHTS_ROOT` | `/klein-weights/` |
+| `kleinRotate` | `KAMINOS_KLEIN_ROTATE_WEIGHTS_ROOT` | `/klein-rotate-weights/` |
 | `pup` | `KAMINOS_PUP_WEIGHTS_ROOT` | `/pup-weights/` |
 | `sam3` | `KAMINOS_SAM3_PACKET_ROOT` | `/sam3-packet/` |
 | `trellisPage` | `KAMINOS_TRELLIS_CHECKPOINT_ROOT` | `/trellis-checkpoints/` |
@@ -62,8 +69,8 @@ Fresh `/api/runtime-config` requests recheck the selected package's availability
 
 ## Diagnose availability
 
-`/api/runtime-config` retains the existing `flux3`, `klein`, `pup`, `sam3`, and
-`trellisPage` browser contracts. Its additive `modelAvailability` object reports
+`/api/runtime-config` retains the existing `flux3`, `klein`, `kleinRotate`, `pup`,
+`sam3`, and `trellisPage` browser contracts. Its additive `modelAvailability` object reports
 each selected root, selection source, installation file, validation scope,
 status, and reason. Status distinguishes `not-installed`, `disabled`,
 `invalid-configuration`, `unavailable`, and `available`. Missing manifests,

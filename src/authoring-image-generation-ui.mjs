@@ -1,4 +1,13 @@
 // DOM presentation only; model execution is supplied by the controller.
+import {KLEIN_ROTATE_PROMPT} from './authoring-image-models.mjs';
+
+// Turn object works only on a reference, square and at 4-bit. Choosing it sets those and its prompt; leaving it puts
+// back what it replaced, except a prompt written since.
+export function turnObjectSettings({turning,held=null,current}){
+  if(turning)return held?{held,settings:current}:{held:{...current},settings:{level:'4-bit',aspect:'square',reference:true,prompt:KLEIN_ROTATE_PROMPT}};
+  if(!held)return {held:null,settings:current};
+  return {held:null,settings:{...held,prompt:current.prompt===KLEIN_ROTATE_PROMPT?held.prompt:current.prompt}};
+}
 export function imageGenerationTimeLabel(timing,status){
   if(!timing)return '';
   const seconds=ms=>`${(Math.max(0,ms)/1000).toFixed(1)} s`;
@@ -50,7 +59,7 @@ export function installKleinCallerOutputs({document,root,controller,assets}){
 export function installKleinImageGeneration({document,controller,assets,meshBusy:meshBusyOption=null,promptExpansion=null,promptProvenance=()=>null,reference=()=>assets.read({selectionOnly:true}).selected}){
   const container=document.getElementById('asset-generate');if(!container)throw Error('Generate panel is missing');
   const section=document.createElement('section');section.id='asset-text-image';
-  section.innerHTML=`<p>Text → image · Klein</p><label>Model <select id="asset-image-model" aria-label="Image model"><option value="flux2">FLUX.2 Klein 4B</option><option value="flux3">FLUX.3 Image Klein (local)</option></select></label><textarea id="asset-prompt" rows="2" spellcheck="true" placeholder="One object, e.g. a weathered bronze lantern" aria-label="Image prompt"></textarea>
+  section.innerHTML=`<p>Text → image · Klein</p><label>Model <select id="asset-image-model" aria-label="Image model"><option value="flux2">FLUX.2 Klein 4B</option><option value="flux3">FLUX.3 Image Klein (local)</option></select></label><label>Make <select id="asset-image-transformer" aria-label="What to make"><option value="standard" selected>Image or edit</option><option value="rotate">Turn object · 4 views (local)</option></select></label><textarea id="asset-prompt" rows="2" spellcheck="true" placeholder="One object, e.g. a weathered bronze lantern" aria-label="Image prompt"></textarea>
     <label id="asset-reference-control" hidden><input type="checkbox" id="asset-use-reference"> Use reference image <span id="asset-reference-name"></span></label>
     <div class="asset-text-image-actions"><button type="button" id="asset-text-run">Generate image</button><label>Size <select id="asset-image-size" aria-label="Image size"><option value="256">256 (fastest)</option><option value="384">384</option><option value="512" selected>512</option><option value="768">768 (slower)</option><option value="1024">1024 (slowest)</option></select></label><label>Shape <select id="asset-image-aspect" aria-label="Image shape"><option value="square" selected>Square</option><option value="landscape">Landscape 16:9</option><option value="portrait">Portrait 9:16</option></select></label><label>Weights <select id="asset-image-level" aria-label="Transformer weights"><option value="4-bit" selected>4-bit (full)</option><option value="3-bit">3-bit</option><option value="2-bit">2-bit (jankiest)</option></select></label><label>Seed <input id="asset-seed" type="number" min="0" step="1" aria-label="Seed"></label><button type="button" id="asset-reseed" title="New seed" aria-label="New seed">⟳</button><button type="button" id="asset-text-decode" hidden>Decode now</button><button type="button" id="asset-text-stop" hidden>Stop</button><button type="button" id="asset-text-retry" hidden>Retry saving image</button></div>
     <div id="asset-image-timing" hidden></div><div id="asset-text-status" role="status"></div><progress id="asset-text-progress" max="100" aria-label="Image generation progress" hidden></progress>`;
@@ -60,7 +69,17 @@ export function installKleinImageGeneration({document,controller,assets,meshBusy
   const byId=id=>document.getElementById(id),seedInput=byId('asset-seed');
   const reseed=()=>{seedInput.value=String(Math.floor(Math.random()*1e9));};reseed();
   const meshBusy=meshBusyOption||(()=>['preparing','input','loading','running','stopping','saving'].includes(assets.generation()?.status));
-  let timer=null,timingStatus='idle';
+  let timer=null,timingStatus='idle',turnHeld=null;
+  const turning=()=>byId('asset-image-transformer').value==='rotate';
+  function chooseTransformer(value){
+    byId('asset-image-transformer').value=value;
+    const level=byId('asset-image-level'),aspect=byId('asset-image-aspect'),checkbox=byId('asset-use-reference'),prompt=byId('asset-prompt');
+    const next=turnObjectSettings({turning:turning(),held:turnHeld,current:{level:level.value,aspect:aspect.value,reference:checkbox.checked,prompt:prompt.value}});
+    turnHeld=next.held;level.value=next.settings.level;aspect.value=next.settings.aspect;
+    if(checkbox.checked!==next.settings.reference){checkbox.checked=next.settings.reference;checkbox.dispatchEvent(new document.defaultView.Event('change'));}
+    if(prompt.value!==next.settings.prompt){prompt.value=next.settings.prompt;prompt.dispatchEvent(new document.defaultView.Event('input',{bubbles:true}));}
+    render();
+  }
   function renderTime(){
     const node=byId('asset-image-timing'),value=controller.timing();
     node.textContent=imageGenerationTimeLabel(value,timingStatus);node.hidden=!value;
@@ -71,9 +90,11 @@ export function installKleinImageGeneration({document,controller,assets,meshBusy
     callerOutputs.render();
     const state=controller.read(),active=['loading','queued','running','stopping','saving'].includes(state.status)||!!promptExpansion?.busy();
     timingStatus=state.status;renderTime();
-    byId('asset-image-model').disabled=active||!!state.pending;
+    byId('asset-image-model').disabled=active||!!state.pending||turning();
+    byId('asset-image-transformer').disabled=active||!!state.pending||byId('asset-image-model').value!=='flux2';
+    byId('asset-image-level').disabled=byId('asset-image-aspect').disabled=turning();
     const selected=reference(),referenceControl=byId('asset-use-reference');
-    byId('asset-reference-control').hidden=false;referenceControl.disabled=active||!!state.pending;
+    byId('asset-reference-control').hidden=false;referenceControl.disabled=active||!!state.pending||turning();
     byId('asset-reference-name').textContent=referenceControl.checked?`· ${selected?.kind==='image'?(selected.label||selected.name):'Choose an image in Browse or Open file'}`:'';
     byId('asset-text-run').disabled=active||state.status==='unavailable'||meshBusy()||!!state.pending;
     byId('asset-text-retry').hidden=!state.pending||active;
@@ -90,6 +111,7 @@ export function installKleinImageGeneration({document,controller,assets,meshBusy
     if(flux3)levels.value='4-bit';
     render();
   };
+  byId('asset-image-transformer').onchange=()=>chooseTransformer(byId('asset-image-transformer').value);
   byId('asset-use-reference').onchange=render;
   byId('asset-text-decode').onclick=()=>controller.decodeNow();
   byId('asset-text-stop').onclick=()=>controller.stop();
@@ -99,9 +121,9 @@ export function installKleinImageGeneration({document,controller,assets,meshBusy
     const useReference=byId('asset-use-reference').checked;
     const selected=reference();
     if(useReference&&selected?.kind!=='image'){byId('asset-text-status').textContent='Choose a source image in Browse or Open file first.';return;}
-    controller.run({promptExpansion:promptProvenance(),reference:useReference?selected:null,model:byId('asset-image-model').value,prompt:byId('asset-prompt').value,seed,size:Number(byId('asset-image-size').value),level:byId('asset-image-level').value,aspect:byId('asset-image-aspect').value}).then(entry=>{if(entry)reseed();}).catch(error=>{byId('asset-text-status').textContent=error.message;});
+    controller.run({promptExpansion:promptProvenance(),reference:useReference?selected:null,model:byId('asset-image-model').value,transformer:byId('asset-image-transformer').value,prompt:byId('asset-prompt').value,seed,size:Number(byId('asset-image-size').value),level:byId('asset-image-level').value,aspect:byId('asset-image-aspect').value}).then(entry=>{if(entry)reseed();}).catch(error=>{byId('asset-text-status').textContent=error.message;});
   };
   byId('asset-text-run').onclick=run;
   byId('asset-prompt').addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(!byId('asset-text-run').disabled)run();}});
-  return {render};
+  return {render,chooseTransformer};
 }

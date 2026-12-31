@@ -2,6 +2,7 @@
 //   node tools/klein-rotate-witness.mjs --origin URL --out DIR --chrome PATH --reference-source /api/read?… --plan runs.json
 // The plan lists runs in order: {label, transformer:'rotate'|'standard', prompt, seed, size}. All use the reference
 // unless a run sets "reference": false. Each run keeps its PNG, provenance and the transformer files it fetched.
+// "controls": true makes the run through the Generate panel, as a person would, and saves the finished page beside it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +14,26 @@ import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 import {readPngProvenance} from '../src/authoring-image-operation.mjs';
 
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+// Runs in the page: selects the reference, sets the visible controls and presses Generate.
+async function generateWithControls(request,reference){
+  const assets=window.kaminosAssets,by=id=>document.getElementById(id);
+  const set=(id,value,event='change')=>{const node=by(id);if(node.disabled)throw Error(`${id} is disabled`);node[node.type==='checkbox'?'checked':'value']=value;node.dispatchEvent(new Event(event,{bubbles:true}));};
+  await assets.open('generate');
+  // The first folder listing clears the selection when it arrives.
+  while(assets.read().loading)await new Promise(resolve=>setTimeout(resolve,100));
+  if(reference){if(!assets.imageHistory.read().entries.some(e=>e.source===reference.source))assets.select(reference);assets.imageHistory.useReference(reference.source);}
+  set('asset-image-transformer',request.transformer);
+  if(request.transformer==='standard')set('asset-use-reference',!!reference);
+  if(by('asset-prompt').value!==request.prompt)set('asset-prompt',request.prompt,'input');
+  set('asset-image-size',String(request.size));set('asset-seed',String(request.seed),'input');
+  const before=assets.images.read().results.length;by('asset-text-run').click();
+  return new Promise((resolve,reject)=>{const poll=()=>{
+    const state=assets.images.read();
+    if(state.results.length>before&&!assets.images.busy())resolve(state.results.at(-1));
+    else if(!assets.images.busy())reject(Error(`Generate did not finish: ${state.error||by('asset-text-status').textContent}`));
+    else setTimeout(poll,250);
+  };setTimeout(poll,250);});
+}
 const DIRECTORY={rotate:'/klein-rotate-weights/dit-rotate',standard:'/klein-weights/dit'};
 
 // previous: the transformer the run before this one left loaded, or null for the first run.
@@ -28,7 +49,7 @@ export function validateRotateRun(run,{reference,manifests,previous}){
   assert.ok(output.distinctRgb>1,'a nonblank image');
   if(request.reference!==false)assert.equal(p.reference?.sha256,reference.sha256,'the supplied image was the reference');
   else assert.equal(p.reference,undefined);
-  const fetched=Object.values(DIRECTORY).filter(dir=>run.transformerFiles.some(file=>file.startsWith(`${dir}/`)&&file.endsWith('.bin')));
+  const fetched=Object.values(DIRECTORY).filter(dir=>run.transformerFiles.some(file=>file.startsWith(`${dir}/`)&&/\.bin(\.gz)?$/.test(file)));
   // A swap must read the requested weights and no others; an unchanged transformer must read none.
   assert.deepEqual(fetched,request.transformer===previous?[]:[directory],'weight files read by this run');
 }
@@ -81,7 +102,8 @@ async function main(){
       const reference=request.reference===false?null:{kind:'image',name:'Reference',source:v['reference-source']};
       const result=await browser.evaluate(`(async()=>{
         window.rotateFetches.length=0;
-        const entry=await window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,reference})});
+        const entry=await ${request.controls?`(${generateWithControls})(${JSON.stringify(request)},${JSON.stringify(reference)})`
+          :`window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,reference})})`};
         if(!entry?.source)throw Error('No saved image: '+JSON.stringify(window.kaminosAssets.images.read().error));
         const blob=await (await fetch(entry.source)).blob(),bitmap=await createImageBitmap(blob),canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');
         ctx.drawImage(bitmap,0,0);const px=ctx.getImageData(0,0,bitmap.width,bitmap.height).data,colors=new Set();for(let i=0;i<px.length;i+=4)colors.add((px[i]<<16)|(px[i+1]<<8)|px[i+2]);
@@ -89,7 +111,17 @@ async function main(){
         return{entry:{source:entry.source,name:entry.name},data,output:{width:bitmap.width,height:bitmap.height,distinctRgb:colors.size},transformerFiles:[...window.rotateFetches]};})()`);
       const bytes=Buffer.from(result.data,'base64');run.file=`${request.label}.png`;await fs.writeFile(path.join(out,run.file),bytes);
       Object.assign(run,{entry:result.entry,output:{...result.output,sha256:sha256(bytes)},transformerFiles:result.transformerFiles,provenance:readPngProvenance(bytes)});
-      await write();validateRotateRun(run,{reference:report.reference,manifests:report.manifests,previous});previous=request.transformer;run.ok=true;
+      if(request.controls){
+        run.panel=await browser.evaluate(`(async()=>{const by=id=>document.getElementById(id);by('asset-image-comparison').scrollIntoView({block:'center'});
+          await Promise.all(['asset-compare-source','asset-step-source'].map(id=>by(id).getAttribute('src')?by(id).decode():null));
+          return{comparing:by('asset-image-comparison').dataset.comparing==='true',input:by('asset-compare-source').getAttribute('src'),shown:by('asset-step-source').getAttribute('src'),label:by('asset-image-view-label').textContent};})()`);
+        const shot=await browser.send('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(out,`${request.label}-page.png`),Buffer.from(shot.result.data,'base64'));
+      }
+      await write();validateRotateRun(run,{reference:report.reference,manifests:report.manifests,previous});previous=request.transformer;
+      if(request.controls&&request.transformer==='rotate'){
+        assert.equal(run.panel.shown,run.entry.source,'the raw grid is shown');assert.equal(run.panel.input,v['reference-source'],'beside the image it was made from');
+      }
+      run.ok=true;
     }
     report.phase='page';await write();
     report.gpuErrors=await browser.evaluate('window.rotateGpuErrors');assert.deepEqual(report.gpuErrors,[]);

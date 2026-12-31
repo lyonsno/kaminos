@@ -12,6 +12,8 @@ export function imageModel(model){
 // transformer choice, not another image model.
 export const KLEIN_TRANSFORMERS=Object.freeze(['standard','rotate']);
 export const KLEIN_ROTATE_FACINGS=Object.freeze(['front-right','right','back-right','back']);
+// Our wording: the prompt this transformer was trained with is not published.
+export const KLEIN_ROTATE_PROMPT='A 2 by 2 grid of four views of the same object: front-right, right side, back-right, back. Plain background.';
 // The facing the model is asked for in each cell, in reading order. The pixels may show something else.
 export function kleinRotateViews(width,height){
   const w=width/2,h=height/2;
