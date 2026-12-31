@@ -68,7 +68,7 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
   }
   // Presence alone must not pin a familiar peer in gaze. Only the active
   // crossing and its pace recovery sustain the encounter's watch feedback.
-  const watch=target&&(yielding||pace<1)?{id:target.id,point:[...target.point],remembered:target.remembered,observedAt:target.observedAt,confidence:target.confidence}:null;
+  const watch=target&&(yielding||pace<1)?{id:target.id,point:[...target.point],remembered:target.remembered,observedAt:target.observedAt,expiresAt:target.observedAt+memorySeconds,confidence:target.confidence}:null;
   const state={phase,id:target?.id??commitment,hold:false,speedScale:pace,destination:null,preserveDestination:true,reason:lastReason,
    watch,prediction:target?copy(target):null};
   if(!yielding&&pace===1){commitment=null;commitmentExpired=false;}

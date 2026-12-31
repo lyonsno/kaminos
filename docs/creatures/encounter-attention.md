@@ -1,7 +1,7 @@
 # Watching a crossing creature without replacing the journey
 
 This optional attention/engagement path composes with the living-scene actor on
-Mushfinger's `6349a1e34` stack. It requests a pace for a perceived crossing.
+Mushfinger's `4d2f1aae3` integration stack. It requests a pace for a perceived crossing.
 Movement owns committed steps, root motion, contact, and the existing destination.
 The first comparison is Amber noticing Ochre crossing mid-step. Body bounds and
 constant observed velocity supply a short geometric prediction; they do not
@@ -26,12 +26,19 @@ as other interests. Hidden transforms cannot enter the engagement input through
 this path.
 
 The existing `createEngagement().update(...)` accepts optional
-`route: {velocity:[worldXPerSecond, worldZPerSecond], radius}`. Supplying route
+`route: {time: observationTime, velocity:[worldXPerSecond, worldZPerSecond], radius}`. Supplying route
 opts into encounter engagement instead of curiosity approach. Omit it for the
 established approach/inspection policy. Pass the creature's **intended unbraked
 route velocity**, retained while yielding, and its actual current world position.
 Using already slowed velocity as the intention would make braking erase the
-crossing prediction. Input time remains the existing attention/observation clock.
+crossing prediction. The physical room supplies the shared start-of-step
+`observationTime` in seconds, equal to `route.time`. Pass it to
+`attention.modify({..., time: poseTime, observationTime})`. Pose `time` controls
+head animation; observation time controls source-motion sampling, peer impulse
+and familiarity aging, focus-memory age and watch validity. These times can
+diverge when one actor is held. If observationTime/route.time are omitted,
+legacy callers use their existing time; the joined physical encounter supplies
+both explicitly. A paused presentation supplies no new physical observation.
 
 An update returns:
 
@@ -41,12 +48,17 @@ An update returns:
 - `preserveDestination:true`, `destination:null`, `hold:false`: the existing
   movement destination survives. Do not run the curiosity branch's
   `setDestination(null)` when this flag is present.
-- `watch`: source id, observed/predicted point, last observation time,
+- `watch`: source id, observed/predicted point, last observation time, expiresAt,
   `remembered` and confidence, or null. An active crossing and its pace recovery
   sustain this feedback. Once requested pace has resumed, `watch` becomes null
   even if the peer remains nearby; ordinary attention and familiarity own that
-  peer again. Use `attention.setEngagement(intent.watch?.id ?? null)`. This
+  peer again. Use `attention.setEngagement(intent.watch?.id ?? null, intent.watch)`. This
   sustains a perceived look; it does not confer sight of an unseen peer.
+  Both observedAt and expiresAt are physical observation seconds. The head
+  validates that lifetime before scoring its next fresh sighting, rather than
+  waiting for the following engagement update to clear an old ID. Prediction
+  does not renew observedAt. A creature ID alone cannot supply encounter drive;
+  the legacy one-argument prop-interest call retains its existing behavior.
 - `prediction`: observed relative-motion estimate, closest approach, time to
   enter the combined body/clearance envelope and whether velocity is known.
   This is diagnostic evidence of the decision, not another motion command.
@@ -77,7 +89,20 @@ space. A genuinely crossing second peer can take over the commitment.
 The policy's `watching` phase describes encounter monitoring, not actual gaze:
 use the attention controller's focus and applied pose for a looking claim.
 Creature motion novelty also requires consecutive actual observations;
-hidden transform changes cannot prime a faster look on reacquisition.
+hidden transform changes cannot prime a faster look on reacquisition. The
+walker's `motionGap` marks a missed physical interval or an authored edit.
+When actually perceived, it invalidates the old velocity and watch. An existing
+look is re-anchored at the new stationary point while retaining its strength,
+familiarity and unrelated focus. Relocation does not create a movement impulse.
+A new current point replaces the old projected one, even for a familiar peer.
+Unseen edits do not acquire this authority. Ordinary pursuit still remembers
+brief, valid losses of sight; its lifetime ages on observationTime as well.
+On leaving a preview with a different time basis, the walking owner calls
+`attention.resumeObservations()` and resets its engagement controller. This
+explicit boundary drops preview focus, pose aim, peer tracks and watch feedback
+and permits a new observation-time origin, while retaining learned familiarity.
+It is not a physical observation or a silent rewind. Without the boundary,
+observationTime must remain finite and monotone.
 Existing startle/caution/interruption retains priority; `hold` from those older
 responses keeps its existing meaning in that older consumer. These priority
 responses retain their legacy shapes without social `speedScale` or
@@ -88,15 +113,15 @@ Typical movement connection, inside its existing observation/decision phase:
 
 ```js
 const intent = engagement.update({
-  time: attentionTime,
+  time: poseTime,
   position: acceptedWorldPosition,
-  route: {velocity: intendedWorldVelocityXZ, radius: bodyRadius},
+  route: {time: observationTime, velocity: intendedWorldVelocityXZ, radius: bodyRadius},
   observed: attention.read().perceived,
   focus: attention.read().focus,
   alarm: attention.read().startle,
   interrupted: Boolean(attention.read().interruption),
 });
-attention.setEngagement(intent.watch?.id ?? null);
+attention.setEngagement(intent.watch?.id ?? null, intent.watch);
 // The movement owner consumes speedScale while completing committed feet,
 // keeps the physical elapsed interval, and preserves its current destination.
 ```

@@ -76,7 +76,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
  const states=new Map(),powerHistory=createSignalFamiliarity({decaySeconds:o.familiarSeconds});
  let interruption=null,powerDropArmed=true,startle=null,onset=null,previousPower=null;
  const localLevels=new Map();
- let gazeLocal=null,gaze=null,perceived=[],engagementId=null;
+ let gazeLocal=null,gaze=null,perceived=[],engagementId=null,engagementWatch=null,lastObservationTime=null;
  let weight=0,lastUrgency=0,aim=null,lastTime=null,focus=null,why=null,restUntil=-Infinity,quietSince=0,nextScan=null,scan=null,scans=0,candidates=[],reachable=false,error=null,enabled=true;
 
  const reticle=new THREE.Group();reticle.name='Attention focus';
@@ -137,8 +137,13 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
   return Math.max(0,to-from-held);
  };
 
- function modify({bones,group,time,placement}){
+ function modify({bones,group,time,observationTime=time,placement}){
   if(!enabled){reticle.visible=false;return;}
+  if(!Number.isFinite(observationTime)||lastObservationTime!==null&&observationTime<lastObservationTime)throw Error('Attention observationTime must be finite and monotone');
+  const observationDt=lastObservationTime===null?0:observationTime-lastObservationTime;lastObservationTime=observationTime;
+  // Watch age belongs to the shared physical snapshot, not the pose clock.
+  // Check it before any newly visible source can gain engagement drive.
+  if(engagementWatch&&observationTime>engagementWatch.expiresAt){engagementId=null;engagementWatch=null;}
   const dt=lastTime===null?0:Math.max(0,time-lastTime);lastTime=time;
   try{
    // Playback updates world matrices before calling the modifier.
@@ -212,22 +217,37 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     // actual perception owns updates; alertness cannot see hidden transforms.
     const s=m.alerted&&source.transient&&active?sight(source.point,range,2*Math.PI):plain;
     const observed=perceivedNow&&plain.visible;
+    const peer=source.kind==='creature';
+    const priorTrack=m.track;
+    const trackExpired=priorTrack&&observationTime-priorTrack.time>o.pursuitMemorySeconds;
+    const edited=peer&&observed&&source.motionGap;
+    // An actual visible edit is stationary evidence at a new place. Re-anchor
+    // an existing look without dropping its strength or inventing a sprint.
+    // Keep familiarity, but never carry the old projected velocity through it.
+    if(edited&&focus?.id===source.id&&observationTime<focus.expiresAt){
+     const state=policy.snapshot();
+     state.current.point=[...source.point];delete state.current.velocity;
+     state.current.lastObservedAt=observationTime;state.lastTime=observationTime;
+     policy.restore(state);focus=policy.read().focus;
+    }
+    if(edited&&engagementId===source.id){engagementId=null;engagementWatch=null;}
     let pursuing=false,observedMovement=0;
     if(observed){
-     const prior=source.motionGap?null:m.track,elapsed=prior?time-prior.time:0;
+     const prior=source.motionGap||trackExpired?null:m.track,elapsed=prior?observationTime-prior.time:0;
      if(prior?.continuous&&elapsed>0)observedMovement=Math.hypot(...source.point.map((v,i)=>v-prior.point[i]));
-     const velocity=prior?.continuous&&elapsed>0?source.point.map((v,i)=>(v-prior.point[i])/elapsed):[0,0,0];
+     const velocity=prior?.continuous&&elapsed>0?source.point.map((v,i)=>(v-prior.point[i])/elapsed):prior?.continuous&&elapsed===0?prior.velocity:[0,0,0];
      // Observed world displacement relative to current distance includes radial
      // approach/recession. Observer travel alone leaves source velocity zero.
      const rate=Math.hypot(...velocity)/Math.max(towardNow.length(),1e-6);
-     const speed=(prior?.continuous?prior.rate:0)+(rate-(prior?.continuous?prior.rate:0))*smooth(.15,dt);
-     m.track={point:[...source.point],velocity,time,rate:speed,continuous:true};
+     const speed=(prior?.continuous?prior.rate:0)+(rate-(prior?.continuous?prior.rate:0))*smooth(.15,observationDt);
+     m.track={point:[...source.point],velocity,time:observationTime,rate:speed,continuous:true};
      pursuing=focus?.id===source.id&&speed>o.pursuitRate;
     }else if(m.track)m.track.continuous=false;
     // A creature's unseen transform cannot prime novelty or turn urgency on
     // reacquisition. Its displacement needs consecutive actual observations.
     const moved=source.kind==='creature'?observedMovement:m.last?Math.hypot(...source.point.map((v,i)=>v-m.last[i])):0;
-    m.impulse*=decay;m.urgency=(m.urgency??0)*Math.exp(-dt/o.lingerSeconds);
+    const sourceDt=peer?observationDt:dt;
+    m.impulse*=peer?Math.exp(-sourceDt/o.impulseSeconds):decay;m.urgency=(m.urgency??0)*Math.exp(-sourceDt/o.lingerSeconds);
     const visual=source.visual??visualSources.get(source.id);
     let visualEvent=null;
     if(visual){
@@ -247,15 +267,15 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
      if(visualEvent?.triggered&&active){}
      else if(lit||(m.everSeen&&!m.seen&&m.litUnseen)){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance);m.cause=names.lit;m.litUnseen=false;m.inspected=false;}
      else if(changed||(m.everSeen&&!m.seen&&m.changedUnseen)){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance);m.cause=names.changed;m.changedUnseen=false;m.inspected=false;}
-     else if(!visual&&m.everSeen&&(moved>o.moveDistance&&(dt===0||moved/Math.max(dt,1e-6)>o.moveSpeed)||(!m.seen&&m.movedUnseen))){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance*Math.min(2,.5+(dt>0?moved/dt:0)));m.eventAt=time;m.cause='moved';m.movedUnseen=false;}
+     else if(!visual&&m.everSeen&&(moved>o.moveDistance&&(sourceDt===0||moved/Math.max(sourceDt,1e-6)>o.moveSpeed)||(!m.seen&&m.movedUnseen))){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance*(edited?1:Math.min(2,.5+(sourceDt>0?moved/sourceDt:0))));m.eventAt=time;m.cause=edited?'observed position changed':'moved';m.movedUnseen=false;}
      else if(!m.seen&&!m.inspected&&m.eventAt!==time&&!source.transient){m.impulse=Math.max(m.impulse,significance*(1-m.familiarity));m.cause=m.forgotten?names.again:m.started?'back to it':'first sight';}
      m.everSeen=true;
     }else{if(m.everSeen&&moved>o.moveDistance)m.movedUnseen=true;if(lit)m.litUnseen=true;if(changed&&active)m.changedUnseen=true;}
     m.seen=s.visible;if(source.kind!=='creature'||observed)m.last=[...source.point];
     const attended=focus?.id===source.id;
     // Inspected once familiar enough; forgotten only after it fades well below.
-    if(attended){m.started=true;m.familiarity+=(1-m.familiarity)*smooth(o.inspectSeconds,dt);if(m.familiarity>=o.inspectedAt){m.inspected=true;m.forgotten=false;}}
-    else{m.familiarity*=forgetThis;if(m.inspected&&m.familiarity<o.forgottenAt){m.inspected=false;m.forgotten=true;m.started=false;}}
+    if(attended){m.started=true;m.familiarity+=(1-m.familiarity)*smooth(o.inspectSeconds,sourceDt);if(m.familiarity>=o.inspectedAt){m.inspected=true;m.forgotten=false;}}
+    else{m.familiarity*=peer?Math.exp(-sourceDt/(source.forgetSeconds??o.forgetSeconds)):forgetThis;if(m.inspected&&m.familiarity<o.forgottenAt){m.inspected=false;m.forgotten=true;m.started=false;}}
     // An alert lasts while its urgency does, so an urgent look can linger on
     // something outside the usual field of view.
     if(m.alerted&&m.inspected&&(m.urgency??0)<.15)m.alerted=false;
@@ -267,7 +287,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     if(pending>m.impulse&&!attended&&m.eventAt!==time)m.cause=m.forgotten?names.again:m.started?'back to it':'first sight';
     // A look lasts until the thing is inspected, however weak its pull at a distance.
     // An urgent look lingers: its urgency fades over seconds and holds the look.
-    const drive=pursuing?Math.max(.4,m.impulse,m.urgency??0):engagementId===source.id&&perceivedNow?Math.max(.4,m.impulse,m.urgency??0):attended?Math.max(m.impulse,m.familiarity<o.inspectedAt?significance:0,m.urgency>.15?m.urgency:0):Math.max(m.impulse,pending);
+    const drive=pursuing?Math.max(.4,m.impulse,m.urgency??0):engagementId===source.id&&perceivedNow&&(!peer||engagementWatch&&observationTime>=engagementWatch.observedAt)?Math.max(.4,m.impulse,m.urgency??0):attended?Math.max(m.impulse,m.familiarity<o.inspectedAt?significance:0,m.urgency>.15?m.urgency:0):Math.max(m.impulse,pending);
     // Only a sudden event can draw the eye beyond comfortable neck reach;
     // presence alone there would be an invisible look.
     const withinReach=s.angle<=o.reach||m.alerted||focus?.id===source.id;
@@ -295,7 +315,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     }
    }
    if(interruption&&observations.length){remember('resolved',time,{id:interruption.id,cause:interruption.cause,resolvedBy:observations[0].id});interruption=null;}
-   const previous=focus;focus=policy.update({time,observations}).focus;
+   const previous=focus;focus=policy.update({time:observationTime,observations}).focus;
    if(focus&&focus.id!==previous?.id){
     const c=candidates.find(x=>x.id===focus.id);
     why={cause:focus.reason,id:focus.id,label:c?.label??focus.id,since:time,familiarity:c?.familiarity??null,competitors:candidates.filter(x=>x.id!==focus.id&&x.score>0).map(x=>({id:x.id,label:x.label,cause:x.cause,score:x.score}))};
@@ -457,12 +477,27 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
    candidates:structuredClone(candidates).sort((a,b)=>b.score-a.score),history:structuredClone(history),
    familiarity:Object.fromEntries([...memory].map(([id,m])=>[id,m.familiarity])),options:Object.fromEntries(Object.entries(o).filter(([,v])=>typeof v!=='function'&&typeof v!=='object'||Array.isArray(v)))};
  }
- function setEnabled(value){if(typeof value!=='boolean')throw Error('Attention enabled must be boolean');enabled=value;if(!value){perceived=[];engagementId=null;policy.reset();focus=null;why=null;scan=null;nextScan=null;interruption=null;startle=null;onset=null;localLevels.clear();visualTrackers.clear();visualSources.clear();previousPower=null;states.clear();powerHistory.gap();light.powerNow=null;light.powerUsual=null;pendingLight.length=0;gazeLocal=null;gaze=null;for(const m of memory.values())delete m.track;weight=0;aim=null;lastTime=null;restUntil=-Infinity;reticle.visible=false;}return read();}
+ function setEnabled(value){if(typeof value!=='boolean')throw Error('Attention enabled must be boolean');enabled=value;if(!value){perceived=[];engagementId=null;engagementWatch=null;lastObservationTime=null;policy.reset();focus=null;why=null;scan=null;nextScan=null;interruption=null;startle=null;onset=null;localLevels.clear();visualTrackers.clear();visualSources.clear();previousPower=null;states.clear();powerHistory.gap();light.powerNow=null;light.powerUsual=null;pendingLight.length=0;gazeLocal=null;gaze=null;for(const m of memory.values())delete m.track;weight=0;aim=null;lastTime=null;restUntil=-Infinity;reticle.visible=false;}return read();}
  // A different cast on the same rig has its own muzzle; keep focus and memory.
  function setProfile(next){const replacement=lookFor(next);look=replacement;profile=next;gazeLocal=null;return read();}
  function dispose(){reticle.removeFromParent();reticle.traverse(node=>{node.geometry?.dispose();node.material?.map?.dispose();});ringMaterial.dispose();caption?.material.dispose();}
  function withdrawPeers(){perceived=perceived.filter(p=>p.kind!=='creature');}
- return Object.freeze({modify,sense,read,withdrawPeers,motionSeconds,positionReticle,setEngagement:id=>{engagementId=id;},setEnabled,setProfile,reticle,dispose});
+ function resumeObservations(){
+  // Preview can use a different clock and trajectory. The caller resets its
+  // engagement decision too; learned familiarity survives this boundary.
+  policy.reset();focus=null;why=null;perceived=[];
+  engagementId=null;engagementWatch=null;lastObservationTime=null;lastTime=null;
+  aim=null;gaze=null;gazeLocal=null;weight=0;lastUrgency=0;
+  scan=null;nextScan=null;restUntil=-Infinity;
+  for(const m of memory.values()){delete m.track;m.impulse=0;m.urgency=0;m.alerted=false;m.seen=false;m.last=null;}
+  reticle.visible=false;
+  return read();
+ }
+ function setEngagement(id,watch=null){
+  if(watch!==null&&(watch.id!==id||!Number.isFinite(watch.observedAt)||!Number.isFinite(watch.expiresAt)||watch.expiresAt<watch.observedAt))throw Error('Encounter watch requires matching identity and finite observation lifetime');
+  engagementId=id;engagementWatch=watch?{id,observedAt:watch.observedAt,expiresAt:watch.expiresAt}:null;
+ }
+ return Object.freeze({modify,sense,read,withdrawPeers,resumeObservations,motionSeconds,positionReticle,setEngagement,setEnabled,setProfile,reticle,dispose});
 }
 
 // Authored interests attached to existing scene objects, resolved live so that
