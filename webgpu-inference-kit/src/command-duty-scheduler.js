@@ -4,6 +4,13 @@ import {
 
 const now = () => performance.now();
 
+function throwFailures(failures) {
+  if (!failures.size) return;
+  const [first] = failures;
+  if (failures.size === 1) throw first;
+  throw new AggregateError(failures, 'Multiple command duties or cleanup failed', { cause: first });
+}
+
 // Accumulate encoded operations and submit at the producer's lawful boundaries.
 // Queue completion adapts the FLOP budget; it includes earlier queued GPU work.
 export class WebGpuCommandDutyScheduler {
@@ -12,7 +19,7 @@ export class WebGpuCommandDutyScheduler {
   constructor(device, { label = 'inference', model = label } = {}) {
     this.device = device; this.label = label; this.model = model;
     this.schedule = null; this.current = null; this.pendingFlops = 0; this.transient = [];
-    this.lastFence = Promise.resolve(); this.adaptiveFlops = null; this.inFlight = [];
+    this.adaptiveFlops = null; this.inFlight = [];
     this.submitting = false; this.settling = false;
     this.stats = { duties: 0, submits: 0, history: [] };
   }
@@ -34,7 +41,7 @@ export class WebGpuCommandDutyScheduler {
     }
     this.schedule = schedule ? { targetDutyMs: 12, dutyFlops: 4e9, dutyFlopsBounds: [2.5e8, 6.4e10], growthLimit: 1.5,
       maxInFlight: 1, ...schedule } : null;
-    this.pendingFlops = 0; this.lastFence = Promise.resolve(); this.adaptiveFlops = null;
+    this.pendingFlops = 0; this.adaptiveFlops = null;
   }
 
   encoder() { return (this.current ??= this.device.createCommandEncoder({ label: `${this.label}.duty` })); }
@@ -68,6 +75,11 @@ export class WebGpuCommandDutyScheduler {
     if (this.#unfenced) throw new Error('discard the unfenced command duty before continuing');
   }
 
+  #requireIdle() {
+    if (this.submitting) throw new Error('await the pending command-duty submission');
+    if (this.settling) throw new Error('await the pending command-duty flush or discard');
+  }
+
   #trackSubmission(prefix, buffers, onComplete) {
     if (!prefix?.submitted) {
       buffers.forEach(buffer => buffer.destroy());
@@ -91,14 +103,19 @@ export class WebGpuCommandDutyScheduler {
     }).finally(() => {
       buffers.forEach(buffer => buffer.destroy());
     });
-    // Retain failure for flush/discard while avoiding an unhandled rejection
-    // during the producer's next encoding step.
-    fence.catch(() => {});
-    this.lastFence = fence;
-    this.inFlight.push({ fenceOutcome: fence });
+    // Backpressure, flush and discard consume the same outcome exactly once.
+    this.inFlight.push({ fenceOutcome: fence.then(
+      () => ({ ok: true }),
+      error => ({ ok: false, error }),
+    ) });
   }
 
   submitNow() {
+    this.#requireIdle();
+    this.#submitNow();
+  }
+
+  #submitNow() {
     this.#requireFenced();
     const commands = this.current.finish(); this.current = null;
     const buffers = this.transient; this.transient = []; this.pendingFlops = 0;
@@ -108,9 +125,13 @@ export class WebGpuCommandDutyScheduler {
   }
 
   async submitDuty(label) {
+    this.#requireIdle();
+    return this.#submitDuty(label);
+  }
+
+  async #submitDuty(label) {
     this.#requireFenced();
     this.throwIfStopped();
-    if (this.submitting) throw new Error('await the previous command-duty submission before submitting another');
     if (!this.current) return;
     const commands = this.current.finish(); this.current = null;
     const buffers = this.transient; this.transient = [];
@@ -122,7 +143,10 @@ export class WebGpuCommandDutyScheduler {
     this.submitting = true;
     try {
       if (timingError) throw timingError;
-      while (this.inFlight.length >= schedule.maxInFlight) await retireOldestPrefix(this.inFlight);
+      while (this.inFlight.length >= schedule.maxInFlight) {
+        const outcome = await retireOldestPrefix(this.inFlight);
+        if (!outcome.ok) throw outcome.error;
+      }
       const work = async () => {
         this.throwIfStopped();
         const descriptor = await runtime.prepareCommandDutyAtBoundary({ phase: label, kind: 'compute',
@@ -162,43 +186,48 @@ export class WebGpuCommandDutyScheduler {
 
   async flush(label = 'flush') {
     this.#requireFenced();
-    if (this.submitting) throw new Error('await the pending command-duty submission before flush');
-    if (this.settling) throw new Error('await the previous command-duty flush');
+    this.#requireIdle();
     this.settling = true;
     try {
-      let failed;
+      const failures = new Set();
       try {
-        if (this.schedule) await this.submitDuty(label);
-        else if (this.current) this.submitNow();
-      } finally {
-        // A failure at the final gate can leave earlier accepted duties live.
-        failed = await this.#settleSubmissions();
+        if (this.schedule) await this.#submitDuty(label);
+        else if (this.current) this.#submitNow();
+      } catch (error) {
+        failures.add(error);
       }
-      if (failed) throw failed.reason;
+      // A failure at the final gate can leave earlier accepted duties live.
+      await this.#settleSubmissions(failures);
+      throwFailures(failures);
       if (!this.schedule) await captureQueuePrefix(this.device.queue);
     } finally { this.settling = false; }
   }
 
-  async #settleSubmissions(...extra) {
-    const results = await Promise.allSettled([
-      ...this.inFlight.splice(0).map(entry => entry.fenceOutcome), this.lastFence, ...extra,
-    ]);
-    return results.find(result => result.status === 'rejected');
+  async #settleSubmissions(failures) {
+    const outcomes = await Promise.all(this.inFlight.map(entry => entry.fenceOutcome));
+    this.inFlight.splice(0, outcomes.length);
+    for (const outcome of outcomes) if (!outcome.ok) failures.add(outcome.error);
   }
 
   async discard() {
-    if (this.submitting || this.settling) throw new Error('await the pending command-duty submission or flush before discard');
+    this.#requireIdle();
     this.settling = true;
     try {
-      const terminal = captureQueuePrefix(this.device.queue);
+      let terminal;
+      try { terminal = observeQueuePrefix(this.device.queue); }
+      catch (error) { terminal = { ok: false, error }; }
       this.current = null; this.pendingFlops = 0;
       const buffers = this.transient; this.transient = [];
-      const failed = await this.#settleSubmissions(terminal);
-      this.#unfenced?.forEach(buffer => buffer.destroy());
-      this.#unfenced = null;
+      const failures = new Set();
+      await this.#settleSubmissions(failures);
+      const outcome = await terminal;
+      if (outcome.ok) {
+        this.#unfenced?.forEach(buffer => buffer.destroy());
+        this.#unfenced = null;
+      } else failures.add(outcome.error);
       buffers.forEach(buffer => buffer.destroy());
-      this.schedule = null; this.lastFence = Promise.resolve();
-      if (failed) throw failed.reason;
+      this.schedule = null;
+      throwFailures(failures);
     } finally { this.settling = false; }
   }
 }

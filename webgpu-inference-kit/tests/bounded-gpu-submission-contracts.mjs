@@ -459,6 +459,24 @@ function assertFailedClock(report) {
   assert.equal(report.inFlightDutyCount, 0);
 }
 
+test('submit returns before the cost of capturing the completion fence', async () => {
+  const fence = deferred();
+  let time = 0;
+  const { controller } = createFixture(2, {
+    now: () => time,
+    queue: {
+      submit() { time += 2; },
+      onSubmittedWorkDone() { time += 8; return fence.promise; },
+    },
+  });
+  await controller.submitDuty({ dutyId: 'measured', commandBuffers: ['A'] });
+  time += 5;
+  fence.resolve();
+  const { duties: [row] } = await controller.drain();
+  assert.deepEqual([row.submitStartedAtMs, row.submitReturnedAtMs, row.submittedAtMs, row.submitDurationMs,
+    row.completedAtMs, row.rawQueueDurationMs], [0, 2, 2, 2, 15, 13]);
+});
+
 test('a bad post-submit timestamp still fences accepted work and waits for completion', async () => {
   const f = clockFixture(3);
   let returned = false;
