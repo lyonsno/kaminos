@@ -355,7 +355,7 @@ export default {
     try {
       fixtureAsset = await session.attach(fixture, {owned:true, presentation:true, metadata:{label:fixture.name, source:'flumpf:support-patches', type:'experiment'}});
       if (shoes) {
-        for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
+        for (const t of study.tools) t.handle=await session.attach(t.root,{owned:true,retireHistory:true,metadata:{label:t.label,source:t.asset??'flumpf:'+t.id,type:'experiment'}});
         toolAsset=selected.handle;
         if(!inspection || shot==='overview')host.scene.select(toolAsset.id);
         else host.scene.clearSelection(fixture.name+' · Choose Both beds to see the tools');

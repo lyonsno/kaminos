@@ -465,6 +465,35 @@ test('a continuous thin bed has no optical jump at the mass boundary',()=>{
   }
 });
 
+test('extending a sheet beyond every occupied landing probe leaves its mark alone',()=>{
+  const source=bed();
+  source.floorHistory.record(.31,.31,.04,Math.SQRT1_2,Math.SQRT1_2,1);
+  sweep(source,sole(.004,.004),[.3025,.08,.3025],[.3025,.034,.3025]);
+  const corner=source.parcels.find(p=>p.vx>0),dt=1/30;
+  function replay(p,x,h,end){
+    const f=createFlumpf({rail:null,floorHistory:true});
+    for(let i=16;i<=end;i++)for(let j=13;j<=17;j++)
+      f.add('floor',(i+.5)*f.pitch,(j+.5)*f.pitch,h*f.pitch**2);
+    f.parcels.push({...p,x:x-p.vx*dt,z:.31-p.vz*dt,y:h+.001,vy:-.25});
+    assert.equal(f.advance(dt),p.volume);
+    assert.equal(f.settlement().slumpedVolume,0);
+    const pixels=atlas(f);
+    let sum=0,weighted=0;
+    for(let i=0;i<pixels.length;i+=4){
+      const w=255-pixels[i];
+      sum+=w;weighted+=w*(i/4%256+.5)*f.pitch/8;
+    }
+    assert.ok(sum>0);
+    return {centre:weighted/sum,sum};
+  }
+  for(const p of [corner,lift(true,.04)])for(const h of [1e-6,.0001,.0005]){
+    const a=replay(p,.363749,h,18),b=replay(p,.363751,h,18);
+    assert.deepEqual(b,replay(p,.363751,h,20));
+    assert.ok(Math.abs(a.centre-b.centre)<.0001);
+    assert.ok(Math.abs(a.sum/b.sum-1)<.01);
+  }
+});
+
 test('splitting a pickup or first closing pores cannot create or spend the same rub twice',()=>{
   function pickup(stops,rub){
     const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});

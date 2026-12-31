@@ -96,10 +96,8 @@ export function landFootprint(hit,parcel,pitch,receiver){
   const startZ=(hit.v/pitch-.5)*side+step*.5-.5;
   const left=Math.floor(startX)-radius+1,top=Math.floor(startZ)-radius+1;
   const cells=new Array(width*width);
-  let sheet=Infinity;
   for(let j=Math.floor(top/side);j*side<top+width;j++)for(let i=Math.floor(left/side);i*side<left+width;i++){
     const cell=receiver(i,j);
-    sheet=Math.min(sheet,cell ? Math.max(0,cell.h-cell.depth) : 0);
     if(!cell)continue;
     const ox=i*side-left,oz=j*side-top;
     const a0=Math.max(0,-ox),b0=Math.max(0,-oz),a1=Math.min(side,width-ox),b1=Math.min(side,width-oz);
@@ -121,14 +119,11 @@ export function landFootprint(hit,parcel,pitch,receiver){
   }
   for(let k=0;k<samples.length;k+=4)total+=samples[k];
   const bulk=receiver(hit.i,hit.j);
-  // An uninterrupted shallow bed can support the whole optical kernel.
-  // Compare neighbouring support with the bed BEFORE this batch arrived.
-  // A continuous film supports a mark even below one probe's depth.
-  // Without that shared film, fade isolated receivers in over one
-  // probe's worth of working skin spread across the cell.
+  // An uninterrupted film can support a mark even below one probe's
+  // depth. Measure missing support inside each occupied probe, never
+  // across the bounding rectangle of a partly occupied footprint.
   const bed=Math.max(0,bulk.h-bulk.depth);
-  const span=bed ? Math.min(1,Math.max(sheet/bed,bed*n*n/skinDepth)) : 0;
-  const blend=span*span*(3-2*span);
+  const coverage=Math.min(1,bed*n*n/skinDepth);
   const needed=bed>0 ? Math.min(bed,skinDepth) : skinDepth;
   const scale=parcel.volume*(side/pitch)**2;
   function add(k,w,depth,dose,ax,az,field='samples'){
@@ -142,6 +137,19 @@ export function landFootprint(hit,parcel,pitch,receiver){
     const src=4*(i+j*n);
     if(!samples[src] && !samples[src+1])continue;
     const base=(i+j*width)*step;
+    let span=coverage;
+    if(span>0 && span<1){
+      // Compare pre-arrival film depth with the unsupported fraction
+      // of one skin. A grazing gap loses influence with its kernel weight.
+      let gap=0;
+      for(let t=0;t<count;t++){
+        const cell=cells[base+offsets[t]];
+        const prior=cell ? Math.max(0,cell.h-cell.depth) : 0;
+        gap+=weights[t]*Math.max(0,1-prior/bed);
+      }
+      span=Math.max(span,bed/(bed+skinDepth*gap/kernel));
+    }
+    const blend=span*span*(3-2*span);
     // A neighbouring deposit can take only the fraction of the optical
     // layer it supports. Keep the balance on the actual mass receiver,
     // distributed over the part of this probe that overlaps it.

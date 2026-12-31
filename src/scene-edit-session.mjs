@@ -225,14 +225,20 @@ export function createSceneEdits({ read, write, changed = () => {}, settled = ()
     if (active && (!preserveUnrelatedActive || predicate(clone(active)))) cancel();
     // A closing owner can remove just its part of a compound edit. Project
     // copies of both stacks before publishing either to history observers.
-    const retained = entries => entries.flatMap(entry => {
-      const copy = clone(entry);
-      if (predicate(copy)) return [];
-      if (!project) return [entry];
-      const next = project(copy);
-      return next ? [next] : [];
-    });
-    [past,future] = [retained(past),retained(future)];
+    const retained = (entries,side) => {
+      if (!project) return entries.filter(entry=>!predicate(clone(entry)));
+      // Follow replay order from the current scene. A group can lose its
+      // last member on one side of a regrouping and survive on the other.
+      const result=[];
+      for(let i=entries.length-1;i>=0;i--){
+        const copy=clone(entries[i]);
+        if(predicate(copy))continue;
+        const next=project(copy,side);
+        if(next)result.push(next);
+      }
+      return result.reverse();
+    };
+    [past,future] = [retained(past,'before'),retained(future,'after')];
     notify();
     return state();
   }

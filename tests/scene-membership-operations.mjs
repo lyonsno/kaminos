@@ -185,6 +185,37 @@ test('record reconstruction can be consumed without creating history or changing
   await f.edits.undo();assert.equal(f.scene.activeObjectId,'support');assert.equal(f.scene.groups[0].assembly.roles.support,'collision');
   await f.edits.redo();assert.equal(f.scene.activeObjectId,'body');
  });
+test('closing the study removes only its selections, hidden targets and group members on both stacks',()=>{
+  const {scene,operations,edits,add}=fixture();
+  const key=add('key'),shoe=add('shoe');add('other');
+  const group={id:'pair',objectIds:['key','other']};
+  const temporary={id:'study',objectIds:['key','shoe']};
+  const empty={ids:[],activeId:null},selection={ids:['key','other'],activeId:'key'};
+  const other={ids:['other'],activeId:'other'};
+  const single={ids:['@group:study'],activeId:'@group:study'};
+  let visibility={hiddenIds:[],selection},groups={groups:[group]};
+  edits.register('@scene-visibility',{read:()=>visibility,write:v=>{scene.select(v.selection.ids,v.selection.activeId);visibility=v;},check:v=>v});
+  edits.register('@scene-groups',{read:()=>groups,write:v=>{scene.setGroups(v.groups);groups=v;},check:v=>v});
+  edits.register('@scene-selection',{read:()=>scene.selection,write:v=>scene.select(v.ids,v.activeId),check:v=>v});
+  edits.recordApplied('@scene-groups',{groups:[]},{groups:[group]});
+  edits.apply('@scene-visibility',{hiddenIds:['key','other'],selection:empty});
+  edits.apply('@scene-groups',{groups:[temporary]});
+  edits.apply('@scene-selection',single);
+  edits.undo();edits.undo();
+  for(const entry of [key,shoe])operations.removeOwned({id:entry.id,root:entry.object,retireHistory:true});
+  assert.equal(edits.undo(),true);
+  assert.deepEqual(visibility,{hiddenIds:[],selection:other});
+  assert.equal(edits.undo(),true);
+  assert.deepEqual(groups.groups,[]);
+  assert.equal(edits.redo(),true);
+  assert.deepEqual(groups.groups,[{id:'pair',objectIds:['other']}]);
+  assert.equal(edits.redo(),true);
+  assert.deepEqual(visibility,{hiddenIds:['other'],selection:empty});
+  assert.equal(edits.redo(),true);
+  assert.deepEqual(groups.groups,[]);
+  assert.equal(edits.state().redoCount,0);
+});
+
 test('retiring a temporary light keeps the other members of selection and deletion history',()=>{
   const {scene,edits,operations,add}=fixture();
   const lamp=add('key');add('other');
