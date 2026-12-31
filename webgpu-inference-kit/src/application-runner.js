@@ -1,4 +1,5 @@
 import { createWebGpuInferenceControl } from './inference-control.js';
+import { createApplicationSettlement } from './application-settlement.js';
 
 // Shared run lifetime used by the Klein and SuperMat application entry points.
 // Device creation, model loading/resources and final app destruction stay with the port.
@@ -34,6 +35,7 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
     abort.signal.addEventListener('abort', cancel, { once: true });
     current.promise = Promise.resolve().then(async () => {
       let admission;
+      const settlement = createApplicationSettlement({ session, settle, onFatal, message: `${label} cleanup failed` });
       try {
         stopped(abort.signal);
         await prepare(abort.signal);
@@ -45,14 +47,14 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
         // Only the outer job queues. Its model invocation runs directly inside
         // the admission, after the previous host's foreground run has finished.
         current.job = admission.enqueue({ jobId: runId, execute: async () => {
-          let frames, modelRoute, output, failure;
-          const errors = [];
+          let output, failure;
           try {
             stopped(abort.signal); assertOpen();
-            frames = await foreground.beginRun(runId, { routeId });
+            current.frames = await foreground.beginRun(runId, { routeId });
             stopped(abort.signal); current.phase = phase;
             if (cooperative) {
-              modelRoute = await session.registerRoute({ routeId, runtimeOptions: {
+              const { frames } = current;
+              current.modelRoute = await session.registerRoute({ routeId, runtimeOptions: {
                 runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities } });
               // CPU preparation/reloads and a pause share one ordered window stream.
               let tail = Promise.resolve();
@@ -62,30 +64,22 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
                 return window;
               };
               current.control = createWebGpuInferenceControl({ queue: session.device.queue, signal: abort.signal, withForeground });
-              output = await modelRoute.runtime.runInvocation({ invocationId: runId }, invocation => execute(options, {
-                ...scheduling, ...runScheduling, runtime: modelRoute.runtime, invocation,
+              const { runtime } = current.modelRoute;
+              output = await runtime.runInvocation({ invocationId: runId }, invocation => execute(options, {
+                ...scheduling, ...runScheduling, runtime, invocation,
                 control: current.control, signal: abort.signal, withForeground }));
             } else output = await execute(options, null);
             checkResult(abort.signal);
-          } catch (error) { failure = error; }
+            return output;
+          } catch (error) { failure = error; throw error; }
           finally {
-            // Hold admission through all cleanup, including a port's extra GPU settlement.
             current.phase = 'finishing';
-            try { await current.control?.close(); } catch (e) { errors.push(e); }
-            current.control = null;
-            try { await settle?.(); } catch (e) { errors.push(e); }
-            if (modelRoute) { try { session.unregisterRoute(modelRoute.routeId); } catch (e) { errors.push(e); } }
-            try { await frames?.finish(); } catch (e) { errors.push(e); }
+            await settlement.finish(current, failure);
           }
-          if (errors.length) {
-            const error = new AggregateError([...(failure ? [failure] : []), ...errors], `${label} cleanup failed`);
-            onFatal(error); throw error;
-          }
-          if (failure) throw failure;
-          return output;
         } });
         if (abort.signal.aborted) cancel();
         const result = await current.job.completion;
+        if (settlement.error) throw settlement.error;
         checkResult(abort.signal);
         if (result.status !== 'succeeded') throw Object.assign(new Error(result.failure?.message ?? result.status), {
           name: result.failure?.name ?? 'Error' });
@@ -93,8 +87,7 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
       } finally {
         signal?.removeEventListener('abort', forward);
         abort.signal.removeEventListener('abort', cancel);
-        try { if (admission) { await admission.drain(); session.unregisterRoute(admission.routeId); } }
-        catch (error) { onFatal(error); throw error; }
+        try { if (admission) await settlement.drain(admission); }
         finally { active = null; }
       }
     });

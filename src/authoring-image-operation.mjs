@@ -1,4 +1,5 @@
 import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
+import {createApplicationSettlement} from '../webgpu-inference-kit/src/application-settlement.js';
 // Text -> image in the Authoring workspace with Klein on the Kaminos shared
 // device. The image is saved to the image inbox and becomes the selected source, so the
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
@@ -146,25 +147,18 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const {app,session,model}=resource,signal=abort.signal;
     signal.throwIfAborted();
     const route=await session.registerRoute({routeId:`${routeId}:admission`,runtimeOptions:{runtimeLabel:`${model}-${label}-admission`}});
+    const settlement=createApplicationSettlement({session,settle:()=>app.queue.onSubmittedWorkDone(),
+      message:`Klein ${label} settlement failed`,onFatal:error=>{heldError=error;}});
     let job,failure;
     const cancelQueued=()=>job?.cancel('image-command-canceled-before-start');
     try{
       job=route.enqueue({jobId:runId,execute:async()=>{
-        let run;
+        const run={};
         try{
-          signal.throwIfAborted();run=await app.beginRun(runId,{routeId});
+          signal.throwIfAborted();run.frames=await app.beginRun(runId,{routeId});
           signal.throwIfAborted();return await work(run);
         }catch(error){failure=error;throw error;}
-        finally{
-          if(run){
-            // Unknown queue settlement must not release the host's tracked run.
-            try{await app.queue.onSubmittedWorkDone();await run.finish();}
-            catch(error){
-              heldError=Object.assign(new AggregateError([...(failure?[failure]:[]),error],`Klein ${label} settlement failed`),{gpuRouteHeld:true});
-              throw heldError;
-            }
-          }
-        }
+        finally{await settlement.finish(run,failure);}
       }});
       signal.addEventListener('abort',cancelQueued,{once:true});if(signal.aborted)cancelQueued();
       const completion=await job.completion;
@@ -175,8 +169,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       return completion.output;
     }finally{
       signal.removeEventListener('abort',cancelQueued);
-      try{await route.drain();session.unregisterRoute(route.routeId);}
-      catch(error){heldError=Object.assign(error,{gpuRouteHeld:true});throw heldError;}
+      await settlement.drain(route);
     }
   }
   async function runWarmup(resource,work){
@@ -325,17 +318,14 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         if(app){
           queuedAt=clock();state.timing={loadMs:queuedAt-startedAt,queuedMs:0,generationMs:null};
           phase='admission';set({status:'queued',stage:'Waiting for shared GPU',percent:null,progress:'Waiting for the shared GPU…'});
-          image=await runAdmitted(loaded,{routeId,runId,label:'generation'},async frames=>{
-            startGeneration();let modelRoute,inferenceControl;
-            try{
-              modelRoute=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities}});
-              abort.signal.throwIfAborted();
-              inferenceControl=core.createWebGpuInferenceControl({queue:app.queue,signal:abort.signal,withForeground:frames.withForeground});
-              return await modelRoute.runtime.runInvocation({invocationId:runId},invocation=>generate(modelRoute.runtime,invocation,inferenceControl,frames));
-            }finally{
-              try{await inferenceControl?.close();}
-              finally{if(modelRoute)session.unregisterRoute(modelRoute.routeId);}
-            }
+          image=await runAdmitted(loaded,{routeId,runId,label:'generation'},async run=>{
+            startGeneration();
+            const {frames}=run;
+            run.modelRoute=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities}});
+            abort.signal.throwIfAborted();
+            run.control=core.createWebGpuInferenceControl({queue:app.queue,signal:abort.signal,withForeground:frames.withForeground});
+            const {runtime}=run.modelRoute;
+            return runtime.runInvocation({invocationId:runId},invocation=>generate(runtime,invocation,run.control,frames));
           });
         }else{
           startGeneration();frameRun=await foreground.beginRun(runId);

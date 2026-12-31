@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {KleinPipeline} from '../models/flux2-klein/klein-pipeline.js';
+import {createSuperMatApp} from '../models/supermat/supermat-app.js';
 import {createKleinAuthoringImageGeneration} from '../src/authoring-image-operation.mjs';
 import {createAppGpuHost} from '../src/app-gpu-host.mjs';
 import * as kit from '../webgpu-inference-kit/src/core.js';
@@ -118,6 +119,47 @@ test('unknown normal-generation settlement retains app ownership and blocks mode
  await assert.rejects(h.operation.run(request),error=>error.gpuRouteHeld===true);
  await assert.rejects(h.operation.destroy(),error=>error.gpuRouteHeld===true);
  assert.equal(h.pipelines[0].retired,false);
+});
+
+test('Stop during the final Klein fence cannot dispose the model route or mask a failed settlement',async t=>{
+ const entered=deferred(),release=deferred();
+ let failing=false;const h=await fixture(t,{settled:async()=>{
+  if(failing){entered.resolve();await release.promise;throw Error('normal settlement unavailable');}
+ }});
+ await h.operation.run(request);
+ h.pipelines[0].afterDispatch=()=>{failing=true;};
+ const failed=assert.rejects(h.operation.run({...request,seed:2}),error=>error.gpuRouteHeld===true);
+ await entered.promise;
+ const routeId=h.app.foreground.snapshot().activeRun.routeId;
+ const registered=()=>h.session.snapshot().routes.some(route=>route.routeId===routeId);
+ const stopped=h.operation.stop(),duringFence=registered();
+ release.resolve();await failed;
+ assert.equal(stopped,true);
+ assert.equal(duringFence,true,'unregistering the runtime can destroy its buffers before the fence');
+ assert.equal(registered(),true,'unknown settlement must retain the model route');
+ assert.equal(h.saved.length,1);assert.equal(h.app.unsettledRuns().length,1);
+ assert.equal(h.operation.read().status,'failed');
+});
+
+for(const failCleanup of [false,true])test(`public runner retains the image host after fence failure (admission cleanup ${failCleanup?'fails':'succeeds'})`,async t=>{
+ const failure=Error('inference fence unavailable'),cleanup=Error('admission cleanup failed');
+ let failing=false;
+ const h=await fixture(t,{settled:async()=>{if(failing)throw failure;}});
+ await h.operation.run(request);
+ const session=failCleanup?{...h.session,unregisterRoute(id){
+  if(id.endsWith(':admission'))throw cleanup;
+  return h.session.unregisterRoute(id);
+ }}:h.session;
+ const materials=await createSuperMatApp({session,foreground:h.app,
+  Adapter:async()=>({release(){},run(){failing=true;return {};}})});
+ t.after(async()=>{failing=false;await materials.destroy();});
+ const error=await materials.infer({}).catch(error=>error);
+ assert.equal(error.gpuRouteHeld,true);
+ assert.deepEqual(error.errors,failCleanup?[failure,cleanup]:[failure]);
+ assert.equal(h.app.unsettledRuns().length,1,'only a settled queue permits the host to finish');
+ assert.equal(h.app.foreground.snapshot().activeRun.routeId,materials.routeId);
+ assert.ok(h.session.snapshot().routes.some(route=>route.routeId===materials.routeId));
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
 });
 
 test('authoring warmup waits for shared admission, owns a tracked app run and covers transformer swaps',async(t)=>{
