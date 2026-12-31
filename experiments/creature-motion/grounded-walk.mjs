@@ -299,12 +299,14 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     const lead=new THREE.Vector3(motion[0],0,motion[1]).applyAxisAngle(axis,-yaw);
     middle.addScaledVector(lead,length/(2*fps));
     stride.lerp(middle,.5*Math.min(1,Math.hypot(...motion)/speed));
-    // Braking can finish the swing before the source starts its stance.
-    // Seat a trailing forepaw forward by the additional sweep it must
-    // withstand on restart. Never pull a planted foot or pass the shoulder.
-    if(step&&leg.group==='front'&&stride.z<0){
+    // A stopped swing can land before the source stance. Reserve
+    // the extra sweep on restart, within the normal stroke and reach.
+    // The hind foot can lead the hip. Only bring a trailing front
+    // foot up to the shoulder so the inside plant still has turn room.
+    if(step&&(leg.group==='rear'||stride.z<0)){
      const early=Math.max(0,Math.min(step.until,releaseTime+step.duration)-clock-delta);
-     stride.z=Math.min(0,stride.z+Math.max(0,lead.z)*early);
+     const sweep=Math.max(0,lead.z)*early;
+     stride.z=leg.group==='rear'?stride.z+sweep:Math.min(0,stride.z+sweep);
     }
     const end=stride.applyAxisAngle(axis,yaw).add(hip);
     end.x+=velocity[0]*delta;end.z+=velocity[1]*delta;

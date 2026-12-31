@@ -504,3 +504,27 @@ for(const replay of [false,true]){
   p=q;
  }
 }
+
+// A moving approach can be interrupted with a hind paw still rising.
+// Finish that swing on the spot, then spend the remaining travel to
+// its source contact. A second lift in that interval loses the exchange.
+{
+ const name='hindlimb-right',g=feature.createGroundedWalk(coordinated);
+ let p={position:[0,.1],direction:[0,1]};
+ g.advance(initial,p,.1,.1);
+ const before=g.snapshot(),step=before.feet[name].step;
+ assert.ok(step&&step.until>before.rearTime);
+ g.advance(p,p,.1,1);
+ const landed=g.snapshot();
+ assert.equal(landed.rearTime,before.rearTime);
+ assert.ok(landed.feet[name].stance);
+ for(let i=1;i<=24;i++){
+  const q={position:[0,.1+i/30],direction:[0,1]};
+  g.advance(p,q,(3+i)/30,1/30);
+  const state=g.snapshot();
+  assert.ok(state.rearTime<=step.until+1e-10);
+  assert.deepEqual(state.feet[name].anchor,landed.feet[name].anchor,'Hind paw stepped twice before its source contact');
+  assert.ok(g.frame(baseFrame((3+i)/30,q)).grounding.feet[name].residual<1e-7);
+  p=q;
+ }
+}
