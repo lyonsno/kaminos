@@ -1,4 +1,6 @@
-import { captureQueuePrefix, observeQueuePrefix, retireOldestPrefix, submitQueuePrefix } from './queue-prefix.js';
+import {
+  captureQueuePrefix, observeQueuePrefix, readQueueTime, retireOldestPrefix, submitQueuePrefix,
+} from './queue-prefix.js';
 
 const now = () => performance.now();
 
@@ -77,12 +79,14 @@ export class WebGpuCommandDutyScheduler {
       this.#unfenced = buffers;
       return;
     }
-    this.retire(buffers, onComplete, prefix.fenceOutcome);
+    this.retire(buffers, onComplete, prefix.fenceOutcome, prefix.timingError);
   }
 
-  retire(buffers, onComplete, fenceOutcome = observeQueuePrefix(this.device.queue, now)) {
+  retire(buffers, onComplete, fenceOutcome = observeQueuePrefix(this.device.queue, now), submitTimingError) {
     const fence = fenceOutcome.then(outcome => {
       if (!outcome.ok) throw outcome.error;
+      const timingError = submitTimingError ?? outcome.timingError;
+      if (timingError) throw timingError;
       return onComplete?.(outcome.completedAtMs);
     }).finally(() => {
       buffers.forEach(buffer => buffer.destroy());
@@ -106,17 +110,18 @@ export class WebGpuCommandDutyScheduler {
   async submitDuty(label) {
     this.#requireFenced();
     this.throwIfStopped();
-    if (!this.current) return;
     if (this.submitting) throw new Error('await the previous command-duty submission before submitting another');
+    if (!this.current) return;
     const commands = this.current.finish(); this.current = null;
     const buffers = this.transient; this.transient = [];
     const flops = this.pendingFlops; this.pendingFlops = 0;
     const schedule = this.schedule;
     const { runtime, invocation, control } = schedule;
     let prefix = null;
-    const gateStart = now();
+    const { time: gateStart, timingError } = readQueueTime(now);
     this.submitting = true;
     try {
+      if (timingError) throw timingError;
       while (this.inFlight.length >= schedule.maxInFlight) await retireOldestPrefix(this.inFlight);
       const work = async () => {
         this.throwIfStopped();
@@ -134,7 +139,7 @@ export class WebGpuCommandDutyScheduler {
     } finally { this.submitting = false; }
     const submitted = prefix.submittedAtMs;
     this.stats.duties++;
-    const row = { label, estimatedFlops: flops, gateWaitMs: submitted - gateStart,
+    const row = { label, estimatedFlops: flops, gateWaitMs: submitted == null ? null : submitted - gateStart,
       dutyFlopsBudget: this.budget(), submittedAt: submitted, inFlightAtSubmit: this.inFlight.length };
     this.stats.history.push(row);
     this.#trackSubmission(prefix, buffers, completedAtMs => {
@@ -157,12 +162,18 @@ export class WebGpuCommandDutyScheduler {
 
   async flush(label = 'flush') {
     this.#requireFenced();
+    if (this.submitting) throw new Error('await the pending command-duty submission before flush');
     if (this.settling) throw new Error('await the previous command-duty flush');
     this.settling = true;
     try {
-      if (this.schedule) await this.submitDuty(label);
-      else if (this.current) this.submitNow();
-      const failed = await this.#settleSubmissions();
+      let failed;
+      try {
+        if (this.schedule) await this.submitDuty(label);
+        else if (this.current) this.submitNow();
+      } finally {
+        // A failure at the final gate can leave earlier accepted duties live.
+        failed = await this.#settleSubmissions();
+      }
       if (failed) throw failed.reason;
       if (!this.schedule) await captureQueuePrefix(this.device.queue);
     } finally { this.settling = false; }

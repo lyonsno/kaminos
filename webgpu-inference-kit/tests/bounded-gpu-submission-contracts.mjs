@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 
 import * as kit from '../src/index.js';
+import { observeQueuePrefix } from '../src/queue-prefix.js';
 
 assert.equal(
   typeof kit.createWebGpuBoundedSubmissionQueue,
@@ -442,4 +444,102 @@ await flush();
 lost.fences[0].reject(new Error('first prefix lost'));
 await Promise.all(failures);
 
-console.log('bounded GPU submission contracts passed');
+function clockFixture(badRead, depth = 2) {
+  let reads = 0;
+  return createFixture(depth, { now: () => ++reads === badRead ? NaN : reads });
+}
+
+function assertFailedClock(report) {
+  assert.ok(report, 'timing failure needs a terminal submission report');
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.phase, 'timing');
+  assert.match(report.failure.error.message, /clock/);
+  assert.equal(report.submittedDutyCount, 1);
+  assert.equal(report.completedDutyCount, 1);
+  assert.equal(report.inFlightDutyCount, 0);
+}
+
+test('a bad post-submit timestamp still fences accepted work and waits for completion', async () => {
+  const f = clockFixture(3);
+  let returned = false;
+  const result = f.controller.submitDuty({ dutyId: 'submitted', commandBuffers: ['A'] })
+    .catch(error => error).finally(() => { returned = true; });
+  await flush();
+  assert.deepEqual(f.events.slice(0, 2), ['queue-submit:A', 'queue-fence:1']);
+  assert.equal(returned, false);
+  assert.deepEqual(f.controller.snapshot().inFlightDutyIds, ['submitted']);
+  f.fences[0].resolve();
+  const report = (await result).boundedGpuSubmissionReport;
+  assertFailedClock(report);
+  assert.equal(report.failure.dutyId, 'submitted');
+  const [row] = report.duties;
+  assert.equal(row.submittedAtMs, null);
+  assert.equal(row.submitDurationMs, null);
+  assert.equal(row.rawQueueDurationMs, null);
+  assert.ok(Number.isFinite(row.completedAtMs));
+  await assert.rejects(f.controller.drain(), /clock/);
+  assertFailedClock(f.controller.snapshot());
+});
+
+test('a bad completion clock cannot erase a completed duty or allow a later successful drain', async () => {
+  const f = clockFixture(4);
+  await f.controller.submitDuty({ dutyId: 'completed', commandBuffers: ['A'] });
+  f.fences[0].resolve();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(f.controller.drain(), error => {
+      const report = error.boundedGpuSubmissionReport;
+      assertFailedClock(report);
+      assert.equal(report.failure.dutyId, 'completed');
+      assert.equal(report.duties[0].completedAtMs, null);
+      assert.equal(report.duties[0].rawQueueDurationMs, null);
+      return true;
+    });
+  }
+});
+
+test('a rejected prefix stays primary if the completion clock also fails before drain', async () => {
+  const f = clockFixture(4);
+  await f.controller.submitDuty({ dutyId: 'lost', commandBuffers: ['A'] });
+  const loss = new Error('queue lost');
+  f.fences[0].reject(loss);
+  await flush();
+  await assert.rejects(f.controller.drain(), error => error === loss);
+  const report = f.controller.snapshot();
+  assert.equal(report.failure.phase, 'queue-completion');
+  assert.deepEqual(report.failure.secondaryFailures.map(row => [row.phase, row.dutyId]), [['timing', 'lost']]);
+  assert.equal(report.failedDutyCount, 1);
+  assert.equal(report.inFlightDutyCount, 0);
+  assert.equal(report.duties[0].failure.message, loss.message);
+  assert.equal(report.duties[0].completedAtMs, null);
+  assert.equal(report.duties[0].rawQueueDurationMs, null);
+  await assert.rejects(f.controller.drain(), /queue lost/);
+});
+
+test('failed backpressure and terminal clock reads are terminal, with no invented duration', async () => {
+  for (const badRead of [4, 6, 7]) {
+    const f = clockFixture(badRead, 1);
+    const admission = f.controller.submitDuty({ dutyId: 'full', commandBuffers: ['A'] });
+    const result = badRead === 7 ? admission : assert.rejects(admission, /clock/);
+    await flush();
+    f.fences[0].resolve();
+    await result;
+    await assert.rejects(f.controller.drain(), /clock/);
+    const report = f.controller.snapshot();
+    assertFailedClock(report);
+    if (badRead === 7) assert.equal(report.endedAtMs, null);
+    else assert.equal(report.backpressure[0].controlWaitMs, null);
+  }
+});
+
+test('untimed prefix observation and clock failure remain distinct', async () => {
+  const queue = { onSubmittedWorkDone: () => Promise.resolve() };
+  const untimed = await observeQueuePrefix(queue);
+  assert.equal(untimed.ok, true);
+  assert.equal(untimed.completedAtMs, null);
+  assert.equal(untimed.timingError, undefined);
+  const failure = new Error('clock unavailable');
+  const timed = await observeQueuePrefix(queue, () => { throw failure; });
+  assert.equal(timed.ok, true);
+  assert.equal(timed.completedAtMs, null);
+  assert.equal(timed.timingError, failure);
+});

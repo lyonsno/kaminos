@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { KleinDutyScheduler } from '../models/flux2-klein/klein-duties.js';
 import { createWebGpuInferenceControl } from '../webgpu-inference-kit/src/inference-control.js';
+import { createWebGpuInferenceSession } from '../webgpu-inference-kit/src/inference-session.js';
 
 function deferred() {
   let resolve;
@@ -149,6 +150,64 @@ test('flush reports a failed prefix only after all overlapping submissions retir
   assert.deepEqual(completed, ['second']);
 });
 
+test('backpressure failure during the final submit drains the other accepted prefix', async t => {
+  const f = fixture();
+  f.device.lost = deferred().promise;
+  const session = await createWebGpuInferenceSession({
+    device: f.device, adapterName: 'fixture', sessionId: 'flush-overlap',
+  });
+  t.after(() => session.close());
+  const { runtime } = await session.registerRoute({ routeId: 'flush-route' });
+  await runtime.runInvocation({ invocationId: 'flush-final-duty' }, async invocation => {
+    const scheduler = new KleinDutyScheduler(f.device);
+    scheduler.setSchedule({ runtime, invocation, maxInFlight: 2 });
+    const first = deferred(), second = deferred();
+    f.fences.push(first, second);
+    const buffers = [];
+    for (const label of ['A', 'B', 'C']) {
+      buffers.push(scheduler.track(tracked()));
+      scheduler.encoder();
+      if (label !== 'C') await scheduler.submitDuty(label);
+    }
+    const failure = new Error('A failed');
+    let settled = false;
+    const flushing = assert.rejects(scheduler.flush('C'), error => error === failure)
+      .then(() => { settled = true; });
+    first.reject(failure);
+    await new Promise(setImmediate);
+    const beforeB = { settled, destroyed: buffers.map(buffer => buffer.destroyed) };
+    second.resolve();
+    await flushing;
+    assert.deepEqual(beforeB, { settled: false, destroyed: [1, 0, 1] });
+    assert.deepEqual(f.events, [['submit', 1], ['submit', 2]]);
+    assert.deepEqual(buffers.map(buffer => buffer.destroyed), [1, 1, 1]);
+    scheduler.setSchedule(null);
+  });
+});
+
+test('flush rejects overlap while a real Pause is holding the pending submission', async () => {
+  const f = fixture();
+  const control = createWebGpuInferenceControl({ queue: f.device.queue });
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control });
+  await control.pause();
+  const buffer = scheduler.track(tracked());
+  scheduler.encoder();
+  const submission = scheduler.submitDuty('parked');
+  try {
+    await assert.rejects(scheduler.flush(), /submission/);
+    assert.equal(buffer.destroyed, 0);
+    assert.deepEqual(f.events, []);
+  } finally {
+    await control.resume();
+    await submission;
+    await scheduler.flush();
+    await control.close();
+  }
+  assert.equal(buffer.destroyed, 1);
+  assert.equal(scheduler.stats.submits, 1);
+});
+
 for (const cooperative of [false, true]) {
   test(`a missing ${cooperative ? 'cooperative' : 'plain'} submission fence retains buffers for discard`, async () => {
     const f = fixture();
@@ -188,6 +247,49 @@ test('a queue submit throw never fences or retains unsubmitted buffers', async (
   assert.equal(scheduler.stats.submits, 0);
   scheduler.setSchedule(null);
 });
+
+test('gate timing excludes encoder finalization', async t => {
+  const f = fixture();
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  f.device.createCommandEncoder = () => ({ finish() { time += 10; return { id: 1 }; } });
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control: {
+    async runDuty(work) { time += 3; await work(); },
+  } });
+  scheduler.encoder();
+  await scheduler.flush();
+  assert.equal(scheduler.stats.history[0].gateWaitMs, 3);
+});
+
+for (const point of ['submission', 'completion']) {
+  test(`a ${point} clock error leaves the accepted buffer with its fence`, async t => {
+    const f = fixture();
+    const fence = deferred();
+    f.fences.push(fence);
+    let failRead = false;
+    const failure = new Error('scheduler clock failed');
+    t.mock.method(performance, 'now', () => {
+      if (failRead) { failRead = false; throw failure; }
+      return 10;
+    });
+    f.device.queue.submit = () => { failRead = point === 'submission'; };
+    const scheduler = new KleinDutyScheduler(f.device);
+    scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation });
+    scheduler.encoder();
+    const buffer = scheduler.track(tracked());
+    const flushing = assert.rejects(scheduler.flush(), error => error === failure);
+    await new Promise(setImmediate);
+    const beforeCompletion = buffer.destroyed;
+    failRead = point === 'completion';
+    fence.resolve();
+    await flushing;
+    assert.equal(beforeCompletion, 0);
+    assert.equal(buffer.destroyed, 1);
+    assert.equal(scheduler.stats.submits, 1);
+    assert.equal(scheduler.adaptiveFlops, null);
+  });
+}
 
 test('a rejected control gate releases work that was never submitted', async () => {
   const f = fixture();
@@ -277,10 +379,31 @@ test('a control failure after submission retains buffers until the submitted wor
   } });
   const buffer = scheduler.track(tracked());
   scheduler.encoder();
-  await assert.rejects(scheduler.flush(), /control completion failed/);
+  await assert.rejects(scheduler.submitDuty('forward'), /control completion failed/);
   assert.equal(buffer.destroyed, 0);
   fence.resolve();
   await scheduler.discard();
+  assert.equal(buffer.destroyed, 1);
+  assert.equal(scheduler.stats.submits, 1);
+});
+
+test('flush waits for the submitted prefix even if control fails on exit', async () => {
+  const f = fixture();
+  const fence = deferred();
+  f.fences.push(fence);
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control: {
+    async runDuty(work) { await work(); throw new Error('control completion failed'); },
+  } });
+  const buffer = scheduler.track(tracked());
+  scheduler.encoder();
+  let settled = false;
+  const flushing = assert.rejects(scheduler.flush(), /control completion failed/).then(() => { settled = true; });
+  await new Promise(setImmediate);
+  const pending = !settled && !buffer.destroyed;
+  fence.resolve();
+  await flushing;
+  assert.ok(pending);
   assert.equal(buffer.destroyed, 1);
   assert.equal(scheduler.stats.submits, 1);
 });
