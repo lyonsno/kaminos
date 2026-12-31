@@ -19,7 +19,8 @@ then forbids positive distal-only action, then allows only single-joint
 action, starting over each time. All paths and areas use the same indices.
 Tension columns correspond to the listed active indices. The allocation is
 one optimum. Neither its support size nor the placement of equivalent paths
-is generally unique.
+is generally unique. A complete study can include infeasible alternatives.
+A failed study identifies the failure phase and retains earlier verified fits.
 """
 import argparse
 from itertools import product
@@ -155,6 +156,10 @@ def capacity(moment, area, load):
     return result
 
 
+class Infeasible(ValueError):
+    """No allocation can cover these demands with the eligible paths."""
+
+
 def fit(cost, moment, loads, disk=None):
     """Buy one set of areas and recruit independently for each required hold."""
     from scipy.optimize import linprog
@@ -176,8 +181,10 @@ def fit(cost, moment, loads, disk=None):
                 required.append(np.linalg.norm(normals @ disk[j], axis=1))
         matrix, rhs = np.vstack(rows), np.concatenate(required)
         solution = linprog(cost, A_ub=-matrix, b_ub=-rhs, method="highs-ds")
+        if solution.status == 2:
+            raise Infeasible(f"area optimization infeasible: {solution.message}")
         if not solution.success:
-            raise ValueError(f"area optimization failed: {solution.message}")
+            raise RuntimeError(f"area optimization failed: {solution.message}")
         area = solution.x
         active = area > 0
         if not np.any(active & ~priced):
@@ -206,23 +213,29 @@ def fit(cost, moment, loads, disk=None):
     residual = np.max(abs(np.einsum("pjr,pfr->pfj", moment[:, :, active], forces) - loads))
     if residual > 1e-7 or np.any(forces < -1e-8) or np.any(forces > area[active] + 1e-8):
         raise ArithmeticError("tension witness failed equilibrium or capacity")
-    return dict(cost=float(cost @ area), lower_bound=float(bound), area=area.tolist(),
+    return dict(status="optimal", cost=float(cost @ area), lower_bound=float(bound), area=area.tolist(),
                 tension=forces.tolist(), peak_residual=float(residual))
 
 
-def compare(count, edge=.2, stroke=STROKE):
+def compare(count, edge=.2, stroke=STROKE, *, report=None):
     """Pairing controls and ablations, re-optimizing from scratch each time."""
-    import scipy
-
+    if report is None:
+        report = {}
+    report.update(status="running", phase="configuration", worlds={})
+    if not np.isfinite([edge, stroke]).all():
+        raise ValueError("require finite rail and shortening parameters")
+    report.update(sites=count, edge=edge, stroke=stroke, radius=RADIUS)
     if not 0 < stroke <= 1:
         raise ValueError("invalid fractional shortening limit")
     candidates = routes(count, edge)
+    report["phase"] = "solver import"
+    import scipy
+    report.update(method="highs-ds", scipy=scipy.__version__, numpy=np.__version__,
+                  poses=TRAIN, interior=INTERIOR, candidate_count=len(candidates), phase="geometry")
     train, interior = np.radians(TRAIN), np.radians(INTERIOR)
     lengths, full_moment = mechanics(candidates, train)
     allowed = np.ptp(lengths, axis=0) <= stroke * lengths.max(axis=0)
     paths = [p for p, keep in zip(candidates, allowed) if keep]
-    if not paths:
-        raise ValueError("no paths within stroke")
     cost = lengths.max(axis=0)[allowed]
     moment = full_moment[:, :, allowed]
     extra_length, extra_moment = mechanics(paths, interior)
@@ -233,12 +246,14 @@ def compare(count, edge=.2, stroke=STROKE):
     local = ~crosses[0] & (moment[:, 1] > 0).all(axis=0)
     masks = {"free": np.ones(len(paths), bool), "without_local": ~local,
              "single_only": crosses.sum(axis=0) == 1}
-    worlds = {}
+    report.update(paths=[p._asdict() for p in paths], length=lengths[:, allowed].tolist(),
+                  moment=moment.tolist(), phase="demands")
     tasks = demands(train)
     for key in ("hand", "shuffle", "reverse", "hand_disk", "reverse_disk"):
         base = key.removesuffix("_disk")
         torque = tasks[base]
-        world = {"torque": torque.tolist()}
+        report["phase"] = key
+        world = report["worlds"][key] = {"torque": torque.tolist()}
         disk = None
         if base != "shuffle":
             transform, interior_map = load_map(train), load_map(interior)
@@ -249,7 +264,15 @@ def compare(count, edge=.2, stroke=STROKE):
                 disk = transform
                 world["disk_map"] = disk.tolist()
         for name, mask in masks.items():
-            fitted = fit(cost[mask], moment[:, :, mask], torque, disk)
+            report["phase"] = f"{key}/{name}"
+            if not mask.any():
+                world[name] = dict(status="infeasible", reason="no eligible paths for nonzero loads")
+                continue
+            try:
+                fitted = fit(cost[mask], moment[:, :, mask], torque, disk)
+            except Infeasible as error:
+                world[name] = dict(status="infeasible", reason=str(error))
+                continue
             area = np.zeros(len(paths))
             area[mask] = fitted["area"]
             fitted.update(area=area.tolist(), active=np.flatnonzero(area > 0).tolist(),
@@ -260,32 +283,41 @@ def compare(count, edge=.2, stroke=STROKE):
                 if disk is not None and min(fitted["train_disk"]) < 1 - 1e-7:
                     raise ArithmeticError("all-direction hold has a gap")
             world[name] = fitted
-        worlds[key] = world
-    return dict(sites=count, edge=edge, radius=RADIUS, stroke=stroke, poses=TRAIN,
-                interior=INTERIOR, numpy=np.__version__, scipy=scipy.__version__,
-                method="highs-ds", candidate_count=len(candidates), worlds=worlds,
-                paths=[p._asdict() for p in paths], length=lengths[:, allowed].tolist(),
-                moment=moment.tolist())
+    report.update(phase="finished", status="complete")
+    return report
 
 
-def main():
+def price(design):
+    return f"{design['cost']:.3f}" if design["status"] == "optimal" else design["status"]
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Optimize a two-link arm for static hand loads.")
     parser.add_argument("--sites", type=int, default=4, help="attachment stations per rail")
     parser.add_argument("--edge", type=float, default=.2, help="distance of end stations from hinges")
     parser.add_argument("--stroke", type=float, default=STROKE, help="fraction of peak path length")
     parser.add_argument("--out", type=Path, required=True, help="new JSON path for complete solutions")
-    args = parser.parse_args()
-    result = compare(args.sites, args.edge, args.stroke)
-    payload = json.dumps(result, allow_nan=False)
+    args = parser.parse_args(argv)
+    result = {}
     with args.out.open("x") as destination:
-        destination.write(payload + "\n")
-    print("world            free    remove local    single only    local share")
+        try:
+            compare(args.sites, args.edge, args.stroke, report=result)
+        except Exception as error:
+            result.update(status="failed", error=f"{type(error).__name__}: {error}")
+            json.dump(result, destination, allow_nan=False)
+            raise
+        json.dump(result, destination, allow_nan=False)
+        destination.write("\n")
+    print("world                  free    remove local    single only    local share")
     for key, world in result["worlds"].items():
         free = world["free"]
-        print(f"{key:<13} {free['cost']:7.3f} {world['without_local']['cost']:13.3f}"
-              f" {world['single_only']['cost']:14.3f} {free['local_cost']/free['cost']:13.1%}")
+        share = f"{free['local_cost'] / free['cost']:.1%}" if free["status"] == "optimal" else "n/a"
+        print(f"{key:<13} {price(free):>13} {price(world['without_local']):>15}"
+              f" {price(world['single_only']):>14} {share:>14}")
     for key in ("hand", "hand_disk"):
         baseline = result["worlds"][key]["free"]
+        if baseline["status"] != "optimal":
+            continue
         print(f"{key} all-direction load fraction, trained poses {min(baseline['train_disk']):.4f},"
               f" interior poses {min(baseline['interior_disk']):.4f}")
 

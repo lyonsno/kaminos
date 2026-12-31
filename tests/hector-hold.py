@@ -2,6 +2,10 @@
 """Mechanics, counterfactuals and optimality checks for static holds."""
 from importlib.util import find_spec
 from pathlib import Path
+import json
+import subprocess
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import sys
 import unittest
 
@@ -60,6 +64,58 @@ class Mechanics(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("scipy"), "Install optional scipy to exercise design optimization")
 class Optimization(unittest.TestCase):
+    def test_cli_keeps_successes_when_one_restriction_is_infeasible(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "study.json"
+            command = [sys.executable, hold.__file__, "--stroke", ".19", "--out", str(out)]
+            run = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            study = json.loads(out.read_text())
+            self.assertEqual(study["status"], "complete")
+            self.assertIn("infeasible", run.stdout)
+            for name in ("hand", "reverse_disk"):
+                world = study["worlds"][name]
+                for mode in ("free", "without_local"):
+                    self.assertEqual(world[mode]["status"], "optimal")
+                    self.assertLess(world[mode]["peak_residual"], 1e-7)
+                self.assertAlmostEqual(world["free"]["cost"], world["without_local"]["cost"])
+                self.assertEqual(world["single_only"]["status"], "infeasible")
+                self.assertNotIn("cost", world["single_only"])
+            self.assertAlmostEqual(study["worlds"]["hand"]["free"]["cost"], 53.9301905963)
+
+    def test_solver_failure_preserves_previous_checked_fit(self):
+        from scipy.optimize import OptimizeResult
+        original = hold.fit
+
+        def fail_second(*args):
+            if fail_second.called:
+                failure = OptimizeResult(success=False, status=4, message="numerical difficulty")
+                with patch("scipy.optimize.linprog", return_value=failure):
+                    return original(*args)
+            fail_second.called = True
+            return original(*args)
+
+        fail_second.called = False
+        with TemporaryDirectory() as directory, patch.object(hold, "fit", fail_second):
+            out = Path(directory) / "partial.json"
+            with self.assertRaisesRegex(RuntimeError, "numerical difficulty"):
+                hold.main(["--out", str(out)])
+            report = json.loads(out.read_text())
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["phase"], "hand/without_local")
+            self.assertEqual(report["worlds"]["hand"]["free"]["status"], "optimal")
+            self.assertNotIn("without_local", report["worlds"]["hand"])
+
+    def test_empty_catalog_and_invalid_configuration_are_different(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "invalid.json"
+            with self.assertRaisesRegex(ValueError, "shortening"):
+                hold.main(["--out", str(out), "--stroke", "0"])
+            self.assertEqual(json.loads(out.read_text())["status"], "failed")
+            empty = hold.compare(3, stroke=.0001)
+            self.assertEqual(empty["worlds"]["hand"]["free"]["status"], "infeasible")
+            self.assertEqual(empty["worlds"]["reverse_disk"]["single_only"]["status"], "infeasible")
+
     def test_cost_split_invariance_and_infeasible_demand(self):
         m = np.array([[[1, -1, 0, 0], [0, 0, 1, -1]]], float)
         loads = np.array([[[3, -2], [-1, 4]]], float)
