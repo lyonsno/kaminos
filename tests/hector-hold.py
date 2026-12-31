@@ -106,6 +106,39 @@ class Optimization(unittest.TestCase):
             self.assertEqual(report["worlds"]["hand"]["free"]["status"], "optimal")
             self.assertNotIn("without_local", report["worlds"]["hand"])
 
+    def test_reject_nonfinite_witness_before_adding_it_to_report(self):
+        from scipy.optimize import linprog
+        count = 0
+
+        def inject(*args, **kwargs):
+            nonlocal count
+            result = linprog(*args, **kwargs)
+            if "A_eq" in kwargs:
+                count += 1
+                if count == 2:
+                    result.x[0] = np.nan
+            return result
+
+        with TemporaryDirectory() as directory, patch("scipy.optimize.linprog", inject):
+            out = Path(directory) / "nonfinite.json"
+            with self.assertRaises(ArithmeticError):
+                hold.main(["--stroke", ".19", "--out", str(out)])
+            report = json.loads(out.read_text())
+            self.assertEqual(count, 2)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["phase"], "hand/without_local")
+            self.assertAlmostEqual(report["worlds"]["hand"]["free"]["cost"], 53.9301905963)
+            self.assertNotIn("without_local", report["worlds"]["hand"])
+
+    def test_report_malformed_numeric_configuration(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "malformed.json"
+            with self.assertRaises(ValueError):
+                hold.main(["--sites", "3.5", "--out", str(out)])
+            report = json.loads(out.read_text())
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["phase"], "configuration")
+
     def test_empty_catalog_and_invalid_configuration_are_different(self):
         with TemporaryDirectory() as directory:
             out = Path(directory) / "invalid.json"

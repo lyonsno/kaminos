@@ -186,15 +186,19 @@ def fit(cost, moment, loads, disk=None):
         if not solution.success:
             raise RuntimeError(f"area optimization failed: {solution.message}")
         area = solution.x
+        if not np.isfinite(area).all() or (area < 0).any():
+            raise ArithmeticError("invalid allocated area")
         active = area > 0
         if not np.any(active & ~priced):
             break
         priced |= active
     # Scale nonnegative shadow prices down, if needed, for a feasible dual.
+    if not np.isfinite(solution.ineqlin.marginals).all():
+        raise ArithmeticError("nonfinite dual prices")
     prices = np.maximum(0, -solution.ineqlin.marginals)
     prices /= max(1., np.max((prices @ matrix) / cost))
     bound = prices @ rhs
-    if not np.isclose(cost @ area, bound, rtol=1e-8, atol=1e-8):
+    if not np.isfinite(bound) or not np.isclose(cost @ area, bound, rtol=1e-8, atol=1e-8):
         raise ArithmeticError("material price has no matching dual bound")
 
     # Independently obtain actual bounded tensions, including on the last
@@ -210,9 +214,13 @@ def fit(cost, moment, loads, disk=None):
         if not recruitment.success:
             raise ArithmeticError(f"no recruitment witness: {recruitment.message}")
         forces = recruitment.x.reshape(*loads.shape[:2], -1)
+    if not np.isfinite(forces).all():
+        raise ArithmeticError("nonfinite recruitment witness")
     residual = np.max(abs(np.einsum("pjr,pfr->pfj", moment[:, :, active], forces) - loads))
-    if residual > 1e-7 or np.any(forces < -1e-8) or np.any(forces > area[active] + 1e-8):
-        raise ArithmeticError("tension witness failed equilibrium or capacity")
+    if not np.isfinite(residual) or residual > 1e-7:
+        raise ArithmeticError("tension witness failed equilibrium")
+    if np.any(forces < -1e-8) or np.any(forces > area[active] + 1e-8):
+        raise ArithmeticError("tension witness failed capacity")
     return dict(status="optimal", cost=float(cost @ area), lower_bound=float(bound), area=area.tolist(),
                 tension=forces.tolist(), peak_residual=float(residual))
 
@@ -234,6 +242,8 @@ def compare(count, edge=.2, stroke=STROKE, *, report=None):
                   poses=TRAIN, interior=INTERIOR, candidate_count=len(candidates), phase="geometry")
     train, interior = np.radians(TRAIN), np.radians(INTERIOR)
     lengths, full_moment = mechanics(candidates, train)
+    if not np.isfinite(lengths).all() or not np.isfinite(full_moment).all():
+        raise ArithmeticError("nonfinite path geometry")
     allowed = np.ptp(lengths, axis=0) <= stroke * lengths.max(axis=0)
     paths = [p for p, keep in zip(candidates, allowed) if keep]
     cost = lengths.max(axis=0)[allowed]
@@ -282,6 +292,9 @@ def compare(count, edge=.2, stroke=STROKE, *, report=None):
                 fitted["interior_disk"] = capacity(extra_moment, area, interior_map)
                 if disk is not None and min(fitted["train_disk"]) < 1 - 1e-7:
                     raise ArithmeticError("all-direction hold has a gap")
+            # Validate the complete witness, including derived capacity fields,
+            # before making it part of the recoverable results.
+            json.dumps(fitted, allow_nan=False)
             world[name] = fitted
     report.update(phase="finished", status="complete")
     return report
@@ -293,21 +306,22 @@ def price(design):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Optimize a two-link arm for static hand loads.")
-    parser.add_argument("--sites", type=int, default=4, help="attachment stations per rail")
-    parser.add_argument("--edge", type=float, default=.2, help="distance of end stations from hinges")
-    parser.add_argument("--stroke", type=float, default=STROKE, help="fraction of peak path length")
+    parser.add_argument("--sites", default=4, help="attachment stations per rail")
+    parser.add_argument("--edge", default=.2, help="distance of end stations from hinges")
+    parser.add_argument("--stroke", default=STROKE, help="fraction of peak path length")
     parser.add_argument("--out", type=Path, required=True, help="new JSON path for complete solutions")
     args = parser.parse_args(argv)
-    result = {}
+    result = dict(phase="configuration", requested={
+        "sites": args.sites, "edge": args.edge, "stroke": args.stroke})
     with args.out.open("x") as destination:
         try:
-            compare(args.sites, args.edge, args.stroke, report=result)
+            compare(int(args.sites), float(args.edge), float(args.stroke), report=result)
+            payload = json.dumps(result, allow_nan=False)
         except Exception as error:
             result.update(status="failed", error=f"{type(error).__name__}: {error}")
-            json.dump(result, destination, allow_nan=False)
+            destination.write(json.dumps(result, allow_nan=False) + "\n")
             raise
-        json.dump(result, destination, allow_nan=False)
-        destination.write("\n")
+        destination.write(payload + "\n")
     print("world                  free    remove local    single only    local share")
     for key, world in result["worlds"].items():
         free = world["free"]
