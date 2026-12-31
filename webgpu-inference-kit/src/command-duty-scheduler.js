@@ -1,6 +1,12 @@
+import { captureQueuePrefix, observeQueuePrefix, retireOldestPrefix, submitQueuePrefix } from './queue-prefix.js';
+
+const now = () => performance.now();
+
 // Accumulate encoded operations and submit at the producer's lawful boundaries.
 // Queue completion adapts the FLOP budget; it includes earlier queued GPU work.
 export class WebGpuCommandDutyScheduler {
+  #unfenced = null;
+
   constructor(device, { label = 'inference', model = label } = {}) {
     this.device = device; this.label = label; this.model = model;
     this.schedule = null; this.current = null; this.pendingFlops = 0; this.transient = [];
@@ -14,6 +20,7 @@ export class WebGpuCommandDutyScheduler {
   // Defaults preserve the Klein/UniMate policy. The producer supplies FLOP
   // estimates, split points and any different scheduling policy.
   setSchedule(schedule) {
+    this.#requireFenced();
     if (this.current || this.transient.length) throw new Error('cannot change the command-duty schedule with unsubmitted work');
     if (this.submitting || this.settling || this.inFlight.length) throw new Error('flush pending command duties before changing the schedule');
     if (schedule && (typeof schedule.runtime?.prepareCommandDutyAtBoundary !== 'function'
@@ -55,27 +62,49 @@ export class WebGpuCommandDutyScheduler {
     if (force || this.pendingFlops >= this.budget()) await this.submitDuty(label);
   }
 
-  retire(buffers, onComplete) {
-    const fence = this.device.queue.onSubmittedWorkDone().then(onComplete).finally(() => {
+  #requireFenced() {
+    if (this.#unfenced) throw new Error('discard the unfenced command duty before continuing');
+  }
+
+  #trackSubmission(prefix, buffers, onComplete) {
+    if (!prefix?.submitted) {
+      buffers.forEach(buffer => buffer.destroy());
+      return;
+    }
+    this.stats.submits++;
+    if (!prefix.fenceOutcome) {
+      // Only a later queue fence in discard can cover these commands.
+      this.#unfenced = buffers;
+      return;
+    }
+    this.retire(buffers, onComplete, prefix.fenceOutcome);
+  }
+
+  retire(buffers, onComplete, fenceOutcome = observeQueuePrefix(this.device.queue, now)) {
+    const fence = fenceOutcome.then(outcome => {
+      if (!outcome.ok) throw outcome.error;
+      return onComplete?.(outcome.completedAtMs);
+    }).finally(() => {
       buffers.forEach(buffer => buffer.destroy());
     });
     // Retain failure for flush/discard while avoiding an unhandled rejection
     // during the producer's next encoding step.
     fence.catch(() => {});
     this.lastFence = fence;
-    this.inFlight.push(fence);
+    this.inFlight.push({ fenceOutcome: fence });
   }
 
   submitNow() {
+    this.#requireFenced();
     const commands = this.current.finish(); this.current = null;
     const buffers = this.transient; this.transient = []; this.pendingFlops = 0;
-    try { this.device.queue.submit([commands]); }
-    catch (error) { buffers.forEach(buffer => buffer.destroy()); throw error; }
-    this.stats.submits++;
-    this.retire(buffers);
+    const prefix = submitQueuePrefix(this.device.queue, [commands], now);
+    this.#trackSubmission(prefix, buffers);
+    if (!prefix.fenceOutcome) throw prefix.error;
   }
 
   async submitDuty(label) {
+    this.#requireFenced();
     this.throwIfStopped();
     if (!this.current) return;
     if (this.submitting) throw new Error('await the previous command-duty submission before submitting another');
@@ -84,34 +113,32 @@ export class WebGpuCommandDutyScheduler {
     const flops = this.pendingFlops; this.pendingFlops = 0;
     const schedule = this.schedule;
     const { runtime, invocation, control } = schedule;
-    let submitted = 0;
-    let queued = false;
-    const gateStart = performance.now();
+    let prefix = null;
+    const gateStart = now();
     this.submitting = true;
     try {
-      while (this.inFlight.length >= schedule.maxInFlight) await this.inFlight.shift();
+      while (this.inFlight.length >= schedule.maxInFlight) await retireOldestPrefix(this.inFlight);
       const work = async () => {
         this.throwIfStopped();
         const descriptor = await runtime.prepareCommandDutyAtBoundary({ phase: label, kind: 'compute',
           metadata: { model: this.model, estimatedFlops: flops } }, invocation);
         this.throwIfStopped();
         runtime.settleCommandDuty(descriptor, { status: 'encoded' });
-        this.device.queue.submit([commands]);
-        queued = true;
-        submitted = performance.now();
+        prefix = submitQueuePrefix(this.device.queue, [commands], now);
+        if (!prefix.fenceOutcome) throw prefix.error;
       };
       if (control) await control.runDuty(work); else await work();
     } catch (error) {
-      if (queued) { this.stats.submits++; this.retire(buffers); }
-      else buffers.forEach(buffer => buffer.destroy());
+      this.#trackSubmission(prefix, buffers);
       throw error;
     } finally { this.submitting = false; }
-    this.stats.duties++; this.stats.submits++;
+    const submitted = prefix.submittedAtMs;
+    this.stats.duties++;
     const row = { label, estimatedFlops: flops, gateWaitMs: submitted - gateStart,
       dutyFlopsBudget: this.budget(), submittedAt: submitted, inFlightAtSubmit: this.inFlight.length };
     this.stats.history.push(row);
-    this.retire(buffers, () => {
-      row.queueMs = performance.now() - submitted;
+    this.#trackSubmission(prefix, buffers, completedAtMs => {
+      row.queueMs = completedAtMs - submitted;
       this.observe(flops, row.queueMs, row.inFlightAtSubmit);
       try { schedule.onDuty?.(row); } catch { /* telemetry must not fail inference */ }
     });
@@ -129,29 +156,37 @@ export class WebGpuCommandDutyScheduler {
   }
 
   async flush(label = 'flush') {
+    this.#requireFenced();
     if (this.settling) throw new Error('await the previous command-duty flush');
     this.settling = true;
     try {
       if (this.schedule) await this.submitDuty(label);
       else if (this.current) this.submitNow();
-      await Promise.all(this.inFlight.splice(0));
-      await this.lastFence;
-      if (!this.schedule) await this.device.queue.onSubmittedWorkDone();
+      const failed = await this.#settleSubmissions();
+      if (failed) throw failed.reason;
+      if (!this.schedule) await captureQueuePrefix(this.device.queue);
     } finally { this.settling = false; }
+  }
+
+  async #settleSubmissions(...extra) {
+    const results = await Promise.allSettled([
+      ...this.inFlight.splice(0).map(entry => entry.fenceOutcome), this.lastFence, ...extra,
+    ]);
+    return results.find(result => result.status === 'rejected');
   }
 
   async discard() {
     if (this.submitting || this.settling) throw new Error('await the pending command-duty submission or flush before discard');
-    this.current = null; this.pendingFlops = 0;
-    const buffers = this.transient; this.transient = [];
     this.settling = true;
     try {
-      const results = await Promise.allSettled([
-        ...this.inFlight.splice(0), this.lastFence, this.device.queue.onSubmittedWorkDone(),
-      ]);
+      const terminal = captureQueuePrefix(this.device.queue);
+      this.current = null; this.pendingFlops = 0;
+      const buffers = this.transient; this.transient = [];
+      const failed = await this.#settleSubmissions(terminal);
+      this.#unfenced?.forEach(buffer => buffer.destroy());
+      this.#unfenced = null;
       buffers.forEach(buffer => buffer.destroy());
       this.schedule = null; this.lastFence = Promise.resolve();
-      const failed = results.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
     } finally { this.settling = false; }
   }

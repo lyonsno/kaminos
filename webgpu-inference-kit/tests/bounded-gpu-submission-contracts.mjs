@@ -407,4 +407,39 @@ assert.deepEqual(
 );
 assert.equal(concurrentReport.completedDutyCount, 3);
 
+const draining = createFixture(3);
+const admissions = ['a', 'b'].map(dutyId => draining.controller.submitDuty({ dutyId, commandBuffers: [dutyId] }));
+const drains = [draining.controller.drain(), draining.controller.drain()];
+await Promise.all(admissions);
+draining.fences[0].resolve();
+await flush();
+assert.deepEqual(draining.controller.snapshot().inFlightDutyIds, ['b'],
+  'concurrent drains must not retire a second prefix on the first completion');
+assert.throws(() => draining.controller.submitDuty({ dutyId: 'late', commandBuffers: ['late'] }), /draining/);
+draining.fences[1].resolve();
+for (const terminal of await Promise.all(drains)) {
+  assert.equal(terminal.status, 'drained');
+  assert.equal(terminal.completedDutyCount, 2);
+  assert.equal(terminal.inFlightDutyCount, 0);
+}
+
+const lost = createFixture(3);
+for (const dutyId of ['first', 'second']) {
+  await lost.controller.submitDuty({ dutyId, commandBuffers: [dutyId] });
+}
+const failures = [lost.controller.drain(), lost.controller.drain()].map(promise =>
+  assert.rejects(promise, error => {
+    const { failure, failedDutyCount, inFlightDutyCount } = error.boundedGpuSubmissionReport;
+    assert.equal(failure.dutyId, 'first');
+    assert.equal(failure.phase, 'queue-completion');
+    assert.deepEqual(failure.secondaryFailures.map(row => row.dutyId), ['second']);
+    assert.equal(failedDutyCount, 2);
+    assert.equal(inFlightDutyCount, 0);
+    return true;
+  }));
+lost.fences[1].reject(new Error('second prefix lost'));
+await flush();
+lost.fences[0].reject(new Error('first prefix lost'));
+await Promise.all(failures);
+
 console.log('bounded GPU submission contracts passed');
