@@ -1,5 +1,6 @@
 import { createAdaptiveRangePlanner } from './adaptive-command-duty.js';
 import { WEBGPU_COOPERATIVE_BOUNDARY_MANIFEST_SCHEMA } from './cooperative-boundary-manifest.js';
+import { captureQueuePrefix, observeQueuePrefix, retireOldestPrefix } from './queue-prefix.js';
 
 export const WEBGPU_COOPERATIVE_EXECUTION_REPORT_SCHEMA =
   'kaminos.webgpu-cooperative-execution-report.v0';
@@ -581,10 +582,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
       range,
       encoded,
       submittedAtMs,
-      fenceOutcome: Promise.resolve(prefixFence).then(
-        () => ({ ok: true, completedAtMs: readNow(now) }),
-        error => ({ ok: false, error, completedAtMs: readNow(now) }),
-      ),
+      fenceOutcome: prefixFence,
     };
     state.gpuDuties.push({
       dutyId: entry.dutyId,
@@ -610,8 +608,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
     const secondaryFailures = [];
     while (state.inFlightGpuDuties.length > 0) {
       const entry = state.inFlightGpuDuties[0];
-      const outcome = await entry.fenceOutcome;
-      state.inFlightGpuDuties.shift();
+      const outcome = await retireOldestPrefix(state.inFlightGpuDuties);
       if (outcome.ok) {
         updateGpuDuty(entry, {
           status: 'retired-after-failure',
@@ -640,8 +637,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
   async function retireOldestGpuDuty() {
     const entry = state.inFlightGpuDuties[0];
     if (!entry) return null;
-    const outcome = await entry.fenceOutcome;
-    state.inFlightGpuDuties.shift();
+    const outcome = await retireOldestPrefix(state.inFlightGpuDuties);
     if (!outcome.ok) {
       updateGpuDuty(entry, {
         status: 'failed',
@@ -841,12 +837,15 @@ export function createWebGpuCooperativeExecution(input = {}) {
           if (typeof runtime.queue.onSubmittedWorkDone !== 'function') {
             throw new Error('GPU duties require queue.onSubmittedWorkDone');
           }
-          const fence = runtime.queue.onSubmittedWorkDone();
-          if (fence == null || typeof fence.then !== 'function') {
-            throw new TypeError('queue onSubmittedWorkDone must return a Promise');
-          }
+          // Observe rejections now, even when the recorder returns in a later task.
+          const fence = observeQueuePrefix(runtime.queue,
+            completionPolicy === 'bounded-prefix' ? () => readNow(now) : undefined);
           state.observedPrefixFenceCount += 1;
           return fence;
+        };
+        const waitForPrefix = async () => {
+          const outcome = await prefixFence;
+          if (!outcome.ok) throw outcome.error;
         };
         try {
           const submit = () => {
@@ -879,7 +878,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
           }
           if (!submitted) throw new Error('command duty recorder did not submit GPU work');
           if (schedulingMode === 'cooperative' && completionPolicy === 'strict-prefix') {
-            await prefixFence;
+            await waitForPrefix();
           }
         } catch (error) {
           const secondaryFailures = [];
@@ -912,7 +911,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
           if (submitted) {
             try {
               if (!prefixFence) prefixFence = capturePrefixFence();
-              await prefixFence;
+              await waitForPrefix();
             } catch (fenceError) {
               state.unfencedSubmittedGpuDutyCount += 1;
               secondaryFailures.push({
@@ -1077,11 +1076,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
         if (typeof runtime.queue.onSubmittedWorkDone !== 'function') {
           throw new Error('disabled scheduling A/B requires a terminal queue.onSubmittedWorkDone fence');
         }
-        const terminalFence = runtime.queue.onSubmittedWorkDone();
-        if (terminalFence == null || typeof terminalFence.then !== 'function') {
-          throw new TypeError('queue onSubmittedWorkDone must return a Promise');
-        }
-        await terminalFence;
+        await captureQueuePrefix(runtime.queue);
         state.terminalQueueFenceObserved = true;
       }
       state.status = 'succeeded';

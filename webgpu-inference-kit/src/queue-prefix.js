@@ -10,8 +10,8 @@ export function captureQueuePrefix(queue) {
 
 export function observeQueuePrefix(queue, now) {
   return captureQueuePrefix(queue).then(
-    () => ({ ok: true, completedAtMs: now() }),
-    error => ({ ok: false, error, completedAtMs: now() }),
+    () => ({ ok: true, completedAtMs: now?.() }),
+    error => ({ ok: false, error, completedAtMs: now?.() }),
   );
 }
 

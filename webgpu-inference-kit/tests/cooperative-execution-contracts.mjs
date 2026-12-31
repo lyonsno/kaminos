@@ -359,6 +359,30 @@ await assert.rejects(
 );
 assert.ok(recorderFailureCalls.includes('queue-fence'));
 
+// A recorder may return in a later task. A lost queue must be observed in
+// the submission turn, then reported to the caller after the recorder returns.
+{
+  const runtime = createFakeRuntime({ calls: [], now });
+  const lost = new Error('queue lost during recording');
+  runtime.queue.onSubmittedWorkDone = () => Promise.reject(lost);
+  runtime.commandDuties.measureSubmission = async (_, submit) => {
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const delayed = createWebGpuCooperativeExecution({
+    runtime, manifest, invocationId: 'delayed-recorder', schedulingMode: 'cooperative', now,
+  });
+  await assert.rejects(delayed.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: ({ range }) => ({ rangeId: range.rangeId }) });
+  }), error => {
+    assert.equal(error, lost);
+    assert.equal(error.cooperativeExecutionReport.observedPrefixFenceCount, 1);
+    assert.equal(error.cooperativeExecutionReport.boundaries[0].ranges[0].status, 'failed');
+    return true;
+  });
+}
+
 const duplicateSubmissionCalls = [];
 const duplicateSubmissionExecution = createWebGpuCooperativeExecution({
   runtime: createFakeRuntime({
