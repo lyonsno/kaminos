@@ -8,7 +8,7 @@ import {mountSwellHandle,swellEdits} from './coastal-swell.mjs';
 export {swellProjection,swellEdits} from './coastal-swell.mjs';
 
 const sourceRevision='314934c5746046c46562faba197d9b25655880ee';
-const undercutRevision='8bc987dba2faeb115b0151d10fb9411749ba0cfb';
+const undercutRevision='f956cdb19ae64301c407821b921c694f204c1757';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
 const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
 const defaults={section:64,load:.55,sidePreference:.45,terraced:true,undercut:false,tiled:false,mode:'Basalt',storm:0,bearing:30};
