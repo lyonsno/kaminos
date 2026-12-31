@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { KleinDutyScheduler } from '../models/flux2-klein/klein-duties.js';
+import { createWebGpuInferenceControl } from '../webgpu-inference-kit/src/inference-control.js';
 
 function deferred() {
   let resolve;
@@ -93,6 +94,99 @@ test('submitted transient buffers retire only after their queue fence', async ()
   fence.resolve();
   await scheduler.flush();
   assert.equal(buffer.destroyed, 1);
+});
+
+test('a racing Pause fences the host after the model prefix, not in its place', async () => {
+  const f = fixture();
+  const model = deferred(), host = deferred();
+  f.fences.push(model, host);
+  const control = createWebGpuInferenceControl({ queue: f.device.queue });
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control });
+  const buffer = scheduler.track(tracked());
+  scheduler.encoder();
+  const submitting = scheduler.submitDuty('forward');
+  const pausing = control.pause();
+  await submitting;
+  model.resolve();
+  await new Promise(setImmediate);
+  try {
+    assert.equal(buffer.destroyed, 1, 'the model owns the first fence');
+    assert.equal(control.snapshot().status, 'pausing', 'Pause still needs the host fence');
+  } finally {
+    host.resolve();
+    await pausing;
+    await control.close();
+    await scheduler.flush();
+  }
+});
+
+test('flush reports a failed prefix only after all overlapping submissions retire', async () => {
+  const f = fixture();
+  const first = deferred(), second = deferred();
+  f.fences.push(first, second);
+  const scheduler = new KleinDutyScheduler(f.device);
+  const completed = [];
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, maxInFlight: 2,
+    onDuty: row => completed.push(row.label) });
+  const buffers = [];
+  for (const label of ['first', 'second']) {
+    buffers.push(scheduler.track(tracked()));
+    scheduler.encoder();
+    await scheduler.submitDuty(label);
+  }
+  assert.deepEqual(scheduler.stats.history.map(row => row.inFlightAtSubmit), [0, 1]);
+  let settled = false;
+  const flushing = assert.rejects(scheduler.flush(), /first prefix failed/).then(() => { settled = true; });
+  first.reject(new Error('first prefix failed'));
+  await new Promise(setImmediate);
+  assert.equal(settled, false, 'the second prefix is still in flight');
+  assert.deepEqual(buffers.map(buffer => buffer.destroyed), [1, 0]);
+  assert.throws(() => scheduler.setSchedule(null), /pending/);
+  second.resolve();
+  await flushing;
+  assert.deepEqual(buffers.map(buffer => buffer.destroyed), [1, 1]);
+  assert.deepEqual(completed, ['second']);
+});
+
+for (const cooperative of [false, true]) {
+  test(`a missing ${cooperative ? 'cooperative' : 'plain'} submission fence retains buffers for discard`, async () => {
+    const f = fixture();
+    const scheduler = new KleinDutyScheduler(f.device);
+    if (cooperative) scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation });
+    const buffer = scheduler.track(tracked());
+    scheduler.encoder();
+    f.device.queue.onSubmittedWorkDone = () => { throw new Error('no prefix fence'); };
+    await assert.rejects(scheduler.boundary('forward', { force: true }), /no prefix fence/);
+    assert.equal(scheduler.stats.submits, 1);
+    assert.equal(buffer.destroyed, 0);
+    f.device.queue.onSubmittedWorkDone = () => undefined;
+    await assert.rejects(scheduler.discard(), /onSubmittedWorkDone.*Promise/);
+    assert.equal(buffer.destroyed, 0);
+    assert.throws(() => scheduler.setSchedule(null), /discard/);
+    const recovery = deferred();
+    f.device.queue.onSubmittedWorkDone = () => recovery.promise;
+    const discarding = scheduler.discard();
+    assert.equal(buffer.destroyed, 0);
+    recovery.resolve();
+    await discarding;
+    assert.equal(buffer.destroyed, 1);
+    assert.deepEqual(f.events.filter(([event]) => event === 'submit'), [['submit', 1]]);
+  });
+}
+
+test('a queue submit throw never fences or retains unsubmitted buffers', async () => {
+  const f = fixture();
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation });
+  f.device.queue.submit = () => { throw new Error('submit rejected'); };
+  f.device.queue.onSubmittedWorkDone = () => assert.fail('no work was submitted');
+  const buffer = scheduler.track(tracked());
+  scheduler.encoder();
+  await assert.rejects(scheduler.submitDuty('forward'), /submit rejected/);
+  assert.equal(buffer.destroyed, 1);
+  assert.equal(scheduler.stats.submits, 0);
+  scheduler.setSchedule(null);
 });
 
 test('a rejected control gate releases work that was never submitted', async () => {
