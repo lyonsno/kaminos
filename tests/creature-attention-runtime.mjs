@@ -1,4 +1,6 @@
 // kaminos-test: node
+import {test} from 'node:test';
+import {createLivingScene,openLivingSetup} from '../experiments/creature-motion/living-scene.experiment.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createWalkingCreature} from '../experiments/creature-motion/walking.experiment.mjs';
@@ -218,12 +220,114 @@ try{
    x=1.6;const clear=await step();
    assert.equal(clear.action.engagement.phase,'resuming');assert.equal(clear.action.engagement.reason,'observed route clear');
    assert.ok(clear.action.engagement.speedScale>0&&clear.action.engagement.speedScale<1);
-   let resumed;for(let i=0;i<13;i++)resumed=await step();
+   let resumed=clear;
+   for(let i=0;i<13;i++){
+    const previous=resumed;resumed=await step();
+    assert.ok(resumed.action.engagement.speedScale>=previous.action.engagement.speedScale);
+    assert.ok(resumed.action.motion.path.distance>previous.action.motion.path.distance);
+   }
    assert.equal(resumed.action.engagement.speedScale,1);assert.ok(resumed.action.motion.path.distance>0);
    assert.ok(resumed.action.motion.path.direction[0]>0);
    amber.operations.engagement({enabled:false});await step();
    amber.operations.engagement({enabled:true});amber.operations.attention({enabled:false});await step();
   }finally{release();await amber.dispose();world.dispose();}
+  // Exercise the shared actor and clock path. An exact step and a live
+  // callback must begin with the same animals, independent of file order.
+  async function crossing({running=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
+   const places=[{zoneId:'field',enabled:true,preference:1}],creature=structuredClone(setup);
+   Object.assign(creature.wander.motion.path,{goal:target,destination:target});
+   const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:false,places,
+    creature:{blend_frames:0,action:'wander',transform:{position:[x,0,z],quaternion:[0,0,0,1],scale:[1,1,1]}}}];
+   const recipe={encounters:{response:'physical',avoidance:false},running,zones:[{id:'field',label:'Field',transform:wander.area}],actors:reverse?actors.reverse():actors};
+   const room=await openLivingSetup({inputs:recipe,loadSources:dependencies.loadSources,entry:{open:(_,inputs)=>createLivingScene({host,inputs},dependencies)}});
+   const read=(id='amber')=>room.read().actors.find(row=>row.id===id).state;
+   const tick=async()=>{
+    scene.updateMatrixWorld(true);
+    if(room.read().running||read().action.kind==='preview')callback({deltaSeconds:1/30});
+    else await room.operations.advance({seconds:1/30});
+    return read();
+   };
+   const move=x=>{scene.getObjectByProperty('uuid',read('ochre').host.id).position.x=x;scene.updateMatrixWorld(true);};
+   return {room,read,tick,move};
+  }
+  await test('only a complete physical step seeds peer velocity',async()=>{
+   let expected;
+   for(const running of [false,true])for(const reverse of [false,true]){
+    const {room,tick}=await crossing({running,reverse,x:0,z:-2.05});
+    try{
+     const samples=[];
+     for(let i=0;i<2;i++){
+      const {attention,action}=await tick();
+      samples.push([attention.perceived,action.engagement,action.motion.path.position,action.motion.path.direction]);
+     }
+     assert.equal(samples[0][1].prediction.velocityKnown,false);
+     assert.equal(samples[1][1].prediction.velocityKnown,true);
+     expected??=samples;assert.deepEqual(samples,expected);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a paused edit is not measured as one frame of travel',async()=>{
+   const {room,tick,move,read}=await crossing();
+   try{
+    assert.equal((await tick()).action.engagement.phase,'yielding');
+    move(1.75);await room.operations.setRunning({running:true});
+    assert.deepEqual(read().attention.perceived,[]);
+    const again=await tick();
+    assert.equal(again.attention.perceived[0].point[0],1.75);
+    assert.equal(again.action.engagement.prediction.velocityKnown,false);
+   }finally{await room.dispose();}
+  });
+  await test('preview withdraws live sight and returns to the current world',async()=>{
+   for(const removed of [false,true]){
+    const {room,tick,move}=await crossing();
+    try{
+     assert.equal((await tick()).action.engagement.phase,'yielding');
+     await room.operations.setPreview({id:'amber',preview:true});
+     if(removed)await room.operations.remove({id:'ochre'});else move(1.75);
+     await room.operations.actor({id:'amber',operation:'play'});
+     const headTurn=()=>Math.acos(room.pose('amber',{bones:['head']}).bones[0].matrix[0]);
+     let remembered;
+     for(let i=0;i<48;i++){
+      const now=await tick();
+      if(i===19){assert.equal(now.attention.focus?.remembered,true);remembered=headTurn();}
+      assert.deepEqual(now.attention.perceived,[]);
+      if(now.attention.focus?.id==='creature:ochre')assert.equal(now.attention.focus.remembered,true);
+      assert.equal(now.action.engagement.phase,'wandering');
+     }
+     assert.ok(remembered>.1&&headTurn()<remembered/2,'the head should relax after the remembered look');
+     await room.operations.setPreview({id:'amber',preview:false});
+     const next=await tick();
+     assert.deepEqual(next.attention.perceived.map(p=>p.point[0]),removed?[]:[1.75]);
+     if(!removed)assert.equal(next.action.engagement.prediction.velocityKnown,false);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a pivot away has no forward approach to brake',async()=>{
+   for(const away of [false,true]){
+    const {room,tick}=await crossing({x:0,z:-2.05,target:away?[0,5]:[0,-5]});
+    try{
+     await tick();const {action}=await tick();
+     assert.equal(action.engagement.prediction.velocityKnown,true);
+     assert.equal(action.engagement.speedScale<1,!away);
+     if(away){assert.equal(action.motion.path.distance,0);assert.notEqual(action.motion.path.direction[0],0);}
+    }finally{await room.dispose();}
+   }
+  });
+  await test('invalid peer Open preserves the working standalone walker',async()=>{
+   let open,replacements=0;
+   const walker=await createWalkingCreature({host,inputs:{...inputs,choices:[],play:false}},{...dependencies,
+    mountProperties:options=>{open=options.open;return {properties:new Element(),update(){},dispose(){}};}});
+   try{
+    walker.mount({root:new Element(),reopen:async()=>{replacements++;}});
+    const id=walker.read().host.id;
+    for(const peers of [true,'true']){
+     await assert.rejects(open({...setup,attention:{interests:[],peers}}),peers===true?/physical encounter/:/must be boolean/);
+     assert.equal(replacements,0);assert.ok(scene.getObjectByProperty('uuid',id));
+     assert.equal(walker.operations.seek({frame:2}).host.id,id);
+    }
+    await open({...setup,attention:{interests:[],peers:false}});assert.equal(replacements,1);
+   }finally{await walker.dispose();}
+  });
  }
  // Wander held-endpoint and removed-area cases return with the Wander action
  // (not on this host yet).

@@ -192,7 +192,8 @@ function startJourney(makeWander,adapter,area,point,sample,seed=1){
  motion.seek(sample);
  return motion;
 }
-export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false,prepareBody}={}){
+export async function prepareWalkingSetup(recipe,{loadSources=loadFullBodySources,sharedZones=false,initialZone,autoWander=false,prepareBody,response}={}){
+ checkPeerAttention(recipe.attention,response);
  const setup=await loadWalkingSetup(recipe,loadSources,sharedZones);
  return checkWalkingStart(recipe,setup,initialZone,autoWander,prepareBody);
 }
@@ -403,25 +404,40 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    if(!same){wander.setArea(area);areaKey=key;refreshGuide();}actionError=null;return true;}
   catch(error){actionError=error.message;unsubscribe();player.pause();refresh();return false;}
  }
+ function suspendPeerSight(){
+  peerInterests=[];
+  engagement.reset();
+  attention.setEngagement(null);
+ }
  function presentWander(delta,playing,physicalSeconds=delta){
   if(!syncArea())return read();
   if(encounterContext?.response==='physical'&&physicalSeconds>0&&!hasContactBody())throw Error('Physical walking requires a contact body');
+  // Play, Open and a zero-time refresh can run partway through seating
+  // the room. Only a physical step supplies a shared observation.
+  if(watchPeers&&physicalSeconds===0){
+   if(playing&&player.read().status!=='playing'){
+    suspendPeerSight();player.represent();player.play();
+   }
+   return read();
+  }
   const sight=watchPeers?encounterContext.sight(frameStamp):null;
-  if(sight)peerInterests=creatureInterests({selfId:sight.self.id,peers:sight.peers});
   const frame=authoredPlacement();frame.updateMatrixWorld(true);
   const {path,travel,frame:index}=wander.read();
   if(attention&&encounterContext){
-   resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));
+   if(sight)peerInterests=creatureInterests({selfId:sight.self.id,peers:sight.peers});
+   try{resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));}
+   finally{peerInterests=[];}
   }
   let moving=delta,constraint;
   const forward=new THREE.Vector3(path.direction[0],0,path.direction[1]).transformDirection(frame.matrixWorld);
   const direction=[forward.x,forward.z],speed=travel.unitsPerSecond*frame.getWorldScale(new THREE.Vector3()).x;
   if(attention&&chosenInputs.attention.engage===true){
    const a=attention.read(),prior=engagement.read();
-   // Compare like torso centres. Prediction asks what happens at the
-   // intended pace. Using the last braked speed here cancels the yield.
+   // Use the unbraked forward component of steering. A pivot does not
+   // advance, and feeding the last social brake back would cancel a yield.
    const position=sight?.self.point??new THREE.Vector3(path.position[0],0,path.position[1]).applyMatrix4(frame.matrixWorld).toArray();
-   const route=sight?{radius:sight.self.radius,velocity:direction.map(v=>path.status==='arrived'?0:v*speed)}:null;
+   const approach=sight?speed*wander.walkingFraction():0;
+   const route=sight?{radius:sight.self.radius,velocity:direction.map(v=>v*approach)}:null;
    const intent=a.enabled?engagement.update({time:clock/1000,position,route,observed:a.perceived,focus:a.focus,alarm:a.startle,interrupted:Boolean(a.interruption),arrived:prior.phase==='approaching'&&path.status==='arrived'}):engagement.reset();
    attention.setEngagement(intent.watch?.id??(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null));
    if(intent.preserveDestination){
@@ -671,6 +687,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   function previewMode(next){
    unsubscribe();player.pause();
    if(wander)heldWander=wander;
+   if(watchPeers)suspendPeerSight();
    wander=null;actionError=null;mode=next;cycle=0;
    Object.assign(source.presentation,{mode,action:'preview',cycle});
    player.seek(0);refreshGuide();host.scene.refreshPresentation?.(asset);
@@ -827,7 +844,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    presentation=mountProperties({document,read,invoke,attachmentEdit:reachEdit,guardReplacement,
     save(){const recipe=saveSetup();const url=URL.createObjectURL(new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='creature.setup.json';link.click();URL.revokeObjectURL(url);},
     async open(recipe,checkCurrent=guardReplacement()){
-     await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources});
+     await checkRecipeView(recipe.view,session.readView());await prepareWalkingSetup(recipe,{loadSources,response:encounterContext?.response});
      active();checkCurrent();await reopen(recipe,checkCurrent);
     }});
    refresh=presentation.update;

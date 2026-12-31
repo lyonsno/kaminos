@@ -84,6 +84,10 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   feet=groundAt(grounded?.groundHeight??snapshot?.grounding?.groundHeight,snapshot?.grounding);
  }
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}
+ const turnScale=feet?state=>feet.turnScale(state):null;
+ function walkingFraction(){
+  return navigation?path.steering(turnScale).walkingFraction:path.read().status==='arrived'?0:1;
+ }
  function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1,awaitContact=false}={}) {
   if(!Number.isFinite(delta)||delta<0)throw Error('Wander time delta must be finite and nonnegative');
   if(!Number.isFinite(distanceScale)||distanceScale<0||distanceScale>1)throw Error('Travel scale must be in [0,1]');
@@ -93,7 +97,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   if(direction)path.redirect(direction);
   heldFrame=null;
   if(navigation){
-   path.advance(0,{seconds:delta,awaitContact,maxStepSeconds:1/adapter.fps/4,turnScale:feet?state=>feet.turnScale(state):null,onStep:feet?({from,to,seconds})=>feet.advance(from,to,elapsed,seconds):null,drive:({seconds,walkingFraction})=>{
+   path.advance(0,{seconds:delta,awaitContact,maxStepSeconds:1/adapter.fps/4,turnScale,onStep:feet?({from,to,seconds})=>feet.advance(from,to,elapsed,seconds):null,drive:({seconds,walkingFraction})=>{
     const from=elapsed,to=from+seconds*walkingFraction*distanceScale,before=timing(from).distance;
     const distance=Math.max(0,timing(to).distance-before);
     return {distance,accept(consumed){
@@ -173,5 +177,5 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   elapsed=timing().cycle*period+index/adapter.fps;heldFrame=index;if(feet)feet=groundAt(feet.read().groundHeight);return read();
  }
  function save(){return {schema:'kaminos.creature-wander-motion.v1',sourceKey,elapsed,heldFrame,contactRate,travel,...(feet?{grounding:feet.snapshot()}:{}),path:path.snapshot()};}
- return Object.freeze({frame,read,advance,contact,seek,setGroundHeight:height=>feet?.setGroundHeight(height),setDestination:next=>path.setDestination(next),setArea:next=>path.setArea(next),setAreas:next=>path.setAreas(next),snapshot:save});
+ return Object.freeze({frame,read,walkingFraction,advance,contact,seek,setGroundHeight:height=>feet?.setGroundHeight(height),setDestination:next=>path.setDestination(next),setArea:next=>path.setArea(next),setAreas:next=>path.setAreas(next),snapshot:save});
 }

@@ -127,12 +127,23 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
    // Perception and steering start from the same bodies, before any
    // proposed motion. Give the observer just the visible torso geometry.
    sight(time){
-    const peers=observe(time).map(row=>{
+    const rows=observe(time),peers=rows.map(row=>{
      const [x,z]=row.position,{a,b}=row.capsules[0];
      return {id:row.id,point:[x,(a[1]+b[1])/2,z],radius:row.radius};
     });
-    const self=peers.find(row=>row.id===id);
-    if(!self)throw Error('Peer observation requires a mounted body');
+    const index=peers.findIndex(row=>row.id===id);
+    if(index<0)throw Error('Peer observation requires a mounted body');
+    // Enclose our own physical spheres in the horizontal plane. A long
+    // muzzle can arrive before the torso. Keep the point seen by others
+    // on the torso so that turning our head cannot fake forward motion.
+    const self={...peers[index],point:[...peers[index].point]};
+    for(const {a,radius} of rows[index].movementCores??[]){
+     const dx=a[0]-self.point[0],dz=a[2]-self.point[2],d=Math.hypot(dx,dz);
+     if(d+radius<=self.radius)continue;
+     if(d+self.radius<=radius){self.point[0]=a[0];self.point[2]=a[2];self.radius=radius;continue;}
+     const grow=(d+radius-self.radius)/2;
+     self.point[0]+=dx*grow/d;self.point[2]+=dz*grow/d;self.radius+=grow;
+    }
     return {self,peers};
    },
    steer({time,seconds,direction,speed}){const rows=observe(time),self=rows.find(r=>r.id===id);if(!self)return {direction,distanceScale:1};const result=encounterSteering({...self,direction,speed},rows,{seconds,avoidance});last.set(id,result);return result;},

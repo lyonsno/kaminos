@@ -64,6 +64,18 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
   const delta=goal.map((x,i)=>x-position[i]),error=Math.hypot(...delta)?angle(direction,heading(delta)):0;
   return {position:[...position],direction:[...direction],area:clone(area),...(areas?{zoneId}:{}),target:[...goal],distance:total,segments,status:destination&&arrived()?'arrived':inside(position,area)?'wandering':'returning-to-area',navigation:{kind:'goal-steering',bodyLength,referenceSpeed,maxYawRate,arrivalRadius:arrivalRadius(),phase:destination&&arrived()?'arrived':Math.cos(error)<=0?'turning':'walking'}};
  }
+ function steering(turnScale){
+  if(arrived())return {omega:0,walkingFraction:0};
+  const delta=goal.map((x,i)=>x-position[i]),desired=intent??heading(delta),error=angle(direction,desired);
+  const support=turnScale?.({position:[...position],direction:[...direction]})??1;
+  if(!Number.isFinite(support)||support<0||support>1)throw Error('Invalid support turn scale');
+  const requestedYaw=Math.max(-maxYawRate,Math.min(maxYawRate,error*4*referenceSpeed/bodyLength));
+  const turnSupport=1-(1-support)*Math.abs(requestedYaw)/maxYawRate,omega=requestedYaw*turnSupport;
+  // Ease the whole motor only while turning: slowing yaw alone enlarges
+  // the arc, but applying support strain on a straight throttles the gait.
+  const walkingFraction=Math.max(0,Math.cos(error))**2*turnSupport;
+  return {omega,walkingFraction};
+ }
  let pendingArrival=null;
  function advance(distance,{seconds=distance/referenceSpeed,drive=null,onStep=null,turnScale=null,maxStepSeconds=stepSeconds,awaitContact=false}={}){
   if(!Number.isFinite(distance)||distance<0||!Number.isFinite(seconds)||seconds<0)throw Error('Locomotion needs finite nonnegative distance and time');
@@ -83,14 +95,7 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
     if(arrived())continue;
    }
    const from=onStep?{position:[...position],direction:[...direction]}:null;
-   const delta=goal.map((x,i)=>x-position[i]),desired=intent??heading(delta),error=angle(direction,desired);
-   const support=turnScale?.({position:[...position],direction:[...direction]})??1;
-   if(!Number.isFinite(support)||support<0||support>1)throw Error('Invalid support turn scale');
-   const requestedYaw=Math.max(-maxYawRate,Math.min(maxYawRate,error*4*referenceSpeed/bodyLength));
-   const turnSupport=1-(1-support)*Math.abs(requestedYaw)/maxYawRate,omega=requestedYaw*turnSupport;
-   // Ease the whole motor only while turning: slowing yaw alone enlarges
-   // the arc, but applying support strain on a straight throttles the gait.
-   const walkingFraction=Math.max(0,Math.cos(error))**2*turnSupport;
+   const {omega,walkingFraction}=steering(turnScale);
    // The motion owner integrates its nonuniform source phase here, in the
    // SAME time step as steering. A source-distance plateau still consumes
    // active phase, whereas reorientation without forward walking does not.
@@ -138,5 +143,5 @@ export function createWanderLocomotion({area,areas,position,direction,seed=1,sna
   areas=next;chooseArea();if(destination)goal=project(destination,area);else chooseGoal(false);segments++;return read();
  }
  function save(){return {schema:'kaminos.creature-wander-locomotion.v1',area:clone(area),...(areas?{areas:clone(areas)}:{}),position:[...position],direction:[...direction],goal:[...goal],destination:destination?[...destination]:null,rng,distance:total,segments,zoneId,bodyLength,referenceSpeed};}
- return Object.freeze({read,advance,contact,redirect,setArea,setAreas,setDestination,snapshot:save});
+ return Object.freeze({read,advance,steering,contact,redirect,setArea,setAreas,setDestination,snapshot:save});
 }

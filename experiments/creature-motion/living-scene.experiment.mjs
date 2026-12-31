@@ -58,7 +58,7 @@ export async function openLivingSetup({entry,inputs,loadSources=loadFullBodySour
  for(const actor of inputs.actors){
   const first=inputs.zones&&actor.places?.find(usesZone);
   const initialZone=inputs.zones?.find(zone=>zone.id===first?.zoneId)?.transform;
-  await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,
+  await prepareWalkingSetup(roomCreature(inputs,actor),{loadSources,sharedZones:inputs.zones!==undefined,response:inputs.encounters?.response,
    initialZone,autoWander:startsWander(inputs.running,actor,!!initialZone),
    prepareBody:bodies?(shapes,pivot,walking)=>{
     if(walking&&(actor.active??true)&&!actor.preview&&!shapes.length)throw Error('Physical walking requires a contact body');

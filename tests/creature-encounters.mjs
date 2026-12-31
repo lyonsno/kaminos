@@ -56,3 +56,19 @@ assert.ok(encounter.limitTorsoMotion(gaitBefore,[gaitObstacle],{pivot:[0,0,0],tr
 const left=sphere('left',0),rightBody=sphere('right',2);shared.actor('left').register(()=>left);shared.actor('right').register(()=>rightBody);const token=shared.beginStep();
 const firstMove={pivot:[0,0,0],translation:[.7,0,0],angle:0};assert.equal(shared.actor('left').limit({time:token,body:left,motion:firstMove}).fraction,1);shared.actor('left').commit(token,encounter.moveTorso(left,firstMove));
 assert.ok(shared.actor('right').limit({time:token,body:rightBody,motion:{pivot:[2,0,0],translation:[-.7,0,0],angle:0}}).fraction<1,'Two callbacks must not spend the same separation gap independently');shared.dispose();
+
+// The walker knows its own occupied space, including a projecting muzzle.
+// Another animal's observed point must stay at its torso as the head moves.
+{
+ const field=createEncounterWorld({response:'physical'}),capsules=[{a:[0,0,0],b:[0,1,0],radius:.5}];
+ const muzzle={a:[.6,.5,-.8],b:[.6,.5,-.8],radius:.2};
+ field.actor('a').register(()=>({...a,mounted:true,capsules,movementCores:[muzzle]}));
+ field.actor('b').register(()=>({...b,mounted:true,capsules}));
+ const time=field.beginStep(),self=field.actor('a').sight(time).self;
+ const other=field.actor('b').sight(time).peers.find(p=>p.id==='a');
+ assert.deepEqual(other.point,[0,.5,0]);assert.equal(other.radius,.5);
+ for(const {a:[x,,z],radius} of [muzzle,...capsules]){
+  assert.ok(Math.hypot(self.point[0]-x,self.point[2]-z)+radius<=self.radius+1e-12,'planned clearance misses part of the walker');
+ }
+ field.dispose();
+}
