@@ -1,6 +1,7 @@
 // kaminos-test: node
 // Real kit ownership/admission/control; small producer replaces expensive numerical kernels.
 import assert from 'node:assert/strict';
+import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import * as api from '../models/supermat/index.js';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
 assert.equal(typeof api.createSuperMatApp, 'function', 'the model package must expose the cooperative application entry point');
@@ -28,6 +29,8 @@ async function Adapter(options) {
     } };
   created.push(producer); return producer;
 }
+await checkUploadRetirement(device, (dev, load) => createSuperMatApp({ device: dev, load, Adapter }),
+  (dev, done, mode) => assert.equal(created.at(-1).released, Number(done), mode));
 {
   const dev = device(), gate = deferred(), entered = deferred();
   const app = await createSuperMatApp({ device: dev, load: false, Adapter,

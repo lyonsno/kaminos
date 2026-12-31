@@ -917,10 +917,14 @@ export function createWebGpuCooperativeExecution(input = {}) {
                   range,
                   encoded,
                   submittedAtMs: submittedTime?.time ?? null,
+                  timingError: submittedTime?.timingError,
                   prefixFence,
                 });
               } catch (fenceError) {
                 state.unfencedSubmittedGpuDutyCount += 1;
+                if (submittedTime?.timingError && submittedTime.timingError !== error) {
+                  secondaryFailures.push({ phase: 'timing', error: normalizeError(submittedTime.timingError) });
+                }
                 secondaryFailures.push({
                   phase: 'queue-prefix-drain',
                   error: normalizeError(fenceError),

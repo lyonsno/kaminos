@@ -64,12 +64,15 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
           try {
             route = await Route({ session, routeId, mobreconPackageUrl, detectorPackageUrl,
               mobreconPackageSource, detectorPackageSource, signal: loadAbort.signal, onProgress: progress });
-            await device.queue.onSubmittedWorkDone();
+            await runner.settleUploads();
             assertOpen(); stopped(loadAbort.signal);
           } catch (error) {
             if (destroyed) throw error; // Retirement owns the pending uploads and route.
             // Keep admission until uploads/readbacks have retired, even after a failed load.
-            try { await device.queue.onSubmittedWorkDone(); route?.release(); route = null; }
+            try {
+              await runner.settleUploads();
+              if (!destroyed) { route?.release(); route = null; }
+            }
             catch (cleanup) { onFatal(new AggregateError([error, cleanup], 'Hand loading cleanup failed')); throw fatal; }
             throw error;
           }

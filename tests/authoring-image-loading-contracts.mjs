@@ -250,15 +250,23 @@ for(const mode of ['fence','throw','missing','malformed','unregister'])test(`Sup
 
 test('SuperMat execution error survives a later admission unregister failure even when the model fence succeeds',async t=>{
  const h=await fixture(t),primary=Error('failed execution'),cleanup=Error('failed admission cleanup');
- const session={...h.session,unregisterRoute(id){
-  if(id.endsWith(':admission'))throw cleanup;
+ let blocked=true,drains=0;
+ const session={...h.session,async registerRoute(options){
+  const route=await h.session.registerRoute(options);
+  return options.routeId.endsWith(':admission')?{...route,drain(){drains++;return route.drain();}}:route;
+ },unregisterRoute(id){
+  if(blocked&&id.endsWith(':admission'))throw cleanup;
   return h.session.unregisterRoute(id);
  }};
  const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){},run(){throw primary;}})});
  const error=await materials.infer({}).catch(e=>e);
- await materials.destroy();
  assert.equal(error.gpuRouteHeld,true);
  assert.deepEqual(error.errors,[primary,cleanup]);
+ await assert.rejects(materials.destroy(),{gpuRouteHeld:true});
+ assert.ok(h.session.snapshot().routes.some(route=>route.routeId.endsWith(':admission')));
+ blocked=false;await materials.destroy();
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ assert.equal(drains,1,'successful admission drain must not be repeated');
 });
 
 async function holdOtherModel(t,h){
@@ -332,6 +340,30 @@ test('caller save keeps its own result while another actual session generation f
  assert.equal(h.pipelines.length,1);assert.deepEqual(h.operation.read().outputs.map(o=>o.provenance.seed),[1]);
 });
 
+for(const phase of ['warmup','generation'])test(`authoring retires a held ${phase} and releases the same host for another Klein`,async t=>{
+ let failing=phase==='warmup',attempts=0;
+ const h=await fixture(t,{settled:async({submitted})=>{
+  attempts++;if(submitted&&failing)throw Error('transient queue failure');
+ }});
+ if(!failing){await h.operation.run(request);failing=true;}
+ const held=await h.operation.run({...request,seed:2}).catch(error=>error);
+ assert.equal(held.gpuRouteHeld,true);
+ const before=attempts;
+ await assert.rejects(h.operation.destroy(),{gpuRouteHeld:true});
+ assert.ok(attempts>before,'retirement must attempt a new fence');
+ assert.equal(h.app.unsettledRuns().length,1);
+ assert.equal(h.pipelines[0].retired,false);
+ failing=false;
+ await h.operation.destroy();
+ assert.equal(h.pipelines[0].retired,true);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ assert.deepEqual(h.saved.map(item=>item.provenance.seed),phase==='warmup'?[]:[1]);
+ const next=await publicKlein(h);
+ assert.equal((await next.generate(request)).rgba[0],1);
+ await next.destroy();
+});
+
 test('unknown normal-generation settlement retains app ownership and blocks model reuse',async t=>{
  let failing=false;const h=await fixture(t,{settled:async()=>{if(failing)throw Error('normal settlement unavailable');}});
  await h.operation.run(request);failing=true;
@@ -368,12 +400,18 @@ for(const failCleanup of [false,true])test(`public runner retains the image host
  const h=await fixture(t,{settled:async()=>{if(failing)throw failure;}});
  await h.operation.run(request);
  const session=failCleanup?{...h.session,unregisterRoute(id){
-  if(id.endsWith(':admission'))throw cleanup;
+  if(failing&&id.endsWith(':admission'))throw cleanup;
   return h.session.unregisterRoute(id);
  }}:h.session;
  const materials=await createSuperMatApp({session,foreground:h.app,
   Adapter:async()=>({release(){},run(){failing=true;return {};}})});
- t.after(async()=>{failing=false;await materials.destroy();});
+ t.after(async()=>{
+  failing=false;await materials.destroy();
+  assert.deepEqual(h.app.unsettledRuns(),[]);
+  assert.ok(!h.session.snapshot().routes.some(route=>route.routeId.startsWith(materials.routeId)));
+  const replacement=await h.session.registerRoute({routeId:materials.routeId+':admission'});
+  await replacement.drain();h.session.unregisterRoute(replacement.routeId);
+ });
  const error=await materials.infer({}).catch(error=>error);
  assert.equal(error.gpuRouteHeld,true);
  assert.deepEqual(error.errors,failCleanup?[failure,cleanup]:[failure]);

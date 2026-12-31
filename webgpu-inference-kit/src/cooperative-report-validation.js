@@ -155,6 +155,10 @@ function validateBoundaryRanges(errors, boundary, index, { requireComplete }) {
       errors.push(`${label}.rangeCountAuthority must be actual`);
     }
   }
+  const history = boundary.planner?.ranges;
+  if (history !== undefined && (!Array.isArray(history) || history.length !== boundary.ranges.length)) {
+    errors.push(`${label}.planner.ranges must match boundary history`);
+  }
   const rangeIds = new Set();
   let coveredItems = 0;
   for (const [rangeIndex, range] of boundary.ranges.entries()) {
@@ -162,6 +166,16 @@ function validateBoundaryRanges(errors, boundary, index, { requireComplete }) {
     if (!isPlainObject(range)) {
       errors.push(`${rangeLabel} must be an object`);
       continue;
+    }
+    const completed = ['completed', 'observed', 'complete'].includes(range.status);
+    if (!completed && (requireComplete || !['failed', 'interrupted'].includes(range.status))) {
+      errors.push(`${rangeLabel}.status must be terminal`);
+    }
+    if (Array.isArray(history)) {
+      const planned = history[rangeIndex];
+      if (planned?.rangeId !== range.rangeId || planned?.rangeIndex !== rangeIndex || planned?.status !== range.status) {
+        errors.push(`${rangeLabel} must match planner range identity and status`);
+      }
     }
     if (!isNonEmptyString(range.rangeId) || rangeIds.has(range.rangeId)) {
       errors.push(`${rangeLabel}.rangeId must be unique and non-empty`);

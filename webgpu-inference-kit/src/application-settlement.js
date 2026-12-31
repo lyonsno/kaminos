@@ -22,7 +22,7 @@ export async function settleForRelease(session, held) {
 // the outer route. Queue receipts carry only name/message, not the hold.
 export function createApplicationSettlement({ session, settle, message, onFatal }) {
   const errors = [];
-  let heldError, executionError, retained, resume;
+  let heldError, executionError, retained, resume, pendingAdmission;
   async function hold(run) {
     const causes = executionError ? [executionError, ...errors] : errors;
     heldError = Object.assign(new AggregateError(causes, message), { gpuRouteHeld: true });
@@ -50,7 +50,17 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
     await run.frames.finish();
   }
 
+  async function releaseAdmission() {
+    if (!pendingAdmission.drained) {
+      await pendingAdmission.route.drain();
+      pendingAdmission.drained = true;
+    }
+    session.unregisterRoute(pendingAdmission.route.routeId);
+    pendingAdmission = null;
+  }
+
   async function recover() {
+    if (pendingAdmission) await releaseAdmission();
     if (retained) await handback(retained);
     retained = null;
   }
@@ -70,7 +80,8 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
   }
 
   async function drain(admission) {
-    try { await admission.drain(); session.unregisterRoute(admission.routeId); }
+    pendingAdmission = { route: admission, drained: false };
+    try { await releaseAdmission(); }
     catch (error) { errors.push(error); await hold(); }
   }
 

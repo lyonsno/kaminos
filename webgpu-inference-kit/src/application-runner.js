@@ -1,5 +1,6 @@
 import { createWebGpuInferenceControl } from './inference-control.js';
 import { createApplicationSettlement, settleForRelease } from './application-settlement.js';
+import { captureQueuePrefix } from './queue-prefix.js';
 
 // Shared run lifetime used by the Klein and SuperMat application entry points.
 // Device creation, model loading/resources and final app destruction stay with the port.
@@ -109,6 +110,7 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
     return retirement;
   }
   return Object.freeze({ run, retire,
+    settleUploads: () => captureQueuePrefix(session.device.queue),
     pause: async () => active?.control ? active.control.pause() : null,
     resume: async () => active?.control ? active.control.resume() : null,
     stop: (reason = 'stopped by user') => active?.abort.abort(reason),

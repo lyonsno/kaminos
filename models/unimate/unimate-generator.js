@@ -85,6 +85,9 @@ async function download(url, onBytes, onResponse) {
 // foreground service (its own or an app-wide one) carries UniMate's identity for the run.
 export async function createUniMateGenerator({ device, session, beginRun, routeId = `${UNIMATE_ROUTE_ID}:${crypto.randomUUID()}`, weightsBase, t5Base, bundleBase = null, skeletonData = null,
   onStatus = () => {}, onBytes = () => {} }) {
+  if (!device?.queue || session?.device !== device || session.queue !== device.queue) {
+    throw new Error('UniMate must use the session device and queue');
+  }
   let fatalError = null, destroyed = false, changingSkeleton = null;
   const assertOpen = () => {
     if (destroyed) throw new Error('UniMate generator is destroyed');
@@ -151,9 +154,20 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
     return { motion, features };
   }
 
+  // Failed discard keeps the old schedule and its allocations until a covering fence.
+  let solverPending = false, drift;
+  async function discardSolver() {
+    if (!solverPending) return;
+    await scheduler.discard();
+    drift?.dispose();
+    drift = null;
+    solverPending = false;
+  }
+
   async function solve({ caption, noise, schedule, onEvaluation, onStep, onPartial, rtol, atol, cfgScale }) {
     scheduler.setSchedule(schedule);
-    let drift;
+    solverPending = true;
+    let failure;
     try {
       den.writeConditioning(conditioningFor(caption));
       den.encodePrepare(scheduler.encoder());
@@ -167,9 +181,15 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
       const final = res.solution.at(-1);
       const { motion, features } = decode(final);
       return { motion, features, steps: res.steps, evaluations: drift.evaluations, duties: scheduler.stats.history.slice() };
+    } catch (error) {
+      failure = error;
+      throw error;
     } finally {
-      drift?.dispose();
-      await scheduler.discard();
+      try { await discardSolver(); }
+      catch (cleanup) {
+        if (!failure || failure === cleanup) throw cleanup;
+        throw new AggregateError([failure, cleanup], 'UniMate execution and discard failed', { cause: failure });
+      }
     }
   }
 
@@ -178,6 +198,7 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
     assertOpen, getError: () => fatalError, onFatal: error => { fatalError = error; },
     prepare: async () => {}, settle: () => device.queue.onSubmittedWorkDone(),
     execute: async ({ text, match, seed, onEvaluation, onStep, onPartial, rtol, atol, cfgScale, encodeOnly = false }, schedule) => {
+      if (solverPending) await discardSolver();
       const encodeStart = performance.now();
       // The prompt encoder belongs to the admitted run, before its solver duties.
       const encoding = t5 ? await t5.encode(text, { schedule }) : null;
@@ -269,7 +290,8 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
       destroyed = true;
       runner.stop('UniMate generator destroyed');
     }
-    return runner.retire(changingSkeleton, () => {
+    return runner.retire(changingSkeleton, async () => {
+      await discardSolver();
       // The device/session/renderer are borrowed. Only model allocations are released.
       t5?.destroy(); t5 = null; den.destroy();
     });

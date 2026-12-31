@@ -80,7 +80,7 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
           assertOpen();checkSignal(loadAbort.signal);
           adapter=createU2NetRunner({device,...pkg});
           progress?.({phase:'loaded',source:pkg.graph.source,weights:pkg.graph.weights});
-          await device.queue.onSubmittedWorkDone();
+          await runner.settleUploads();
         } });
         loadAbort.signal.addEventListener('abort', abort, { once: true });
         if (loadAbort.signal.aborted) abort();
@@ -90,8 +90,13 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
         assertOpen();
       } catch (error) {
         if (destroyed) throw error; // Retirement owns the pending uploads and weight route.
-        try { await device.queue.onSubmittedWorkDone(); adapter?.dispose(); adapter = null;
-          await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null; }
+        try {
+          await runner.settleUploads();
+          if (!destroyed) {
+            adapter?.dispose(); adapter = null;
+            await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null;
+          }
+        }
         catch (cleanup) { fatal = new AggregateError([error, cleanup], 'U2Net load cleanup failed'); throw fatal; }
         throw error;
       } finally { loadAbort.signal.removeEventListener('abort', abort); }

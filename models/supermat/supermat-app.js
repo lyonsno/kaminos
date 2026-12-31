@@ -77,7 +77,7 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
         job = route.enqueue({ jobId: `supermat-load:${crypto.randomUUID()}`, execute: async () => {
           assertOpen(); checkSignal(loadAbort.signal);
           adapter = await Adapter({ ...adapterOptions, route, weightsUrl, onProgress: progress, signal: loadAbort.signal });
-          await device.queue.onSubmittedWorkDone();
+          await runner.settleUploads();
         } });
         loadAbort.signal.addEventListener('abort', abort, { once: true });
         if (loadAbort.signal.aborted) abort();
@@ -87,8 +87,13 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
         assertOpen();
       } catch (error) {
         if (destroyed) throw error; // Retirement owns the pending uploads and weight route.
-        try { await device.queue.onSubmittedWorkDone(); adapter?.release(); adapter = null;
-          await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null; }
+        try {
+          await runner.settleUploads();
+          if (!destroyed) {
+            adapter?.release(); adapter = null;
+            await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null;
+          }
+        }
         catch (cleanup) { fatal = new AggregateError([error, cleanup], 'SuperMat load cleanup failed'); throw fatal; }
         throw error;
       } finally { loadAbort.signal.removeEventListener('abort', abort); }

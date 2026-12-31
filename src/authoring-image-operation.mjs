@@ -1,5 +1,5 @@
 import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
-import {createApplicationSettlement} from '../webgpu-inference-kit/src/application-settlement.js';
+import {createApplicationSettlement,settleForRelease} from '../webgpu-inference-kit/src/application-settlement.js';
 // Text -> image in the Authoring workspace with Klein on the Kaminos shared
 // device. The image is saved to the image inbox and becomes the selected source, so the
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
@@ -82,7 +82,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
   retainOutputPixels=true,isRetryableOutputError=()=>true}){
   // appHost (src/app-gpu-host.mjs): borrow the page's session and run on its one foreground
   // service. Without it, klein keeps its own session and service (the earlier route).
-  let loaded=null,retiring=null,heldError=null,active=false,abort=null,decodeRequested=false;
+  let loaded=null,retiring=null,releasing=null,heldError=null,active=false,abort=null,decodeRequested=false;
   let state={status:'idle',progress:'Weights load the first time you generate an image.',stage:null,percent:null,canStop:false,error:null,results:[],outputs:[],pending:null,preview:null,timing:null};
   const outputSaves=new Map();
   let startedAt=null,queuedAt=null,generationStartedAt=null,generationFinished=false;
@@ -132,15 +132,19 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     return blocked();
   }
   async function releaseLoaded(){
-    if(heldError)throw heldError;
-    const previous=retiring??loaded;if(!previous)return;
+    const previous=retiring??loaded;
+    if(heldError&&!previous?.held)throw heldError;
+    if(!previous)return;
     loaded=null;retiring=previous;
+    // A failed warmup may never reach loaded. Retire its exact run on the
+    // borrowed host before releasing the producer or admitting a replacement.
+    if(previous.held)await settleForRelease(previous.session,previous.held);
     await previous.pipeline?.destroy();
     if(!previous.app){
       const handoff=context().handoff;if(handoff?.owner()==='klein')await handoff.release();
       await previous.foreground?.dispose?.();await previous.session.close?.();
     }
-    retiring=null;
+    retiring=null;heldError=null;
   }
   async function runAdmitted(resource,{routeId,runId,label},work){
     // Only the outer job queues; frame ownership and GPU cleanup stay inside it.
@@ -148,7 +152,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     signal.throwIfAborted();
     const route=await session.registerRoute({routeId:`${routeId}:admission`,runtimeOptions:{runtimeLabel:`${model}-${label}-admission`}});
     const settlement=createApplicationSettlement({session,settle:()=>app.queue.onSubmittedWorkDone(),
-      message:`Klein ${label} settlement failed`,onFatal:error=>{heldError=error;}});
+      message:`Klein ${label} settlement failed`,onFatal:error=>{heldError=error;resource.held=settlement;}});
     let job,failure;
     const cancelQueued=()=>job?.cancel('image-command-canceled-before-start');
     try{
@@ -217,7 +221,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     busy:()=>active,
     async destroy(){
       if(active)throw Error('Image generation is already running');
-      await releaseLoaded();
+      return releasing??=releaseLoaded().finally(()=>{releasing=null;});
     },
     retryOutput:saveOutput,
     discardOutput(id,reason='Image output canceled'){
@@ -247,6 +251,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     // Caller persistence has its own lifetime; it cannot hold the next GPU operation.
     async run({prompt,seed,size=512,level='4-bit',aspect='square',model='flux2',reference=null,promptExpansion=null,deliver:persist=deliver,signal:commandSignal=null}){
       if(heldError)throw heldError;
+      if(releasing)throw Error('Image generation is retiring');
       commandSignal?.throwIfAborted();
       if(active)throw Error('Image generation is already running');
       if(pendingImage)throw Error('Save the generated image before generating another');

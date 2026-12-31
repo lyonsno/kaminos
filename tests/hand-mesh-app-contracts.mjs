@@ -1,6 +1,7 @@
 // kaminos-test: node
 // Real shared runner/session/control; deterministic model dependencies, not GPU numerics.
 import assert from 'node:assert/strict';
+import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import { existsSync } from 'node:fs';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
 const entry = new URL('../models/mobrecon/hand-mesh-app.js', import.meta.url);
@@ -28,6 +29,8 @@ async function Route(options) {
   producers.push(producer); return producer;
 }
 const input = { source: { frame: 1 }, width: 640, height: 480 };
+await checkUploadRetirement(device, (dev, load) => createHandMeshApp({ device: dev, load, Route }),
+  (dev, done, mode) => assert.equal(producers.at(-1).released, done, mode));
 {
   const dev = device(), app = await createHandMeshApp({ device: dev, Route }), model = app.route;
   dev.queue.onSubmittedWorkDone = () => undefined;
