@@ -165,7 +165,7 @@ assert.equal(
 assert.equal(
   report.scenarios.find(scenario => scenario.scenario === 'runtime-failure')
     .executionReport.failure.phase,
-  'queue-submission',
+  'queue-completion',
 );
 assert.ok(Object.isFrozen(report));
 assert.ok(Object.isFrozen(report.checks));

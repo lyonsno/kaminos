@@ -377,8 +377,44 @@ assert.ok(recorderFailureCalls.includes('queue-fence'));
     await gpu.runGpuDuty(gpu.nextRange(), { encode: ({ range }) => ({ rangeId: range.rangeId }) });
   }), error => {
     assert.equal(error, lost);
-    assert.equal(error.cooperativeExecutionReport.observedPrefixFenceCount, 1);
-    assert.equal(error.cooperativeExecutionReport.boundaries[0].ranges[0].status, 'failed');
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.failure.phase, 'queue-completion');
+    assert.deepEqual(report.failure.secondaryFailures, []);
+    assert.equal(report.observedPrefixFenceCount, 1);
+    assert.equal(report.unfencedSubmittedGpuDutyCount, 0);
+    assert.equal(report.boundaries[0].ranges[0].status, 'failed');
+    return true;
+  });
+}
+
+for (const failure of ['queue-submission', 'queue-fence-creation', 'queue-completion']) {
+  const runtime = createFakeRuntime({ calls: [], now });
+  let submitted = false;
+  runtime.queue.submit = () => {
+    if (failure === 'queue-submission') throw new Error('not accepted');
+    submitted = true;
+  };
+  const lost = new Error('rejected after submit');
+  runtime.queue.onSubmittedWorkDone = () => failure === 'queue-fence-creation'
+    ? undefined : Promise.reject(lost);
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest, invocationId: failure, schedulingMode: 'cooperative',
+    now: () => failure === 'queue-completion' && submitted ? NaN : now(),
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('spn-window-tiles');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: () => ({}) });
+  }), error => {
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.failure.phase, failure);
+    assert.equal(report.submittedGpuDutyCount, Number(submitted));
+    assert.equal(report.unfencedSubmittedGpuDutyCount, Number(failure === 'queue-fence-creation'));
+    assert.equal(report.observedPrefixFenceCount, Number(failure === 'queue-completion'));
+    if (failure === 'queue-completion') {
+      assert.equal(error, lost);
+      assert.equal(report.durationMs, null);
+      assert.equal(report.failure.secondaryFailures[0].phase, 'timing');
+    }
     return true;
   });
 }
@@ -1255,10 +1291,61 @@ await assert.rejects(
       report.gpuDuties.map(duty => duty.status),
       ['failed', 'retired-after-failure'],
     );
-    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+    const boundary = report.boundaries[0];
+    assert.equal(boundary.planner.pendingRangeCount, 0);
+    assert.deepEqual(boundary.ranges.map(range => range.status), ['failed', 'interrupted']);
+    assert.deepEqual(boundary.planner.ranges, boundary.ranges);
     return true;
   },
 );
+
+// A failed clock must not detach the queue observer or manufacture a duration.
+for (const fault of ['submit', 'settle', 'reject']) {
+  let failNextRead = false;
+  const clock = () => {
+    if (!failNextRead) return now();
+    failNextRead = false;
+    return NaN;
+  };
+  const runtime = createFakeRuntime({ calls: [], now });
+  const lost = new Error('fence rejected while clock unavailable');
+  runtime.queue.submit = () => { failNextRead = fault === 'submit'; };
+  runtime.queue.onSubmittedWorkDone = async () => {
+    await Promise.resolve();
+    failNextRead = fault !== 'submit';
+    if (fault === 'reject') throw lost;
+  };
+  runtime.commandDuties.measureSubmission = async (_, submit) => {
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const execution = createWebGpuCooperativeExecution({
+    runtime, manifest: boundedManifest, invocationId: 'clock-' + fault,
+    schedulingMode: 'cooperative', completionPolicy: 'bounded-prefix',
+    maxInFlightGpuDuties: 2, now: clock,
+  });
+  await assert.rejects(execution.run(async cooperative => {
+    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    await gpu.runGpuDuty(gpu.nextRange(), { encode: ({ range }) => ({ rangeId: range.rangeId }) });
+  }), error => {
+    const report = error.cooperativeExecutionReport;
+    assert.equal(report.status, 'failed');
+    assert.equal(report.submittedGpuDutyCount, 1);
+    assert.equal(report.observedPrefixFenceCount, 1);
+    assert.equal(report.inFlightGpuDutyCount, 0);
+    assert.equal(report.gpuDuties[0].rawQueueDurationMs, null);
+    assert.equal(report.boundaries[0].planner.pendingRangeCount, 0);
+    if (fault === 'reject') {
+      assert.equal(error, lost);
+      assert.equal(report.failure.phase, 'queue-completion');
+      assert.match(report.failure.secondaryFailures[0].error.message, /clock/);
+    } else {
+      assert.match(error.message, /clock/);
+      assert.equal(report.failure.phase, 'timing');
+    }
+    return true;
+  });
+}
 
 const boundedYieldFailureRuntime = createFakeRuntime({
   calls: [],

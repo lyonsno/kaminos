@@ -1,6 +1,6 @@
 import { createAdaptiveRangePlanner } from './adaptive-command-duty.js';
 import { WEBGPU_COOPERATIVE_BOUNDARY_MANIFEST_SCHEMA } from './cooperative-boundary-manifest.js';
-import { captureQueuePrefix, observeQueuePrefix, retireOldestPrefix } from './queue-prefix.js';
+import { captureQueuePrefix, observeQueuePrefix, readQueueTime, retireOldestPrefix } from './queue-prefix.js';
 
 export const WEBGPU_COOPERATIVE_EXECUTION_REPORT_SCHEMA =
   'kaminos.webgpu-cooperative-execution-report.v0';
@@ -172,6 +172,11 @@ function createFixedRangePlanner({
         phase,
         error: normalizeError(error),
       };
+      // Outstanding siblings cannot advance progress after a failed boundary,
+      // even when their GPU work subsequently retires.
+      for (const { rangeIndex } of pendingRanges.values()) {
+        ranges[rangeIndex].status = 'interrupted';
+      }
       ranges[pendingRange.rangeIndex] = {
         ...ranges[pendingRange.rangeIndex],
         status: 'failed',
@@ -493,7 +498,9 @@ export function createWebGpuCooperativeExecution(input = {}) {
       error: normalizeError(error),
       secondaryFailures,
     };
-    state.endedAtMs = readNow(now);
+    const { time, timingError } = readQueueTime(now);
+    state.endedAtMs = time;
+    if (timingError) secondaryFailures.push({ phase: 'timing', error: normalizeError(timingError) });
     return decorateError(error, createReport());
   }
 
@@ -572,6 +579,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
     range,
     encoded,
     submittedAtMs,
+    timingError,
     prefixFence,
   }) {
     const dutyIndex = state.gpuDuties.length;
@@ -582,6 +590,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
       range,
       encoded,
       submittedAtMs,
+      timingError,
       fenceOutcome: prefixFence,
     };
     state.gpuDuties.push({
@@ -604,31 +613,35 @@ export function createWebGpuCooperativeExecution(input = {}) {
     return entry;
   }
 
+  async function settleOldestGpuDuty(interrupted) {
+    const entry = state.inFlightGpuDuties[0];
+    const outcome = await retireOldestPrefix(state.inFlightGpuDuties);
+    const errors = [];
+    if (!outcome.ok) errors.push({ phase: 'queue-completion', error: outcome.error });
+    for (const error of [entry.timingError, outcome.timingError]) {
+      if (error) errors.push({ phase: 'timing', error });
+    }
+    const duration = entry.submittedAtMs == null || outcome.completedAtMs == null
+      ? null : outcome.completedAtMs - entry.submittedAtMs;
+    updateGpuDuty(entry, {
+      status: !outcome.ok ? 'failed'
+        : interrupted || errors.length ? 'retired-after-failure' : 'retired',
+      retiredAtMs: outcome.completedAtMs,
+      rawQueueDurationMs: duration,
+      timingAuthority: !outcome.ok ? 'queue-work-done-prefix-fence-rejected'
+        : duration == null ? 'unavailable' : 'queue-work-done',
+      failure: outcome.ok ? null : normalizeError(outcome.error),
+    });
+    return { duration, errors };
+  }
+
   async function drainGpuDutiesAfterFailure() {
     const secondaryFailures = [];
     while (state.inFlightGpuDuties.length > 0) {
-      const entry = state.inFlightGpuDuties[0];
-      const outcome = await retireOldestPrefix(state.inFlightGpuDuties);
-      if (outcome.ok) {
-        updateGpuDuty(entry, {
-          status: 'retired-after-failure',
-          retiredAtMs: outcome.completedAtMs,
-          rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-          timingAuthority: 'queue-work-done',
-        });
-      } else {
-        updateGpuDuty(entry, {
-          status: 'failed',
-          retiredAtMs: outcome.completedAtMs,
-          rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-          timingAuthority: 'queue-work-done-prefix-fence-rejected',
-          failure: normalizeError(outcome.error),
-        });
-        secondaryFailures.push({
-          phase: 'queue-completion',
-          dutyId: entry.dutyId,
-          error: normalizeError(outcome.error),
-        });
+      const { dutyId } = state.inFlightGpuDuties[0];
+      const { errors } = await settleOldestGpuDuty(true);
+      for (const { phase, error } of errors) {
+        secondaryFailures.push({ phase, dutyId, error: normalizeError(error) });
       }
     }
     return secondaryFailures;
@@ -637,33 +650,19 @@ export function createWebGpuCooperativeExecution(input = {}) {
   async function retireOldestGpuDuty() {
     const entry = state.inFlightGpuDuties[0];
     if (!entry) return null;
-    const outcome = await retireOldestPrefix(state.inFlightGpuDuties);
-    if (!outcome.ok) {
-      updateGpuDuty(entry, {
-        status: 'failed',
-        retiredAtMs: outcome.completedAtMs,
-        rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-        timingAuthority: 'queue-work-done-prefix-fence-rejected',
-        failure: normalizeError(outcome.error),
-      });
-      failRange(entry.boundaryState, entry.range, 'queue-completion', outcome.error);
-      const secondaryFailures = await drainGpuDutiesAfterFailure();
-      throw failExecution(
-        outcome.error,
-        'queue-completion',
-        entry.boundaryState,
-        { secondaryFailures },
-      );
+    const { duration, errors } = await settleOldestGpuDuty(false);
+    if (errors.length) {
+      const [{ error, phase }, ...other] = errors;
+      failRange(entry.boundaryState, entry.range, phase, error);
+      const secondaryFailures = other.map(row => ({
+        phase: row.phase, dutyId: entry.dutyId, error: normalizeError(row.error),
+      }));
+      secondaryFailures.push(...await drainGpuDutiesAfterFailure());
+      throw failExecution(error, phase, entry.boundaryState, { secondaryFailures });
     }
     completeRange(entry.boundaryState, entry.range, {
       timingAuthority: 'queue-work-done',
-      observedDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-    });
-    updateGpuDuty(entry, {
-      status: 'retired',
-      retiredAtMs: outcome.completedAtMs,
-      rawQueueDurationMs: outcome.completedAtMs - entry.submittedAtMs,
-      timingAuthority: 'queue-work-done',
+      observedDurationMs: duration,
     });
     emitProgress(entry.boundaryState);
     return entry;
@@ -831,8 +830,9 @@ export function createWebGpuCooperativeExecution(input = {}) {
         const submitStartMs = readNow(now);
         let prefixFence = null;
         let submitted = false;
-        let queueSubmittedAtMs = null;
+        let submittedTime;
         let boundedEntry = null;
+        let phase = 'queue-submission';
         const capturePrefixFence = () => {
           if (typeof runtime.queue.onSubmittedWorkDone !== 'function') {
             throw new Error('GPU duties require queue.onSubmittedWorkDone');
@@ -843,32 +843,34 @@ export function createWebGpuCooperativeExecution(input = {}) {
           state.observedPrefixFenceCount += 1;
           return fence;
         };
-        const waitForPrefix = async () => {
-          const outcome = await prefixFence;
-          if (!outcome.ok) throw outcome.error;
-        };
+
         try {
           const submit = () => {
             if (submitted) {
               throw new Error('command duty recorder attempted duplicate GPU submission');
             }
-            queueSubmittedAtMs = submitStartMs;
             runtime.queue.submit(commandBuffers);
             submitted = true;
             state.submittedGpuDutyCount += 1;
-            queueSubmittedAtMs = readNow(now);
             if (schedulingMode === 'cooperative') {
+              phase = 'queue-fence-creation';
               prefixFence = capturePrefixFence();
             }
+            phase = 'queue-submission';
+            submittedTime = readQueueTime(now);
             if (completionPolicy === 'bounded-prefix') {
               boundedEntry = registerBoundedGpuDuty({
                 boundaryId,
                 boundaryState,
                 range,
                 encoded,
-                submittedAtMs: queueSubmittedAtMs,
+                submittedAtMs: submittedTime.time,
+                timingError: submittedTime.timingError,
                 prefixFence,
               });
+            } else if (submittedTime.timingError && !prefixFence) {
+              phase = 'timing';
+              throw submittedTime.timingError;
             }
           };
           if (runtime.commandDuties?.measureSubmission) {
@@ -877,8 +879,8 @@ export function createWebGpuCooperativeExecution(input = {}) {
             submit();
           }
           if (!submitted) throw new Error('command duty recorder did not submit GPU work');
-          if (schedulingMode === 'cooperative' && completionPolicy === 'strict-prefix') {
-            await waitForPrefix();
+          if (schedulingMode === 'cooperative' && !prefixFence) {
+            throw new Error('command duty recorder suppressed a queue fence failure');
           }
         } catch (error) {
           const secondaryFailures = [];
@@ -891,7 +893,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
                   boundaryState,
                   range,
                   encoded,
-                  submittedAtMs: queueSubmittedAtMs,
+                  submittedAtMs: submittedTime?.time ?? null,
                   prefixFence,
                 });
               } catch (fenceError) {
@@ -902,16 +904,21 @@ export function createWebGpuCooperativeExecution(input = {}) {
                 });
               }
             }
-            failRange(boundaryState, range, 'queue-submission', error);
+            failRange(boundaryState, range, phase, error);
             if (boundedEntry) {
               secondaryFailures.push(...await drainGpuDutiesAfterFailure());
             }
-            throw failExecution(error, 'queue-submission', boundaryState, { secondaryFailures });
+            throw failExecution(error, phase, boundaryState, { secondaryFailures });
+          }
+          if (submittedTime?.timingError && submittedTime.timingError !== error) {
+            secondaryFailures.push({ phase: 'timing', error: normalizeError(submittedTime.timingError) });
           }
           if (submitted) {
             try {
-              if (!prefixFence) prefixFence = capturePrefixFence();
-              await waitForPrefix();
+              const outcome = await (prefixFence ?? capturePrefixFence());
+              if (!outcome.ok) {
+                secondaryFailures.push({ phase: 'queue-completion', error: normalizeError(outcome.error) });
+              }
             } catch (fenceError) {
               state.unfencedSubmittedGpuDutyCount += 1;
               secondaryFailures.push({
@@ -920,11 +927,12 @@ export function createWebGpuCooperativeExecution(input = {}) {
               });
             }
           }
-          failRange(boundaryState, range, 'queue-submission', error);
-          throw failExecution(error, 'queue-submission', boundaryState, { secondaryFailures });
+          failRange(boundaryState, range, phase, error);
+          throw failExecution(error, phase, boundaryState, { secondaryFailures });
         }
 
         if (completionPolicy === 'bounded-prefix') {
+          if (boundedEntry.timingError) await drainGpuDuties();
           try {
             await yieldAfterDuty(range);
           } catch (error) {
@@ -943,7 +951,22 @@ export function createWebGpuCooperativeExecution(input = {}) {
           };
         }
 
-        const completedAtMs = readNow(now);
+        // A rejected observed fence is a completion failure, not an
+        // unobserved submission. Do not drain the same rejection a second time.
+        if (prefixFence) {
+          const outcome = await prefixFence;
+          if (!outcome.ok) {
+            failRange(boundaryState, range, 'queue-completion', outcome.error);
+            const secondaryFailures = submittedTime.timingError
+              ? [{ phase: 'timing', error: normalizeError(submittedTime.timingError) }] : [];
+            throw failExecution(outcome.error, 'queue-completion', boundaryState, { secondaryFailures });
+          }
+        }
+        const { time: completedAtMs, timingError } = submittedTime.timingError ? submittedTime : readQueueTime(now);
+        if (timingError) {
+          failRange(boundaryState, range, 'timing', timingError);
+          throw failExecution(timingError, 'timing', boundaryState);
+        }
 
         completeRange(boundaryState, range, {
           timingAuthority: schedulingMode === 'cooperative'
