@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAuthoringAssets} from '../src/authoring-assets.mjs';
-import {validateImagePreparation} from '../src/authoring-image-preparation.mjs';
+import {createImagePreparation,validateImagePreparation} from '../src/authoring-image-preparation.mjs';
 
 const image={kind:'image',name:'subject.jpg',source:'/api/read?root=image-inbox&path=subject.jpg'};
 const prepared={schema:'kaminos.image-preparation.v1',original:{source:image.source,sha256:'original'},prepared:{source:'/api/read?root=image-preparations&path=cutout.png',sha256:'cutout'},route:'rembg-u2net-cpu'};
@@ -61,4 +61,14 @@ test('the used-input status names what the page used, and never calls the origin
  assert.match(usedInputStatusFor({kind:'cutout',source:'/c.png',input:image.source},image.source),/cutout generation is using/);
  assert.match(usedInputStatusFor({kind:'original-alpha',source:image.source,input:image.source},image.source),/already has transparency/);
  assert.match(usedInputStatusFor(null,image.source),/prepares the image in this page/);
+});
+test('background removal is sent a bare image file name, whatever the image is called',async()=>{
+ globalThis.location={href:'http://kaminos.test/index.html',origin:'http://kaminos.test'};
+ const mounted='/api/read?root=image-inbox&path=objects/orb.webp',job='/api/job-output?job_id=7&file=turns/grid.PNG',names=[];
+ const prepare=createImagePreparation({request:async(url,options)=>{
+  if(options?.method!=='POST')return{ok:true,arrayBuffer:async()=>new ArrayBuffer(4)};
+  names.push(new URL(url,location.href).searchParams.get('name'));return{ok:false,json:async()=>({error:'stop here'})};}});
+ for(const input of [{source:mounted,name:'subject.JPG'},{source:mounted,name:'Original reference'},{source:mounted,label:'Evil orb'},{source:mounted},{source:mounted,name:'sub/subject.png'},{source:mounted,name:'sub\\subject.png'},{source:job,name:'Turned views'},{source:'/api/read?root=image-inbox&path=orb',name:'Orb'}])
+  await assert.rejects(prepare(input),/stop here/);
+ assert.deepEqual(names,['subject.JPG','orb.webp','orb.webp','orb.webp','orb.webp','orb.webp','grid.PNG','image.png']);
 });

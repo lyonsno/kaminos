@@ -25,7 +25,7 @@ function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit
    return pipeline;},
   encodePng:async()=>new Blob([PNG]),
   isolateReference:async input=>{isolated.push(input.source);if(cutout instanceof Error)throw cutout;
-   return{original:{source:input.source,sha256:'orb-digest'},prepared:{source:'/orb-cutout.png',sha256:'cutout-digest'},route:'rembg-u2net-cpu',model:{name:'u2net',sha256:'u2'},...cutout};},
+   return{original:{source:input.source,sha256:'orb-digest'},prepared:{source:'/orb-cutout.png',sha256:'cutout-digest'},route:'rembg-u2net-cpu',model:{name:'u2net',sha256:'u2',path:'/Users/someone/u2net.onnx'},...cutout};},
   prepareReference:async entry=>{read.push(entry.source);return{...reference,provenance:{source:entry.source,name:entry.name,sha256:entry.source==='/orb-cutout.png'?'cutout-digest':'orb-digest',alphaBackground:'white'}};},
   deliver:async(file,provenance)=>{delivered.push({file,provenance});return{source:`/saved/${file.name}`,name:file.name};}});
  return{service,loads,swaps,swapOptions,used,delivered,isolated,read};
@@ -152,6 +152,14 @@ test('a failed background removal stops the turn instead of using the picture as
  const h=harness({cutout:Error('no foreground found')});
  await assert.rejects(h.service.run({...turn,reference:orb}),/background.*no foreground found/i);
  assert.deepEqual(h.read,[]);assert.deepEqual(h.loads,[]);
+ await h.service.run({prompt:'lantern',seed:1});await assert.rejects(h.service.run({...turn,reference:orb}),/no foreground found/);
+ await h.service.run({prompt:'make it blue',seed:2,reference:orb});
+ assert.deepEqual(h.swaps,[],'the loaded ordinary transformer stays in place');assert.deepEqual(h.used,['standard','standard']);
+});
+test('background removal is on or off, never guessed from another value',async()=>{
+ const h=harness();
+ for(const removeBackground of [null,0,'','false','true'])await assert.rejects(h.service.run({...turn,reference:orb,removeBackground}),/removeBackground/);
+ assert.deepEqual(h.isolated,[]);assert.deepEqual(h.read,[]);assert.deepEqual(h.loads,[]);
 });
 test('a cut-out whose bytes are not the ones reported is refused',async()=>{
  const h=harness({cutout:{prepared:{source:'/orb-cutout.png',sha256:'another-digest'}}});

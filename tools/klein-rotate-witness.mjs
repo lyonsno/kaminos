@@ -55,7 +55,8 @@ export function validateRotateRun(run,{reference,manifests,previous}){
   if(request.transformer==='rotate'){
     const removed=request.removeBackground!==false;
     assert.equal(p.reference.background?.removed,removed,'the background was handled as requested');
-    if(removed)assert.ok(p.reference.background.sha256,'the turn names the cut-out it read');
+    assert.equal(p.rotation.backgroundRemoved,removed,'the turned views say whether the background was removed');
+    if(removed)assert.ok(p.reference.background.source&&p.reference.background.sha256,'the turn names the cut-out it read');
   }
   const fetched=Object.values(DIRECTORY).filter(dir=>run.transformerFiles.some(file=>file.startsWith(`${dir}/`)&&/\.bin(\.gz)?$/.test(file)));
   // A swap must read the requested weights and no others; an unchanged transformer must read none.
@@ -64,11 +65,12 @@ export function validateRotateRun(run,{reference,manifests,previous}){
 
 // What a person sees after turning an object in the panel.
 export function validateRotatePanel(run,{input}){
-  const {panel}=run;
+  const {panel,request}=run;
   assert.equal(panel.comparing,true,'input and result are side by side');
   assert.equal(panel.shown,run.entry.source,'the raw grid is shown');
   assert.equal(panel.input,input,'beside the image it was made from');
   assert.ok(panel.label.includes(`Asked for: ${KLEIN_ROTATE_FACINGS.join(', ')} (`),'the label names the four facings asked for');
+  assert.equal(panel.label.includes('The background was removed first'),request.removeBackground!==false,'the label says whether the background was removed');
 }
 
 async function main(){
@@ -120,7 +122,7 @@ async function main(){
       const result=await browser.evaluate(`(async()=>{
         window.rotateFetches.length=0;
         const entry=await ${request.controls?`(${generateWithControls})(${JSON.stringify(request)},${JSON.stringify(reference)})`
-          :`window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,removeBackground:request.removeBackground!==false,reference})})`};
+          :`window.kaminosAssets.images.run(${JSON.stringify({prompt:request.prompt,seed:request.seed,size:request.size,transformer:request.transformer,removeBackground:request.removeBackground,reference})})`};
         if(!entry?.source)throw Error('No saved image: '+JSON.stringify(window.kaminosAssets.images.read().error));
         const blob=await (await fetch(entry.source)).blob(),bitmap=await createImageBitmap(blob),canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');
         ctx.drawImage(bitmap,0,0);const px=ctx.getImageData(0,0,bitmap.width,bitmap.height).data,colors=new Set();for(let i=0;i<px.length;i+=4)colors.add((px[i]<<16)|(px[i+1]<<8)|px[i+2]);

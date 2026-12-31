@@ -201,7 +201,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       throw Error(`The background could not be removed: ${errorIdentity(error).message}. Turn off Remove background first to use the picture as it is.`,{cause:error});
     }
     const {original,prepared,route,model}=result;
-    return {source,sha256:original.sha256,background:{removed:true,route,source:prepared.source,sha256:prepared.sha256,...(model?{model}:{})}};
+    return {source,sha256:original.sha256,background:{removed:true,route,source:prepared.source,sha256:prepared.sha256,...(model?{model:{name:model.name,sha256:model.sha256}}:{})}};
   }
   // Both transformers share a schema, config, bundle names and byte lengths, so either loads at the other's address
   // without an error. Only the adapter record in the manifest tells them apart.
@@ -300,10 +300,11 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         if(level!=='4-bit')throw Error('The rotation transformer has 4-bit weights only');
         if(aspect!=='square')throw Error('Turned views are made as a square grid');
       }
+      if(typeof removeBackground!=='boolean')throw Error('removeBackground must be true or false');
       const {width,height}=kleinImageDimensions(size,aspect);
       const reason=unavailable();if(reason)throw Error(reason);
       const scene=context();if(!appHost&&(!scene.prototype?.foregroundGpuContext||!scene.host||!scene.handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
-      active=true;decodeRequested=false;abort=new AbortController();const runAbort=abort;let phase='weights',previous=null,handoff=null,frameRun=null,route=null,control=null,session=null;
+      active=true;decodeRequested=false;abort=new AbortController();const runAbort=abort;let phase='reference',previous=null,handoff=null,frameRun=null,route=null,control=null,session=null;
       startedAt=clock();queuedAt=null;generationStartedAt=null;generationFinished=false;
       const runId=`kaminos-${model}-klein:${crypto.randomUUID()}`;
       const output=persist!==deliver?{id:runId,name:kleinImageName(text,seed,model,transformer),prompt:text,status:'generating',preview:null,pending:false,error:null}:null;
@@ -325,7 +326,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           if(cutout&&read.provenance.sha256!==cutout.background.sha256)throw Error('The cut-out image changed before it was read');
           reference=rotate?{...read,provenance:{...read.provenance,...(cutout??{background:{removed:false}})}}:read;
         }
-        abort.signal.throwIfAborted();
+        abort.signal.throwIfAborted();phase='weights';
         // Resolved before anything is unloaded: a missing rotation package leaves the loaded transformer in place.
         const rotateUrl=rotate?await weights(model,'rotate'):null;
         const fresh=!loaded||loaded.model!==model;
@@ -401,7 +402,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         const provenance={schema:'kaminos.image-generation.v1',route:routeId,model:spec.name,prompt:text,seed,width:image.width,height:image.height,weights:base,aspect,weightsLevel:level,transformer:transformerUrl,timings:image.timings,elapsed:timing(),...(image.sampling?{completion:structuredClone(image.sampling)}:{}),...(promptExpansion?{promptExpansion:structuredClone(promptExpansion)}:{})};
         if(reference)provenance.reference=structuredClone(reference.provenance);
         if(pipeline.ditManifest?.source)provenance.source=structuredClone(pipeline.ditManifest.source);
-        if(rotate)provenance.rotation={schema:'kaminos.turned-views.v1',backgroundRemoved:!!reference.provenance.background?.removed,views:kleinRotateViews(image.width,image.height)};
+        if(rotate)provenance.rotation={schema:'kaminos.turned-views.v1',backgroundRemoved:!!reference.provenance?.background?.removed,views:kleinRotateViews(image.width,image.height)};
         if(model==='flux3')Object.assign(provenance,{sampling:structuredClone(pipeline.sampling),source:structuredClone(pipeline.ditManifest.source),...(pipeline.ditManifest.lora?{lora:structuredClone(pipeline.ditManifest.lora)}:{})});
         if(output){
           Object.assign(output,{provenance,preview:retainOutputPixels?{rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId}:null,pending:true});
