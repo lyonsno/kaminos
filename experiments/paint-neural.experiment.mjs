@@ -209,9 +209,15 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
 }};
 
 function controls(root,document,read,{configure,frame,cuts}){
-  const css=document.createElement('link');
-  css.rel='stylesheet';css.href=new URL('./coating-peel/enamel-return.css',import.meta.url).href;
-  root.append(css);
+  // Paint replaces the panel root on every visit. Keep the scoped styles
+  // so the active material stays visible while reopening a worked sheet.
+  const href=new URL('./coating-peel/enamel-return.css',import.meta.url).href;
+  if(!document.head.querySelector(`link[rel="stylesheet"][href="${href}"]`)){
+    const css=document.createElement('link');
+    css.rel='stylesheet';css.href=href;
+    css.onerror=()=>css.remove();
+    document.head.append(css);
+  }
   const element=(tag,parent,text='',cls='')=>{
     const e=document.createElement(tag);
     e.textContent=text;e.className=cls;parent.append(e);
