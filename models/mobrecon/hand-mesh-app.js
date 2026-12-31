@@ -12,7 +12,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   if (session && !foreground) throw Error('a shared hand session requires its host foreground service');
   if (session && device && session.device !== device) throw Error('hand session and device must match');
   device ??= session?.device;
-  let route = null, releasePartial, destroyed = false, fatal = null, runner;
+  let route = null, destroyed = false, fatal = null, runner;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this hand app has been destroyed');
@@ -41,18 +41,13 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
     runtimeLabel: 'hand-mesh-app', assertOpen, getError: () => fatal, onFatal,
     weights: {
       signal: loadAbort.signal, routeId: `${routeId}:load`, jobPrefix: 'hand-load', resident: false,
-      async upload(_route, progress = onProgress, checkRoute) {
+      async upload(_route, progress = onProgress, { checkRoute, retain }) {
         assertOpen();
         route = await Route({ session, routeId, mobreconPackageUrl, detectorPackageUrl,
-          checkRoute, retain: release => { releasePartial = release; },
+          checkRoute, retain,
           mobreconPackageSource, detectorPackageSource, signal: loadAbort.signal, onProgress: progress });
       },
-      async release() {
-        if (route) await route.release();
-        else await releasePartial?.();
-        route = null;
-        releasePartial = null;
-      },
+      async release() { await route?.release(); route = null; },
     },
     execute: async ({ getFrame, handedness = 'right', acquisition, ...input }, schedule) => {
       const frame = getFrame ? await getFrame({ signal: schedule?.signal }) : input;
