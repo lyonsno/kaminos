@@ -167,7 +167,12 @@ fn storm(@builtin(local_invocation_index) lane:u32){
     if(rim[i].broken>0.){
      let old=rim[i].stumpDose;
      rim[i].stumpDose=old+dt*flow.x;
-     if(rim[i].stumpDose>old && rim[i].recession<.1){atomicStore(&advancing,1u);}
+     // This dose feeds the two endpoints i and j. A boundary
+     // shared with intact rock stays fixed until that neighbor tears.
+     let j=next(i);
+     let left=rim[prev(i)].broken>0. && rim[i].recession<.1;
+     let right=rim[j].broken>0. && rim[j].recession<.1;
+     if(rim[i].stumpDose>old && (left||right)){atomicStore(&advancing,1u);}
      continue;
     }
     let prior=rim[i].dose;

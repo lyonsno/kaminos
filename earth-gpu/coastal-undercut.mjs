@@ -129,12 +129,26 @@ export async function undercutCoast(device,source,{storm,bearing,spacing}){
    ...bytes.map((n,i)=>buffer(['bonded rim','retained stone','spalls','fragment motion'][i],n,U.STORAGE|U.COPY_SRC))];
   const group=device.createBindGroup({layout,entries:fields.map((buffer,binding)=>({binding,resource:{buffer}}))});
   const read=buffer('rim mesh readback',total,U.MAP_READ|U.COPY_DST);
+  // Short storms stay in one submission. For long ones yield after
+  // each recurrence block. Read only rim[0].time (the GPU advances it
+  // to the target on equilibrium) so no stale dispatches get queued.
+  const target=settings[2];
+  const clock=target>crestsPerDispatch?buffer('crest progress',4,U.MAP_READ|U.COPY_DST):null;
+  let elapsed=0;
+  while(target-elapsed>crestsPerDispatch){
+   const block=device.createCommandEncoder(),waves=block.beginComputePass();
+   waves.setBindGroup(0,group);waves.setPipeline(stages[0]);waves.dispatchWorkgroups(1);waves.end();
+   block.copyBufferToBuffer(fields[2],15*4,clock,0,4);
+   device.queue.submit([block.finish()]);
+   await clock.mapAsync(GPUMapMode.READ);
+   const t=new Float32Array(clock.getMappedRange())[0];
+   clock.unmap();
+   if(!(t>elapsed&&t<=target))throw Error('Shore exposure did not advance');
+   elapsed=t;
+  }
   const encoder=device.createCommandEncoder(),pass=encoder.beginComputePass();
   pass.setBindGroup(0,group);
-  pass.setPipeline(stages[0]);
-  // Yield the one-workgroup recurrence at crest boundaries without
-  // truncating the storm. The last dispatch also handles partial crests.
-  for(let t=0;t<Math.max(1,settings[2]);t+=crestsPerDispatch)pass.dispatchWorkgroups(1);
+  if(elapsed<target||target===0){pass.setPipeline(stages[0]);pass.dispatchWorkgroups(1);}
   for(const stage of stages.slice(1)){pass.setPipeline(stage);pass.dispatchWorkgroups(Math.ceil(count/64));}
   pass.end();
   let offset=0;

@@ -170,3 +170,41 @@ test('reject invalid forcing and incomplete shelter data before GPU upload',asyn
   await assert.rejects(weatherCoast(device,{...rock,belts:cycle},settings),/rim/);
  });
 });
+
+test('long storms yield between crest blocks and stop when both endpoints of a torn span are spent',async()=>{
+ await withKaminosGpu(async({device})=>{
+  // One isolated face. The material spacing is small compared with a
+  // station so there is no tear around either of the two dry corners.
+  const shoreRims=new Float32Array(4*16);
+  const shoreWalls=new Float32Array([1,0,1,5, 0,1,1,5, -1,0,1,5, 0,-1,1,5]);
+  const belts=[[2.42,0,-2.42],[2.42,0,2.42],[-2.42,0,2.42],[-2.42,0,-2.42]].map((outer,w)=>{
+   shoreRims[16*w+3]=-1;shoreRims[16*w+7]=w;
+   return {id:0,center:[0,0,0],outer,depth:.32,tint:[1,1,1],next:(w+1)%4,prev:(w+3)%4};
+  });
+  const source={columns:new Uint32Array([0,0,0,4]),collars:[0],belts,shoreRims,shoreWalls};
+  // Count real submissions, forwarding all calls to the native device.
+  let calls=0;
+  const queue={writeBuffer:device.queue.writeBuffer.bind(device.queue),submit(buffers){calls++;device.queue.submit(buffers);}};
+  const gpu=new Proxy(device,{get(d,key){
+   if(key==='queue')return queue;
+   const value=d[key];return typeof value==='function'?value.bind(d):value;
+  }});
+  const run=storm=>undercutCoast(gpu,source,{storm,bearing:0,spacing:1});
+  const spent=await run(512);
+  const face=band(spent,0,0);
+  assert.ok(face.every(p=>p.broken>0&&p.flux>0)&&!band(spent,0,3).at(-1).broken);
+  assert.ok(face[0].recession===0&&face.slice(1).every(p=>p.recession>=.1));
+  assert.ok(calls>1,'an arbitrarily long storm cannot occupy one submission');
+  const settledCalls=calls;
+  calls=0;
+  const again=await run(1024);
+  assert.equal(calls,settledCalls,'the dry end of a released span keeps requesting waves');
+  assert.deepEqual(again.positions,spent.positions);
+  // With grazing incidence the same endpoints still have room to
+  // recede after the first dispatch. Preserve the fractional last crest.
+  shoreWalls[0]=.12;
+  const mid=await run(128),last=await run(129),partial=await run(128.75);
+  const depth=s=>band(s,0,0)[1].recession;
+  assert.ok(depth(mid)<depth(partial)&&depth(partial)<depth(last));
+ });
+});
