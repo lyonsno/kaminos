@@ -25,11 +25,16 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   const [fit,{blue},pair,pass]=await Promise.all([json('held-spray-fit.json'),json('spray-study-fits.json'),
     json('paint-networks.json'),form(34,'cure')]);
   if(!await registered(fit)||blue.colors.join()!=='bcc5c9,d7ad71,173a81'||pair.seed!==34||
-     pair.schema!=='kaminos.blue-networks.v1'||pair.loop!==fit.loopSHA)throw Error('Blue specimen and fitted materials differ');
+     !['saved-spray-at-0.78','crossed-peels'].includes(pair.trainingScope)||pair.schema!=='kaminos.blue-networks.v2'||pair.loop!==fit.loopSHA)throw Error('Blue specimen and fitted materials differ');
   const panel=bluePanel(pass.specimens[1],{strokes:fit.strokes,...inputs});
   const display=blueLive(panel,pair,blue);
+  // A submitted sample belongs to the exposure and shape that produced it.
+  // Avoid rebuilding the tracing scene on every pointer event between frames.
+  let traced=null;
+  const exposure=view=>JSON.stringify([panel.revision,panel.state.azimuth,panel.state.elevation,view]);
   const study=surfaceTeacherExperiment({id,title,label:'Blue enamel on primer and steel',sourceURL:'experiment:'+id,
     createSource:()=>display.source,sourceControls:[],initialView:originalView,liveAppearance:display,
+    onTeacherFrame:frame=>{traced=frame&&scene?exposure(scene.read().view):null;},
     sweepLight:a=>stripLights(a,panel.state.elevation),boundary:'One sprayed sheet. Only the teacher traces rays.'});
   let scene;
   try{
@@ -41,17 +46,19 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   host.scene.select(null);
   const {camera,renderer}=host.scene.rendering(),canvas=renderer.domElement;
   const abort=new AbortController(),ray=new Raycaster();
-  let ui,gesture,contact=null,lastSaved=panel.revision,disposed=false,queue=Promise.resolve();
+  let ui,gesture,claimedPointer=null,contact=null,lastSaved=panel.revision,disposed=false,queue=Promise.resolve();
   const snapshotInputs=()=>({...panel.snapshot(),view:scene.read().view});
   function read(){
     const {view,configuration,effective,objectId,failure}=scene.read();
     const {mode,whole}=panel.state;
     const tracing=configuration.tracing;
-    const shown=failure?'failed':tracing?(effective?.samples?'teacher':'accumulating'):mode==='teacher'?'switching':mode;
+    const current=tracing&&mode==='teacher'&&configuration.keyAngle===panel.state.azimuth&&traced===exposure(view);
+    const shown=failure?'failed':tracing!==(mode==='teacher')?'switching':
+      tracing?(current&&effective?.samples?'teacher':'accumulating'):mode;
     return {schema:'kaminos.paint-neural.v1',objectId,view,...panel.state,shown,configuration,
       output:mode==='local'||mode==='deformation'?(whole?'whole':'corrected'):mode,
-      weights:pair.dataset,rows:pair.trainCount,training:pair.trainingScope??"multi-pose",geometryRevision:panel.revision,grip:panel.grip,
-      contact,strokes:panel.snapshot().strokes.length,effective:tracing?effective:null,failure};
+      weights:pair.dataset,rows:pair.trainCount,training:pair.trainingScope,geometryRevision:panel.revision,grip:panel.grip,
+      contact,strokes:panel.strokeCount,effective:current?effective:null,failure};
   }
   function persist(){
     if(disposed)return;
@@ -70,6 +77,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   function configure(patch,{save=true}={}){
     if(Object.keys(patch).some(k=>!Object.hasOwn(panel.state,k)))throw Error('Unknown blue Paint control');
     if(patch.load!==undefined&&patch.peak===undefined)patch={...patch,peak:Math.max(patch.load,panel.state.peak)};
+    if(patch.mode!==undefined&&patch.mode!==panel.state.mode)traced=null;
     panel.configure(patch);
     paint();
     // Only a crossing into or out of the tracer needs to wait for submitted
@@ -133,25 +141,23 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     return [clamp(hit.uv.x,0,1)*width,clamp(hit.uv.y,0,1)*length];
   }
   function addPoint(p){
-    const {points,depth,previous}=gesture;
-    if(points.at(-1)?.every((x,i)=>x===p[i]))return;
-    points.push(p);
-    panel.cuts([...previous,{depth,points}]);
+    if(gesture.last?.every((x,i)=>x===p[i]))return;
+    if(gesture.last)panel.extend(p);else panel.score({points:[p],depth:gesture.depth});
+    gesture.last=p;
     contact={p,...sample(panel.sheet,p)};paint();
   }
   const consume=e=>{e.preventDefault();e.stopImmediatePropagation();};
   function down(e){
+    if(!gesture)claimedPointer=null;
     if(e.target!==canvas||e.button!==0||gesture||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
     const {tool,load,depth,elevation,azimuth}=panel.state;
     if(tool==='orbit')return;
     const p=tool==='light'?null:pick(e);
     if(!p&&tool!=='light')return;
-    consume(e);canvas.setPointerCapture(e.pointerId);
+    consume(e);claimedPointer=e.pointerId;canvas.setPointerCapture(e.pointerId);
     gesture={pointer:e.pointerId,tool,x:e.clientX,y:e.clientY,load,depth,azimuth,elevation};
     if(tool==='peel')grab({p});
-    if(tool==='score'){
-      gesture.points=[];gesture.previous=panel.snapshot().strokes;addPoint(p);
-    }
+    if(tool==='score')addPoint(p);
   }
   function move(e){
     const g=gesture;
@@ -176,8 +182,14 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
     if(gesture?.pointer!==e.pointerId)return;
     consume(e);if(e.type==='pointerup')move(e);finish();
   }
+  function click(e){
+    // A browser click can follow an already consumed pointerup. Only claim
+    // clicks belonging to a Paint drag. Normal Orbit selection still works.
+    if(e.target===canvas&&claimedPointer!==null&&(e.pointerId==null||e.pointerId===claimedPointer))consume(e);
+    claimedPointer=null;
+  }
   function key(e){
-    if(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(!gesture&&e.target?.closest?.('input,select,textarea,[contenteditable=true]')))return;
+    if(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(!gesture&&e.target?.closest?.('input,select,textarea,[contenteditable=true]')&&!e.target?.matches?.('.blue-panel input[type=range]')))return;
     const mode=Object.keys(responses)[Number(e.key)-1];
     if(!mode)return;
     consume(e);if(!e.repeat)configure({mode});
@@ -185,7 +197,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   return {read,snapshotInputs,operations:{configure,score,cuts,grab,pull,release,frame,locate},
     mount({root,document}){
       ui=controls(root,document,read,{configure,frame,cuts});ui.sync();
-      for(const [event,fn] of Object.entries({pointerdown:down,pointermove:move,pointerup:up,pointercancel:up,lostpointercapture:up,keydown:key}))
+      for(const [event,fn] of Object.entries({pointerdown:down,pointermove:move,pointerup:up,pointercancel:up,lostpointercapture:up,click,keydown:key}))
         document.addEventListener(event,fn,{capture:true,signal:abort.signal});
       document.defaultView.addEventListener('blur',finish,{signal:abort.signal});
     },
@@ -235,7 +247,7 @@ function controls(root,document,read,{configure,frame,cuts}){
     sliders.push({key,input,out,format});
   }
   element('strong',el,'Blue enamel');
-  if(read().training==='saved-spray-at-0.78')element('small',el,'First fits · trained on one peel shape');
+  const scope=element('small',el);
   buttons(Object.fromEntries(Object.entries(responses).map(([k,t],i)=>[k,(i+1)+'  '+t])),
     mode=>configure({mode}),s=>s.mode,true);
   const heads=buttons({corrected:'Direct + correction',whole:'Whole RGB'},
@@ -259,6 +271,9 @@ function controls(root,document,read,{configure,frame,cuts}){
     for(const {input,out,key,format} of sliders){
       input.value=String(s[key]);out.value=format(s[key],s);
     }
+    scope.textContent=s.training==='saved-spray-at-0.78'?
+      'Trained at 0.78 peak and load · '+(s.load===.78&&s.peak===.78?'training pose':'unseen pose'):
+      'Six training poses · both looping peels held out';
     const neural=['local','deformation'].includes(s.mode);
     for(const b of heads.children)b.disabled=!neural;
     heads.style.opacity=neural?'1':'.45';

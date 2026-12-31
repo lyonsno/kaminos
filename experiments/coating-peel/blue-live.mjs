@@ -2,7 +2,7 @@ import * as T from '../../lib/three.webgpu.js';
 import {makeCoupon,materials} from './spray-display.mjs';
 import {recipe} from './spray-cure.mjs';
 import {referenceSource} from './spray-reference.mjs';
-import {neighborhood} from './blue-panel.mjs';
+import {sheetField} from './blue-panel.mjs';
 import {blueShader} from './blue-networks.mjs';
 
 function disposeCoupon(coupon){
@@ -20,9 +20,35 @@ export function blueLive(panel,pair,blue){
   const world=TSL.positionWorld;
   const facet=TSL.cross(TSL.dFdx(world),TSL.dFdy(world));
   const normal=TSL.varying(TSL.modelNormalMatrix.mul(TSL.normalGeometry).normalize());
+  // The two fits learn independent coarse and fine RGBA grids. Stack their
+  // rows so switching material selects a different atlas without recompilation.
+  const textures=[];
+  function atlas(w,h,planes){
+    const tex=new T.DataTexture(new Uint16Array(w*h*planes*4),w,h*planes,T.RGBAFormat,T.HalfFloatType);
+    tex.generateMipmaps=false;tex.minFilter=tex.magFilter=T.LinearFilter;
+    textures.push(tex);
+    return {update(data){
+      const target=tex.image.data;
+      if(data.length!==target.length)throw Error('Invalid blue Paint atlas');
+      for(let i=0;i<target.length;i++)target[i]=T.DataUtils.toHalfFloat(data[i]);
+      tex.needsUpdate=true;
+    },sample(index){
+      const point=TSL.uv().clamp(0,1).mul(TSL.vec2(w-1,h-1)).add(TSL.vec2(.5,TSL.float(index).mul(h).add(.5)));
+      return TSL.texture(tex,point.div(TSL.vec2(w,h*planes))).level(0);
+    }};
+  }
+  const features=pair.local.grids.map(({width,height,data},i)=>{
+    const other=pair.deformation.grids[i];
+    if(width!==other.width||height!==other.height||!data.every(Number.isFinite)||!other.data.every(Number.isFinite))
+      throw Error('Mismatched blue Paint grids');
+    const t=atlas(width,height,2);
+    t.update([...data,...other.data]);
+    return t.sample(TSL.step(1.5,settings.z));
+  });
+  const field=atlas(recipe.nx,recipe.nz,8);
   material.colorNode=TSL.wgslFn(blueShader(pair,blue.residual,finishes))(
     normal,TSL.cameraPosition.sub(world),facet,settings,TSL.attribute('film','vec3'),TSL.uv(),
-    TSL.attribute('bendA','vec4'),TSL.attribute('bendB','vec4'));
+    ...features,...Array.from({length:8},(_,i)=>field.sample(i)));
   const geometry=new T.BufferGeometry();
   let coupon,pose,history,revision=-1,root;
   // Keep picking and rasterization on a single indexed coupon. The material
@@ -38,10 +64,11 @@ export function blueLive(panel,pair,blue){
       if(coupon)disposeCoupon(coupon);
       coupon=next;pose=shape;
     }else coupon.refresh();
+    field.update(sheetField(coupon.top.geometry));
     const parts=[coupon.top,...coupon.sides,coupon.bottom].map(o=>o.geometry);
     if(!geometry.index){
       const count=parts.reduce((n,g)=>n+g.attributes.position.count,0);
-      for(const [name,size] of Object.entries({position:3,normal:3,uv:2,film:3,bendA:4,bendB:4}))
+      for(const [name,size] of Object.entries({position:3,normal:3,uv:2,film:3}))
         geometry.setAttribute(name,new T.BufferAttribute(new Float32Array(size*count),size).setUsage(T.DynamicDrawUsage));
       const index=[];let offset=0;
       for(const g of parts){
@@ -62,10 +89,6 @@ export function blueLive(panel,pair,blue){
         const j=i+offset;
         if(k===0)attrs.film.setXYZ(j,coatBalance.getX(i)/recipe.pigmentLength,steelBalance.getX(i),-1);
         else attrs.film.setXYZ(j,0,0,k===4?0:k-1);
-        if(changed){
-          const b=neighborhood(history,uv.getX(i),uv.getY(i));
-          attrs.bendA.setXYZW(j,b[0],b[1],b[2],b[3]);attrs.bendB.setXYZW(j,b[4],b[5],b[6],b[7]);
-        }
       }
       offset+=uv.count;
     });
@@ -81,6 +104,6 @@ export function blueLive(panel,pair,blue){
     get occluders(){return [...coupon.sides,coupon.bottom];},
     source:{schema:'kaminos.spray-reference.v1',materials:finishes,config:{long:true},
       get triangles(){return referenceSource(panel.sheet,{long:true},finishes,history).triangles;}},
-    dispose(){disposeCoupon(coupon);geometry.dispose();material.dispose();}
+    dispose(){disposeCoupon(coupon);geometry.dispose();material.dispose();for(const texture of textures)texture.dispose();}
   };
 }

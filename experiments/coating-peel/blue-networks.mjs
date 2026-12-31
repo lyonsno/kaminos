@@ -1,13 +1,13 @@
 import {directTerms} from './spray-fit-material.mjs';
 
-// Store four neurons in a vector. Emit literal matrix blocks so the learned
-// materials do not need a texture, a ray query or a second render pass.
+// Store four neurons in a vector. The decoder uses the learned atlas and
+// the current sheet field without tracing or a second render pass.
 const number=x=>Math.fround(x).toExponential(8);
 const vec=row=>'vec4<f32>('+row.map(number).join(',')+')';
 export function networkBody(net,size){
   const {weights,bias}=net;
   let code='';
-  const dimensions=[size,24,24,6],names=['x','hidden','b','c'];
+  const dimensions=[size,48,48,6],names=['x','hidden','b','c'];
   for(let i=0;i<3;i++){
     const w=weights[i],b=bias[i],n=dimensions[i],m=dimensions[i+1];
     if(w?.length!==n||b?.length!==m||!b.every(Number.isFinite)||
@@ -39,10 +39,11 @@ export function networkBody(net,size){
 // together. A mode change is a uniform update, including during a pull.
 export function blueShader(pair,compact,materials){
   const physical=directTerms(materials);
+  const field=Array.from({length:8},(_,i)=>'remote'+i);
   if(!Array.isArray(compact)||compact.length!==28||!compact.every(row=>row.length===3&&row.every(Number.isFinite)))
     throw Error('Invalid compact fit');
   const choose='return 0.035*sinh(max(vec3<f32>(0.),select(residualRGB+encoded,wholeRGB,controls.w>0.5)));';
-  return `fn bluePaint(normal:vec3<f32>,eye:vec3<f32>,facet:vec3<f32>,controls:vec4<f32>,film:vec3<f32>,address:vec2<f32>,nearBend:vec4<f32>,farBend:vec4<f32>)->vec3<f32>{
+  return `fn bluePaint(normal:vec3<f32>,eye:vec3<f32>,facet:vec3<f32>,controls:vec4<f32>,film:vec3<f32>,address:vec2<f32>,coarse:vec4<f32>,fine:vec4<f32>,${field.map(x=>x+':vec4<f32>').join(',')})->vec3<f32>{
     let a=radians(controls.x);let b=radians(controls.y);
     let center=vec3<f32>(cos(a)*cos(b),sin(b),sin(a)*cos(b));
     let across=vec3<f32>(-sin(a),0.,cos(a));
@@ -79,13 +80,14 @@ export function blueShader(pair,compact,materials){
     let x4=vec4<f32>(2.*address-1.,nv,diffuse);
     let x5=bands;
     let x6=vec4<f32>(encoded/5.,dot(v,center));
+    let x7=coarse;
+    let x8=fine;
     if(controls.z<1.5){
-      ${networkBody(pair.local,28)}
+      ${networkBody(pair.local,36)}
       ${choose}
     }
-    let x7=nearBend;
-    let x8=farBend;
-    ${networkBody(pair.deformation,36)}
+    ${field.map((x,i)=>'let x'+(9+i)+'='+x+';').join('\n')}
+    ${networkBody(pair.deformation,68)}
     ${choose}
   }`;
 }

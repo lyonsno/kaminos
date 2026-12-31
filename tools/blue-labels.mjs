@@ -2,14 +2,16 @@
 // node tools/blue-labels.mjs <new-output-directory>
 import fs from 'node:fs';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {withKaminosGpu} from './shader-herder.mjs';
 import {SurfaceTeacher} from '../surface-teacher.mjs';
 import {sprayTrainingQuery} from './spray-training.mjs';
 import {deposit,cure,width,length} from '../experiments/coating-peel/spray-cure.mjs';
-import {bluePanel,neighborhood} from '../experiments/coating-peel/blue-panel.mjs';
+import {bluePanel,sheetField,atAddress} from '../experiments/coating-peel/blue-panel.mjs';
 import {referenceSource} from '../experiments/coating-peel/spray-reference.mjs';
-import {stripLights} from '../experiments/coating-peel/spray-display.mjs';
+import {rays as lipRays,profile,radius} from '../experiments/coating-peel/strip-return.mjs';
+import {stripLights,makeCoupon} from '../experiments/coating-peel/spray-display.mjs';
 import {Color} from '../lib/three.core.js';
 import {materials} from '../experiments/coating-peel/spray-display.mjs';
 export const palettes={teal:[0x71868c,0xb9633f,0x166f6a],blue:[0xbcc5c9,0xd7ad71,0x173a81]};
@@ -48,7 +50,8 @@ export function basis(q,lights){
  return x;
 }
 
-const out=process.argv[2];
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await generate(process.argv[2]);
+async function generate(out){
 fs.mkdirSync(out);
 const write=(file,data)=>fs.writeFileSync(path.join(out,file),JSON.stringify(data));
 const fit=JSON.parse(fs.readFileSync(new URL('../experiments/coating-peel/held-spray-fit.json',import.meta.url)));
@@ -56,8 +59,12 @@ finish('blue');
 assert.equal(fit.seed,34);
 const slashes=[{points:[[.14,1.4],[6.27,1.83]],depth:30},{points:[[.24,4.3],[6.12,3.15]],depth:52}];
 const crossCut=[{points:[[3,.15],[4.4,5]],depth:64},{points:[[1,3.7],[5.9,2.6]],depth:38}];
-const cases=[[0,0,[]],[.68,.68,slashes],[.78,.78,[]],[.92,.92,crossCut],[.78,1,slashes],[.55,.87,crossCut],
- [.78,.89,fit.strokes,true],[.78,.95,fit.strokes,true]];
+// Cross each shape with all three training cuts. Keep both original
+// unloads and their entire looping score unseen during optimization.
+const conditions=[[0,0],[.68,.68],[.78,.78],[.92,.92],[.78,1],[.55,.87]];
+const cases=conditions.flatMap(([load,peak])=>[[],slashes,crossCut].map(strokes=>[load,peak,strokes]));
+cases.push([.78,.89,fit.strokes,true],[.78,.95,fit.strokes,true]);
+const cuts=new Map([[slashes,'slashes'],[crossCut,'cross'],[fit.strokes,'loop']]);
 const counts=[],samples=24;
 let seed=12312026,frame=0;
 const random=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/2**32;};
@@ -69,7 +76,10 @@ await withKaminosGpu(async({device})=>{
   const panel=bluePanel(cure(wet,'long'),{strokes,load,peak}),history=panel.history();
   const source=referenceSource(panel.sheet,{long:true},materials,history);
   const teacher=new SurfaceTeacher(device,{...source,environment:.15,bounces:4,lights:stripLights(18,42)});
-  const count={load,peak,held,rows:0,proposals:{},layers:[0,0,0]};counts.push(count);
+  const coupon=makeCoupon(panel.sheet,{lights:null},history);
+  const field=sheetField(coupon.top.geometry);
+  coupon.root.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+  const count={load,peak,cut:cuts.get(strokes)??'uncut',held,bands:[],rows:0,proposals:{},layers:[0,0,0]};counts.push(count);
   try{
    const groups=[[],[],[],[]];
    for(const t of source.triangles){
@@ -79,11 +89,14 @@ await withKaminosGpu(async({device})=>{
     groups[group].push(t.a.map((v,i)=>(v+t.b[i]+t.c[i])/3));
    }
    const choose=g=>g[Math.floor(random()*g.length)];
-   for(let i=0;i<(held?6:48);i++){
+   for(let i=0;i<(held?9:16);i++){
+    const band=held&&i>=6;
     // Share one strip across a chart-stratified batch. One actual primary
     // hit proposes its light via the 95/5 half-difference/BSDF sampler.
     let view,angles,proposal;
-    if(held||i%4===0){
+    if(band){
+     angles=[18,42+3*(i-6)];proposal='registered held line';
+    }else if(held||i%4===0){
      view=held?norm([-1.85,1.35,-1.43]):norm([-2+random(),.65+random(),-1.9+random()]);
      angles=held?[18,27+i*5]:[5+random()*36,22+random()*38];proposal='near fold';
     }else{
@@ -94,13 +107,15 @@ await withKaminosGpu(async({device})=>{
     count.proposals[proposal]=(count.proposals[proposal]??0)+1;
     const lights=stripLights(...angles);teacher.setLights(lights);
     const targets=groups.flatMap((g,k)=>g.length?Array.from({length:[24,24,144,16][k]},()=>choose(g)):[]);
-    const rays=targets.map(p=>({origin:p.map((x,j)=>x+view[j]*2),direction:view.map(x=>-x)}));
+    const rays=band?lipRays().map(({origin,direction})=>({origin,direction})):targets.map(p=>({origin:p.map((x,j)=>x+view[j]*2),direction:view.map(x=>-x)}));
     const hits=await teacher.firstHits(rays);
     const results=await teacher.evaluate(rays.flatMap(ray=>Array(samples).fill(ray)),{sample:frame++});
     assert.equal(results.length,rays.length*samples);
     const rows=[];
     for(const [j,h] of hits.entries()){
+     if(band)assert.ok(h?.rest,"no visible material on held line");
      if(!h?.rest)continue;
+     if(band)view=rays[j].direction.map(x=>-x);
      const tri=source.triangles[h.triangleIndex],q=contact(tri,h.barycentric,view);
      const u=h.rest[0]/width,v=h.rest[2]/length,light=lights[3].position;
      const rgb=[0,0,0];
@@ -111,16 +126,17 @@ await withKaminosGpu(async({device})=>{
      const directRGB=direct(q,lights);
      const x=[...q.n,...q.g,...view,...light,...[0,1,2].map(m=>+(m===q.layer)),q.t,2*u-1,2*v-1,
        ...basis(q,lights).slice(1),...directRGB.map(x=>log(x)/5),dot(view,light)];
-     const support=tri.finish.map(f=>neighborhood(history,...f.uv));
-     const bend=support[0].map((_,k)=>support.reduce((s,p,t)=>s+h.barycentric[t]*p[k],0));
+     const bend=atAddress(field,u,v);
      assert.equal(x.length,28);assert.ok([...x,...bend,...rgb].every(Number.isFinite));
      rows.push([index,...x,...bend,...rgb]);count.rows++;count.layers[q.layer]++;
     }
+    if(band)count.bands.push({angles,start:count.rows-rows.length,length:profile.length,radius});
     fs.writeSync(fd,rows.map(row=>JSON.stringify(row)+'\n').join(''));
    }
    assert.ok(count.rows>0);
-   write('panels.json',{seed:34,loop:fit.loopSHA,samples,counts});console.log(count);
+   write('panels.json',{trainingScope:'crossed-peels',seed:34,loop:fit.loopSHA,samples,counts});console.log(count);
   }finally{teacher.dispose();}
  }
 },{onEvidence:e=>write('device.json',e)});
 fs.closeSync(fd);
+}
