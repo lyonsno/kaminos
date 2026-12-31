@@ -8,7 +8,7 @@ import {mountSwellHandle,swellEdits} from './coastal-swell.mjs';
 export {swellProjection,swellEdits} from './coastal-swell.mjs';
 
 const sourceRevision='314934c5746046c46562faba197d9b25655880ee';
-const undercutRevision='58baa7eb72b34a540bd6ff2689007b52dcdff606';
+const undercutRevision='8bc987dba2faeb115b0151d10fb9411749ba0cfb';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
 const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
 const defaults={section:64,load:.55,sidePreference:.45,terraced:true,undercut:false,tiled:false,mode:'Basalt',storm:0,bearing:30};
@@ -43,6 +43,10 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   let sections,events,asset,disposed=false,pending=Promise.resolve(),seating,exposure,coast,pristine,syncControls=()=>{};
   let swell,handle;
   const drags=[];
+  function disposeStone(){
+   for(const child of tiles[0].children)child.geometry.dispose();
+   geometry.dispose();material.dispose();
+  }
   async function configure(delta){
    if(swell&&Object.keys(delta).length===1&&Object.hasOwn(delta,'bearing')){
     await swell.apply(delta.bearing);
@@ -68,17 +72,25 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   function paint(surface){
    if(surface){
     exposure=surface.exposure;coast=surface.coast;
-    const flying=surface.fragments?.filter(f=>f.inFlight)??[];
-    let {positions,colors}=surface;
-    if(flying.length){
-     const size=flying.reduce((n,f)=>n+f.positions.length,positions.length);
-     positions=new Float32Array(size);colors=new Float32Array(size);
-     positions.set(surface.positions);colors.set(surface.colors);
-     let start=surface.positions.length;
-     for(const f of flying){
-      colors.set(f.colors,start);
-      for(let j=0;j<f.positions.length;j++)positions[start+j]=f.positions[j]+f.offset[j%3];
-      start+=f.positions.length;
+    const {positions,colors}=surface;
+    // Retain the exact released shape, local inertia and pose on a
+    // separate object. Tile copies share its geometry just like the coast.
+    for(const child of tiles[0].children)child.geometry.dispose();
+    for(const tile of tiles)tile.clear();
+    for(const {positions:xyz,colors:rgb,...body} of surface.fragments??[]){
+     const fragment=new THREE.BufferGeometry();
+     fragment.setAttribute('position',new THREE.BufferAttribute(xyz,3));
+     fragment.setAttribute('color',new THREE.BufferAttribute(rgb,3));
+     fragment.translate(-body.center[0],-body.center[1],-body.center[2]);
+     fragment.computeVertexNormals();
+     for(const tile of tiles){
+      const loose=new THREE.Mesh(fragment,material);
+      loose.name='Basalt '+body.id+' · flake '+body.piece;
+      loose.userData.body=body;
+      loose.position.fromArray(body.center).add(new THREE.Vector3().fromArray(body.offset));
+      loose.quaternion.fromArray(body.orientation);
+      loose.visible=body.inFlight;
+      tile.add(loose);
      }
     }
     const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(positions,3));
@@ -132,7 +144,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
    asset=await session.attach(root,{owned:true,metadata:{type:'experiment',source:'grist-basalt-front',label:root.name}});
    if(view)session.setView(view);else setView([0,.55,0],[4.7,6.05,6.2]);
    host.scene.select(asset.id);
-  }catch(error){geometry.dispose();material.dispose();await session.dispose();throw error;}
+  }catch(error){disposeStone();await session.dispose();throw error;}
   return {read,snapshotInputs,operations:{configure,frame,inspectExchange:joint,saveView},
    mount({document,invoke}){
     const properties=document.createElement('section');
@@ -183,6 +195,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      if(type==='number'){
       input.step=step;
       if(key==='bearing')input.dataset.displayDecimals='1';
+      if(key==='storm')input.dataset.displayDecimals='2';
       if(min!==undefined)input.min=min;
       if(max!==undefined)input.max=max;
       drags.push(host.controls.installNumberDrag({input,grip:label,step}));
@@ -219,7 +232,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      control('storm','Shore exposure','number',{step:.02,min:0,help:'Replays from fresh stone at the selected bearing. With undercuts, each whole number marks a crest. Scrub the next half step to follow loose rock.'}),
      control('undercut','Undercut ledges','checkbox',{help:'Waves hollow out the rim. A weakened stretch can break free and expose part of the joint behind it. Turn off for planar wear.'}),
      control('bearing','Swell from (°)','number',{step:1,help:'Drag the blue tail offshore. Waves arrive from +X at 0° and +Z at 90°. Shift for fine control.'}),
-     buttons(button('Weather the shore',()=>configure({storm:2})),button('Reverse swell',()=>configure({bearing:((current.bearing+180)%360+360)%360})),
+     buttons(button('Weather the shore',()=>configure({storm:current.undercut?Math.floor(current.storm)+1:2})),button('Reverse swell',()=>configure({bearing:((current.bearing+180)%360+360)%360})),
       button('Reset wear',()=>configure({storm:0}))),
      notice,
      control('mode','Surface view','select',{options:modes}),
@@ -236,7 +249,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
       :'Pristine ledges.';
      if(current.undercut){
       const flying=coast.fragments.filter(f=>f.inFlight).length;
-      if(flying)notice.textContent+=' '+flying+' in flight.';
+      notice.textContent+=' Crest '+Math.floor(current.storm)+'. '+flying+' in flight. Weather the shore advances one crest.';
      }
      above.disabled=below.disabled=!events.length;
      sectionInfo.textContent=events.length
@@ -255,7 +268,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     finally{
      await pending;
      try{await session.dispose();}
-     finally{geometry.dispose();material.dispose();}
+     finally{disposeStone();}
     }
    }};
  }};
