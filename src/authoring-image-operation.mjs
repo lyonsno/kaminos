@@ -173,10 +173,10 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const resource={core,session,foreground,owner,pipeline:null,base,app,level,model};
     try{
     const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
-    await pipeline.load((part,name,{loadedBytes,totalBytes})=>{
+    await owner.prepare(spec.routeId+':load',()=>pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
       set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
-    },app?{runWarmup:work=>runWarmup(resource,work)}:undefined);
+    },app?{runWarmup:work=>runWarmup(resource,work)}:undefined));
     return resource;
     }catch(error){
       retiring=resource;
@@ -269,7 +269,11 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.level=null;
           set({stage:'Loading weights',percent:null,progress:`Loading the ${level} transformer…`});
           await loaded.pipeline.loadTransformer(`${loaded.base}/${KLEIN_WEIGHT_LEVELS[level]}`,(part,name,{loadedBytes,totalBytes})=>{
-            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${level} transformer`});},loaded.app?{runWarmup:work=>runWarmup(loaded,work)}:undefined);
+            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${level} transformer`});},{
+            runUpload:(upload,release)=>loaded.owner.load({signal:abort.signal,routeId:spec.routeId+':transformer',
+              jobPrefix:'klein-transformer',transfer:true,upload,release}),
+            runWarmup:loaded.app?work=>runWarmup(loaded,work):undefined,
+          });
           loaded.level=level;
           if(abort.signal.aborted)throw abort.signal.reason;
         }

@@ -170,6 +170,92 @@ function withBinding(raw) {
     callStartedAtMs: 172000, callFinishedAtMs: 180600, startedAtMs: 174300, endedAtMs: 180560};
 }
 
+// SF3D times the fence inside the range's submit-to-completion interval.
+// The same range appears in the boundary, planner and last boundary snapshot.
+function withDutyEvidence(raw) {
+  withBinding(raw);
+  const {stageDuties, queueFences, browserYields} = raw.coop.adapterTelemetry;
+  const boundary = raw.coop.boundaries[0];
+  for (const [i, duty] of stageDuties.entries()) {
+    const fence = queueFences[i], pause = browserYields[i];
+    duty.encodeMs = duty.encodeCompletedAtMs - duty.encodeStartedAtMs;
+    duty.dutyMs = duty.dutyCompletedAtMs - duty.dutyStartedAtMs;
+    duty.submitStartedAtMs = duty.submitCompletedAtMs = duty.submitMs = null;
+    fence.queueWaitMs = fence.completedAtMs - fence.startedAtMs;
+    pause.elapsedMs = pause.completedAtMs - pause.startedAtMs;
+    Object.assign(boundary.ranges[i], {timingAuthority: 'queue-work-done',
+      observedDurationMs: fence.queueWaitMs + 1, metadata: {routeId, phaseId: phase, boundaryId: boundary.boundaryId}});
+  }
+  boundary.planner = {ranges: structuredClone(boundary.ranges)};
+  raw.coop.lastTrustworthyBoundary = {boundaryId: boundary.boundaryId, ranges: structuredClone(boundary.ranges)};
+}
+
+test('a fence timestamp cannot shorten attributed overlap while the supplied wait remains 2750 ms', async () => {
+  const {raw, arm} = await example();
+  withDutyEvidence(raw);
+  const fence = raw.coop.adapterTelemetry.queueFences[1];
+  assert.equal(fence.queueWaitMs, 2750);
+  const valid = replaySf3dSchedule(raw, arm);
+  assert.ok(Math.abs(valid.worstGap.waitOverlap.fenceMs - 3352.3) < 1e-6);
+  fence.completedAtMs = fence.startedAtMs;
+  const original = structuredClone(raw);
+  assert.throws(() => replaySf3dSchedule(raw, arm), error => {
+    assert.match(error.message, /queueWaitMs.*1/);
+    const service = error.serviceOnly;
+    assert.equal(service.backbone.clockBinding, 'rejected');
+    assert.equal(service.backbone.waitOverlap, null);
+    assert.equal(service.worstGap.waitOverlap, null);
+    assert.equal(service.worstGap.requestToStartMs, valid.worstGap.requestToStartMs);
+    assert.deepEqual(service.submitGaps, valid.submitGaps);
+    return true;
+  });
+  assert.deepEqual(raw, original);
+});
+
+test('reject supplied per-duty timing, clock and completion contradictions before joining', async t => {
+  const {raw, arm} = await example();
+  withDutyEvidence(raw);
+  for (const change of [
+    (a, b) => { b.ranges[1].timingAuthority = 'host-submit-call-only'; },
+    (a, b) => { b.planner.ranges[1].timingAuthority = 'host-submit-call-only'; },
+    (a, b, last) => { last.ranges[1].timingAuthority = 'host-submit-call-only'; },
+    (a, b, last) => { last.planner = structuredClone(b.planner); last.planner.ranges[1].timeOrigin = 999; },
+    (a, b) => { b.ranges[1].observedDurationMs = 2749; },
+    (a, b) => { b.planner.ranges[1].observedDurationMs++; },
+    (a, b, last) => { last.ranges[1].rangeId = 'unrelated'; },
+    (a, b) => { b.ranges[1].timeOrigin = 999; },
+    (a, b) => { b.ranges[1].metadata.runId = 'stale'; },
+    a => { a.queueFences[1].queueWaitMs = '2750'; },
+    a => { a.queueFences[1].queueWaitMs = null; },
+    a => { a.queueFences[1].runId = 'stale'; },
+    a => { a.stageDuties[1].timeOrigin = 999; },
+    a => { a.browserYields[1].clock = 'Date.now'; },
+    a => { a.queueFences[1].timingAuthority = 'host-submit-call-only'; },
+    a => { a.queueFences[1].queueCompletionAuthority = 'terminal-prefix-fence-pending'; },
+    a => { a.stageDuties[1].encodeMs++; },
+    a => { a.stageDuties[1].dutyMs--; },
+    a => { a.browserYields[1].elapsedMs++; },
+    a => { a.stageDuties[1].submitMs = 4; },
+  ]) await t.test(String(change), () => {
+    const bad = structuredClone(raw), c = bad.coop;
+    change(c.adapterTelemetry, c.boundaries[0], c.lastTrustworthyBoundary);
+    assert.throws(() => replaySf3dSchedule(bad, arm), assert.AssertionError);
+  });
+});
+
+test('the range includes submit work and must contain the fence within the encode-to-yield window', async () => {
+  const {raw, arm} = await example();
+  withDutyEvidence(raw);
+  const {boundaries: [b], lastTrustworthyBoundary: last, adapterTelemetry: a} = raw.coop;
+  Object.assign(a.queueFences[1], {runId, routeId, clock: 'performance.now', timeOrigin: 123,
+    queueCompletionAuthority: 'immediate-prefix-fence', extra: true});
+  for (const ms of [2750, 2800, 2749, 2801]) {
+    for (const copy of [b, b.planner, last]) copy.ranges[1].observedDurationMs = ms;
+    if (ms < 2750 || ms > 2800) assert.throws(() => replaySf3dSchedule(raw, arm), /observedDurationMs/);
+    else assert.ok(Math.abs(replaySf3dSchedule(raw, arm).worstGap.waitOverlap.fenceMs - 3352.3) < 1e-6);
+  }
+});
+
 test('unbound duty clocks preserve service measurements without assigning any wait to a fence', async () => {
   for (const setup of [withDutyClocks, withCapture]) {
     const {raw, arm} = await example();
@@ -350,7 +436,21 @@ test('command preserves the failed source and reports failure before producing a
   assert.equal(invalid.source.phase, 'verification');
   assert.match(invalid.error, /clock failure/);
   assert.equal(invalid.schedule, undefined);
+  assert.equal(invalid.serviceOnly, undefined);
   assert.deepEqual(JSON.parse(readFileSync(file('registry.json'))), raw);
+  withDutyEvidence(raw);
+  delete raw.stages;
+  delete raw.coop;
+  raw.runTiming.cooperativeReports[phase].adapterTelemetry.queueFences[1].queueWaitMs = 0;
+  writeFileSync(file('registry.json'), JSON.stringify(raw));
+  const rejected = run('bad-duty.json', 1);
+  assert.equal(rejected.phase, 'schedule');
+  assert.equal(rejected.source.ok, false);
+  assert.match(rejected.error, /queueWaitMs/);
+  assert.equal(rejected.schedule, undefined);
+  assert.equal(rejected.serviceOnly.requests, 2);
+  assert.equal(rejected.serviceOnly.backbone.waitOverlap, null);
+  assert.equal(rejected.serviceOnly.worstGap.waitOverlap, null);
   meta.bundle = 'different';
   writeFileSync(file('report.json'), JSON.stringify(meta));
   const stale = run('stale.json', 1);

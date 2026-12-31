@@ -12,6 +12,7 @@ import { QwenTokenizer } from './qwen-tokenizer.js';
 import { kleinSchedule, transformerTime } from './klein-schedule.js';
 import { KleinDutyScheduler } from './klein-duties.js';
 import { kleinWeightUrls } from './klein-weights.js';
+import { captureQueuePrefix } from '../../webgpu-inference-kit/src/queue-prefix.js';
 import { createWebGpuLatentPreview } from '../../webgpu-inference-kit/src/core.js';
 import { LATENT_PREVIEW_FIT, LATENT_PREVIEW_WEIGHTS, LATENT_PREVIEW_BIAS } from './klein-latent-preview.js';
 
@@ -235,21 +236,33 @@ export class KleinPipeline {
   // decoder and tokenizer stay. The old weights are freed first so two transformers are never
   // resident together; if loading fails there is no transformer until a later swap succeeds.
   // onProgress(part, name, { loadedBytes, totalBytes }) as for load(); returns the load stats.
-  async loadTransformer(url, onProgress = () => {}, { runWarmup } = {}) {
+  async loadTransformer(url, onProgress = () => {}, { runWarmup, runUpload } = {}) {
     this.assertUsable();
     const manifest = await getJson(`${url}/manifest.json`, this.cacheWeights);
     const totalBytes = Object.values(manifest.bundles).reduce((sum, b) => sum + transferBytes(b), 0);
     const stats = { cacheWeights: this.cacheWeights, totalBytes, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
-    this.transformer?.destroy(); this.transformer = null; this.residentBytes.transformer = 0;
+    // The standalone demo has no application lifetime. Keep any partial swap
+    // until destruction or the next retry on that pipeline.
+    if (this.partialTransformer) {
+      await captureQueuePrefix(this.device.queue);
+      await this.partialTransformer.destroy();
+      this.partialTransformer = null;
+    }
+    await this.transformer?.destroy(); this.transformer = null; this.residentBytes.transformer = 0;
     // Lean residency never holds the text encoder and a transformer together.
     if (this.residency === 'lean' && this.textEncoder?.weightsResident) { this.textEncoder.unloadWeights(); this.residentBytes.textEncoder = 0; }
-    const next = this.createTransformer(manifest);
-    Object.assign(next, this.kernels); next.sched = this.sched;
-    let loadedBytes = 0, bytes = 0;
-    try {
+    let next, loadedBytes = 0, bytes = 0;
+    const upload = async () => {
+      next = this.createTransformer(manifest);
+      Object.assign(next, this.kernels); next.sched = this.sched;
       await next.loadBundles((file, bundle) => getWeightBytes(`${url}/${file}`, { sha256: bundle.sha256, bytes: bundle.bytes, gzip: bundle.gzip,
         onBytes: n => { loadedBytes += n; onProgress('transformer', file, { loadedBytes, totalBytes }); } }, stats), (n, b) => { bytes += b; });
-    } catch (e) { next.destroy(); throw e; }
+    };
+    if (runUpload) await runUpload(upload, () => next?.destroy());
+    else {
+      try { await upload(); }
+      catch (error) { this.partialTransformer = next; throw error; }
+    }
     this.transformer = next; this.ditManifest = manifest; this.urls.transformerUrl = url;
     this.residentBytes.transformer = bytes;
     await this.precompile({ runWarmup });
@@ -360,8 +373,8 @@ export class KleinPipeline {
       const fence = this.device.queue.onSubmittedWorkDone();
       if (typeof fence?.then !== 'function') throw new TypeError('Klein retirement requires a queue completion Promise');
       await fence;
-      for (const name of ['textEncoder', 'transformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
-        this[name]?.destroy(); this[name] = null;
+      for (const name of ['textEncoder', 'transformer', 'partialTransformer', 'vae', 'referenceEncoder', 'preview', 'previewInput']) {
+        await this[name]?.destroy(); this[name] = null;
       }
       this.promptCache?.buffer?.destroy(); this.promptCache = null;
       this.residentBytes = {};

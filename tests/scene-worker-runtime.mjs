@@ -527,3 +527,14 @@ test('saved scene bytes are decoded in the worker before domain preparation and 
   assert.deepEqual(bad.calls,[]);assert.deepEqual(reported,['Parsing saved scene']);
  }
 });
+
+test('worker retirement retries an absent shared queue fence before disposal',async()=>{
+ const f=fixture(), runtime=factory(f.options)({payload:f.payload,lifecycle:{}});
+ await runtime.initialize(f.context);
+ f.device.queue.onSubmittedWorkDone=()=>undefined;
+ await assert.rejects(runtime.retire(f.context),/Promise/);
+ assert.equal(f.calls.includes('device.dispose'),false);
+ f.device.queue.onSubmittedWorkDone=async()=>{};
+ await runtime.retire(f.context);
+ assert.equal(f.calls.filter(x=>x==='device.dispose').length,1);
+});

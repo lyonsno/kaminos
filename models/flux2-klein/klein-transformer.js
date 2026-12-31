@@ -93,9 +93,9 @@ export class KleinTransformer {
     for (const [name, bundle] of Object.entries(this.manifest.bundles)) {
       const bytes = await fetchBundle(bundle.file, bundle);
       const buf = this.device.createBuffer({ size: Math.ceil(bytes.byteLength / 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const weight = this.weights[name] = { buf };
       this.device.queue.writeBuffer(buf, 0, bytes);
-      const tensors = Object.fromEntries(bundle.tensors.map(t => [t.name, t]));
-      this.weights[name] = { buf, tensors };
+      weight.tensors = Object.fromEntries(bundle.tensors.map(t => [t.name, t]));
       onProgress?.(name, bytes.byteLength);
     }
   }
@@ -237,7 +237,12 @@ export class KleinTransformer {
   // Free the activations and the weights; the instance is unusable afterwards.
   destroy() { this.release(); this.unloadWeights(); }
   // Free the weights but keep the compiled pipelines, so loadBundles can bring them back.
-  unloadWeights() { for (const w of Object.values(this.weights)) w.buf?.destroy(); this.weights = {}; }
+  unloadWeights() {
+    for (const [name, weight] of Object.entries(this.weights)) {
+      weight.buf?.destroy();
+      delete this.weights[name];
+    }
+  }
   get weightsResident() { return Object.values(this.weights).some(w => w.buf); }
   // Tensor layouts without GPU buffers, for recording pipelines while the weights are not resident.
   stubWeights() {

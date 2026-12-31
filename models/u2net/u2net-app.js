@@ -52,14 +52,15 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
     getError: () => fatal, onFatal: error => { fatal = error; },
     weights: {
       signal: loadAbort.signal, routeId: `${routeId}:weights`, jobPrefix: 'u2net-load', resident: true,
-      async upload(_route, progress = onProgress) {
+      async upload(_route, progress = onProgress, { retain }) {
         assertOpen();
         progress?.({phase:'loading'});
         const pkg = await loadPackage(weightsUrl, {signal: loadAbort.signal});
         assertOpen();
         loadAbort.signal.throwIfAborted();
-        adapter = createU2NetRunner({ ...pkg, device });
+        const model = createU2NetRunner({ ...pkg, device, retain });
         progress?.({phase:'loaded',source:pkg.graph.source,weights:pkg.graph.weights});
+        adapter = model;
       },
       async release() { await adapter?.dispose(); adapter = null; },
     },

@@ -3,9 +3,11 @@
 // detection. Sampling tables depend only on the source size and are rebuilt
 // when it changes.
 import { DETECTOR_SIZE, LETTERBOX, letterboxTables, unitTable } from './detector-kernels.js';
+import { handBufferCleanup } from '../mobrecon/hand-resources.js';
 
-export function createDetectorLetterbox({ device, input, label = 'hand-detector-letterbox' }) {
+export function createDetectorLetterbox({ device, input, label = 'hand-detector-letterbox', retain }) {
   const usage = GPUBufferUsage, owned = [];
+  const dispose = handBufferCleanup(owned, retain);
   const make = (size, flags, tag) => { const b = device.createBuffer({ label: `${label}:${tag}`, size, usage: flags }); owned.push(b); return b; };
   const columns = make(DETECTOR_SIZE * 20, usage.STORAGE | usage.COPY_DST, 'columns');
   const rows = make(DETECTOR_SIZE * 20, usage.STORAGE | usage.COPY_DST, 'rows');
@@ -38,6 +40,6 @@ export function createDetectorLetterbox({ device, input, label = 'hand-detector-
       pass.dispatchWorkgroups(DETECTOR_SIZE / 16, DETECTOR_SIZE / 16);
       pass.end();
     },
-    dispose() { for (const b of owned) b.destroy(); },
+    dispose,
   });
 }

@@ -77,6 +77,23 @@ test('retirement seals new work and retries only unfinished steps on the first c
   assert.deepEqual(calls, ['fence', 'model', 'detach', 'detach', 'done']);
 });
 
+test('the owner waits for initial preparation even without an external pending promise', async t => {
+  const { runner, calls } = await fixture(t);
+  const gate = Promise.withResolvers();
+  const loading = runner.prepareWeights(async () => {
+    await gate.promise;
+    calls.push('uploaded');
+  });
+  await Promise.resolve(); // The upload has started, not just been requested.
+  const retirement = runner.retire(null, () => calls.push('released'));
+  await new Promise(resolve => setImmediate(resolve));
+  const prior = calls.slice();
+  gate.resolve();
+  await Promise.all([loading, retirement]);
+  assert.deepEqual(prior, []);
+  assert.deepEqual(calls, ['uploaded', 'fence', 'released']);
+});
+
 test('the owner rejects another model device before any work', async t => {
   await assert.rejects(fixture(t, { device: { queue: { submit() {} } } }), /device and queue/);
 });
@@ -140,4 +157,53 @@ test('a model failure is not erased by a simultaneous stop',async t=>{
   await h.runner.retire();
   assert.ok(error.errors?.includes(failure));
   assert.equal(error.errors.filter(x=>x.name==='AbortError').length,1);
+});
+
+test('a resource allocated before the model exists stays owned until a valid fence', async t => {
+  const created = Error('failed after first upload');
+  let partial = 0, released = 0;
+  const h = await fixture(t, { weights: {
+    routeId:'weights', jobPrefix:'load', signal:new AbortController().signal, resident:true,
+    async upload(route, progress, {retain}) {
+      retain(async () => { partial++; });
+      h.block(true);
+      throw created;
+    },
+    release() { released++; },
+  }});
+  await assert.rejects(h.runner.load(), error => error.gpuRouteHeld && error.errors.includes(created));
+  assert.equal(partial, 0);
+  await assert.rejects(h.runner.retire(), {gpuRouteHeld:true});
+  assert.equal(partial, 0);
+  h.block(false);
+  await h.runner.retire();
+  assert.equal(partial, 1);
+  assert.equal(released, 0);
+  assert.deepEqual(h.host.snapshot().routes, []);
+});
+
+for (const throwModel of [false,true]) test('stop survives failed settlement, model failure '+throwModel, async t => {
+  const stop=new DOMException('cancel','AbortError'), error=Error('model');
+  const h=await fixture(t,{execute(){
+    h.runner.stop(stop);
+    h.block(true);
+    if(throwModel) throw error;
+  }});
+  const held=await h.runner.run().catch(e=>e);
+  assert.equal(held.gpuRouteHeld,true);
+  assert.ok(held.errors.includes(stop));
+  assert.equal(held.errors.includes(error),throwModel);
+  assert.equal(held.errors.filter(e=>e.message==='original queue unavailable').length,1);
+  h.block(false);
+  await h.runner.retire();
+});
+
+test('one failed pause observed by execute and close is one cause, apart from the final fence',async t=>{
+  const h=await fixture(t,{execute(_,schedule){ h.block(true);return schedule.control.pause(); }});
+  const held=await h.runner.run().catch(e=>e);
+  assert.equal(held.gpuRouteHeld,true);
+  assert.equal(held.errors.length,2);
+  assert.notEqual(held.errors[0],held.errors[1]);
+  h.block(false);
+  await h.runner.retire();
 });

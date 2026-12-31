@@ -204,18 +204,25 @@ for(const result of [undefined,{then:false}])test(`authoring rejects a non-Promi
  assert.equal(h.app.unsettledRuns().length,1);
 });
 
-for(const mode of ['fence','throw','missing','malformed','unregister','spread'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
+for(const mode of ['fence','throw','missing','malformed','unregister','spread','projection'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
  const h=await fixture(t);
  let checkDraws,releases=0,blocked=true;
  const session={...h.session,unregisterRoute(id){
   if(blocked&&mode==='unregister'&&id===materials.routeId)throw Error('model unregister failed');
   return h.session.unregisterRoute(id);
  }};
- const foreground=mode==='spread'?{...h.app,async beginRun(...args){return {...await h.app.beginRun(...args)};}}:h.app;
+ const foreground={...h.app,async beginRun(...args){
+  const run=await h.app.beginRun(...args);
+  if(mode==='projection'){
+   const {foregroundOpportunities,withForeground,finish}=run;
+   return {foregroundOpportunities,withForeground,finish};
+  }
+  return mode==='spread'?{...run}:run;
+ }};
  const materials=await createSuperMatApp({session,foreground,Adapter:async()=>({release(){releases++;},run(){
   h.app.queue.submit(['model']);
   checkDraws=pendingDraw(h.app);
-  if(mode==='fence'||mode==='spread')h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
+  if(['fence','spread','projection'].includes(mode))h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
   if(mode==='throw')h.app.queue.onSubmittedWorkDone=()=>{throw Error('fence threw');};
   if(mode==='missing')h.app.queue.onSubmittedWorkDone=()=>undefined;
   if(mode==='malformed')h.app.queue.onSubmittedWorkDone=()=>({then:1});
@@ -476,7 +483,10 @@ test('Stop during admitted warmup retains ownership until work returns and settl
  const h=await fixture(t,{afterDispatch:async()=>{entered.resolve();await release.promise;}});
  const controller=new AbortController(),generating=h.operation.run({...request,signal:controller.signal});
  await entered.promise;controller.abort();await tick();
- assert.equal(h.operation.busy(),true);assert.equal(h.app.unsettledRuns().length,1);assert.equal(h.pipelines[0].retired,false);
+ assert.equal(h.operation.busy(),true);assert.equal(h.pipelines[0].retired,false);
+ const [upload,warmup]=h.app.unsettledRuns();
+ assert.match(upload,/:load:/);assert.equal(warmup,h.app.foreground.snapshot().activeRun.runId);
+ assert.deepEqual(h.app.unsettledRuns(),[upload,warmup]);
  release.resolve();assert.equal(await generating,null);
  assert.deepEqual(h.app.unsettledRuns(),[]);assert.equal(h.pipelines[0].retired,true);
 });
@@ -503,6 +513,27 @@ test('authoring retirement retries actual producer cleanup without closing the b
  assert.equal(h.session.snapshot().status,'active');assert.equal(await h.app.session(),h.session);
 });
 
+for(const where of ['public','editor'])test('Klein holds its host through the first '+where+' upload, including after warmup',async t=>{
+ const entered=deferred(),release=deferred();
+ let broken=false;
+ const afterLoad=async()=>{entered.resolve();await release.promise;broken=true;throw Error('late upload failure');};
+ const h=await fixture(t,{afterLoad,settled:async()=>{if(broken)throw Error('unsettled first load');}});
+ const publicApp=where==='public'?await publicKlein(h):null;
+ if(publicApp)publicApp.pipeline.afterLoad=afterLoad;
+ const loading=publicApp?publicApp.load():h.operation.run(request);
+ await entered.promise;
+ const during=h.app.unsettledRuns();release.resolve();
+ const error=await loading.catch(e=>e);
+ assert.equal(during.length,1);
+ assert.equal(error.gpuRouteHeld,true);
+ assert.deepEqual(h.app.unsettledRuns(),during);
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ broken=false;
+ if(publicApp)await publicApp.destroy();else await h.operation.recoverHeld();
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.equal(h.session.snapshot().status,'active');
+});
+
 test('failed load and failed cleanup retain the partial producer for explicit retirement retry',async(t)=>{
  let failing=false;
  const h=await fixture(t,{afterLoad:()=>{failing=true;throw Error('partial load failed');},
@@ -513,4 +544,123 @@ test('failed load and failed cleanup retain the partial producer for explicit re
  failing=false;await h.operation.destroy();
  assert.equal(pipeline.transformer,null);assert.equal(pipeline.retired,true);
  assert.equal(h.session.snapshot().status,'active');
+});
+
+async function swapping(t,failDownload=false){
+ const h=await fixture(t);
+ await h.operation.run(request);
+ const pipeline=h.pipelines[0], device=pipeline.device;
+ pipeline.loadTransformer=KleinPipeline.prototype.loadTransformer;
+ pipeline.cacheWeights=false;
+ const original=globalThis.fetch,usage=globalThis.GPUBufferUsage;
+ t.after(()=>{ globalThis.fetch=original;if(usage===undefined)delete globalThis.GPUBufferUsage; });
+ globalThis.GPUBufferUsage??={STORAGE:128,COPY_DST:8};
+ const bundle=file=>({file,bytes:4,tensors:[]});
+ globalThis.fetch=async url=>{
+  if(url.endsWith('manifest.json'))return Response.json({config:{},bundles:{first:bundle('one'),second:bundle('two')}});
+  if(url.endsWith('/one')||!failDownload)return new Response(new Uint8Array(4));
+  return new Response(null,{status:503});
+ };
+ return {...h,pipeline,device};
+}
+
+test('repeated swaps transfer the fenced transformer to the pipeline and retire each buffer once',async t=>{
+ const h=await swapping(t);
+ const live=new Set();
+ h.device.createBuffer=()=>{
+  const buf={destroy(){assert.equal(live.delete(buf),true);}};
+  live.add(buf);return buf;
+ };
+ h.device.queue.writeBuffer=()=>{};
+ for(const level of ['3-bit','4-bit']){
+  await h.operation.run({...request,level});
+  assert.equal(live.size,2);
+  assert.equal(h.pipeline.transformer.weightsResident,true);
+  assert.deepEqual(h.app.unsettledRuns(),[]);
+  assert.deepEqual(h.session.snapshot().routes,[]);
+ }
+ assert.equal(h.saved.length,3);
+ await h.operation.destroy();assert.equal(live.size,0);
+});
+
+test('Stop during a transformer upload keeps the buffers and host until the queue settles',async t=>{
+ const h=await swapping(t);
+ const ctl=new AbortController(),waiting=deferred(),settled=deferred();
+ let created=0,released=0;
+ h.device.createBuffer=()=>{created++;return {destroy(){released++;}};};
+ h.device.queue.writeBuffer=()=>{
+  h.device.queue.onSubmittedWorkDone=()=>{waiting.resolve();return settled.promise;};
+ };
+ const running=h.operation.run({...request,level:'3-bit',signal:ctl.signal});
+ await waiting.promise;ctl.abort();await tick();
+ assert.equal(created,2);assert.equal(released,0);assert.equal(h.app.unsettledRuns().length,1);
+ settled.resolve();assert.equal(await running,null);assert.equal(released,2);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ await h.operation.run(request);assert.equal(h.saved.length,2);
+});
+
+test('standalone Klein retries a partial swap only after the original queue settles',async t=>{
+ const {device,pipeline}=await swapping(t,true);
+ let released=0;
+ device.createBuffer=()=>({destroy(){released++;}});
+ device.queue.writeBuffer=()=>{};
+ const swap=()=>pipeline.loadTransformer('https://fixture.invalid/dit');
+ await assert.rejects(swap(),/two: 503/);
+ device.queue.onSubmittedWorkDone=async()=>{throw Error('unsettled');};
+ await assert.rejects(swap(),/unsettled/);
+ assert.equal(released,0);
+ device.queue.onSubmittedWorkDone=async()=>{};
+ await assert.rejects(swap(),/two: 503/);
+ assert.equal(released,1);
+ await pipeline.destroy();assert.equal(released,2);
+});
+
+for (const failure of ['download', 'write']) test('Klein keeps a partial transformer on the host after a failed '+failure,async t=>{
+ const h=await swapping(t,true),{device}=h;
+ let writes=0,fenced=false,released=0,canRelease=false;
+ device.createBuffer=()=>({destroy(){
+  released++;
+  if(!canRelease)throw Error('buffer release failed');
+ }});
+ device.queue.writeBuffer=()=>{
+  writes++;
+  device.queue.onSubmittedWorkDone=async()=>{if(!fenced)throw Error('swap fence failed');};
+  if(failure==='write')throw Error('swap write failed');
+ };
+ const swap={...request,level:'3-bit'};
+ const error=await h.operation.run(swap).catch(e=>e);
+ assert.equal(writes,1);
+ assert.equal(released,0,'partial upload destroyed before queue completion');
+ assert.equal(error.gpuRouteHeld,true);
+ assert.match(error.errors[0].message,failure==='write'?/swap write/:/two: 503/);
+ assert.match(error.errors[1].message,/swap fence/);
+ assert.equal(h.app.unsettledRuns().length,1);
+ await assert.rejects(h.operation.run(swap),{gpuRouteHeld:true});
+ await assert.rejects(h.app.retire(),{gpuRouteHeld:true});
+ await assert.rejects(h.operation.recoverHeld(),{gpuRouteHeld:true});
+ assert.equal(released,0);
+ fenced=true;
+ await assert.rejects(h.operation.recoverHeld(),/buffer release failed/);
+ assert.equal(released,1);
+ assert.equal(h.app.unsettledRuns().length,1);
+ canRelease=true;
+ await h.operation.recoverHeld();
+ assert.equal(released,2);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ await h.operation.run(request);
+ assert.equal(h.saved.length,2);
+});
+
+test('a stale foreground replacement cannot redirect handback to a previous run',async t=>{
+ const h=await fixture(t);
+ const stale=await h.app.beginRun('old',{routeId:'earlier'});await stale.finish();
+ const foreground={...h.app,async beginRun(...args){await h.app.beginRun(...args);return stale;}};
+ let runs=0;
+ const model=await createSuperMatApp({session:h.session,foreground,Adapter:async()=>({release(){},run(){runs++;}})});
+ await assert.rejects(model.infer({cooperative:false}),/foreground run/);
+ assert.equal(runs,0);
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.equal(h.app.foreground.snapshot().activeRun,null);
+ await model.destroy();
 });

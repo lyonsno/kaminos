@@ -52,7 +52,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
         return run.modelRoute;
       },
     };
-    const settlement = createRunSettlement({ session, queue, settle, message, onFatal });
+    const settlement = createRunSettlement({ session, queue, settle, message, onFatal, signal });
     async function runModel() {
       let failure;
       try {
@@ -63,7 +63,12 @@ export function createApplicationLifetime({ session, device = session.device, fo
         if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
           throw Error('invalid foreground run handle');
         }
-        run.frames = frames;
+        // A wrapper may observe finish(), but it cannot redirect this run to
+        // earlier windows or take away the original quarantine capability.
+        run.frames ??= frames;
+        if (frames.foregroundOpportunities !== run.frames.foregroundOpportunities ||
+            frames.withForeground !== run.frames.withForeground) throw Error('different foreground run returned');
+        if (frames.finish !== run.frames.finish) run.finishWrapper = () => frames.finish();
         signal.throwIfAborted();
         return await execute(run);
       } catch (error) { failure = error; throw error; }
@@ -124,8 +129,44 @@ export function createApplicationLifetime({ session, device = session.device, fo
     releaseUpload = null;
   }
 
-  function load({ signal, routeId, runtimeOptions, jobPrefix, resident, upload, release }, progress) {
+  // Some loaders invoke a scheduled warmup between uploads. Holding a FIFO job
+  // around the loader would deadlock that warmup. Track the outer upload on
+  // the host instead; a quarantined inner run already holds the same prefix.
+  let preparing;
+  function prepare(jobPrefix, work) {
     assertOpen();
+    if (preparing || loading || loaded) throw Error('another weight set is already owned');
+    preparing = Promise.resolve().then(() => {
+      assertOpen();
+      return foreground?.retainUpload ? trackedPreparation(jobPrefix, work) : work();
+    }).finally(() => { preparing = null; });
+    return preparing;
+  }
+
+  async function trackedPreparation(jobPrefix, work) {
+    releaseUpload = foreground.retainUpload(`${jobPrefix}:${crypto.randomUUID()}`);
+    const failures = [];
+    try { return await work(); }
+    catch (error) { failures.push(error); throw error; }
+    finally {
+      try {
+        if (!held?.quarantined) await captureQueuePrefix(queue);
+        releaseUpload();
+        releaseUpload = null;
+      } catch (error) {
+        loadFailure = Object.assign(new AggregateError([...failures, error],
+          'preparation did not settle'), { gpuRouteHeld: true });
+        onFatal(loadFailure);
+        throw loadFailure;
+      }
+    }
+  }
+
+  function load({ signal, routeId, runtimeOptions, jobPrefix, resident, upload, release, transfer = false }, progress) {
+    assertOpen();
+    // A replacement is handed to the pipeline only after prefix completion and
+    // detachment. Never let it alias another upload's promise or retained weights.
+    if (preparing || (transfer && (loading || loaded))) throw Error('another weight set is already owned');
     if (loading) return loading;
     if (loaded) return Promise.resolve();
     loading = (async () => {
@@ -144,8 +185,13 @@ export function createApplicationLifetime({ session, device = session.device, fo
           assertOpen();
           releaseWeights = release;
           try {
-            await upload(route, progress, checkRoute);
+            // The adapter cannot release resources via an object it has not
+            // returned yet. Keep its partial cleanup until ownership transfers.
+            const retain = cleanup => { releaseWeights = cleanup; };
+            await upload(route, progress, { checkRoute, retain });
+            releaseWeights = release;
             await captureQueuePrefix(queue);
+            signal.throwIfAborted();
           } catch (error) {
             failure = error;
             // A failed upload can still leave commands in flight. Retain its
@@ -166,6 +212,15 @@ export function createApplicationLifetime({ session, device = session.device, fo
         if (signal.aborted) cancel();
         const result = await job.completion;
         if (failure && releaseWeights && !releaseAll) throw failure;
+        if (signal.aborted && releaseWeights && !releaseAll) {
+          // Abort can race the queue delivering a successfully fenced upload.
+          try { await releaseWeights(); releaseWeights = null; }
+          catch (error) {
+            loadFailure = Object.assign(new AggregateError([signal.reason, error], 'cancelled upload cleanup failed'), { gpuRouteHeld: true });
+            onFatal(loadFailure);
+            throw loadFailure;
+          }
+        }
         signal.throwIfAborted();
         if (result.status !== 'succeeded') throw failure ?? Object.assign(Error(result.failure?.message ?? result.status), {
           name: result.failure?.name ?? 'Error' });
@@ -184,6 +239,10 @@ export function createApplicationLifetime({ session, device = session.device, fo
             throw loadFailure;
           }
         }
+      }
+      if (transfer) {
+        releaseWeights = null;
+        loaded = false;
       }
     })().finally(() => {
       loading = null;
@@ -209,7 +268,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
   function retire(pending, release) {
     if (retirement) return retirement;
     releaseAll ??= cleanup([
-      () => Promise.allSettled([pending, flight, loading]),
+      () => Promise.allSettled([pending, flight, loading, preparing]),
       recover,
       unload,
       ...(Array.isArray(release) ? release : release ? [release] : []),
@@ -218,23 +277,27 @@ export function createApplicationLifetime({ session, device = session.device, fo
     return retirement;
   }
 
-  return { queue, assertOpen, admit, load, retire, get loading() { return loading; }, get loaded() { return loaded && !loadFailure; } };
+  return { queue, assertOpen, admit, load, prepare, retire, get loading() { return loading ?? preparing; }, get loaded() { return loaded && !loadFailure; } };
 }
 
 // The model settles inside the admitted job. The admission itself can only
 // drain outside that job. Preserve both errors even when the queue serializes one.
-function createRunSettlement({ session, queue, settle, message, onFatal }) {
+function createRunSettlement({ session, queue, settle, message, onFatal, signal }) {
   const errors = [];
   let heldError, executionError, retained, resume, pendingAdmission;
   async function hold(run) {
-    const causes = executionError ? [executionError, ...errors] : errors;
+    const causes = [...new Set([
+      ...(signal.aborted ? [signal.reason] : []),
+      ...(executionError ? [executionError] : []),
+      ...errors,
+    ])];
     heldError = Object.assign(new AggregateError(causes, message), { gpuRouteHeld: true });
     // Seal model admission and drain pending draws without acknowledging GPU
     // release. The service deliberately rejects its finish with this hold.
     if (run) retained = run;
     try { if (run) resume = await run.frames[quarantineForegroundRun]?.(heldError); }
     catch (error) {
-      if (error !== heldError && !errors.includes(error)) {
+      if (error !== heldError && !causes.includes(error)) {
         errors.push(error);
         heldError.errors.push(error);
       }
@@ -250,6 +313,7 @@ function createRunSettlement({ session, queue, settle, message, onFatal }) {
     }
     resume?.();
     resume = null;
+    if (run.finishWrapper) await run.finishWrapper();
     await run.frames.finish();
   }
 
@@ -297,5 +361,5 @@ function createRunSettlement({ session, queue, settle, message, onFatal }) {
     catch (error) { errors.push(error); await hold(); }
   }
 
-  return { finish, drain, recover, get error() { return heldError; }, get failure() { return executionError; } };
+  return { finish, drain, recover, get quarantined() { return !!resume; }, get error() { return heldError; }, get failure() { return executionError; } };
 }

@@ -64,13 +64,13 @@ async function runCpuPhase(useWorker, operationId, payload, transfer, signal) {
   return output;
 }
 
-const ADAPTER_OPTIONS = Object.freeze(['route', 'weightsUrl', 'signal', 'onProgress', 'cpuWorker', 'attention', 'gemmKernel',
+const ADAPTER_OPTIONS = Object.freeze(['route', 'weightsUrl', 'signal', 'onProgress', 'retain', 'cpuWorker', 'attention', 'gemmKernel',
   'weightLoading', 'gemmPrecision', 'activations', 'fuseNorm', 'targetDutyMs', 'profile', 'attentionKernel']);
 
 export async function createSuperMatAdapter(options = {}) {
   const unknown = Object.keys(options).filter(key => !ADAPTER_OPTIONS.includes(key));
   if (unknown.length) throw new Error(`unknown SuperMat adapter option: ${unknown.join(', ')}`);
-  const { route, weightsUrl, signal, onProgress, cpuWorker = typeof Worker !== 'undefined',
+  const { route, weightsUrl, signal, onProgress, retain, cpuWorker = typeof Worker !== 'undefined',
     attention = 'streaming', gemmKernel = 'tiled', weightLoading = 'auto', gemmPrecision = 'f32', activations = 'f32', fuseNorm = false,
     // Cooperative chunk target: ms of the GPU each duty may hold before foreground
     // frames get their turn. Lower is smoother, higher finishes sooner; a run's
@@ -85,6 +85,25 @@ export async function createSuperMatAdapter(options = {}) {
   if (!route?.runtime?.device || typeof route.loadModelResourcesFromSource !== 'function') {
     throw new Error('SuperMat adapter requires a registered kit session route');
   }
+
+  const leases = [];
+  function releaseWeights() {
+    while (leases.length) {
+      const result = leases[0].release();
+      if (result?.status === 'release-failed') {
+        const reason = result.failures?.map(row => row.message).join(', ') || result.message;
+        throw new Error(reason || 'SuperMat weight release failed', { cause: result });
+      }
+      leases.shift();
+    }
+  }
+  // Until the adapter returns, the Kit needs a way to release the weights
+  // after the submitting queue settles, including a partially loaded package.
+  retain?.(releaseWeights);
+
+  // Ops construction validates the requested features before any upload.
+  const device = route.runtime.device;
+  const ops = createSuperMatOps(device, { label: 'supermat', attention, attentionKernel, gemmKernel, gemmPrecision, activations, fuseNorm, profile });
   const base = new URL(weightsUrl, globalThis.location?.href);
   const response = await fetch(new URL('package.json', base), { cache: 'no-store', signal });
   if (!response.ok) throw new Error(`SuperMat weight package: HTTP ${response.status}`);
@@ -95,7 +114,8 @@ export async function createSuperMatAdapter(options = {}) {
   const vScale = weightPackage.constants?.vScale;
   if (!Number.isFinite(vScale)) throw new Error('SuperMat weight package lacks the source scheduler vScale');
 
-  const leases = [], tensors = {}, loadedVia = new Set();
+  const tensors = {}, loadedVia = new Set();
+  let weightLoadMs, w, identity;
   const loadStart = performance.now();
   try {
     for (const [index, row] of weightPackage.resources.entries()) {
@@ -114,24 +134,27 @@ export async function createSuperMatAdapter(options = {}) {
           sources: Object.fromEntries(Object.entries(row.chunks.files).map(([chunkId, file]) => [chunkId, new URL(file, base)])),
           signal, onProgress: report })
         : await route.loadModelResourcesFromSource({ manifest, source: new URL(row.file, base), signal, onProgress: report });
-      loadedVia.add(chunked ? 'chunks' : 'bundle');
       leases.push(lease);
+      loadedVia.add(chunked ? 'chunks' : 'bundle');
       Object.assign(tensors, lease.tensors);
     }
+    weightLoadMs = performance.now() - loadStart;
+    w = createWeightAccessor(tensors);
+    identity = Object.freeze({
+      routeId: SUPERMAT_ROUTE_ID, backend: 'webgpu-local', modelId: 'supermat.single-image',
+      revision: weightPackage.revision, weightDtype: weightPackage.dtype ?? 'f32', defaultImageSize: SUPERMAT_IMAGE_SIZE, attention, attentionKernel,
+      gemmKernel: ops.gemmKernel, gemmPrecision, activations, fuseNorm, targetDutyMs, profile, weightLoading: [...loadedVia].join('+'),
+      provenance: weightPackage.provenance,
+    });
   } catch (error) {
-    for (const lease of leases) lease.release();
+    if (retain) throw error;
+    try { releaseWeights(); }
+    catch (cleanup) {
+      throw Object.assign(new AggregateError([error, cleanup], 'SuperMat setup and cleanup failed', { cause: error }),
+        { retryCleanup: releaseWeights });
+    }
     throw error;
   }
-  const weightLoadMs = performance.now() - loadStart;
-  const w = createWeightAccessor(tensors);
-  const device = route.runtime.device;
-  const ops = createSuperMatOps(device, { label: 'supermat', attention, attentionKernel, gemmKernel, gemmPrecision, activations, fuseNorm, profile });
-  const identity = Object.freeze({
-    routeId: SUPERMAT_ROUTE_ID, backend: 'webgpu-local', modelId: 'supermat.single-image',
-    revision: weightPackage.revision, weightDtype: weightPackage.dtype ?? 'f32', defaultImageSize: SUPERMAT_IMAGE_SIZE, attention, attentionKernel,
-    gemmKernel: ops.gemmKernel, gemmPrecision, activations, fuseNorm, targetDutyMs, profile, weightLoading: [...loadedVia].join('+'),
-    provenance: weightPackage.provenance,
-  });
   let runs = 0, retiring = false, busy = false, releasing = null;
   // Retired cooperative work per (size, attention), learned from completed runs.
   const totalFlopsBySize = new Map();
@@ -254,15 +277,9 @@ export async function createSuperMatAdapter(options = {}) {
     if (busy) throw new Error('cannot release a running SuperMat adapter');
     // A partial teardown can be retried, but the model can no longer run.
     retiring = true;
-    function finish() {
-      while (leases.length) {
-        leases[0].release();
-        leases.shift();
-      }
-    }
     const pending = ops.destroy();
-    if (!pending) return finish();
-    releasing = pending.then(finish).finally(() => { releasing = null; });
+    if (!pending) return releaseWeights();
+    releasing = pending.then(releaseWeights).finally(() => { releasing = null; });
     return releasing;
   }
 

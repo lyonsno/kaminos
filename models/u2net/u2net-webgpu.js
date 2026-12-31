@@ -106,7 +106,7 @@ export async function loadU2NetPackage(baseUrl,{fetchImpl=globalThis.fetch,signa
   return {graph,weights:new Float32Array(bytes)};
 }
 
-export function createU2NetRunner({device,graph,weights}){
+export function createU2NetRunner({device,graph,weights,retain}){
   if(!device?.createBuffer)throw TypeError('GPUDevice required');
   const ops=graph.ops,inputName=graph.input.name,outputName=graph.output;
   const shapes=new Map([[inputName,graph.input.shape]]);for(const op of ops)shapes.set(op.output,op.outShape);
@@ -115,6 +115,16 @@ export function createU2NetRunner({device,graph,weights}){
   const lastUse=new Map();ops.forEach((op,i)=>readsOf(op).forEach(n=>lastUse.set(n,i)));
   lastUse.set(outputName,Infinity);
   const pool=new Map(),buffers=new Map(),owned=[];
+  let retiring=false,nextBuffer=0;
+  function dispose(){
+    retiring=true;
+    while(nextBuffer<owned.length){
+      owned[nextBuffer].destroy();
+      nextBuffer++;
+    }
+  }
+  // An application must fence even a partial upload before releasing buffers.
+  retain?.(dispose);
   const take=bytes=>{const free=pool.get(bytes);if(free?.length)return free.pop();
     const b=device.createBuffer({size:bytes,usage:U.STORAGE|U.COPY_SRC|U.COPY_DST});owned.push(b);return b;};
   buffers.set(inputName,take(elements(graph.input.shape)*4));
@@ -149,8 +159,7 @@ export function createU2NetRunner({device,graph,weights}){
     }else throw Error('unsupported U2Net op '+op.op);
     for(const name of readsOf(op))if(lastUse.get(name)===i){const b=buffers.get(name),bytes=elements(shapes.get(name))*4;
       if(!pool.has(bytes))pool.set(bytes,[]);pool.get(bytes).push(b);}
-  }); } catch(error) { for(const buffer of owned)buffer.destroy();throw error; }
-  let disposed=false;
+  }); } catch(error) { if(!retain)dispose();throw error; }
   return Object.freeze({
     planned:{buffers:owned.length,steps:steps.length},
     // input: Float32Array of 1x3x320x320 normalized pixels. Returns the first
@@ -162,7 +171,7 @@ export function createU2NetRunner({device,graph,weights}){
     // honoured between segments.
     // Without it, one submission. Same dispatches and order either way.
     async run(input,{capture=[],foreground,schedule,signal=schedule?.signal,invocationId='u2net',segmentSize=SEGMENT}={}){
-      if(disposed)throw Error('U2Net runner disposed');
+      if(retiring)throw Error('U2Net runner disposed');
       if(!(input instanceof Float32Array)||input.length!==elements(graph.input.shape))throw TypeError('1x3x320x320 F32 input required');
       if(foreground&&schedule)throw Error('use either a U2Net foreground run or application schedule');
       const serviceAtBoundary=foreground?.foregroundOpportunities?.serviceAtBoundary;
@@ -206,6 +215,6 @@ export function createU2NetRunner({device,graph,weights}){
         try{await device.queue.onSubmittedWorkDone();}finally{for(const [,staging] of reads)staging.destroy();}
       }
     },
-    dispose(){if(disposed)return;disposed=true;for(const b of owned)b.destroy();}
+    dispose
   });
 }

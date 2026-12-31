@@ -79,3 +79,20 @@ test('unsettled admission blocks retirement; failed session close retains it for
  await run.finish();await assert.rejects(app.retire(),/leases still retained/);
  await assert.rejects(app.activateFrames(),/retir/);await app.retire();assert.equal(closes,2);
 });
+
+test('a duplicate run or stale release cannot clear another upload',async()=>{
+ const f=fixture(), app=createAppGpuHost({sharedGpu:{device:f.device},host:f.host,kit:f.kit,frameOwner:()=>f.owner});
+ const old=app.retainUpload('shared');
+ await assert.rejects(app.beginRun('shared',{routeId:'model'}),/duplicate/);
+ old();
+ const current=app.retainUpload('shared');
+ old();
+ await assert.rejects(app.retire(),{gpuRouteHeld:true});
+ current();
+ const first=await app.beginRun('shared',{routeId:'model'});
+ await first.finish();
+ const next=await app.beginRun('shared',{routeId:'model'});
+ await first.finish();
+ assert.deepEqual(app.unsettledRuns(),['shared']);
+ await next.finish();await app.retire();
+});

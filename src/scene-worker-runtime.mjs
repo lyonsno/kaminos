@@ -1,3 +1,4 @@
+import {captureQueuePrefix} from '../webgpu-inference-kit/src/queue-prefix.js';
 import {createSceneRenderObjects} from './scene-render-bootstrap.mjs';
 import {createSceneRenderResources} from './scene-render-resources.mjs';
 import {createDeviceRecovery} from './scene-device-recovery.mjs';
@@ -247,7 +248,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    async retire(ctx){
     retiring=true;recovery?.dispose();
     await releaseHost();
-    if(shared&&!queueSettled){await shared.device.queue.onSubmittedWorkDone();queueSettled=true;}
+    if(shared&&!queueSettled){await captureQueuePrefix(shared.device.queue);queueSettled=true;}
     if(sceneResources){await sceneResources.retire(ctx);sceneResources=null;}
     if(volume){await volume.dispose();volume=null;}
     if(renderResources){await renderResources.retire();renderResources=null;}

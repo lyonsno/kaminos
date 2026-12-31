@@ -5,14 +5,16 @@
 // are channel slices of one buffer. Matrix products and convolutions use the
 // inference kit's tiled GEMM.
 import { createWebGpuTiledGemmShader, TILED_GEMM_PARAMS_WORDS } from '../../webgpu-inference-kit/src/tiled-gemm-kernel.js';
+import { handBufferCleanup } from './hand-resources.js';
 
 const U = globalThis.GPUBufferUsage ?? { MAP_READ: 0x1, COPY_SRC: 0x4, COPY_DST: 0x8, UNIFORM: 0x40, STORAGE: 0x80 };
 export const product = shape => shape.reduce((a, b) => a * b, 1);
 
 // tensors: model-resource lease tensors by name ({ buffer, bufferOffset, byteLength, shape }).
-export function createStaticGraph({ device, tensors, label, missing = name => `missing ${label} tensor ${name}` }) {
+export function createStaticGraph({ device, tensors, label, retain, missing = name => `missing ${label} tensor ${name}` }) {
   if (!device?.createBuffer) throw new TypeError('GPUDevice required');
   const owned = [], steps = [], named = new Map(), pipelines = new Map();
+  const dispose = handBufferCleanup(owned, retain);
   const weight = name => {
     const tensor = tensors[name];
     if (!tensor) throw new Error(missing(name));
@@ -119,7 +121,7 @@ export function createStaticGraph({ device, tensors, label, missing = name => `m
       encoder.copyBufferToBuffer(view.buffer, view.offset * 4, staging, 0, bytes);
       return staging;
     },
-    dispose() { for (const b of owned) b.destroy(); },
+    dispose,
   };
 }
 

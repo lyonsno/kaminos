@@ -17,8 +17,8 @@ const RELU = Object.freeze({ expression: 'max(value,0.0)' });
 const HARDTANH_0_4 = Object.freeze({ expression: 'clamp(value,0.0,4.0)' });
 
 // tensors: model-resource lease tensors by name ({ buffer, bufferOffset, byteLength, shape, dtype }).
-export function createMobReconNetwork({ device, tensors, label = 'mobrecon' }) {
-  const graph = createStaticGraph({ device, tensors, label, missing: key => `missing MobRecon tensor ${key}` });
+export function createMobReconNetwork({ device, tensors, label = 'mobrecon', retain }) {
+  const graph = createStaticGraph({ device, tensors, label, retain, missing: key => `missing MobRecon tensor ${key}` });
   const { weight, weightResource, alloc, slice, name, whole, dummy, uniform, record, grid1, named, steps } = graph;
   const kernel = (kind, values, resources, threads, tag) => {
     const words = KERNEL_PARAMS[kind].map(field => values[field] ?? 0);
@@ -249,9 +249,8 @@ export function createMobReconNetwork({ device, tensors, label = 'mobrecon' }) {
       return { mesh: got.mesh.data, uv: got.uv.data, captures };
     },
     dispose() {
-      if (disposed) return;
       disposed = true;
-      graph.dispose();
+      return graph.dispose();
     },
   });
 }

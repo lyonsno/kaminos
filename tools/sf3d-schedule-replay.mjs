@@ -152,28 +152,77 @@ function backboneTiming(raw, {probe, warm}) {
       expectedSchedulingMode: 'cooperative', expectedCompletionPolicy: 'strict-prefix', expectedGpuDutyCount: n});
     assert.ok(check.ok, check.errors.join(', '));
   }
-  const {stageDuties: duties, queueFences, browserYields, linearRowsPerDuty} = coop.adapterTelemetry;
-  assert.ok(duties.length === n && (!summary.backboneSchedule || linearRowsPerDuty === summary.backboneSchedule.linearRowsPerDuty),
+  const {stageDuties, linearRowsPerDuty} = coop.adapterTelemetry;
+  assert.ok(stageDuties.length === n && (!summary.backboneSchedule || linearRowsPerDuty === summary.backboneSchedule.linearRowsPerDuty),
     'incomplete or incompatible backbone clocks');
-  for (const [i, d] of duties.entries()) {
-    const f = queueFences[i], y = browserYields[i];
-    assert.ok(d.dutyId && [d, f, y].every(e => e.dutyIndex === i && e.dutyId === d.dutyId) &&
-      ordered([duties[i - 1]?.dutyCompletedAtMs ?? coop.startedAtMs, d.dutyStartedAtMs, d.encodeStartedAtMs,
-        d.encodeCompletedAtMs, f.startedAtMs, f.completedAtMs, y.startedAtMs, y.completedAtMs,
-        d.dutyCompletedAtMs, coop.endedAtMs]), 'invalid duty timeline ' + i);
-  }
   // Earlier captures can still establish service waits. Invocation names,
   // similar intervals and a shared outer identity cannot bind a duty to a run.
   const binding = timing?.backboneClock;
-  if (binding == null) return {clockBinding: 'unbound'};
+  if (binding == null) return {clockBinding: 'unbound', coop};
   assert.ok(binding.source === 'producer.run' && binding.runId === id.runId && binding.clock === id.clock &&
     binding.timeOrigin === id.timeOrigin && ['routeId', 'invocationId', 'startedAtMs', 'endedAtMs'].every(k =>
       binding[k] === coop[k]) && ordered([0, binding.connectedAtMs, warm.end ?? warm.frames.at(-1),
       binding.callStartedAtMs, id.startedAtMs, id.finishedAtMs, binding.callFinishedAtMs]) &&
     binding.callFinishedAtMs - binding.callStartedAtMs === summary.wallMs &&
     (!clock || clock.connectedAtMs === binding.connectedAtMs), 'conflicting backbone capture clock');
-  if (!clock) return {clockBinding: 'unbound'};
-  return {clockBinding: binding.source, coop};
+  return {clockBinding: clock ? binding.source : 'unbound', coop};
+}
+
+function checkDutyTimings(coop, identity) {
+  const {stageDuties: duties, queueFences, browserYields} = coop.adapterTelemetry;
+  const boundary = coop.boundaries?.[0], last = coop.lastTrustworthyBoundary;
+  const histories = [boundary, boundary?.planner, last, last?.planner]
+    .map(source => source?.ranges).filter(rows => rows !== undefined);
+  if (boundary || last) assert.ok(coop.boundaries?.length === 1 && boundary?.phaseId === backbone &&
+    boundary.kind === 'gpu-command' && (!last || last.boundaryId === boundary.boundaryId) &&
+    histories.every(rows => Array.isArray(rows) && rows.length === duties.length), 'incompatible backbone range history');
+  const {runId, routeId, clock, timeOrigin} = identity;
+  const expected = Object.entries({runId, routeId, clock, timeOrigin, invocationId: coop.invocationId,
+    timingAuthority: 'queue-work-done'});
+  for (const [i, d] of duties.entries()) {
+    const f = queueFences[i], y = browserYields[i];
+    assert.ok(d?.dutyId && [d, f, y].every(e => e?.dutyIndex === i && e.dutyId === d.dutyId) &&
+      ordered([duties[i - 1]?.dutyCompletedAtMs ?? coop.startedAtMs, d.dutyStartedAtMs, d.encodeStartedAtMs,
+        d.encodeCompletedAtMs, f.startedAtMs, f.completedAtMs, y.startedAtMs, y.completedAtMs,
+        d.dutyCompletedAtMs, coop.endedAtMs]), 'invalid duty timeline ' + i);
+    const check = (row, key, value) => {
+      if (Object.hasOwn(row, key)) assert.equal(row[key], value, 'inconsistent ' + key + ' at duty ' + i);
+    };
+    const wait = f.completedAtMs - f.startedAtMs;
+    check(f, 'queueWaitMs', wait);
+    check(y, 'elapsedMs', y.completedAtMs - y.startedAtMs);
+    check(d, 'encodeMs', d.encodeCompletedAtMs - d.encodeStartedAtMs);
+    check(d, 'dutyMs', d.dutyCompletedAtMs - d.dutyStartedAtMs);
+    // The current producer leaves all three submit fields null.
+    if (d.submitStartedAtMs != null || d.submitCompletedAtMs != null || d.submitMs != null) {
+      assert.ok(ordered([d.encodeCompletedAtMs, d.submitStartedAtMs, d.submitCompletedAtMs, f.startedAtMs]),
+        'invalid submit interval at duty ' + i);
+      check(d, 'submitMs', d.submitCompletedAtMs - d.submitStartedAtMs);
+    }
+    const ranges = histories.map(rows => rows[i]);
+    let duration;
+    for (const r of ranges) {
+      assert.ok(r?.rangeIndex === i && r.rangeId === ranges[0].rangeId, 'inconsistent range at duty ' + i);
+      if (!Object.hasOwn(r, 'observedDurationMs')) continue;
+      // The Kit starts before submit and finishes after the fence, before
+      // yielding. Its range duration may legitimately exceed queueWaitMs.
+      const ms = r.observedDurationMs;
+      assert.ok(ordered([wait, ms, y.startedAtMs - d.encodeCompletedAtMs]) &&
+        (duration === undefined || ms === duration), 'inconsistent observedDurationMs at duty ' + i);
+      duration = ms;
+    }
+    const checkSource = row => {
+      for (const [key, value] of expected) check(row, key, value);
+      if (Object.hasOwn(row, 'queueCompletionAuthority')) {
+        assert.ok(['immediate-prefix-fence', 'per-gpu-duty-prefix-fence'].includes(row.queueCompletionAuthority),
+          'inconsistent queueCompletionAuthority at duty ' + i);
+      }
+    };
+    for (const row of [d, f, y, ...ranges]) {
+      checkSource(row);
+      if (row.metadata) checkSource(row.metadata);
+    }
+  }
 }
 
 // Sweep the two ordered streams. Service IDs advance on demand only, so their
@@ -221,7 +270,6 @@ export function replaySf3dSchedule(raw, arm) {
     schedule.fences === duties && schedule.yields === duties &&
     Number.isSafeInteger(schedule.linearRowsPerDuty) && schedule.linearRowsPerDuty > 0, 'inconsistent strict-prefix schedule');
   const {clockBinding, coop} = backboneTiming(raw, arm);
-  const waitOverlap = coop ? joinBackbone(coop, model) : null;
   const waits = frames.map(f => f.startedAtMs - f.requestedAtMs);
   const services = frames.map(f => f.settledAtMs - f.startedAtMs);
   const between = frames.slice(1).map((f, i) => f.requestedAtMs - frames[i].settledAtMs);
@@ -230,7 +278,7 @@ export function replaySf3dSchedule(raw, arm) {
   const index = gaps.reduce((best, gap, i) => gap > gaps[best] ? i : best, 0);
   const previous = rows[index], next = rows[index + 1], f = next.frame;
   const inside = arrivals.filter(t => t > previous.returned && t < next.returned);
-  return {
+  const result = {
     identity: s.identity, wallMs: s.wallMs,
     preClick: {...cadence(arm.warm.frames), ordinaryCompletedBefore: arm.fire.ordinary.completedFrames,
       ordinaryCompletedAfter: arm.warm.counter},
@@ -242,7 +290,7 @@ export function replaySf3dSchedule(raw, arm) {
       betweenRequests: sum(between), requestToStart: sum(waits), service: sum(services),
       afterLast: s.identity.finishedAtMs - frames.at(-1).settledAtMs},
     submitGaps: distribution(gaps),
-    backbone: {duties, schedule: schedule ?? null, submissions: model.length, clockBinding, waitOverlap,
+    backbone: {duties, schedule: schedule ?? null, submissions: model.length, clockBinding, waitOverlap: null,
       requestToStartMs: sum(model.map(({frame}) => frame.startedAtMs - frame.requestedAtMs)),
       submitGaps: distribution(model.slice(1).map((r, i) => r.returned - model[i].returned))},
     worstGap: {from: previous.frame.requestId, to: f.requestId, phase: f.boundary.phase,
@@ -251,8 +299,24 @@ export function replaySf3dSchedule(raw, arm) {
       requestToStartMs: waits[index + 1], startToReturnMs: next.returned - f.startedAtMs,
       requestToSettlementMs: f.settledAtMs - f.requestedAtMs, callbacksInside: inside.length,
       callbacksStrictlyWaiting: inside.filter(t => t > f.requestedAtMs && t < f.startedAtMs).length,
-      waitOverlap: next.waitOverlap},
+      waitOverlap: null},
   };
+  // A rejected producer timeline cannot erase independent service evidence
+  // or expose a partially accumulated join as a successful schedule.
+  try {
+    if (coop) checkDutyTimings(coop, s.identity);
+    if (clockBinding === 'producer.run') {
+      result.backbone.waitOverlap = joinBackbone(coop, model);
+      result.worstGap.waitOverlap = next.waitOverlap;
+    }
+  } catch (error) {
+    if (error instanceof assert.AssertionError) {
+      result.backbone.clockBinding = 'rejected';
+      error.serviceOnly = result;
+    }
+    throw error;
+  }
+  return result;
 }
 
 // Keep the source verdict intact. Even a failed comparison may have usable
@@ -293,6 +357,7 @@ if (import.meta.main) {
     report.phase = 'replayed';
   } catch (error) {
     report.error = error.message;
+    if (error.serviceOnly) report.serviceOnly = error.serviceOnly;
     process.exitCode = 1;
   }
   writeFileSync(output, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});

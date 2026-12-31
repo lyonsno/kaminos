@@ -63,8 +63,9 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     if (loading) return loading;
     if (loaded) return Promise.resolve();
     loading = Promise.resolve().then(async () => {
+      assertOpen();
       pipeline ??= new Pipeline(device, pipelineOptions);
-      try { await pipeline.load(progress, { runWarmup }); assertOpen(); loaded = true; }
+      try { await runner.prepareWeights(() => pipeline.load(progress, { runWarmup })); assertOpen(); loaded = true; }
       catch (error) {
         if (error?.gpuRouteHeld) throw error;
         // A failed load cannot leave a half-built instance for a retry to overwrite.
