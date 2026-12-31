@@ -18,7 +18,7 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
   // Expiry applies to the old observation before a fresh sample can replace
   // its timestamp or inherit its obstruction state.
   let expired=false;
-  for(const [id,track]of tracks)if(time-track.time>memorySeconds){tracks.delete(id);expired=true;if(commitment===id)commitmentExpired=true;}
+  for(const [id,track]of tracks)if(time>=track.time+memorySeconds){tracks.delete(id);expired=true;if(commitment===id)commitmentExpired=true;}
   for(const [id,track]of tracks)if(!ids.has(id))track.continuous=false;
   for(const peer of observed){
    const prior=tracks.get(peer.id),elapsed=prior?time-prior.time:0;

@@ -139,11 +139,12 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
 
  function modify({bones,group,time,observationTime=time,placement}){
   if(!enabled){reticle.visible=false;return;}
+  if(!Number.isFinite(time))throw Error('Attention pose time must be finite');
   if(!Number.isFinite(observationTime)||lastObservationTime!==null&&observationTime<lastObservationTime)throw Error('Attention observationTime must be finite and monotone');
   const observationDt=lastObservationTime===null?0:observationTime-lastObservationTime;lastObservationTime=observationTime;
   // Watch age belongs to the shared physical snapshot, not the pose clock.
   // Check it before any newly visible source can gain engagement drive.
-  if(engagementWatch&&observationTime>engagementWatch.expiresAt){engagementId=null;engagementWatch=null;}
+  if(engagementWatch&&observationTime>=engagementWatch.expiresAt){engagementId=null;engagementWatch=null;}
   const dt=lastTime===null?0:Math.max(0,time-lastTime);lastTime=time;
   try{
    // Playback updates world matrices before calling the modifier.
@@ -219,14 +220,16 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     const observed=perceivedNow&&plain.visible;
     const peer=source.kind==='creature';
     const priorTrack=m.track;
-    const trackExpired=priorTrack&&observationTime-priorTrack.time>o.pursuitMemorySeconds;
+    const trackExpired=priorTrack&&observationTime>=priorTrack.time+o.pursuitMemorySeconds;
     const edited=peer&&observed&&source.motionGap;
-    // An actual visible edit is stationary evidence at a new place. Re-anchor
-    // an existing look without dropping its strength or inventing a sprint.
-    // Keep familiarity, but never carry the old projected velocity through it.
-    if(edited&&focus?.id===source.id&&observationTime<focus.expiresAt){
+    // An edit, missed step, or sight break invalidates the old derivative.
+    // Correct a currently perceived bearing without renewing its deadline or
+    // inventing a sprint. A new salient observation may earn a fresh look below.
+    const discontinuous=peer&&observed&&(source.motionGap||trackExpired||priorTrack?.continuous===false);
+    if(discontinuous&&focus?.id===source.id&&observationTime<focus.expiresAt){
      const state=policy.snapshot();
      state.current.point=[...source.point];delete state.current.velocity;
+     state.current.memorySeconds=Math.min(o.memorySeconds,focus.expiresAt-observationTime);
      state.current.lastObservedAt=observationTime;state.lastTime=observationTime;
      policy.restore(state);focus=policy.read().focus;
     }
@@ -267,7 +270,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
      if(visualEvent?.triggered&&active){}
      else if(lit||(m.everSeen&&!m.seen&&m.litUnseen)){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance);m.cause=names.lit;m.litUnseen=false;m.inspected=false;}
      else if(changed||(m.everSeen&&!m.seen&&m.changedUnseen)){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance);m.cause=names.changed;m.changedUnseen=false;m.inspected=false;}
-     else if(!visual&&m.everSeen&&(moved>o.moveDistance&&(sourceDt===0||moved/Math.max(sourceDt,1e-6)>o.moveSpeed)||(!m.seen&&m.movedUnseen))){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance*(edited?1:Math.min(2,.5+(sourceDt>0?moved/sourceDt:0))));m.eventAt=time;m.cause=edited?'observed position changed':'moved';m.movedUnseen=false;}
+     else if(!visual&&m.everSeen&&(moved>o.moveDistance&&(sourceDt===0||moved/Math.max(sourceDt,1e-6)>o.moveSpeed)||(!m.seen&&m.movedUnseen))){m.familiarity*=.4;m.impulse=Math.max(m.impulse,significance);m.urgency=Math.max(m.urgency??0,significance*Math.min(2,.5+(sourceDt>0?moved/sourceDt:0)));m.eventAt=time;m.cause='moved';m.movedUnseen=false;}
      else if(!m.seen&&!m.inspected&&m.eventAt!==time&&!source.transient){m.impulse=Math.max(m.impulse,significance*(1-m.familiarity));m.cause=m.forgotten?names.again:m.started?'back to it':'first sight';}
      m.everSeen=true;
     }else{if(m.everSeen&&moved>o.moveDistance)m.movedUnseen=true;if(lit)m.litUnseen=true;if(changed&&active)m.changedUnseen=true;}
@@ -494,7 +497,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
   return read();
  }
  function setEngagement(id,watch=null){
-  if(watch!==null&&(watch.id!==id||!Number.isFinite(watch.observedAt)||!Number.isFinite(watch.expiresAt)||watch.expiresAt<watch.observedAt))throw Error('Encounter watch requires matching identity and finite observation lifetime');
+  if(watch!==null&&(typeof id!=='string'||!id||typeof watch!=='object'||watch.id!==id||!Number.isFinite(watch.observedAt)||!Number.isFinite(watch.expiresAt)||watch.expiresAt<watch.observedAt))throw Error('Encounter watch requires matching identity and finite observation lifetime');
   engagementId=id;engagementWatch=watch?{id,observedAt:watch.observedAt,expiresAt:watch.expiresAt}:null;
  }
  return Object.freeze({modify,sense,read,withdrawPeers,resumeObservations,motionSeconds,positionReticle,setEngagement,setEnabled,setProfile,reticle,dispose});

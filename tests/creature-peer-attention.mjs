@@ -31,7 +31,7 @@ function step(time){
  scene.updateMatrixWorld(true);attention.modify({bones,group,time,placement});
  const a=attention.read();
  const intent=engagement.update({time,position:[0,0,-1.8],route:{velocity:[0,-1],radius:.25},observed:a.perceived,focus:a.focus});
- attention.setEngagement(intent.watch?.id??null);return {attention:a,intent};
+ attention.setEngagement(intent.watch?.id??null,intent.watch);return {attention:a,intent};
 }
 let state=step(0);
 assert.equal(state.attention.perceived[0]?.kind,'creature','Actual perception must carry the observed peer type into encounter engagement');
@@ -66,7 +66,7 @@ function history(hiddenX,{clear=false,stationary=false}={}){
   for(const [name,matrix]of base)matrix.decompose(bones.get(name).position,bones.get(name).quaternion,bones.get(name).scale);
   scene.updateMatrixWorld(true);attention.modify({bones,group,time,placement});const a=attention.read();
   const intent=engagement.update({time,position:[0,0,-1.8],route:{velocity:[0,-1],radius:.25},observed:a.perceived,focus:a.focus});
-  attention.setEngagement(intent.watch?.id??null);return {attention:a,intent};
+  attention.setEngagement(intent.watch?.id??null,intent.watch);return {attention:a,intent};
  }
  let state;
  if(stationary){

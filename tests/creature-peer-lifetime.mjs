@@ -19,11 +19,12 @@ function fixture({feedback=true}={}){
  let point=[0,.5,-2.8],visible=true,motionGap=false;
  const attention=createCreatureAttention({THREE,rigFrame:{bones:names.map((name,i)=>({name,parent:parents[i],restMatrix:at(points[i])}))},profile:{forward:[0,1,0],up:[0,0,1]},interests:()=>creatureInterests({selfId:'amber',peers:[{id:'ochre',point,radius:.25,sensed:visible}]}).map(p=>({...p,motionGap})),options:{idleScan:false}});
  const engagement=createEngagement();
- function step(time,{observationTime=time,next=point,sensed=true,gap=false,clear=false}={}){
+ function step(time,{observationTime=time,next=point,sensed=true,gap=false,clear=false,attentionOnly=false}={}){
   point=next;visible=sensed;motionGap=gap;
   if(clear)attention.setEngagement(null);
   for(const [name,matrix]of base)matrix.decompose(bones.get(name).position,bones.get(name).quaternion,bones.get(name).scale);
   scene.updateMatrixWorld(true);attention.modify({bones,group,time,observationTime,placement});const a=attention.read();
+  if(attentionOnly)return {attention:a};
   const intent=engagement.update({time,position:[0,0,-1.8],route:{time:observationTime,velocity:[0,-1],radius:.25},observed:a.perceived,focus:a.focus});
   if(feedback)attention.setEngagement(intent.watch?.id??null,intent.watch);
   return {attention:a,intent};
@@ -127,4 +128,59 @@ test('A gap-marked return cannot re-anchor an already expired familiar look',()=
  state=f.step(10.01,{observationTime:14,next:[.8,.5,-2.8],gap:true});
  assert.equal(state.attention.focus,null,'Expiry wins over re-anchoring a familiar peer after missed physical time');
  assert.equal(state.intent.watch,null);f.dispose();
+});
+test('The exact 30Hz watch deadline expires before returning perception is scored',()=>{
+ function history(clear=false){
+  const f=fixture();let state;
+  for(let i=0;i<=224;i++)state=f.step(i/30);
+  for(let i=1;i<=23;i++)f.step((224+i)/30,{sensed:false});
+  const result=[];
+  for(let i=24;i<=40;i++){
+   state=f.step((224+i)/30,{next:[.8,.5,-2.8],clear:clear&&i===24});
+   if(i===24||i===40)result.push(state);
+  }
+  for(let i=41;i<=52;i++)f.step((224+i)/30,{sensed:false});
+  for(const [i,x]of [[53,.45],[54,.4]])result.push(f.step((224+i)/30,{next:[x,.5,-1.59]}));
+  f.dispose();return result;
+ }
+ const normal=history(),control=history(true);
+ assert.equal(normal[0].attention.focus,null,'The exact added deadline must agree with encounter expiry');
+ assert.deepEqual(normal.map(comparison),control.map(comparison));
+ assert.equal(normal.at(-1).intent.speedScale,1);
+});
+function familiarPursuit(f){
+ let state;for(let i=0;i<=700;i++)state=f.step(i/64,{next:[.1*Math.sin(i/80),.5,-2.8]});
+ assert.ok(state.attention.familiarity['creature:ochre']>.85);
+ return state;
+}
+test('Repeated missed-step corrections cannot renew a familiar pursuit deadline',()=>{
+ const f=fixture(),before=familiarPursuit(f),deadline=before.attention.focus.expiresAt;
+ let state=f.step(700/64+1,{next:[.8,.5,-2.8],gap:true});
+ assert.equal(state.intent.watch,null);
+ assert.deepEqual(state.attention.focus?.point,[.8,.5,-2.8]);
+ assert.ok(state.attention.focus.expiresAt<=deadline,'Correcting the current bearing cannot restart its old pursuit lifetime');
+ state=f.step(700/64+2,{next:[.8,.5,-2.8],gap:true});
+ assert.equal(state.attention.focus,null,'A second missed interval cannot keep the familiar stationary peer alive');f.dispose();
+});
+test('Ordinary sight-break reacquisition replaces a phantom trajectory without renewing it',()=>{
+ const f=fixture({feedback:false}),before=familiarPursuit(f),deadline=before.attention.focus.expiresAt;
+ f.step(701/64,{sensed:false});
+ const actual=[-.5,.5,-2.5];let state=f.step(702/64,{next:actual});
+ assert.deepEqual(state.attention.perceived[0].point,actual);
+ assert.deepEqual(state.attention.focus?.point,actual,'A fresh perceived point must replace pre-loss extrapolation even without motionGap');
+ assert.ok(state.attention.focus.expiresAt<=deadline);
+ state=f.step(703/64,{sensed:false});assert.deepEqual(state.attention.focus?.point,actual);
+ f.dispose();
+});
+test('Invalid pose time is rejected before either attention clock advances',()=>{
+ const f=fixture({feedback:false});f.step(0);const before=f.attention.read();
+ assert.throws(()=>f.step(NaN,{observationTime:1,attentionOnly:true}),/time.*finite/i);
+ assert.deepEqual(f.attention.read(),before);
+ assert.doesNotThrow(()=>f.step(.1));
+ assert.ok(Number.isFinite(f.attention.read().weight));f.dispose();
+});
+test('A dated watch requires a nonempty string identity before replacing valid feedback',()=>{
+ const f=fixture();for(let i=0;i<=640;i++)f.step(i/64);
+ for(const id of [null,undefined,'',3])assert.throws(()=>f.attention.setEngagement(id,{id,observedAt:10,expiresAt:11}),/matching identity/);
+ const state=f.step(10.1,{next:[.1,.5,-2.8]});assert.equal(state.attention.focus.id,'creature:ochre');f.dispose();
 });

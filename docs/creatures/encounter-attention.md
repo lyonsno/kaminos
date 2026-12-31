@@ -57,7 +57,9 @@ An update returns:
   Both observedAt and expiresAt are physical observation seconds. The head
   validates that lifetime before scoring its next fresh sighting, rather than
   waiting for the following engagement update to clear an old ID. Prediction
-  does not renew observedAt. A creature ID alone cannot supply encounter drive;
+  does not renew observedAt. Expiry is inclusive at `time >= expiresAt` in both
+  consumers, using the same added deadline rather than subtracting ages.
+  A dated watch requires a nonempty string id. A creature ID alone cannot supply encounter drive;
   the legacy one-argument prop-interest call retains its existing behavior.
 - `prediction`: observed relative-motion estimate, closest approach, time to
   enter the combined body/clearance envelope and whether velocity is known.
@@ -93,7 +95,10 @@ hidden transform changes cannot prime a faster look on reacquisition. The
 walker's `motionGap` marks a missed physical interval or an authored edit.
 When actually perceived, it invalidates the old velocity and watch. An existing
 look is re-anchored at the new stationary point while retaining its strength,
-familiarity and unrelated focus. Relocation does not create a movement impulse.
+familiarity and unrelated focus. Re-anchoring preserves the old deadline and
+caps the remaining memory at ordinary stationary memory; it cannot grant a new
+pursuit interval. Brief sight loss without `motionGap` also invalidates the old
+derivative and corrects an existing bearing at reacquisition. Relocation does not create a movement impulse.
 A new current point replaces the old projected one, even for a familiar peer.
 Unseen edits do not acquire this authority. Ordinary pursuit still remembers
 brief, valid losses of sight; its lifetime ages on observationTime as well.
@@ -102,7 +107,11 @@ On leaving a preview with a different time basis, the walking owner calls
 explicit boundary drops preview focus, pose aim, peer tracks and watch feedback
 and permits a new observation-time origin, while retaining learned familiarity.
 It is not a physical observation or a silent rewind. Without the boundary,
-observationTime must remain finite and monotone.
+observationTime must remain finite and monotone. Pose time must also be finite;
+invalid arguments are rejected before advancing either attention clock.
+The movement owner keeps preview observation time separate from the physical
+room. Any `seek` that presents a preview pose must finish before resetting the
+live observation basis, so it cannot reseed that basis with preview time.
 Existing startle/caution/interruption retains priority; `hold` from those older
 responses keeps its existing meaning in that older consumer. These priority
 responses retain their legacy shapes without social `speedScale` or
