@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {turnObjectSettings} from '../src/authoring-image-generation-ui.mjs';
-import {generationImageView,generationComparisonView} from '../src/authoring-generate-layout.mjs';
+import {generationImageView,generationComparisonView,shownRotation} from '../src/authoring-generate-layout.mjs';
 import {KLEIN_ROTATE_PROMPT,kleinRotateViews} from '../src/authoring-image-models.mjs';
 
 const before={level:'2-bit',aspect:'landscape',reference:false,prompt:'a bronze lantern'};
@@ -30,4 +30,12 @@ test('a turned grid is shown raw with the facing asked for in each cell, even wh
 });
 test('an ordinary image still shows its cut-out',()=>{
   assert.equal(generationImageView({selected:grid,preparedSource:'/grid-cutout.png',showSegmented:true}).source,'/grid-cutout.png');
+});
+test('a turned grid is recognized with or without an image history',()=>{
+  const made={...grid,provenance:{rotation}};
+  assert.equal(shownRotation({selected:made}),rotation,'a page without history');
+  assert.equal(shownRotation({selected:grid,viewed:made}),rotation,'a selection that does not carry its provenance');
+  assert.equal(shownRotation({selected:made,viewed:{source:'/other.png',provenance:{}}}),rotation,'history still on another image');
+  assert.equal(shownRotation({selected:grid,viewed:{source:'/other.png',provenance:{rotation}}}),null);
+  assert.equal(shownRotation({selected:null,viewed:made}),null);
 });

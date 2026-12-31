@@ -1,6 +1,6 @@
 // kaminos-test: node
 import test from 'node:test';import assert from 'node:assert/strict';
-import {validateRotateRun} from '../tools/klein-rotate-witness.mjs';
+import {validateRotateRun,validateRotatePanel} from '../tools/klein-rotate-witness.mjs';
 const lora={sha256:'72de'},manifests={rotate:{source:{repo:'k',lora}},standard:{source:{repo:'k'}}},reference={sha256:'orb'};
 const DIR={rotate:'/klein-rotate-weights/dit-rotate',standard:'/klein-weights/dit'};
 const run=(transformer,change={})=>({request:{transformer,prompt:'p',seed:1,size:512},output:{width:512,height:512,distinctRgb:900},transformerFiles:[`${DIR[transformer]}/manifest.json`,`${DIR[transformer]}/globals.bin`],
@@ -24,4 +24,15 @@ test('compressed ordinary bundles count as read weights',()=>{
   // The installed ordinary package is served as .bin.gz, the rotation pack as .bin.
   check(run('standard',{transformerFiles:['/klein-weights/dit/manifest.json','/klein-weights/dit/globals.bin.gz']}),'rotate');
   assert.throws(()=>check(run('standard',{transformerFiles:['/klein-weights/dit/manifest.json']}),'rotate'),/weight files/);
+});
+test('a turn made in the panel must be shown raw beside its input under the four facings asked for',()=>{
+  const label='Four generated views, as generated. Asked for: front-right, right, back-right, back (left to right, top to bottom)';
+  const run={entry:{source:'/grid.png'},panel:{comparing:true,input:'/orb.png',shown:'/grid.png',label}};
+  const check=panel=>validateRotatePanel({...run,panel:{...run.panel,...panel}},{input:'/orb.png'});
+  check({});
+  assert.throws(()=>check({comparing:false}),/side by side/);
+  assert.throws(()=>check({shown:'/grid-cutout.png'}),/raw grid/);
+  assert.throws(()=>check({input:'/other.png'}),/made from/);
+  assert.throws(()=>check({label:'Original images'}),/facings/);
+  assert.throws(()=>check({label:label.replace(', back (',' (')}),/facings/);
 });

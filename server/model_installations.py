@@ -103,9 +103,10 @@ def _image_package(root, family, rotate=False):
         # The adapted and ordinary FLUX.2 transformers share their schema, names and sizes.
         source = dit.get('source')
         adapter = source.get('lora') if isinstance(source, dict) else None
-        if rotate and not (isinstance(adapter, dict) and adapter.get('sha256')):
+        digest = adapter.get('sha256') if isinstance(adapter, dict) else None
+        if rotate and not (isinstance(digest, str) and digest):
             raise ValueError(f'{part}/manifest.json records no adapter, so these are not the rotation weights')
-        if family == 'flux2' and not rotate and adapter:
+        if family == 'flux2' and not rotate and adapter is not None:
             raise ValueError(f'{part}/manifest.json records an adapter, so these are not the ordinary weights')
 
     if rotate:

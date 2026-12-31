@@ -6,12 +6,15 @@ import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
 
 import {imageModel,KLEIN_TRANSFORMERS,kleinRotateViews} from './authoring-image-models.mjs';
 export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,KLEIN_TRANSFORMERS,authoringImageWeightRoot,kleinRotateViews} from './authoring-image-models.mjs';
+// Weights this server already holds on disk are not copied into the browser's cache. Decided per address: the local
+// rotation transformer can run beside a hosted encoder and decoder.
+const cachesWeights=url=>!/^\/klein(-rotate)?-weights\//.test(url);
 export async function createAuthoringImagePipeline(device,urls,model='flux2'){
   imageModel(model);
   if(model==='flux3'){
     const {Flux3Pipeline}=await import('../models/flux3-klein/flux3-pipeline.js');return new Flux3Pipeline(device,{...urls,cacheWeights:false});
   }
-  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,cacheWeights:!urls.textEncoderUrl.startsWith('/klein-weights/')});
+  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,cacheWeights:cachesWeights(urls.textEncoderUrl),cacheTransformer:cachesWeights(urls.transformerUrl)});
 }
 // The sizes klein's own demo offers and its README times.
 export const KLEIN_IMAGE_SIZES=[256,384,512,768,1024];
@@ -190,9 +193,9 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
   // without an error. Only the adapter record in the manifest tells them apart.
   function admitTransformer(resource,transformerUrl,transformer){
     if(resource.model==='flux2'){
-      const adapted=!!resource.pipeline.ditManifest?.source?.lora;
-      if(transformer==='rotate'&&!adapted)throw Error(`${transformerUrl} is not the rotation transformer: its manifest records no adapter`);
-      if(transformer!=='rotate'&&adapted)throw Error(`${transformerUrl} is an adapted transformer, not the ordinary FLUX.2 Klein weights`);
+      const adapter=resource.pipeline.ditManifest?.source?.lora??null,named=typeof adapter?.sha256==='string'&&!!adapter.sha256;
+      if(transformer==='rotate'&&!named)throw Error(`${transformerUrl} is not the rotation transformer: its manifest records no adapter`);
+      if(transformer!=='rotate'&&adapter!==null)throw Error(`${transformerUrl} is an adapted transformer, not the ordinary FLUX.2 Klein weights`);
     }
     resource.transformerUrl=transformerUrl;
   }
@@ -314,7 +317,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.transformerUrl=null;
           set({stage:'Loading weights',percent:null,progress:`Loading the ${transformerName} transformer…`});
           await loaded.pipeline.loadTransformer(transformerUrl,(part,name,{loadedBytes,totalBytes})=>{
-            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${transformerName} transformer`});},loaded.app?{runWarmup:work=>runWarmup(loaded,work)}:undefined);
+            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${transformerName} transformer`});},{cacheWeights:cachesWeights(transformerUrl),...(loaded.app?{runWarmup:work=>runWarmup(loaded,work)}:{})});
           admitTransformer(loaded,transformerUrl,transformer);
           if(abort.signal.aborted)throw abort.signal.reason;
         }

@@ -7,7 +7,7 @@ import {createAuthoringImagePipeline} from '../src/authoring-image-generation.mj
 
 const payload=Uint8Array.of(7,8,9,10),bundle={file:'weight.bin',bytes:4,sha256:'fixture-digest'};
 const urls={textEncoderUrl:'https://weights.test/te',transformerUrl:'https://weights.test/dit',vaeUrl:'https://weights.test/vae'};
-function fixture({cacheWeights,entry=bundle,cached=null,body=payload,gzipMissing=false}={}){
+function fixture({cacheWeights,cacheTransformer,entry=bundle,cached=null,body=payload,gzipMissing=false}={}){
  const requests=[],cacheCalls=[],received=[],stored=new Map();
  const originalFetch=globalThis.fetch,originalCaches=globalThis.caches;
  globalThis.caches={open:async()=>{cacheCalls.push('open');return {
@@ -18,7 +18,7 @@ function fixture({cacheWeights,entry=bundle,cached=null,body=payload,gzipMissing
  globalThis.fetch=async(url,init)=>{requests.push({url,init});if(url.endsWith('manifest.json'))return Response.json({config:{},bundles:{w:entry}});
  if(url.endsWith('.gz'))return gzipMissing?new Response(null,{status:404}):new Response(gzipSync(body));
  if(init?.headers?.Range)return new Response(payload,{status:206});return new Response(body);};
- const p=new KleinPipeline({queue:{},limits:{}},{...urls,...(cacheWeights===undefined?{}:{cacheWeights})});
+ const p=new KleinPipeline({queue:{},limits:{}},{...urls,...(cacheWeights===undefined?{}:{cacheWeights}),...(cacheTransformer===undefined?{}:{cacheTransformer})});
  p.sched.flush=async()=>{};p.precompile=async()=>{};
  const model=()=>({weightsResident:false,unloadWeights(){this.weightsResident=false;},destroy(){},async loadBundles(fetchBundle,onBytes){const b=await fetchBundle(entry.file,entry);received.push(new Uint8Array(b));onBytes(entry.file,b.byteLength);this.weightsResident=true;}});
  p.textEncoder=model();p.transformer=model();p.createTransformer=model;
@@ -54,4 +54,23 @@ test('initial manifest and tokenizer loading honor cache opt-out',async()=>{
 test('Kaminos local FLUX.3 opts out while hosted Klein keeps caching',async()=>{
  const device={queue:{},limits:{}};const local=await createAuthoringImagePipeline(device,urls,'flux3'),remote=await createAuthoringImagePipeline(device,urls,'flux2');
  assert.equal(local.cacheWeights,false);assert.equal(remote.cacheWeights,true);
+});
+test('a transformer can opt out of caching while the rest of the set keeps it, across swaps and residency',async()=>{
+ const f=fixture();
+ try{await f.p.loadTransformer('/local/dit',()=>{},{cacheWeights:false});
+ assert.ok(f.requests.every(r=>r.init?.cache==='no-store'));assert.deepEqual(f.cacheCalls,[]);
+ f.p.transformer.weightsResident=false;await f.p.useWeights('transformer');assert.deepEqual(f.cacheCalls,[],'a lean reload of the same transformer');
+ await f.p.useWeights('textEncoder');assert.ok(f.cacheCalls.some(c=>c[0]==='put'&&c[1].startsWith(urls.textEncoderUrl)));
+ f.cacheCalls.length=0;await f.p.loadTransformer(urls.transformerUrl,()=>{},{cacheWeights:true});assert.ok(f.cacheCalls.some(c=>c[0]==='put'));}finally{f.restore();}
+});
+test('a first load caches the encoder and decoder but not a local transformer',async()=>{
+ const f=fixture({cacheTransformer:false}),real=f.p.createTransformer,text=f.p.createTextEncoder;
+ const tokenizer={file:'tokenizer.json'};
+ try{globalThis.fetch=async(url,init)=>{f.requests.push({url,init});return url.endsWith('manifest.json')?Response.json({config:{},bundles:{},tokenizer,bundle}):url.endsWith('tokenizer.json')?Response.json({model:{type:'BPE',vocab:{},merges:[]},added_tokens:[]}):new Response(payload);};
+ f.p.createTextEncoder=()=>({loadBundles:async()=>{}});
+ f.p.createTransformer=()=>({destroy(){},loadBundles:async fetchBundle=>{await fetchBundle(bundle.file,bundle);throw Error('fixture ends after the transformer');}});
+ await assert.rejects(f.p.load(),/fixture ends after the transformer/);
+ assert.ok(f.cacheCalls.some(c=>c[0]==='put'&&c[1].startsWith(urls.textEncoderUrl)));assert.ok(!f.cacheCalls.some(c=>String(c[1]).startsWith(urls.transformerUrl)));
+ assert.ok(f.requests.filter(r=>r.url.startsWith(urls.transformerUrl)).every(r=>r.init?.cache==='no-store'));
+ }finally{f.p.createTransformer=real;f.p.createTextEncoder=text;f.restore();}
 });

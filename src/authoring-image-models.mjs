@@ -12,7 +12,7 @@ export function imageModel(model){
 // transformer choice, not another image model.
 export const KLEIN_TRANSFORMERS=Object.freeze(['standard','rotate']);
 export const KLEIN_ROTATE_FACINGS=Object.freeze(['front-right','right','back-right','back']);
-// Our wording: the prompt this transformer was trained with is not published.
+// Our wording: the pack does not say what prompt this transformer was trained with.
 export const KLEIN_ROTATE_PROMPT='A 2 by 2 grid of four views of the same object: front-right, right side, back-right, back. Plain background.';
 // The facing the model is asked for in each cell, in reading order. The pixels may show something else.
 export function kleinRotateViews(width,height){
@@ -22,9 +22,11 @@ export function kleinRotateViews(width,height){
 // For 'rotate' this is the transformer's own directory: that package holds nothing else.
 export function authoringImageWeightRoot(config,model='flux2',transformer='standard'){
   imageModel(model);
+  if(!KLEIN_TRANSFORMERS.includes(transformer))throw Error(`Unknown transformer: ${transformer}`);
   if(transformer==='rotate'){
+    if(model!=='flux2')throw Error('Turning an object uses FLUX.2 Klein');
     const mounted=config?.kleinRotate;
-    if(mounted?.mounted&&mounted.weightsUrl?.trim())return `${mounted.weightsUrl.replace(/\/$/,'')}/dit-rotate`;
+    if(mounted?.mounted&&typeof mounted.weightsUrl==='string'&&mounted.weightsUrl.trim())return `${mounted.weightsUrl.replace(/\/$/,'')}/dit-rotate`;
     throw Error(`Local Voidless Rotate weights are unavailable: ${config?.modelAvailability?.kleinRotate?.reason||'No local package is installed on this server.'}`);
   }
   const mounted=model==='flux3'?config?.flux3:config?.klein;

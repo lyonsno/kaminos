@@ -12,6 +12,7 @@ import {pathToFileURL} from 'node:url';
 import {launchChrome,sourceIdentity} from '../models/flux2-klein/cdp-harness.mjs';
 import {verifyAuthoringServer} from './scene-authoring-witness-identity.mjs';
 import {readPngProvenance} from '../src/authoring-image-operation.mjs';
+import {KLEIN_ROTATE_FACINGS} from '../src/authoring-image-models.mjs';
 
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 // Runs in the page: selects the reference, sets the visible controls and presses Generate.
@@ -52,6 +53,15 @@ export function validateRotateRun(run,{reference,manifests,previous}){
   const fetched=Object.values(DIRECTORY).filter(dir=>run.transformerFiles.some(file=>file.startsWith(`${dir}/`)&&/\.bin(\.gz)?$/.test(file)));
   // A swap must read the requested weights and no others; an unchanged transformer must read none.
   assert.deepEqual(fetched,request.transformer===previous?[]:[directory],'weight files read by this run');
+}
+
+// What a person sees after turning an object in the panel.
+export function validateRotatePanel(run,{input}){
+  const {panel}=run;
+  assert.equal(panel.comparing,true,'input and result are side by side');
+  assert.equal(panel.shown,run.entry.source,'the raw grid is shown');
+  assert.equal(panel.input,input,'beside the image it was made from');
+  assert.ok(panel.label.includes(`Asked for: ${KLEIN_ROTATE_FACINGS.join(', ')} (`),'the label names the four facings asked for');
 }
 
 async function main(){
@@ -118,9 +128,7 @@ async function main(){
         const shot=await browser.send('Page.captureScreenshot',{format:'png'});await fs.writeFile(path.join(out,`${request.label}-page.png`),Buffer.from(shot.result.data,'base64'));
       }
       await write();validateRotateRun(run,{reference:report.reference,manifests:report.manifests,previous});previous=request.transformer;
-      if(request.controls&&request.transformer==='rotate'){
-        assert.equal(run.panel.shown,run.entry.source,'the raw grid is shown');assert.equal(run.panel.input,v['reference-source'],'beside the image it was made from');
-      }
+      if(request.controls&&request.transformer==='rotate')validateRotatePanel(run,{input:v['reference-source']});
       run.ok=true;
     }
     report.phase='page';await write();

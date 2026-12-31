@@ -42,7 +42,10 @@ This is availability metadata, not a numerical model-validation result.
 `kleinRotate` holds only the Voidless Rotate transformer, in `dit-rotate/`. It is
 the ordinary FLUX.2 Klein transformer with a rotation adapter merged in, and
 **Make → Turn object** in Generate runs it with Klein's own text encoder and
-decoder. It has no hosted fallback.
+decoder. It has no hosted fallback. Voidless licenses this pack under Apache 2.0
+(`voidless.dev/licenses`, read 2026-12-31). The `NOTICE.txt` inside it says the
+files are unmodified, which is true of the base weights and not of this adapted
+transformer; its `manifest.json` records the adapter.
 
 ## Invocation overrides
 

@@ -46,6 +46,17 @@ class RotateInstallation(unittest.TestCase):
         self.assertEqual(report['status'], 'unavailable')
         self.assertIn('adapter', report['reason'])
 
+    def test_an_empty_adapter_record_passes_as_neither_package(self):
+        ordinary = self.klein / 'dit' / 'manifest.json'
+        original = json.loads(ordinary.read_text())
+        for lora in ({}, {'sha256': ''}, {'sha256': 7}, 'rot8'):
+            with self.subTest(lora=lora):
+                self.write(source={'lora': lora})
+                ordinary.write_text(json.dumps({**original, 'source': {'lora': lora}}))
+                report = self.config()['modelAvailability']
+                self.assertIn('adapter', report['kleinRotate'].get('reason') or '')
+                self.assertIn('adapter', report['klein'].get('reason') or '')
+
     def test_rotation_weights_are_not_accepted_as_the_ordinary_package(self):
         (self.klein / 'dit' / 'manifest.json').write_text(self.manifest.read_text())
         report = self.config()['modelAvailability']['klein']

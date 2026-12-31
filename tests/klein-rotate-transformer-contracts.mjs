@@ -8,24 +8,24 @@ const LORA={file:'rot8.safetensors',sha256:'72de',scale:1.15};
 const PNG=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
 const reference={width:32,height:32,rgb:new Float32Array(32*32*3),provenance:{source:'/orb.png',sha256:'orb-digest'}};
 
-function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit-rotate'}={}){
- const served={'/klein-weights/dit':{source:SOURCE},'/klein-weights/dit-q3':{source:SOURCE},'/klein-rotate-weights/dit-rotate':{source:{...SOURCE,lora:LORA}},...manifests};
- const loads=[],swaps=[],used=[],delivered=[];let failures=swapFails;
+function harness({manifests={},swapFails=0,rotateRoot='/klein-rotate-weights/dit-rotate',weightRoot='/klein-weights'}={}){
+ const served={[`${weightRoot}/dit`]:{source:SOURCE},'/klein-weights/dit-q3':{source:SOURCE},'/klein-rotate-weights/dit-rotate':{source:{...SOURCE,lora:LORA}},...manifests};
+ const loads=[],swaps=[],swapOptions=[],used=[],delivered=[];let failures=swapFails;
  const session={registerRoute:async({routeId})=>({routeId,runtime:{},enqueue:({jobId,execute})=>({completion:execute({jobId}).then(output=>({status:'succeeded',output}),error=>({status:'failed',failure:{name:error.name,message:error.message}}))}),drain:async()=>{}}),unregisterRoute(){},close:async()=>{}};
  const service=module.createKleinAuthoringImageGeneration({
   context:()=>({sharedGpu:{device:{features:new Set(['shader-f16']),queue:{}}},prototype:{foregroundGpuContext(){}},host:{runForegroundFrame:run=>run()},handoff:{owner:()=>null,install(){},activate:async()=>{},release:async()=>{},has:()=>false}}),
   kit:async()=>({createWebGpuInferenceSession:async()=>session,createWebGpuForegroundService:()=>({beginRun:async()=>({withForeground:run=>run(),finish:async()=>{}})}),createWebGpuInferenceControl:()=>({close:async()=>{}})}),
-  weights:async(model,transformer)=>{if(transformer!=='rotate')return '/klein-weights';if(rotateRoot instanceof Error)throw rotateRoot;return rotateRoot;},
+  weights:async(model,transformer)=>{if(transformer!=='rotate')return weightRoot;if(rotateRoot instanceof Error)throw rotateRoot;return rotateRoot;},
   createPipeline:(_device,urls)=>{
    const pipeline={ditManifest:null,
     load:async()=>{loads.push(urls.transformerUrl);pipeline.ditManifest=served[urls.transformerUrl];},
-    loadTransformer:async url=>{swaps.push(url);if(failures-->0)throw Error('bundle download failed');pipeline.ditManifest=served[url];},
+    loadTransformer:async(url,_progress,options={})=>{swaps.push(url);swapOptions.push(options);if(failures-->0)throw Error('bundle download failed');pipeline.ditManifest=served[url];},
     generate:async request=>{used.push(pipeline.ditManifest.source.lora?'rotate':'standard');return{rgba:new Uint8ClampedArray(request.width*request.height*4),width:request.width,height:request.height,timings:{}};},
     destroy:async()=>{}};
    return pipeline;},
   encodePng:async()=>new Blob([PNG]),
   deliver:async(file,provenance)=>{delivered.push({file,provenance});return{source:`/saved/${file.name}`,name:file.name};}});
- return{service,loads,swaps,used,delivered};
+ return{service,loads,swaps,swapOptions,used,delivered};
 }
 const turn={prompt:'turn the orb',seed:1,transformer:'rotate',reference};
 
@@ -99,4 +99,32 @@ test('the rotation address comes from the installed package and never falls back
  const config={klein:{mounted:true,weightsUrl:'/klein-weights'},kleinRotate:{mounted:true,weightsUrl:'/klein-rotate-weights'}};
  assert.equal(module.authoringImageWeightRoot(config,'flux2','rotate'),'/klein-rotate-weights/dit-rotate');
  assert.throws(()=>module.authoringImageWeightRoot({klein:config.klein,modelAvailability:{kleinRotate:{reason:'Register an existing package'}}},'flux2','rotate'),/Register an existing package/);
+});
+test('an unknown transformer, a FLUX.3 turn and an unusable address are refused, not answered with ordinary weights',()=>{
+ const config={klein:{mounted:true,weightsUrl:'/klein-weights'},flux3:{mounted:true,weightsUrl:'/flux3-weights'},kleinRotate:{mounted:true,weightsUrl:'/klein-rotate-weights'}};
+ assert.throws(()=>module.authoringImageWeightRoot(config,'flux2','typo'),/transformer/i);
+ assert.throws(()=>module.authoringImageWeightRoot(config,'flux3','rotate'),/FLUX\.2/);
+ for(const weightsUrl of [7,{},' ',null])assert.throws(()=>module.authoringImageWeightRoot({...config,kleinRotate:{mounted:true,weightsUrl}},'flux2','rotate'),/unavailable/);
+});
+
+test('an empty adapter record passes as neither transformer',async()=>{
+ for(const lora of [{},{sha256:''},{sha256:7},'rot8']){
+  const turned=harness({manifests:{'/klein-rotate-weights/dit-rotate':{source:{...SOURCE,lora}}}});
+  await assert.rejects(turned.service.run(turn),/not the rotation/i);assert.deepEqual(turned.used,[]);
+  const ordinary=harness({manifests:{'/klein-weights/dit':{source:{...SOURCE,lora}}}});
+  await assert.rejects(ordinary.service.run({prompt:'lantern',seed:1}),/adapted/i);assert.deepEqual(ordinary.used,[]);
+ }
+});
+
+test('locally served weights are never copied to the browser cache, whichever package the rest came from',async()=>{
+ const hosted='https://weights.test/klein',cached=[];
+ const device={queue:{},limits:{}};
+ for(const [base,transformerUrl] of [[hosted,`${hosted}/dit`],[hosted,'/klein-rotate-weights/dit-rotate'],['/klein-weights','/klein-weights/dit'],['/klein-weights','/klein-rotate-weights/dit-rotate']]){
+  const pipeline=await module.createAuthoringImagePipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl,vaeUrl:`${base}/vae`});
+  cached.push([pipeline.cacheWeights,pipeline.cacheTransformer]);
+ }
+ assert.deepEqual(cached,[[true,true],[true,false],[false,false],[false,false]]);
+ const h=harness({weightRoot:hosted});
+ await h.service.run({prompt:'lantern',seed:1});await h.service.run(turn);await h.service.run({prompt:'lantern',seed:2});
+ assert.deepEqual(h.swapOptions.map(o=>o.cacheWeights),[false,true]);
 });

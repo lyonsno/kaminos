@@ -8,6 +8,13 @@ import {assetSource,assetWithheld} from './authoring-assets.mjs';
 // A turned grid is always shown as generated: a cut-out would treat its four views as one object.
 const rotationLabel=rotation=>`Four generated views, as generated. Asked for: ${rotation.views.map(v=>v.facing).join(', ')} (left to right, top to bottom)`;
 
+// How the shown image was made, when it is a grid of turned views. The history keeps this for an image whose
+// selection does not carry it yet; a page without a history has only the selection.
+export function shownRotation({selected,viewed=null}){
+  if(!selected)return null;
+  const source=selected.source||assetSource(selected.root,selected.path);
+  return (viewed?.source===source?viewed.provenance?.rotation:null)??selected.provenance?.rotation??null;
+}
 export function generationImageView({selected,preparedSource=null,showSegmented=true,preview=null,rotation=null}){
   if(preview)return {source:null,preview,label:preview.kind==='partial'?`Partial preview · step ${preview.step} of ${preview.steps}`:'Generated image · not yet saved'};
   if(selected?.kind!=='image'||assetWithheld(selected))return {source:null,preview:null,label:'No image selected'};
@@ -103,9 +110,7 @@ export function installGenerateLayout({document,trellisSettings=()=>null,queueLi
     // Mesh step shows it, at the stage generation will actually use.
     const source=byId('asset-image'),state=imageState();ceremony?.render(state);
     const comparison=history?.comparison(),journal=history?.read();
-    // The journal keeps how an image was made; a new selection may not carry it yet.
-    const current=selected(),shown=current&&(current.source||assetSource(current.root,current.path)),viewed=journal?.viewed;
-    const rotation=viewed&&viewed.source===shown?viewed.provenance?.rotation??null:null;
+    const rotation=shownRotation({selected:selected(),viewed:journal?.viewed});
     const paired=generationComparisonView({selected:selected(),comparison,preparedSource:source&&!source.hidden?source.getAttribute('src'):null,showSegmented,preview:state?.preview,rotation});
     pair.dataset.comparing=String(comparing);inputFrame.hidden=!comparing;compareTools.hidden=!comparing;
     if(comparing){

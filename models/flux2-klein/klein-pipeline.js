@@ -70,8 +70,8 @@ async function inflatedBody(response, onChunk) {
   return gzipped ? counted.pipeThrough(new DecompressionStream('gzip')) : counted;
 }
 
-export async function getWeightBytes(url, { sha256 = null, bytes = null, gzip = null, onBytes = () => {} } = {}, stats) {
-  const cacheWeights = stats.cacheWeights !== false;
+export async function getWeightBytes(url, { sha256 = null, bytes = null, gzip = null, onBytes = () => {}, cacheWeights: cached = null } = {}, stats) {
+  const cacheWeights = cached ?? stats.cacheWeights !== false;
   const requestOptions = cacheWeights ? undefined : { cache: 'no-store' };
   const cache = cacheWeights ? await openWeightCache() : null;
   const key = sha256 ? `${url}#sha256=${sha256}` : url;
@@ -154,7 +154,7 @@ export class KleinPipeline {
   // about 2.6 GB at 512 instead of 4 GB, at the cost of those reloads. A re-roll swaps nothing.
   // Weights: the hosted copy by default; weightsBase and level choose another base or jank level
   // (see klein-weights.js), and explicit textEncoderUrl / transformerUrl / vaeUrl roots override both.
-  constructor(device, { textEncoderUrl, transformerUrl, vaeUrl, encoderUrl, weightsBase, level, gemmVersion = 2, sharedType = 'f16', vaeActType = 'f16', residency = 'all', cacheWeights = true, textAttentionMode = 'causal-tiled' } = {}) {
+  constructor(device, { textEncoderUrl, transformerUrl, vaeUrl, encoderUrl, weightsBase, level, gemmVersion = 2, sharedType = 'f16', vaeActType = 'f16', residency = 'all', cacheWeights = true, cacheTransformer = cacheWeights, textAttentionMode = 'causal-tiled' } = {}) {
     const defaults = kleinWeightUrls({ base: weightsBase, level });
     this.device = device;
     this.urls = { textEncoderUrl: textEncoderUrl ?? defaults.textEncoderUrl, transformerUrl: transformerUrl ?? defaults.transformerUrl,
@@ -165,6 +165,8 @@ export class KleinPipeline {
     this.residency = residency;
     // Local packages already live on disk: opt out of both CacheStorage and HTTP cache copies.
     this.cacheWeights = cacheWeights;
+    // The transformer can come from another place than the rest, so it has its own choice.
+    this.cacheTransformer = cacheTransformer;
     this.timings = {}; this.residentBytes = {};
     // One duty scheduler for all three components so a cooperative run has a single
     // fence chain and FLOP budget from the first text-encoder layer to the last VAE stage.
@@ -177,7 +179,7 @@ export class KleinPipeline {
     const { textEncoderUrl: te, transformerUrl: dit, vaeUrl: vae } = this.urls;
     const t0 = performance.now();
     this.teManifest = await getJson(`${te}/manifest.json`, this.cacheWeights);
-    this.ditManifest = await getJson(`${dit}/manifest.json`, this.cacheWeights);
+    this.ditManifest = await getJson(`${dit}/manifest.json`, this.cacheTransformer);
     this.vaeManifest = await getJson(`${vae}/manifest.json`, this.cacheWeights);
     const bundleBytes = m => Object.values(m.bundles ?? {}).reduce((sum, b) => sum + transferBytes(b), 0);
     const totalBytes = bundleBytes(this.teManifest) + bundleBytes(this.ditManifest) + transferBytes(this.vaeManifest.bundle)
@@ -185,8 +187,8 @@ export class KleinPipeline {
     const stats = this.loadStats = { cacheWeights: this.cacheWeights, totalBytes, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
     let loadedBytes = 0;
     const progress = (part, name) => onProgress(part, name, { loadedBytes, totalBytes });
-    const fetchBundle = (root, part) => (file, bundle) => getWeightBytes(`${root}/${file}`,
-      { sha256: bundle?.sha256, bytes: bundle?.bytes, gzip: bundle?.gzip, onBytes: n => { loadedBytes += n; progress(part, file); } }, stats);
+    const fetchBundle = (root, part, cacheWeights = this.cacheWeights) => (file, bundle) => getWeightBytes(`${root}/${file}`,
+      { sha256: bundle?.sha256, bytes: bundle?.bytes, gzip: bundle?.gzip, cacheWeights, onBytes: n => { loadedBytes += n; progress(part, file); } }, stats);
     const tok = this.teManifest.tokenizer;
     const tokenizerBytes = await getWeightBytes(`${te}/${tok.file}`, { sha256: tok.sha256, bytes: tok.bytes, gzip: tok.gzip,
       onBytes: n => { if (transferBytes(tok)) { loadedBytes += n; progress('text-encoder', tok.file); } } }, stats);
@@ -202,7 +204,7 @@ export class KleinPipeline {
     this.transformer = this.createTransformer(this.ditManifest);
     Object.assign(this.transformer, this.kernels); this.transformer.sched = this.sched;
     bytes = 0;
-    await this.transformer.loadBundles(fetchBundle(dit, 'transformer'), (n, b) => { bytes += b; });
+    await this.transformer.loadBundles(fetchBundle(dit, 'transformer', this.cacheTransformer), (n, b) => { bytes += b; });
     this.residentBytes.transformer = bytes;
     this.vae = new KleinVaeDecoder(this.device, this.vaeManifest);
     this.vae.sharedType = this.kernels.sharedType; this.vae.actType = this.kernels.vaeActType; this.vae.sched = this.sched;
@@ -222,11 +224,11 @@ export class KleinPipeline {
   // decoder and tokenizer stay. The old weights are freed first so two transformers are never
   // resident together; if loading fails there is no transformer until a later swap succeeds.
   // onProgress(part, name, { loadedBytes, totalBytes }) as for load(); returns the load stats.
-  async loadTransformer(url, onProgress = () => {}, { runWarmup } = {}) {
+  async loadTransformer(url, onProgress = () => {}, { runWarmup, cacheWeights = this.cacheTransformer ?? this.cacheWeights } = {}) {
     this.assertUsable();
-    const manifest = await getJson(`${url}/manifest.json`, this.cacheWeights);
+    const manifest = await getJson(`${url}/manifest.json`, cacheWeights);
     const totalBytes = Object.values(manifest.bundles).reduce((sum, b) => sum + transferBytes(b), 0);
-    const stats = { cacheWeights: this.cacheWeights, totalBytes, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
+    const stats = { cacheWeights, totalBytes, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
     this.transformer?.destroy(); this.transformer = null; this.residentBytes.transformer = 0;
     // Lean residency never holds the text encoder and a transformer together.
     if (this.residency === 'lean' && this.textEncoder?.weightsResident) { this.textEncoder.unloadWeights(); this.residentBytes.textEncoder = 0; }
@@ -237,7 +239,7 @@ export class KleinPipeline {
       await next.loadBundles((file, bundle) => getWeightBytes(`${url}/${file}`, { sha256: bundle.sha256, bytes: bundle.bytes, gzip: bundle.gzip,
         onBytes: n => { loadedBytes += n; onProgress('transformer', file, { loadedBytes, totalBytes }); } }, stats), (n, b) => { bytes += b; });
     } catch (e) { next.destroy(); throw e; }
-    this.transformer = next; this.ditManifest = manifest; this.urls.transformerUrl = url;
+    this.transformer = next; this.ditManifest = manifest; this.urls.transformerUrl = url; this.cacheTransformer = cacheWeights;
     this.residentBytes.transformer = bytes;
     await this.precompile({ runWarmup });
     return stats;
@@ -364,7 +366,7 @@ export class KleinPipeline {
     await this.sched.flush(`swap.${which}`);
     if (other?.weightsResident) { other.unloadWeights(); this.residentBytes[which === 'textEncoder' ? 'transformer' : 'textEncoder'] = 0; }
     const root = which === 'textEncoder' ? this.urls.textEncoderUrl : this.urls.transformerUrl;
-    const stats = { cacheWeights: this.cacheWeights, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
+    const stats = { cacheWeights: which === 'textEncoder' ? this.cacheWeights : this.cacheTransformer, cachedBytes: 0, downloadedBytes: 0, cacheErrors: [] };
     const fetchFrom = fetchBundle ?? ((file, bundle) => getWeightBytes(`${root}/${file}`, { sha256: bundle.sha256, bytes: bundle.bytes, gzip: bundle.gzip }, stats));
     let bytes = 0;
     const upload = () => model.loadBundles(fetchFrom, (n, b) => { bytes += b; });
