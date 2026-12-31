@@ -18,9 +18,10 @@ const manifest = {
   ] }],
 };
 
-function fixture(t, route, { copyFailure } = {}) {
+function fixture(t, route, { copyFailure, opsOptions, writeFailure } = {}) {
   const entered = Promise.withResolvers(), recovery = Promise.withResolvers(), retired = [];
-  let failDiscard = route;
+  let failDiscard = route && !writeFailure;
+  const writes = [];
   const device = {
     features: new Set(), limits: {}, lost: new Promise(() => {}),
     destroy() { retired.push('device'); },
@@ -38,7 +39,8 @@ function fixture(t, route, { copyFailure } = {}) {
       copyTextureToBuffer() {}, copyBufferToBuffer() { if (copyFailure) throw copyFailure; }, finish() {},
     }),
     queue: {
-      submit() {}, copyExternalImageToTexture() {}, writeBuffer() {},
+      submit() {}, copyExternalImageToTexture() {},
+      writeBuffer(buffer) { writes.push(buffer); if (writeFailure) throw writeFailure; },
       onSubmittedWorkDone() {
         if (failDiscard) { failDiscard = false; return Promise.reject(Error('discard failed')); }
         entered.resolve();
@@ -71,8 +73,36 @@ function fixture(t, route, { copyFailure } = {}) {
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
   const pending = route ? runSuperMatRouteWitness({ adapterOptions: { cpuWorker: false } })
-    : stageWitness.runSuperMatWitness({ stage: 'vae-encoder' });
-  return { pending, retired, entered, recovery, queue: device.queue };
+    : stageWitness.runSuperMatWitness({ stage: 'vae-encoder', opsOptions });
+  return { pending, retired, entered, recovery, queue: device.queue, device, writes };
+}
+
+for (const failure of ['profile', 'stage upload', 'route upload']) {
+  test(`a failed ${failure} keeps diagnostic weights and device behind the original queue`, async t => {
+    const { pending, entered, retired, recovery, queue, device, writes } = fixture(t, failure === 'route upload',
+      failure === 'profile' ? { opsOptions: { profile: true } } : { writeFailure: Error('write refused') });
+    const early = await Promise.race([entered.promise, pending]);
+    assert.equal(writes.length, 1);
+    assert.equal(early, undefined, JSON.stringify(early));
+    assert.deepEqual(retired, []);
+    device.queue = { async onSubmittedWorkDone() { throw Error('wrong queue'); } };
+    recovery.reject(Error('weight fence refused'));
+    const live = await pending;
+    const report = JSON.parse(JSON.stringify(live));
+    assert.equal(report.status, 'failed');
+    assert.equal(report.phase, failure === 'profile' ? 'execution' : 'weights');
+    assert.match(report.error, failure === 'profile' ? /timestamp-query/ : /write refused/);
+    assert.match(report.cleanupError, /weight fence refused/);
+    assert.deepEqual(retired, []);
+    queue.onSubmittedWorkDone = () => undefined;
+    await assert.rejects(live.retryCleanup(), /must return a Promise/);
+    assert.deepEqual(retired, []);
+    let calls = 0;
+    queue.onSubmittedWorkDone = async () => { calls++; };
+    await Promise.all([live.retryCleanup(), live.retryCleanup()]);
+    assert.equal(calls, 1);
+    assert.deepEqual(retired, ['fixture@v1:weights', 'device']);
+  });
 }
 
 for (const route of [false, true]) {

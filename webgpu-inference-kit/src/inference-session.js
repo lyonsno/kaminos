@@ -383,6 +383,7 @@ export async function createWebGpuInferenceSession(input = {}) {
                 manifest,
                 bundle: acquired.bundle,
                 route: route.handle,
+                retainPartial: modelInput.retainPartial,
                 signal,
                 subtle,
               });

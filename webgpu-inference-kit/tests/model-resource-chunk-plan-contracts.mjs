@@ -171,6 +171,31 @@ assert.equal(Object.isFrozen(plan.allocations[0].chunks), true);
 assert.deepEqual(validateWebGpuModelResourceChunkPlan(plan), { ok: true, errors: [] });
 assert.notEqual(plan.allocations[0].resourceId, manifest.allocations[0].resourceId);
 
+// Reporting can fail after residency has issued allocation leases but before
+// the caller receives the aggregate lease that normally releases them.
+{
+  const { device, writes } = deviceFixture();
+  const session = await createWebGpuInferenceSession({ sessionId: 'chunk-report', device, adapterName: 'chunk-fixture' });
+  const route = await session.registerRoute({ routeId: 'creator' });
+  const partial = new Set();
+  const input = { plan, sources: sharedSources,
+    retainPartial(lease) { partial.add(lease); return () => partial.delete(lease); } };
+  await assert.rejects(route.loadModelResourceChunksFromSources({ ...input, now() {
+    if (writes.length === plan.chunkIds.length) throw Error('chunk report clock failed');
+    return 0;
+  } }), /chunk report clock failed/);
+  assert.equal(session.snapshot().residency.activeLeaseCount, 2);
+  assert.equal(partial.size, 2);
+  for (const lease of partial) lease.release();
+  partial.clear();
+  assert.equal(session.snapshot().residency.activeLeaseCount, 0);
+  const complete = await route.loadModelResourceChunksFromSources(input);
+  assert.equal(partial.size, 0, 'only the aggregate lease should own a completed upload');
+  complete.release();
+  session.unregisterRoute(route.routeId);
+  session.close();
+}
+
 const semanticVariant = defineWebGpuModelResourceChunkPlan(planInput(manifestFor('projection.weight')));
 assert.notEqual(
   semanticVariant.identity,
