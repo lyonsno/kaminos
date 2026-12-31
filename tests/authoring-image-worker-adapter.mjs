@@ -7,11 +7,15 @@ import {createKleinSceneWorkerAdapter} from '../src/authoring-image-worker-adapt
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 
+async function reach(run, gate) {
+  await Promise.race([gate.promise, run.completion.then(() => assert.fail('generation ended before reaching the gate'))]);
+}
+
 async function harness(t,{gate=null,failSave=false,destroyFails=0,encodeGate=null,saveGate=null}={}){
   const {port1,port2}=new MessageChannel(),started=deferred(),encoding=deferred(),saving=deferred(),saved=[];
   let adapter;
   let loads=0,destroyed=0,finished=0,request=null,frames=0;
-  const device={features:new Set(['shader-f16']),queue:{onSubmittedWorkDone:async()=>{}}},session={
+  const device={features:new Set(['shader-f16']),queue:{onSubmittedWorkDone:async()=>{}}},session={device,queue:device.queue,
     registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},enqueue:({execute})=>({cancel:()=>({status:'not-cancelled-active'}),completion:Promise.resolve().then(()=>execute({})).then(output=>({status:'succeeded',output}))}),drain:async()=>{}}),unregisterRoute(){},
   };
   const appHost={queue:device.queue,session:()=>session,unsettledRuns:()=>[],beginRun:async()=>({foregroundOpportunities:{},withForeground:async(_phase,work)=>work(),finish:async()=>{finished++;}})};
@@ -37,7 +41,7 @@ async function harness(t,{gate=null,failSave=false,destroyFails=0,encodeGate=nul
 test('worker epoch invalidation prevents saving stale model output',async t=>{
   const gate=deferred(),h=await harness(t,{gate});
   const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});run.completion.catch(()=>{});
-  await h.started.promise;h.host.invalidate('scene');gate.resolve();
+  await reach(run,h.started);h.host.invalidate('scene');gate.resolve();
   await assert.rejects(run.completion,/epoch|generation|abort/i);
   assert.equal(h.saved.length,0,'rejecting a transport reply is too late if the stale image was already saved');
   assert.equal(h.stats().finished,1);
@@ -49,7 +53,7 @@ test('worker epoch invalidation prevents saving stale model output',async t=>{
 test('worker model controls and frames reach an active operation without changing epoch',async t=>{
   const gate=deferred(),h=await harness(t,{gate});
   const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});
-  await h.started.promise;
+  await reach(run,h.started);
   assert.equal((await h.client.request('frame').completion).output.frames,1);
   const controlled=await run.control('decodeNow').completion;
   assert.equal(controlled.output.accepted,true);assert.equal(h.request().shouldDecode(),true);
@@ -81,7 +85,7 @@ test('worker save retry retains pixels and origin without another inference',asy
 test('worker command cancellation cannot save a completed output from the canceled request',async t=>{
   const gate=deferred(),h=await harness(t,{gate});
   const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});run.completion.catch(()=>{});
-  await h.started.promise;run.cancel('operator Stop');await tick();await tick();gate.resolve();
+  await reach(run,h.started);run.cancel('operator Stop');await tick();await tick();gate.resolve();
   await assert.rejects(run.completion,{name:'AbortError'});
   assert.equal(h.saved.length,0);assert.equal(h.stats().finished,1);
   const output=(await h.client.request('image.read').completion).output.state.outputs[0];
@@ -100,7 +104,7 @@ test('worker status and retained history contain no final pixel buffers',async t
 
 test('worker partial progress still retains provisional pixels',async t=>{
   const gate=deferred(),h=await harness(t,{gate});
-  const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});await h.started.promise;
+  const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});await reach(run,h.started);
   h.request().onPreview({step:1,steps:4,width:1,height:1,rgba:new Uint8ClampedArray([1,2,3,255])});
   const state=(await h.client.request('frame').completion).epoch;
   assert.deepEqual(state,{scene:0,load:0,device:0});
@@ -111,7 +115,7 @@ test('worker partial progress still retains provisional pixels',async t=>{
 test('cancellation during PNG encoding is terminal rather than a retryable storage failure',async t=>{
   const encodeGate=deferred(),h=await harness(t,{encodeGate});
   const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});run.completion.catch(()=>{});
-  await h.encoding.promise;await tick();await tick();assert.equal(h.stats().finished,1);
+  await reach(run,h.encoding);await tick();await tick();assert.equal(h.stats().finished,1);
   await h.client.request('frame').completion;
   assert.equal(run.progress.at(-1).value.status,'saving');
   run.cancel('operator Stop');await tick();await tick();encodeGate.resolve();
@@ -134,7 +138,7 @@ test('a storage retry cannot rebind an old-scene image to a new epoch',async t=>
 test('storage failure after cancellation cannot turn the output back into a retry',async t=>{
   const saveGate=deferred(),h=await harness(t,{saveGate,failSave:true});
   const run=h.client.request('image.generate',{prompt:'lantern',seed:1,size:256});run.completion.catch(()=>{});
-  await h.saving.promise;run.cancel('operator Stop');await tick();await tick();saveGate.resolve();
+  await reach(run,h.saving);run.cancel('operator Stop');await tick();await tick();saveGate.resolve();
   await assert.rejects(run.completion,{name:'AbortError'});
   const output=(await h.client.request('image.read').completion).output.state.outputs[0];
   assert.equal(output.pending,false);assert.equal(h.saved.length,0);

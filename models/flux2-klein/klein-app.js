@@ -20,7 +20,7 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     throw new Error('Klein foreground and device must match');
   }
   if (session && session.queue !== device.queue) throw new Error('Klein session must use the device queue');
-  let pipeline, loading = null, loaded = false, runner = null, closing = null, destroyed = false, fatal = null;
+  let pipeline, loading = null, loaded = false, runner = null, destroyed = false, fatal = null;
   const onGpuError = event => { fatal ??= event.error ?? new Error('Klein WebGPU error'); runner?.stop(fatal); };
   function assertOpen() {
     if (destroyed) throw new Error('this Klein app has been destroyed');
@@ -56,15 +56,7 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     throw error;
   }
 
-  let heldRunner;
-  const host = { session, foreground, routeId, assertOpen, getError: () => fatal };
-  // Loading precedes generation admission. Its dispatch owns a separate run
-  // with the same settlement rules, but no cooperative model schedule.
-  const warmup = createWebGpuApplicationRunner({ ...host, label: 'Klein warmup',
-    onFatal: error => { fatal = error; heldRunner = warmup; },
-    phase: 'loading', runtimeLabel: 'klein-warmup', prepare: async () => {},
-    execute: ({ work }) => { assertOpen(); return work(); } });
-  const runWarmup = work => warmup.run({ cooperative: false, work });
+  const runWarmup = work => runner.warmup(work);
 
   function loadWeights(progress = onProgress) {
     assertOpen();
@@ -84,8 +76,8 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     return loading;
   }
 
-  runner = createWebGpuApplicationRunner({ ...host,
-    onFatal: error => { fatal = error; heldRunner = runner; },
+  runner = createWebGpuApplicationRunner({ session, device, foreground, routeId, assertOpen,
+    getError: () => fatal, onFatal: error => { fatal = error; },
     label: 'Klein generation', phase: 'generating', runtimeLabel: 'klein-app',
     scheduling: { maxInFlight: 2, ...scheduling },
     prepare: () => loadWeights(),
@@ -100,25 +92,18 @@ export async function createKleinApp({ device, session, foreground, gpu = global
         foreground: ownsForeground ? 'owned' : 'borrowed' }, routeId, error: fatal?.message ?? null };
   }
   function destroy() {
-    if (closing) return closing;
     destroyed = true;
     stop('Klein app destroyed');
-    warmup.stop('Klein app destroyed');
-    closing = (async () => {
-      // The original operation retains its own failure; destruction waits for it to retire.
-      await Promise.allSettled([runner.pending, loading]);
-      // Ordinary pipeline destruction already fences its own resources. A held
-      // warmup or generation must first recover its particular foreground run.
-      await heldRunner?.retire();
-      try {
-        await pipeline?.destroy(); pipeline = null; loaded = false;
-        if (ownsForeground) await foreground.dispose();
-        if (ownsSession) session.close();
-        device.removeEventListener?.('uncapturederror', onGpuError);
-        if (ownsDevice) device.destroy();
-      } catch (error) { throw new AggregateError([error], 'Klein app destruction failed'); }
-    })().catch(error => { closing = null; throw error; });
-    return closing;
+    return runner.retire(loading, [
+      async () => {
+        try { await pipeline?.destroy(); pipeline = null; loaded = false; }
+        catch (error) { throw new AggregateError([error], 'Klein app destruction failed'); }
+      },
+      () => ownsForeground && foreground.dispose(),
+      () => ownsSession && session.close(),
+      () => device.removeEventListener?.('uncapturederror', onGpuError),
+      () => { if (ownsDevice) device.destroy(); },
+    ]);
   }
   const app = Object.freeze({ device, session, foreground, routeId, get pipeline() { return pipeline; },
     load: loadWeights, generate, pause, resume, stop, snapshot, destroy });

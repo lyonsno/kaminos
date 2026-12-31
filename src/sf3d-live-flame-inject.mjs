@@ -58,7 +58,11 @@ const state = {
   worstGapDuringInference: 0,
   lastResult: null,
   lastError: null,
+  activeRunId: null,
   foregroundFrames: [],
+  allForegroundFrames: [],
+  foregroundClock: null,
+  runTiming: null,
   pendingOutput: null,
 };
 
@@ -157,6 +161,27 @@ function summarizeGaps(gaps) {
     over33_3: xs.filter(g => g > 33.3).length, over100: xs.filter(g => g > 100).length };
 }
 
+// Keep the producer's full records off the compact result used by existing
+// smokes. Flag an unusable join without suppressing the raw data or the GLB.
+function captureRunTiming(result, requestedRunId) {
+  const {runId, identity, stageSpans, cooperativeReports} = result;
+  const clock = state.foregroundClock;
+  let error = null;
+  if (runId !== requestedRunId || identity?.runId !== runId ||
+      identity.routeId !== window.__compositionRoute.producer || identity.deviceTopology !== 'host-injected-device' ||
+      identity.clock !== clock.clock || identity.timeOrigin !== clock.timeOrigin ||
+      !Number.isFinite(identity.startedAtMs) || !Number.isFinite(identity.finishedAtMs) ||
+      identity.startedAtMs < clock.connectedAtMs) {
+    error = 'producer run, route or clock mismatch';
+  } else if (!Array.isArray(stageSpans) || !stageSpans.some(span => span?.name === 'two-stream-backbone') ||
+      !stageSpans.every(span => Number.isFinite(span?.start) && Number.isFinite(span.end) &&
+        identity.startedAtMs <= span.start && span.start <= span.end && span.end <= identity.finishedAtMs) ||
+      !cooperativeReports?.['two-stream-backbone']) {
+    error = 'missing backbone report or invalid stage spans';
+  }
+  return Object.freeze({runId, identity, stageSpans, cooperativeReports, error});
+}
+
 async function runSf3d(producer, image, host, prototype) {
   const button = hud('sf3d-run');
   button.disabled = true;
@@ -167,6 +192,7 @@ async function runSf3d(producer, image, host, prototype) {
   state.lastError = null;
   state.lastResult = null;
   state.pendingOutput = null;
+  state.runTiming = null;
   state.foregroundFrames = [];
   const flameBefore = prototype.debugState();
   let phase = 'inference';
@@ -174,6 +200,7 @@ async function runSf3d(producer, image, host, prototype) {
   hud('sf3d-infer').className = 'v warn';
   hud('sf3d-progress').value = 0;
   const runId = `sf3d-live-flame-${Date.now()}`;
+  state.activeRunId = runId;
   const t0 = performance.now();
   try {
     const result = await producer.run(image, {
@@ -187,6 +214,7 @@ async function runSf3d(producer, image, host, prototype) {
     state.inferring = false;
     const flameAfter = prototype.debugState();
     const wallMs = performance.now() - t0;
+    state.runTiming = captureRunTiming(result, runId);
     const glbSha256 = await sha256Hex(result.glb);
     const canonical = glbSha256 === CANONICAL_DEMO_CHAIR_GLB_SHA256;
     const duties = ['dinov2-tokenizer', 'two-stream-backbone', 'post-processor', 'texture-bake']
@@ -248,6 +276,7 @@ async function runSf3d(producer, image, host, prototype) {
     hud('sf3d-infer').className = 'v bad';
     console.error('SF3D run failed:', error);
   } finally {
+    state.activeRunId = null;
     button.disabled = false;
     button.textContent = 'Run SF3D again';
   }
@@ -272,6 +301,11 @@ export async function mountComposition({ prototype, params, sharedGpu, host } = 
   window.__sf3dProducer = null;
   state.lastError = null;
   state.lastResult = null;
+  state.pendingOutput = null;
+  state.runTiming = null;
+  state.foregroundClock = null;
+  state.foregroundFrames = [];
+  const allForegroundFrames = state.allForegroundFrames = [];
 
   // No producer-owned fallback device: this route requires the host context.
   let producer;
@@ -331,12 +365,17 @@ export async function mountComposition({ prototype, params, sharedGpu, host } = 
     });
     window.__compositionRoute.deviceReceipt = snapshotSf3dSharedDevice(sharedGpu);
     window.__compositionRoute.deviceTopology = 'same-device';
+    const clock = Object.freeze({clock: 'performance.now', timeOrigin: performance.timeOrigin, connectedAtMs: performance.now()});
     connectSf3dForeground(producer, prototype, host, receipt => {
-      if (state.inferring) {
+      // An idle request can settle after Generate while beginRun drains it.
+      // Keep it in the connection history and classify by the actual Kit ID.
+      allForegroundFrames.push(receipt);
+      if (state.inferring && receipt.runId === state.activeRunId) {
         state.foregroundFrames.push(receipt);
         hud('sf3d-flame-frames').textContent = String(state.foregroundFrames.filter(row=>row.status==='completed').length);
       }
     });
+    state.foregroundClock = clock;
     window.__compositionRoute.foregroundScheduling = 'producer-foreground-opportunities';
     window.__compositionRoute.renderer = 'ordinary-volume';
     hud('sf3d-topology').textContent = 'Ordinary flame + SF3D — shared host device; foreground frame service connected';

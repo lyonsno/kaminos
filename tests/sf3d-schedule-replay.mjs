@@ -1,0 +1,221 @@
+// kaminos-test: node
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createWebGpuForegroundOpportunityInterlock} from '../webgpu-inference-kit/src/foreground-opportunity.js';
+import {replaySf3dSchedule} from '../tools/sf3d-schedule-replay.mjs';
+
+const phase = 'two-stream-backbone';
+const runId = 'fixture';
+const routeId = 'sf3d.image-to-mesh.webgpu-local.v0';
+const renderer = 'ordinary-volume';
+
+// Use the Kit's real request, submission and service records with a test clock.
+// The two timing rows and three intervening callback arrivals reproduce the
+// longest observed gap, rounded to 0.1 ms. The surrounding run is synthetic.
+async function example() {
+  let now;
+  const service = createWebGpuForegroundOpportunityInterlock({
+    runId, routeId, device: {}, queue: {submit() {}}, now: () => now,
+  });
+  const frames = [];
+  for (const [requested, started, returned, settled] of [
+    [172187, 174375, 174376.3, 174377.5],
+    [175397.7, 180190.2, 180412.6, 180478.4],
+  ]) {
+    const n = frames.length + 1;
+    now = requested;
+    const handle = service.request({requestId: 'flame-' + n, run(ctx) {
+      now = returned;
+      ctx.submit([{}], {metadata: {renderer}});
+      now = settled;
+      return {renderer, status: 'submitted', frameCount: n, simStepCount: n, sceneDrawn: true,
+        sceneFrameCountBefore: n - 1, sceneFrameCountAfter: n, sceneFrameCount: n};
+    }});
+    now = started;
+    await service.serviceAtBoundary({invocationId: 'model', boundaryId: 'service-' + n,
+      dutyId: 'request-' + n, phase, position: 'before-encode'});
+    frames.push(await handle.completion);
+  }
+  const deviceReceipt = {producerCommit: 'producer', hostIdentity: 'shared-host'};
+  const foregroundScheduling = 'producer-foreground-opportunities';
+  const arm = {warm: {frames: [100, 112, 152], active: true, counter: 6}, total: 8600, glb: 'hash', bytes: 4,
+    fire: {active: true, backend: 'WebGPU:apple', route: 'native', controls: {resolution: 32, raySteps: 8, renderScale: .4},
+      ordinary: {mode: foregroundScheduling, completedFrames: 3}},
+    route: {device: true, fallback: false, setup: 'mounted', visibility: 'visible', version: 'kit',
+      preset: 'test-preset', preview: {requestedPresetRef: '@reactant-preview', effectivePresetId: 'test-preset'},
+      route: {renderer, settingsPreset: '@reactant-preview', deviceTopology: 'same-device', producer: routeId,
+        foregroundScheduling, deviceReceipt: {...deviceReceipt}}}};
+  const summary = {runId, wallMs: arm.total, glbBytes: arm.bytes, glbSha256: arm.glb,
+    identity: {runId, routeId, clock: 'performance.now', timeOrigin: 123, kitVersion: 'kit',
+      producerCommit: 'producer', deviceTopology: 'host-injected-device', startedAtMs: 172000, finishedAtMs: 180600, durationMs: 8600},
+    receiptValidation: {ok: true}, routeReceipt: {status: 'real', requestedRouteId: routeId,
+      model: {id: 'stabilityai/stable-fast-3d', revision: 'test'},
+      effectiveRouteId: routeId, backend: {kind: 'webgpu-local'}, kernel: {commit: 'producer', kitVersion: 'kit'}},
+    presentation: {status: 'registered', objectId: 'chair', source: '/api/read?root=example', sha256: arm.glb, runId},
+    deviceTopology: 'same-device', foregroundScheduling, deviceReceipt, inferenceGaps: {count: 5, maxMs: 2000},
+    flameProgress: {before: {frameCount: 0, simStepCount: 0}, after: {frameCount: 2, simStepCount: 2}},
+    framesDuringInference: 5, duties: {[phase]: 3}, cooperativeStatuses: {[phase]: 'succeeded'},
+    backboneSchedule: {fences: 3, yields: 3, linearRowsPerDuty: 256, queueCompletionAuthority: 'per-gpu-duty-prefix-fence'},
+    foregroundOpportunityReport: service.finish()};
+  const callbacks = [100, 112, 152, 174270.8, 175397.7, 176705.7, 178748.7, 180500, 181000];
+  return structuredClone({raw: {summary, frames, callbacks, error: null, hidden: []}, arm});
+}
+
+test('resolve submit-return gaps even with different request, callback and model counts', async () => {
+  const {raw, arm} = await example();
+  const result = replaySf3dSchedule(raw, arm);
+  assert.ok(result?.worstGap, 'missing breakdown between ordinary queue-submit returns');
+  const gap = result.worstGap;
+  for (const [key, expected] of Object.entries({gapMs: 6036.3, priorTailMs: 1.2, untilRequestMs: 1020.2,
+    requestToStartMs: 4792.5, startToReturnMs: 222.4, requestToSettlementMs: 5080.7})) {
+    assert.ok(Math.abs(gap[key] - expected) < 1e-6, key);
+  }
+  assert.equal(gap.callbacksInside, 3);
+  assert.equal(gap.callbacksStrictlyWaiting, 2);
+  assert.equal(result.preClick.maxMs, 40);
+  assert.equal(result.preClick.ordinaryCompletedBefore, 3);
+  assert.equal(result.preClick.ordinaryCompletedAfter, 6);
+  assert.equal(result.arrivals.count, 5);
+  assert.equal(result.hudRafGaps.maxMs, 2000);
+  assert.deepEqual(result.pending, {callbackArrivals: 3, requestsWithCallbacks: 2,
+    overOneSecond: 2, overOneSecondWithCallbacks: 2});
+  assert.equal(result.submitGaps.count, 1);
+  assert.equal(result.backbone.duties, 3);
+  assert.equal(result.backbone.submissions, 2);
+  assert.equal(result.backbone.waitOverlap, null);
+  assert.equal(result.worstGap.waitOverlap, null);
+  assert.ok(Math.abs(Object.values(result.producerPartitionMs).reduce((a, b) => a + b) - 8600) < 1e-6);
+});
+
+test('reject unobserved, stale or inconsistent clocks and service even when the existing smoke passes', async () => {
+  for (const mutate of [
+    (r,a) => { a.route.fallback = true; },
+    (r,a) => { a.route.preview.effectivePresetId = 'other'; },
+    (r,a) => { a.fire.active = false; },
+    (r,a) => { a.warm.counter = 3; },
+    r => { r.summary.deviceReceipt.hostIdentity = 'different-host'; },
+    r => { r.summary.identity.deviceTopology = 'private'; },
+    r => { r.summary.routeReceipt.model.id = 'another-model'; },
+    (r,a) => { a.warm.frames[0]++; },
+    r => { r.summary.routeReceipt.effectiveRouteId = 'fallback'; },
+    r => { r.summary.routeReceipt.kernel.kitVersion = 'old'; },
+    r => { r.summary.foregroundOpportunityReport.services[1].receiptIds = ['flame-1']; },
+    r => { r.summary.foregroundOpportunityReport.receipts[1].requestedAtMs++; },
+    r => { r.frames[1].submissions[0].returnedAtMs = null; },
+    r => { r.frames[1].result.sceneDrawn = false; },
+    r => { r.callbacks.splice(5, 1); },
+    r => { r.callbacks.reverse(); },
+    r => { r.hidden.push('hidden'); },
+    r => { r.frames[1].requestedAtMs = r.summary.foregroundOpportunityReport.receipts[1].requestedAtMs = 174377; },
+  ]) {
+    const {raw, arm} = await example();
+    mutate(raw, arm);
+    assert.throws(() => replaySf3dSchedule(raw, arm), assert.AssertionError, String(mutate));
+  }
+});
+
+function withDutyClocks(raw) {
+  // Three independent work units. Demand arrives partway through the first
+  // fence, spans the next duty and is serviced before the third encode.
+  const events = [
+    [174300, 174400, 174500, 174600, 176000, 176010, 176120, 176150],
+    [176170, 176180, 176210, 176250, 179000, 179010, 179210, 179220],
+    [180185, 180490, 180495, 180500, 180530, 180540, 180550, 180560],
+  ];
+  const telemetry = {stageDuties: [], queueFences: [], browserYields: [], declaredDutyCount: 3, linearRowsPerDuty: 256};
+  for (const [dutyIndex, times] of events.entries()) {
+    const id = {dutyIndex, dutyId: 'work-' + dutyIndex};
+    telemetry.stageDuties.push({...id, dutyStartedAtMs: times[0], encodeStartedAtMs: times[1],
+      encodeCompletedAtMs: times[2], dutyCompletedAtMs: times[7]});
+    telemetry.queueFences.push({...id, startedAtMs: times[3], completedAtMs: times[4]});
+    telemetry.browserYields.push({...id, startedAtMs: times[5], completedAtMs: times[6]});
+  }
+  raw.coop = {routeId, invocationId: 'model', startedAtMs: 174300, endedAtMs: 180560,
+    submittedGpuDutyCount: 3, observedPrefixFenceCount: 3, completionPolicy: 'strict-prefix',
+    status: 'succeeded', adapterTelemetry: telemetry};
+  raw.stages = [{name: phase, start: 174300, end: 180560}];
+}
+
+test('clip actual model windows to the pending request, never join by service ordinal', async () => {
+  const {raw, arm} = await example();
+  withDutyClocks(raw);
+  const report = replaySf3dSchedule(raw, arm);
+  const overlap = report?.worstGap?.waitOverlap;
+  assert.ok(overlap, 'missing overlap with recorded duty windows');
+  assert.equal(overlap.encodeMs, 30);
+  assert.equal(overlap.yieldMs, 310);
+  assert.ok(Math.abs(overlap.fenceMs - 3352.3) < 1e-6);
+  assert.ok(Math.abs(overlap.unclassifiedMs - 1100.2) < 1e-6);
+  assert.equal(overlap.dutiesCompleted, 2);
+  for (const mutate of [
+    r => { r.coop.adapterTelemetry.queueFences.pop(); },
+    r => { r.coop.adapterTelemetry.browserYields[0].startedAtMs = 175999; },
+    r => { r.coop.adapterTelemetry.stageDuties[0].dutyId = 'other'; },
+    r => { r.coop.adapterTelemetry.stageDuties[2].encodeStartedAtMs = 180400; },
+    r => { r.coop.routeId = 'foreign'; },
+    r => { r.stages[0].start = 180000; },
+  ]) {
+    const bad = structuredClone(raw);
+    mutate(bad);
+    assert.throws(() => replaySf3dSchedule(bad, arm), assert.AssertionError, String(mutate));
+  }
+});
+
+test('summary counts alone do not license model attribution, even with a malformed trace present', async () => {
+  const {raw, arm} = await example();
+  arm.warm.frames = [100];
+  assert.equal(replaySf3dSchedule(raw, arm).preClick.maxMs, null);
+  for (const change of [
+    r => { r.summary.backboneSchedule.fences--; },
+    r => { r.summary.foregroundOpportunityReport.receipts[1].submissions[0].commandBufferCount = 0; },
+    r => { r.summary.foregroundOpportunityReport.receipts[1].result.sceneFrameCount = 1; },
+    r => { r.summary.foregroundOpportunityReport.receipts[1].boundary.invocationId = 'stale'; },
+    r => { withDutyClocks(r); r.coop.runId = 'stale'; },
+    r => { withDutyClocks(r); r.coop.timeOrigin = 999; },
+    r => { withDutyClocks(r); r.coop.adapterTelemetry.linearRowsPerDuty = 128; },
+  ]) {
+    const bad = structuredClone(raw);
+    change(bad);
+    assert.throws(() => replaySf3dSchedule(bad, arm), assert.AssertionError, String(change));
+  }
+});
+
+test('command preserves the failed source and reports failure before producing any measurements', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sf3d-replay-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const bytes = Buffer.from('test');
+  const {raw, arm} = await example();
+  arm.glb = raw.summary.presentation.sha256 = raw.summary.glbSha256 = createHash('sha256').update(bytes).digest('hex');
+  arm.served = 'test-bundle';
+  const meta = {ok: false, phase: 'verification', arm, preset: 'test-preset', bundle: arm.served};
+  const file = name => join(dir, name);
+  const run = (name, status) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('../tools/sf3d-schedule-replay.mjs', import.meta.url)),
+      file('registry.json'), file(name)], {encoding: 'utf8'});
+    assert.equal(result.status, status, result.stderr);
+    return JSON.parse(readFileSync(file(name)));
+  };
+  writeFileSync(file('report.json'), JSON.stringify(meta));
+  writeFileSync(file('registry.json'), JSON.stringify(raw));
+  const missing = run('missing.json', 1);
+  assert.equal(missing.phase, 'output-bytes');
+  assert.ok(missing.error && missing.traceSha256 && !missing.schedule);
+  writeFileSync(file('registry.glb'), Buffer.from('fake'));
+  assert.equal(run('wrong.json', 1).phase, 'output-bytes');
+  writeFileSync(file('registry.glb'), bytes);
+  const replay = run('analysis.json', 0);
+  assert.equal(replay.source.ok, false);
+  assert.equal(replay.source.phase, 'verification');
+  assert.equal(replay.source.fire.raySteps, 8);
+  assert.equal(replay.source.model.revision, 'test');
+  assert.equal(replay.schedule.requests, 2);
+  meta.bundle = 'different';
+  writeFileSync(file('report.json'), JSON.stringify(meta));
+  assert.equal(run('stale.json', 1).phase, 'observer');
+});

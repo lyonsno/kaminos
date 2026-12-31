@@ -1,0 +1,249 @@
+// Offline analysis of a shared-device SF3D trace and its matching observer arm.
+// Clock intervals describe host observations. Neither a fence's elapsed time
+// nor a returned queue.submit measures GPU execution or display latency.
+// node tools/sf3d-schedule-replay.mjs <capture.json> <new-analysis.json>
+// The capture's siblings are report.json (warm-up and route) and <capture>.glb.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {join, parse, resolve} from 'node:path';
+import {judgeSf3dSmoke} from '../src/sf3d-host-device.mjs';
+
+const backbone = 'two-stream-backbone';
+const ordered = times => times.every((t, i) => Number.isFinite(t) && (!i || times[i - 1] <= t));
+
+function distribution(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const at = q => sorted[Math.floor(sorted.length * q)] ?? null;
+  return {count: sorted.length, p50Ms: at(.5), p95Ms: at(.95), p99Ms: at(.99),
+    maxMs: sorted.at(-1) ?? null, over100: sorted.filter(t => t > 100).length};
+}
+
+function cadence(times) {
+  const gaps = times.slice(1).map((t, i) => t - times[i]);
+  return {...distribution(gaps), count: times.length, intervals: gaps.length, spanMs: times.at(-1) - times[0]};
+}
+
+function checkCapture({summary: s, frames, hidden, error, callbacks}, arm) {
+  const {identity: id, routeReceipt: route, foregroundOpportunityReport: log} = s;
+  const {route: observed, warm, fire} = arm;
+  assert.equal(error, null);
+  assert.deepEqual(hidden, []);
+  assert.deepEqual(judgeSf3dSmoke({...s, foregroundFrames: frames}), []);
+  assert.ok(observed.device === true && observed.fallback === false && observed.setup === 'mounted' &&
+    observed.visibility === 'visible' && observed.route.renderer === 'ordinary-volume' &&
+    observed.route.deviceTopology === 'same-device' && observed.route.producer === id.routeId &&
+    id.deviceTopology === 'host-injected-device' && s.deviceReceipt.producerCommit === id.producerCommit &&
+    s.deviceReceipt.hostIdentity && s.deviceReceipt.hostIdentity === observed.route.deviceReceipt.hostIdentity &&
+    observed.route.foregroundScheduling === s.foregroundScheduling && route.model.id === 'stabilityai/stable-fast-3d' &&
+    route.status === 'real' && route.backend.kind === 'webgpu-local' && !route.fallbackReason &&
+    route.requestedRouteId === id.routeId && route.effectiveRouteId === id.routeId &&
+    id.routeId === 'sf3d.image-to-mesh.webgpu-local.v0', 'wrong foreground or producer route');
+  assert.ok(id.kitVersion && observed.version === id.kitVersion && route.kernel.kitVersion === id.kitVersion &&
+    id.producerCommit && observed.route.deviceReceipt.producerCommit === id.producerCommit &&
+    route.kernel.commit === id.producerCommit && arm.glb === s.glbSha256 && arm.bytes === s.glbBytes &&
+    arm.total === s.wallMs, 'mismatched observer arm');
+  assert.ok(id.runId && id.runId === s.runId && id.clock === 'performance.now' && Number.isFinite(id.timeOrigin) &&
+    ordered([id.startedAtMs, id.finishedAtMs]) && id.finishedAtMs - id.startedAtMs === id.durationMs,
+    'invalid producer clock');
+  assert.ok(observed.preset && observed.preview.effectivePresetId === observed.preset &&
+    observed.preview.requestedPresetRef === observed.route.settingsPreset && fire.active && !fire.error &&
+    fire.ordinary.mode === s.foregroundScheduling && Number.isSafeInteger(fire.ordinary.completedFrames) &&
+    Number.isSafeInteger(warm.counter) && warm.counter > fire.ordinary.completedFrames, 'invalid warm-up route or progress');
+  assert.ok(warm.active && warm.frames.length && warm.frames.at(-1) <= id.startedAtMs &&
+    ordered(callbacks) && warm.frames.every((t, i) => t === callbacks[i]), 'invalid pre-click callback prefix');
+  const arrivals = callbacks.filter(t => t >= id.startedAtMs && t <= id.finishedAtMs);
+  assert.ok(arrivals.length && arrivals.length === s.framesDuringInference && s.inferenceGaps.count === s.framesDuringInference,
+    'callback count differs across monitors');
+
+  // This volume requests the next frame only after the previous one settles.
+  // Check that invariant before adding intervals or matching one receipt per service.
+  assert.ok(log.status === 'succeeded' && log.retention === 'uncapped' && log.runId === id.runId &&
+    log.routeId === id.routeId && [log.pendingRequestCount, log.activeRequestCount, log.activeServiceCount,
+      log.queuedServiceCount].every(n => n === 0) && [log.requestCount, log.receiptCount, log.serviceCount,
+      log.services.length, log.receipts.length, new Set(frames.map(f => f.requestId)).size].every(n => n === frames.length),
+    'incomplete foreground records');
+  const {before, after} = s.flameProgress;
+  const counters = ['frameCount', 'simStepCount'];
+  assert.ok(counters.every(k => after[k] === before[k] + frames.length), 'incorrect final counters');
+  for (const [i, f] of frames.entries()) {
+    const a = log.services[i], b = log.receipts[i], submit = f.submissions[0];
+    const keys = ['requestId', 'requestSequence', 'requestedAtMs', 'startedAtMs', 'settledAtMs', 'status'];
+    assert.ok(f.requestId && f.requestSequence === i + 1 && keys.every(k => b[k] === f[k]) &&
+      [a, b, f].every(x => x.runId === id.runId && x.routeId === id.routeId &&
+        x.boundary.boundaryId === f.boundary.boundaryId && x.boundary.phase === f.boundary.phase &&
+        x.boundary.invocationId === f.boundary.invocationId && x.boundary.position === 'before-encode') &&
+      a.serviceSequence === i + 1 && a.status === 'serviced' && !a.failures.length &&
+      a.servicedRequestCount === 1 && a.capturedRequestCount === 1 && a.receiptIds.length === 1 &&
+      a.receiptIds[0] === f.requestId, 'mismatched foreground service ' + (i + 1));
+    assert.ok([b, f].every(x => x.result.sceneDrawn === true && x.result.renderer === 'ordinary-volume' &&
+      x.result.status === 'submitted' && x.result.sceneFrameCount === x.result.sceneFrameCountAfter &&
+      x.result.sceneFrameCount === f.result.sceneFrameCount &&
+      x.result.sceneFrameCountAfter === x.result.sceneFrameCountBefore + 1 &&
+      counters.every(k => x.result[k] === before[k] + i + 1) && x.submissions.length === 1 &&
+      x.submissions[0].metadata.renderer === 'ordinary-volume' &&
+      x.submissions[0].submissionStatus === 'queue-submit-returned' && x.submissions[0].commandBufferCount > 0 &&
+      x.submissions[0].submittedAtMs === submit.submittedAtMs &&
+      x.submissions[0].returnedAtMs === submit.returnedAtMs), 'missing ordinary submission or draw ' + (i + 1));
+    assert.ok(ordered([frames[i - 1]?.settledAtMs ?? id.startedAtMs, f.requestedAtMs, a.startedAtMs,
+      f.startedAtMs, submit.submittedAtMs, submit.returnedAtMs, f.settledAtMs, a.settledAtMs, id.finishedAtMs]),
+      'invalid foreground clock ' + (i + 1));
+  }
+  return arrivals;
+}
+
+// Only callbacks strictly inside the wait are evidence of a browser tick
+// while demand was pending. A timestamp tied with the request can be its cause.
+function countPendingCallbacks(frames, arrivals) {
+  const counts = {callbackArrivals: 0, requestsWithCallbacks: 0, overOneSecond: 0, overOneSecondWithCallbacks: 0};
+  let i = 0;
+  for (const {requestedAtMs, startedAtMs} of frames) {
+    while (arrivals[i] <= requestedAtMs) i++;
+    const first = i;
+    while (arrivals[i] < startedAtMs) i++;
+    counts.callbackArrivals += i - first;
+    if (i > first) counts.requestsWithCallbacks++;
+    if (startedAtMs - requestedAtMs > 1000) {
+      counts.overOneSecond++;
+      if (i > first) counts.overOneSecondWithCallbacks++;
+    }
+  }
+  return counts;
+}
+
+// Sweep the two ordered streams. Service IDs advance on demand only, so their
+// numeric suffixes cannot identify the model duty active during a wait.
+function joinBackbone({coop, stages, summary}, rows) {
+  if (coop === undefined && stages === undefined) return null;
+  const span = stages?.find(s => s.name === backbone);
+  const n = summary.duties[backbone];
+  const {stageDuties: duties, queueFences, browserYields, declaredDutyCount} = coop?.adapterTelemetry ?? {};
+  assert.ok(span && coop?.status === 'succeeded' && coop.routeId === summary.identity.routeId &&
+    (coop.runId === undefined || coop.runId === summary.runId) &&
+    (coop.timeOrigin === undefined || coop.timeOrigin === summary.identity.timeOrigin) &&
+    (!summary.backboneSchedule || coop.adapterTelemetry?.linearRowsPerDuty === summary.backboneSchedule.linearRowsPerDuty) &&
+    coop.completionPolicy === 'strict-prefix' && [declaredDutyCount, coop.submittedGpuDutyCount,
+      coop.observedPrefixFenceCount, duties?.length, queueFences?.length, browserYields?.length].every(k => k === n) &&
+    ordered([summary.identity.startedAtMs, span.start, coop.startedAtMs, coop.endedAtMs, span.end,
+      summary.identity.finishedAtMs]), 'incomplete or incompatible backbone clocks');
+  for (const [i, d] of duties.entries()) {
+    const f = queueFences[i], y = browserYields[i];
+    assert.ok(d.dutyId && [d, f, y].every(e => e.dutyIndex === i && e.dutyId === d.dutyId) &&
+      ordered([duties[i - 1]?.dutyCompletedAtMs ?? coop.startedAtMs, d.dutyStartedAtMs, d.encodeStartedAtMs,
+        d.encodeCompletedAtMs, f.startedAtMs, f.completedAtMs, y.startedAtMs, y.completedAtMs,
+        d.dutyCompletedAtMs, coop.endedAtMs]), 'invalid duty timeline ' + i);
+  }
+  const totals = {encodeMs: 0, fenceMs: 0, yieldMs: 0, unclassifiedMs: 0, dutiesCompleted: 0};
+  let i = 0;
+  for (const row of rows) {
+    const {requestedAtMs: start, startedAtMs: end, settledAtMs} = row.frame;
+    const clip = (a, b) => Math.max(0, Math.min(end, b) - Math.max(start, a));
+    const parts = {encodeMs: 0, fenceMs: 0, yieldMs: 0, dutiesCompleted: 0};
+    while (i < n && duties[i].dutyCompletedAtMs <= start) i++;
+    while (i < n && duties[i].encodeStartedAtMs < end) {
+      const d = duties[i], f = queueFences[i], y = browserYields[i];
+      assert.ok(d.dutyCompletedAtMs <= end, 'foreground service overlaps model work');
+      parts.encodeMs += clip(d.encodeStartedAtMs, d.encodeCompletedAtMs);
+      parts.fenceMs += clip(f.startedAtMs, f.completedAtMs);
+      parts.yieldMs += clip(y.startedAtMs, y.completedAtMs);
+      parts.dutiesCompleted++;
+      i++;
+    }
+    assert.ok(i < n && row.frame.boundary.invocationId === coop.invocationId &&
+      ordered([duties[i].dutyStartedAtMs, end, settledAtMs, duties[i].encodeStartedAtMs]),
+      'service outside the recorded pre-encode window');
+    parts.unclassifiedMs = end - start - parts.encodeMs - parts.fenceMs - parts.yieldMs;
+    row.waitOverlap = parts;
+    for (const key of Object.keys(totals)) totals[key] += parts[key];
+  }
+  return totals;
+}
+
+export function replaySf3dSchedule(raw, arm) {
+  const arrivals = checkCapture(raw, arm);
+  const {summary: s, frames} = raw;
+  const rows = frames.map(frame => ({frame, returned: frame.submissions[0].returnedAtMs, waitOverlap: null}));
+  const model = rows.filter(r => r.frame.boundary.phase === backbone);
+  const duties = s.duties[backbone];
+  assert.ok(model.length && Number.isSafeInteger(duties) && duties > 0 &&
+    s.cooperativeStatuses[backbone] === 'succeeded', 'missing successful backbone');
+  // Earlier instrumented captures supplied only the underlying duty records.
+  const schedule = s.backboneSchedule;
+  if (schedule) assert.ok(schedule.queueCompletionAuthority === 'per-gpu-duty-prefix-fence' &&
+    schedule.fences === duties && schedule.yields === duties &&
+    Number.isSafeInteger(schedule.linearRowsPerDuty) && schedule.linearRowsPerDuty > 0, 'inconsistent strict-prefix schedule');
+  const waitOverlap = joinBackbone(raw, model);
+  const waits = frames.map(f => f.startedAtMs - f.requestedAtMs);
+  const services = frames.map(f => f.settledAtMs - f.startedAtMs);
+  const between = frames.slice(1).map((f, i) => f.requestedAtMs - frames[i].settledAtMs);
+  const sum = a => a.reduce((total, t) => total + t, 0);
+  const gaps = rows.slice(1).map((r, i) => r.returned - rows[i].returned);
+  const index = gaps.reduce((best, gap, i) => gap > gaps[best] ? i : best, 0);
+  const previous = rows[index], next = rows[index + 1], f = next.frame;
+  const inside = arrivals.filter(t => t > previous.returned && t < next.returned);
+  return {
+    identity: s.identity, wallMs: s.wallMs,
+    preClick: {...cadence(arm.warm.frames), ordinaryCompletedBefore: arm.fire.ordinary.completedFrames,
+      ordinaryCompletedAfter: arm.warm.counter},
+    arrivals: cadence(arrivals), hudRafGaps: s.inferenceGaps, pending: countPendingCallbacks(frames, arrivals),
+    requests: frames.length, services: s.foregroundOpportunityReport.serviceCount, submissions: rows.length,
+    requestToStart: distribution(waits),
+    requestToSettlement: distribution(frames.map(f => f.settledAtMs - f.requestedAtMs)),
+    producerPartitionMs: {beforeFirst: frames[0].requestedAtMs - s.identity.startedAtMs,
+      betweenRequests: sum(between), requestToStart: sum(waits), service: sum(services),
+      afterLast: s.identity.finishedAtMs - frames.at(-1).settledAtMs},
+    submitGaps: distribution(gaps),
+    backbone: {duties, schedule: schedule ?? null, submissions: model.length, waitOverlap,
+      requestToStartMs: sum(model.map(({frame}) => frame.startedAtMs - frame.requestedAtMs)),
+      submitGaps: distribution(model.slice(1).map((r, i) => r.returned - model[i].returned))},
+    worstGap: {from: previous.frame.requestId, to: f.requestId, phase: f.boundary.phase,
+      fromMs: previous.returned, toMs: next.returned, gapMs: gaps[index],
+      priorTailMs: previous.frame.settledAtMs - previous.returned, untilRequestMs: between[index],
+      requestToStartMs: waits[index + 1], startToReturnMs: next.returned - f.startedAtMs,
+      requestToSettlementMs: f.settledAtMs - f.requestedAtMs, callbacksInside: inside.length,
+      callbacksStrictlyWaiting: inside.filter(t => t > f.requestedAtMs && t < f.startedAtMs).length,
+      waitOverlap: next.waitOverlap},
+  };
+}
+
+// Keep the source verdict intact. Even a failed comparison may have usable
+// raw timings. An offline replay cannot grant the original run a pass.
+if (import.meta.main) {
+  const [trace, output] = process.argv.slice(2);
+  if (!trace || !output) throw Error('expected <capture.json> <new-analysis.json>');
+  const {dir, name} = parse(resolve(trace));
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  const report = {trace: resolve(trace), phase: 'trace'};
+  try {
+    const data = readFileSync(trace);
+    report.traceSha256 = sha(data);
+    const raw = JSON.parse(data);
+    report.phase = 'observer';
+    const metadata = readFileSync(join(dir, 'report.json'));
+    report.observerSha256 = sha(metadata);
+    const source = JSON.parse(metadata);
+    const arm = source.arm ?? source.arms.find(a => a.name === name);
+    assert.ok(arm && typeof source.ok === 'boolean' && source.preset && source.preset === arm.route.preset &&
+      arm.served && (source.arm ? source.bundle === arm.served : arm.route.tag?.name === name &&
+        arm.route.tag.source === arm.source), 'mismatched observer configuration');
+    const {resolution, raySteps, renderScale} = arm.fire.controls;
+    report.source = {ok: source.ok, phase: source.phase, kaminos: source.kaminos, browser: source.browser,
+      sourceKind: source.sourceKind, model: raw.summary.routeReceipt.model, preview: arm.route.preview,
+      fire: {route: arm.fire.route, backend: arm.fire.backend, resolution, raySteps, renderScale},
+      image: source.image, weights: source.weights, served: arm.served, preset: arm.route.preset,
+      requestedPreset: arm.route.route.settingsPreset, vendor: arm.route.vendor, architecture: arm.route.architecture,
+      backend: raw.summary.routeReceipt.backend.kind, kernel: raw.summary.routeReceipt.kernel,
+      requestedRoute: raw.summary.routeReceipt.requestedRouteId, effectiveRoute: raw.summary.routeReceipt.effectiveRouteId};
+    report.phase = 'output-bytes';
+    const glb = readFileSync(join(dir, name + '.glb'));
+    report.glbSha256 = sha(glb);
+    assert.ok(glb.length > 0 && glb.length === arm.bytes && report.glbSha256 === arm.glb, 'unverified GLB');
+    report.phase = 'schedule';
+    report.schedule = replaySf3dSchedule(raw, arm);
+    report.phase = 'replayed';
+  } catch (error) {
+    report.error = error.message;
+    process.exitCode = 1;
+  }
+  writeFileSync(output, JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
+}

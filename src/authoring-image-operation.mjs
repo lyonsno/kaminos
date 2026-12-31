@@ -1,5 +1,5 @@
 import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
-import {createApplicationSettlement,settleForRelease} from '../webgpu-inference-kit/src/application-settlement.js';
+import {createApplicationLifetime} from '../webgpu-inference-kit/src/application-settlement.js';
 // Text -> image in the Authoring workspace with Klein on the Kaminos shared
 // device. The image is saved to the image inbox and becomes the selected source, so the
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
@@ -133,48 +133,24 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
   }
   async function releaseLoaded(){
     const previous=retiring??loaded;
-    if(heldError&&!previous?.held)throw heldError;
     if(!previous)return;
     loaded=null;retiring=previous;
-    // A failed warmup may never reach loaded. Retire its exact run on the
-    // borrowed host before releasing the producer or admitting a replacement.
-    if(previous.held)await settleForRelease(previous.session,previous.held);
-    await previous.pipeline?.destroy();
-    if(!previous.app){
-      const handoff=context().handoff;if(handoff?.owner()==='klein')await handoff.release();
-      await previous.foreground?.dispose?.();await previous.session.close?.();
-    }
+    previous.pipeline?.seal?.();
+    await previous.owner.retire(null,[
+      ()=>previous.pipeline?.destroy(),
+      async()=>{
+        const handoff=context().handoff;
+        if(!previous.app&&handoff?.owner()==='klein')await handoff.release();
+      },
+      ()=>previous.foreground?.dispose?.(),
+      ()=>{if(!previous.app)return previous.session.close?.();},
+    ]);
     retiring=null;heldError=null;
   }
-  async function runAdmitted(resource,{routeId,runId,label},work){
-    // Only the outer job queues; frame ownership and GPU cleanup stay inside it.
-    const {app,session,model}=resource,signal=abort.signal;
-    signal.throwIfAborted();
-    const route=await session.registerRoute({routeId:`${routeId}:admission`,runtimeOptions:{runtimeLabel:`${model}-${label}-admission`}});
-    const settlement=createApplicationSettlement({session,settle:()=>app.queue.onSubmittedWorkDone(),
-      message:`Klein ${label} settlement failed`,onFatal:error=>{heldError=error;resource.held=settlement;}});
-    let job,failure;
-    const cancelQueued=()=>job?.cancel('image-command-canceled-before-start');
-    try{
-      job=route.enqueue({jobId:runId,execute:async()=>{
-        const run={};
-        try{
-          signal.throwIfAborted();run.frames=await app.beginRun(runId,{routeId});
-          signal.throwIfAborted();return await work(run);
-        }catch(error){failure=error;throw error;}
-        finally{await settlement.finish(run,failure);}
-      }});
-      signal.addEventListener('abort',cancelQueued,{once:true});if(signal.aborted)cancelQueued();
-      const completion=await job.completion;
-      if(heldError)throw heldError;
-      if(completion.status!=='succeeded'){
-        signal.throwIfAborted();throw failure??Error(completion.failure?.message??completion.status);
-      }
-      return completion.output;
-    }finally{
-      signal.removeEventListener('abort',cancelQueued);
-      await settlement.drain(route);
-    }
+  function runAdmitted(resource,{routeId,runId,label,direct=false},work){
+    return resource.owner.admit({routeId,runId,direct,signal:abort.signal,
+      runtimeOptions:{runtimeLabel:`${resource.model}-${label}-admission`},
+      message:`Klein ${label} settlement failed`},work);
   }
   async function runWarmup(resource,work){
     const signal=abort.signal;
@@ -193,7 +169,8 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const app=appHost?await appHost():null;
     const session=app?await app.session():await core.createWebGpuInferenceSession({sessionId:`kaminos-klein:${crypto.randomUUID()}`,device,adapterName:sharedGpu.adapter?.info?.description||'kaminos-shared-device',deviceOwnership:'borrowed'});
     const foreground=app?null:core.createWebGpuForegroundService({routeId:spec.routeId,device});
-    const resource={core,session,foreground,pipeline:null,base,app,level,model};
+    const owner=createApplicationLifetime({session,device,foreground:app??foreground,onFatal:error=>{heldError=error;}});
+    const resource={core,session,foreground,owner,pipeline:null,base,app,level,model};
     try{
     const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
     await pipeline.load((part,name,{loadedBytes,totalBytes})=>{
@@ -266,7 +243,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       const {width,height}=kleinImageDimensions(size,aspect);
       const reason=unavailable();if(reason)throw Error(reason);
       const scene=context();if(!appHost&&(!scene.prototype?.foregroundGpuContext||!scene.host||!scene.handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
-      active=true;decodeRequested=false;abort=new AbortController();const runAbort=abort;let phase='weights',previous=null,handoff=null,frameRun=null,route=null,control=null,session=null;
+      active=true;decodeRequested=false;abort=new AbortController();const runAbort=abort;let phase='weights',previous=null,handoff=null;
       startedAt=clock();queuedAt=null;generationStartedAt=null;generationFinished=false;
       const runId=`kaminos-${model}-klein:${crypto.randomUUID()}`;
       const output=persist!==deliver?{id:runId,name:kleinImageName(text,seed,model),prompt:text,status:'generating',preview:null,pending:false,error:null}:null;
@@ -293,7 +270,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.level=level;
           if(abort.signal.aborted)throw abort.signal.reason;
         }
-        ({session}=loaded);const {core,foreground,pipeline,base,app}=loaded;
+        const {core,foreground,pipeline,base,app,session,owner}=loaded;
         // The kiln of the scene loaded now; a reloaded scene has a new prototype and handoff.
         const current=context();handoff=current.handoff;const host=current.host;
         if(!app&&(!current.prototype?.foregroundGpuContext||!host||!handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
@@ -319,28 +296,23 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
             if(output){output.preview=preview;publish();}else set({preview});
           },
           schedule:{runtime,invocation,control:inferenceControl,signal:abort.signal,targetDutyMs:12,maxInFlight:2,withForeground:frames.withForeground}});
-        let image;
         if(app){
           queuedAt=clock();state.timing={loadMs:queuedAt-startedAt,queuedMs:0,generationMs:null};
           phase='admission';set({status:'queued',stage:'Waiting for shared GPU',percent:null,progress:'Waiting for the shared GPU…'});
-          image=await runAdmitted(loaded,{routeId,runId,label:'generation'},async run=>{
-            startGeneration();
-            const {frames}=run;
-            run.modelRoute=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities}});
-            abort.signal.throwIfAborted();
-            run.control=core.createWebGpuInferenceControl({queue:app.queue,signal:abort.signal,withForeground:frames.withForeground});
-            const {runtime}=run.modelRoute;
-            return runtime.runInvocation({invocationId:runId},invocation=>generate(runtime,invocation,run.control,frames));
-          });
-        }else{
-          startGeneration();frameRun=await foreground.beginRun(runId);
-          route=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frameRun.foregroundOpportunities}});
-          control=core.createWebGpuInferenceControl({queue:context().sharedGpu.device.queue,signal:abort.signal,withForeground:frameRun.withForeground});
-          const job=route.enqueue({jobId:runId,execute:invocation=>generate(route.runtime,invocation,control,frameRun)});
-          const completion=await job.completion;
-          if(completion.status!=='succeeded'){const error=Error(completion.failure?.message??completion.status);error.name=completion.failure?.name??'Error';throw error;}
-          image=completion.output;
         }
+        const image=await runAdmitted(loaded,{routeId,runId,label:'generation',direct:!app},async run=>{
+          startGeneration();
+          const {frames}=run;
+          run.modelRoute=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities}});
+          abort.signal.throwIfAborted();
+          run.control=core.createWebGpuInferenceControl({queue:owner.queue,signal:abort.signal,withForeground:frames.withForeground});
+          const {runtime}=run.modelRoute;
+          const execute=invocation=>generate(runtime,invocation,run.control,frames);
+          if(app)return runtime.runInvocation({invocationId:runId},execute);
+          const completion=await run.modelRoute.enqueue({jobId:runId,execute}).completion;
+          if(completion.status!=='succeeded'){const error=Error(completion.failure?.message??completion.status);error.name=completion.failure?.name??'Error';throw error;}
+          return completion.output;
+        });
         if(commandSignal?.aborted)throw runAbort.signal.reason;
         state.timing={...timing(),generationMs:clock()-generationStartedAt};generationFinished=true;
         // Completed pixels win a stop race; they are saved like any other result.
@@ -353,7 +325,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           Object.assign(output,{provenance,preview:retainOutputPixels?{rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId}:null,pending:true});
           outputSaves.set(runId,{persist,file:null,image:retainOutputPixels?null:image});
           set({status:'complete',error:null,canStop:false,canDecode:false,stage:'Complete',percent:100,progress:'Image generated.'});
-          // Do not await storage here: finally releases the route and foreground run.
+          // The Kit has returned the foreground run. Saving does not own the GPU.
           // The returned promise still reports this caller's exact persistence result.
           const saving=saveOutput(runId);saving.catch(()=>{});
           return saving;
@@ -369,9 +341,6 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         set({status:'failed',error:`${phase}: ${identity.message}`,stage:null,percent:null});throw error;
       }finally{
         commandSignal?.removeEventListener('abort',cancelCommand);
-        try{await control?.close();}catch{/* the control reports its own close failure */}
-        if(route){await route.drain();session.unregisterRoute(route.routeId);}
-        if(frameRun)await frameRun.finish();
         if(previous&&previous!=='klein'&&previous!=='app'&&handoff?.has(previous))await handoff.activate(previous);
         state.timing=timing();active=false;state.canStop=false;state.canDecode=false;abort=null;publish();
       }

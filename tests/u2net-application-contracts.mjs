@@ -40,7 +40,7 @@ const {createU2NetApp}=await import('../models/u2net/u2net-app.js');
  assert.equal(app.device,dev);await app.destroy();assert.equal(dev.destroyed,1,'owned device retires');
 }
 const pkg={graph,weights:new Float32Array()};
-await checkUploadRetirement(device, (dev, load) => createU2NetApp({ device: dev, load, loadPackage: async () => pkg }),
+await checkUploadRetirement(device, options => createU2NetApp({ ...options, loadPackage: async () => pkg }),
   (dev, done, mode) => assert.ok(dev.buffers.length && dev.buffers.every(b => b.destroyed === Number(done)), mode));
 {
   const dev=device(),app=await createU2NetApp({device:dev,load:false,loadPackage:async()=>pkg});

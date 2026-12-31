@@ -66,7 +66,7 @@ test('release returns the kiln to its private loop so SF3D can install its reque
 
 function kitDouble(log){
  return {
-  createWebGpuInferenceSession:async options=>({options,registerRoute:async({routeId,runtimeOptions})=>{log.push(`route:${routeId}`);return{routeId,runtime:{label:runtimeOptions.runtimeLabel},
+  createWebGpuInferenceSession:async options=>({options,device:options.device,queue:options.device.queue,registerRoute:async({routeId,runtimeOptions})=>{log.push(`route:${routeId}`);return{routeId,runtime:{label:runtimeOptions.runtimeLabel},
    enqueue:({jobId,execute})=>({completion:(async()=>{try{return{status:'succeeded',output:await execute({jobId})};}catch(error){return{status:error.name==='AbortError'?'canceled':'failed',failure:{name:error.name,message:error.message}};}})()}),
    drain:async()=>log.push('drain')};},unregisterRoute:id=>log.push(`unregister:${id}`)}),
   createWebGpuForegroundService:({routeId,device})=>({routeId,device,request:input=>({requestId:input.requestId,completion:Promise.resolve({status:'completed'})}),
@@ -81,7 +81,7 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
  let deliverFailures=deliverFails;
  const log=[],delivered=[],prototype=prototypeDouble(),host={setForegroundServiceActive:value=>log.push(`active:${value}`),runForegroundFrame:run=>run()};
  const handoff=createForegroundHandoff({prototype,host,waitFrame:tick});
- const device={features:new Set(features),queue:{submit(){}}};
+ const device={features:new Set(features),queue:{submit(){},async onSubmittedWorkDone(){}}};
  let loads=0,generations=[];const swaps=[];
  const service=createKleinAuthoringImageGeneration({
   clock,prepareReference,context:()=>({sharedGpu:{device,queue:device.queue},prototype,host,handoff}),
@@ -98,8 +98,23 @@ function harness({features=['shader-f16'],gate=null,deliverFails=0,swapFails=0,m
   encodePng:async(rgba,width,height)=>{assert.equal(rgba.length,width*height*4);return new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0))],{type:'image/png'});},
   deliver:async(file,provenance)=>{if(deliverFailures-->0)throw Error('image inbox unavailable');delivered.push({file,provenance});return{source:`/api/read?root=image-inbox&path=${file.name}`,name:file.name};},
  });
- return {service,log,delivered,handoff,prototype,generations,swaps,pipelines,loads:()=>loads};
+ return {service,device,log,delivered,handoff,prototype,generations,swaps,pipelines,loads:()=>loads};
 }
+
+test('private foreground authoring keeps failed work out of the image inbox until recovery',async()=>{
+ const h=harness(),request={prompt:'lantern',seed:1,size:256};
+ h.device.queue.onSubmittedWorkDone=()=>undefined;
+ await assert.rejects(h.service.run(request),{gpuRouteHeld:true});
+ assert.equal(h.delivered.length,0);
+ assert.ok(!h.log.includes('finish'));
+ await assert.rejects(h.service.destroy(),{gpuRouteHeld:true});
+ h.device.queue.onSubmittedWorkDone=async()=>{};
+ await h.service.destroy();
+ assert.equal(h.log.filter(row=>row==='finish').length,1);
+ await h.service.run(request);
+ assert.equal(h.delivered.length,1);
+ await h.service.destroy();
+});
 
 test('a prompt becomes a saved image on the shared device while the kiln stays on the foreground service',async()=>{
  const h=harness(),sf3d=()=>({completion:Promise.resolve()});h.handoff.recording('sf3d').setForegroundOpportunityRequester(sf3d);
@@ -370,7 +385,7 @@ test('with the app GPU host, klein borrows its session without page prototype or
  const log=[],prototype=prototypeDouble(),host={setForegroundServiceActive(){},runForegroundFrame:run=>run()};
  const handoff=createForegroundHandoff({prototype,host,waitFrame:tick});
  const device={features:new Set(['shader-f16']),queue:{submit(){},onSubmittedWorkDone:async()=>{}}};
- const session={registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},enqueue:({jobId,execute})=>({completion:(async()=>({status:'succeeded',output:await execute({jobId})}))()}),drain:async()=>log.push('drain')}),unregisterRoute:()=>{}};
+ const session={device,queue:device.queue,registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},enqueue:({jobId,execute})=>({completion:(async()=>({status:'succeeded',output:await execute({jobId})}))()}),drain:async()=>log.push('drain')}),unregisterRoute:()=>{}};
  const appHost={queue:device.queue,session:async()=>{log.push('host-session');return session;},beginRun:async(runId,{routeId})=>{log.push(`begin:${routeId}`);return {foregroundOpportunities:{},withForeground:fn=>fn(),finish:async()=>log.push('finish')};}};
  const service=createKleinAuthoringImageGeneration({
   context:()=>({sharedGpu:{device,queue:device.queue}}),appHost:async()=>appHost,

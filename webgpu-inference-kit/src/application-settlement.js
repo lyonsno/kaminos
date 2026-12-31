@@ -1,26 +1,190 @@
 import { quarantineForegroundRun } from './foreground-opportunity.js';
+import { captureQueuePrefix } from './queue-prefix.js';
 
-function completion(session, settle) {
-  const fence = settle ? settle() : session.device.queue.onSubmittedWorkDone();
-  if (typeof fence?.then !== 'function') throw new TypeError('queue settlement must return a Promise');
-  return fence;
+// A retry resumes at the first unfinished action, including async model callbacks.
+function cleanup(steps) {
+  let index = 0, result;
+  return async () => {
+    while (index < steps.length) {
+      result = await steps[index]();
+      index++;
+    }
+    return result;
+  };
 }
 
-// Destruction is a new attempt, not a replay of the run's rejected fence.
-// The port still owns its model, session and device until this succeeds.
-export async function settleForRelease(session, held) {
-  try {
-    await completion(session);
-    await held?.recover();
-  } catch (error) {
-    const causes = held ? [held.error, error] : [error];
-    throw Object.assign(new AggregateError(causes, 'GPU retirement failed'), { gpuRouteHeld: true });
+function detach(session, route) {
+  return cleanup([() => route.drain(), () => session.unregisterRoute(route.routeId)]);
+}
+
+// One owner per model instance. Runs come and go; the submitting queue and any
+// obligations left by a failed run must survive until the last resource is gone.
+export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
+  const queue = device?.queue;
+  let flight, held, retirement, releaseAll;
+  function assertOpen() {
+    if (releaseAll) throw Error('application is retiring');
+    if (held) throw held.error;
+    if (!queue || session.device !== device || session.queue !== queue || device.queue !== queue
+        || (foreground?.device && foreground.device !== device)
+        || (foreground?.queue && foreground.queue !== queue)) {
+      throw Error('application must use the session device and queue');
+    }
   }
+  assertOpen();
+
+  function admit({ routeId, runId, signal, runtimeOptions, message, onQueued, onFinishing, direct = false }, execute) {
+    assertOpen();
+    if (flight) throw Error('a model operation is already admitted');
+    const run = { queuedModel: direct };
+    const settlement = createRunSettlement({ session, queue, settle, message, onFatal });
+    async function runModel() {
+      let failure;
+      try {
+        signal.throwIfAborted();
+        assertOpen();
+        run.frames = await foreground.beginRun(runId, { routeId });
+        signal.throwIfAborted();
+        return await execute(run);
+      } catch (error) { failure = error; throw error; }
+      finally {
+        onFinishing?.();
+        await settlement.finish(run, failure);
+      }
+    }
+    flight = (async () => {
+      // A private model route already enqueues the invocation itself.
+      if (direct) return runModel();
+      signal.throwIfAborted();
+      const admission = await session.registerRoute({ routeId: `${routeId}:admission`, runtimeOptions });
+      let job;
+      const cancel = () => job?.cancel('model stopped');
+      try {
+        signal.throwIfAborted();
+        onQueued?.();
+        job = admission.enqueue({ jobId: runId, execute: runModel });
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+        const result = await job.completion;
+        if (settlement.error) throw settlement.error;
+        if (result.status !== 'succeeded') {
+          signal.throwIfAborted();
+          throw settlement.failure ?? Object.assign(Error(result.failure?.message ?? result.status), {
+            name: result.failure?.name ?? 'Error' });
+        }
+        return result.output;
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        await settlement.drain(admission);
+      }
+    })().finally(() => {
+      if (settlement.error) held = settlement;
+      flight = null;
+    });
+    return flight;
+  }
+
+  // Uploads use FIFO admission, but leave the renderer in idle service. Some
+  // models borrow this route as their resident weights; others attach their own.
+  let loading, releaseWeights, detachUpload, loaded = false;
+  async function unload() {
+    if (releaseWeights) await releaseWeights();
+    releaseWeights = null;
+    loaded = false;
+    if (detachUpload) await detachUpload();
+    detachUpload = null;
+  }
+
+  function load({ signal, routeId, jobPrefix, resident, upload, release }, progress) {
+    assertOpen();
+    if (loading) return loading;
+    if (loaded) return Promise.resolve();
+    loading = (async () => {
+      signal.throwIfAborted();
+      const route = await session.registerRoute({ routeId });
+      detachUpload = detach(session, route);
+      let job, failure;
+      const cancel = () => job?.cancel('load cancelled');
+      try {
+        signal.throwIfAborted();
+        job = route.enqueue({ jobId: `${jobPrefix}:${crypto.randomUUID()}`, execute: async () => {
+          signal.throwIfAborted();
+          assertOpen();
+          releaseWeights = release;
+          try {
+            await upload(route, progress);
+            await captureQueuePrefix(queue);
+          } catch (error) {
+            failure = error;
+            // A failed upload can still leave commands in flight. Retain its
+            // allocations if destruction has taken over or the fence is invalid.
+            if (!releaseAll) {
+              try {
+                await captureQueuePrefix(queue);
+                if (!releaseAll) { await releaseWeights(); releaseWeights = null; }
+              } catch (cleanupError) {
+                failure = new AggregateError([error, cleanupError], 'load cleanup failed');
+                onFatal(failure);
+              }
+            }
+            throw failure;
+          }
+        } });
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+        const result = await job.completion;
+        if (failure && releaseWeights && !releaseAll) throw failure;
+        signal.throwIfAborted();
+        if (result.status !== 'succeeded') throw failure ?? Object.assign(Error(result.failure?.message ?? result.status), {
+          name: result.failure?.name ?? 'Error' });
+        loaded = true;
+      } catch (error) {
+        failure = error;
+        throw error;
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        if (!releaseAll && (loaded ? !resident : !releaseWeights)) {
+          try { await detachUpload(); detachUpload = null; }
+          catch (error) {
+            const cause = failure ? new AggregateError([failure, error], 'load route cleanup failed') : error;
+            onFatal(cause);
+            throw cause;
+          }
+        }
+      }
+    })().finally(() => { loading = null; });
+    return loading;
+  }
+
+  async function recover() {
+    try {
+      await captureQueuePrefix(queue);
+      await held?.recover();
+      held = null;
+    } catch (error) {
+      const causes = held ? [held.error, error] : [error];
+      throw Object.assign(new AggregateError(causes, `GPU retirement failed: ${error.message}`), { gpuRouteHeld: true });
+    }
+  }
+
+  function retire(pending, release) {
+    if (retirement) return retirement;
+    releaseAll ??= cleanup([
+      () => Promise.allSettled([pending, flight, loading]),
+      recover,
+      unload,
+      ...(Array.isArray(release) ? release : release ? [release] : []),
+    ]);
+    retirement = Promise.resolve().then(releaseAll).catch(error => { retirement = null; throw error; });
+    return retirement;
+  }
+
+  return { queue, assertOpen, admit, load, retire, get loading() { return loading; } };
 }
 
-// One admission, two lifetimes: settle the model inside the job, then drain
-// the outer route. Queue receipts carry only name/message, not the hold.
-export function createApplicationSettlement({ session, settle, message, onFatal }) {
+// The model settles inside the admitted job. The admission itself can only
+// drain outside that job. Preserve both errors even when the queue serializes one.
+function createRunSettlement({ session, queue, settle, message, onFatal }) {
   const errors = [];
   let heldError, executionError, retained, resume, pendingAdmission;
   async function hold(run) {
@@ -28,7 +192,7 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
     heldError = Object.assign(new AggregateError(causes, message), { gpuRouteHeld: true });
     // Seal model admission and drain pending draws without acknowledging GPU
     // release. The service deliberately rejects its finish with this hold.
-    if (run) retained = { frames: run.frames, modelRoute: run.modelRoute };
+    if (run) retained = run;
     try { if (run) resume = await run.frames[quarantineForegroundRun]?.(heldError); }
     catch (error) {
       if (error !== heldError && !errors.includes(error)) {
@@ -41,9 +205,9 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
   }
 
   async function handback(run) {
-    if (run.modelRoute) {
-      session.unregisterRoute(run.modelRoute.routeId);
-      run.modelRoute = null;
+    if (run.detachModel) {
+      await run.detachModel();
+      run.detachModel = null;
     }
     resume?.();
     resume = null;
@@ -51,11 +215,7 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
   }
 
   async function releaseAdmission() {
-    if (!pendingAdmission.drained) {
-      await pendingAdmission.route.drain();
-      pendingAdmission.drained = true;
-    }
-    session.unregisterRoute(pendingAdmission.route.routeId);
+    await pendingAdmission();
     pendingAdmission = null;
   }
 
@@ -68,9 +228,21 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
   async function finish(run, failure) {
     executionError = failure;
     if (!run.frames) return;
+    if (run.modelRoute) {
+      const route = run.modelRoute;
+      run.detachModel = run.queuedModel ? detach(session, route) : () => session.unregisterRoute(route.routeId);
+    }
     try { await run.control?.close(); } catch (error) { errors.push(error); }
     run.control = null;
-    try { await completion(session, settle); } catch (error) { errors.push(error); }
+    // A caller hook can add work or fail, never certify this queue by itself.
+    if (settle) {
+      try {
+        const hook = settle();
+        if (typeof hook?.then !== 'function') throw new TypeError('queue settlement must return a Promise');
+        await hook;
+      } catch (error) { errors.push(error); }
+    }
+    try { await captureQueuePrefix(queue); } catch (error) { errors.push(error); }
     // Unregistering can destroy runtime buffers. Neither it nor the host's
     // frame handback is safe while GPU work is outstanding.
     if (!errors.length) {
@@ -80,7 +252,7 @@ export function createApplicationSettlement({ session, settle, message, onFatal 
   }
 
   async function drain(admission) {
-    pendingAdmission = { route: admission, drained: false };
+    pendingAdmission = detach(session, admission);
     try { await releaseAdmission(); }
     catch (error) { errors.push(error); await hold(); }
   }

@@ -350,9 +350,11 @@ export class KleinPipeline {
   // to the caller and stays usable for its own work or another model. Waits for submitted work, and
   // Concurrent calls share cleanup; failures retain the remaining resources for retry.
   // generate() and the loaders refuse as soon as retirement starts.
+  seal() { this.destroyed = true; }
+
   destroy() {
     if (this.destroying) return this.destroying;
-    this.destroyed = true;
+    this.seal();
     this.destroying = Promise.resolve().then(async () => {
       await this.sched.discard();
       const fence = this.device.queue.onSubmittedWorkDone();

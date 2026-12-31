@@ -3,19 +3,6 @@ import { createWebGpuForegroundService, createWebGpuApplicationRunner, createWeb
 import { createSuperMatAdapter, superMatDeviceOptions, SUPERMAT_ROUTE_ID } from './supermat-route.js';
 
 export const SUPERMAT_HOSTED_WEIGHTS_URL = 'https://huggingface.co/BasinShapers/supermat-webgpu-weights/resolve/7cd6ed65c0c4db59f9cdf431f3ad6316d4ca7f49/f16/';
-const checkSignal = signal => {
-  if (signal?.aborted) throw new DOMException(String(signal.reason?.message ?? signal.reason ?? 'SuperMat stopped'), 'AbortError');
-};
-// Stop an inference waiting for shared loading without cancelling another caller's load flight.
-function waitForLoad(promise, signal) {
-  checkSignal(signal);
-  return new Promise((resolve, reject) => {
-    const abort = () => { try { checkSignal(signal); } catch (error) { reject(error); } };
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-
 // Application lifecycle around the existing adapter. Loading keeps a resident resource route;
 // each inference takes session admission before acquiring its foreground run and model runtime.
 export async function createSuperMatApp({ device, session, foreground, gpu = globalThis.navigator?.gpu,
@@ -29,7 +16,7 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
     if (Object.hasOwn(adapterOptions, name)) throw Error(`use the SuperMat app option ${name} instead of adapterOptions.${name}`);
   }
   device ??= session?.device;
-  let adapter = null, weightRoute = null, loading = null, runner = null, destroyed = false, fatal = null;
+  let adapter = null, runner = null, destroyed = false, fatal = null;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this SuperMat app has been destroyed');
@@ -61,71 +48,36 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
     throw error;
   }
 
-  function loadWeights(progress = onProgress) {
-    assertOpen();
-    if (loading) return loading;
-    if (adapter) return Promise.resolve();
-    loading = (async () => {
-      weightRoute = await session.registerRoute({ routeId: `${routeId}:weights` });
-      const route = weightRoute;
-      const abort = () => job?.cancel('SuperMat load cancelled');
-      let job;
-      try {
-        checkSignal(loadAbort.signal);
-        // Resource loading uploads independent buffers; it does not run model dispatches.
-        // Idle foreground requests remain serviceable while downloads/uploads are admitted.
-        job = route.enqueue({ jobId: `supermat-load:${crypto.randomUUID()}`, execute: async () => {
-          assertOpen(); checkSignal(loadAbort.signal);
-          adapter = await Adapter({ ...adapterOptions, route, weightsUrl, onProgress: progress, signal: loadAbort.signal });
-          await runner.settleUploads();
-        } });
-        loadAbort.signal.addEventListener('abort', abort, { once: true });
-        if (loadAbort.signal.aborted) abort();
-        const result = await job.completion;
-        checkSignal(loadAbort.signal);
-        if (result.status !== 'succeeded') throw Object.assign(Error(result.failure?.message ?? result.status), { name: result.failure?.name ?? 'Error' });
-        assertOpen();
-      } catch (error) {
-        if (destroyed) throw error; // Retirement owns the pending uploads and weight route.
-        try {
-          await runner.settleUploads();
-          if (!destroyed) {
-            adapter?.release(); adapter = null;
-            await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null;
-          }
-        }
-        catch (cleanup) { fatal = new AggregateError([error, cleanup], 'SuperMat load cleanup failed'); throw fatal; }
-        throw error;
-      } finally { loadAbort.signal.removeEventListener('abort', abort); }
-    })().finally(() => { loading = null; });
-    return loading;
-  }
-
-  runner = createWebGpuApplicationRunner({ session, foreground, routeId,
+  runner = createWebGpuApplicationRunner({ session, device, foreground, routeId,
     label: 'SuperMat inference', phase: 'inferring', runtimeLabel: 'supermat-app', scheduling, assertOpen,
     getError: () => fatal, onFatal: error => { fatal = error; },
-    prepare: signal => waitForLoad(loadWeights(), signal),
+    weights: {
+      signal: loadAbort.signal, routeId: `${routeId}:weights`, jobPrefix: 'supermat-load', resident: true,
+      async upload(route, progress = onProgress) {
+        assertOpen();
+        adapter = await Adapter({ ...adapterOptions, route, weightsUrl, onProgress: progress, signal: loadAbort.signal });
+      },
+      async release() { await adapter?.release(); adapter = null; },
+    },
     execute: (options, schedule) => adapter.run(schedule ? { ...options, schedule } : options),
-    settle: () => device.queue.onSubmittedWorkDone(),
   });
   const { run: infer, pause, resume, stop } = runner;
 
+  const loadWeights = runner.load;
   function snapshot() { const run = runner.snapshot();
-    return { loaded: Boolean(adapter), destroyed, ...run, phase: run.phase ?? (loading ? 'loading' : 'idle'),
+    return { loaded: Boolean(adapter), destroyed, ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'),
     error: fatal?.message ?? null, routeId,
     ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } }; }
   function destroy() {
     if (!destroyed) {
-      destroyed = true; stop('SuperMat app destroyed'); loadAbort.abort('SuperMat app destroyed');
+      destroyed = true; stop('SuperMat app destroyed'); loadAbort.abort(new DOMException('SuperMat app destroyed', 'AbortError'));
     }
-    return runner.retire(loading, async () => {
-      adapter?.release(); adapter = null;
-      if (weightRoute) { await weightRoute.drain(); session.unregisterRoute(weightRoute.routeId); weightRoute = null; }
-      if (ownsForeground) await foreground.dispose();
-      if (ownsSession) session.close();
-      device.removeEventListener?.('uncapturederror', onGpuError);
-      if (ownsDevice) device.destroy();
-    });
+    return runner.retire(null, [
+      () => ownsForeground && foreground.dispose(),
+      () => ownsSession && session.close(),
+      () => device.removeEventListener?.('uncapturederror', onGpuError),
+      () => { if (ownsDevice) device.destroy(); },
+    ]);
   }
   const app = Object.freeze({ device, session, foreground, routeId, get adapter() { return adapter; },
     load: loadWeights, infer, pause, resume, stop, snapshot, destroy });

@@ -193,10 +193,10 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
     }
   }
 
-  const runner = createWebGpuApplicationRunner({ session, foreground, routeId,
+  const runner = createWebGpuApplicationRunner({ session, device, foreground, routeId,
     label: 'generation', phase: 'generating', runtimeLabel: 'unimate',
     assertOpen, getError: () => fatalError, onFatal: error => { fatalError = error; },
-    prepare: async () => {}, settle: () => device.queue.onSubmittedWorkDone(),
+    prepare: async () => {},
     execute: async ({ text, match, seed, onEvaluation, onStep, onPartial, rtol, atol, cfgScale, encodeOnly = false }, schedule) => {
       if (solverPending) await discardSolver();
       const encodeStart = performance.now();
@@ -290,11 +290,11 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
       destroyed = true;
       runner.stop('UniMate generator destroyed');
     }
-    return runner.retire(changingSkeleton, async () => {
-      await discardSolver();
-      // The device/session/renderer are borrowed. Only model allocations are released.
-      t5?.destroy(); t5 = null; den.destroy();
-    });
+    return runner.retire(changingSkeleton, [
+      discardSolver,
+      () => { t5?.destroy(); t5 = null; },
+      () => den.destroy(),
+    ]);
   }
 
   Object.assign(g, { generate, togglePause, stop, destroy, useSkeleton, useSkeletonData, encodeText, hasTextEncoder: () => Boolean(t5),

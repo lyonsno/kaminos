@@ -2,18 +2,6 @@ import { createWebGpuApplicationRunner, createWebGpuForegroundService, createWeb
   requestBrowserWebGpuDevice } from '../../webgpu-inference-kit/src/core.js';
 import { createBrowserHandMeshRoute, HAND_MESH_ROUTE_ID } from './hand-mesh-route.js';
 
-function stopped(signal) {
-  if (signal.aborted) throw new DOMException(String(signal.reason?.message ?? signal.reason ?? 'Hand inference stopped'), 'AbortError');
-}
-function waitForLoad(promise, signal) {
-  stopped(signal);
-  return new Promise((resolve, reject) => {
-    const abort = () => { try { stopped(signal); } catch (error) { reject(error); } };
-    signal.addEventListener('abort', abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-
 // Camera and input lifetime stay with the caller. A shared session serializes whole
 // model operations; getFrame is evaluated after admission to avoid capturing stale input.
 export async function createHandMeshApp({ device, session, foreground, gpu = globalThis.navigator?.gpu,
@@ -24,7 +12,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   if (session && !foreground) throw Error('a shared hand session requires its host foreground service');
   if (session && device && session.device !== device) throw Error('hand session and device must match');
   device ??= session?.device;
-  let route = null, loading = null, destroyed = false, fatal = null, runner;
+  let route = null, destroyed = false, fatal = null, runner;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this hand app has been destroyed');
@@ -49,55 +37,20 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
     if (ownsDevice) device?.destroy();
     throw error;
   }
-  function loadWeights(progress = onProgress) {
-    assertOpen();
-    if (loading) return loading;
-    if (route) return Promise.resolve();
-    loading = (async () => {
-      const admission = await session.registerRoute({ routeId: `${routeId}:load` });
-      let job;
-      const abort = () => job?.cancel('Hand loading cancelled');
-      try {
-        stopped(loadAbort.signal);
-        job = admission.enqueue({ jobId: `hand-load:${crypto.randomUUID()}`, execute: async () => {
-          assertOpen(); stopped(loadAbort.signal);
-          try {
-            route = await Route({ session, routeId, mobreconPackageUrl, detectorPackageUrl,
-              mobreconPackageSource, detectorPackageSource, signal: loadAbort.signal, onProgress: progress });
-            await runner.settleUploads();
-            assertOpen(); stopped(loadAbort.signal);
-          } catch (error) {
-            if (destroyed) throw error; // Retirement owns the pending uploads and route.
-            // Keep admission until uploads/readbacks have retired, even after a failed load.
-            try {
-              await runner.settleUploads();
-              if (!destroyed) { route?.release(); route = null; }
-            }
-            catch (cleanup) { onFatal(new AggregateError([error, cleanup], 'Hand loading cleanup failed')); throw fatal; }
-            throw error;
-          }
-        } });
-        loadAbort.signal.addEventListener('abort', abort, { once: true });
-        if (loadAbort.signal.aborted) abort();
-        const result = await job.completion;
-        if (fatal) throw fatal;
-        stopped(loadAbort.signal);
-        if (result.status !== 'succeeded') throw Object.assign(Error(result.failure?.message ?? result.status), { name: result.failure?.name ?? 'Error' });
-        assertOpen();
-      } finally {
-        loadAbort.signal.removeEventListener('abort', abort);
-        try { await admission.drain(); session.unregisterRoute(admission.routeId); }
-        catch (error) { onFatal(error); throw error; }
-      }
-    })().finally(() => { loading = null; });
-    return loading;
-  }
-  runner = createWebGpuApplicationRunner({ session, foreground, routeId, label: 'hand inference', phase: 'inferring',
+  runner = createWebGpuApplicationRunner({ session, device, foreground, routeId, label: 'hand inference', phase: 'inferring',
     runtimeLabel: 'hand-mesh-app', assertOpen, getError: () => fatal, onFatal,
-    prepare: signal => waitForLoad(loadWeights(), signal), settle: () => device.queue.onSubmittedWorkDone(),
+    weights: {
+      signal: loadAbort.signal, routeId: `${routeId}:load`, jobPrefix: 'hand-load', resident: false,
+      async upload(_route, progress = onProgress) {
+        assertOpen();
+        route = await Route({ session, routeId, mobreconPackageUrl, detectorPackageUrl,
+          mobreconPackageSource, detectorPackageSource, signal: loadAbort.signal, onProgress: progress });
+      },
+      async release() { await route?.release(); route = null; },
+    },
     execute: async ({ getFrame, handedness = 'right', acquisition, ...input }, schedule) => {
       const frame = getFrame ? await getFrame({ signal: schedule?.signal }) : input;
-      if (schedule) stopped(schedule.signal);
+      schedule?.signal.throwIfAborted();
       assertOpen();
       if (!frame?.source) throw Error('hand inference requires a source frame');
       const width = frame.width ?? frame.source.videoWidth ?? frame.source.width;
@@ -113,23 +66,23 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
     if (options.getFrame && options.source != null) throw Error('choose source or getFrame for hand input');
     return runner.run(options);
   }
+  const loadWeights = runner.load;
   function snapshot() {
     const run = runner.snapshot();
-    return { api: 'kaminos.hand-mesh-app.v0', ...run, phase: run.phase ?? (loading ? 'loading' : 'idle'), loaded: Boolean(route), destroyed,
+    return { api: 'kaminos.hand-mesh-app.v0', ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'), loaded: Boolean(route), destroyed,
       error: fatal?.message ?? null, routeId, admission: 'whole-operation-fifo', gpuBoundary: 'detector-and-reconstruction',
       ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } };
   }
   function destroy() {
     if (!destroyed) {
-      destroyed = true; runner.stop('Hand app destroyed'); loadAbort.abort('Hand app destroyed');
+      destroyed = true; runner.stop('Hand app destroyed'); loadAbort.abort(new DOMException('Hand app destroyed', 'AbortError'));
     }
-    return runner.retire(loading, async () => {
-      route?.release(); route = null;
-      if (ownsForeground) await foreground.dispose();
-      if (ownsSession) session.close();
-      device.removeEventListener?.('uncapturederror', onGpuError);
-      if (ownsDevice) device.destroy();
-    });
+    return runner.retire(null, [
+      () => ownsForeground && foreground.dispose(),
+      () => ownsSession && session.close(),
+      () => device.removeEventListener?.('uncapturederror', onGpuError),
+      () => { if (ownsDevice) device.destroy(); },
+    ]);
   }
   const app = Object.freeze({ device, session, foreground, routeId, get route() { return route; },
     get identity() { return route?.identity ?? null; }, get faces() { return route?.faces ?? null; },
