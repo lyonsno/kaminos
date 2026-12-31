@@ -29,7 +29,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
  let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,panel,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
  let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
  let restoredStep=checkpoint?.step??null,preparedLift=false,originLabel;
- let saving=false,saveError=null,leaveButton,discardButton,releaseButton,discard=false;
+ let saving=false,saveError=null,leaveButton,discardButton,releaseButton,leaveChoice,openingState;
  if(checkpoint){
   paused=true;
   gripGain=checkpoint.physics.controls.gripGain;
@@ -119,7 +119,10 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
   const inspecting=inspection?.active(),integral=inspection?.read();
   const blocked=saving||restarting||manualStep;
   if(leaveButton)leaveButton.disabled=blocked||integral.phase==='preparing'||integral.phase==='closing';
-  if(discardButton)discardButton.hidden=!saveError||saving;
+  if(discardButton){
+   discardButton.hidden=restoredStep!==null&&!saveError;
+   discardButton.disabled=blocked||integral.phase==='preparing'||integral.phase==='closing';
+  }
   if(releaseButton){
    releaseButton.disabled=blocked||Boolean(inspecting)||gripGain===0;
    releaseButton.textContent=gripGain===0?'Released':'Release grip';
@@ -208,6 +211,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
    tool.position.copy(toolStart);
    tool.quaternion.identity();
    tool.scale.setScalar(1);
+   if(worked)openingState=materialState();
    host.scene.refreshPresentation(toolAsset);
    session.redraw();
    record({kind:'grist.restart'});
@@ -273,8 +277,21 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
    return read();
   }finally{manualStep=false;if(panel)update();}
  }
- async function saveSpecimen(){
-  if(discard)return;
+ // Compare only at opening and leave. Orbiting or looking at the integral
+ // alone must not promote a stock example to the browser's saved material.
+ function materialState(){
+  const {steps,connectionStrength,breakability,pickup,clayCohesion}=solver.read();
+  return JSON.stringify([steps,connectionStrength,breakability,pickup,clayCohesion,gripGain,objectPoses()]);
+ }
+ function beforeLeave(){
+  const choice=leaveChoice;
+  leaveChoice=undefined;
+  if(choice==='discard')return;
+  const replace=choice==='save'||openingState===undefined;
+  if(!replace&&materialState()===openingState)return;
+  return saveSpecimen(replace);
+ }
+ async function saveSpecimen(replace=true){
   if(restarting||manualStep||saving||disposed)throw Error('Let the current Earth edit finish');
   saving=true;saveError=null;update();
   try{
@@ -285,7 +302,8 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     packingVisible,autoPose,autoPosition,fine:refinement.checkpoint(),inspection:frozen,
     physics:{schema:PHYSICS_SCHEMA,physicalSteps,controls,solverSettings,lastTool,floats,tets,linkWords}};
    checkSavedEarth(specimen);checkContinuation(specimen);
-   await bench.write(specimen);
+   await bench.write(specimen,{replace});
+   openingState=undefined;
    return {step:physicalSteps,integral:Boolean(frozen)};
   }catch(error){
    saveError=error.message||String(error);
@@ -319,7 +337,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
   return read();
  }
  const ops={restart,...(clodPair?{releaseGrip}:{}),...(worked?{
-  saveSpecimen,
+  saveSpecimen:()=>saveSpecimen(),
   inspectIntegral:values=>{
    if(restarting||manualStep)throw Error('Let the current material edit finish before inspection');
    return inspection.inspect(values);
@@ -372,6 +390,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     paused=true;
     await prepareLift();preparedLift=true;
    }
+   if(worked)openingState=materialState();
   }
   if (trackpad) directGrip=installGristTrackpadGrip({
    canvas:renderer.domElement,camera:host.scene.viewportCamera(),grip,occluders:[tray,hold],
@@ -396,13 +415,13 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     };
    }
   }
-  return {read,operations:ops,beforeLeave:worked?saveSpecimen:undefined,mount({document,invoke,leave}){
+  return {read,operations:ops,beforeLeave:worked?beforeLeave:undefined,mount({document,invoke,leave}){
   panel=mountEarthPanel(document,compaction);
   const {ui}=panel;
   if(worked)ui.classList.add('grist-bench');
   if(preparedLift||restoredStep!==null){
    originLabel=document.createElement('p');
-   originLabel.textContent=preparedLift?'Pressed clay example · Saving replaces the Earth specimen in this browser.':
+   originLabel.textContent=preparedLift?'Pressed clay example · Save & leave keeps this step in your one local Earth slot.':
     'Saved Earth · restored from step '+restoredStep;
    ui.append(originLabel);
   }
@@ -429,10 +448,10 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
     leaveButton=document.createElement('button');
     leaveButton.textContent='Save & leave';
     leaveButton.title='Save this step in this browser. Choose Grist — mix an earth specimen to return.';
-    leaveButton.onclick=()=>void leave().catch(update);
+    leaveButton.onclick=()=>{leaveChoice='save';void leave().catch(update);};
     discardButton=document.createElement('button');
     discardButton.textContent='Leave without saving';
-    discardButton.onclick=()=>{discard=true;void leave().catch(update);};
+    discardButton.onclick=()=>{leaveChoice='discard';void leave().catch(update);};
     ui.append(leaveButton,discardButton);
    }
    const mixture=document.createElement('div');mixture.className='mixture';ui.append(mixture);

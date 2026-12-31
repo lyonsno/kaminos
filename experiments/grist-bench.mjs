@@ -55,7 +55,15 @@ export function earthBench(key='grist-mixing'){
  }
  return {
   read:()=>transact('readonly',store=>store.get(key)),
-  write:value=>transact('readwrite',store=>store.put(value,key)),
+  // Claim an empty slot atomically when leaving a fresh comparison. Reading
+  // first would let a save in another tab slip between the check and the put.
+  write:async(value,{replace=true}={})=>{
+   try{return await transact('readwrite',store=>replace?store.put(value,key):store.add(value,key));}
+   catch(error){
+    if(!replace&&error.name==='ConstraintError')throw Error('Earth already has a save. Use Save & leave to replace it, or leave without saving.');
+    throw error;
+   }
+  },
  };
 }
 

@@ -45,7 +45,10 @@ test('Earth bench and chooser open the pressed example only on a genuinely empty
     }
     await assert.rejects(open(route,async()=>{throw Error('storage unavailable');},updates),/storage unavailable/);
     assert.equal(updates.length,1);
-    await assert.rejects(open(route,lifted,updates),/reached scene/);
+    // No frozen inspection can mask a failed live continuation in this check.
+    const saved=await lifted();
+    delete saved.inspection;
+    await assert.rejects(open(route,async()=>saved,updates),/reached scene/);
     assert.deepEqual(updates,[example,{returnToEarth:true}]);
   }
   await assert.rejects(open({inputs:example},()=>assert.fail('a named example read the bench'),[]),/reached scene/);
@@ -55,6 +58,7 @@ test('Earth bench links cannot silently replace a named setup or explicit restor
   const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
   const open=inputs=>earth.create({inputs,bench:{read:()=>assert.fail('ambiguous route read the bench')},
     host:{scene:{open(){throw Error('started a new tray');}}}});
+  for(const invalid of [null,[],false,'earth',42])await assert.rejects(open(invalid),/Earth inputs must be an object/);
   await assert.rejects(open({earthBench:true,lifted:true}),/separate from a setup/);
   await assert.rejects(open({earthBench:true,returnToEarth:true}),/separate from a setup/);
   for(const flag of ['true',1,false,null])await assert.rejects(open({earthBench:flag}),/earthBench must be true/);

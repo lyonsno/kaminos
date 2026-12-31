@@ -7,6 +7,7 @@ export default {
   title:'Grist — mix an earth specimen',
   async create(context){
     const {inputs={},bench=earthBench()}=context;
+    if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('Earth inputs must be an object');
     for(const key of ['returnToEarth','earthBench']){
       if(!Object.hasOwn(inputs,key))continue;
       if(inputs[key]!==true)throw Error(key+' must be true');
