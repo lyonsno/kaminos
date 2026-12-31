@@ -14,6 +14,25 @@ import checkpoint_package as package
 
 
 class CheckpointPreparation(unittest.TestCase):
+    def test_directory_names_are_not_model_revision_evidence(self):
+        identity = package.image_encoder_identity({'path': '/downloads/dinov3/model.safetensors', 'sha256': 'a' * 64}, {})
+        self.assertNotIn('revision', identity)
+        self.assertEqual(identity['sha256'], 'a' * 64)
+
+    def test_invalid_output_does_not_write_into_sources_even_when_checkpoints_are_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'source'
+            source.mkdir()
+            command = [sys.executable, str(ROOT / 'models/trellis2/pack-generation.py'),
+                       '--from-checkpoints', '--repo-root', str(ROOT), '--expected-commit', '0' * 40,
+                       '--source-root', str(source), '--expected-source-commit', '0' * 40,
+                       '--trellis-snapshot', str(Path(folder) / 'missing'), '--dino-snapshot', folder,
+                       '--occupancy-checkpoint', str(Path(folder) / 'missing.safetensors'), '--out', str(source)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(source.iterdir()), [], 'Invalid output must not mutate the source tree')
+            self.assertEqual(json.loads(result.stderr)['phase'], 'output-admission')
+
     def test_dino_mapping_covers_the_observed_checkpoint_except_explicit_unused_parameters(self):
         fixture = json.loads((ROOT / 'models/trellis2/tests/fixtures/dinov3-checkpoint-header.json').read_text())
         mapping = set(package.DINO_PREFIX.values()) | {
@@ -47,9 +66,9 @@ class CheckpointPreparation(unittest.TestCase):
             out = Path(folder) / 'package'
             command = [sys.executable, str(ROOT / 'models/trellis2/pack-generation.py'),
                        '--from-checkpoints', '--repo-root', str(ROOT), '--expected-commit', '0' * 40,
-                       '--source-root', folder, '--expected-source-commit', '0' * 40,
-                       '--trellis-snapshot', folder, '--dino-snapshot', folder,
-                       '--occupancy-checkpoint', str(Path(folder) / 'ss_dec_conv3d_16l8_fp16.safetensors'),
+                       '--source-root', str(Path(folder) / 'mlx'), '--expected-source-commit', '0' * 40,
+                       '--trellis-snapshot', str(Path(folder) / 'trellis'), '--dino-snapshot', str(Path(folder) / 'dino'),
+                       '--occupancy-checkpoint', str(Path(folder) / 'occupancy/ss_dec_conv3d_16l8_fp16.safetensors'),
                        '--pipeline-type', '512', '--out', str(out)]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)

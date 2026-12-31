@@ -129,6 +129,7 @@ export function generationModelCallCounts(m){
 export function validateGenerationResult(result,m,{hardwarePolicy='apple-reference'}={}){
   validateGenerationInputs(m);generationHardwarePolicy(hardwarePolicy);
   admitGenerationHardware(result.backend,hardwarePolicy);
+  if(result.hardware&&result.hardware.policy!==hardwarePolicy)throw Error('result hardware policy differs from caller selection');
   if(hardwarePolicy!=='apple-reference'&&(result.hardware?.policy!==hardwarePolicy||result.hardware?.supportStatus!=='experimental'))
     throw Error('explicit experimental hardware policy receipt required');
   const c=result.composition,type=generationPipelineType(m);

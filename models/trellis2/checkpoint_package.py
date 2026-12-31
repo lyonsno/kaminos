@@ -101,6 +101,11 @@ def decoder_key(key):
     return re.sub(r'(blocks\.\d+\.\d+\.mlp)\.([02])', r'\1_\2', key)
 
 
+def image_encoder_identity(identity, config):
+    return {**identity, 'id': 'facebook/dinov3-vitl16-pretrain-lvd1689m',
+            'config': config, 'files': {}}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['repo-root', 'source-root', 'trellis-snapshot', 'dino-snapshot', 'occupancy-checkpoint', 'out']:
@@ -111,6 +116,14 @@ def main(argv=None):
     p.add_argument('--steps', type=int, help='Explicit sampler steps; otherwise use original pipeline defaults')
     a = p.parse_args(argv)
     a.out = a.out.resolve()
+    # Reject unsafe output locations before mkdir or any failure-report write.
+    # An invalid destination cannot receive a report; stderr carries this phase.
+    for path in [a.trellis_snapshot, a.dino_snapshot, a.occupancy_checkpoint.parent, a.source_root, a.repo_root]:
+        source_path = path.resolve()
+        if a.out == source_path or a.out in source_path.parents or source_path in a.out.parents:
+            print(json.dumps({'status': 'failed', 'phase': 'output-admission', 'modelCalls': 0,
+                              'error': 'output must be outside source/checkpoint trees'}), file=sys.stderr)
+            raise SystemExit(1)
     a.out.mkdir(parents=True, exist_ok=True)
     invocation = {k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(a).items()}
     previous = a.out / 'manifest.json'
@@ -140,9 +153,6 @@ def main(argv=None):
                 raise FileNotFoundError('Required original checkpoint file is missing: ' + str(file))
         if a.steps is not None and a.steps < 1:
             raise ValueError('positive sampler step count required')
-        for path in [a.trellis_snapshot, a.dino_snapshot, a.occupancy_checkpoint.parent, a.source_root, a.repo_root]:
-            if a.out == path.resolve() or a.out in path.resolve().parents or path.resolve() in a.out.parents:
-                raise ValueError('output must be outside source/checkpoint trees')
         m['phase'] = 'source-identity'
         def source(root, expected):
             git = lambda *v: subprocess.check_output(['git', '-C', str(root), *v], text=True).strip()
@@ -212,8 +222,7 @@ def main(argv=None):
             ignored=('embeddings.mask_token', 'norm.weight', 'norm.bias'))
         # TRELLIS conditioning uses all tokens and a final non-affine norm. The
         # checkpoint's affine norm and masked-pretraining token are not applied.
-        identity.update(id='facebook/dinov3-vitl16-pretrain-lvd1689m', revision=a.dino_snapshot.name,
-                        config=config, files={})
+        identity = image_encoder_identity(identity, config)
         for name in ['model.safetensors', 'config.json', 'preprocessor_config.json']:
             file = a.dino_snapshot / name
             identity['files'][name] = {'path': str(file.absolute()), 'sha256': identity['sha256'] if name == 'model.safetensors' else digest(file),
