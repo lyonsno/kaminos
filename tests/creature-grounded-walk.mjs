@@ -340,3 +340,31 @@ for(let i=0;i<60;i++){
  lastToe=nextToe;
 }
 assert.ok(movingAir>2);
+
+// The held starting pose and a fresh seek have no velocity samples.
+// Once a pair moves its filtered velocity is part of the landing.
+const forHistory=feature.createGroundedWalk({...coordinated,snapshot:JSON.parse(JSON.stringify(midStride))});
+const uninterrupted=feature.createGroundedWalk(coordinated);
+for(let i=1;i<=13;i++)uninterrupted.advance({position:[0,(i-1)/30],direction:[0,1]},{position:[0,i/30],direction:[0,1]},i/30,1/30);
+const nowSwing=feature.groundedLegNames.find(n=>!midStride.feet[n].stance);
+assert.ok(nowSwing);
+const reachedToe=g=>g.frame(baseFrame(13/30,stop)).grounding.feet[nowSwing].reached;
+const currentToe=reachedToe(uninterrupted);
+for(const g of [uninterrupted,forHistory])g.advance(stop,stop,13/30,1e-8);
+assert.deepEqual(reachedToe(uninterrupted),reachedToe(forHistory));
+assert.ok(Math.hypot(...reachedToe(forHistory).map((x,i)=>x-currentToe[i]))<1e-5);
+for(const affected of [[nowSwing],Object.keys(midStride.legTimes)]){
+ const damaged=structuredClone(midStride);
+ for(const n of affected)delete damaged.phaseVelocities[n];
+ assert.throws(()=>feature.createGroundedWalk({...coordinated,snapshot:damaged}),/snapshot/);
+}
+
+// A planted wrist below the source upper arm can make the projection
+// of the whole upper arm flip the elbow. Keep the source bend instead.
+const arms=feature.createGroundedWalk(coordinated).snapshot(),plantedArm=arms.feet['forelimb-left'];
+Object.assign(plantedArm,{stance:true,target:[.64,0,2.2],anchor:[.64,0,2.2],step:null,until:0});
+const braced=feature.createGroundedWalk({...coordinated,snapshot:arms}).frame(baseFrame(0,initial));
+const joint=part=>new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(braced.bones.find(b=>b.name==='forelimb-left-'+part).worldMatrix));
+const axisArm=joint('wrist').sub(joint('shoulder')).normalize();
+assert.ok(braced.grounding.feet['forelimb-left'].residual<1e-7);
+assert.ok(joint('elbow').sub(joint('shoulder')).projectOnPlane(axisArm).x>0,'A coordinated elbow changed sides over the planted toe');

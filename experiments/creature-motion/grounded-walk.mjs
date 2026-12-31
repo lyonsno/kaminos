@@ -377,6 +377,13 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
  function restore(value){
   if(!validGrounding(value,groundHeight))throw Error('Invalid grounded walk snapshot');
   if(value.gait!==gait)throw Error('Grounded gait differs from snapshot');
+  // A fresh seek has no velocity history. Once an attachment pair
+  // moves, both filtered velocities are needed to resume its landing.
+  if(gait)for(const group of ['front','rear']){
+   const pair=legs.filter(l=>l.group===group);
+   const moved=pair.some(({name})=>value.velocities?.[name]||value.phaseVelocities?.[name]||value.feet[name].step?.velocity.some(v=>v!==0));
+   if(moved&&pair.some(({name})=>!value.phaseVelocities?.[name]))throw Error('Incomplete grounded velocity snapshot');
+  }
   if(gait)for(const {name,group,stance} of legs){
    const foot=value.feet[name],step=foot.step;
    if(value.legTimes[name]!==value[group+'Time']||!Number.isFinite(foot.stance?foot.until:step.until)||
@@ -450,14 +457,16 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
   // Use the moving pelvis, not the world axes, to define the neutral plane.
   // Determine the sign from the source so the same rule works on either side.
   let across;
-  if(hindLegSolver){
+  if(hindLegSolver||gait){
    const left=legs[2],right=legs[3];
    const span=new THREE.Vector3(...left.offset).sub(new THREE.Vector3(...right.offset));
    const sign=span.x*forward[1]-span.z*forward[0]<0?-1:1;
    across=at(left.chain[0]).sub(at(right.chain[0])).normalize().multiplyScalar(sign);
   }
   for(const leg of legs){
-   const mode=leg.group==='rear'?hindLegSolver:undefined;
+   // A planted wrist can cross the upper-arm direction while turning.
+   // Preserve the source elbow bend just as geometry does for the knee.
+   const mode=leg.group==='rear'?hindLegSolver:gait?'geometry':undefined;
    diagnostics[leg.name]=solveLegTarget({THREE,chain:leg.chain,target:new THREE.Vector3(...state.feet[leg.name].target),mode,across});
   }
   const rows=pose.bones.map(row=>{const bone=bones.get(row.name);bone.updateMatrix();return {...row,localMatrix:bone.matrix.toArray(),worldMatrix:bone.matrixWorld.toArray()};});
