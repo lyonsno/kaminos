@@ -5,6 +5,7 @@ import { createSam31StreamDriver } from './sam31-stream-driver.js';
 import { createSam31StreamEngine } from './sam31-stream-engine.js';
 import { classifySam31MemoryAttentionAdapter } from './sam31-memory-attention-evidence.js';
 import { createWebGpuApplicationRunner } from './application-runner.js';
+import { captureQueuePrefix } from './queue-prefix.js';
 
 const production = { loadRuntime: loadSam31BrowserTrackerModelPackageRuntime,
   createInferenceSession: createWebGpuInferenceSession, createResources: createSam31ResidentModelResources,
@@ -17,9 +18,10 @@ async function createTracker(options, dependencies) {
     commit = null, onProgress = () => {}, memoryAttentionKernel = 'online' } = options;
   if (!modelPackageRoot) throw new Error('a stream model package root is required');
   if (!['online', 'flash'].includes(memoryAttentionKernel)) throw new Error('unsupported memory attention kernel');
+  const borrowedDevice = borrowed?.device;
   if (foregroundService) {
     if (!borrowed) throw new Error('SAM foreground requires a borrowed inference session');
-    if (borrowed.device?.queue !== borrowed.queue || foregroundService.device !== borrowed.device
+    if (borrowedDevice?.queue !== borrowed.queue || foregroundService.device !== borrowedDevice
         || foregroundService.queue !== borrowed.queue) throw new Error('SAM foreground must use the exact borrowed device and queue');
     if (typeof foregroundService.beginRun !== 'function') throw new TypeError('SAM foreground requires beginRun');
   }
@@ -30,8 +32,11 @@ async function createTracker(options, dependencies) {
   const id = `sam31-stream:${crypto.randomUUID()}`;
   const session = borrowed || await dependencies.createInferenceSession({ sessionId: id, gpu,
     browser: userAgent, deviceOwnership: 'owned' });
+  const device = borrowedDevice ?? session.device;
   let route = null, resources = null, driver = null, listenerAttached = false;
   let runner = null, fatal = null, lastRun = null, closing = null, pending = null;
+  const closeResult = { modelReleased: false, ownerRouteDetached: false,
+    sessionOwnership: borrowed ? 'borrowed' : 'owned', sessionClosed: false };
   const errors = [];
   const onError = event => errors.push(String(event.error?.message || event.error));
   const adapterInfo = { description: String(session.adapter?.info?.description || ''),
@@ -48,22 +53,35 @@ async function createTracker(options, dependencies) {
     }
   }
   async function release() {
-    // Only SAM's route is drained/detached; the host may still be rendering.
-    if (route) await route.drain();
-    if (session.snapshot().status === 'active') await session.device.queue.onSubmittedWorkDone();
-    driver?.close(); driver = null;
-    const released = resources?.release(); resources = null;
-    const detached = route ? session.unregisterRoute(route.routeId) : null; route = null;
-    if (listenerAttached) session.device.removeEventListener?.('uncapturederror', onError);
+    // Keep completed release evidence if a later step needs a retry.
+    if (driver) { await driver.close(); driver = null; }
+    if (resources) {
+      const released = await resources.release();
+      closeResult.modelReleased = released?.status === 'released' || released?.status === 'already-released';
+      resources = null;
+    }
+    if (route) {
+      const detached = await session.unregisterRoute(route.routeId);
+      closeResult.ownerRouteDetached = detached?.status === 'detached';
+      route = null;
+    }
+    if (listenerAttached) device.removeEventListener?.('uncapturederror', onError);
     listenerAttached = false;
-    const closed = borrowed ? null : session.close();
-    return { modelReleased: released?.status === 'released' || released?.status === 'already-released',
-      ownerRouteDetached: detached?.status === 'detached', sessionOwnership: borrowed ? 'borrowed' : 'owned',
-      sessionClosed: closed?.status === 'closed' };
+    if (!borrowed) closeResult.sessionClosed = (await session.close())?.status === 'closed';
+  }
+  async function retire() {
+    // Drain only SAM's upload route. The runner owns the frame route and host handback.
+    if (route) await route.drain();
+    if (runner) await runner.retire(pending, release);
+    else {
+      if (session.snapshot().status === 'active') await captureQueuePrefix(device.queue);
+      await release();
+    }
+    return closeResult;
   }
   try {
     active('setup');
-    session.device.addEventListener?.('uncapturederror', onError); listenerAttached = true;
+    device.addEventListener?.('uncapturederror', onError); listenerAttached = true;
     route = await session.registerRoute({ routeId: id, runtimeOptions: {
       runtimeLabel: 'sam31-stream-model-owner', kernel: { profile: 'sam31-stream-model-owner-v1', commit }, requiredStages: [] } });
     const prepare = async () => {
@@ -80,7 +98,7 @@ async function createTracker(options, dependencies) {
         return binding;
       } };
     driver = await dependencies.createDriver({ packageRuntime: residentRuntime, adapter: session.adapter,
-      device: session.device, adapterInfo, errors, commit, userAgent, onProgress, memoryAttentionKernel });
+      device, adapterInfo, errors, commit, userAgent, onProgress, memoryAttentionKernel });
     active('setup complete');
     };
     if (foregroundService) {
@@ -95,19 +113,21 @@ async function createTracker(options, dependencies) {
       const foreground = { async beginRun(...args) {
         const frames = await foregroundService.beginRun(...args);
         lastRun = null;
-        return { ...frames, async finish() {
+        // The host can inherit its foreground windows and quarantine capability.
+        async function finish() {
           lastRun = await frames.finish();
-          if (lastRun?.status !== 'succeeded' || lastRun.receipts.some(receipt => receipt.failure != null)) {
+          // A held frame cannot commit. Recovery still needs to finish its host run.
+          if (!fatal && (lastRun?.status !== 'succeeded' || lastRun.receipts.some(receipt => receipt.failure != null))) {
             throw new Error('SAM foreground handback failed');
           }
           return lastRun;
-        } };
+        }
+        return Object.create(frames, { finish: { value: finish } });
       } };
-      runner = createWebGpuApplicationRunner({ session, foreground, routeId: `${id}:frame`,
+      runner = createWebGpuApplicationRunner({ session, device, foreground, routeId: `${id}:frame`,
         label: 'SAM video frame', phase: 'tracking', runtimeLabel: 'sam31-video-tracker',
         assertOpen: () => active('frame admission'), getError: () => fatal,
         onFatal: error => { fatal = error; }, prepare: async () => {},
-        settle: () => session.device.queue.onSubmittedWorkDone(),
         execute: async ({ frame }, schedule) => ({ ...await driver.execute({ ...frame, schedule }),
           applicationInvocation: { invocationId: schedule.invocation.invocationId,
             routeId: schedule.invocation.routeId, frameIndex: frame.frameIndex } }),
@@ -118,7 +138,7 @@ async function createTracker(options, dependencies) {
       const result = runner ? await runner.run({ frame: input }) : await driver.execute(input);
       active('frame completion');
       return runner ? { ...result, foreground: lastRun } : result;
-    }, close: release });
+    }, close: retire });
     const run = (method, input) => {
       if (closing) return Promise.reject(new Error('tracker is closed'));
       if (pending) return Promise.reject(new Error('tracker is busy'));
@@ -143,7 +163,7 @@ async function createTracker(options, dependencies) {
         sessionOwnership: borrowed ? 'borrowed' : 'owned',
         ...(runner ? { scheduling: { ...runner.snapshot(), admission: 'whole-frame-fifo', lastRun } } : {}) }) });
   } catch (error) {
-    try { await release(); } catch (cleanup) { throw new AggregateError([error, cleanup], `${error.message}; cleanup: ${cleanup.message}`); }
+    try { await retire(); } catch (cleanup) { throw new AggregateError([error, cleanup], `${error.message}; cleanup: ${cleanup.message}`); }
     throw error;
   }
 }

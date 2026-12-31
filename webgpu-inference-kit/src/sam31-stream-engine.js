@@ -101,7 +101,7 @@ export function createSam31StreamEngine({ config: supplied, imageWidth, imageHei
       idle(true); status = 'busy';
       try { closeResult = await close(); status = 'closed'; }
       catch (error) { status = 'close-failed'; throw error; }
-      finally { spatial.clear(); pointers.clear(); }
+      spatial.clear(); pointers.clear();
       return closeResult;
     },
   });

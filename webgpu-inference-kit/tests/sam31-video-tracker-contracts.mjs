@@ -1,6 +1,9 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { existsSync } from 'node:fs';
+import { createAppGpuHost } from '../../src/app-gpu-host.mjs';
+import { createWebGpuInferenceSession } from '../src/inference-session.js';
 import { createWebGpuForegroundService } from '../src/foreground-opportunity.js';
 const path = new URL('../src/sam31-video-tracker.js', import.meta.url);
 assert.ok(existsSync(path), 'live tracking needs an owned or borrowed resident session');
@@ -194,15 +197,20 @@ for (const mode of ['stop', 'failure']) {
   assert.equal(f.events.includes('session-closed'), false);
   await foregroundService.dispose();
 }
-{
+test('concurrent close attempts share a checked fence and can retry a failed retirement', async () => {
   const f = fixture(), foregroundService = createWebGpuForegroundService({ device: f.session.device, routeId: 'host' });
   const tracker = await createSam31VideoTrackerForTest({ ...options, inferenceSession: f.session, foregroundService }, f.deps);
   let settlements = 0;
-  f.session.queue.onSubmittedWorkDone = async () => { if (++settlements === 1) throw new Error('settlement failed once'); };
+  const failure = new Error('settlement failed once');
+  f.session.queue.onSubmittedWorkDone = async () => { if (++settlements === 1) throw failure; };
   const first = tracker.close();
   assert.equal(tracker.close(), first, 'concurrent close calls coalesce');
-  await assert.rejects(first, /settlement failed once/);
+  await assert.rejects(first, error => error.gpuRouteHeld && error.errors.includes(failure));
   await assert.rejects(tracker.initialize({ ...input(0), mask: new Uint8Array([1, 0, 0, 0]) }), /close failed|closed/);
+  const original = f.session.device;
+  original.queue.onSubmittedWorkDone = async () => {
+    f.session.device = { queue: { onSubmittedWorkDone: () => assert.fail('wrong device') } };
+  };
   await tracker.close(); await tracker.close();
   assert.equal(tracker.snapshot().status, 'closed');
   for (const event of ['released', 'driver-closed', 'detached']) assert.equal(f.events.filter(e => e === event).length, 1);
@@ -210,5 +218,153 @@ for (const mode of ['stop', 'failure']) {
   assert.equal(f.events.includes('session-closed'), false);
   assert.equal(foregroundService.snapshot().disposed, false);
   await foregroundService.dispose();
+});
+
+const borrowedClose = { modelReleased: true, ownerRouteDetached: true, sessionOwnership: 'borrowed', sessionClosed: false };
+const seed = () => ({ ...input(0), mask: new Uint8Array([1, 0, 0, 0]) });
+
+test('a direct tracker cannot return its resources on a missing queue completion Promise', async () => {
+  const f = fixture();
+  const tracker = await createSam31VideoTrackerForTest({ ...options, inferenceSession: f.session }, f.deps);
+  await tracker.initialize(seed());
+  f.session.queue.onSubmittedWorkDone = () => undefined;
+  await assert.rejects(tracker.close(), /Promise/);
+  assert.ok(!f.events.includes('driver-closed') && !f.events.includes('released') && !f.events.includes('detached'));
+  f.session.queue.onSubmittedWorkDone = async () => {};
+  assert.deepEqual(await tracker.close(), borrowedClose);
+});
+
+async function sharedTracker() {
+  const f = fixture();
+  const { device } = f.session;
+  device.lost = new Promise(() => {});
+  device.destroy = () => assert.fail('the borrowed device belongs to the host');
+  device.queue.submit = () => f.events.push('submitted');
+  const host = createAppGpuHost({ sharedGpu: { device },
+    kit: { createWebGpuInferenceSession, createWebGpuForegroundService },
+    host: { setForegroundServiceActive() {}, runForegroundFrame: work => work() },
+    frameOwner: () => ({ setForegroundOpportunityRequester() {} }) });
+  const session = await host.session();
+  const create = () => createSam31VideoTrackerForTest({ ...options, inferenceSession: session, foregroundService: host }, f.deps);
+  f.onExecute(({ schedule }) => schedule.runtime.queue.submit(['frame']));
+  const tracker = await create();
+  await tracker.initialize(seed());
+  return { ...f, session, tracker, create, host };
 }
-console.log('SAM3.1 video tracker session ownership, foreground admission and cancellation contracts passed (mock device)');
+
+test('SAM preserves the borrowed host run capabilities during frame execution', async () => {
+  const { tracker, host, onExecute } = await sharedTracker();
+  let drawn = false;
+  onExecute(async ({ schedule }) => {
+    host.requester({ requestId: 'work-window', run() { drawn = true; } });
+    await schedule.withForeground('prepare-frame', async () => {});
+    assert.equal(drawn, true, 'the frame must be served in the window, before final handback');
+  });
+  const frame = await tracker.track(input(1));
+  assert.equal(frame.foreground.runId, frame.applicationInvocation.invocationId);
+  assert.deepEqual(await tracker.close(), borrowedClose);
+  await host.retire();
+});
+
+for (const fault of ['missing', 'malformed', 'throw', 'reject']) {
+  test(`SAM holds the model and recovers the borrowed host on the first close retry: ${fault}`, async () => {
+    const { session, events, listeners, tracker, create, host } = await sharedTracker();
+    const owner = session.snapshot().routes[0].routeId;
+    const failure = new Error('unconfirmed frame');
+    let fences = 0;
+    session.queue.onSubmittedWorkDone = () => {
+      fences++;
+      if (fault === 'missing') return undefined;
+      if (fault === 'malformed') return { then: false };
+      if (fault === 'throw') throw failure;
+      return Promise.reject(failure);
+    };
+    let held;
+    await assert.rejects(tracker.track(input(1)), error => {
+      held = error;
+      return error.gpuRouteHeld === true;
+    });
+    assert.equal(tracker.snapshot().completedFrames, 1, 'unconfirmed frame must not advance temporal memory');
+    assert.equal(events.filter(event => event === 'submitted').length, 2);
+    const beforeClose = fences;
+    const first = tracker.close();
+    assert.equal(tracker.close(), first);
+    await assert.rejects(first, error => {
+      assert.equal(error.gpuRouteHeld, true, 'a failed close must not certify model release');
+      assert.ok(error.errors.includes(held));
+      return true;
+    });
+    assert.ok(fences > beforeClose, 'retirement must try a new covering fence');
+    assert.equal(tracker.snapshot().status, 'close-failed');
+    assert.deepEqual(tracker.snapshot().spatialFrameIndices, [0], 'the last committed frame is still owned');
+    assert.deepEqual(tracker.snapshot().pointerFrameIndices, [0]);
+    assert.equal(listeners.size, 1);
+    assert.ok(!events.includes('driver-closed') && !events.includes('released'));
+    const run = host.foreground.snapshot().activeRun;
+    assert.equal(run.finishing, true);
+    const retained = session.snapshot().routes.map(route => route.routeId);
+    assert.ok(retained.includes(owner) && retained.includes(run.routeId));
+    assert.deepEqual(host.unsettledRuns(), [run.runId]);
+    await assert.rejects(host.retire(), { gpuRouteHeld: true });
+    const draw = host.requester({ requestId: 'while-held', run() { events.push('draw'); } });
+    await new Promise(setImmediate);
+    assert.ok(events.includes('draw'));
+    assert.equal((await draw.completion).status, 'completed');
+
+    const recovery = Promise.withResolvers();
+    const beforeRetry = fences;
+    session.queue.onSubmittedWorkDone = () => { fences++; return recovery.promise; };
+    const retry = tracker.close();
+    assert.equal(tracker.close(), retry);
+    await new Promise(setImmediate);
+    assert.ok(fences > beforeRetry);
+    assert.ok(!events.includes('released'));
+    assert.deepEqual(host.unsettledRuns(), [run.runId]);
+    recovery.resolve();
+    assert.deepEqual(await retry, borrowedClose);
+    assert.deepEqual(await tracker.close(), borrowedClose);
+    assert.equal(tracker.snapshot().status, 'closed');
+    assert.deepEqual(tracker.snapshot().spatialFrameIndices, []);
+    assert.deepEqual(tracker.snapshot().pointerFrameIndices, []);
+    assert.deepEqual(events.filter(event => ['driver-closed', 'released'].includes(event)), ['driver-closed', 'released']);
+    assert.equal(listeners.size, 0);
+    assert.equal(session.snapshot().status, 'active');
+    assert.deepEqual(session.snapshot().routes, []);
+    assert.deepEqual(host.unsettledRuns(), []);
+    assert.equal(host.foreground.snapshot().activeRun, null);
+    session.queue.onSubmittedWorkDone = async () => { fences++; };
+    const next = await create();
+    const beforeFrame = fences;
+    assert.equal((await next.initialize(seed())).frameIndex, 0);
+    assert.ok(fences > beforeFrame);
+    assert.deepEqual(await next.close(), borrowedClose);
+    await host.retire();
+  });
+}
+
+test('a successful first close after a held SAM run retires both model routes and finishes the host run', async () => {
+  const { tracker, session, host } = await sharedTracker();
+  session.queue.onSubmittedWorkDone = () => undefined;
+  await assert.rejects(tracker.track(input(1)), { gpuRouteHeld: true });
+  session.queue.onSubmittedWorkDone = async () => {};
+  assert.deepEqual(await tracker.close(), borrowedClose);
+  assert.deepEqual(host.unsettledRuns(), []);
+  assert.deepEqual(session.snapshot().routes, []);
+  await host.retire();
+});
+
+test('retrying a failed SAM owner detach preserves evidence of the earlier driver and resource release', async () => {
+  const f = fixture();
+  const foregroundService = createWebGpuForegroundService({ device: f.session.device, routeId: 'host' });
+  const detach = f.session.unregisterRoute;
+  const tracker = await createSam31VideoTrackerForTest({ ...options, inferenceSession: f.session, foregroundService }, f.deps);
+  f.session.unregisterRoute = () => { throw new Error('owner still attached'); };
+  await assert.rejects(tracker.close(), /owner still attached/);
+  assert.equal(tracker.snapshot().status, 'close-failed');
+  assert.equal(f.listeners.size, 1);
+  f.session.unregisterRoute = detach;
+  assert.deepEqual(await tracker.close(), borrowedClose);
+  for (const event of ['released', 'driver-closed', 'detached']) assert.equal(f.events.filter(e => e === event).length, 1);
+  assert.equal(f.listeners.size, 0);
+  await foregroundService.dispose();
+});
