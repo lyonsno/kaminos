@@ -129,6 +129,9 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
   actor(id){return {response,finishStep,stage(command){observe(command.time);if(staged.has(id))throw Error('Duplicate physical command');staged.set(id,{...command,id});},register(get){const stack=actors.get(id)??[];stack.push(get);actors.set(id,stack);stamp=null;return()=>{const i=stack.indexOf(get);if(i>=0)stack.splice(i,1);if(!stack.length){actors.delete(id);last.delete(id);physics?.forget(id);}stamp=null;};},
    // Perception and steering start from the same bodies, before any
    // proposed motion. Give the observer just the visible torso geometry.
+   // A private preview can enter while the observer is held, without
+   // starting a step or sampling any bodies.
+   observationTime(){return elapsed;},
    sight(time){
     const rows=observe(time),peers=rows.map(row=>{
      const [x,z]=row.position,{a,b}=row.capsules[0];

@@ -234,8 +234,9 @@ try{
   }finally{release();await amber.dispose();world.dispose();}
   // Exercise the shared actor and clock path. An exact step and a live
   // callback must begin with the same animals, independent of file order.
-  async function crossing({service,beforeSource,running=false,moving=false,reverse=false,x=.35,z=-1.8,target=goal,across=false}={}){
+  async function crossing({service,beforeSource,alternate=false,running=false,moving=false,reverse=false,x=.35,z=-1.8,target=goal,across=false}={}){
    const places=[{zoneId:'field',enabled:true,preference:1}],creature=structuredClone(setup);
+   if(alternate)creature.motions=[{id:'next',label:'Next walk',motion:'next.json',motion_sha256:'f'.repeat(64)}];
    Object.assign(creature.wander.motion.path,{goal:target,destination:target});
    const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:moving,places,
     creature:{blend_frames:0,action:'wander',transform:{position:[x,0,z],quaternion:[0,0,0,1],scale:[1,1,1]}}}];
@@ -246,7 +247,11 @@ try{
    }
    const recipe={encounters:{response:'physical',avoidance:false},running,zones:[{id:'field',label:'Field',transform:wander.area}],actors:reverse?actors.reverse():actors};
    const sceneHost=service?{...host,scene:{...host.scene,open:async()=>({...session,onFrame:service.onFrame})}}:host;
-   const loadSources=async input=>{await beforeSource?.();return dependencies.loadSources(input);};
+   const loadSources=async input=>{
+    await beforeSource?.();
+    if(alternate&&input.motion==='next.json')return {...data,source:{...data.source,motionSha256:'f'.repeat(64)}};
+    return dependencies.loadSources(input);
+   };
    const room=await openLivingSetup({inputs:recipe,loadSources:dependencies.loadSources,entry:{
     open:(_,inputs)=>createLivingScene({host:sceneHost,inputs},{...dependencies,loadSources})}});
    const read=(id='amber')=>room.read().actors.find(row=>row.id===id).state;
@@ -487,7 +492,29 @@ try{
     }
    }finally{await room.dispose();}
   });
-  await test('preview starts at the last sighting even when the walker missed physical time',async()=>{
+  await test('entering preview after a long hold cannot revive a peer',async()=>{
+   const {room,tick,read}=await crossing({moving:true});
+   try{
+    await tick();assert.equal(read().attention.focus?.id,'creature:ochre');
+    await room.operations.setActive({id:'amber',active:false});
+    await room.operations.advance({seconds:3});
+    await room.operations.setPreview({id:'amber',preview:true});
+    assert.equal(read().attention.focus,null);
+   }finally{await room.dispose();}
+  });
+  await test('a paused take switch preserves the current physical sighting',async()=>{
+   const {room,tick,read}=await crossing({alternate:true,across:true,moving:true,x:-.6,z:-2.2,target:[0,5]});
+   try{
+    for(let i=0;i<110;i++)await tick();
+    const seen=read().attention;
+    assert.equal(seen.perceived[0]?.id,'creature:ochre');
+    await room.operations.actor({id:'amber',operation:'motion',input:{id:'next'}});
+    assert.equal(read().source.motionSha256,'f'.repeat(64));
+    assert.deepEqual(read().attention.perceived,seen.perceived);
+    assert.equal((await tick()).attention.focus?.remembered,false);
+   }finally{await room.dispose();}
+  });
+  await test('preview ages from room time at entry, independent of clip rate',async()=>{
    const service=createWorkbenchFrameService({onError:error=>{throw error;}});
    const {room,tick}=await crossing({service,moving:true});
    try{
@@ -498,12 +525,13 @@ try{
     const fresh=observation(await tick());
     assert.equal(fresh.focus?.id,'creature:ochre');
     await room.operations.setPreview({id:'amber',preview:true});
+    await room.operations.actor({id:'amber',operation:'rate',input:{rate:2}});
     await room.operations.actor({id:'amber',operation:'play'});
-    // A single 33 ms service interval still displays frame zero at 30 fps.
+    // The last observed point comes from the start of the preceding interval.
     assert.deepEqual((await tick()).attention.perceived,[]);
     const early=(await tick()).attention;
     assert.equal(early.focus?.lastObservedAt,fresh.focus.lastObservedAt);
-    assert.ok(Math.abs(early.focus.confidence-(1-.066/(fresh.focus.expiresAt-fresh.focus.lastObservedAt)))<1e-9);
+    assert.ok(Math.abs(early.focus.confidence-(1-.099/(fresh.focus.expiresAt-fresh.focus.lastObservedAt)))<1e-9);
     assert.equal(early.focus?.remembered,true);
     assert.deepEqual(early.perceived,[]);
     await room.operations.setPreview({id:'amber',preview:false});
