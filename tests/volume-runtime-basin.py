@@ -67,3 +67,24 @@ with tempfile.TemporaryDirectory() as directory:
     result = serve.read_runtime_volume_settings_preset(layers, saved["presetId"], schema)
     assert result["runtimeFallback"]["sourceModified"] is False
     assert artifact.read_bytes() == original
+
+# The picker must be able to distinguish a replacement from a basin that
+# runs normally but cannot be attached to a movable scene source.
+with tempfile.TemporaryDirectory() as directory:
+    layers = [("local", Path(directory))]
+    for changes, mode in [
+        ({}, "saved"),
+        ({"volume-projection": 0}, "preview"),
+        ({"volume-advection-scheme": "maccormack-velocity"}, "unavailable"),
+        ({"volume-emitter-source-law": "inflow-boundary"}, "unavailable"),
+    ]:
+        saved = stored(layers, **changes)
+        entry, = serve.list_volume_settings_presets_layered(layers, schema)["entries"]
+        placement = entry.get("sceneFlame")
+        assert placement and placement["mode"] == mode, (changes, placement)
+        result = serve.read_runtime_volume_settings_preset(layers, entry["presetId"], schema)
+        assert ("runtimeFallback" in result) == (mode == "preview")
+        if mode == "preview":
+            assert placement["reason"] == result["runtimeFallback"]["reason"]
+        if mode == "unavailable":
+            assert placement["reason"]
