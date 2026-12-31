@@ -427,13 +427,80 @@ for(const sign of [1,-1]){
  const saved=late.snapshot();
  assert.equal(saved.feet[name].stance,false);
  const before=late.frame(baseFrame(time,start)).grounding.feet[name].reached;
- const redirected={...start,target:[-sign*.7,5]};
- const copy=feature.createGroundedWalk({...coordinated,walking:narrow,initial:redirected,snapshot:saved});
- for(const foot of [late,copy]){
-  foot.advance(start,redirected,time,1e-6);
-  assert.ok(foot.snapshot().feet[name].stance);
-  const after=foot.frame(baseFrame(time,redirected)).grounding.feet[name].reached;
-  assert.ok(Math.hypot(...after.map((x,i)=>x-before[i]))<1e-4,'A destination edit kicked the landing sideways');
+ for(const redirected of [{...start,target:[-sign*.7,5]},initial]){
+  late.restore(saved);
+  const copy=feature.createGroundedWalk({...coordinated,walking:narrow,initial:redirected,snapshot:saved});
+  for(const foot of [late,copy]){
+   foot.advance(start,redirected,time,1e-6);
+   assert.ok(foot.snapshot().feet[name].stance);
+   const after=foot.frame(baseFrame(time,redirected)).grounding.feet[name].reached;
+   assert.ok(Math.hypot(...after.map((x,i)=>x-before[i]))<1e-4,'A destination edit kicked the landing sideways');
+  }
+  assert.deepEqual(copy.snapshot(),late.snapshot());
  }
- assert.deepEqual(copy.snapshot(),late.snapshot());
+}
+
+// A pure turn cannot drag the outside paw away from its natural
+// landing merely because the forward toe sweeps farther than the shoulder.
+{
+ const target=[10,0],start={...initial,target};
+ const guided=feature.createGroundedWalk({...coordinated,initial:start});
+ const ordinary=feature.createGroundedWalk(coordinated);
+ let from=initial;
+ for(let i=1;i<=40;i++){
+  const yaw=i/30,to={position:[0,0],direction:[Math.sin(yaw),Math.cos(yaw)]};
+  guided.advance({...from,target},{...to,target},0,1/30);
+  ordinary.advance(from,to,0,1/30);
+  const outside=g=>g.snapshot().feet['forelimb-right'].target;
+  assert.ok(Math.hypot(...outside(guided).map((x,j)=>x-outside(ordinary)[j]))<1e-7,'Body yaw dragged the outside forepaw');
+  from=to;
+ }
+}
+
+// When encounter steering overrides a destination, identical requests
+// to turn must agree even with opposite stored destinations. Verify both
+// proposal and physical replay while leaving each actor its own goal.
+for(const replay of [false,true]){
+ const opts={THREE,adapter:moving,walking:walk,sourceKey:'avoidance',grounded:{groundHeight:0,gait:'coordinated'},area:navOptions.area,...initial};
+ const ctrl=createWanderMotion(opts);ctrl.seek(18);
+ const pair=[-1,1].map(sign=>{
+  const g=createWanderMotion({...opts,snapshot:ctrl.snapshot()});
+  g.setDestination([sign*8,8]);return g;
+ });
+ for(let i=0;i<12;i++){
+  for(const g of pair){
+   const before=g.snapshot(),seconds=1/30;
+   const {position,direction}=g.advance(seconds,{direction:[.6,.8],awaitContact:replay}).path;
+   if(replay)g.contact(before,{position,direction,journey:[{position,direction,seconds}]});
+  }
+  const foot=g=>g.snapshot().grounding.feet['forelimb-right'].target;
+  assert.ok(Math.hypot(...foot(pair[0]).map((x,j)=>x-foot(pair[1])[j]))<1e-7,'Ignored destination steered the '+(replay?'accepted':'proposed')+' landing');
+ }
+ assert.deepEqual(pair.map(g=>g.read().path.target),[[-8,8],[8,8]]);
+}
+
+// Braking finishes this trailing step twelve source frames before
+// contact. Hold it through the recorded exchange at frame 33.
+{
+ const name='forelimb-right';
+ const behind={...cycle,frame(i){
+  const p=cycle.frame(i);
+  p.bones.find(b=>b.name===name+'-toe').localMatrix[14]-=.65;
+  return p;
+ }};
+ const g=feature.createGroundedWalk({...coordinated,walking:behind});
+ let p={position:[0,.1],direction:[0,1]};
+ g.advance(initial,p,.1,.1);
+ assert.equal(g.snapshot().feet[name].stance,false);
+ g.advance(p,p,.1,1);
+ const landed=g.snapshot().feet[name];
+ assert.ok(landed.stance);
+ for(let i=1;i<=31;i++){
+  const q={position:[0,.1+i/30],direction:[0,1]};
+  g.advance(p,q,(3+i)/30,1/30);
+  const foot=g.snapshot().feet[name];
+  if(i<=30)assert.deepEqual(foot.anchor,landed.anchor,'A braking step ran out of reach before the exchange');
+  else assert.ok(!foot.stance&&!foot.earlyLift);
+  p=q;
+ }
 }

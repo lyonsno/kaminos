@@ -69,7 +69,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   const cycle=Math.floor(stableFrames/(adapter.frames-1)),fractional=stableFrames-cycle*(adapter.frames-1),index=Math.floor(fractional),next=Math.min(adapter.frames-1,index+1);
   return {cycle,frame:Math.min(adapter.frames-2,index),distance:travel==='stance'?time*transport.unitsPerSecond:cycle*sourceDistance+distances[index]+(distances[next]-distances[index])*(fractional-index)};
  }
- let feet=null;
+ let feet=null,steeringDirection=null;
  const groundAt=(groundHeight,saved)=>createGroundedWalk({
   THREE,walking,gait:grounded?.gait,hindLegSolver:grounded?.hindLegSolver,
   baseFrame:(time,state)=>rawFrame(timing(time).frame,state),forward,speed:transport.unitsPerSecond,
@@ -95,10 +95,16 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   if(!Number.isFinite(gaitScale)||gaitScale<0||gaitScale>1)throw Error('Gait scale must be in [0,1]');
   const footStart=feet?path.read():null;
   const prior=admit?{path:path.snapshot(),elapsed,heldFrame,grounding:feet?.snapshot()}:null,from=admit?path.read():null;
+  steeringDirection=null;
   if(direction)path.redirect(direction);
   heldFrame=null;
   if(navigation){
-   path.advance(0,{seconds:delta,awaitContact,maxStepSeconds:1/adapter.fps/4,turnScale,onStep:feet?({from,to,seconds})=>feet.advance(from,to,elapsed,seconds):null,drive:({seconds,walkingFraction})=>{
+   path.advance(0,{seconds:delta,awaitContact,maxStepSeconds:1/adapter.fps/4,turnScale,onStep:feet?({from,to,seconds})=>{
+    // A detour may oppose the destination. Keep its requested heading
+    // for the accepted substeps of this proposal only.
+    steeringDirection=to.steeringDirection;
+    feet.advance(from,to,elapsed,seconds);
+   }:null,drive:({seconds,walkingFraction})=>{
     const from=elapsed,to=from+seconds*walkingFraction*distanceScale,before=timing(from).distance;
     const distance=Math.max(0,timing(to).distance-before);
     return {distance,accept(consumed){
@@ -138,7 +144,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
     const fraction=admit({from,to:{...from,direction:to.direction},turnOnly:true});
     if(!Number.isFinite(fraction)||fraction<0||fraction>1)throw Error('Motion admission must return a fraction in [0,1]');
     if(fraction>0&&angle!==0){const c=Math.cos(angle*fraction),s=Math.sin(angle*fraction),heading=[c*from.direction[0]-s*from.direction[1],s*from.direction[0]+c*from.direction[1]];if(navigation)path.contact(from.position,heading,from.distance);else path.redirect(heading);}
-    if(feet)feet.advance(from,path.read(),elapsed,delta);
+    if(feet)feet.advance(from,{...path.read(),steeringDirection},elapsed,delta);
    }
   }
   if(feet&&!navigation)feet.advance(footStart,path.read(),elapsed);
@@ -160,7 +166,7 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
     if(!Array.isArray(journey)||!journey.length||journey.some((p,i)=>!Number.isFinite(p.seconds)||p.seconds<=0||i&&p.seconds<=journey[i-1].seconds||!Array.isArray(p.position)||p.position.length!==2||!p.position.every(Number.isFinite)||!Array.isArray(p.direction)||p.direction.length!==2||!p.direction.every(Number.isFinite)||Math.abs(Math.hypot(...p.direction)-1)>1e-8))throw Error('Grounded physical contact needs a complete accepted journey');
     const last=journey.at(-1);if(Math.hypot(...last.position.map((x,i)=>x-position[i]),...last.direction.map((x,i)=>x-direction[i]))>1e-8)throw Error('Accepted journey does not end at the physical pose');
     feet.restore(before.grounding);let from=prior,previousSeconds=0;
-    for(const point of journey){feet.advance(from,{...point,target:proposed.target},before.elapsed+(elapsed-before.elapsed)*point.seconds/last.seconds,point.seconds-previousSeconds);from=point;previousSeconds=point.seconds;}
+    for(const point of journey){feet.advance(from,{...point,target:proposed.target,steeringDirection},before.elapsed+(elapsed-before.elapsed)*point.seconds/last.seconds,point.seconds-previousSeconds);from=point;previousSeconds=point.seconds;}
    }else if(changed)throw Error('Grounded physical contact requires accepted substeps');
    // Identity feedback preserves the already integrated curved journey.
   }
