@@ -70,7 +70,9 @@ function history(hiddenX,{clear=false,stationary=false}={}){
  }
  let state;
  if(stationary){
-  point=[0,.5,-2.8];step(0);const prior=step(.1);visible=false;step(.2);visible=true;state=step(.3);
+  point=[0,.5,-2.8];step(0);const prior=step(.1);visible=false;const hidden=step(.2);
+  assert.equal(hidden.intent.phase,'yielding');assert.equal(hidden.intent.speedScale,prior.intent.speedScale);
+  visible=true;state=step(.3);
   assert.equal(state.attention.perceived[0]?.id,'creature:ochre');
   assert.equal(state.intent.phase,'yielding','Reacquiring the same obstruction must not accelerate the actual perception/engagement connection');
   assert.equal(state.intent.speedScale,prior.intent.speedScale);
