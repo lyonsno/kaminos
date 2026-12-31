@@ -418,4 +418,22 @@ for(const sign of [1,-1]){
   assert.ok(solved.residual<1e-7);
   from=to;
  }
+
+ // A destination edit at the end of a swing must not kick the paw
+ // sideways. The restored landing belongs to the ongoing approach.
+ const late=feature.createGroundedWalk({...coordinated,walking:narrow,initial:start,time});
+ const step=late.snapshot().feet[name].step;
+ late.advance(start,start,time,step.duration-step.elapsed-1e-6);
+ const saved=late.snapshot();
+ assert.equal(saved.feet[name].stance,false);
+ const before=late.frame(baseFrame(time,start)).grounding.feet[name].reached;
+ const redirected={...start,target:[-sign*.7,5]};
+ const copy=feature.createGroundedWalk({...coordinated,walking:narrow,initial:redirected,snapshot:saved});
+ for(const foot of [late,copy]){
+  foot.advance(start,redirected,time,1e-6);
+  assert.ok(foot.snapshot().feet[name].stance);
+  const after=foot.frame(baseFrame(time,redirected)).grounding.feet[name].reached;
+  assert.ok(Math.hypot(...after.map((x,i)=>x-before[i]))<1e-4,'A destination edit kicked the landing sideways');
+ }
+ assert.deepEqual(copy.snapshot(),late.snapshot());
 }

@@ -271,9 +271,10 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
    const due=old?.until>clock||leg.stance[i];
    const keep=planted&&(increment===0||due&&outside<1e-8);
    const step=old?.step;
-   const progress=step?step.elapsed+Math.max(increment,seconds):0;
+   const swingTime=Math.max(increment,seconds);
+   const progress=step?step.elapsed+swingTime:0;
    const lands=step?progress+1e-12>=step.duration:!old&&due;
-   return {leg,clock,f,i,hip,old,planted,anchor,outside,reach,side,keep,step,progress,lands};
+   return {leg,clock,f,i,hip,old,planted,anchor,outside,reach,side,keep,step,progress,lands,swingTime};
   });
   // Do not release the last reachable anchor between pair contacts on a
   // take that always has support. Preserve actual source flight windows.
@@ -303,14 +304,21 @@ export function createGroundedWalk({THREE,walking,baseFrame,forward,speed,initia
     // Reserve room for the chest to turn over the inside forepaw.
     // Project the toe's forward offset onto the intended heading, even
     // when a brake brings the swing to earth before the turn starts.
-    if(path.target&&leg.group==='front'&&(d.step||!lands)){
-     const [x,z]=path.target.map((p,k)=>p-path.position[k]);
-     const turn=(x*path.direction[1]-z*path.direction[0])/Math.max(Math.hypot(x,z),leg.reach);
+    if(path.target&&leg.side&&leg.group==='front'&&(d.step||!lands)){
+     const [dx,dz]=path.target.map((p,k)=>p-path.position[k]);
+     const turn=(dx*path.direction[1]-dz*path.direction[0])/Math.max(Math.hypot(dx,dz),leg.reach);
      const root=new THREE.Vector3(path.position[0],hip.y,path.position[1]);
      const toe=coordinates(path,root,end);
      const room=leg.halfWidth+Math.max(0,leg.side*turn*toe.z);
-     const widen=room-leg.side*toe.x;
-     if(widen>0)end.addScaledVector(new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),leg.side*widen);
+     let x=leg.side*Math.max(room,leg.side*toe.x);
+     // A new goal can redirect the current swing only as fast as it
+     // travels. The preceding landing already survives a saved approach.
+     if(d.step){
+      const previous=coordinates(path,root,new THREE.Vector3(...d.step.landing)).x;
+      const travel=speed*d.swingTime;
+      x=Math.max(previous-travel,Math.min(previous+travel,x));
+     }
+     end.addScaledVector(new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),x-toe.x);
     }
     return feasible(path,leg,hip,end);
    };
