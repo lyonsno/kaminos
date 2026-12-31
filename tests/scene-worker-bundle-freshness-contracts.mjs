@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TRACKED_BUNDLE, sceneWorkerBundleFreshness, freshnessEvidence } from '../tools/scene-worker-bundle-freshness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,30 +33,63 @@ const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 // A stand-in for tools/build-scene-worker.mjs that takes the same arguments
 // and does what plan.json beside it says: the bytes it writes, the report it
 // writes (fields over a truthful one, or none), its exit code, stderr and delay.
+// It keeps three habits of the real tool that the check has to live with:
+//   - without --out it writes the tracked bundle, and without --report it
+//     writes its report beside the output as <output>.build.json;
+//   - it does nothing, and exits 0, unless it was started by its real path;
+//   - given a checkout through a symbolic link it builds a different bundle
+//     (the real tool bundles Three a second time: 403 inputs and 3,905,928
+//     bytes against 401 and 3,598,068, measured 2026-12-31).
 const FAKE_BUILD = `import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+if (path.resolve(process.argv[1]) !== fileURLToPath(import.meta.url)) process.exit(0);
 const plan = JSON.parse(fs.readFileSync(new URL('./plan.json', import.meta.url), 'utf8'));
-const value = flag => process.argv[process.argv.indexOf(flag) + 1];
-const out = path.resolve(value('--out')), reportPath = path.resolve(value('--report')), repoRoot = path.resolve(value('--repo-root'));
+const value = flag => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : null);
+const repoRoot = path.resolve(value('--repo-root'));
+const out = path.resolve(value('--out') ?? path.join(repoRoot, 'src/scene-worker.entry.bundle.mjs')), reportPath = path.resolve(value('--report') ?? out + '.build.json');
+const bytes = plan.bytes === null ? null : plan.bytes + (repoRoot === fs.realpathSync(repoRoot) ? '' : 'a second copy of Three\\n');
 if (plan.sleepMs) await new Promise(done => setTimeout(done, plan.sleepMs));
 if (plan.stderr) process.stderr.write(plan.stderr);
-if (plan.bytes !== null) fs.writeFileSync(out, plan.bytes);
+if (bytes !== null) fs.writeFileSync(out, bytes);
+fs.mkdirSync(path.dirname(reportPath), { recursive: true });
 if (plan.report !== null) fs.writeFileSync(reportPath, JSON.stringify({ status: 'built', repoRoot, out, failurePhase: null,
-  outputSha256: plan.bytes === null ? null : crypto.createHash('sha256').update(plan.bytes).digest('hex'), ...plan.report }));
+  outputSha256: bytes === null ? null : crypto.createHash('sha256').update(bytes).digest('hex'), ...plan.report }));
 process.exitCode = plan.exit;
 `;
 
-// A scratch checkout: a tracked bundle (or none) and a fake build tool.
-function checkout(t, { tracked = 'bundle A\n', bytes = 'bundle A\n', report = {}, exit = 0, stderr = '', sleepMs = 0 } = {}) {
+// A scratch checkout: a tracked bundle (or none) and the stand-in build tool,
+// which `installed` also puts where the real one lives, tools/build-scene-worker.mjs.
+function checkout(t, { tracked = 'bundle A\n', bytes = 'bundle A\n', report = {}, exit = 0, stderr = '', sleepMs = 0, installed = false } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kaminos-bundle-freshness-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'src'));
   if (tracked !== null) fs.writeFileSync(path.join(dir, TRACKED_BUNDLE), tracked);
-  fs.mkdirSync(path.join(dir, 'fake'));
-  fs.writeFileSync(path.join(dir, 'fake', 'build.mjs'), FAKE_BUILD);
-  fs.writeFileSync(path.join(dir, 'fake', 'plan.json'), JSON.stringify({ bytes, report, exit, stderr, sleepMs }));
+  for (const [folder, name] of [['fake', 'build.mjs'], ...(installed ? [['tools', 'build-scene-worker.mjs']] : [])]) {
+    fs.mkdirSync(path.join(dir, folder));
+    fs.writeFileSync(path.join(dir, folder, name), FAKE_BUILD);
+    fs.writeFileSync(path.join(dir, folder, 'plan.json'), JSON.stringify({ bytes, report, exit, stderr, sleepMs }));
+  }
   return { repoRoot: dir, buildTool: path.join(dir, 'fake', 'build.mjs') };
+}
+
+// A symbolic link to `target` in a scratch directory of its own, or null on a
+// machine that cannot make one.
+function linkTo(t, target) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kaminos-bundle-freshness-link-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, 'checkout');
+  try { fs.symlinkSync(target, link, 'dir'); } catch (error) { t.skip(`this machine cannot make a symbolic link: ${error.code}`); return null; }
+  return link;
+}
+
+const GIT = ['-c', 'user.name=Kaminos Test', '-c', 'user.email=kaminos-test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/.test(name)));
+function git(repo, ...args) {
+  const res = spawnSync('git', [...GIT, '-C', repo, ...args], { encoding: 'utf8', env: gitEnv });
+  assert.equal(res.status, 0, `git ${args.join(' ')}: ${res.stderr}`);
+  return res.stdout.trim();
 }
 
 const notCompared = (result, why) => {
@@ -80,13 +113,58 @@ test('a tracked bundle that differs from the fresh build is stale: both hashes, 
   const fixture = checkout(t, { tracked: 'bundle merged by git\n', bytes: 'bundle A\n' });
   const result = sceneWorkerBundleFreshness(fixture);
   assert.equal(result.status, 'stale');
-  assert.equal(result.message, `worker bundle stale: tracked src/scene-worker.entry.bundle.mjs (sha256 ${sha256('bundle merged by git\n').slice(0, 12)}, 21 bytes) differs from a fresh build of this tree (sha256 ${sha256('bundle A\n').slice(0, 12)}, 9 bytes); from the checkout root, node tools/build-scene-worker.mjs --repo-root . rebuilds it; commit the result`);
+  assert.equal(result.message, `worker bundle stale: tracked src/scene-worker.entry.bundle.mjs (sha256 ${sha256('bundle merged by git\n').slice(0, 12)}, 21 bytes) differs from a fresh build of this tree (sha256 ${sha256('bundle A\n').slice(0, 12)}, 9 bytes); from the checkout root, node tools/build-scene-worker.mjs --repo-root . --report test-results/scene-worker-build.json rebuilds it; commit src/scene-worker.entry.bundle.mjs`);
   assert.equal(result.tracked.sha256, sha256('bundle merged by git\n'));
   assert.equal(result.built.sha256, sha256('bundle A\n'));
   // The check reads the tracked file and never writes it, and leaves no scratch build behind.
   assert.equal(fs.readFileSync(path.join(fixture.repoRoot, TRACKED_BUNDLE), 'utf8'), 'bundle merged by git\n');
   assert.equal(fs.existsSync(result.build.out), false, result.build.out);
   assert.notEqual(path.dirname(result.build.out), path.join(fixture.repoRoot, 'src'));
+});
+
+// The remedy is followed as printed, so what it leaves behind is part of it.
+// The scratch checkout has this checkout's ignore rules and the stand-in where
+// the command looks for the build tool.
+test('the rebuild command the stale warning prints, run as printed, changes the tracked bundle and leaves nothing else for git to see', t => {
+  const fixture = checkout(t, { tracked: 'bundle merged by git\n', installed: true });
+  fs.copyFileSync(path.join(root, '.gitignore'), path.join(fixture.repoRoot, '.gitignore'));
+  git(fixture.repoRoot, 'init', '-q', '-b', 'main');
+  git(fixture.repoRoot, 'add', '-A');
+  git(fixture.repoRoot, 'commit', '-q', '-m', 'a checkout with a stale bundle');
+  const { status, message } = sceneWorkerBundleFreshness({ repoRoot: fixture.repoRoot });
+  assert.equal(status, 'stale');
+  const command = /; from the checkout root, node (tools\/build-scene-worker\.mjs [^;]+) rebuilds it; /.exec(message)?.[1];
+  assert.ok(command, message);
+  const rebuilt = spawnSync(process.execPath, command.split(' '), { cwd: fixture.repoRoot, encoding: 'utf8' });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.equal(git(fixture.repoRoot, 'status', '--porcelain', '--untracked-files=all'), 'M src/scene-worker.entry.bundle.mjs');
+  assert.match(message, /; commit src\/scene-worker\.entry\.bundle\.mjs$/);
+  assert.equal(sceneWorkerBundleFreshness({ repoRoot: fixture.repoRoot }).status, 'fresh');
+});
+
+// The build tool runs only when started by its real path, and builds a
+// different bundle for a checkout it is given through a link. The check goes
+// to the real checkout first, so a linked path gives the finding the real
+// path gives.
+test('a checkout reached through a symbolic link is checked as the checkout it is, not reported as not compared or stale', t => {
+  const fixture = checkout(t, { installed: true });
+  const link = linkTo(t, fixture.repoRoot);
+  if (!link) return;
+  const viaRoot = sceneWorkerBundleFreshness({ repoRoot: link });
+  assert.equal(viaRoot.status, 'fresh', viaRoot.message);
+  assert.equal(viaRoot.build.repoRoot, fixture.repoRoot);
+  assert.equal(viaRoot.build.tool, path.join(fixture.repoRoot, 'tools', 'build-scene-worker.mjs'));
+  assert.deepEqual(viaRoot.built, { sha256: sha256('bundle A\n'), bytes: 9 });
+  // A build tool named through a link, for a checkout named by its real path.
+  const viaTool = sceneWorkerBundleFreshness({ repoRoot: fixture.repoRoot, buildTool: path.join(link, 'fake', 'build.mjs') });
+  assert.equal(viaTool.status, 'fresh', viaTool.message);
+  assert.equal(viaTool.build.tool, fixture.buildTool);
+  // A stale bundle is still stale through the link, with the real hashes.
+  const stale = checkout(t, { tracked: 'bundle merged by git\n', installed: true });
+  const staleLink = linkTo(t, stale.repoRoot);
+  const viaStale = sceneWorkerBundleFreshness({ repoRoot: staleLink });
+  assert.equal(viaStale.status, 'stale', viaStale.message);
+  assert.equal(viaStale.built.sha256, sha256('bundle A\n'));
 });
 
 test('the real build tool failing on a tree without its sources is not compared, with the phase and the error', t => {
@@ -148,18 +226,51 @@ test('the command line needs the checkout named, prints the finding and exits 0 
   assert.match(unnamed.stderr, /--repo-root <checkout>/);
 });
 
+// A program piped to node has "-" where a script's path would be.
+test('importing the tool into a process that was not started from a script file neither throws nor runs its command line', () => {
+  const program = `import(${JSON.stringify(pathToFileURL(tool).href)}).then(tool => console.log(typeof tool.sceneWorkerBundleFreshness));`;
+  const piped = spawnSync(process.execPath, ['-', 'not-a-script'], { input: program, encoding: 'utf8' });
+  assert.equal(piped.status, 0, piped.stderr);
+  assert.equal(piped.stdout, 'function\n');
+  assert.equal(piped.stderr, '');
+});
+
+// This checkout's own bundle, checked once for the two tests below. A check
+// that throws is kept as the error it threw.
+let own;
+function thisCheckout() {
+  if (!own) {
+    try { own = { result: sceneWorkerBundleFreshness({ repoRoot: root }) }; }
+    catch (error) { own = { error }; }
+  }
+  return own;
+}
+
 // This checkout's own bundle, as a warning. It has no assertion on the
 // finding: a stale bundle, a build that fails and a check that breaks are all
 // reported and none of them fails the test. The first line it prints is the
 // evidence, with both full hashes, so a run's log shows what was compared.
 test('this checkout: a stale or uncomparable worker bundle is reported as a warning', () => {
+  const { result, error } = thisCheckout();
   let warning;
-  try {
-    const result = sceneWorkerBundleFreshness({ repoRoot: root });
+  if (result) {
     console.log(freshnessEvidence(result));
     warning = result.message;
-  } catch (error) {
+  } else {
     warning = `worker bundle not compared: the check itself failed: ${String(error?.message ?? error).split(/\r?\n|\r/)[0]}; whether tracked ${TRACKED_BUNDLE} is stale is unknown; node tools/scene-worker-bundle-freshness.mjs --repo-root . reruns the comparison`;
   }
   if (warning) console.log(WARNING + warning);
+});
+
+// The real build tool on the real tree, through a link. Whatever this
+// checkout's finding is (fresh on main, stale on a branch that has not rebuilt,
+// not compared where the build cannot run), the linked path gives the same one.
+test('this checkout reached through a symbolic link gives the finding it gives directly, from the same two files', t => {
+  const { result: direct, error } = thisCheckout();
+  if (!direct) return t.skip(`the check itself failed: ${String(error?.message ?? error).split(/\r?\n|\r/)[0]}`);
+  const link = linkTo(t, root);
+  if (!link) return;
+  const linked = sceneWorkerBundleFreshness({ repoRoot: link });
+  const finding = ({ status, tracked, built }) => ({ status, tracked, built });
+  assert.deepEqual(finding(linked), finding(direct));
 });

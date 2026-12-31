@@ -15,6 +15,12 @@
 // scratch file, writes nothing, or runs too long is "not compared", with the
 // reason. tests/scene-worker-bundle-freshness-contracts.mjs turns a stale or
 // uncompared bundle into a warning on every test run (docs/testing.md).
+//
+// A checkout or build tool named through a symbolic link is checked at its
+// real path, which the result records. The build tool runs only when started
+// by its real path, and for a checkout it is given through a link it bundles
+// Three a second time, so the linked path would read "not compared" or "stale"
+// for a bundle that is neither.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -28,9 +34,16 @@ export const TRACKED_BUNDLE = 'src/scene-worker.entry.bundle.mjs';
 // hangs is stopped here first and reported as not compared.
 export const DEFAULT_BUILD_TIMEOUT_MS = 300000;
 const RERUN = 'node tools/scene-worker-bundle-freshness.mjs --repo-root . reruns the comparison';
+// The rebuild a stale bundle needs. The build's report goes to test-results/,
+// which .gitignore covers: left to its default it lands beside the bundle in
+// src/ as an untracked file with this machine's paths in it.
+const REBUILD = `from the checkout root, node tools/build-scene-worker.mjs --repo-root . --report test-results/scene-worker-build.json rebuilds it; commit ${TRACKED_BUNDLE}`;
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const firstLine = text => String(text ?? '').split(/\r?\n|\r/).find(line => line.trim())?.trim() ?? '';
+// The path with its links resolved, or as given when it does not exist: what
+// is missing is reported by the step that reads it.
+const real = file => { try { return fs.realpathSync(file); } catch { return file; } };
 const short = hash => String(hash).slice(0, 12);
 const describe = bytes => ({ sha256: sha256(bytes), bytes: bytes.length });
 // What a crashed build said: the line that names the error if there is one,
@@ -42,8 +55,8 @@ function stderrReason(text) {
 
 export function sceneWorkerBundleFreshness({ repoRoot, buildTool, timeoutMs = DEFAULT_BUILD_TIMEOUT_MS } = {}) {
   if (!repoRoot) throw new Error('The worker bundle check requires an explicit repoRoot');
-  repoRoot = path.resolve(repoRoot);
-  buildTool = path.resolve(buildTool ?? path.join(repoRoot, 'tools', 'build-scene-worker.mjs'));
+  repoRoot = real(path.resolve(repoRoot));
+  buildTool = real(path.resolve(buildTool ?? path.join(repoRoot, 'tools', 'build-scene-worker.mjs')));
   const result = { status: 'not-compared', reason: null, message: null, tracked: null, built: null,
     build: { tool: buildTool, repoRoot, out: null, exit: null, signal: null, phase: null, durationMs: null } };
   const notCompared = reason => {
@@ -92,7 +105,7 @@ export function sceneWorkerBundleFreshness({ repoRoot, buildTool, timeoutMs = DE
 
     if (Buffer.compare(trackedBytes, builtBytes) === 0) { result.status = 'fresh'; return result; }
     result.status = 'stale';
-    result.message = `worker bundle stale: tracked ${TRACKED_BUNDLE} (sha256 ${short(result.tracked.sha256)}, ${result.tracked.bytes} bytes) differs from a fresh build of this tree (sha256 ${short(built.sha256)}, ${built.bytes} bytes); from the checkout root, node tools/build-scene-worker.mjs --repo-root . rebuilds it; commit the result`;
+    result.message = `worker bundle stale: tracked ${TRACKED_BUNDLE} (sha256 ${short(result.tracked.sha256)}, ${result.tracked.bytes} bytes) differs from a fresh build of this tree (sha256 ${short(built.sha256)}, ${built.bytes} bytes); ${REBUILD}`;
     return result;
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -105,7 +118,10 @@ export function freshnessEvidence(result) {
   return `worker bundle check: ${result.status}; ${side('tracked', result.tracked)}; ${side('fresh build', result.built)}`;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+// Run as a command, as tools/test-runner.mjs decides it: a process whose
+// script path is missing or is not a file (node -, node -e) only imports this.
+const invokedAsMain = (() => { try { return Boolean(process.argv[1]) && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1])); } catch { return false; } })();
+if (invokedAsMain) {
   const usage = 'node tools/scene-worker-bundle-freshness.mjs --repo-root <checkout> [--json] [--build-tool <build.mjs>] [--timeout-ms <ms>]';
   const options = {};
   let json = false;
