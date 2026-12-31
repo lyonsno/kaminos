@@ -12,6 +12,7 @@ export const facetParameters = Object.freeze({
   alignment: {label:'Scrape alignment',initial:.65,min:0,max:1,step:.02},
   coherence: {label:'Shared slope fraction',initial:.9,min:0,max:1,step:.02},
   scrub:     {label:'Scrub texture',initial:1,min:0,max:1,step:.02},
+  finish:    {label:'Rubbed finish',initial:1,min:0,max:1,step:.02},
   spacing:   {label:'Ridge spacing (scene units)',initial:.012,min:.0001,max:1,step:.001},
   azimuth:   {label:'Ash light azimuth (°)',initial:0,min:-180,max:180,step:2},
   elevation: {label:'Ash light elevation (°)',initial:10,min:0,max:90,step:1},
@@ -19,6 +20,7 @@ export const facetParameters = Object.freeze({
 });
 export const facetViews=Object.freeze({
   scene:'Analytic ash · scene lights', compare:'Facets | mean light', facets:'Individual facets', integral:'Mean light return',
+  fit:'Projected facets | fitted return',fitError:'Fit error ×6',
   filtered:'Filtered facets', normals:'Data · facet normals',
 });
 
@@ -84,9 +86,14 @@ const neighborhood=Fn(([point,shear,amount,share])=>{
   return vec3(sum,share.oneMinus().max(0).sqrt());
 });
 
-function slopes(packed,moment,work,u) {
+function slopes(packed,moment,work,u,finish) {
   const p=packed ? attribute('ashPacking','float').clamp(0,1) : float(0);
-  const spread=mix(u.loose,u.packed,p);
+  // Continued rubbing narrows the whole slope distribution. The resolved
+  // ridges and residual facets share one scale, preserving their variance
+  // split when the camera moves. Bulk shape stays put.
+  const width=mix(u.loose,u.packed,p);
+  const fineScale=finish.mul(-.78).add(1);
+  const spread=width.mul(fineScale);
   // The measured double-angle vector defines a traceless stretch tensor.
   // At zero shear it becomes isotropic without needing a fallback angle.
   const m=moment ?? vec2(0,0);
@@ -103,15 +110,16 @@ function slopes(packed,moment,work,u) {
   // Only the variance lost to filtering belongs here. The remaining
   // microscale response already has its own packing-dependent roughness.
   const lost=coherent.mul(unresolved).mul(shear.dot(shear).add(1)).mul(spread.pow2());
-  return {spread,shear,tilt,lost};
+  return {spread,fineScale,shear,tilt,lost};
 }
 
 // The scene resolves one shared slope in the floor's local frame. The
 // standard material handles the lights, shadows and packed roughness.
 // Keep the eight individual returns and grain search in the lab views.
 const defaults=Object.fromEntries(Object.entries(facetParameters).map(([k,s])=>[k,s.initial]));
-export function workedFloorResponse(material,packed,moment,work,u=defaults) {
-  const {tilt,spread,lost}=slopes(packed,moment,work,u);
+export function workedFloorResponse(material,packed,moment,work,rub,scale=1,u=defaults) {
+  const finish=rub ? rub.mul(scale) : float(0);
+  const {tilt,spread,lost,fineScale}=slopes(packed,moment,work,u,finish);
   const n=TSL.normalLocal.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
@@ -119,22 +127,61 @@ export function workedFloorResponse(material,packed,moment,work,u=defaults) {
   // Approximate the unresolved lobe by adding slope variance to alpha²,
   // where the standard material uses alpha = perceptual roughness².
   const base=packed ? mix(.96,.59,attribute('ashPacking','float').clamp(0,1)) : float(material.roughness);
-  material.roughnessNode=base.pow2().pow2().add(lost).min(1).sqrt().sqrt();
+  // Scale GGX alpha by the same width ratio as the lab's individual facets.
+  material.roughnessNode=base.pow2().mul(fineScale).pow2().add(lost).min(1).sqrt().sqrt();
   return TSL.transformNormalToView(n.add(offset)).normalize();
 }
 
-function facetNodes(packed,moment,work,u) {
-  const {spread,shear,tilt}=slopes(packed,moment,work,u);
+// Ten-term least-squares residual on a smooth shoe and a crossed comb.
+// The input is the slope ellipse around the resolved normal. A and B
+// span the residual slope before normalization. Their projections onto
+// the lamp and eye describe horizon clipping and shared visibility.
+// This fit approximates the projected eight-facet lab below, on flat
+// 2.5 mm receiver samples with the default slope settings. Other widths,
+// macrosurface orientations and user settings are extrapolations.
+function fittedReturn(center,A,B,L,V){
+  const length=center.length(), m=center.div(length);
+  const tangent=p=>p.sub(m.mul(m.dot(p))).div(length);
+  const a=tangent(A), b=tangent(B);
+  const x=m.dot(L), y=m.dot(V);
+  const energy=a.dot(a).add(b.dot(b)).mul(.5);
+  const u=vec2(a.dot(L),b.dot(L)),v=vec2(a.dot(V),b.dot(V));
+  const r=u.length(),s=v.length();
+  const clip=r.sub(x.abs()).max(0);
+  const ratio=clip.div(r.max(.00001));
+  const vis=s.sub(y.abs()).max(0).div(s.max(.00001));
+  const gate=x.div(r.max(.00001)).mul(.5).add(.5).clamp(0,1);
+  const cov=u.dot(v).mul(.5).mul(gate).div(y.max(s).max(.00001));
+  const base=x.max(0);
+  const terms=[base.mul(energy),base.mul(energy.pow2()),clip,clip.mul(ratio),clip.mul(energy),
+    cov,cov.mul(vis),cov.mul(energy),cov.mul(gate.mul(2).sub(1)),base.mul(energy).mul(vis)];
+  // Keep the original 95% half/difference, 5% cosine-guided fit
+  // for this comparison, independent of the best score on a given bed.
+  const weights=[-.494413330,.301872052,.145332137,.204098663,-.190934156,
+    1.137969425,.613022221,-.735859677,-.073806981,-.020018153];
+  // The eight azimuths are signed permutations of (cos π/8, sin π/8).
+  // Test their exact projected support before fitting. A whole ring can
+  // face away on a bank even when the lamp illuminates the center.
+  const av=A.dot(V).abs(),bv=B.dot(V).abs();
+  const extent=av.max(bv).mul(Math.cos(Math.PI/8)).add(av.min(bv).mul(Math.sin(Math.PI/8)));
+  const fit=terms.reduce((sum,t,i)=>sum.add(t.mul(weights[i])),base).clamp(0,1);
+  return center.dot(V).add(extent).greaterThan(0).select(fit,0);
+}
+
+
+function facetNodes(packed,moment,work,u,rub) {
+  const finish=rub ? rub.mul(u.finish) : float(0);
+  const {spread,shear,tilt}=slopes(packed,moment,work,u,finish);
   const n=normalWorldGeometry.normalize();
   const reference=n.x.abs().lessThan(.95).select(vec3(1,0,0),vec3(0,0,1));
   const tangent=reference.sub(n.mul(reference.dot(n))).normalize();
   const bitangent=tangent.cross(n);
-  function normal(x,z) {
-    const sx=x.sub(x.mul(shear.x).add(z.mul(shear.y)));
-    const sz=z.sub(x.mul(shear.y)).add(z.mul(shear.x));
-    const slope=vec2(sx,sz).mul(tilt.z).add(tilt.xy).mul(spread);
-    return n.add(tangent.mul(slope.x)).add(bitangent.mul(slope.y)).normalize();
-  }
+  const center=n.add(tangent.mul(tilt.x.mul(spread))).add(bitangent.mul(tilt.y.mul(spread)));
+  const d=tilt.z.mul(spread);
+  const A=tangent.mul(shear.x.oneMinus()).sub(bitangent.mul(shear.y)).mul(d);
+  const B=bitangent.mul(shear.x.add(1)).sub(tangent.mul(shear.y)).mul(d);
+  const normal=(x,z)=>center.add(A.mul(x)).add(B.mul(z)).normalize();
+  const eye=TSL.cameraPosition.sub(TSL.positionWorld).normalize();
   const lit=normal=>normal.dot(u.light).max(0);
   const color=value=>vec4(vec3(.79,.73,.65).mul(mix(value,1,u.fill)),1);
 
@@ -143,15 +190,24 @@ function facetNodes(packed,moment,work,u) {
   const k=facetIndex(uv);
   const theta=k.add(.5).mul(Math.PI/4);
   const sample=normal(cos(theta),sin(theta));
-  let mean=float(0);
+  let mean=float(0),projected=float(0),area=float(0);
   for(let i=0;i<8;i++){
     const angle=(i+.5)*Math.PI/4;
-    mean=mean.add(lit(normal(float(Math.cos(angle)),float(Math.sin(angle)))));
+    const facet=normal(float(Math.cos(angle)),float(Math.sin(angle)));
+    const light=lit(facet),weight=facet.dot(eye).max(0);
+    mean=mean.add(light);
+    projected=projected.add(light.mul(weight));
+    area=area.add(weight);
   }
   mean=mean.div(8);
+  // Weight diffuse return by visible projected area. This simple reference
+  // has no inter-grain occlusion, and returns zero when all faces turn away.
+  projected=projected.div(area.max(1e-10));
+  const fitted=fittedReturn(center,A,B,u.light,eye);
   const footprint=fwidth(uv);
   const unresolved=smoothstep(.20,1,footprint.x.max(footprint.y));
   return {facets:color(lit(sample)),integral:color(mean),filtered:color(mix(lit(sample),mean,unresolved)),
+    fit:color(projected),fitted:color(fitted),fitError:vec4(vec3(fitted.sub(projected).abs().mul(6)),1),
     normals:vec4(sample.mul(.5).add(.5),1)};
 }
 
@@ -187,9 +243,9 @@ export function createFacetInspection(initial={}) {
   return {
     facetWork:true,
     get mode(){return mode;}, read:()=>({...values}), configure,
-    track(material,packed=false,moment=null,work=null){
-      const nodes=facetNodes(packed,moment,work,u);
-      nodes.scene=work ? workedFloorResponse(material,packed,moment,work,u) : material.normalNode;
+    track(material,packed=false,moment=null,work=null,rub=null){
+      const nodes=facetNodes(packed,moment,work,u,rub);
+      nodes.scene=work ? workedFloorResponse(material,packed,moment,work,rub,u.finish,u) : material.normalNode;
       live.set(material,{nodes});material.addEventListener('dispose',release);
       paint(material,nodes);return material;
     },
@@ -206,7 +262,12 @@ export function createFacetInspection(initial={}) {
           const source=mesh.material, entry=live.get(source);
           if(!entry)continue;
           // Clone only after the production material has its coverage mask.
-          if(!entry.integral){entry.integral=source.clone();entry.integral.outputNode=entry.nodes.integral;}
+          entry.integral??=source.clone();
+          const right=mode==='fit' ? entry.nodes.fitted : entry.nodes.integral;
+          if(entry.integral.outputNode!==right){
+            entry.integral.outputNode=right;
+            entry.integral.needsUpdate=true;
+          }
           restored.push([mesh,source]);mesh.material=entry.integral;
         }
         return draw();

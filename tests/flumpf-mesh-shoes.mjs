@@ -3,7 +3,7 @@ import test from 'node:test';
 import {fillCrossedBeds} from '../experiments/flumpf-crossed-bed.mjs';
 import {moveShoe} from '../experiments/flumpf-shoe-fixture.mjs';
 import assert from 'node:assert/strict';
-import {RedFormat,BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
+import {RGFormat,BoxGeometry, CylinderGeometry, Group, Mesh, Raycaster, Vector3} from '../lib/three.core.js';
 import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
 import {createSupportPatchSurface} from '../ash/support-patch-surface.mjs';
 import {createFlumpf} from '../ash/support-patches.mjs';
@@ -843,10 +843,11 @@ test('a straight press keeps its fine edge and loses it progressively under cove
       const m=floor.get('0,0');
       let imprint;
       m.colorNode.traverse(node=>{
-        if(node.isTextureNode && node.value?.format===RedFormat)imprint=node.value;
+        if(node.isTextureNode && node.value?.format===RGFormat)imprint=node.value;
       });
       assert.ok(imprint,'the scene color needs the exposed print even with zero work');
-      const original=imprint.image.data.slice(),width=imprint.image.width;
+      const original=imprint.image.data.filter((_,i)=>i%2===0),width=imprint.image.width;
+      assert.ok(imprint.image.data.every((v,i)=>i%2===0 || v===0),'a press alone cannot rub a finish');
       const index=original.reduce((best,v,i)=>v>original[best]?i:best,0);
       assert.ok(original[index]>0);
       assert.deepEqual([...m.map.image.data.slice(4*index,4*index+3)],[255,128,128]);
@@ -854,7 +855,7 @@ test('a straight press keeps its fine edge and loses it progressively under cove
       for(const fraction of [.5,0]){
         field.add('floor',x,v,.006*field.pitch**2);
         floor.update(field,meshes,false);
-        assert.ok(Math.abs(imprint.image.data[index]-original[index]*fraction)<=1);
+        assert.ok(Math.abs(imprint.image.data[2*index]-original[index]*fraction)<=1);
       }
       return original;
     }finally{floor.clear();}

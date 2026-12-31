@@ -1,11 +1,11 @@
-import {DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RedFormat, RGBAFormat} from '../lib/three.core.js';
+import {DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RGFormat, RGBAFormat} from '../lib/three.core.js';
 
 import {ASH_GRAIN_REFERENCE_PITCH,scrapeGrainMaterial} from './scrape-grain-material.mjs';
 
 // Grain is reconstructed in floor coordinates. The physical mark supplies the
 // axis and amount of exposed shear. Mip filtering averages it at a distance.
 import {skinSide as grainSamples,coveredFraction} from './mesh-contact-contour.mjs';
-import {exposed} from './floor-work.mjs';
+import {exposed,exposedFinish} from './floor-work.mjs';
 function grain(x,z,dx,dz,strength,pitch) {
   if (dx < 0 || (dx === 0 && dz < 0)) {dx = -dx; dz = -dz;}
   const across = (-dz*x+dx*z)/ASH_GRAIN_REFERENCE_PITCH;
@@ -39,13 +39,13 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
     return tile;
   }
   function attachSkin(tile,skin,side,pitch,packing) {
-    // Only mesh prints need this extra byte. Their subcell coverage and
-    // fading print strength are independent of both sliding and packing.
+    // Print and accumulated finish share one filtered lookup. They can
+    // change independently of packing and of the directional moment.
     const newPrint=inspection?.facetWork && !tile.print;
-    const newEdges=skin.line && !tile.edges;
+    const newEdges=skin?.line && !tile.edges;
     if(!newPrint && !newEdges)return;
     if(newPrint){
-      const print=new DataTexture(new Uint8Array(side*side),side,side,RedFormat);
+      const print=new DataTexture(new Uint8Array(side*side*2),side,side,RGFormat);
       print.magFilter=LinearFilter;
       print.minFilter=LinearMipmapLinearFilter;
       print.generateMipmaps=true;
@@ -74,12 +74,12 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
         if(!mark && !tile?.visible.has(index))continue;
         tile??=allocate(id,side,field.pitch,Boolean(field.poreFraction));
         const skin=mark?.imprint?.skin, surface=mark?.surface;
-        if(skin)attachSkin(tile,skin,side,field.pitch,Boolean(field.poreFraction));
+        if(skin || (inspection?.facetWork && surface))attachSkin(tile,skin,side,field.pitch,Boolean(field.poreFraction));
         let visible=false;
         for(let sz=0;sz<grainSamples;sz++)for(let sx=0;sx<grainSamples;sx++){
           const offset=4*((iz*grainSamples+sz)*side+ix*grainSamples+sx);
           const sk=sz*grainSamples+sx;
-          let mask=0,red=255,mx=0,mz=0,print=0;
+          let mask=0,red=255,mx=0,mz=0,print=0,finish=0;
           // Integrate disjoint areas only after resolving each contribution
           // at its own burial depth. The facet bench uses the existing tone
           // byte for 1 − work. The regular material still gets its tint.
@@ -87,9 +87,11 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
           if(parts)for(const part of parts){
             const v=exposed(part.layers,mark.cover);
             const printed=Math.round(255*v.print)>0;
-            if(!printed && !(inspection?.facetWork ? Math.round(255*v.work)
+            const slow=inspection?.facetWork && part.finish ? exposedFinish(part.finish,mark.cover) : 0;
+            if(!printed && !Math.round(255*slow) && !(inspection?.facetWork ? Math.round(255*v.work)
               : Math.round(127*v.x) || Math.round(127*v.z)))continue;
             const area=coveredFraction(part.mask);
+            finish+=area*slow;
             mask|=part.mask;
             mx+=area*v.x;mz+=area*v.z;
             if(printed)print+=area*255*v.print*(.11+Math.min(.30,skin.cut[sk]/field.pitch));
@@ -104,8 +106,12 @@ export function createFloorHistoryMaterials(baseMaterial,getBase=()=>baseMateria
             const data=tile.edges.image.data,line=mask && skin?.mask[sk]===mask ? skin.line : null;
             for(let n=0;n<4;n++)data[offset+n]=line?.[4*sk+n]??0;
           }
-          if(tile.print)tile.print.image.data[offset/4]=Math.round(print);
-          else red-=print;
+          if(tile.print){
+            const data=tile.print.image.data;
+            data[offset/2]=Math.round(print);
+            data[offset/2+1]=Math.round(255*finish);
+            visible ||= data[offset/2+1]>0;
+          }else red-=print;
           tile.pixels[offset]=Math.round(Math.max(0,red));
           tile.pixels[offset+1]=128+Math.round(127*mx);
           tile.pixels[offset+2]=128+Math.round(127*mz);

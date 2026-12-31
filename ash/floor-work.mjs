@@ -8,6 +8,40 @@ const full=0xffff;
 const clean=[{mask:full,layers:[]}];
 export const uncovered=(at,h)=>Math.max(0,1-Math.max(0,h-at)/skinDepth);
 
+// Optical layers hold additive work. Recover dose per unit thickness
+// before saturating, then average through the exposed 12 mm. A fresh veil
+// obscures a part of a finish without unworking the material below it.
+// The 12-dose scale is an optical hypothesis (0.30 m of continuous rub).
+// A small fraction stays with worn grains when the organized surface
+// breaks up. This split is provisional, separate from conserved work.
+function conditioning(rate,local) {
+  return -.25*Math.expm1(-rate)-.75*Math.expm1(-local);
+}
+export function exposedFinish(finish,h) {
+  const base=h-skinDepth;
+  let events;
+  for(let l=finish;l;l=l.under){
+    const lo=Math.max(base,l.bottom),hi=Math.min(h,l.at);
+    if(!(hi>lo))continue;
+    const scale=skinDepth/(12*(l.at-l.bottom));
+    const rate=l.work*scale,local=l.inPlace*scale;
+    if(!events && !l.under)return (hi-lo)/skinDepth*conditioning(rate,local);
+    events??=[];
+    events.push([lo,rate,local],[hi,-rate,-local]);
+  }
+  if(!events)return 0;
+  // Distinct passes may occupy the same grains or only part of the
+  // previous layer. Integrate each interval once, in depth order.
+  events.sort((a,b)=>a[0]-b[0]);
+  let at=base,rate=0,local=0,sum=0;
+  for(const [next,delta,ordered] of events){
+    if(next>at && rate>0)sum+=(next-at)*conditioning(rate,Math.max(0,local));
+    rate+=delta;local+=ordered;
+    at=next;
+  }
+  return Math.min(1,sum/skinDepth);
+}
+
 export function exposed(layers,h) {
   let work=0,x=0,z=0,print=0;
   for(const layer of layers){
@@ -62,18 +96,18 @@ function mapParts(surface,plane,change){
 
 export function depositWork(surface,h,mx,mz,work,side,depth){
   const keep=Math.exp(-work), w=-Math.expm1(-work);
-  const next=mapParts(surface,h,parts=>parts.map(({mask,layers})=>({
-    mask,layers:apply(layers,h,keep,w,w*mx,w*mz,false),
-  })));
   const amount=w*Math.min(depth/skinDepth,1);
-  const add=old=>put(old,h,Math.min(depth,skinDepth),amount,amount*mx,amount*mz);
+  const add=old=>put(old,h,Math.min(depth,skinDepth),amount,amount*mx,amount*mz,0);
+  const next=mapParts(surface,h,parts=>parts.map(({mask,layers,finish})=>({
+    mask,layers:apply(layers,h,keep,w,w*mx,w*mz,false),finish:add(finish),
+  })));
   next.stock=surface?.stock ? surface.stock.map(add) : new Array(side*side).fill(add());
   return next;
 }
 
 export function erodeWork(surface,h,slice){
   function erode(parts,shift=0){
-    return parts.map(({mask,layers})=>{
+    return parts.map(({mask,layers,finish})=>{
       const after=h+shift;
       const next=[];
       for(const layer of layers){
@@ -84,7 +118,7 @@ export function erodeWork(surface,h,slice){
             print:layer.print*keep});
         }
       }
-      return {mask,layers:next};
+      return {mask,layers:next,finish:take(finish,surface.plane,after,h)};
     });
   }
   const stock=surface.stock?.map((old,k)=>take(old,surface.plane,
@@ -100,12 +134,12 @@ export function erodeWork(surface,h,slice){
 function rubParts(parts,h,hit,travel,k){
   if(travel.mean[k]===travel.work){
     const w=-Math.expm1(-travel.work);
-    return parts.map(({mask,layers})=>({mask,layers:apply(layers,h,1-w,w,w*travel.x,w*travel.z,true)}));
+    return parts.map(({mask,layers,finish})=>({mask,finish,layers:apply(layers,h,1-w,w,w*travel.x,w*travel.z,true)}));
   }
   const start=k*16;
   const result=[];
-  for(const {mask,layers} of parts){
-    if(mask&~hit)result.push({mask:mask&~hit,layers});
+  for(const {mask,layers,finish} of parts){
+    if(mask&~hit)result.push({mask:mask&~hit,layers,finish});
     let left=mask&hit;
     while(left){
       const dose=travel.doses[start+31-Math.clz32(left&-left)];
@@ -115,7 +149,7 @@ function rubParts(parts,h,hit,travel,k){
         if(Math.abs(travel.doses[start+31-Math.clz32(bit)]-dose)<1e-12)group|=bit;
       }
       const work=-Math.expm1(-dose);
-      result.push({mask:group,layers:apply(layers,h,1-work,work,work*travel.x,work*travel.z,true)});
+      result.push({mask:group,finish,layers:apply(layers,h,1-work,work,work*travel.x,work*travel.z,true)});
       left&=~group;
     }
   }
@@ -138,9 +172,9 @@ export function pressWork(surface,h,masks,side,n,retained,fresh,travel){
       if(parts!==prior || hit!==priorMask){
         prior=parts;priorMask=hit;
         result=[];
-        for(const {mask,layers} of parts){
-          if(mask&~hit)result.push({mask:mask&~hit,layers});
-          if(mask&hit)result.push({mask:mask&hit,layers:apply(layers,h,retained[probe],
+        for(const {mask,layers,finish} of parts){
+          if(mask&~hit)result.push({mask:mask&~hit,layers,finish});
+          if(mask&hit)result.push({mask:mask&hit,finish,layers:apply(layers,h,retained[probe],
             fresh[3*probe],fresh[3*probe+1],fresh[3*probe+2],true)});
         }
       }
@@ -163,9 +197,13 @@ export function settleWork(surface,h,bulkDepth,samples,slump,inventory){
     const w=slump ? Math.min(1,dose) : -Math.expm1(-dose);
     const factor=dose ? w/dose : 0;
     const mx=factor*samples[4*k+2],mz=factor*samples[4*k+3];
-    next[k]=parts.map(({mask,layers})=>{
-      if(dose)return {mask,layers:apply(layers,h,1-w,w,mx,mz,false,Math.max(depth,skinDepth),shift)};
-      return {mask,layers:layers.map(l=>({...l,at:l.at+shift,bottom:l.bottom+shift}))};
+    next[k]=parts.map(({mask,layers,finish})=>{
+      // The visible landing spans the optical kernel. The stock below
+      // belongs to the bulk receiver and can be concentrated at a corner.
+      const under=shift ? take(finish,h-bulkDepth,h-bulkDepth,h-depth) : finish;
+      const landed=depth>0 ? put(under,h,depth,dose,0,0,0) : under;
+      if(dose)return {mask,finish:landed,layers:apply(layers,h,1-w,w,mx,mz,false,Math.max(depth,skinDepth),shift)};
+      return {mask,finish:landed,layers:layers.map(l=>({...l,at:l.at+shift,bottom:l.bottom+shift}))};
     });
   }
   // A ballistic footprint can shade adjacent ash but its grains land
@@ -177,7 +215,7 @@ export function settleWork(surface,h,bulkDepth,samples,slump,inventory){
       const i=4*k,depth=slump ? arrival[i] : bulkDepth;
       const old=surface?.stock?.[k],shift=bulkDepth-depth;
       const under=shift ? take(old,h-bulkDepth,h-bulkDepth,h-depth) : old;
-      return put(under,h,depth,arrival[i+1],arrival[i+2],arrival[i+3]);
+      return put(under,h,depth,arrival[i+1],arrival[i+2],arrival[i+3],0);
     });
   }
   return {plane:h,samples:next,stock};

@@ -39,7 +39,7 @@ export function applyPacking(material,moment=null,relief=true) {
 
 export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,packingRelief=true,inspection=null,print=null) {
   const material=new MeshStandardNodeMaterial({color:base.color,roughness:base.roughness});
-  let moment, work, tone=float(1);
+  let moment, work, finish, tone=float(1);
   if (map) {
     material.map=map;
     if(!inspection?.facetWork){
@@ -69,7 +69,11 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
     const weight=coverage.div(area.max(1/255));
     if(inspection?.facetWork){
       work=packed.r.oneMinus().mul(weight).clamp(0,1);
-      if(print)tone=texture(print).r.mul(weight).clamp(0,1).oneMinus();
+      if(print){
+        const history=texture(print);
+        tone=history.r.mul(weight).clamp(0,1).oneMinus();
+        finish=history.g.mul(weight).clamp(0,1);
+      }
     }
     else tone=float(1).sub(packed.r.oneMinus().mul(weight)).clamp(0,1);
     moment=packed.gb.mul(255).sub(128).div(127).mul(weight);
@@ -81,8 +85,8 @@ export function scrapeGrainMaterial(base, map, pitch, packing=false,edges=null,p
     // The red byte now measures exposure. Neither paint it into the
     // albedo nor take its derivative as if it were physical height.
     material.colorNode=uniform(material.color).mul(tone);
-    material.normalNode=workedFloorResponse(material,packing,moment,work);
-    inspection.track(material,packing,moment,work);
+    material.normalNode=workedFloorResponse(material,packing,moment,work,finish,inspection.finishScale);
+    inspection.track(material,packing,moment,work,finish);
     return applyDepositFringe(material);
   }
   const strength=moment.length().min(1);

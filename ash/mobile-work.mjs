@@ -1,14 +1,16 @@
 // An entry stores an integral over depth in one skin texel. Amounts are
 // in units of one skin depth, before the receiver's optical saturation.
 // Only worked material needs storage. Layers may share immutable tails.
-export function put(under,at,depth,work,x,z){
+// Local rubbing also organizes the surface in place. A detached grain
+// carries all its work. Its old arrangement does not cross that boundary.
+export function put(under,at,depth,work,x,z,inPlace=work){
   if(!work)return under;
   const bottom=at-depth;
   if(under && under.at===at && under.bottom===bottom){
-    work+=under.work;x+=under.x;z+=under.z;
+    inPlace+=under.inPlace;work+=under.work;x+=under.x;z+=under.z;
     under=under.under;
   }
-  return {at,bottom,work,x,z,under};
+  return {at,bottom,work,x,z,inPlace,under};
 }
 
 export function fraction(layer,cut){
@@ -34,7 +36,7 @@ export function take(stock,plane,cut,after,compression=1,out,index,scale,empty=f
     const keep=1-moved;
     const left={at:after+(Math.min(layer.at,cut)-cut)*compression,
       bottom:after+(layer.bottom-cut)*compression,
-      work:layer.work*keep,x:layer.x*keep,z:layer.z*keep};
+      work:layer.work*keep,inPlace:layer.inPlace*keep,x:layer.x*keep,z:layer.z*keep};
     if(tail)tail.under=left;
     else next=left;
     tail=left;

@@ -96,13 +96,14 @@ export default {
     let sync=()=>{}, bindings=[];
     const render=()=>{surface.update(field);session.redraw();};
     const comparison=()=>{
-      if(inspection.mode==='compare' && !stopComparison){
+      const pair=inspection.mode==='compare' || inspection.mode==='fit';
+      if(pair && !stopComparison){
         stopComparison=registerViewportComparison(host.scene.rendering().renderer,2,
           (index,draw)=>index===1?inspection.drawIntegral(surface.root,draw):draw());
-      } else if(inspection.mode!=='compare' && stopComparison){stopComparison();stopComparison=null;}
+      } else if(!pair && stopComparison){stopComparison();stopComparison=null;}
     };
     const read=()=>({view:inspection.mode,parameters:inspection.read(),lastContact,
-      ashResponse:{kind:inspection.mode==='normals'?'diagnostic':'analytic',neural:false,label:facetViews[inspection.mode]},
+      ashResponse:{kind:['normals','fitError'].includes(inspection.mode)?'diagnostic':inspection.mode==='fit'?'comparison':'analytic',neural:false,label:facetViews[inspection.mode]},
       tools:tools.map(t=>({id:t.id,objectId:t.handle.id,position:t.pose.position.slice()})),
       volume:field.volume(),surface:surface.read()});
     function work(tool){
@@ -162,7 +163,6 @@ export default {
       const intro=document.createElement('p');
       intro.textContent='Drag to scrape. Shift-drag down to press or up to lift.';
       const identity=document.createElement('strong');
-      identity.textContent='Analytic facets · no neural model';
       identity.style.cssText='display:block;margin:6px 0';
       const viewLabel=document.createElement('label'), view=document.createElement('select');
       viewLabel.textContent='Ash inspection ';viewLabel.append(view);
@@ -187,10 +187,16 @@ export default {
       const reset=document.createElement('button');reset.textContent='Reset ash bed';
       reset.addEventListener('click',()=>invoke('resetBed').catch(error));root.append(reset);
       sync=()=>{view.value=inspection.mode;
-        rows.width.style.display=['scene','integral'].includes(view.value)?'none':'flex';
+        const fit=['fit','fitError'].includes(view.value);
+        identity.textContent=fit ? 'Fitted ash · 10 coefficients, no neural model' : 'Analytic facets · no neural model';
+        rows.width.style.display=['scene','integral','fit','fitError'].includes(view.value)?'none':'flex';
         const privateLight=!['scene','normals'].includes(view.value);
         for(const key of ['azimuth','elevation','fill'])rows[key].style.display=privateLight?'flex':'none';
-        status.textContent=({scene:'Scene lights reveal the ridges. Packing and fine texture set the roughness.',compare:'Left · facets. Right · mean light. Scrub in circles, then lift. Set Scrub texture to 0 to see direction alone.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];
+        if(view.value==='fitError')rows.fill.style.display='none';
+        status.textContent=({
+          fit:'Left · eight facets weighted by visible area. Right · fitted return. Turn the lamp or orbit to compare. Trained on flat samples at default slopes.',
+          fitError:'Brighter ash means a larger difference. Absolute error ×6 before tint and fill.',
+          scene:'Scene lights reveal the ridges. Packing and fine texture set the roughness.',compare:'Left · facets. Right · mean light. Scrub in circles, then lift. Set Scrub texture to 0 to see direction alone.',filtered:'Averages small facets first, then fades unresolved ridges.',normals:'RGB shows the local facet normal in world coordinates.',facets:'Unfiltered close view. Zoom in to resolve individual facets.',integral:'Mean of eight facet responses around the local ridge tilt.'})[view.value];
         for(const [key,value] of Object.entries(inspection.read()))if(document.activeElement!==fields[key])fields[key].value=String(value);
       };sync();
     }};

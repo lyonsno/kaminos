@@ -50,9 +50,26 @@ export function cutFootprint(cuts,x,z,previous,mask,relief,mean,rubbed,surface,p
     for(let b=j*step;b<(j+1)*step;b++)for(let a=i*step;a<(i+1)*step;a++){
       const t=a+b*side,old=stock?.[t];
       const dose=exposed*(travel ? travel.mean[t] : rubbed[k]*coveredFraction(mask[t]));
+      const empty=clearing || (left<=1e-8 && removed>0);
+      // pressWork has already split the measured contour by equal travel.
+      // Resolve conditioning inside each piece before area averaging. The
+      // stock still carries just one extensive dose for the entire texel.
+      const parts=surface.samples[t];
+      if(dose || (cuts[k] || empty) && parts.some(p=>p.finish)){
+        surface.samples[t]=parts.map(part=>{
+          // The probe debits stock across its full width. Only a measured
+          // contact can plane away the optical finish on a surviving bed.
+          if(!clearing && !(part.mask & mask[t]))return part;
+          const under=take(part.finish,h,h-lifted,h,compression,undefined,0,0,empty);
+          if(!dose)return {...part,finish:under};
+          const bit=31-Math.clz32(part.mask & -part.mask);
+          const local=travel ? (travel.mean[t]===travel.work ? travel.work : travel.doses[16*t+bit]) : rubbed[k];
+          return {...part,finish:put(under,h,Math.min(skinDepth,left),exposed*local,0,0)};
+        });
+      }
       if(!old && !dose)continue;
       stock??=new Array(side*side).fill(undefined);
-      const under=take(old,h,h-lifted,h,compression,samples,4*k,scale,clearing || (left<=1e-8 && removed>0));
+      const under=take(old,h,h-lifted,h,compression,samples,4*k,scale,empty);
       stock[t]=put(under,h,Math.min(skinDepth,left),dose,0,0);
     }
   }

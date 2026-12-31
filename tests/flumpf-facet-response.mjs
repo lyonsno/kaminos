@@ -8,8 +8,14 @@ import {MeshStandardNodeMaterial,TSL} from '../lib/three.webgpu.js';
 import {createInvestigationRecording} from '../src/investigation-recording.mjs';
 import {openExperiment} from '../src/workbench-experiments.mjs';
 import definition from '../experiments/flumpf-facets.experiment.mjs';
+import support from '../experiments/flumpf-support-patches.experiment.mjs';
 import shoes from '../experiments/flumpf-mesh-shoes.experiment.mjs';
-import {surfaceViews} from '../ash/surface-inspection.mjs';
+import * as floorWork from '../ash/floor-work.mjs';
+import {put} from '../ash/mobile-work.mjs';
+import {RGFormat,Group,Mesh,BoxGeometry} from '../lib/three.core.js';
+import {bakeUnderside,shoeSweep} from '../ash/mesh-underside.mjs';
+import {createFloorHistoryMaterials} from '../ash/floor-history-material.mjs';
+import {surfaceViews,createSurfaceInspection} from '../ash/surface-inspection.mjs';
 
 test('an unknown linked mesh setup cannot silently open the straight scrape',async()=>{
   const host={scene:{open(){throw Error('tried to mount the default')}}};
@@ -179,4 +185,176 @@ test('a lighting preparation failure still releases every warm key and retires t
   await assert.rejects(inspection.dispose(),/lighting preparation failed/);
   assert.deepEqual(released,[1,2]);
   assert.equal(inspection.keyId(),null);
+});
+
+test('a finish averages conditioning through the visible depth after summing overlapping doses',()=>{
+  const h=.056,d=floorWork.skinDepth;
+  const layer=(at,depth,dose,under)=>put(under,at,depth,dose*depth/d,0,0);
+  const amount=x=>-Math.expm1(-x/12);
+  const check=(stack,top,expected)=>assert.ok(Math.abs(floorWork.exposedFinish(stack,top)-expected)<1e-10);
+  const whole=layer(h,d,8);
+  check(whole,h,amount(8));
+  check(whole,h+d/2,amount(8)/2);
+  check(whole,h+d,0);
+  check(layer(h,d/2,8,layer(h-d/2,d/2,8)),h,amount(8));
+  check(layer(h,d/2,4,whole),h,(amount(12)+amount(8))/2);
+  check(layer(h,d,8,layer(h,d/2,4)),h,(amount(12)+amount(8))/2);
+  check(layer(h,d*2,8),h,amount(8));
+  check(layer(h,d/4,32),h,amount(32)/4);
+  check(undefined,h,0);
+});
+
+test('a grazing tooth conditions real ash after fast saturation, and cover hides the finish',()=>{
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const x=.53,z=.01,h=.056,area=f.pitch**2;
+  f.add('floor',x,z,h*area);
+  const root=new Group().add(new Mesh(new BoxGeometry(.035,.056,.1).translate(0,.028,0)));
+  const map=bakeUnderside(root),a=[x,h,-.15],b=[x,h,.15];
+  const inspection=createSurfaceInspection(true);
+  const floor=createFloorHistoryMaterials({color:0xffffff,roughness:.95},undefined,true,inspection);
+  function sample(){
+    floor.update(f,new Map(),false);
+    const m=floor.get('0,0');
+    if(!m.map)return [0,0];
+    let image;
+    m.colorNode.traverse(node=>{if(node.isTextureNode && node.value?.format===RGFormat)image=node.value.image;});
+    assert.ok(image,'missing shared print and finish texture');
+    const k=Math.floor(x/f.tileSize*image.width)+image.width*Math.floor(z/f.tileSize*image.width);
+    return [255-m.map.image.data[k*4],image.data[k*2+1]];
+  }
+  try{
+    for(const [i,[from,to]] of [[a,b],[b,a],[a,b],[b,a]].entries()){
+      const contact=f.sweep(from,to,map.radius,shoeSweep(map,from,to,0));
+      assert.ok(contact.compacted<1e-12 && contact.removed<1e-12);
+      const [fast,finish]=sample();
+      assert.ok(fast>= (i ? 255 : 250));
+      assert.equal(finish,Math.round(255*-Math.expm1(-(i+1)/3)));
+    }
+    const untouched=sample();
+    inspection.set('finish');
+    assert.ok(floor.get('0,0').outputNode);
+    inspection.set('material');
+    assert.equal(floor.get('0,0').outputNode,null);
+    assert.deepEqual(sample(),untouched);
+    f.add('floor',x,z,.006*area);
+    assert.equal(sample()[1],Math.round(255*-Math.expm1(-4/3)/2));
+    f.add('floor',x,z,.006*area);
+    assert.deepEqual(sample(),[0,0]);
+  }finally{floor.clear();}
+});
+
+test('the same rubbed floor can show the original response without writing new history',async()=>{
+  const s=createSupportPatchSurface({workedFloor:true});
+  try{
+    assert.equal(s.read().finishEnabled,true);
+    s.setFinish(false);
+    assert.equal(s.read().finishEnabled,false);
+    assert.throws(()=>s.setFinish('false'),/finish/i);
+    const a=createFacetInspection();
+    assert.equal(a.read().finish,1);
+    a.configure({finish:0});
+    assert.equal(a.read().finish,0);
+  }finally{s.dispose();}
+  await assert.rejects(openExperiment(shoes,{host:{},inputs:{finish:1}}),/finish/i);
+  const host={scene:{open(){throw Error('opened a session before validating inputs');}}};
+  await assert.rejects(openExperiment(support,{host,inputs:{fixture:'shoes',finish:1}}),/finish/i);
+  await assert.rejects(openExperiment(support,{host,inputs:{fixture:'shoes',finish:true,workedFloor:false}}),/finish/i);
+});
+
+test('tumbling moves all the work but releases the consolidated surface on a lip',()=>{
+  const d=floorWork.skinDepth,h=.056;
+  const rub=put(undefined,h,d,12,0,0);
+  const original=floorWork.exposedFinish(rub,h);
+  // Both a folded slide and a packet can arrive with exactly this history.
+  const dose=Float64Array.of(d,12,0,0);
+  for(const slide of [false,true]){
+    const surface=floorWork.settleWork(undefined,h,d,dose,slide,slide?undefined:dose);
+    assert.equal(surface.stock[0].work,12);
+    const land=surface.samples[0][0].finish;
+    assert.equal(land.work,12);
+    assert.ok(Math.abs(floorWork.exposedFinish(land,h)-original*.25)<1e-10);
+    const rubbedAgain=put(land,h,d,12,0,0);
+    assert.equal(rubbedAgain.work,24);
+    assert.ok(Math.abs(floorWork.exposedFinish(rubbedAgain,h)-(.25*-Math.expm1(-2)+.75*original))<1e-10);
+    const exposed=floorWork.erodeWork({uniform:[{mask:65535,layers:[],finish:rubbedAgain}],plane:h},h-d/2).uniform[0].finish;
+    assert.ok(Math.abs(exposed.work-12)<1e-10);
+    assert.ok(Math.abs(floorWork.exposedFinish(exposed,h-d/2)-floorWork.exposedFinish(rubbedAgain,h)/2)<1e-10);
+  }
+});
+
+test('the projected reference and fitted response can share a bed then return to the grain comparison',()=>{
+  const a=createFacetInspection();
+  const source=a.track(new MeshStandardNodeMaterial());
+  const tile={material:source}, root={children:[tile]};
+  const right=()=>a.drawIntegral(root,()=>tile.material.outputNode);
+  try{
+    const oldLeft=source.outputNode, oldRight=right();
+    a.set('fit');
+    assert.ok(source.outputNode && right());
+    assert.notEqual(source.outputNode,oldLeft);
+    assert.notEqual(right(),oldRight);
+    assert.notEqual(right(),source.outputNode);
+    a.set('fitError');
+    assert.ok(source.outputNode);
+    a.set('compare');
+    assert.equal(source.outputNode,oldLeft);
+    assert.equal(right(),oldRight);
+  }finally{source.dispose();}
+});
+
+test('a packet corner can hold inventory without concentrating the visible finish',()=>{
+  const d=floorWork.skinDepth,h=.056;
+  const landing=Float64Array.of(d,12,0,0, d,12,0,0);
+  const inventory=Float64Array.of(2*d,24,0,0, 0,0,0,0);
+  const bed=floorWork.settleWork(undefined,h,d,landing,false,inventory);
+  assert.equal(bed.stock[0].work,24);
+  assert.equal(bed.stock[1],undefined);
+  for(const [part] of bed.samples){
+    assert.ok(Math.abs(floorWork.exposedFinish(part.finish,h)+.25*Math.expm1(-1))<1e-10);
+  }
+});
+
+test('the rubbed fraction of a contour keeps full local finish, the outside stays clean',()=>{
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const x=.53,z=.01,h=.056;
+  f.add('floor',x,z,h*f.pitch**2);
+  const map=bakeUnderside(new Group().add(new Mesh(new BoxGeometry(.0125,.056,.1).translate(0,.028,0))));
+  const a=[x,h,-.15],b=[x,h,.15];
+  for(const [from,to] of [[a,b],[b,a],[a,b]]){
+    f.sweep(from,to,map.radius,shoeSweep(map,from,to,0));
+  }
+  const {surface,cover}=f.floorHistory.sample(x,z);
+  const edge=surface.samples.find(parts=>parts.length===2);
+  assert.ok(edge,'need a partially covered texel');
+  for(const part of edge){
+    const touch=floorWork.exposed(part.layers,cover).work>0;
+    assert.ok(Math.abs(floorWork.exposedFinish(part.finish,cover)-(touch ? -Math.expm1(-1) : 0))<1e-7);
+  }
+});
+
+for(const edge of [.52875,.5276])test('cut beside rubbed ash retains the old finish outside the sole at '+edge,()=>{
+  const f=createFlumpf({rail:null,floorHistory:true,poreFraction:.25});
+  const x=.53,z=.01,h=.056;
+  f.add('floor',x,z,h*f.pitch**2);
+  function sweep(width,mid,y){
+    const map=bakeUnderside(new Group().add(new Mesh(new BoxGeometry(width,.056,.1).translate(0,.028,0))));
+    const a=[mid,y,-.15],b=[mid,y,.15];
+    return f.sweep(a,b,map.radius,shoeSweep(map,a,b,0));
+  }
+  for(let i=0;i<4;i++)sweep(.035,x,h);
+  const sample=()=>f.floorHistory.sample(x,z);
+  const prior=sample();
+  const before=prior.surface.samples.map(([part])=>floorWork.exposedFinish(part.finish,prior.cover));
+  const cut=sweep(.02,edge-.01,h-.025);
+  assert.ok(cut.removed>0);
+  const {surface,cover}=sample();
+  const expected=edge===.52875?0xcccc:0xffff;
+  for(let i=3;i<64;i+=8){
+    const untouched=surface.samples[i].find(part=>part.mask===expected);
+    assert.ok(untouched,'measured piece outside the tool');
+    assert.ok(floorWork.exposed(untouched.layers,cover).work>.99);
+    assert.ok(before[i]>.7);
+    assert.ok(Math.abs(floorWork.exposedFinish(untouched.finish,cover)-before[i])<1e-10);
+    assert.ok(floorWork.exposedFinish(surface.samples[i-1][0].finish,cover)<.4);
+  }
 });

@@ -33,13 +33,17 @@ export default {
   id: 'flumpf-support-patches',
   title: 'Flumpf — pipe and scrape',
   async create({host, inputs, record, updateInputs}) {
+    const shoes=inputs.fixture==='shoes';
+    const packing=shoes && inputs.packing===true;
+    const workedFloor=shoes && !packing && inputs.workedFloor!==false;
+    if(inputs.finish!==undefined && typeof inputs.finish!=='boolean')throw Error('Expected a finish switch');
+    if((inputs.finish!==undefined || inputs.inspection==='finish') && !workedFloor)
+      throw Error('Rubbed finish requires the worked floor');
     const session = await host.scene.open();
     const base = host.scene.ground().height + .018;
     const fixture = new Group();
     const yard = inputs.fixture === 'yard';
     const kilnField = yard || inputs.fixture === 'kilns';
-    const shoes=inputs.fixture==='shoes';
-    const packing=shoes && inputs.packing===true;
     let comparison,preparePacking,transferButton,pressButton;
     const crossings = inputs.fixture === 'crossings' || shoes;
     const crossed=shoes && !packing && inputs.setup==='crossed';
@@ -150,8 +154,9 @@ export default {
       pipe.rotation.z = Math.PI / 2;
       for (const x of [-.61, .61]) supportMesh(new CylinderGeometry(.027, .041, rail.y, 16), supportMaterial, x, rail.y / 2, rail.z);
     }
-    const workedFloor=shoes && !packing && inputs.workedFloor!==false;
     const surface = createSupportPatchSurface({packingRelief:packing,batchFloor:yard,workedFloor});
+    let finishSwitch;
+    if(workedFloor)surface.setFinish(inputs.finish??true);
     fixture.add(surface.root);
     const flakeGeometry = new DodecahedronGeometry(1, 0);
     let flakes = null, flakeCapacity = 0;
@@ -217,6 +222,7 @@ export default {
     function syncView() {
       if (viewSelect) {
         viewSelect.value=surface.read().surfaceView;
+        if(finishSwitch)finishSwitch.disabled=viewSelect.value!=='material';
         const response=ashResponse(viewSelect.value,workedFloor);
         viewKey.textContent=response.detail+(response.kind==='diagnostic' && viewSelect.value!=='rake' ? ' Unlit data.' : '');
       }
@@ -344,7 +350,7 @@ export default {
     // to the bench recipe. read() reports the live camera and later edits.
     function remember(){
       if(inspection)updateInputs?.({...inputs,setup:comparisonMode==='cross'?'crossed':comparisonMode,
-        shoe:compared.id,shot,warmKey:!!inspection.keyId(),inspection:surface.read().surfaceView});
+        shoe:compared.id,shot,...(workedFloor && {finish:surface.read().finishEnabled}),warmKey:!!inspection.keyId(),inspection:surface.read().surfaceView});
     }
     function frameShoes(name){
       if(name==='overview')session.setView(shoeOverview);
@@ -415,6 +421,16 @@ export default {
           packetCm3=value;
           if (packetInput) packetInput.value=String(value);
           record({kind:'flumpf.packetCm3',phase:'applied',effective:value});
+          return read();
+        },
+      }),
+      ...(workedFloor && {
+        setFinish(enabled){
+          surface.setFinish(enabled);
+          if(finishSwitch)finishSwitch.checked=enabled;
+          remember();
+          session.redraw();
+          record({kind:'flumpf.finish',phase:'applied',target:fixtureAsset.id,effective:enabled});
           return read();
         },
       }),
@@ -576,7 +592,7 @@ export default {
         viewSelect=document.createElement('select');
         viewSelect.setAttribute('aria-label','Ash inspection');
         for (const [value,text] of Object.entries(surfaceViews)) {
-          if ((value==='packing' && !poreFraction) || (value==='sliding' && !shoes)) continue;
+          if ((value==='finish' && !workedFloor) || (value==='packing' && !poreFraction) || (value==='sliding' && !shoes)) continue;
           const option=document.createElement('option');
           option.value=value;option.textContent=text;viewSelect.append(option);
         }
@@ -585,6 +601,16 @@ export default {
         viewKey=document.createElement('p');
         viewKey.style.cssText=intro.style.cssText='font-size:12px;margin:5px 0;line-height:1.4';
         root.append(viewLabel,viewKey);
+        if(workedFloor){
+          const label=document.createElement('label');
+          finishSwitch=document.createElement('input');
+          finishSwitch.type='checkbox';
+          finishSwitch.checked=surface.read().finishEnabled;
+          finishSwitch.addEventListener('change',()=>invoke('setFinish',finishSwitch.checked)
+            .catch(e=>{finishSwitch.checked=surface.read().finishEnabled;status.textContent=e.message;}));
+          label.append(finishSwitch,' Smooth repeatedly rubbed ash');
+          root.append(label);
+        }
         syncView();
         if(inspection){
           keyHint=document.createElement('p');
