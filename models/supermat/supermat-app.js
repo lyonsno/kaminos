@@ -12,6 +12,7 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
   const ownsDevice = !device && !session, ownsSession = !session, ownsForeground = !foreground;
   if (session && !foreground) throw Error('a shared SuperMat session requires its host foreground service');
   if (session && device && device !== session.device) throw Error('SuperMat session and device must match');
+  if (Object.hasOwn(adapterOptions, 'retain')) throw Error('the SuperMat app owns adapterOptions.retain');
   for (const name of ['route', 'weightsUrl', 'signal', 'onProgress']) {
     if (Object.hasOwn(adapterOptions, name)) throw Error(`use the SuperMat app option ${name} instead of adapterOptions.${name}`);
   }
@@ -53,9 +54,9 @@ export async function createSuperMatApp({ device, session, foreground, gpu = glo
     getError: () => fatal, onFatal: error => { fatal = error; },
     weights: {
       signal: loadAbort.signal, routeId: `${routeId}:weights`, jobPrefix: 'supermat-load', resident: true,
-      async upload(route, progress = onProgress) {
+      async upload(route, progress = onProgress, { retain }) {
         assertOpen();
-        adapter = await Adapter({ ...adapterOptions, route, weightsUrl, onProgress: progress, signal: loadAbort.signal });
+        adapter = await Adapter({ ...adapterOptions, route, weightsUrl, onProgress: progress, signal: loadAbort.signal, retain });
       },
       async release() { await adapter?.release(); adapter = null; },
     },

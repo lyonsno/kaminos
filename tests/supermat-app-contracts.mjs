@@ -1,7 +1,9 @@
 // kaminos-test: node
 // Real kit ownership/admission/control; small producer replaces expensive numerical kernels.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { createAppGpuHost } from '../src/app-gpu-host.mjs';
 import { checkUploadRetirement } from './helpers/upload-retirement.mjs';
 import * as api from '../models/supermat/index.js';
 import { createWebGpuInferenceSession, createWebGpuForegroundService } from '../webgpu-inference-kit/src/core.js';
@@ -12,6 +14,159 @@ const tick = () => new Promise(r => setImmediate(r));
 function device() { return { features: new Set(), limits: {}, lost: new Promise(() => {}), destroyed: 0,
   destroy() { this.destroyed++; }, addEventListener() {}, removeEventListener() {},
   queue: { submit() {}, async onSubmittedWorkDone() {} } }; }
+
+// Real adapter construction, package loader, leases and borrowed host. Only
+// transport and the device are fixtures. No inference is required for setup.
+async function weightHost(t) {
+  const dev = device(), bytes = new Uint8Array(4);
+  const writes = [];
+  dev.createBuffer = ({ label }) => ({ label, destroy() {} });
+  dev.queue.writeBuffer = buffer => writes.push(buffer.label);
+  const host = createAppGpuHost({ sharedGpu: { device: dev }, kit: { createWebGpuForegroundService, createWebGpuInferenceSession } });
+  const session = await host.session();
+  const resources = ['first', 'second'].map(name => ({
+    resourceId: name, file: name, manifest: {
+      modelId: name, revision: 'test', bundle: { byteLength: 4, sha256: createHash('sha256').update(bytes).digest('hex') },
+      allocations: [{ allocationId: 'weights', byteOffset: 0, byteLength: 4, usage: 0x88,
+        tensors: [{ name, dtype: 'f32', shape: [1], byteOffset: 0, byteLength: 4 }] }],
+    },
+  }));
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (new URL(url).pathname === '/package.json') return Response.json({ schema: 'supermat.browser-weight-package.v0',
+      status: 'succeeded', constants: { vScale: 1 }, resources });
+    return new Response(bytes);
+  });
+  const options = { session, foreground: host, routeId: 'mat', weightsUrl: 'https://example.invalid/', load: false };
+  function check(leases, holds) {
+    const state = session.snapshot();
+    assert.equal(state.residency.activeLeaseCount, leases);
+    assert.deepEqual(state.routes.map(r => r.routeId), leases ? ['mat:weights'] : []);
+    assert.equal(host.unsettledRuns().length, holds);
+    assert.equal(dev.destroyed, 0);
+  }
+  return { dev, host, session, options, resources, writes, check };
+}
+
+await test('SuperMat validates device features before uploading weights', async t => {
+  const { options, host, writes, check } = await weightHost(t);
+  const app = await createSuperMatApp({ ...options, adapterOptions: { profile: true } });
+  const failure = await app.load().catch(error => error);
+  assert.deepEqual(writes, []);
+  assert.match(failure.message, /profile needs the timestamp-query feature/);
+  check(0, 0);
+  await app.destroy();
+  await host.retire();
+});
+
+await test('the Kit owns exactly one partial release before the first SuperMat allocation', async t => {
+  const { dev, options, host, check } = await weightHost(t);
+  await assert.rejects(createSuperMatApp({ ...options, adapterOptions: { retain() {} } }), /owns adapterOptions.retain/);
+  const events = [];
+  t.mock.method(dev, 'createBuffer', options => {
+    events.push('allocate');
+    return { label: options.label, destroy() {} };
+  });
+  const app = await createSuperMatApp({ ...options, Adapter: ({ retain, ...input }) => api.createSuperMatAdapter({
+    ...input, retain(release) { events.push('retain'); retain(release); },
+  }) });
+  await app.load();
+  assert.deepEqual(events, ['retain', 'allocate', 'allocate']);
+  check(2, 0);
+  await app.destroy();
+  check(0, 0);
+  await host.retire();
+});
+
+await test('SuperMat holds partial weights through failed fences and permits replacement on the same host', async t => {
+  const { dev, host, options, resources, writes, check } = await weightHost(t);
+  const second = resources[1].manifest;
+  resources[1].manifest = { ...second, modelId: '' };
+  const app = await createSuperMatApp(options);
+  dev.queue.onSubmittedWorkDone = async () => { throw Error('upload unconfirmed'); };
+  const failure = await app.load().catch(error => error);
+  assert.equal(failure.gpuRouteHeld, true);
+  assert.match(failure.errors[0].message, /modelId/);
+  assert.match(failure.errors[1].message, /upload unconfirmed/);
+  assert.equal(writes.length, 1);
+  assert.equal(app.adapter, null);
+  assert.equal(app.snapshot().loaded, false);
+  check(1, 1);
+  await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  await assert.rejects(host.retire(), { gpuRouteHeld: true });
+  check(1, 1);
+  const recovery = deferred();
+  dev.queue.onSubmittedWorkDone = () => recovery.promise;
+  const closing = app.destroy();
+  await tick();
+  check(1, 1);
+  recovery.resolve();
+  await closing;
+  check(0, 0);
+  resources[1].manifest = second;
+  const replacement = await createSuperMatApp({ ...options, load: true });
+  assert.equal(replacement.snapshot().loaded, true);
+  check(2, 0);
+  await replacement.destroy();
+  check(0, 0);
+  await host.retire();
+  assert.equal(dev.destroyed, 0);
+});
+
+await test('SuperMat retries only the unfinished lease after construction fails beyond the last acquisition', async t => {
+  const { host, options, session, check } = await weightHost(t);
+  const releases = [], construction = Error('load clock failed'), cleanup = Error('second lease blocked');
+  let blocked = true;
+  const observed = { ...session, async registerRoute(input) {
+    const route = await session.registerRoute(input);
+    return { ...route, async loadModelResourcesFromSource(request) {
+      const lease = await route.loadModelResourcesFromSource(request);
+      // The next clock read finalizes weightLoadMs, after the resource loop.
+      if (lease.modelId === 'second') t.mock.method(performance, 'now', () => { throw construction; }, { times: 1 });
+      return { ...lease, release() {
+        releases.push(lease.modelId);
+        if (lease.modelId === 'second' && blocked) throw cleanup;
+        return lease.release();
+      } };
+    } };
+  } };
+  // A forwarding adapter uses the same single options object as the public API.
+  const app = await createSuperMatApp({ ...options, session: observed, Adapter: input => api.createSuperMatAdapter(input) });
+  const failure = await app.load().catch(error => error);
+  assert.deepEqual(failure.errors, [construction, cleanup]);
+  assert.equal(failure.gpuRouteHeld, true);
+  check(1, 1);
+  blocked = false;
+  await app.destroy();
+  assert.deepEqual(releases, ['first', 'second', 'second']);
+  check(0, 0);
+  await host.retire();
+});
+
+await test('standalone SuperMat unwinds setup and preserves a refused release for retry', async t => {
+  const { host, session, options, resources, check } = await weightHost(t);
+  const route = await session.registerRoute({ routeId: 'mat:weights' });
+  resources[1].manifest.modelId = '';
+  let attempts = 0;
+  const error = await api.createSuperMatAdapter({ weightsUrl: options.weightsUrl, route: { ...route,
+    async loadModelResourcesFromSource(request) {
+      const lease = await route.loadModelResourcesFromSource(request);
+      return { ...lease, release() {
+        if (++attempts === 1) return { status: 'release-failed', failures: [{ message: 'weight busy' }] };
+        return lease.release();
+      } };
+    },
+  } }).catch(e => e);
+  assert.equal(attempts, 1);
+  assert.ok(error instanceof AggregateError, 'preserve both setup and lease release failures');
+  assert.match(error.errors[0].message, /modelId/);
+  assert.match(error.errors[1].message, /weight busy/);
+  check(1, 0);
+  await error.retryCleanup();
+  session.unregisterRoute(route.routeId);
+  check(0, 0);
+  await host.retire();
+});
+
 const created = [];
 async function Adapter(options) {
   await options.loading?.(options.signal);
