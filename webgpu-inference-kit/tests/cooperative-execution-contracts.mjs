@@ -407,7 +407,9 @@ const output = await execution.run(async cooperative => {
   }
   await rejectUnissued();
   let range;
+  let firstPending;
   while ((range = gpu.nextRange()) != null) {
+    firstPending ??= gpu.snapshot();
     await gpu.runGpuDuty(range, {
       encode({ commandDuty, range: exactRange }) {
         calls.push(`encode:${exactRange.rangeIndex}`);
@@ -417,6 +419,8 @@ const output = await execution.run(async cooperative => {
     });
     await rejectUnissued();
   }
+  assert.deepEqual(firstPending.ranges.map(entry => entry.status), ['pending-observation']);
+  assert.deepEqual(gpu.snapshot().ranges.map(entry => entry.status), ['observed', 'observed']);
 
   const cpu = cooperative.startBoundary('ply-compose');
   while ((range = cpu.nextRange()) != null) {
@@ -870,39 +874,70 @@ const boundedManifest = defineWebGpuCooperativeBoundaryManifest({
 });
 // Count actual serialized history records, not elapsed time. Explicit snapshots
 // and terminal reports are allowed to materialize the whole history.
-for (const schedulingMode of ['cooperative', 'disabled']) {
+const adaptiveHistory = createManifest({
+  phases: [{
+    phaseId: 'feature-extraction',
+    boundaries: [{
+      boundaryId: 'spn-window-tiles',
+      kind: 'gpu-command',
+      unit: 'window-tile',
+      totalItems: 4,
+      progressWeight: 1,
+      commandDutyKind: 'compute',
+      chunking: { mode: 'adaptive', initialItems: 1, minItems: 1, maxItems: 1, targetDurationMs: 8 },
+      yieldPolicy: 'after-duty',
+      resources: { retain: [], produce: [], release: [] },
+    }],
+  }],
+});
+for (const [historyManifest, schedulingMode] of [
+  [boundedManifest, 'cooperative'],
+  [boundedManifest, 'disabled'],
+  [adaptiveHistory, 'cooperative'],
+]) {
+  const { boundaryId, totalItems, chunking } = historyManifest.phases[0].boundaries[0];
   const calls = [];
   const execution = createWebGpuCooperativeExecution({
     runtime: createFakeRuntime({ calls, now: () => 1 }),
-    manifest: boundedManifest,
-    invocationId: 'fixed-history',
+    manifest: historyManifest,
+    invocationId: `${chunking.mode}-history`,
     schedulingMode,
     now: () => 1,
   });
-  let copied = 0;
+  let copiedRanges = 0;
+  let copiedObservations = 0;
   await execution.run(async cooperative => {
-    const gpu = cooperative.startBoundary('texture-bake-channel-ranges');
+    const gpu = cooperative.startBoundary(boundaryId);
     const stringify = JSON.stringify;
     function countHistory(value, ...args) {
-      if (Array.isArray(value?.ranges)) copied += value.ranges.length;
+      if (Array.isArray(value?.ranges)) copiedRanges += value.ranges.length;
+      if (Array.isArray(value?.observations)) copiedObservations += value.observations.length;
       return stringify(value, ...args);
     }
     JSON.stringify = countHistory;
     try {
-      for (let i = 0; i < 3; ++i) {
+      for (let i = 0; i < totalItems; ++i) {
         const range = gpu.nextRange();
         await gpu.runGpuDuty(range, { encode: () => ({ rangeId: range.rangeId }) });
       }
     } finally {
       JSON.stringify = stringify;
     }
-    assert.equal(copied, 0, schedulingMode);
+    assert.deepEqual({ copiedRanges, copiedObservations }, { copiedRanges: 0, copiedObservations: 0 },
+      `${chunking.mode} ${schedulingMode}`);
     assert.equal(gpu.nextRange(), null);
   });
   const completed = execution.finish().boundaries[0];
   assert.deepEqual(completed.planner.ranges, completed.ranges);
-  assert.deepEqual(completed.ranges.map(range => range.status), Array(3).fill('completed'));
+  const adaptive = chunking.mode === 'adaptive';
+  assert.deepEqual(completed.ranges.map(range => range.status), Array(totalItems).fill(adaptive ? 'observed' : 'completed'));
   assert.ok(Object.isFrozen(completed.ranges[0]));
+  if (adaptive) {
+    assert.deepEqual(completed.planner.observations.map(entry => entry.completedItems), [1, 2, 3, 4]);
+    assert.ok(Object.isFrozen(completed.planner.observations[0]));
+    assert.equal(calls.filter(call => call === 'queue-fence').length, totalItems);
+    assert.equal(calls.filter(call => call === `yield:${boundaryId}`).length, totalItems);
+  }
 }
 
 const boundedCalls = [];

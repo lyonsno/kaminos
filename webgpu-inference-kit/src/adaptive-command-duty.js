@@ -134,13 +134,37 @@ function nextChunkFromObservation({
 }
 
 export function createWebGpuAdaptiveCommandDutyPlanner(input = {}) {
+  return createPlanner(input, []).planner;
+}
+
+// The executor owns the range log. Keep the standalone planner's API and
+// observation receipts separate from the fixed/adaptive execution protocol.
+export function createAdaptiveRangePlanner(input, ranges) {
+  const { planner, hasPendingRange } = createPlanner(input, ranges);
+  return Object.freeze({
+    ...planner,
+    hasPendingRange,
+    completeRange(rangeId, detail) {
+      const receipt = planner.observeRange({ ...detail, rangeId });
+      return {
+        completedItems: receipt.completedItems,
+        status: receipt.status === 'planner-complete' ? 'complete' : 'active',
+      };
+    },
+    failRange(rangeId, phase, error) {
+      planner.failRange({ rangeId, phase, error });
+    },
+  });
+}
+
+function createPlanner(input, ranges) {
   const config = normalizeInput(input);
   const state = {
     status: 'active',
     completedItems: 0,
     currentChunkItems: config.initialChunkItems,
     pendingRange: null,
-    ranges: [],
+    ranges,
     observations: [],
     failure: null,
   };
@@ -325,7 +349,7 @@ export function createWebGpuAdaptiveCommandDutyPlanner(input = {}) {
     });
   }
 
-  return Object.freeze({
+  const planner = Object.freeze({
     schema: WEBGPU_ADAPTIVE_COMMAND_DUTY_PLANNER_SCHEMA,
     plannerId: config.plannerId,
     unit: config.unit,
@@ -334,4 +358,10 @@ export function createWebGpuAdaptiveCommandDutyPlanner(input = {}) {
     failRange,
     snapshot,
   });
+  return {
+    planner,
+    hasPendingRange(rangeId) {
+      return state.pendingRange !== null && state.pendingRange.rangeId === rangeId;
+    },
+  };
 }

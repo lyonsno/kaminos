@@ -1,4 +1,4 @@
-import { createWebGpuAdaptiveCommandDutyPlanner } from './adaptive-command-duty.js';
+import { createAdaptiveRangePlanner } from './adaptive-command-duty.js';
 import { WEBGPU_COOPERATIVE_BOUNDARY_MANIFEST_SCHEMA } from './cooperative-boundary-manifest.js';
 
 export const WEBGPU_COOPERATIVE_EXECUTION_REPORT_SCHEMA =
@@ -496,52 +496,28 @@ export function createWebGpuCooperativeExecution(input = {}) {
     return decorateError(error, createReport());
   }
 
-  function hasPendingRange(planner, rangeId) {
-    if (planner.hasPendingRange) return planner.hasPendingRange(rangeId);
-    const snapshot = planner.snapshot();
-    return snapshot.pendingRangeId != null && snapshot.pendingRangeId === rangeId;
-  }
-
   function requirePendingRange(boundaryState, range) {
     if (!range || typeof range !== 'object') throw new TypeError('range must be an object');
-    if (!hasPendingRange(boundaryState.planner, range.rangeId)) {
+    if (!boundaryState.planner.hasPendingRange(range.rangeId)) {
       throw new Error(`range ${range.rangeId || '<missing>'} is not pending for ${boundaryState.boundaryId}`);
     }
   }
 
-  function completeFixedRange(boundaryState, range, detail) {
+  function completeRange(boundaryState, range, detail) {
     const result = boundaryState.planner.completeRange(range.rangeId, detail);
     boundaryState.completedItems = result.completedItems;
     boundaryState.status = result.status;
   }
 
-  function completeAdaptiveRange(boundaryState, range, observedDurationMs) {
-    boundaryState.planner.observeRange({
-      rangeId: range.rangeId,
-      timingAuthority: 'queue-work-done',
-      observedDurationMs,
-    });
-    const plannerSnapshot = boundaryState.planner.snapshot();
-    boundaryState.completedItems = plannerSnapshot.completedItems;
-    boundaryState.ranges = plannerSnapshot.ranges;
-    boundaryState.status = plannerSnapshot.status === 'complete' ? 'complete' : 'active';
-  }
-
   function failRange(boundaryState, range, phase, error) {
     const { planner } = boundaryState;
-    if (!planner || !hasPendingRange(planner, range?.rangeId)) return;
-    if (planner.hasPendingRange) {
-      planner.failRange(range.rangeId, phase, error);
-    } else {
-      planner.failRange({ rangeId: range.rangeId, phase, error });
-      boundaryState.ranges = planner.snapshot().ranges;
-    }
+    if (planner?.hasPendingRange(range?.rangeId)) planner.failRange(range.rangeId, phase, error);
   }
 
   function createPlanner(definition, boundaryState, totalItems) {
     const plannerId = `${input.invocationId}:${definition.boundary.boundaryId}:range`;
     if (definition.boundary.chunking.mode === 'adaptive' && schedulingMode === 'cooperative') {
-      return createWebGpuAdaptiveCommandDutyPlanner({
+      return createAdaptiveRangePlanner({
         plannerId,
         unit: definition.boundary.unit,
         totalItems,
@@ -558,7 +534,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
           phaseId: definition.phase.phaseId,
           boundaryId: definition.boundary.boundaryId,
         },
-      });
+      }, boundaryState.ranges);
     }
     const chunkItems = definition.boundary.chunking.mode === 'adaptive'
       ? definition.boundary.chunking.initialItems
@@ -683,7 +659,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
         { secondaryFailures },
       );
     }
-    completeFixedRange(entry.boundaryState, entry.range, {
+    completeRange(entry.boundaryState, entry.range, {
       timingAuthority: 'queue-work-done',
       observedDurationMs: outcome.completedAtMs - entry.submittedAtMs,
     });
@@ -757,9 +733,6 @@ export function createWebGpuCooperativeExecution(input = {}) {
         checkCancellation();
         const range = boundaryState.planner.nextRange();
         if (range) {
-          if (!boundaryState.planner.hasPendingRange) {
-            boundaryState.ranges = boundaryState.planner.snapshot().ranges;
-          }
           state.currentPhaseId = definition.phase.phaseId;
           state.currentBoundaryId = boundaryId;
         }
@@ -973,16 +946,12 @@ export function createWebGpuCooperativeExecution(input = {}) {
 
         const completedAtMs = readNow(now);
 
-        if (definition.boundary.chunking.mode === 'adaptive' && schedulingMode === 'cooperative') {
-          completeAdaptiveRange(boundaryState, range, completedAtMs - submitStartMs);
-        } else {
-          completeFixedRange(boundaryState, range, {
-            timingAuthority: schedulingMode === 'cooperative'
-              ? 'queue-work-done'
-              : 'host-submit-call-only',
-            observedDurationMs: completedAtMs - submitStartMs,
-          });
-        }
+        completeRange(boundaryState, range, {
+          timingAuthority: schedulingMode === 'cooperative'
+            ? 'queue-work-done'
+            : 'host-submit-call-only',
+          observedDurationMs: completedAtMs - submitStartMs,
+        });
         try {
           await yieldAfterDuty(range);
         } catch (error) {
@@ -1035,7 +1004,7 @@ export function createWebGpuCooperativeExecution(input = {}) {
           failRange(boundaryState, range, 'cpu-work', error);
           throw failExecution(error, 'cpu-work', boundaryState);
         }
-        completeFixedRange(boundaryState, range, {
+        completeRange(boundaryState, range, {
           timingAuthority: 'host-work-call',
           observedDurationMs: readNow(now) - startedAtMs,
         });
