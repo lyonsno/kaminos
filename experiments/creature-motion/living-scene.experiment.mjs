@@ -78,7 +78,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
  const actors=new Map(),pending=new Set(),sourceCache=new Map(),skinCache=new Map(),zones=new Map();
  const initialMotors=inputs.actors.filter(a=>a.motor!==undefined).map(a=>[a.id,a.motor]);
  const encounters=inputs.encounters?createEncounterWorld(inputs.encounters,initialMotors):null;
- const frameCallbacks=new Set();let frameSession=null,stopFrame=null,bodyGuide=null;
+ const frameCallbacks=new Set();let frameSession=null,stopFrame=null,bodyGuide=null,seated=false;
  // A physical step can only hand off a goal after the coupled solve. Give
  // delayed frames another steering opportunity each motor response interval.
  function physicalParts(seconds){
@@ -87,9 +87,11 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   if(!Number.isSafeInteger(parts))throw Error('Encounter interval exceeds clock resolution');
   return parts;
  }
- const onCreatureFrame=fn=>{
-  frameCallbacks.add(fn);
-  if(!stopFrame)stopFrame=frameSession.onFrame(frame=>{
+ // A running file may await several different sources. Give the shared
+ // clock its origin only after every initial actor and gate is in place.
+ function startRoomClock(){
+  if(!seated||stopFrame||!frameCallbacks.size)return;
+  stopFrame=frameSession.onFrame(frame=>{
    try{
     const parts=physicalParts(frame.deltaSeconds),deltaSeconds=frame.deltaSeconds/parts;
     for(let i=0;i<parts;i++){
@@ -101,6 +103,9 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
     refreshBodyGuide();
    }catch(error){for(const row of actors.values())row.entry.operations.pause();throw error;}
   });
+ }
+ const onCreatureFrame=fn=>{
+  frameCallbacks.add(fn);startRoomClock();
   return ()=>{frameCallbacks.delete(fn);if(!frameCallbacks.size){stopFrame?.();stopFrame=null;}};
  };
  if(encounters)frameSession=await host.scene.open();
@@ -285,6 +290,7 @@ export async function createLivingScene({host,inputs={},record=()=>{}},dependenc
   if(authored){zoneSession=await host.scene.open();for(const spec of inputs.zones)await addZone(spec);}
   for(const spec of inputs.actors)await add(spec);
   if(inputs.view){const session=await host.scene.open();try{session.setView(inputs.view);}finally{await session.dispose();}}
+  seated=true;startRoomClock();
   if(globalThis.window)window.kaminosCreatureActors=registry;
   return {...registry,operations,dispose,mount({root}){mountRoot=root;for(const row of actors.values())seat(row);if(authored&&!sceneControls){
    const document=host.controls.document,node=document.createElement('span'),button=document.createElement('button'),status=document.createElement('span');node.className='living-scene-run';node.style.cssText='display:flex;align-items:center;gap:8px';button.type='button';button.setAttribute('aria-label','Run or pause scene behavior');button.title='Run active creatures in this scene';status.style.fontSize='11px';button.onclick=async()=>{try{await operations.setRunning({running:!running});}catch(e){status.textContent=e.message;}};node.append(button,status);

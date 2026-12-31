@@ -85,8 +85,9 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
  }
  function read(){const t=timing();return {grounding:feet?.read()??null,elapsed,cycle:t.cycle,frame:heldFrame??t.frame,period,sourceDistance,sourceKey,contactRate,travel:structuredClone(transport),path:path.read()};}
  const turnScale=feet?state=>feet.turnScale(state):null;
- function walkingFraction(){
-  return navigation?path.steering(turnScale).walkingFraction:path.read().status==='arrived'?0:1;
+ function steering(){
+  if(navigation)return path.steering(turnScale);
+  return {walkingFraction:path.read().status==='arrived'?0:1,omega:0};
  }
  function advance(delta,{distanceScale=1,direction=null,admit=null,gaitScale=1,awaitContact=false}={}) {
   if(!Number.isFinite(delta)||delta<0)throw Error('Wander time delta must be finite and nonnegative');
@@ -177,5 +178,5 @@ export function createWanderMotion({THREE,adapter,walking,sourceKey,area,positio
   elapsed=timing().cycle*period+index/adapter.fps;heldFrame=index;if(feet)feet=groundAt(feet.read().groundHeight);return read();
  }
  function save(){return {schema:'kaminos.creature-wander-motion.v1',sourceKey,elapsed,heldFrame,contactRate,travel,...(feet?{grounding:feet.snapshot()}:{}),path:path.snapshot()};}
- return Object.freeze({frame,read,walkingFraction,advance,contact,seek,setGroundHeight:height=>feet?.setGroundHeight(height),setDestination:next=>path.setDestination(next),setArea:next=>path.setArea(next),setAreas:next=>path.setAreas(next),snapshot:save});
+ return Object.freeze({frame,read,steering,advance,contact,seek,setGroundHeight:height=>feet?.setGroundHeight(height),setDestination:next=>path.setDestination(next),setArea:next=>path.setArea(next),setAreas:next=>path.setAreas(next),snapshot:save});
 }

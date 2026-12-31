@@ -305,7 +305,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  }):()=>{};
  const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
- let peerInterests=[];
+ let peerInterests=[],observedOrigins=new Map(),origin=null;
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;
  const relatedAssets=[];
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
@@ -405,7 +405,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   catch(error){actionError=error.message;unsubscribe();player.pause();refresh();return false;}
  }
  function suspendPeerSight(){
-  peerInterests=[];
+  peerInterests=[];observedOrigins.clear();
   engagement.reset();
   attention.setEngagement(null);
  }
@@ -416,7 +416,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   // the room. Only a physical step supplies a shared observation.
   if(watchPeers&&physicalSeconds===0){
    if(playing&&player.read().status!=='playing'){
-    suspendPeerSight();player.represent();player.play();
+    player.represent();player.play();
    }
    return read();
   }
@@ -432,12 +432,30 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   const forward=new THREE.Vector3(path.direction[0],0,path.direction[1]).transformDirection(frame.matrixWorld);
   const direction=[forward.x,forward.z],speed=travel.unitsPerSecond*frame.getWorldScale(new THREE.Vector3()).x;
   if(attention&&chosenInputs.attention.engage===true){
-   const a=attention.read(),prior=engagement.read();
-   // Use the unbraked forward component of steering. A pivot does not
-   // advance, and feeding the last social brake back would cancel a yield.
-   const position=sight?.self.point??new THREE.Vector3(path.position[0],0,path.position[1]).applyMatrix4(frame.matrixWorld).toArray();
-   const approach=sight?speed*wander.walkingFraction():0;
-   const route=sight?{radius:sight.self.radius,velocity:direction.map(v=>v*approach)}:null;
+   const a=attention.read();
+   if(sight){
+    // An author can move or replace a peer between two physical steps.
+    // In that case there is no elapsed journey between the two samples.
+    // Merely pausing the room leaves the observation history intact.
+    const origins=new Map(a.perceived.filter(p=>p.kind==='creature').map(p=>[p.peerId,sight.origins.get(p.peerId)]));
+    for(const [id,key] of origins){
+     if(observedOrigins.has(id)&&observedOrigins.get(id)!==key){engagement.reset();break;}
+    }
+    observedOrigins=origins;
+   }
+   const prior=engagement.read();
+   // The observed body centre is offset from the motor pivot. Its
+   // unbraked velocity includes the sweep of a turn, even at zero stride.
+   const pivot=new THREE.Vector3(path.position[0],0,path.position[1]).applyMatrix4(frame.matrixWorld);
+   const position=sight?.self.point??pivot.toArray();
+   let route=null;
+   if(sight){
+    const {walkingFraction,omega}=wander.steering(),approach=speed*walkingFraction;
+    route={radius:sight.self.radius,velocity:[
+     forward.x*approach-omega*(position[2]-pivot.z),
+     forward.z*approach+omega*(position[0]-pivot.x)
+    ]};
+   }
    const intent=a.enabled?engagement.update({time:clock/1000,position,route,observed:a.perceived,focus:a.focus,alarm:a.startle,interrupted:Boolean(a.interruption),arrived:prior.phase==='approaching'&&path.status==='arrived'}):engagement.reset();
    attention.setEngagement(intent.watch?.id??(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null));
    if(intent.preserveDestination){
@@ -542,7 +560,10 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   const c=capsules[0],position=[(c.a[0]+c.b[0])*.5,(c.a[2]+c.b[2])*.5],radius=c.radius+Math.hypot(c.b[0]-c.a[0],c.b[2]-c.a[2])*.35,path=wander?.read(),frame=authoredPlacement(),dir=path?new THREE.Vector3(path.path.direction[0],0,path.path.direction[1]).transformDirection(frame.matrixWorld):new THREE.Vector3(0,0,1);
   const nodes=(projected?.nodes??runtime.flesh.contactNodes()).map(p=>new THREE.Vector3(...p).applyMatrix4(matrix).toArray());
   const movementCores=(projected?.movementCores??runtime.flesh.movementCores()).map(c=>({...c,a:new THREE.Vector3(...c.a).applyMatrix4(matrix).toArray(),b:new THREE.Vector3(...c.b).applyMatrix4(matrix).toArray(),radius:c.radius*scale.x}));
-  return {mounted:Boolean(placement.parent),position,radius,direction:[dir.x,dir.z],speed:player?.read().status==='playing'&&path?path.travel.unitsPerSecond*scale.x:0,capsules,nodes,movementCores};
+  // The authored frame factors out pelvis travel. Use a new identity on
+  // relocation or replacement, even when the logical actor id survives.
+  if(!origin?.equals(frame.matrixWorld))origin=frame.matrixWorld.clone();
+  return {mounted:Boolean(placement.parent),origin,position,radius,direction:[dir.x,dir.z],speed:player?.read().status==='playing'&&path?path.travel.unitsPerSecond*scale.x:0,capsules,nodes,movementCores};
  }
  function stepFlesh(seconds){
   if(!inputs.flesh)return;

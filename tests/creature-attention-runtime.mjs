@@ -1,4 +1,5 @@
 // kaminos-test: node
+import {createWorkbenchFrameService} from '../src/workbench-scene-host.mjs';
 import {test} from 'node:test';
 import {createLivingScene,openLivingSetup} from '../experiments/creature-motion/living-scene.experiment.mjs';
 import assert from 'node:assert/strict';
@@ -233,13 +234,16 @@ try{
   }finally{release();await amber.dispose();world.dispose();}
   // Exercise the shared actor and clock path. An exact step and a live
   // callback must begin with the same animals, independent of file order.
-  async function crossing({running=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
+  async function crossing({service,beforeSource,running=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
    const places=[{zoneId:'field',enabled:true,preference:1}],creature=structuredClone(setup);
    Object.assign(creature.wander.motion.path,{goal:target,destination:target});
    const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:false,places,
     creature:{blend_frames:0,action:'wander',transform:{position:[x,0,z],quaternion:[0,0,0,1],scale:[1,1,1]}}}];
    const recipe={encounters:{response:'physical',avoidance:false},running,zones:[{id:'field',label:'Field',transform:wander.area}],actors:reverse?actors.reverse():actors};
-   const room=await openLivingSetup({inputs:recipe,loadSources:dependencies.loadSources,entry:{open:(_,inputs)=>createLivingScene({host,inputs},dependencies)}});
+   const sceneHost=service?{...host,scene:{...host.scene,open:async()=>({...session,onFrame:service.onFrame})}}:host;
+   const loadSources=async input=>{await beforeSource?.();return dependencies.loadSources(input);};
+   const room=await openLivingSetup({inputs:recipe,loadSources:dependencies.loadSources,entry:{
+    open:(_,inputs)=>createLivingScene({host:sceneHost,inputs},{...dependencies,loadSources})}});
    const read=(id='amber')=>room.read().actors.find(row=>row.id===id).state;
    const tick=async()=>{
     scene.updateMatrixWorld(true);
@@ -263,6 +267,69 @@ try{
      assert.equal(samples[0][1].prediction.velocityKnown,false);
      assert.equal(samples[1][1].prediction.velocityKnown,true);
      expected??=samples;assert.deepEqual(samples,expected);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a delayed second source cannot spend a step before Open completes',async()=>{
+   const samples=[];
+   for(const reverse of [false,true]){
+    const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+    let loaded=0;
+    const beforeSource=async()=>{
+     if(++loaded===2){service.tick(0);await Promise.resolve();service.tick(1000/30);}
+    };
+    const {room,read}=await crossing({running:true,reverse,service,beforeSource});
+    try{
+     assert.equal(loaded,2);
+     const sequence=[];
+     for(const time of [null,1000,1000+1000/30,1000+2000/30]){
+      if(time!==null)service.tick(time);
+      const {attention,action,transform}=read(),motor=room.read().recipe.actors.find(a=>a.id==='amber').motor;
+      sequence.push({perceived:attention.perceived,engagement:action.engagement,path:action.motion.path,motor,transform});
+     }
+     assert.equal(sequence[0].path.distance,0);
+     assert.deepEqual(sequence[1],sequence[0]);
+     assert.equal(sequence[2].engagement.prediction.velocityKnown,false);
+     assert.equal(sequence[3].engagement.prediction.velocityKnown,true);
+     samples.push(sequence);
+    }finally{await room.dispose();}
+   }
+   assert.deepEqual(samples[0],samples[1]);
+  });
+  await test('an unchanged pause keeps the same braking commitment as exact steps',async()=>{
+   let expected;
+   for(const restart of [false,true]){
+    const {room,tick}=await crossing({x:0,z:-2.05});
+    try{
+     await tick();assert.ok((await tick()).action.engagement.speedScale<1);
+     if(restart)await room.operations.setRunning({running:true});
+     const sequence=[];
+     for(let i=0;i<3;i++){
+      const {action}=await tick();
+      sequence.push([action.engagement,action.motion.path]);
+     }
+     expected??=sequence;assert.deepEqual(sequence,expected);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a moved or replaced actor starts fresh velocity evidence on both clocks',async()=>{
+   for(const replacement of [false,true])for(const running of [false,true]){
+    const {room,tick,move,read}=await crossing();
+    try{
+     await tick();
+     if(replacement){
+      const creature=read('ochre').recipe;
+      creature.transform.position[0]=.45;
+      await room.operations.replace({id:'ochre',creature});
+     }else move(.45);
+     if(running)await room.operations.setRunning({running:true});
+     for(let i=0;i<3;i++){
+      const {action,attention}=await tick();
+      assert.equal(attention.perceived[0].point[0],.45);
+      assert.equal(action.engagement.prediction.velocityKnown,i>0);
+      assert.equal(action.engagement.speedScale,0);
+      assert.equal(action.motion.path.distance,0);
+     }
     }finally{await room.dispose();}
    }
   });
@@ -312,6 +379,24 @@ try{
      if(away){assert.equal(action.motion.path.distance,0);assert.notEqual(action.motion.path.direction[0],0);}
     }finally{await room.dispose();}
    }
+  });
+  await test('a stationary neighbour on the outside of a turn cannot trap the walker',async()=>{
+   const runs=[];
+   for(const enabled of [false,true]){
+    const {room,tick}=await crossing({x:-.35,z:-1.8,target:[5,0]});
+    try{
+     if(!enabled)await room.operations.actor({id:'amber',operation:'engagement',input:{enabled:false}});
+     let current;
+     for(let i=0;i<60;i++){
+      current=await tick();
+      assert.equal(room.read().encounters.physics.contacts.length,0);
+     }
+     runs.push(current.action.motion.path);
+    }finally{await room.dispose();}
+   }
+   assert.ok(runs[0].direction[0]>.5&&runs[0].distance>0,'fixture must turn and walk');
+   assert.deepEqual(runs[1].position,runs[0].position);
+   assert.deepEqual(runs[1].direction,runs[0].direction);
   });
   await test('invalid peer Open preserves the working standalone walker',async()=>{
    let open,replacements=0;

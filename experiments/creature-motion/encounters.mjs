@@ -144,7 +144,9 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
      const grow=(d+radius-self.radius)/2;
      self.point[0]+=dx*grow/d;self.point[2]+=dz*grow/d;self.radius+=grow;
     }
-    return {self,peers};
+    // Origin tokens identify authored edits, separate from moving poses.
+    // The observer only compares them for peers it actually perceives.
+    return {self,peers,origins:new Map(rows.map(row=>[row.id,row.origin]))};
    },
    steer({time,seconds,direction,speed}){const rows=observe(time),self=rows.find(r=>r.id===id);if(!self)return {direction,distanceScale:1};const result=encounterSteering({...self,direction,speed},rows,{seconds,avoidance});last.set(id,result);return result;},
    limit({time,body,motion,nextBody=null,turnOnly=false}){const rows=observe(time).map(r=>committed.get(r.id)??r),result=limitTorsoMotion({id,...body},rows,motion,nextBody),prior=last.get(id);last.set(id,{...prior,motion:{...prior?.motion,[turnOnly?'turn':'travel']:{...result,...motion,shape:body.movementCores?.length?'axial-inner-spheres':'torso-material-targets',proposedPose:Boolean(nextBody)}}});return result;},
