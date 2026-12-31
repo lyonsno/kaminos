@@ -150,7 +150,7 @@ test('flush reports a failed prefix only after all overlapping submissions retir
   assert.deepEqual(completed, ['second']);
 });
 
-test('backpressure failure during the final submit drains the other accepted prefix', async t => {
+async function withRegisteredScheduler(t, maxInFlight, run) {
   const f = fixture();
   f.device.lost = deferred().promise;
   const session = await createWebGpuInferenceSession({
@@ -158,9 +158,17 @@ test('backpressure failure during the final submit drains the other accepted pre
   });
   t.after(() => session.close());
   const { runtime } = await session.registerRoute({ routeId: 'flush-route' });
+  const control = createWebGpuInferenceControl({ queue: f.device.queue });
+  t.after(() => control.close());
   await runtime.runInvocation({ invocationId: 'flush-final-duty' }, async invocation => {
     const scheduler = new KleinDutyScheduler(f.device);
-    scheduler.setSchedule({ runtime, invocation, maxInFlight: 2 });
+    scheduler.setSchedule({ runtime, invocation, control, maxInFlight });
+    await run(f, scheduler, control);
+  });
+}
+
+test('backpressure failure during the final submit drains the other accepted prefix', async t => {
+  await withRegisteredScheduler(t, 2, async (f, scheduler) => {
     const first = deferred(), second = deferred();
     f.fences.push(first, second);
     const buffers = [];
@@ -185,27 +193,91 @@ test('backpressure failure during the final submit drains the other accepted pre
   });
 });
 
-test('flush rejects overlap while a real Pause is holding the pending submission', async () => {
+test('flush rejects overlap while a real Pause is holding the pending submission', async t => {
+  await withRegisteredScheduler(t, 1, async (f, scheduler, control) => {
+    await control.pause();
+    const buffer = scheduler.track(tracked());
+    scheduler.encoder();
+    const submission = scheduler.submitDuty('parked');
+    try {
+      await assert.rejects(scheduler.flush(), /submission/);
+      assert.equal(buffer.destroyed, 0);
+      assert.deepEqual(f.events, []);
+    } finally {
+      await control.resume();
+      await submission;
+      await scheduler.flush();
+    }
+    assert.equal(buffer.destroyed, 1);
+    assert.deepEqual(f.events, [['submit', 1]]);
+    assert.equal(scheduler.inFlight.length, 0);
+  });
+});
+
+test('flush cannot bypass a submission waiting on the depth-one limit', async t => {
+  await withRegisteredScheduler(t, 1, async (f, scheduler) => {
+    const first = deferred();
+    f.fences.push(first);
+    scheduler.encoder();
+    await scheduler.submitDuty('A');
+    scheduler.encoder();
+    const next = scheduler.submitDuty('B');
+    try {
+      await assert.rejects(scheduler.flush(), /submission/);
+      assert.deepEqual(f.events, [['submit', 1]]);
+    } finally {
+      first.resolve();
+      await next;
+      await scheduler.flush();
+    }
+    assert.equal(scheduler.inFlight.length, 0);
+    assert.deepEqual(f.events, [['submit', 1], ['submit', 2]]);
+  });
+});
+
+test('a submission cannot bypass depth one while flush retires the older prefix', async t => {
+  await withRegisteredScheduler(t, 1, async (f, scheduler) => {
+    const first = deferred(), second = deferred();
+    f.fences.push(first, second);
+    scheduler.encoder();
+    await scheduler.submitDuty('A');
+    const flushing = scheduler.flush();
+    await new Promise(setImmediate);
+    scheduler.encoder();
+    const buffer = scheduler.track(tracked());
+    const overlap = await scheduler.submitDuty('B').catch(error => error);
+    const beforeA = [...f.events];
+    first.resolve();
+    await flushing;
+    const afterA = { inFlight: scheduler.inFlight.length, destroyed: buffer.destroyed };
+    second.resolve();
+    assert.deepEqual(beforeA, [['submit', 1]]);
+    assert.match(overlap?.message, /flush/);
+    assert.deepEqual(afterA, { inFlight: 0, destroyed: 0 });
+    await scheduler.flush('B');
+    assert.deepEqual(f.events, [['submit', 1], ['submit', 2]]);
+    assert.equal(buffer.destroyed, 1);
+    assert.equal(scheduler.inFlight.length, 0);
+  });
+});
+
+test('plain forced submission cannot bypass an active flush', async () => {
   const f = fixture();
-  const control = createWebGpuInferenceControl({ queue: f.device.queue });
+  const first = deferred();
+  f.fences.push(first);
   const scheduler = new KleinDutyScheduler(f.device);
-  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control });
-  await control.pause();
-  const buffer = scheduler.track(tracked());
   scheduler.encoder();
-  const submission = scheduler.submitDuty('parked');
+  const flushing = scheduler.flush();
+  scheduler.encoder();
   try {
-    await assert.rejects(scheduler.flush(), /submission/);
-    assert.equal(buffer.destroyed, 0);
-    assert.deepEqual(f.events, []);
+    await assert.rejects(scheduler.boundary('B', { force: true }), /flush/);
+    assert.deepEqual(f.events, [['submit', 1]]);
   } finally {
-    await control.resume();
-    await submission;
-    await scheduler.flush();
-    await control.close();
+    first.resolve();
+    await flushing;
   }
-  assert.equal(buffer.destroyed, 1);
-  assert.equal(scheduler.stats.submits, 1);
+  await scheduler.flush();
+  assert.deepEqual(f.events, [['submit', 1], ['submit', 2]]);
 });
 
 for (const cooperative of [false, true]) {
@@ -221,6 +293,10 @@ for (const cooperative of [false, true]) {
     assert.equal(buffer.destroyed, 0);
     f.device.queue.onSubmittedWorkDone = () => undefined;
     await assert.rejects(scheduler.discard(), /onSubmittedWorkDone.*Promise/);
+    assert.equal(buffer.destroyed, 0);
+    const cleanup = new Error('discard fence failed');
+    f.device.queue.onSubmittedWorkDone = () => Promise.reject(cleanup);
+    await assert.rejects(scheduler.discard(), error => error === cleanup);
     assert.equal(buffer.destroyed, 0);
     assert.throws(() => scheduler.setSchedule(null), /discard/);
     const recovery = deferred();
@@ -248,18 +324,25 @@ test('a queue submit throw never fences or retains unsubmitted buffers', async (
   scheduler.setSchedule(null);
 });
 
-test('gate timing excludes encoder finalization', async t => {
+test('gate timing excludes encoder finalization and ends at submit return before fence capture', async t => {
   const f = fixture();
+  const fence = deferred();
   let time = 0;
   t.mock.method(performance, 'now', () => time);
   f.device.createCommandEncoder = () => ({ finish() { time += 10; return { id: 1 }; } });
+  f.device.queue.submit = () => { time += 2; };
+  f.device.queue.onSubmittedWorkDone = () => { time += 8; return fence.promise; };
   const scheduler = new KleinDutyScheduler(f.device);
   scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, control: {
     async runDuty(work) { time += 3; await work(); },
   } });
   scheduler.encoder();
+  await scheduler.submitDuty('forward');
+  time += 5;
+  fence.resolve();
   await scheduler.flush();
-  assert.equal(scheduler.stats.history[0].gateWaitMs, 3);
+  const { submittedAt, gateWaitMs, queueMs } = scheduler.stats.history[0];
+  assert.deepEqual({ submittedAt, gateWaitMs, queueMs }, { submittedAt: 15, gateWaitMs: 5, queueMs: 13 });
 });
 
 for (const point of ['submission', 'completion']) {
@@ -408,7 +491,7 @@ test('flush waits for the submitted prefix even if control fails on exit', async
   assert.equal(scheduler.stats.submits, 1);
 });
 
-test('queue failure remains observable and releases submitted transients', async () => {
+test('flush reports a queue failure once and releases submitted transients', async () => {
   const f = fixture();
   const fence = deferred();
   f.fences.push(fence);
@@ -420,8 +503,85 @@ test('queue failure remains observable and releases submitted transients', async
   fence.reject(new Error('device lost'));
   await assert.rejects(scheduler.flush(), /device lost/);
   assert.equal(buffer.destroyed, 1);
-  await assert.rejects(scheduler.discard(), /device lost/);
+  await scheduler.discard();
   assert.equal(scheduler.cooperative, false);
+});
+
+for (const fault of ['throw', 'missing Promise', 'rejection']) {
+  test(`the first generation after a rejected prefix and discard failure succeeds: ${fault}`, async () => {
+    const f = fixture();
+    const scheduler = new KleinDutyScheduler(f.device);
+    const execution = new Error('execution'), cleanup = new Error('discard'), host = new Error('host');
+    let calls = 0;
+    f.device.queue.onSubmittedWorkDone = () => {
+      calls++;
+      if (calls === 1) return Promise.reject(execution);
+      if (calls === 2) {
+        if (fault === 'throw') throw cleanup;
+        if (fault === 'missing Promise') return undefined;
+        return Promise.reject(cleanup);
+      }
+      if (calls === 3 && fault === 'rejection') return Promise.reject(host);
+      return Promise.resolve();
+    };
+    scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation });
+    scheduler.encoder();
+    const first = scheduler.track(tracked());
+    await assert.rejects(scheduler.flush('first'), error => error === execution);
+    await assert.rejects(scheduler.discard(), fault === 'missing Promise'
+      ? /onSubmittedWorkDone.*Promise/ : error => error === cleanup);
+    if (fault === 'rejection') {
+      await assert.rejects(f.device.queue.onSubmittedWorkDone(), error => error === host);
+    }
+    await f.device.queue.onSubmittedWorkDone();
+    // Retry the pending discard before installing the next generation's schedule.
+    await scheduler.discard();
+    scheduler.setSchedule({ runtime: f.runtime, invocation: { invocationId: 'next' } });
+    scheduler.encoder();
+    const next = scheduler.track(tracked());
+    await scheduler.flush('next');
+    assert.equal(calls, fault === 'rejection' ? 6 : 5);
+    assert.deepEqual(f.events.filter(([name]) => name === 'submit'), [['submit', 1], ['submit', 2]]);
+    assert.deepEqual([first.destroyed, next.destroyed], [1, 1]);
+  });
+}
+
+test('discard reports unobserved prefix and cleanup failures once each in submission order', async () => {
+  const f = fixture();
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, maxInFlight: 2 });
+  const prefix = new Error('prefix'), cleanup = new Error('cleanup');
+  const failures = [prefix, prefix, cleanup];
+  f.device.queue.onSubmittedWorkDone = () => failures.length ? Promise.reject(failures.shift()) : Promise.resolve();
+  for (const label of ['A', 'B']) {
+    scheduler.encoder();
+    await scheduler.submitDuty(label);
+  }
+  await assert.rejects(scheduler.discard(), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause, prefix);
+    assert.equal(error.errors.length, 2);
+    assert.equal(error.errors[0], prefix);
+    assert.equal(error.errors[1], cleanup);
+    return true;
+  });
+  await scheduler.discard();
+});
+
+test('a failure reported at backpressure is not replayed by discard', async () => {
+  const f = fixture();
+  const scheduler = new KleinDutyScheduler(f.device);
+  scheduler.setSchedule({ runtime: f.runtime, invocation: f.invocation, maxInFlight: 1 });
+  const first = deferred();
+  f.fences.push(first);
+  scheduler.encoder();
+  await scheduler.submitDuty('A');
+  const failure = new Error('prefix failed');
+  first.reject(failure);
+  scheduler.encoder();
+  await assert.rejects(scheduler.submitDuty('B'), error => error === failure);
+  await scheduler.discard();
+  assert.equal(scheduler.stats.submits, 1);
 });
 
 test('the Kit entrypoints and both existing model names expose the shared implementation', async () => {

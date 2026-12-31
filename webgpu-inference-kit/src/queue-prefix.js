@@ -41,16 +41,16 @@ export function submitQueuePrefix(queue, commandBuffers, now) {
   } catch (error) {
     return { submitted: false, error };
   }
-  const prefix = { submitted: true };
+  // Fence acquisition is part of the queue interval, not the submit call.
+  const { time, timingError } = readQueueTime(now);
+  const prefix = { submitted: true, submittedAtMs: time };
+  if (timingError) prefix.timingError = timingError;
   try {
     prefix.fenceOutcome = observeQueuePrefix(queue, now);
   } catch (error) {
     // The queue owns the commands even though no completion was observed.
     prefix.error = error;
   }
-  const { time, timingError } = readQueueTime(now);
-  prefix.submittedAtMs = time;
-  if (timingError) prefix.timingError = timingError;
   return prefix;
 }
 
