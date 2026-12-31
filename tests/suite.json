@@ -583,6 +583,10 @@
     "tests/scheduler-verification-receipt-contracts.mjs": {
       "kind": "node"
     },
+    "tests/secondary_fit_test.py": {
+      "kind": "manual",
+      "reason": "The offline secondary address experiment requires a Python interpreter with scikit-learn and numpy. Run python tests/secondary_fit_test.py in that environment."
+    },
     "tests/serve-contracts.py": {
       "kind": "python"
     },

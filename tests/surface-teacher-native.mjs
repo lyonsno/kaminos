@@ -116,3 +116,21 @@ test('primary camera samples clip foreground and distant triangles before shadin
     }
   });
 });
+
+test('a camera ray on the common edge of two coating faces hits the film',async()=>{
+  // Two enamel faces adjoining at z=0 and the camera ray saved while scoring.
+  const l=[-.6958470344543457,.0059224385768175125,0],r=[-.6848470568656921,.004506526980549097,0];
+  const triangles=[
+    {a:[r[0],.005778199527412653,-.010999999940395355],b:l,c:r,materialIndex:0},
+    {a:l,b:[l[0],.004935387521982193,.010999999940395355],c:r,materialIndex:0},
+  ];
+  const ray={origin:[.3518161372541268,4.75328627730129,2.637712960778888],
+    direction:[-.188238988604763,-.8585442637678292,-.47693587652892305]};
+  await withKaminosGpu(async({device})=>{
+    const teacher=new SurfaceTeacher(device,{triangles,materials:[{color:[1,1,1],roughness:.4,metalness:0}],lights:[]});
+    try{
+      const [hit]=await teacher.firstHits([ray]);
+      assert.ok(hit&&hit.distance<5.55,'the camera ray must hit one of the adjoining film faces');
+    }finally{teacher.dispose();}
+  });
+});

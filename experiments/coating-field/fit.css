@@ -5,3 +5,19 @@
 .coating-compare-legend {position:absolute;inset:10px 0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));justify-items:center;pointer-events:none;z-index:3;}
 .coating-compare-legend[hidden] {display:none;}
 .coating-compare-legend span {color:#fff;background:#181a1cd9;padding:3px 8px;border-radius:4px;font:12px/1.4 system-ui,sans-serif;}
+
+.coating-fit-controls .strip-probe-switch {display:flex;align-items:center;gap:6px;}
+.strip-probe {border-top:1px solid #ffffff20;padding:10px 0;font:12px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;}
+.strip-probe header,.strip-probe-actions {display:flex;justify-content:space-between;align-items:center;gap:4px;}
+.strip-probe header {font-weight:650;font-size:14px;}
+.strip-probe header span,.strip-probe-note,.strip-probe small {font-size:11px;color:#b4bdcc;font-weight:400;}
+.strip-probe-note {margin:5px 0;}
+.strip-probe [inert] {opacity:.48;}
+.strip-probe canvas {display:block;width:100%;height:80px;cursor:crosshair;touch-action:none;border-radius:4px;}
+.strip-probe-label {text-align:center;font-size:11px;margin:3px 0 10px;}
+.strip-probe-table {display:grid;grid-template-columns:1fr auto auto auto;gap:2px 8px;align-items:baseline;}
+.strip-probe-table :is(span,small) {text-align:right;}
+.strip-probe-table small:first-child {text-align:left;}
+.strip-probe-actions {margin:10px 0;flex-wrap:wrap;}
+.strip-probe-actions button {font-size:11px;padding:5px 7px;}
+.strip-probe-overlay {position:fixed;pointer-events:none;z-index:4;}

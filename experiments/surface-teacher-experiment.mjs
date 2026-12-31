@@ -10,7 +10,7 @@ function checkedConfiguration(value){
  return value;
 }
 
-export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,describeSource,defaultTracing=true,defaultMaterials,liveAppearance,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
+export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,boundary,initialView,sourceControls,sourceToggles=[],sweepLight,onTeacherFrame,describeSource,defaultTracing=true,defaultMaterials,liveAppearance,readSchema='kaminos.surface-teacher-experiment.v1'}){return {
  id,title,
  async create({host,inputs={},record,updateInputs=()=>{}}){
   if(!inputs||typeof inputs!=='object'||Array.isArray(inputs))throw Error('Teacher inputs must be an object');
@@ -104,15 +104,18 @@ export function surfaceTeacherExperiment({id,title,createSource,label,sourceURL,
    if(inputs.viewPair)comparisonResult=pair.restore(inputs.viewPair,{resumeView:inputs.resumeInspection?inputs.view:undefined});
    stop=session.onFrame(()=>{
     const visible=!!root.parent&&root.visible&&host.scene.isVisible(asset.id)&&camera.isPerspectiveCamera;
-    if(!visible){screen.visible=false;return;}screen.visible=showTeacherImage();if(!screen.visible)return;
-    if(configuration.paused||capturing||failure||document.hidden||pending)return;
-    try{render();pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
+    if(!visible){screen.visible=false;onTeacherFrame?.(null);return;}
+    screen.visible=showTeacherImage();
+    if(!screen.visible||failure){onTeacherFrame?.(null,{preview:!configuration.tracing&&context.viewportShading?.()!=='wireframe'&&!failure});return;}
+    if(configuration.paused||capturing||document.hidden||pending)return;
+    try{render();onTeacherFrame?.({engine,camera,root,canvas:renderer.domElement,presentation:renderer.backend.get(texture).texture});pending=engine.device.queue.onSubmittedWorkDone().catch(error=>{failure=error.message;showStatus();}).finally(()=>{pending=null;});}catch(error){failure=error.message;showStatus();}
    });
    const operations={
     pickViewPair:args=>comparisonOperation('pick',args),
     showViewPair:args=>comparisonOperation('show',args),
     redraw(){session.redraw();},
     frame(){return session.setView(initialView);},
+    setView(view){return session.setView(view);},
     async source(values){const next=createSource({...source.config,...values});await pending;source=next;replaceGeometry();pair.clear();comparisonResult=null;comparisonUI?.sync(null);if(configuration.tracing)syncScene();failure=null;syncControls();updateInputs(pairInputs());session.redraw();record({kind:'surface-teacher.source',phase:'applied',effective:source.config});return read();},
     async configure(values){
      const next=checkedConfiguration({...configuration,...values}),size=renderer.getDrawingBufferSize(new THREE.Vector2());if(Math.round(size.x*next.scale)>renderer.backend.device.limits.maxTextureDimension2D||Math.round(size.y*next.scale)>renderer.backend.device.limits.maxTextureDimension2D)throw Error('Image scale exceeds active device capacity');

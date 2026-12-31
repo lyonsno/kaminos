@@ -84,15 +84,20 @@ const primer=finish([.26,.112,.047],[.56,.32,.16],.73,.14,205,.60);
 const oxide=finish([.019,.010,.009],[.65,.275,.062],.79,.18,125,.90);
 const chalk=(x,z)=>clamp(.58*noise(x*6,z*5)+.32*noise(x*29,z*19)+.10*noise(x*63,z*47));
 
+// Position on the existing peeled beam at a rest address. Interpolate the
+// strip solution for consumers that resolve a finer surface than the sheet.
+export function posedCoatingPoint(state,x,z,h=0,row=(z/halfDepth+1)*rows/2){
+  const t=Math.max(0,Math.min(rows,row)),j=Math.floor(t),n=Math.min(rows,j+1);
+  const root=edgeX(z)-mix(state.fronts[j],state.fronts[n],t-j);
+  const s=x-root,k=mix(state.curvatures[j],state.curvatures[n],t-j);
+  if(s<=0||k===0)return [x,h,z];
+  const a=k*s;
+  return [root+Math.sin(a)/k-h*Math.sin(a),2*Math.sin(a/2)**2/k+h*Math.cos(a),z];
+}
+
 export function createCoatingPeel({cycle=1,peakLoad=1}={}) {
   const state=peelHistory(cycle,peakLoad),triangles=[];
   const skin=[],bed=[];
-  function transform(x,z,h,j){
-    const root=edgeX(z)-state.fronts[j],s=x-root,k=state.curvatures[j];
-    if(s<=0||k===0)return [x,h,z];
-    const a=k*s;
-    return [root+Math.sin(a)/k-h*Math.sin(a),2*Math.sin(a/2)**2/k+h*Math.cos(a),z];
-  }
   for(let j=0;j<=rows;j++){
     const z=zAt(j),edge=edgeX(z);
     skin[j]=[];bed[j]=[];
@@ -104,7 +109,7 @@ export function createCoatingPeel({cycle=1,peakLoad=1}={}) {
         const thickness=filmThickness(x,z);
         skin[j][i]=[0,primerFraction,1].map(f=>{
           const y=h+clearance+thickness*f;
-          return {rest:[x,y,z],p:transform(x,z,y,j)};
+          return {rest:[x,y,z],p:posedCoatingPoint(state,x,z,y,j)};
         });
       }
     }

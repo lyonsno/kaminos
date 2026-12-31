@@ -18,10 +18,11 @@ export function sceneOwnerExperimentAddress(opticalParticleSetup,address) {
 // A saved-basin page's query is a strict settings-preset recipe that admission
 // validates exactly, so its owner setup lives in the hash; ordinary pages keep
 // a shareable query.
-export function writeOwnerExperimentAddress(href,{id,inputs}) {
+export function writeOwnerExperimentAddress(href,{id,inputs},{fragment=false}={}) {
  const url=new URL(href),hash=new URLSearchParams(url.hash.slice(1));
+ const keepFragment=fragment||url.searchParams.has('settings_preset')||(!url.searchParams.has('experiment')&&hash.has('experiment'));
  for(const key of ['experiment','experiment_inputs']){url.searchParams.delete(key);hash.delete(key);}
- const target=url.searchParams.has('settings_preset')?hash:url.searchParams;
+ const target=keepFragment?hash:url.searchParams;
  if(id){target.set('experiment',id);target.set('experiment_inputs',JSON.stringify(inputs));}
  url.hash=hash.toString();return url.href;
 }
