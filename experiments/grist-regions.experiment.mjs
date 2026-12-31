@@ -28,7 +28,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
  let session,renderer,device;
  let solver,view,stop,paused=inputs.paused??false,disposed=false,failure=null,panel,status,disposeDrag,directGrip,gripGain=1,frames=0,restarting=false,packingVisible=false,packingButton,resetButton,refineButton,refinement,restartError=null;
  let inspectButton,playButton,inspection,autoPose,autoPosition,autoAfter=0,lastFineStep=-1,manualStep=false;
- let restoredStep=checkpoint?.step??null,preparedLift=false;
+ let restoredStep=checkpoint?.step??null,preparedLift=false,originLabel;
  let saving=false,saveError=null,leaveButton,discardButton,releaseButton,discard=false;
  if(checkpoint){
   paused=true;
@@ -176,10 +176,10 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
   }
   if(!failure&&clodPair&&gripGain===0){status.textContent=paused?'Grip released · Play to let the clods settle.':'Grip released · the clods are free to settle.';return;}
   if(!failure&&restoredStep!==null&&paused&&solver.read().steps===restoredStep&&!packingVisible){
-   status.textContent='Restored step '+restoredStep+(clodPair?' · grip held':'')+' · Play to continue.';return;
+   status.textContent=clodPair?'Grip held · Play to resume, or release the grip first.':'Play to continue shaping.';return;
   }
-  if(!failure&&preparedLift&&paused&&solver.read().steps===122){
-   status.textContent='Pressed and lifted · grip held · ochre marks the lower clod.';return;
+  if(!failure&&preparedLift&&paused&&solver.read().steps===122&&!packingVisible){
+   status.textContent='Grip held · the ochre clod is lifting. Release grip, then Play to let it fall.';return;
   }
   if(!failure&&worked){status.textContent=packingVisible?'Damp packing · blue is loose, orange is packed.':clodPair?'Press the upper edge down, then lift it. Ochre marks the lower clod.':deepWorked?'Deep tray · '+state.mobileCount.toLocaleString()+' loose grains and crumbs':'Press and drag through the band of loose grit.';return;}
   if(!failure&&mixing&&refining){status.textContent='Solving fine material near the tool. The tray stays live.';return;}
@@ -201,6 +201,7 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
    if(disposed) return;
    solver.restart();
    restoredStep=null;preparedLift=false;
+   originLabel?.remove();
    setGripGain(1);
    if(clodPair)grip.visible=true;
    if(!compaction||clodPair)moveGrip(gripStart);
@@ -399,6 +400,12 @@ export async function createGristRegions({host,inputs={},record,updateInputs,che
   panel=mountEarthPanel(document,compaction);
   const {ui}=panel;
   if(worked)ui.classList.add('grist-bench');
+  if(preparedLift||restoredStep!==null){
+   originLabel=document.createElement('p');
+   originLabel.textContent=preparedLift?'Pressed clay example · Saving replaces the Earth specimen in this browser.':
+    'Saved Earth · restored from step '+restoredStep;
+   ui.append(originLabel);
+  }
   const play=document.createElement('button');play.textContent=paused?'Play':'Pause';play.onclick=()=>{ops.pause(!paused);play.textContent=paused?'Play':'Pause';};ui.append(play);playButton=play;resetButton=document.createElement('button');resetButton.onclick=()=>{
    if(requiresPageRecovery()) location.reload();
    else void invoke('restart').catch(()=>{});

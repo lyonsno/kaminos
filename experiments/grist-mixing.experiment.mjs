@@ -7,14 +7,23 @@ export default {
   title:'Grist — mix an earth specimen',
   async create(context){
     const {inputs={},bench=earthBench()}=context;
-    const returning=inputs.returnToEarth===true;
-    if(Object.hasOwn(inputs,'returnToEarth')&&!returning)throw Error('returnToEarth must be true');
-    if(returning&&Object.keys(inputs).length!==1)throw Error('Keep returnToEarth separate from a setup');
-    // The chooser supplies no recipe. Named setups always start from their own inputs.
-    const saved=returning||context.fromChooser?await bench.read():undefined;
-    if(returning&&!saved)throw Error('No saved Earth specimen in this browser');
+    for(const key of ['returnToEarth','earthBench']){
+      if(!Object.hasOwn(inputs,key))continue;
+      if(inputs[key]!==true)throw Error(key+' must be true');
+      if(Object.keys(inputs).length!==1)throw Error('Keep '+key+' separate from a setup');
+    }
     const options={compaction:true,mixing:true,worked:inputs.worked===true};
-    if(!saved)return createGristRegions({...context,bench},options);
+    // Only the chooser and the bench link may supply an example. A named setup
+    // always starts fresh, and a saved-work address must resolve that work.
+    if(!context.fromChooser&&!inputs.earthBench&&!inputs.returnToEarth)
+      return createGristRegions({...context,bench},options);
+    const saved=await bench.read();
+    if(saved===undefined){
+      if(inputs.returnToEarth)throw Error('No saved Earth specimen in this browser. Choose Grist in Experiments for the pressed clay example.');
+      const example={worked:true,clay:true,clodPair:true,lifted:true,paused:true,clayCohesion:1.6};
+      context.updateInputs?.(example);
+      return createGristRegions({...context,bench,inputs:example},{...options,worked:true});
+    }
     checkSavedEarth(saved);
     context.updateInputs?.({returnToEarth:true});
     try{

@@ -31,6 +31,35 @@ const lifted=async()=>{
       source:{schema:'kaminos.grist-worked-integral.v1',config:{triangles:5,step:122},packed:{triangleCount:5}}}};
 };
 
+test('Earth bench and chooser open the pressed example only on a genuinely empty bench',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const example={worked:true,clay:true,clodPair:true,lifted:true,paused:true,clayCohesion:1.6};
+  const open=(route,read,updates)=>earth.create({...route,bench:{read},updateInputs:inputs=>updates.push(inputs),
+    host:{scene:{open(){throw Error('reached scene');}}}});
+  for(const route of [{fromChooser:true,inputs:{}},{inputs:{earthBench:true}}]){
+    const updates=[];
+    await assert.rejects(open(route,async()=>undefined,updates),/reached scene/);
+    assert.deepEqual(updates,[example]);
+    for(const invalid of [null,{schema:'unknown'}]){
+      await assert.rejects(open(route,async()=>invalid,updates),/Unsupported Earth/);
+    }
+    await assert.rejects(open(route,async()=>{throw Error('storage unavailable');},updates),/storage unavailable/);
+    assert.equal(updates.length,1);
+    await assert.rejects(open(route,lifted,updates),/reached scene/);
+    assert.deepEqual(updates,[example,{returnToEarth:true}]);
+  }
+  await assert.rejects(open({inputs:example},()=>assert.fail('a named example read the bench'),[]),/reached scene/);
+});
+
+test('Earth bench links cannot silently replace a named setup or explicit restore',async()=>{
+  const {default:earth}=await import('../experiments/grist-mixing.experiment.mjs');
+  const open=inputs=>earth.create({inputs,bench:{read:()=>assert.fail('ambiguous route read the bench')},
+    host:{scene:{open(){throw Error('started a new tray');}}}});
+  await assert.rejects(open({earthBench:true,lifted:true}),/separate from a setup/);
+  await assert.rejects(open({earthBench:true,returnToEarth:true}),/separate from a setup/);
+  for(const flag of ['true',1,false,null])await assert.rejects(open({earthBench:flag}),/earthBench must be true/);
+});
+
 test('sparse camera coordinates cannot enter either saved view',async()=>{
   const {checkSavedEarth,checkContinuation}=await import('../experiments/grist-bench.mjs');
   for(const key of ['position','target','up']){
