@@ -1,3 +1,4 @@
+import {undercutCoast} from './coastal-undercut.mjs';
 import {coastalWearShader} from './coastal-wear-shader.mjs';
 
 const pipelines = new WeakMap();
@@ -20,9 +21,10 @@ async function pipelineFor(device) {
 
 // The bake is evaluated from pristine material on every edit. Exposure is
 // accumulated incident work at one bearing, so scrubbing and undo are exact.
-export async function weatherCoast(device,surface,{storm,bearing,spacing}) {
+export async function weatherCoast(device,surface,{storm,bearing,spacing,undercut=false}) {
  if(!Number.isFinite(storm)||storm<0||!Number.isFinite(bearing)||!(spacing>0&&Number.isFinite(spacing)))throw Error('Invalid shore forcing');
  const count=surface.columns.length/4;
+ if(undercut)return undercutCoast(device,surface,{storm,bearing,spacing});
  if(!storm)return {...surface,coast:{chippedColumns:[],columns:[]}};
  const {shoreRims}=surface;
  if(shoreRims?.length!==surface.shoreWalls.length*4)throw Error('Expected paired rim samples for each directed ledge');

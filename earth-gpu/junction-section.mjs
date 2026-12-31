@@ -11,7 +11,7 @@ export function frontExchanges(history){
  return events;
 }
 
-export function frontSurface(seed,history,{section=64,terraced=true,identities=false,highlight=null,events=frontExchanges(history)}={}){
+export function frontSurface(seed,history,{section=64,terraced=true,identities=false,undercut=false,highlight=null,events=frontExchanges(history)}={}){
  const {period,cells}=seed,last=history.length-1,positions=[],colors=[],columns=[],shoreWalls=[];
  if(!Number.isInteger(section)||section<0||section>last)throw Error('Section outside development history');
  const color=id=>{
@@ -27,7 +27,10 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   if(!eventSteps.has(event.step))eventSteps.set(event.step,[]);
   eventSteps.get(event.step).push(event.wall);
  }
- const rims=[],opposite=new Map();
+ const rims=[],opposite=new Map(),belts=[],collars=[];
+ // In the detailed study the cap has a short straight collar. Stop before
+ // the first change of connectivity so the original roots and joints survive.
+ const spacing=period/Math.sqrt(cells.length);
  const top=cells.map(([x,z])=>Math.min(last,section+(terraced?Math.round(50*(1+(.75*Math.sin(2*Math.PI*x/period)+.25*Math.cos(2*Math.PI*z/period)))):0)));
  // Use the material's seed chart to select its tile image throughout the bake.
  const levelY=i=>.10+(last-i)*.006;
@@ -65,6 +68,9 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   }
   const start=top[id],y=levelY(start),cap=makeRing(history[start],id);
   const firstTriangle=positions.length/9,firstWall=shoreWalls.length/4;
+  const exchange=events.find(e=>e.step>start);
+  const depth=Math.min(.32*spacing,.8*y,exchange ? .025+(exchange.step-start-.5)*.006 : Infinity);
+  const outgoing=new Map(),incoming=new Map();
   for(const [wall,[a,b]] of cap.sides){
    const p=cap.points.get(a),q=cap.points.get(b),dx=q[0]-p[0],dz=q[1]-p[1],length=Math.hypot(dx,dz);
    if(!length)continue;
@@ -74,16 +80,31 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
    const j=rims.length;
    rims.push({a:vertex(cap,a,y,.105),b:vertex(cap,b,y,.105),wall,id,neighbor});
    opposite.set(wall+'/'+id,j);
+   if(undercut){
+    // All rim stations, including the two sides of a corner, use one chart.
+    outgoing.set(a,j);incoming.set(b,j);
+    belts.push({id,a,b,center:[cap.c[0],y,cap.c[1]],outer:vertex(cap,a,y,.032),depth,tint});
+   }
    shoreWalls.push(dz/length,-dx/length,y-levelY(top[neighbor]),length);
+  }
+  if(undercut)for(let j=firstWall;j<belts.length;j++){
+   const r=belts[j];
+   r.prev=incoming.get(r.a);r.next=outgoing.get(r.b);
+   if(r.prev===undefined||r.next===undefined)throw Error('Open rim at cap junction');
   }
   const center=[cap.c[0],y,cap.c[1]];
   for(const [v,w] of cap.sides.values())tri(center,vertex(cap,w,y,.105),vertex(cap,v,y,.105),1.13);
-  const bevel=.025;
-  strip(cap,y,.105,cap,y-bevel,.032);
-  let previous=cap,prevY=y-bevel;
+  const bevel=.025,shoulder=undercut?.078125*depth:bevel;
+  strip(cap,y,.105,cap,y-shoulder,.032);
+  if(undercut){
+   strip(cap,y-shoulder,.032,cap,y-depth,.032);
+   collars.push(positions.length/9-firstTriangle);
+  }
+  let previous=cap,prevY=y-(undercut?depth:bevel);
   function descend(r,h){strip(previous,prevY,.032,r,h,.032);previous=r;prevY=h;}
   for(let i=start+1;i<=last;i++){
    const changed=eventSteps.get(i);
+   if(undercut&&!changed&&levelY(i)-bevel>=y-depth)continue;
    if(changed){
     // Both pairs meet at the same four-way junction before the new wall grows.
     const mids=new Map();
@@ -93,6 +114,9 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
     }
     const h=levelY(i-.5)-bevel;
     descend(makeRing(history[i-1],id,mids),h);
+    // Keep the whole cross section continuous at the exchange. Other
+    // junctions move too, even when the exchanged edge is on another stone.
+    if(undercut)for(const v of previous.points.keys())if(!mids.has(v))mids.set(v,history[i-1].vertices[v]);
     const next=makeRing(history[i],id,mids);
     // Use the same inset center on both sides of the zero-length edge.
     next.c=previous.c;previous=next;
@@ -110,7 +134,8 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
   shoreRims.set([...r.a,paired?r.neighbor:-1,...r.b,r.wall],16*j);
   // Directed twins traverse the joint in opposite order. No wrap across
   // world space is needed when evaluating each column's own cut plane.
+  if(undercut)belts[j].twin=paired?opposite.get(r.wall+'/'+r.neighbor):-1;
   if(paired)shoreRims.set([...n.b,0,...n.a,0],16*j+8);
  }
- return {columns:new Uint32Array(columns),shoreRims,shoreWalls:new Float32Array(shoreWalls),positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
+ return {...(undercut?{belts,collars}:{}),columns:new Uint32Array(columns),shoreRims,shoreWalls:new Float32Array(shoreWalls),positions:new Float32Array(positions),colors:new Float32Array(colors),exposure:top};
 }
