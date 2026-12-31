@@ -3,8 +3,9 @@
 // A capability module is any `*.host.mjs` file here. It exports
 //
 //   group    the host group it adds to, for example 'scene'
-//   needs    the page bindings its code reads, by name
-//   writes   the page bindings its code assigns (optional)
+//   needs    every page binding its code reads, by name
+//   writes   the page bindings its code assigns (optional). A binding it both
+//            reads and assigns is named in both.
 //   members  one declaration per member it adds, keyed by the path under the
 //            group ('open', 'materials.create'); see contract.mjs
 //   install  page => the members, as an object shaped like those paths
@@ -14,8 +15,13 @@
 // file: the server lists the directory, so there is no shared list to edit.
 //
 // `page` is a live view of the page bindings the module named. Reading one it
-// did not name throws, so `needs` stays the whole account of what a capability
-// takes from the page.
+// did not name in `needs` throws, and so does assigning one it did not name in
+// `writes`, so the two lists stay the whole account of what a capability takes
+// from the page and what it changes there.
+//
+// Page bindings are the bridge to what still lives in the page. A capability
+// imports from src/ whatever can be imported and names a page binding only for
+// the rest, so the bridge shrinks as regions leave the page.
 import {checkMember} from './contract.mjs';
 
 const IDENTIFIER=/^[A-Za-z_$][\w$]*$/;
@@ -42,13 +48,12 @@ function pageView(source,needs,writes,bind){
     catch(error){throw Error(`Workbench host: ${source} needs the page binding ${name}: ${error.message}`,{cause:error});}
     accessors.set(name,accessor);
   }
-  const writable=new Set(writes);
+  const readable=new Set(needs),writable=new Set(writes);
   return new Proxy(Object.create(null),{
     get(_target,name){
       if(typeof name==='symbol')return undefined;
-      const accessor=accessors.get(name);
-      if(!accessor)throw Error(`Workbench host: ${source} reads the page binding ${name} without naming it in needs`);
-      return accessor.value;
+      if(!readable.has(name))throw Error(`Workbench host: ${source} reads the page binding ${name} without naming it in needs`);
+      return accessors.get(name).value;
     },
     set(_target,name,value){
       if(!writable.has(name))throw Error(`Workbench host: ${source} assigns the page binding ${String(name)} without naming it in writes`);
@@ -58,14 +63,24 @@ function pageView(source,needs,writes,bind){
   });
 }
 
+// A group or member named like something every object inherits (constructor,
+// toString, __proto__) would be read from, or written to, Object.prototype.
+const inherited=name=>name in Object.prototype;
+
 function checkModule(source,module){
   const fail=reason=>{throw Error(`Workbench host: ${source} ${reason}`);};
   if(typeof module?.group!=='string'||!SEGMENT.test(module.group))fail('must export group, the host group it adds to');
+  if(inherited(module.group))fail(`names its group ${module.group}, which every object already has; choose another name`);
   if(typeof module.install!=='function')fail('must export install(page)');
   if(!Array.isArray(module.needs))fail('must export needs, the page bindings it reads');
   if(module.writes!==undefined&&!Array.isArray(module.writes))fail('exports writes, which must be a list of page bindings');
   if(!module.members||typeof module.members!=='object'||!Object.keys(module.members).length)fail('must export members, one declaration per member it adds');
-  for(const path of Object.keys(module.members))if(!path.split('.').every(part=>SEGMENT.test(part)))fail(`declares ${JSON.stringify(path)}, which is not a member path`);
+  for(const path of Object.keys(module.members)){
+    const parts=path.split('.');
+    if(!parts.every(part=>SEGMENT.test(part)))fail(`declares ${JSON.stringify(path)}, which is not a member path`);
+    const taken=parts.find(inherited);
+    if(taken)fail(`declares ${JSON.stringify(path)}, but ${taken} is a name which every object already has; choose another name`);
+  }
 }
 
 /**
@@ -86,7 +101,8 @@ export function composeWorkbenchHost({contributions,bind}){
       checkMember(full,declaration);
       if(owners.has(full))throw Error(`Workbench host: ${full} is provided by both ${owners.get(full)} and ${source}`);
       if(namespaces.has(full))throw Error(`Workbench host: ${source} provides ${full} as a member, but ${namespaces.get(full)} adds members under it`);
-      let target=host[group]??={},from=provided,prefix=group;
+      if(!Object.hasOwn(host,group))host[group]={};
+      let target=host[group],from=provided,prefix=group;
       for(const part of parts.slice(0,-1)){
         prefix+=`.${part}`;
         if(owners.has(prefix))throw Error(`Workbench host: ${source} adds members under ${prefix}, which ${owners.get(prefix)} provides as a member`);

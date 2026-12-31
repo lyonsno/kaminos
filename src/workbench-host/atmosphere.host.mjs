@@ -2,7 +2,9 @@
 import {live} from './contract.mjs';
 
 export const group='atmosphere';
-export const needs=['workbenchViewerReady','ownerVolumeReady','scene','camera','renderer','volumePrototype','groundPlane'];
+export const needs=['workbenchViewerReady','ownerVolumeReady','scene','camera','renderer','volumePrototype','groundPlane','sceneAshAtmosphereSettings'];
+// The ash settings are one `let` object that the page saves with the scene and replaces whole on
+// restore; the atmosphere replaces it the same way, so it is named in writes as well as needs.
 export const writes=['sceneAshAtmosphereSettings'];
 export const members={
   open:live('returns the ash atmosphere, which holds the live scene, camera and renderer and owns GPU resources'),

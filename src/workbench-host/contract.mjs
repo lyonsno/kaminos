@@ -20,6 +20,14 @@
 // (a callback in its result, a Three object among its arguments) says so with
 // `pageOnly`, so the plain-data part can be told from the part that cannot
 // cross to a worker.
+//
+// This is a first classification, made from the shape of each member's
+// interface as the page provides it today. It is not what a worker editor has
+// agreed to implement, and nothing reads the declarations yet beyond checking
+// that each says what its kind owes. In particular a member declared able to
+// cross may return its value synchronously, which a worker editor could only
+// answer asynchronously or from a copy it keeps; how such reads are served is
+// not decided here.
 
 const text=value=>typeof value==='string'&&value.trim().length>0;
 
@@ -43,5 +51,5 @@ export function checkMember(path,declaration){
   return declaration;
 }
 
-/** True when a worker editor could offer the member as declared. */
+/** True when nothing in the member's present shape is page-only. Not a promise that a worker editor offers it. */
 export const crossesToWorker=declaration=>declaration.pageOnly===false;

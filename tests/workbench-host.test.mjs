@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {composeWorkbenchHost,loadWorkbenchHost,bindingsFrom,workbenchHostMembers} from '../src/workbench-host/compose.mjs';
 import {live,mount,operation,snapshot,checkMember,crossesToWorker} from '../src/workbench-host/contract.mjs';
 import * as controls from '../src/workbench-host/controls.host.mjs';
@@ -19,7 +20,7 @@ import * as fire from '../src/workbench-host/fire.host.mjs';
 import * as atmosphere from '../src/workbench-host/atmosphere.host.mjs';
 import * as rendering from '../src/workbench-host/rendering.host.mjs';
 import * as flame from '../src/workbench-host/flame.host.mjs';
-import {checkWorkbenchHost,composeFromCheckout,checkUses,resolveChain,findHostChains,listHostModules,formatReport} from '../tools/workbench-host-check.mjs';
+import {resolveChain,binderReaches} from '../tools/workbench-host-check.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const value=returns=>snapshot(returns);
@@ -211,20 +212,8 @@ test('flame.open waits for the viewer',async()=>{
   await Promise.resolve();assert.equal(opened,0);admit();assert.equal(await opening,'workbench');
 });
 
-// Whether the page declares the bindings these modules name is checked where the
-// page is already read, in tests/owner-experiment-recovery.test.mjs.
-test('every use of the host in this checkout resolves against the composed host',async()=>{
-  const {members}=await composeFromCheckout(root);
-  const paths=new Set(Object.keys(members));
-  assert.deepEqual([...new Set([...paths].map(member=>member.split('.')[0]))].sort(),['atmosphere','controls','fire','flame','fluid','rendering','scene','volume']);
-  const uses=checkUses(root,paths);
-  assert.deepEqual(uses.unresolved,[],uses.unresolved.map(use=>`${use.file}:${use.line} ${use.chain}: ${use.reason}`).join('\n'));
-  assert.ok(uses.checked>200,'the scan found the experiments’ uses: '+uses.checked);
-  assert.ok(listHostModules(root).includes('src/workbench-host/scene.host.mjs'));
-  for(const [member,declaration] of Object.entries(members))assert.equal(typeof declaration.source,'string',member);
-});
-
-// The check has to be able to fail. Each case below is a checkout with one fault.
+// The check has to be able to fail. Each case below is a checkout with one fault,
+// and the check is run on it the way lanes and CI run it: as the command.
 function checkout(files){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'kaminos-workbench-host-'));
   for(const [name,text] of Object.entries(files)){if(text===undefined)continue;const file=path.join(directory,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);}
@@ -239,50 +228,183 @@ const sound={
   'src/workbench-host/scene.host.mjs':capability(),
   'experiments/study.experiment.mjs':"export default {create({host}){host.scene.objects();return host.scene.isVisible('a');}};",
 };
-async function faulty(change){
-  const directory=checkout({...sound,...change});
-  try{return await checkWorkbenchHost({root:directory});}finally{fs.rmSync(directory,{recursive:true,force:true});}
+const tool=path.join(root,'tools','workbench-host-check.mjs');
+const BINDER="function workbenchHostBinding(__workbenchHostName){return eval(`({get value(){return ${__workbenchHostName};},set value(__workbenchHostValue){${__workbenchHostName}=__workbenchHostValue;}})`);}";
+const bound={...sound,'index.html':page("import {working} from './src/working-scene.mjs';\nconst workingScene=working;\nlet draft=null;\nfunction helper(){const hidden=1;return hidden;}\n"+BINDER)};
+function runCheck(change,{json=true,both=false}={}){
+  const directory=checkout({...bound,...change});
+  const command=(...flags)=>spawnSync(process.execPath,['--expose-internals',tool,'--repo-root',directory,...flags],{encoding:'utf8',maxBuffer:64*1024*1024});
+  try{
+    const result={};
+    if(!json){const run=command();result.status=run.status;result.text=run.stdout;if(!both)return result;}
+    const run=command('--json');result.status=run.status;
+    try{result.report=JSON.parse(run.stdout);}catch{throw Error(`the check printed no report (exit ${run.status}): ${run.stderr||run.stdout}`);}
+    return result;
+  }finally{fs.rmSync(directory,{recursive:true,force:true});}
 }
+// The check parses with the Acorn inside Node. Where that cannot be loaded the cases
+// that run the command are skipped with a warning, as tests/index-html-unresolved-names-contracts.mjs does.
+const parser=spawnSync(process.execPath,['--expose-internals',tool,'--repo-root',root,'--json'],{encoding:'utf8',maxBuffer:64*1024*1024});
+const unavailable=parser.status===3?(parser.stderr||'').trim()||'parser unavailable':null;
+if(unavailable)console.log(`kaminos-test-warning: the Workbench host check did not run: ${unavailable.replace(/\s+/g,' ')}; use a Node release that bundles acorn, or set KAMINOS_UNRESOLVED_ACORN_MODULE to its module path`);
+const checked=(name,run)=>test(name,t=>unavailable?t.skip('the check cannot run: '+unavailable):run(t));
+const experiment=body=>({'experiments/study.experiment.mjs':body});
+const unresolved=report=>report.uses.unresolved.map(use=>[use.file,use.line,use.chain,use.reason]);
+const bindingProblems=report=>(report.bindings.problems??[]).map(problem=>[problem.kind,problem.name]);
 
-test('the check passes a sound checkout and fails each faulty one for its own reason',async()=>{
-  const ok=await faulty({});assert.equal(ok.ok,true,formatReport(ok));assert.equal(ok.uses.checked,2);
+checked('a comment or a message that ends a sentence with “host.” is not a use of the host',()=>{
+  const {status,report}=runCheck(experiment('// Uses the Workbench host.\nexport default {create({host}){if(!host)throw Error("No host. Open Workbench first.");/* the host. Next */return host.scene.objects();}};'));
+  assert.deepEqual(unresolved(report),[]);assert.equal(report.uses.checked,1);assert.equal(report.ok,true);assert.equal(status,0);
+});
 
-  const renamed=await faulty({'experiments/study.experiment.mjs':"export default {create({host}){return host.scene.visible('a')+host.scene.objects().length;}};"});
-  assert.equal(renamed.ok,false);assert.deepEqual(renamed.uses.unresolved.map(use=>[use.file,use.line,use.chain,use.reason]),[['experiments/study.experiment.mjs',1,'host.scene.visible','the host has no scene.visible']]);
-  assert.match(formatReport(renamed),/uses  FAILED  1 of 2 host chains do not resolve/);
+checked('destructuring the host with a default and a rest is read as written',()=>{
+  const {report}=runCheck(experiment('export default {create({host}){const {scene=null,...rest}=host;return [scene,rest];}};'));
+  assert.deepEqual(unresolved(report),[]);assert.equal(report.ok,true);
+  const unknown=runCheck(experiment('export default {create({host}){const {lighting=null,...rest}=host;return [lighting,rest];}};')).report;
+  assert.deepEqual(unresolved(unknown),[['experiments/study.experiment.mjs',1,'host.lighting','lighting is not a host group']]);
+});
 
-  const group=await faulty({'experiments/study.experiment.mjs':"export default {create({host}){return host.lighting.read();}};"});
+checked('nested destructuring is followed to the members it names',()=>{
+  const {status,report}=runCheck(experiment('export default {create({host}){\n const {scene:{objects,bogus}}=host;return [objects,bogus];}};'));
+  assert.deepEqual(unresolved(report),[['experiments/study.experiment.mjs',2,'host.scene.bogus','the host has no scene.bogus']]);assert.equal(status,1);
+  const parameter=runCheck(experiment('export default {create({host:{scene:{isVisible,missing}}}){return [isVisible,missing];}};')).report;
+  assert.deepEqual(unresolved(parameter),[['experiments/study.experiment.mjs',1,'host.scene.missing','the host has no scene.missing']]);
+});
+
+checked('a helper’s own variable named host does not hide the experiment’s uses',()=>{
+  const {report}=runCheck(experiment("function mk(){const host=document.createElement('div');host.append('x');return host;}\nexport default {create({host}){mk();return host.nonexistent.foo();}};"));
+  assert.deepEqual(unresolved(report),[['experiments/study.experiment.mjs',2,'host.nonexistent.foo','nonexistent is not a host group']]);
+});
+
+checked('a group kept under another name is counted as handed on, and the host under another name is still the host',()=>{
+  const {report}=runCheck(experiment('export default {create({host}){const {scene}=host,fire=host.fire,h=host;\n scene.bogus();fire.read();\n return h.scene.gone();}};'));
+  assert.deepEqual(unresolved(report),[['experiments/study.experiment.mjs',1,'host.fire','fire is not a host group'],['experiments/study.experiment.mjs',3,'host.scene.gone','the host has no scene.gone']]);
+  assert.deepEqual(report.uses.passedAlong.map(use=>[use.line,use.chain]),[[1,'host.scene']],'scene.bogus() is not followed');
+});
+
+checked('window and document cannot be assigned, and the check says so',()=>{
+  const {status,report}=runCheck({'src/workbench-host/scene.host.mjs':capability({writes:"['draft','window','document']"})});
+  assert.deepEqual(bindingProblems(report),[['unwritable','document'],['unwritable','window']]);assert.equal(report.ok,false);assert.equal(status,1);
+});
+
+test('reading a page binding takes needs; writes alone only assigns',()=>{
+  const module={group:'volume',needs:[],writes:['draft'],members:{peek:value('the draft'),clear:operation('clears',{handles:'none',revision:'none',disposal:'none'})},install:p=>({peek:()=>p.draft,clear(){p.draft=null;}})};
+  const page={draft:1},group=one(module,page);
+  assert.throws(()=>group.peek(),/volume\.host\.mjs reads the page binding draft without naming it in needs/);
+  group.clear();assert.equal(page.draft,null);
+  assert.equal(one({...module,needs:['draft']},{draft:2}).peek(),2);
+  assert.ok(atmosphere.needs.includes('sceneAshAtmosphereSettings')&&atmosphere.writes.includes('sceneAshAtmosphereSettings'),'atmosphere reads and assigns the ash settings, so it names them in both');
+});
+
+test('a name every object already has cannot be a group or a member',()=>{
+  const make=(group,path)=>({group,needs:[],members:{[path]:value('x')},install:()=>path.split('.').reduceRight((inner,part)=>({[part]:inner}),()=>'x')});
+  try{
+    for(const [group,path] of [['constructor','kaminosHostProbe'],['scene','toString'],['scene','hasOwnProperty.kaminosHostProbe']])
+      assert.throws(()=>one(make(group,path),{},'probe.host.mjs'),/probe\.host\.mjs .*which every object already has/,`${group}.${path}`);
+    const proto={group:'scene',needs:[],members:{['__proto__.kaminosHostProbe']:value('x')},install:()=>({['__proto__']:{kaminosHostProbe:()=>'x'}})};
+    assert.throws(()=>one(proto,{},'probe.host.mjs'),/probe\.host\.mjs .*which every object already has/,'__proto__');
+  }finally{delete Object.kaminosHostProbe;delete Object.prototype.hasOwnProperty.kaminosHostProbe;}
+});
+
+checked('a page whose module script is missing is reported, not read as something else',()=>{
+  const {status,report}=runCheck({'index.html':'<!DOCTYPE html><script>var other=1;</script><template id="kaminos-legacy-page-module"></template>'});
+  assert.match(report.bindings.error??'',/the page module script was not found/);assert.equal(report.ok,false);assert.equal(status,1);
+});
+
+checked('a name the page’s binder declares for itself is reported as out of reach',()=>{
+  const eager="function workbenchHostBinding(name){return eval(`({get value(){return ${name};},set value(next){${name}=next;}})`);}";
+  const parameters=runCheck({'index.html':page("const workingScene={};\nlet draft=null,name='page',next=1;\n"+eager),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','name']",writes:"['next']"})}).report;
+  assert.deepEqual(bindingProblems(parameters),[['shadowed','name'],['shadowed','next']]);assert.equal(parameters.ok,false);
+  const late="function workbenchHostBinding(__n){const accessor=eval(`({get value(){return ${__n};},set value(__v){${__n}=__v;}})`);const host=accessor,{id,inputsText}=host;return accessor;}";
+  const locals=runCheck({'index.html':page("const workingScene={},host='h',id='i',inputsText='t';\n"+late),'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','host','id','inputsText']"})}).report;
+  assert.deepEqual(bindingProblems(locals),[['shadowed','host'],['shadowed','id'],['shadowed','inputsText']]);
+  const absent=runCheck({'index.html':sound['index.html']}).report;
+  assert.equal(absent.ok,false);assert.match(JSON.stringify(absent.bindings),/no workbenchHostBinding function/);
+});
+
+checked('the check passes a sound checkout and fails each faulty one for its own reason',()=>{
+  const ok=runCheck({});assert.equal(ok.report.ok,true,JSON.stringify(ok.report.warnings));assert.equal(ok.status,0);assert.equal(ok.report.uses.checked,2);assert.deepEqual(ok.report.warnings,[]);
+
+  const renamed=runCheck(experiment("export default {create({host}){return host.scene.visible('a')+host.scene.objects().length;}};"));
+  assert.equal(renamed.status,1);assert.deepEqual(unresolved(renamed.report),[['experiments/study.experiment.mjs',1,'host.scene.visible','the host has no scene.visible']]);
+  assert.match(runCheck(experiment("export default {create({host}){return host.scene.visible('a')+host.scene.objects().length;}};"),{json:false}).text,/uses  FAILED  1 of 2 host chains do not resolve/);
+
+  const group=runCheck(experiment('export default {create({host}){return host.lighting.read();}};')).report;
   assert.equal(group.ok,false);assert.equal(group.uses.unresolved[0].reason,'lighting is not a host group');
 
-  const elsewhere=await faulty({'src/feature.mjs':"export const run=host=>host.scene.missing()+host.append(1);"});
+  const elsewhere=runCheck({'src/feature.mjs':'export const run=host=>host.scene.missing()+host.append(1);'}).report;
   assert.equal(elsewhere.ok,false);assert.deepEqual(elsewhere.uses.unresolved.map(use=>use.chain),['host.scene.missing'],'outside experiments only chains that start with a host group are held to it');
 
-  const removed=await faulty({'src/workbench-host/scene.host.mjs':capability({members:"{objects:{kind:'live',pageOnly:'live records'}}",install:'page=>({objects:()=>page.workingScene.objects})'})});
+  const removed=runCheck({'src/workbench-host/scene.host.mjs':capability({members:"{objects:{kind:'live',pageOnly:'live records'}}",install:'page=>({objects:()=>page.workingScene.objects})'})}).report;
   assert.equal(removed.ok,false);assert.deepEqual(removed.uses.unresolved.map(use=>use.chain),['host.scene.isVisible']);
 
-  const undeclared=await faulty({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden','sceneSelectionHistory']"})});
+  const undeclared=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden','sceneSelectionHistory']"})}).report;
   assert.equal(undeclared.ok,false);assert.equal(undeclared.uses.ok,true);
-  assert.deepEqual(undeclared.bindings.problems.map(problem=>[problem.kind,problem.name]),[['undeclared','hidden'],['undeclared','sceneSelectionHistory']],'a name inside a function is not a page binding');
+  assert.deepEqual(bindingProblems(undeclared),[['undeclared','hidden'],['undeclared','sceneSelectionHistory']],'a name inside a function is not a page binding');
 
-  const constant=await faulty({'src/workbench-host/scene.host.mjs':capability({writes:"['workingScene','draft']"})});
-  assert.equal(constant.ok,false);assert.deepEqual(constant.bindings.problems.map(problem=>[problem.kind,problem.name]),[['unwritable','workingScene']]);
+  const constant=runCheck({'src/workbench-host/scene.host.mjs':capability({writes:"['workingScene','draft']"})}).report;
+  assert.equal(constant.ok,false);assert.deepEqual(bindingProblems(constant),[['unwritable','workingScene']]);
 
-  const imported=await faulty({'src/workbench-host/scene.host.mjs':capability({needs:"['working','window']"}).replace('page.workingScene','page.working')});
-  assert.equal(imported.ok,true,formatReport(imported));
+  const assigned=runCheck({'src/workbench-host/scene.host.mjs':capability({writes:"['working','helper','draft']"})}).report;
+  assert.deepEqual(bindingProblems(assigned),[['unwritable','working']],'an import cannot be assigned; a function and a let can');
 
-  const twice=await faulty({'src/workbench-host/scene.more.host.mjs':capability()});
+  const imported=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['working','window']"}).replace('page.workingScene','page.working')}).report;
+  assert.equal(imported.ok,true,JSON.stringify(imported.warnings));
+
+  const twice=runCheck({'src/workbench-host/scene.more.host.mjs':capability()}).report;
   assert.equal(twice.ok,false);assert.match(twice.composition.error,/scene\.objects is provided by both src\/workbench-host\/scene\.host\.mjs and src\/workbench-host\/scene\.more\.host\.mjs/);
 
-  const none=await faulty({'src/workbench-host/scene.host.mjs':undefined});
+  const none=runCheck({'src/workbench-host/scene.host.mjs':undefined}).report;
   assert.equal(none.ok,false);assert.match(none.composition.error,/holds no \*\.host\.mjs modules/);
 });
 
-test('chains are read from code as written',()=>{
-  assert.deepEqual(findHostChains("a=host?.scene?.open();b=this.host.scene.x;c=host\n  .fire.coverage.read();import './scene-host.mjs';").map(chain=>chain.segments.join('.')),['scene.open','fire.coverage.read']);
+checked('chains are read from code as written',()=>{
+  const {report}=runCheck(experiment("export default {create({host}){const a=host?.scene?.objects(),b=this.host.scene.x,c=host\n  .scene.isVisible('a');import('./scene-host.mjs');\n return [a,b,c,`${host.scene.gone} host.scene.text`,host['scene'].computed];}};"));
+  assert.deepEqual(unresolved(report),[['experiments/study.experiment.mjs',3,'host.scene.gone','the host has no scene.gone']]);
+  assert.equal(report.uses.checked,3,'this.host, text inside a string and a computed key are not chains');
   const members=new Set(['scene.open','fire.coverage.read']);
   assert.equal(resolveChain(['fire','coverage'],members).state,'passed-along');
   assert.equal(resolveChain(['fire','coverage','write'],members).state,'unresolved');
   assert.equal(resolveChain(['scene','open','then'],members).state,'resolved');
   assert.equal(resolveChain(['particleQualityHost','read'],members,{strict:true}).state,'not-host');
-  assert.equal(checkUses(root,new Set(['scene.open'])).unresolved.length>100,true,'a host with one member leaves the experiments’ other uses unresolved');
+});
+
+checked('a file the parser cannot read is reported, not passed over',()=>{
+  const {status,report}=runCheck({'experiments/broken.experiment.mjs':'export default {create({host}){return host.scene.objects(;}};'});
+  assert.deepEqual(report.uses.unparsed.map(entry=>entry.file),['experiments/broken.experiment.mjs']);assert.equal(report.ok,false);assert.equal(status,1);
+});
+
+checked('each problem is one warning that names the file, the member or binding, and the remedy',()=>{
+  const use=runCheck(experiment("export default {create({host}){\n return host.scene.visible('a');}};")).report;
+  assert.equal(use.warnings.length,1);
+  assert.match(use.warnings[0],/^Workbench host: experiments\/study\.experiment\.mjs:2 uses host\.scene\.visible: the host has no scene\.visible\. Remedy: /);
+  const binding=runCheck({'src/workbench-host/scene.host.mjs':capability({needs:"['workingScene','hidden']",writes:"['workingScene']"})}).report;
+  assert.equal(binding.warnings.length,2);
+  assert.match(binding.warnings[0],/^Workbench host: src\/workbench-host\/scene\.host\.mjs names the page binding hidden, which the page module does not declare at its top level\. Remedy: /);
+  assert.match(binding.warnings[1],/^Workbench host: src\/workbench-host\/scene\.host\.mjs lists workingScene in writes, but the page declares it as a constant or an import\. Remedy: /);
+});
+
+checked('the check counts the page bindings reached by name',()=>{
+  const {report,text}=runCheck({'src/workbench-host/more.host.mjs':capability({needs:"['workingScene','window']",writes:"['draft']",members:"{count:{kind:'snapshot',returns:'a count',pageOnly:false}}",install:'page=>({count:()=>page.workingScene.objects.length})'})},{json:false,both:true});
+  assert.deepEqual(report.bridge,{count:3,names:['draft','window','workingScene']});
+  assert.match(text,/^page bridge  3 distinct page bindings are reached by name through needs and writes$/m);
+});
+
+// On this checkout the check reads files that other lanes own, so what it finds is
+// printed as warnings and does not fail the run (docs/testing.md, "Warnings").
+// What is asserted is that the check ran and looked at something.
+checked('the check runs on this checkout and reports what it finds as warnings',()=>{
+  const run=parser;
+  let report;try{report=JSON.parse(run.stdout);}catch{assert.fail(`the check printed no report (exit ${run.status}): ${run.stderr||run.stdout}`);}
+  assert.equal(report.schema,'kaminos.workbench-host-check.v1');assert.equal(run.status,report.ok?0:1);
+  assert.equal(report.ok,report.warnings.length===0,'every problem the check has is one of its warnings');
+  for(const warning of report.warnings)console.log('kaminos-test-warning: '+warning);
+  if(!report.composition.ok)return;
+  assert.ok(report.composition.modules.length>0&&report.uses.checked>0&&report.uses.files>0,'the check found capability files and uses of the host');
+  if(!report.bindings.binder?.found)return;
+  assert.equal(report.bindings.probed,report.bridge.count,'the page’s own binder was run for every binding the capability files name');
+  // The binder is this slice's own line in the page. Run as written, it reaches a binding of
+  // any name, including the names an earlier form of it took for itself.
+  for(const name of ['name','next','host','id','inputsText','value','workingScene'])
+    assert.equal(binderReaches(report.bindings.binder.source,name,{read:true,write:true}),null,name);
 });

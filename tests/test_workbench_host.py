@@ -1,9 +1,13 @@
 # kaminos-test: python
 """The server lists Workbench host capability modules from the directory itself."""
 import importlib.util
+import io
+import json
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'server/workbench_host.py'
@@ -59,6 +63,45 @@ class HostDiscoveryTests(unittest.TestCase):
         modules = discover(ROOT)
         for group in ('atmosphere', 'controls', 'fire', 'flame', 'fluid', 'rendering', 'scene', 'volume'):
             self.assertIn(f'/src/workbench-host/{group}.host.mjs', modules)
+
+
+class HostRouteTests(unittest.TestCase):
+    """GET /api/workbench-host through the server's own request handler."""
+
+    def get(self, root):
+        sys.path.insert(0, str(ROOT))
+        import serve
+        handler = serve.KaminosHandler.__new__(serve.KaminosHandler)
+        handler.path = '/api/workbench-host'
+        handler.command, handler.request_version, handler.requestline = 'GET', 'HTTP/1.1', 'GET /api/workbench-host HTTP/1.1'
+        handler.client_address = ('127.0.0.1', 50000)
+        handler.headers = {}
+        handler.wfile = io.BytesIO()
+        handler.log_message = lambda *args: None
+        with mock.patch.object(serve, 'ROOT', pathlib.Path(root)):
+            handler.do_GET()
+        head, _, body = handler.wfile.getvalue().partition(b'\r\n\r\n')
+        return int(head.split()[1]), body
+
+    def test_the_route_answers_with_this_checkouts_capability_files(self):
+        status, body = self.get(ROOT)
+        self.assertEqual(status, 200)
+        modules = json.loads(body)['modules']
+        self.assertEqual(modules, discover(ROOT))
+        self.assertIn('/src/workbench-host/scene.host.mjs', modules)
+
+    def test_the_route_answers_500_when_there_is_nothing_to_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status, body = self.get(directory)
+            self.assertEqual(status, 500)
+            self.assertIn(b'workbench-host', body)
+            host = pathlib.Path(directory) / 'src' / 'workbench-host'
+            host.mkdir(parents=True)
+            status, body = self.get(directory)
+            self.assertEqual(status, 500)
+            (host / 'paint.host.mjs').write_text('export const group = "paint"')
+            status, body = self.get(directory)
+            self.assertEqual((status, json.loads(body)), (200, {'modules': ['/src/workbench-host/paint.host.mjs']}))
 
 
 if __name__ == '__main__':

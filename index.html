@@ -13240,12 +13240,14 @@ function installSharedWorkbench() {
   window.kaminosWorkbenchSetInvestigation=sharedWorkbench.setInvestigation;
   sharedWorkbench.setTool(window.__kaminosActiveTab());sharedWorkbench.setActive(authoringWorkspace.state().mode==='workbench');
 }
+// Capability files in src/workbench-host/ reach page bindings by name through this one function.
+// It stays at the top level of the module, and its own names are spelled so that no page binding can match them.
+function workbenchHostBinding(__workbenchHostName){return eval(`({get value(){return ${__workbenchHostName};},set value(__workbenchHostValue){${__workbenchHostName}=__workbenchHostValue;}})`);}
 async function installOwnerWorkbenchEntry() {
   if(ownerExperimentEntry)return;
   sceneOwnerControls??=createSceneOwnerControls({document,viewport:document.getElementById('viewport'),inspector:document.getElementById('transform-inspector'),selected:selectedPlacementEntry,onContext:value=>sharedWorkbench?.setOwnerControlsActive(value)});
   // The host is composed from src/workbench-host/*.host.mjs. Add a capability by adding a file there.
-  // Each file names the page bindings it needs; this hands it a live accessor for each one.
-  const host=await loadWorkbenchHost({bind:name=>eval(`({get value(){return ${name};},set value(next){${name}=next;}})`)});
+  const host=await loadWorkbenchHost({bind:workbenchHostBinding});
   ownerExperimentEntry=await installOwnerExperimentEntry({document,root:document.getElementById('experiment-owner-slot'),host,
     discover:async()=>{const response=await fetch('/api/workbench-experiments',{cache:'no-store'});if(!response.ok)throw Error('Experiment discovery HTTP '+response.status);return (await response.json()).experiments;},
     onChange:({id,inputs})=>history.replaceState(history.state,'',writeOwnerExperimentAddress(location.href,{id,inputs})),

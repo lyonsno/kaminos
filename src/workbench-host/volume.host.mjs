@@ -3,6 +3,8 @@ import {live} from './contract.mjs';
 
 export const group='volume';
 export const needs=['ownerVolumeReady','volumePrototype','THREE','writeAuthoredFlameEmitterPose','flameEmitterPose','refreshFlameDomainPreview','volumePrimitivesInFlameDomain'];
+// The flame domain's translation, follow flag and draft are `let` variables that the page's own
+// domain editing replaces whole, so following an object has to replace them the same way.
 export const writes=['flameDomainTranslation','flameDomainFollowSource','flameDomainDraft'];
 export const members={
   ready:live('a promise for the volume runtime'),

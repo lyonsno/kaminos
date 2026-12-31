@@ -174,20 +174,35 @@ may add members to a group another file already provides (`scene`, `controls`,
 `fire` and so on); two files providing the same member is refused when the page
 composes the host.
 
+A capability file is an ordinary module. It imports what it uses from `src/`.
+Much of what the present capabilities use still lives in `index.html` and
+cannot be imported, so a file may also name page bindings and reach them
+through `page`:
+
 ```js
 // src/workbench-host/scene-camera.host.mjs
 import {live} from './contract.mjs';
 
 export const group='scene';
-export const needs=['camera'];
+export const needs=['camera'];   // the camera is still created in the page
 export const members={camera:live('returns the live Three camera')};
 export function install(page){return {camera:()=>page.camera};}
 ```
 
-- `needs` names the page bindings the file reads and `writes` the ones it
-  assigns. `page.<name>` is the live page binding, read at the moment of use; a
-  name the file did not list throws. A binding has to be declared at the top
-  level of the page's module to be named.
+- Naming page bindings is a bridge to code that has not left the page yet, not
+  the way capabilities are meant to get their dependencies. Use `needs` only
+  for what cannot be imported. When a region of the page becomes a module, the
+  capabilities that named its bindings import from it instead and drop those
+  names, so the bridge shrinks as the page does. The check below prints how
+  many distinct page bindings are reached this way.
+- `needs` names every page binding the file reads. `page.<name>` is the live
+  binding, read at the moment of use; reading a name that is not in `needs`
+  throws. A binding has to be declared at the top level of the page's module
+  to be named.
+- `writes` names the page bindings the file assigns, and is the exception: it
+  replaces a page variable from outside the page. A file that needs it says
+  why in a comment beside the list. A binding the file both reads and assigns
+  is named in both lists.
 - `members` declares each member the file provides, keyed by its path under the
   group (`'materials.create'`). The kinds are in
   `src/workbench-host/contract.mjs`: `mount` and `live` members are page-only
@@ -197,14 +212,25 @@ export function install(page){return {camera:()=>page.camera};}
 - `install(page)` returns the members. It runs once, when the Workbench entry is
   installed.
 
+The declarations are a first classification by the shape of each member's
+interface. They are not what a worker editor has agreed to implement, and
+nothing reads them yet beyond checking that each says what its kind owes. A
+member declared able to cross may still return its value synchronously, which
+a worker editor could only answer asynchronously or from a copy it keeps; how
+such reads are served is undecided. The worker editor at `?scene_worker=1`
+builds its own smaller host in `src/scene-worker-page-entry.mjs`.
+
 `node tools/workbench-host-check.mjs --repo-root "$PWD"` composes the host from
-the checkout and fails when a capability file names a page binding the page does
-not declare or cannot assign, when two files provide one member, or when an
-experiment, a `src/` module or a test fixture uses a `host` member that nothing
-provides. `tests/workbench-host.test.mjs` and
-`tests/owner-experiment-recovery.test.mjs` run the same checks. The worker
-editor at `?scene_worker=1` builds its own smaller host in
-`src/scene-worker-page-entry.mjs`.
+the checkout and reports, with exit status 1, a capability file that names a
+page binding the page does not declare, cannot assign or cannot reach through
+its `workbenchHostBinding` function; two files that provide one member; and an
+experiment, a `src/` module or a test fixture that uses a `host` member nothing
+provides. It reads consumers as parsed code: a group kept under another name
+(`const {scene}=host`) is counted as handed on and its later uses are not
+followed. `tests/workbench-host.test.mjs` runs the command on this checkout and
+prints each finding as a warning, which does not fail the test run (see
+[Warnings](testing.md#warnings)); it asserts the command's behaviour on small
+checkouts that each hold one fault.
 
 ## Application API
 
