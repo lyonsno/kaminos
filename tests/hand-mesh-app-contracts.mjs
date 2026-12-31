@@ -29,6 +29,15 @@ async function Route(options) {
 }
 const input = { source: { frame: 1 }, width: 640, height: 480 };
 {
+  const dev = device(), app = await createHandMeshApp({ device: dev, Route }), model = app.route;
+  dev.queue.onSubmittedWorkDone = () => undefined;
+  await assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  assert.equal(model.released, false); assert.equal(app.session.snapshot().status, 'active');
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy();
+  assert.equal(model.released, true); assert.equal(dev.destroyed, 0);
+}
+{
   const dev = device(), app = await createHandMeshApp({ device: dev, Route });
   const model = app.route;
   assert.equal(app.faces, model.faces); assert.equal(app.identity, model.identity);
@@ -95,7 +104,12 @@ const input = { source: { frame: 1 }, width: 640, height: 480 };
   const dev = device(), gate = deferred(), entered = deferred();
   const app = await createHandMeshApp({ device: dev, load: false, Route: async options => { entered.resolve(); await gate.promise; return Route(options); } });
   const running = app.infer(input), rejection = assert.rejects(running, { name: 'AbortError' }); await entered.promise;
-  app.stop(); await rejection; const closing = app.destroy(); gate.resolve(); await closing;
+  app.stop(); await rejection;
+  dev.queue.onSubmittedWorkDone = () => undefined;
+  const held = assert.rejects(app.destroy(), { gpuRouteHeld: true }); gate.resolve(); await held;
+  assert.equal(producers.at(-1).released, false);
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy(); assert.equal(producers.at(-1).released, true);
   assert.equal(app.session.snapshot().status, 'closed'); assert.equal(dev.destroyed, 0);
 }
 console.log('Hand application ownership, repeated use, latest input after admission, queued cancellation and teardown passed');

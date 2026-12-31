@@ -56,11 +56,12 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     throw error;
   }
 
-  const host = { session, foreground, routeId, assertOpen,
-    getError: () => fatal, onFatal: error => { fatal = error; } };
+  let heldRunner;
+  const host = { session, foreground, routeId, assertOpen, getError: () => fatal };
   // Loading precedes generation admission. Its dispatch owns a separate run
   // with the same settlement rules, but no cooperative model schedule.
   const warmup = createWebGpuApplicationRunner({ ...host, label: 'Klein warmup',
+    onFatal: error => { fatal = error; heldRunner = warmup; },
     phase: 'loading', runtimeLabel: 'klein-warmup', prepare: async () => {},
     execute: ({ work }) => { assertOpen(); return work(); } });
   const runWarmup = work => warmup.run({ cooperative: false, work });
@@ -84,6 +85,7 @@ export async function createKleinApp({ device, session, foreground, gpu = global
   }
 
   runner = createWebGpuApplicationRunner({ ...host,
+    onFatal: error => { fatal = error; heldRunner = runner; },
     label: 'Klein generation', phase: 'generating', runtimeLabel: 'klein-app',
     scheduling: { maxInFlight: 2, ...scheduling },
     prepare: () => loadWeights(),
@@ -105,15 +107,17 @@ export async function createKleinApp({ device, session, foreground, gpu = global
     closing = (async () => {
       // The original operation retains its own failure; destruction waits for it to retire.
       await Promise.allSettled([runner.pending, loading]);
-      if (fatal?.gpuRouteHeld) throw fatal;
-      const errors = [];
-      try { await pipeline?.destroy(); pipeline = null; loaded = false; } catch (e) { errors.push(e); }
-      if (ownsForeground) { try { await foreground.dispose(); } catch (e) { errors.push(e); } }
-      if (ownsSession) { try { session.close(); } catch (e) { errors.push(e); } }
-      device.removeEventListener?.('uncapturederror', onGpuError);
-      if (ownsDevice) device.destroy();
-      if (errors.length) throw new AggregateError(errors, 'Klein app destruction failed');
-    })();
+      // Ordinary pipeline destruction already fences its own resources. A held
+      // warmup or generation must first recover its particular foreground run.
+      await heldRunner?.retire();
+      try {
+        await pipeline?.destroy(); pipeline = null; loaded = false;
+        if (ownsForeground) await foreground.dispose();
+        if (ownsSession) session.close();
+        device.removeEventListener?.('uncapturederror', onGpuError);
+        if (ownsDevice) device.destroy();
+      } catch (error) { throw new AggregateError([error], 'Klein app destruction failed'); }
+    })().catch(error => { closing = null; throw error; });
     return closing;
   }
   const app = Object.freeze({ device, session, foreground, routeId, get pipeline() { return pipeline; },
@@ -121,8 +125,13 @@ export async function createKleinApp({ device, session, foreground, gpu = global
   if (load) {
     try { await loadWeights(); }
     catch (error) {
-      if (error?.gpuRouteHeld) throw error;
-      try { await destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Klein setup and cleanup failed'); }
+      // The eager factory cannot return the app on failure. Keep cleanup
+      // reachable without giving the caller a way to use a failed producer.
+      if (error?.gpuRouteHeld) throw Object.assign(error, { retryCleanup: destroy });
+      try { await destroy(); } catch (cleanup) {
+        throw Object.assign(new AggregateError([error, cleanup], 'Klein setup and cleanup failed'),
+          { gpuRouteHeld: cleanup.gpuRouteHeld, retryCleanup: destroy });
+      }
       throw error;
     }
   }

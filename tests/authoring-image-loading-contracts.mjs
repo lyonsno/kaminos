@@ -89,22 +89,91 @@ for(const mode of ['throw','reject','missing'])test(`public Klein retains an unf
  assert.equal(klein.pipeline.retired,false);
 });
 
-test('public Klein recovers a failed submission fence without losing the error or poisoning the next generation',async t=>{
+for(const [first,discard] of [['throw','throw'],['reject','throw'],['reject','missing']])
+test(`public Klein recovers before the next generation: ${first}, discard ${discard}`,async t=>{
  const h=await fixture(t),klein=await publicKlein(h);
  await klein.load();
  const primary=Error('scheduler fence failed'),cleanup=Error('discard fence failed');
- const failures=[primary,cleanup];
+ let attempts=0;
  h.app.queue.onSubmittedWorkDone=()=>{
-  if(failures.length)throw failures.shift();
+  if(++attempts===1){if(first==='throw')throw primary;return Promise.reject(primary);}
+  if(attempts===2){if(discard==='throw')throw cleanup;return undefined;}
   return Promise.resolve();
  };
  const error=await klein.generate(request).catch(e=>e);
- assert.deepEqual(error.errors,[primary,cleanup]);
+ assert.equal(attempts,3);
+ assert.ok(error instanceof AggregateError,'both execution and discard must be reported');
+ assert.equal(error.errors[0],primary);
+ if(discard==='missing')assert.match(error.errors[1].message,/Promise/);
+ else assert.equal(error.errors[1],cleanup);
  assert.ok(!error.gpuRouteHeld);
  assert.deepEqual(h.app.unsettledRuns(),[]);
  assert.deepEqual(h.session.snapshot().routes,[]);
+ const before=h.submissions.length;
  assert.equal((await klein.generate(request)).rgba[0],1);
+ assert.equal(h.submissions.length,before+1);
  await klein.destroy();
+});
+
+test('public Klein preserves distinct submission, discard and host rejections exactly once',async t=>{
+ const h=await fixture(t),klein=await publicKlein(h);
+ await klein.load();
+ const failures=['submit','discard','host'].map(name=>Error(name));
+ let attempts=0;
+ h.app.queue.onSubmittedWorkDone=()=>Promise.reject(failures[attempts++]);
+ const error=await klein.generate(request).catch(e=>e);
+ assert.equal(error.gpuRouteHeld,true);
+ assert.equal(attempts,3);
+ const causes=error.errors.flatMap(e=>e.errors??[e]);
+ assert.equal(causes.length,failures.length);
+ failures.forEach((failure,i)=>assert.equal(causes[i],failure));
+ assert.equal(h.app.unsettledRuns().length,1);
+ h.app.queue.onSubmittedWorkDone=async()=>{};
+ await klein.destroy();
+ assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.deepEqual(h.session.snapshot().routes,[]);
+ assert.equal(h.session.snapshot().status,'active');
+});
+
+for(const stage of ['eager warmup','lazy warmup','lazy generation'])
+test(`private Klein retries real cleanup after held ${stage}`,async()=>{
+ const eager=stage==='eager warmup',listeners=new Set(),failure=Error('host fence failed');
+ let pipeline,app,failing=false,waits=0,destroyed=0;
+ const device={features:new Set(['shader-f16']),lost:new Promise(()=>{}),destroy(){destroyed++;},
+  addEventListener(_name,fn){listeners.add(fn);},removeEventListener(_name,fn){listeners.delete(fn);},
+  createCommandEncoder:()=>({finish:()=>({})}),queue:{submit(){},async onSubmittedWorkDone(){
+   waits++;if(failing)throw failure;
+  }}};
+ const gpu={requestAdapter:async()=>({features:device.features,limits:{},requestDevice:async()=>device})};
+ class Producer extends WarmupProducer{
+  constructor(device){super(device,deferred());pipeline=this;}
+  afterDispatch(){failing=true;}
+ }
+ async function run(){
+  app=await createKleinApp({gpu,load:eager,Pipeline:Producer});
+  if(stage==='lazy generation'){
+   pipeline.afterDispatch=null;await app.load();
+   pipeline.afterDispatch=()=>{failing=true;};
+   return app.generate(request);
+  }
+  return app.load();
+ }
+ const held=await run().catch(e=>e);
+ assert.equal(held.gpuRouteHeld,true);
+ const destroy=eager?held.retryCleanup:app.destroy;
+ assert.equal(typeof destroy,'function');
+ const before=waits;
+ await assert.rejects(destroy(),{gpuRouteHeld:true});
+ assert.ok(waits>before,'a failed close must attempt a fresh fence');
+ assert.equal(pipeline.retired,false);assert.equal(destroyed,0);assert.equal(listeners.size,1);
+ if(app)assert.equal(app.session.snapshot().status,'active');
+ failing=false;
+ const retry=destroy();assert.equal(destroy(),retry);await retry;await destroy();
+ assert.equal(pipeline.retired,true);assert.equal(destroyed,1);assert.equal(listeners.size,0);
+ if(app){
+  assert.equal(app.session.snapshot().status,'closed');
+  assert.equal(app.foreground.snapshot().disposed,true);
+ }
 });
 
 test('public Klein warmup holds the same borrowed host and pipeline as authoring on settlement failure',async t=>{
@@ -135,24 +204,48 @@ for(const result of [undefined,{then:false}])test(`authoring rejects a non-Promi
  assert.equal(h.app.unsettledRuns().length,1);
 });
 
-for(const mode of ['fence','missing','malformed','unregister'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
+for(const mode of ['fence','throw','missing','malformed','unregister'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
  const h=await fixture(t);
- let checkDraws;
+ let checkDraws,releases=0,blocked=true;
  const session={...h.session,unregisterRoute(id){
-  if(mode==='unregister'&&id===materials.routeId)throw Error('model unregister failed');
+  if(blocked&&mode==='unregister'&&id===materials.routeId)throw Error('model unregister failed');
   return h.session.unregisterRoute(id);
  }};
- const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){},run(){
+ const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){releases++;},run(){
   h.app.queue.submit(['model']);
   checkDraws=pendingDraw(h.app);
   if(mode==='fence')h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
+  if(mode==='throw')h.app.queue.onSubmittedWorkDone=()=>{throw Error('fence threw');};
   if(mode==='missing')h.app.queue.onSubmittedWorkDone=()=>undefined;
   if(mode==='malformed')h.app.queue.onSubmittedWorkDone=()=>({then:1});
   return {};
  }})});
- await assert.rejects(materials.infer({}),{gpuRouteHeld:true});
+ const held=await materials.infer({}).catch(e=>e);
+ assert.equal(held.gpuRouteHeld,true);
  await checkDraws();
- assert.ok(h.session.snapshot().routes.some(route=>route.routeId===materials.routeId));
+ const routes=()=>h.session.snapshot().routes.map(route=>route.routeId);
+ assert.ok(routes().includes(materials.routeId));
+ const failed=await materials.destroy().catch(e=>e);
+ assert.equal(releases,0);
+ assert.equal(failed.gpuRouteHeld,true);
+ assert.ok(failed.errors.includes(held),'the initiating hold is preserved');
+ assert.ok(routes().includes(`${materials.routeId}:weights`));
+ assert.ok(routes().includes(materials.routeId));
+ assert.equal(h.app.unsettledRuns().length,1);
+ blocked=false;
+ const fence=deferred();h.app.queue.onSubmittedWorkDone=()=>fence.promise;
+ const retry=materials.destroy();assert.equal(materials.destroy(),retry);
+ await tick();assert.equal(releases,0);
+ fence.resolve();await retry;await materials.destroy();
+ assert.equal(releases,1);
+ assert.deepEqual(routes(),[]);assert.deepEqual(h.app.unsettledRuns(),[]);
+ assert.equal(h.session.snapshot().status,'active');
+ assert.equal(h.app.foreground.snapshot().disposed,false);
+ if(mode==='missing'){
+  const next=await publicKlein(h);
+  assert.equal((await next.generate(request)).rgba[0],1);
+  await next.destroy();
+ }
 });
 
 test('SuperMat execution error survives a later admission unregister failure even when the model fence succeeds',async t=>{

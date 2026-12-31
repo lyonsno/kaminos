@@ -39,6 +39,28 @@ const {createU2NetApp}=await import('../models/u2net/u2net-app.js');
  assert.equal(app.device,dev);await app.destroy();assert.equal(dev.destroyed,1,'owned device retires');
 }
 const pkg={graph,weights:new Float32Array()};
+{
+  const dev=device(),app=await createU2NetApp({device:dev,load:false,loadPackage:async()=>pkg});
+  let held;
+  const load=app.load(({phase})=>{
+    if(phase!=='loaded')return;
+    dev.queue.onSubmittedWorkDone=()=>undefined;
+    held=assert.rejects(app.destroy(),{gpuRouteHeld:true});
+  });
+  await assert.rejects(load,{name:'AbortError'});await held;
+  assert.ok(dev.buffers.length>0&&dev.buffers.every(b=>b.destroyed===0));
+  dev.queue.onSubmittedWorkDone=tick;await app.destroy();
+  assert.ok(dev.buffers.every(b=>b.destroyed===1));
+}
+{
+  const dev=device(),app=await createU2NetApp({device:dev,loadPackage:async()=>pkg});
+  dev.queue.onSubmittedWorkDone=async()=>{throw Error('retirement failed');};
+  await assert.rejects(app.destroy(),{gpuRouteHeld:true});
+  assert.ok(dev.buffers.length>0&&dev.buffers.every(b=>b.destroyed===0));
+  assert.equal(app.session.snapshot().routes.length,1);
+  dev.queue.onSubmittedWorkDone=tick;await app.destroy();
+  assert.ok(dev.buffers.every(b=>b.destroyed===1));assert.equal(dev.destroyed,0);
+}
 const pixels=new Uint8Array(4*3*3).fill(128),image={pixels,width:4,height:3};
 async function frame(f,id){assert.equal((await f.request({requestId:id,run:c=>c.submit([id])}).completion).status,'completed');}
 {

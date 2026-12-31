@@ -582,6 +582,20 @@ export function createWebGpuForegroundService(input = {}) {
       return run.finishing;
     }
 
+    // Only a deliberate quarantine whose final draw drained can be recovered.
+    // The holder must still finish through its host wrapper after a fresh fence.
+    async function quarantine(failure) {
+      try { await seal(failure); }
+      catch (error) {
+        if (error !== failure) throw error;
+        return () => {
+          if (current !== run) throw new Error('foreground run is no longer held');
+          run.finishing = Promise.resolve(interlock.finish());
+          current = null;
+        };
+      }
+    }
+
     const foregroundOpportunities = Object.freeze({
       schema: WEBGPU_FOREGROUND_OPPORTUNITY_SCHEMA,
       request(requestInput) {
@@ -596,7 +610,7 @@ export function createWebGpuForegroundService(input = {}) {
     // Reservation occurs before awaiting idle work: newly arriving frames join
     // the new run instead of prolonging startup indefinitely.
     return idleTail.then(() => Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
-      finish: () => seal(), [quarantineForegroundRun]: seal }));
+      finish: () => seal(), [quarantineForegroundRun]: quarantine }));
   }
 
   function snapshot() {

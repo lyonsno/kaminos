@@ -85,7 +85,7 @@ async function download(url, onBytes, onResponse) {
 // foreground service (its own or an app-wide one) carries UniMate's identity for the run.
 export async function createUniMateGenerator({ device, session, beginRun, routeId = `${UNIMATE_ROUTE_ID}:${crypto.randomUUID()}`, weightsBase, t5Base, bundleBase = null, skeletonData = null,
   onStatus = () => {}, onBytes = () => {} }) {
-  let fatalError = null, destroyed = false, destruction = null, changingSkeleton = null;
+  let fatalError = null, destroyed = false, changingSkeleton = null;
   const assertOpen = () => {
     if (destroyed) throw new Error('UniMate generator is destroyed');
     if (fatalError) throw fatalError;
@@ -265,16 +265,14 @@ export async function createUniMateGenerator({ device, session, beginRun, routeI
   }
 
   function destroy() {
-    if (destruction) return destruction;
-    destroyed = true;
-    runner.stop('UniMate generator destroyed');
-    destruction = (async () => {
-      await Promise.allSettled([runner.pending, changingSkeleton]);
+    if (!destroyed) {
+      destroyed = true;
+      runner.stop('UniMate generator destroyed');
+    }
+    return runner.retire(changingSkeleton, () => {
       // The device/session/renderer are borrowed. Only model allocations are released.
-      await device.queue.onSubmittedWorkDone();
-      den.destroy(); t5?.destroy(); t5 = null;
-    })();
-    return destruction;
+      t5?.destroy(); t5 = null; den.destroy();
+    });
   }
 
   Object.assign(g, { generate, togglePause, stop, destroy, useSkeleton, useSkeletonData, encodeText, hasTextEncoder: () => Boolean(t5),
