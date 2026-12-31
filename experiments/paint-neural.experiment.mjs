@@ -25,7 +25,7 @@ export default {id,title,async create({host,inputs={},record,updateInputs}){
   const [fit,{blue},pair,pass]=await Promise.all([json('held-spray-fit.json'),json('spray-study-fits.json'),
     json('paint-networks.json'),form(34,'cure')]);
   if(!await registered(fit)||blue.colors.join()!=='bcc5c9,d7ad71,173a81'||pair.seed!==34||
-     !['saved-spray-at-0.78','crossed-peels'].includes(pair.trainingScope)||pair.schema!=='kaminos.blue-networks.v2'||pair.loop!==fit.loopSHA)throw Error('Blue specimen and fitted materials differ');
+     !['saved-spray-at-0.78','crossed-peels'].includes(pair.trainingScope)||pair.schema!=='kaminos.blue-networks.v3'||pair.loop!==fit.loopSHA)throw Error('Blue specimen and fitted materials differ');
   const panel=bluePanel(pass.specimens[1],{strokes:fit.strokes,...inputs});
   const display=blueLive(panel,pair,blue);
   // A submitted sample belongs to the exposure and shape that produced it.

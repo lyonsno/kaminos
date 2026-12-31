@@ -51,15 +51,16 @@ export function bluePanel(sheet,inputs={}){
     snapshot:()=>({...state,strokes:structuredClone(strokes)})};
 }
 
+export const sheetChannels=8*8;
 // Average the posed, scored surface in the material chart. A small square,
-// a larger one, a transverse strip and the lip each give the receiver
+// a larger one, a transverse strip, the lip and four quadrants each give the receiver
 // relative XYZ, mean normal, enamel opacity and exposed steel fraction.
 // Integral images make this linear in the number of vertices per edit.
-// Eight RGBA planes stack vertically, with no padding or seam wrapping.
+// Sixteen RGBA planes stack vertically, with no padding or seam wrapping.
 export function sheetField(top){
   const {nx,nz,pigmentLength}=recipe;
   const {position,normal,coatBalance,steelBalance}=top.attributes;
-  const pitch=nx+1,plane=nx*nz,field=new Float32Array(plane*32);
+  const pitch=nx+1,plane=nx*nz,field=new Float32Array(plane*sheetChannels);
   const integral=new Float64Array(pitch*(nz+1)*8);
   for(let z=0,k=0;z<nz;z++)for(let x=0;x<nx;x++,k++){
     const i=8*((z+1)*pitch+x+1);
@@ -84,6 +85,12 @@ export function sheetField(top){
     window(k,1,x-16,x+17,z-12,z+13);
     window(k,2,0,nx,z-7,z+8);
     window(k,3,nx-24,nx,z-5,z+6);
+    // Include diagonal returns, which can be several mm away in both axes.
+    // The shared row and column keep every window nonempty at the boundary.
+    window(k,4,0,x+1,0,z+1);
+    window(k,5,x,nx,0,z+1);
+    window(k,6,0,x+1,z,nz);
+    window(k,7,x,nx,z,nz);
   }
   return field;
 }
@@ -92,7 +99,7 @@ export function sheetField(top){
 export function atAddress(field,u,v){
   const {nx,nz}=recipe,x=Math.max(0,Math.min(1,u))*(nx-1),z=Math.max(0,Math.min(1,v))*(nz-1);
   const i=Math.min(nx-2,Math.floor(x)),j=Math.min(nz-2,Math.floor(z)),a=x-i,b=z-j;
-  return Array.from({length:32},(_,c)=>{
+  return Array.from({length:sheetChannels},(_,c)=>{
     const k=((c>>2)*nx*nz+j*nx+i)*4+(c%4);
     return (1-b)*((1-a)*field[k]+a*field[k+4])+b*((1-a)*field[k+nx*4]+a*field[k+nx*4+4]);
   });

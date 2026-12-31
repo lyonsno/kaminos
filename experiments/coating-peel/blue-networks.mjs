@@ -1,3 +1,4 @@
+import {sheetChannels} from './blue-panel.mjs';
 import {directTerms} from './spray-fit-material.mjs';
 
 // Store four neurons in a vector. The decoder uses the learned atlas and
@@ -39,7 +40,7 @@ export function networkBody(net,size){
 // together. A mode change is a uniform update, including during a pull.
 export function blueShader(pair,compact,materials){
   const physical=directTerms(materials);
-  const field=Array.from({length:8},(_,i)=>'remote'+i);
+  const field=Array.from({length:sheetChannels/4},(_,i)=>'remote'+i);
   if(!Array.isArray(compact)||compact.length!==28||!compact.every(row=>row.length===3&&row.every(Number.isFinite)))
     throw Error('Invalid compact fit');
   const choose='return 0.035*sinh(max(vec3<f32>(0.),select(residualRGB+encoded,wholeRGB,controls.w>0.5)));';
@@ -87,7 +88,7 @@ export function blueShader(pair,compact,materials){
       ${choose}
     }
     ${field.map((x,i)=>'let x'+(9+i)+'='+x+';').join('\n')}
-    ${networkBody(pair.deformation,68)}
+    ${networkBody(pair.deformation,36+sheetChannels)}
     ${choose}
   }`;
 }

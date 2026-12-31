@@ -10,7 +10,7 @@ root = Path(sys.argv[1])
 panels = json.loads((root / "panels.json").read_text())
 rows = root / "samples.jsonl"
 data = np.array([json.loads(line) for line in rows.open()], dtype=np.float32)
-assert data.shape[1] == 64 and np.isfinite(data).all()
+assert data.shape[1] == 96 and np.isfinite(data).all()
 cases = panels["counts"]
 assert sum(c["rows"] for c in cases) == len(data)
 assert all(c["rows"] == (data[:, 0] == i).sum() > 0 for i, c in enumerate(cases))
@@ -25,12 +25,12 @@ else:
         assert {(c["load"], c["peak"]) for c in cases if c["cut"] == cut} == {
             (0, 0), (.68, .68), (.78, .78), (.92, .92), (.78, 1), (.55, .87)}
 training = np.flatnonzero(~np.isin(data[:, 0], held))
-x, field, rgb = data[:, 1:29], data[:, 29:61], data[:, 61:]
+x, field, rgb = data[:, 1:29], data[:, 29:93], data[:, 93:]
 baseline = x[:, 24:27] * 5
 target = np.arcsinh(rgb / .035)
 y = np.hstack([target, target - baseline])
-networks = dict(schema="kaminos.blue-networks.v2", seed=panels["seed"], loop=panels["loop"],
-                trainingScope=scope, dataset=hashlib.sha256(rows.read_bytes()).hexdigest(), trainCount=len(training),
+networks = dict(schema="kaminos.blue-networks.v3", seed=panels["seed"], loop=panels["loop"],
+                trainingScope=scope, atlasDropout=0.5, atlasRate=0.25, dataset=hashlib.sha256(rows.read_bytes()).hexdigest(), trainCount=len(training),
                 held=[dict(**cases[i], count=cases[i]["bands"][0]["start"] if cases[i].get("bands") else cases[i]["rows"]) for i in held])
 
 
@@ -66,7 +66,7 @@ def train(name, deformation):
     w1 = rng.normal(0, .19, (36, 48))
     w2 = rng.normal(0, .19, (48, 48))
     w3 = rng.normal(0, .13, (48, 6))
-    w = [np.pad(w1, ((0, 32 if deformation else 0), (0, 0))), w2, w3]
+    w = [np.pad(w1, ((0, 64 if deformation else 0), (0, 0))), w2, w3]
     b = [np.zeros(n) for n in [48, 48, 6]]
     grids = [np.zeros((width*height, 4)) for width, height in sizes]
     params = [p.astype(np.float32) for p in w+b+grids]
@@ -86,12 +86,17 @@ def train(name, deformation):
     def loss():
         return float(np.abs(forward(inputs(training))[2]-y[training]).mean())
 
+    mask_stream = np.random.default_rng(443)
     start, step = loss(), 0
     for epoch in range(52):
         order = rng.permutation(training)
         for i in range(0, len(order), 512):
             ids = order[i:i+512]
             a = inputs(ids)
+            # Keep the local and pose signals useful even for sparsely sampled
+            # texels. Drop both grids together, with the same mask in both fits.
+            mask = 2.0 * mask_stream.integers(0, 2, (len(ids), 1)).astype(np.float32)
+            a[:, 28:36] *= mask
             h, j, pred = forward(a)
             delta = pred - y[ids]
             e = delta / np.sqrt(.04 + delta*delta) / len(ids)
@@ -100,7 +105,7 @@ def train(name, deformation):
             grads = [a.T @ g, h.T @ f, j.T @ e, g.sum(0), f.sum(0), e.sum(0)]
             # Reverse bilinear lookup. Accumulate contributions even when many
             # samples share a texel, including coincident samples under two lights.
-            spatial = g @ w[0][28:36].T
+            spatial = (g @ w[0][28:36].T) * mask
             for level, (grid, (index, weights)) in enumerate(zip(grids, lookup)):
                 grad = np.zeros_like(grid)
                 diff = spatial[:, 4*level:4*level+4]
@@ -108,12 +113,13 @@ def train(name, deformation):
                 grads.append(grad)
             step += 1
             lr = (.003 if epoch < 38 else .00065) * (1-.999**step)**.5 / (1-.9**step)
-            for p, ma, va, grad in zip(params, m, v, grads):
+            for k, (p, ma, va, grad) in enumerate(zip(params, m, v, grads)):
                 ma *= .9
                 ma += .1 * grad
                 va *= .999
                 va += .001 * grad * grad
-                p -= lr * ma / (np.sqrt(va) + 1e-8)
+                rate = networks["atlasRate"] if k >= len(w) + len(b) else 1.0
+                p -= rate * lr * ma / (np.sqrt(va) + 1e-8)
     end = loss()
     assert end < start and all(np.isfinite(p).all() for p in params)
     print(name, start, end, flush=True)

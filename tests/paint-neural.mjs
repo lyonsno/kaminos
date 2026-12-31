@@ -48,7 +48,7 @@ test('the fold reaches a flat receiver as extra information only in the second f
  const pair=JSON.parse((await import('node:fs')).readFileSync(url));
  for(const mode of ['local','deformation']){
   const net=pair[mode];
-  assert.equal(net.weights[0].length,mode==='local'?36:68);
+  assert.equal(net.weights[0].length,mode==='local'?36:100);
   assert.equal(net.bias[2].length,6);
   assert.ok(net.lossEnd<net.lossStart);
   assert.ok(net.weights.flat(2).every(Number.isFinite));
@@ -99,7 +99,7 @@ test('Compact matches the earlier enamel shader on scoring boundaries and return
      inputs:[[-1,-1,0,1],[-1,1,1,1],[.5,3,2,1],[1.,3,2,-1]],
      body:`let n=vec3<f32>(0.,arg3,0.); let v=vec3<f32>(0.,1.,1.);let g=vec3<f32>(0.,1.,0.);
        let f=vec3<f32>(arg0,arg1,-1.);
-       let ours=bluePaint(n,v,g,vec4<f32>(18.,42.,0.,0.),f,vec2<f32>(0.),${Array(10).fill('vec4<f32>(0.)').join(',')});
+       let ours=bluePaint(n,v,g,vec4<f32>(18.,42.,0.,0.),f,vec2<f32>(0.),${Array(18).fill('vec4<f32>(0.)').join(',')});
        let compact=sprayFit(n,v,vec2<f32>(18.,42.),arg2,arg0,g);
        return abs(ours-compact);`});
    for(const row of delta)for(const v of row)assert.ok(v<.00001,String(row));
@@ -117,7 +117,7 @@ test('a distant score changes the material and orientation field seen by an unch
  p.score({depth:135,points:[[5.4,2.4],[6.3,2.7]]});
  coupon.refresh();
  const changed=input();
- assert.equal(changed.length,32);
+ assert.equal(changed.length,64);
  assert.deepEqual(local,sample(p.sheet,[.8,2.6]));
  assert.deepEqual(changed.slice(0,8),before.slice(0,8));
  assert.notDeepEqual(changed.slice(27,30),before.slice(27,30));
@@ -128,10 +128,11 @@ test('a distant score changes the material and orientation field seen by an unch
 test('both learned responses train two spatial grids and only one sees the remote surface',async()=>{
  const {readFileSync}=await import('node:fs');
  const pair=JSON.parse(readFileSync(new URL('../experiments/coating-peel/paint-networks.json',import.meta.url)));
- assert.equal(pair.schema,'kaminos.blue-networks.v2');
+ assert.equal(pair.atlasDropout,.5,'keep sparse spatial textures from memorizing the samples');
+ assert.equal(pair.schema,'kaminos.blue-networks.v3');
  for(const key of ['local','deformation']){
   const fit=pair[key];
-  assert.equal(fit.weights[0].length,key==='local'?36:68);
+  assert.equal(fit.weights[0].length,key==='local'?36:100);
   assert.equal(fit.grids.length,2);
   for(const {width,height,data} of fit.grids){
    assert.equal(data.length,width*height*4);
@@ -163,4 +164,42 @@ test('the complete Paint stroke round trips without being sent in the HTTP reque
  assert.equal(url.searchParams.has('experiment_inputs'),false);
  assert.equal(readOwnerExperimentAddress(url).id,input.id);
  assert.deepEqual(JSON.parse(readOwnerExperimentAddress(url).inputsText),input.inputs);
+});
+
+test('a cut on the oblique return reaches the hairline receivers on both unloaded peels',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const fit=JSON.parse(readFileSync(new URL('../experiments/coating-peel/held-spray-fit.json',import.meta.url)));
+ const {sheetField,atAddress}=await import('../experiments/coating-peel/blue-panel.mjs');
+ const {makeCoupon}=await import('../experiments/coating-peel/spray-display.mjs');
+ const {width,length}=await import('../experiments/coating-peel/spray-cure.mjs');
+ const p=await panel();
+ for(const peak of [.89,.95]){
+  p.configure({load:.78,peak});
+  p.cuts(fit.strokes);
+  const coupon=makeCoupon(p.sheet,{lights:null},p.history());
+  const before=sheetField(coupon.top.geometry);
+  p.score({depth:135,points:[[4.4,2.9],[5.3,3.2]]});
+  coupon.refresh();
+  const after=sheetField(coupon.top.geometry);
+  for(const [x,z] of [[1.8,1.2],[1.6,.77],[1.94,1.61]]){
+   const a=atAddress(before,x/width,z/length),b=atAddress(after,x/width,z/length);
+   assert.notDeepEqual(b,a,'the reflected steel is invisible to this patch at peak '+peak);
+   assert.deepEqual(b.slice(0,32),a.slice(0,32));
+   assert.ok(b[63]>a[63]);
+  }
+ }
+});
+
+test('running the label generator through a worktree alias enters the command and rejects an existing output',async t=>{
+ const {mkdtempSync,symlinkSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {spawnSync}=await import('node:child_process');
+ const temp=mkdtempSync(join(tmpdir(),'paint-labels-'));
+ t.after(()=>rmSync(temp,{recursive:true,force:true}));
+ const alias=join(temp,'labels.mjs');
+ symlinkSync(new URL('../tools/blue-labels.mjs',import.meta.url),alias);
+ const r=spawnSync(process.execPath,[alias,temp],{encoding:'utf8'});
+ assert.equal(r.status,1,'the generator silently exited without generating any labels');
+ assert.match(r.stderr,/EEXIST/);
 });

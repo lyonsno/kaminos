@@ -8,7 +8,7 @@ import {withKaminosGpu} from './shader-herder.mjs';
 import {SurfaceTeacher} from '../surface-teacher.mjs';
 import {sprayTrainingQuery} from './spray-training.mjs';
 import {deposit,cure,width,length} from '../experiments/coating-peel/spray-cure.mjs';
-import {bluePanel,sheetField,atAddress} from '../experiments/coating-peel/blue-panel.mjs';
+import {bluePanel,sheetField,sheetChannels,atAddress} from '../experiments/coating-peel/blue-panel.mjs';
 import {referenceSource} from '../experiments/coating-peel/spray-reference.mjs';
 import {rays as lipRays,profile,radius} from '../experiments/coating-peel/strip-return.mjs';
 import {stripLights,makeCoupon} from '../experiments/coating-peel/spray-display.mjs';
@@ -50,7 +50,7 @@ export function basis(q,lights){
  return x;
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await generate(process.argv[2]);
+if(process.argv[1]&&fs.existsSync(process.argv[1])&&import.meta.url===pathToFileURL(fs.realpathSync(process.argv[1])).href)await generate(process.argv[2]);
 async function generate(out){
 fs.mkdirSync(out);
 const write=(file,data)=>fs.writeFileSync(path.join(out,file),JSON.stringify(data));
@@ -127,7 +127,7 @@ await withKaminosGpu(async({device})=>{
      const x=[...q.n,...q.g,...view,...light,...[0,1,2].map(m=>+(m===q.layer)),q.t,2*u-1,2*v-1,
        ...basis(q,lights).slice(1),...directRGB.map(x=>log(x)/5),dot(view,light)];
      const bend=atAddress(field,u,v);
-     assert.equal(x.length,28);assert.ok([...x,...bend,...rgb].every(Number.isFinite));
+     assert.equal(bend.length,sheetChannels);assert.equal(x.length,28);assert.ok([...x,...bend,...rgb].every(Number.isFinite));
      rows.push([index,...x,...bend,...rgb]);count.rows++;count.layers[q.layer]++;
     }
     if(band)count.bands.push({angles,start:count.rows-rows.length,length:profile.length,radius});

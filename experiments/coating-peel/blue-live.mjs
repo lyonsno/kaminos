@@ -2,7 +2,7 @@ import * as T from '../../lib/three.webgpu.js';
 import {makeCoupon,materials} from './spray-display.mjs';
 import {recipe} from './spray-cure.mjs';
 import {referenceSource} from './spray-reference.mjs';
-import {sheetField} from './blue-panel.mjs';
+import {sheetField,sheetChannels} from './blue-panel.mjs';
 import {blueShader} from './blue-networks.mjs';
 
 function disposeCoupon(coupon){
@@ -45,10 +45,10 @@ export function blueLive(panel,pair,blue){
     t.update([...data,...other.data]);
     return t.sample(TSL.step(1.5,settings.z));
   });
-  const field=atlas(recipe.nx,recipe.nz,8);
+  const field=atlas(recipe.nx,recipe.nz,sheetChannels/4);
   material.colorNode=TSL.wgslFn(blueShader(pair,blue.residual,finishes))(
     normal,TSL.cameraPosition.sub(world),facet,settings,TSL.attribute('film','vec3'),TSL.uv(),
-    ...features,...Array.from({length:8},(_,i)=>field.sample(i)));
+    ...features,...Array.from({length:sheetChannels/4},(_,i)=>field.sample(i)));
   const geometry=new T.BufferGeometry();
   let coupon,pose,history,revision=-1,root;
   // Keep picking and rasterization on a single indexed coupon. The material
