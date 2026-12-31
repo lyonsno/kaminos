@@ -5,6 +5,7 @@ import {withKaminosGpu} from '../tools/shader-herder.mjs';
 import {basaltSeed,basaltAreaTargets} from '../earth-gpu/basalt-seed.mjs';
 import {bakeJunctionFront} from '../earth-gpu/junction-front.mjs';
 import {frontSurface} from '../earth-gpu/junction-section.mjs';
+import {undercutCoast} from '../earth-gpu/coastal-undercut.mjs';
 import experiment from '../experiments/grist-basalt-front.experiment.mjs';
 import {weatherCoast} from '../earth-gpu/coastal-wear.mjs';
 
@@ -78,6 +79,24 @@ test('the undercut breaks through one end of wall 24 and the next crest erodes o
   assert.deepEqual(piece.positions,flake.positions);
   assert.deepEqual(stone(flying,8),stone(source,8));
   assert.equal(after.fragments.find(f=>f.piece===flake.piece).inFlight,false);
+  const part=broken.fragments.find(f=>f.id===4);
+  assert.ok(Math.hypot(...part.offset)>.04,'whole crest must show the separation');
+  assert.ok(part.mass>0&&Math.abs(part.mass-part.volume)<1e-6);
+  assert.ok(part.center.every((v,k)=>v>=Math.min(...part.positions.filter((_,i)=>i%3===k))&&v<=Math.max(...part.positions.filter((_,i)=>i%3===k))));
+  assert.ok(part.inertia[0]>0&&part.inertia[4]>0&&part.inertia[8]>0);
+  assert.ok(Math.hypot(...part.impulse)>0&&Math.abs(Math.hypot(...part.orientation)-1)<1e-5);
+  assert.notDeepEqual(part.orientation,piece.orientation);
+  assert.deepEqual(developed.fragments.find(f=>f.piece===part.piece).positions,part.positions);
+  assert.ok(band(developed,4,21).some(p=>p.recession>0),'the stump must keep wearing after the lip breaks');
+  assert.ok(volume(stone(developed,4))<volume(stone(broken,4))-1e-5);
+  closed(stone(developed,4));
+  assert.ok(band(before,4,21).some(p=>p.foot>0&&p.foot<p.notch),'erosion reaches multiple depths');
+  // The secondary loss must come from loading the rear bank.
+  const rearBreak=await run(20);
+  const second=rearBreak.fragments.find(f=>f.id===8&&f.wave===20);
+  assert.ok(second?.inFlight);
+  closed(second.positions);closed(stone(rearBreak,8));
+  assert.deepEqual(band(after,8,24).flatMap((s,i)=>s.flux?[i]:[]),[0,1,2]);
   const held={...source,shoreRims:source.shoreRims.slice()};
   for(let j=source.columns[34];j<source.columns[34]+source.columns[35];j++){
    if(held.shoreRims[j*16+3]===4)held.shoreRims[j*16+3]=-1;
@@ -86,6 +105,14 @@ test('the undercut breaks through one end of wall 24 and the next crest erodes o
   assert.deepEqual(stone(control,4),stone(after,4));
   assert.deepEqual(stone(control,8),stone(source,8));
   assert.deepEqual((await run(when)).positions,broken.positions);
+  // Project the same exchange highlight onto the replacement cap.
+  const highlight={closed:[4,8],opened:[],wall:24};
+  const marked=frontSurface(basaltSeed,history,{undercut:true,highlight});
+  const exposed=await run(when+1,marked);
+  const offset=exposed.columns[32]*9;
+  const cap=exposed.colors.subarray(offset,9*(exposed.columns[32]+exposed.columns[33]));
+  assert.ok(cap.some((r,i)=>i%3===0&&Math.abs(r-.75*1.13)<1e-5&&Math.abs(cap[i+1]-.23*1.13)<1e-5),
+   'the exposed cap has lost the warm exchange color');
  });
 });
 
@@ -102,14 +129,44 @@ test('Workbench shows the detached stone, replays the opening and can switch bac
    assert.equal(flight.coast.model,'undercut');
    assert.ok(flight.coast.fragments.some(f=>f.id===4&&f.inFlight));
    const inAir=position(),setup=saved;
+   const loose=tile.children.find(child=>child.userData.body?.id===4);
+   assert.ok(loose?.visible&&loose.geometry.attributes.position.count>0);
+   const {center,offset}=loose.userData.body;
+   assert.deepEqual(loose.position.toArray(),center.map((v,k)=>v+offset[k]));
    assert.equal(setup.undercut,true);
    await scene.operations.configure({storm:12.5});
-   assert.ok(position().length<inAir.length);
+   assert.deepEqual(position(),inAir,'a moving chip must have its own mesh');
+   const body=tile.children.find(child=>child.userData.body?.id===4);
+   assert.ok(body&&!body.visible&&body.userData.body.mass>0,'preserve the exported fragment');
    await scene.operations.configure({storm:0});
    await scene.operations.configure({storm:setup.storm});
    assert.deepEqual(position(),inAir);
-   await scene.operations.configure({undercut:false});
+   const reverse=await scene.operations.configure({bearing:90});
+   assert.notDeepEqual(reverse.coast.chippedColumns,flight.coast.chippedColumns);
+   assert.notDeepEqual(reverse.coast.fragments,flight.coast.fragments);
+   await scene.operations.configure({bearing:270,undercut:false});
    assert.deepEqual(position(),old);
+   const reopened=await experiment.create({host,inputs:JSON.parse(JSON.stringify(setup)),record(){},updateInputs(){}});
+   try{
+    assert.deepEqual(reopened.read().coast.fragments,flight.coast.fragments);
+    assert.deepEqual(position(),inAir);
+   }finally{await reopened.dispose();}
   }finally{await scene.dispose();}
+ });
+});
+
+test('reject invalid forcing and incomplete shelter data before GPU upload',async()=>{
+ await withKaminosGpu(async({device})=>{
+  const history=await bakeJunctionFront(device,basaltSeed,{steps:280,sidePreference:.45,targetAreas:basaltAreaTargets(basaltSeed,.55)});
+  const rock=frontSurface(basaltSeed,history,{undercut:true});
+  const settings={undercut:true,storm:1,bearing:270,spacing:1};
+  for(const field of ['shoreRims','shoreWalls','collars']){
+   await assert.rejects(weatherCoast(device,{...rock,[field]:rock[field].slice(1)},settings),/rim/);
+  }
+  for(const invalid of [{storm:-1},{bearing:NaN},{spacing:0}]){
+   await assert.rejects(undercutCoast(device,rock,{...settings,...invalid}),/forcing/);
+  }
+  const cycle=rock.belts.slice();cycle[1]={...cycle[1],next:1};
+  await assert.rejects(weatherCoast(device,{...rock,belts:cycle},settings),/rim/);
  });
 });

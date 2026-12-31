@@ -83,7 +83,7 @@ export function frontSurface(seed,history,{section=64,terraced=true,identities=f
    if(undercut){
     // All rim stations, including the two sides of a corner, use one chart.
     outgoing.set(a,j);incoming.set(b,j);
-    belts.push({id,a,b,center:[cap.c[0],y,cap.c[1]],outer:vertex(cap,a,y,.032),depth,tint});
+    belts.push({id,a,b,center:[cap.c[0],y,cap.c[1]],outer:vertex(cap,a,y,.032),depth,tint:trace(cap,wall)});
    }
    shoreWalls.push(dz/length,-dx/length,y-levelY(top[neighbor]),length);
   }
