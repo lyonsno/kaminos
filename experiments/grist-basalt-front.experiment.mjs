@@ -8,14 +8,15 @@ import {mountSwellHandle,swellEdits} from './coastal-swell.mjs';
 export {swellProjection,swellEdits} from './coastal-swell.mjs';
 
 const sourceRevision='314934c5746046c46562faba197d9b25655880ee';
+const undercutRevision='58baa7eb72b34a540bd6ff2689007b52dcdff606';
 const steps=280,modes=['Basalt','Column identity','First exchange'];
 const finiteVector=(value,length)=>Array.isArray(value)&&value.length===length&&value.every(Number.isFinite);
-const defaults={section:64,load:.55,sidePreference:.45,terraced:true,tiled:false,mode:'Basalt',storm:0,bearing:30};
+const defaults={section:64,load:.55,sidePreference:.45,terraced:true,undercut:false,tiled:false,mode:'Basalt',storm:0,bearing:30};
 function validate(settings){
  for(const k of ['load','sidePreference'])if(!Number.isFinite(settings[k])||settings[k]<0||settings[k]>1)throw Error('Expected '+k+' between zero and one');
  if(!Number.isInteger(settings.section)||settings.section<0||settings.section>steps)throw Error('Section outside development history');
  if(!Number.isFinite(settings.storm)||settings.storm<0||!Number.isFinite(settings.bearing))throw Error('Expected a nonnegative shore exposure and a finite swell bearing');
- if(!modes.includes(settings.mode)||['terraced','tiled'].some(k=>typeof settings[k]!=='boolean'))throw Error('Invalid section display');
+ if(!modes.includes(settings.mode)||['terraced','tiled','undercut'].some(k=>typeof settings[k]!=='boolean'))throw Error('Invalid section display');
 }
 export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
  async create({host,inputs={},updateInputs,record}){
@@ -52,7 +53,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   const bake=s=>bakeJunctionFront(device,basaltSeed,{steps,sidePreference:s.sidePreference,targetAreas:basaltAreaTargets(basaltSeed,s.load)});
   const readTransform=()=>({position:root.position.toArray(),quaternion:root.quaternion.toArray(),scale:root.scale.toArray()});
   const read=()=>({...current,route:'grist/shared-junction-front',backend:'webgpu',seed:73,columns:basaltSeed.cells.length,
-   steps,events:events??[],exposure,coast,sourceRevision,transform:readTransform(),view:session.readView(),objectId:asset?.id??null});
+   steps,events:events??[],exposure,coast,sourceRevision:current.undercut?undercutRevision:sourceRevision,transform:readTransform(),view:session.readView(),objectId:asset?.id??null});
   const snapshotInputs=()=>({...current,transform:readTransform(),view:session.readView()});
   function saveView(){
    const snapshot=snapshotInputs();
@@ -67,8 +68,21 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
   function paint(surface){
    if(surface){
     exposure=surface.exposure;coast=surface.coast;
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(surface.positions,3));
-    g.setAttribute('color',new THREE.BufferAttribute(surface.colors,3));g.computeVertexNormals();g.computeBoundingSphere();
+    const flying=surface.fragments?.filter(f=>f.inFlight)??[];
+    let {positions,colors}=surface;
+    if(flying.length){
+     const size=flying.reduce((n,f)=>n+f.positions.length,positions.length);
+     positions=new Float32Array(size);colors=new Float32Array(size);
+     positions.set(surface.positions);colors.set(surface.colors);
+     let start=surface.positions.length;
+     for(const f of flying){
+      colors.set(f.colors,start);
+      for(let j=0;j<f.positions.length;j++)positions[start+j]=f.positions[j]+f.offset[j%3];
+      start+=f.positions.length;
+     }
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(positions,3));
+    g.setAttribute('color',new THREE.BufferAttribute(colors,3));g.computeVertexNormals();g.computeBoundingSphere();
     geometry.dispose();geometry=g;
     for(const tile of tiles)tile.geometry=g;
    }
@@ -83,7 +97,7 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
     if(next.load!==current.load||next.sidePreference!==current.sidePreference){
      history=await bake(next);if(disposed)return;exchanges=frontExchanges(history);
     }
-    const reshape=history!==sections||['section','mode','terraced'].some(key=>next[key]!==current[key]);
+    const reshape=history!==sections||['section','mode','terraced','undercut'].some(key=>next[key]!==current[key]);
     const source=reshape?sourceFor(next,history,exchanges):pristine;
     const surface=reshape||next.storm!==current.storm||(next.storm>0&&next.bearing!==current.bearing)?await weather(source,next):null;
     if(disposed)return;
@@ -202,7 +216,8 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      buttons(button('Seed section',()=>configure({section:0,terraced:false})),button('Mature section',()=>configure({section:64,terraced:false}))),
      buttons(above,below),sectionInfo);
     properties.append(title,
-     control('storm','Shore exposure','number',{step:.02,min:0,help:'Accumulated wave loading. A lip chips when its local dose reaches one.'}),
+     control('storm','Shore exposure','number',{step:.02,min:0,help:'Replays from fresh stone at the selected bearing. With undercuts, each whole number marks a crest. Scrub the next half step to follow loose rock.'}),
+     control('undercut','Undercut ledges','checkbox',{help:'Waves hollow out the rim. A weakened stretch can break free and expose part of the joint behind it. Turn off for planar wear.'}),
      control('bearing','Swell from (°)','number',{step:1,help:'Drag the blue tail offshore. Waves arrive from +X at 0° and +Z at 90°. Shift for fine control.'}),
      buttons(button('Weather the shore',()=>configure({storm:2})),button('Reverse swell',()=>configure({bearing:((current.bearing+180)%360+360)%360})),
       button('Reset wear',()=>configure({storm:0}))),
@@ -219,6 +234,10 @@ export default {id:'grist-basalt-front',title:'Grist — basalt junction front',
      notice.textContent=current.storm
       ?coast.chippedColumns.length+' of '+basaltSeed.cells.length+' columns have shed a lip chip.'
       :'Pristine ledges.';
+     if(current.undercut){
+      const flying=coast.fragments.filter(f=>f.inFlight).length;
+      if(flying)notice.textContent+=' '+flying+' in flight.';
+     }
      above.disabled=below.disabled=!events.length;
      sectionInfo.textContent=events.length
       ?events.length+' neighbor exchanges. First at section '+events[0].step+'.'
