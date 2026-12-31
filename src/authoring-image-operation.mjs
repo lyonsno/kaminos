@@ -4,14 +4,14 @@ import {readReferenceImage} from '../models/flux3-klein/reference-image.js';
 // existing Prepare -> SF3D path turns a prompt into a mesh while the kiln keeps rendering.
 // The model lives in models/flux2-klein; this module only composes it into the host.
 
-import {imageModel} from './authoring-image-models.mjs';
-export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,authoringImageWeightRoot} from './authoring-image-models.mjs';
+import {imageModel,KLEIN_TRANSFORMERS,kleinRotateViews} from './authoring-image-models.mjs';
+export {KLEIN_AUTHORING_ROUTE_ID,KLEIN_PUBLISHED_WEIGHTS,AUTHORING_IMAGE_MODELS,KLEIN_TRANSFORMERS,authoringImageWeightRoot,kleinRotateViews} from './authoring-image-models.mjs';
 export async function createAuthoringImagePipeline(device,urls,model='flux2'){
   imageModel(model);
   if(model==='flux3'){
     const {Flux3Pipeline}=await import('../models/flux3-klein/flux3-pipeline.js');return new Flux3Pipeline(device,{...urls,cacheWeights:false});
   }
-  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,cacheWeights:!urls.transformerUrl.startsWith('/klein-weights/')});
+  const {KleinPipeline}=await import('../models/flux2-klein/klein-pipeline.js');return new KleinPipeline(device,{...urls,cacheWeights:!urls.textEncoderUrl.startsWith('/klein-weights/')});
 }
 // The sizes klein's own demo offers and its README times.
 export const KLEIN_IMAGE_SIZES=[256,384,512,768,1024];
@@ -27,9 +27,9 @@ export function kleinImageDimensions(size,aspect='square'){
 export const KLEIN_WEIGHT_LEVELS=Object.freeze({'4-bit':'dit','3-bit':'dit-q3','2-bit':'dit-q2'});
 export {kleinDeviceRequirements,composeDeviceRequirements,sharedDeviceHostRequirements} from './shared-device-requirements.mjs';
 
-export function kleinImageName(prompt,seed,model='flux2'){
+export function kleinImageName(prompt,seed,model='flux2',transformer='standard'){
   const slug=String(prompt).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,80).replace(/-+$/,'');
-  return `${model==='flux3'?'flux3-klein':'klein'}-${slug||'image'}-s${seed}.png`;
+  return `${model==='flux3'?'flux3-klein':transformer==='rotate'?'klein-turn':'klein'}-${slug||'image'}-s${seed}.png`;
 }
 
 // Generation provenance travels inside the PNG as an iTXt chunk (keyword below), so the
@@ -89,10 +89,10 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
   // A computed image is kept until it is saved; a failed save retries these exact pixels.
   let pendingImage=null;
   async function savePending(){
-    const {image,provenance,text,seed,model,persist}=pendingImage;
+    const {image,provenance,name,persist}=pendingImage;
     set({status:'saving',canStop:false,canDecode:false,stage:'Saving image',percent:null,progress:'Saving the image…'});
     const blob=await withPngProvenance(await encodePng(image.rgba,image.width,image.height),provenance);
-    const file=new File([blob],kleinImageName(text,seed,model),{type:'image/png'});
+    const file=new File([blob],name,{type:'image/png'});
     const entry=await persist(file,provenance);
     pendingImage=null;state.pending=null;state.results.push({...entry,provenance});
     set({status:'complete',error:null,preview:null,stage:'Complete',percent:100,progress:'Image saved.'});
@@ -186,7 +186,17 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     });
     signal.throwIfAborted();
   }
-  async function load(level,model){
+  // Both transformers share a schema, config, bundle names and byte lengths, so either loads at the other's address
+  // without an error. Only the adapter record in the manifest tells them apart.
+  function admitTransformer(resource,transformerUrl,transformer){
+    if(resource.model==='flux2'){
+      const adapted=!!resource.pipeline.ditManifest?.source?.lora;
+      if(transformer==='rotate'&&!adapted)throw Error(`${transformerUrl} is not the rotation transformer: its manifest records no adapter`);
+      if(transformer!=='rotate'&&adapted)throw Error(`${transformerUrl} is an adapted transformer, not the ordinary FLUX.2 Klein weights`);
+    }
+    resource.transformerUrl=transformerUrl;
+  }
+  async function load(level,model,rotateUrl){
     const spec=imageModel(model);
     const {sharedGpu}=context();
     const core=await kit(),device=sharedGpu.device,root=await weights(model);
@@ -196,9 +206,9 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     const app=appHost?await appHost():null;
     const session=app?await app.session():await core.createWebGpuInferenceSession({sessionId:`kaminos-klein:${crypto.randomUUID()}`,device,adapterName:sharedGpu.adapter?.info?.description||'kaminos-shared-device',deviceOwnership:'borrowed'});
     const foreground=app?null:core.createWebGpuForegroundService({routeId:spec.routeId,device});
-    const resource={core,session,foreground,pipeline:null,base,app,level,model};
+    const resource={core,session,foreground,pipeline:null,base,app,model,transformerUrl:null};
     try{
-    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
+    const pipeline=resource.pipeline=await createPipeline(device,{textEncoderUrl:`${base}/te`,transformerUrl:rotateUrl??`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,vaeUrl:`${base}/vae`},model);
     await pipeline.load((part,name,{loadedBytes,totalBytes})=>{
       if(abort?.signal.aborted)return;
       set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading ${spec.name} weights (${part})`});
@@ -252,7 +262,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     },
     // Automation may retain its own result without selecting or preparing it in the editor.
     // Caller persistence has its own lifetime; it cannot hold the next GPU operation.
-    async run({prompt,seed,size=512,level='4-bit',aspect='square',model='flux2',reference=null,promptExpansion=null,deliver:persist=deliver,signal:commandSignal=null}){
+    async run({prompt,seed,size=512,level='4-bit',aspect='square',model='flux2',transformer='standard',reference=null,promptExpansion=null,deliver:persist=deliver,signal:commandSignal=null}){
       if(heldError)throw heldError;
       commandSignal?.throwIfAborted();
       if(active)throw Error('Image generation is already running');
@@ -265,13 +275,21 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       if(!Object.hasOwn(KLEIN_WEIGHT_LEVELS,level))throw Error('Weights level must be 4-bit, 3-bit or 2-bit');
       if(!spec.levels.includes(level))throw Error('FLUX.3 currently has 4-bit weights only');
       if(!KLEIN_ASPECTS.includes(aspect))throw Error('Aspect must be square, landscape or portrait');
+      if(!KLEIN_TRANSFORMERS.includes(transformer))throw Error('Transformer must be standard or rotate');
+      const rotate=transformer==='rotate';
+      if(rotate){
+        if(model!=='flux2')throw Error('Turning an object uses FLUX.2 Klein');
+        if(!reference)throw Error('Choose a reference image of the object to turn');
+        if(level!=='4-bit')throw Error('The rotation transformer has 4-bit weights only');
+        if(aspect!=='square')throw Error('Turned views are made as a square grid');
+      }
       const {width,height}=kleinImageDimensions(size,aspect);
       const reason=unavailable();if(reason)throw Error(reason);
       const scene=context();if(!appHost&&(!scene.prototype?.foregroundGpuContext||!scene.host||!scene.handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
       active=true;decodeRequested=false;abort=new AbortController();const runAbort=abort;let phase='weights',previous=null,handoff=null,frameRun=null,route=null,control=null,session=null;
       startedAt=clock();queuedAt=null;generationStartedAt=null;generationFinished=false;
       const runId=`kaminos-${model}-klein:${crypto.randomUUID()}`;
-      const output=persist!==deliver?{id:runId,name:kleinImageName(text,seed,model),prompt:text,status:'generating',preview:null,pending:false,error:null}:null;
+      const output=persist!==deliver?{id:runId,name:kleinImageName(text,seed,model,transformer),prompt:text,status:'generating',preview:null,pending:false,error:null}:null;
       if(output)state.outputs.push(output);
       set({request:{id:runId,prompt:text,model,seed,width,height},status:'loading',error:null,canStop:true,canDecode:false,preview:null,timing:{loadMs:0,queuedMs:null,generationMs:null},stage:null,percent:null,progress:loaded?.model===model?'Starting…':`Loading ${spec.name}…`});
       const cancelCommand=()=>{
@@ -283,16 +301,21 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
       try{
         if(reference&&!reference.rgb){set({stage:'Reading reference image',progress:'Reading the selected reference image…'});reference=await prepareReference(reference,{signal:abort.signal,maxArea:model==='flux2'?1024*1024:4096*4096});}
         abort.signal.throwIfAborted();
-        if(!loaded||loaded.model!==model)loaded=await load(level,model);
+        // Resolved before anything is unloaded: a missing rotation package leaves the loaded transformer in place.
+        const rotateUrl=rotate?await weights(model,'rotate'):null;
+        const fresh=!loaded||loaded.model!==model;
+        if(fresh)loaded=await load(level,model,rotateUrl);
+        const transformerUrl=rotateUrl??`${loaded.base}/${KLEIN_WEIGHT_LEVELS[level]}`,transformerName=rotate?'rotation':level;
+        if(fresh)admitTransformer(loaded,transformerUrl,transformer);
         if(abort.signal.aborted)throw abort.signal.reason;
-        if(loaded.level!==level){
-          // The pipeline destroys the current transformer before loading the next, so until this resolves no level
-          // is loaded: a failed or stopped swap must make the next run load its level again.
-          loaded.level=null;
-          set({stage:'Loading weights',percent:null,progress:`Loading the ${level} transformer…`});
-          await loaded.pipeline.loadTransformer(`${loaded.base}/${KLEIN_WEIGHT_LEVELS[level]}`,(part,name,{loadedBytes,totalBytes})=>{
-            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${level} transformer`});},loaded.app?{runWarmup:work=>runWarmup(loaded,work)}:undefined);
-          loaded.level=level;
+        if(loaded.transformerUrl!==transformerUrl){
+          // The pipeline destroys the current transformer before loading the next, so until this resolves none
+          // is loaded: a failed or stopped swap must make the next run load its transformer again.
+          loaded.transformerUrl=null;
+          set({stage:'Loading weights',percent:null,progress:`Loading the ${transformerName} transformer…`});
+          await loaded.pipeline.loadTransformer(transformerUrl,(part,name,{loadedBytes,totalBytes})=>{
+            if(!abort.signal.aborted)set({stage:'Loading weights',percent:totalBytes?Math.min(100,loadedBytes/totalBytes*100):null,progress:`Loading the ${transformerName} transformer`});},loaded.app?{runWarmup:work=>runWarmup(loaded,work)}:undefined);
+          admitTransformer(loaded,transformerUrl,transformer);
           if(abort.signal.aborted)throw abort.signal.reason;
         }
         ({session}=loaded);const {core,foreground,pipeline,base,app}=loaded;
@@ -350,9 +373,10 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         state.timing={...timing(),generationMs:clock()-generationStartedAt};generationFinished=true;
         // Completed pixels win a stop race; they are saved like any other result.
         phase='persistence';
-        const provenance={schema:'kaminos.image-generation.v1',route:routeId,model:spec.name,prompt:text,seed,width:image.width,height:image.height,weights:base,aspect,weightsLevel:level,transformer:`${base}/${KLEIN_WEIGHT_LEVELS[level]}`,timings:image.timings,elapsed:timing(),...(image.sampling?{completion:structuredClone(image.sampling)}:{}),...(promptExpansion?{promptExpansion:structuredClone(promptExpansion)}:{})};
+        const provenance={schema:'kaminos.image-generation.v1',route:routeId,model:spec.name,prompt:text,seed,width:image.width,height:image.height,weights:base,aspect,weightsLevel:level,transformer:transformerUrl,timings:image.timings,elapsed:timing(),...(image.sampling?{completion:structuredClone(image.sampling)}:{}),...(promptExpansion?{promptExpansion:structuredClone(promptExpansion)}:{})};
         if(reference)provenance.reference=structuredClone(reference.provenance);
         if(pipeline.ditManifest?.source)provenance.source=structuredClone(pipeline.ditManifest.source);
+        if(rotate)provenance.rotation={schema:'kaminos.turned-views.v1',views:kleinRotateViews(image.width,image.height)};
         if(model==='flux3')Object.assign(provenance,{sampling:structuredClone(pipeline.sampling),source:structuredClone(pipeline.ditManifest.source),...(pipeline.ditManifest.lora?{lora:structuredClone(pipeline.ditManifest.lora)}:{})});
         if(output){
           Object.assign(output,{provenance,preview:retainOutputPixels?{rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId}:null,pending:true});
@@ -363,7 +387,8 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           const saving=saveOutput(runId);saving.catch(()=>{});
           return saving;
         }
-        pendingImage={image,provenance,text,seed,model,persist};state.pending={name:kleinImageName(text,seed,model),provenance};
+        const name=kleinImageName(text,seed,model,transformer);
+        pendingImage={image,provenance,name,persist};state.pending={name,provenance};
         state.preview={rgba:image.rgba,width:image.width,height:image.height,kind:'final',runId};
         return await savePending();
       }catch(error){

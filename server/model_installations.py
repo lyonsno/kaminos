@@ -14,6 +14,7 @@ import tempfile
 SCHEMA = 'kaminos.model-installations.v1'
 MODELS = {
     'klein': {'env': 'KAMINOS_KLEIN_WEIGHTS_ROOT', 'url': '/klein-weights', 'urlField': 'weightsUrl', 'label': 'FLUX.2 Klein'},
+    'kleinRotate': {'env': 'KAMINOS_KLEIN_ROTATE_WEIGHTS_ROOT', 'url': '/klein-rotate-weights', 'urlField': 'weightsUrl', 'label': 'Voidless Rotate'},
     'flux3': {'env': 'KAMINOS_FLUX3_WEIGHTS_ROOT', 'url': '/flux3-weights', 'urlField': 'weightsUrl', 'label': 'FLUX.3'},
     'pup': {'env': 'KAMINOS_PUP_WEIGHTS_ROOT', 'url': '/pup-weights', 'urlField': 'modelUrl', 'label': 'PUP prompt expansion'},
     'sam3': {'env': 'KAMINOS_SAM3_PACKET_ROOT', 'url': '/sam3-packet', 'urlField': 'manifestUrl', 'label': 'SAM3'},
@@ -66,7 +67,7 @@ def _payload(root, relative, expected=None):
         raise ValueError(f'Empty or truncated payload {relative}: expected {expected}, found {size} bytes')
 
 
-def _image_package(root, family):
+def _image_package(root, family, rotate=False):
     def component(part, schema):
         value = _manifest(root, part + '/manifest.json', schema)
         if not isinstance(value.get('config'), dict) or not value['config']:
@@ -91,8 +92,26 @@ def _image_package(root, family):
                 raise ValueError(f'{part}/manifest.json is missing tensor descriptions')
             payload(part, entry)
 
+    def transformer(part):
+        dit = component(part, f'kaminos.{family}-klein.transformer-weights.v1')
+        counts = [dit['config'].get('num_layers'), dit['config'].get('num_single_layers')]
+        if not all(type(n) is int and n >= 0 for n in counts) or not any(counts):
+            raise ValueError(f'{part}/manifest.json has invalid layer counts')
+        modes = ['double'] if family == 'flux2' else ['txt', 'img']
+        names = ['globals'] + [f'{mode}{i:02d}' for mode in modes for i in range(counts[0])] + [f'single{i:02d}' for i in range(counts[1])]
+        bundles(part, dit, names)
+        # The adapted and ordinary FLUX.2 transformers share their schema, names and sizes.
+        source = dit.get('source')
+        adapter = source.get('lora') if isinstance(source, dict) else None
+        if rotate and not (isinstance(adapter, dict) and adapter.get('sha256')):
+            raise ValueError(f'{part}/manifest.json records no adapter, so these are not the rotation weights')
+        if family == 'flux2' and not rotate and adapter:
+            raise ValueError(f'{part}/manifest.json records an adapter, so these are not the ordinary weights')
+
+    if rotate:
+        transformer('dit-rotate')
+        return
     te = component('te', f'kaminos.{family}-klein.text-encoder-weights.v1')
-    dit = component('dit', f'kaminos.{family}-klein.transformer-weights.v1')
     vae = component('vae', 'kaminos.flux2-klein.vae-decoder-weights.v0')
     layers = te.get('layers')
     if type(layers) is not int or layers <= 0 or not isinstance(te.get('taps'), list) or not te['taps']:
@@ -104,12 +123,7 @@ def _image_package(root, family):
         raise ValueError('te/manifest.json is missing embedding shape or row bytes')
     payload('te', embedding, shape[0] * row_bytes)
     payload('te', te.get('tokenizer'))
-    counts = [dit['config'].get('num_layers'), dit['config'].get('num_single_layers')]
-    if not all(type(n) is int and n >= 0 for n in counts) or not any(counts):
-        raise ValueError('dit/manifest.json has invalid layer counts')
-    modes = ['double'] if family == 'flux2' else ['txt', 'img']
-    names = ['globals'] + [f'{mode}{i:02d}' for mode in modes for i in range(counts[0])] + [f'single{i:02d}' for i in range(counts[1])]
-    bundles('dit', dit, names)
+    transformer('dit')
     bundle = vae.get('bundle')
     if not isinstance(bundle, dict) or not isinstance(bundle.get('tensors'), list) or not bundle['tensors']:
         raise ValueError('vae/manifest.json is missing tensor descriptions')
@@ -136,6 +150,8 @@ def _pup_package(root):
 def check_package(name, root):
     if name in ('klein', 'flux3'):
         _image_package(root, 'flux2' if name == 'klein' else 'flux3')
+    elif name == 'kleinRotate':
+        _image_package(root, 'flux2', rotate=True)
     elif name == 'pup':
         _pup_package(root)
     elif name == 'trellisPage':

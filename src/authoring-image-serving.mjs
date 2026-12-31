@@ -4,9 +4,9 @@ import {authoringImageWeightRoot} from './authoring-image-models.mjs';
 // History, selection and preparation stay with the page consuming the saved entry.
 export function createAuthoringImageServingOptions({request=globalThis.fetch}={}){
  return {
-  async weights(model){
+  async weights(model,transformer){
    const response=await request('/api/runtime-config',{cache:'no-store'});
-   return authoringImageWeightRoot(response.ok?await response.json():{},model);
+   return authoringImageWeightRoot(response.ok?await response.json():{},model,transformer);
   },
   async deliver(file,provenance,{assertCurrent=()=>{}}={}){
    assertCurrent();
