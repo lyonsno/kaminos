@@ -12,7 +12,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   if (session && !foreground) throw Error('a shared hand session requires its host foreground service');
   if (session && device && session.device !== device) throw Error('hand session and device must match');
   device ??= session?.device;
-  let route = null, destroyed = false, fatal = null, runner;
+  let route = null, releasePartial, destroyed = false, fatal = null, runner;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this hand app has been destroyed');
@@ -41,12 +41,18 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
     runtimeLabel: 'hand-mesh-app', assertOpen, getError: () => fatal, onFatal,
     weights: {
       signal: loadAbort.signal, routeId: `${routeId}:load`, jobPrefix: 'hand-load', resident: false,
-      async upload(_route, progress = onProgress) {
+      async upload(_route, progress = onProgress, checkRoute) {
         assertOpen();
         route = await Route({ session, routeId, mobreconPackageUrl, detectorPackageUrl,
+          checkRoute, retain: release => { releasePartial = release; },
           mobreconPackageSource, detectorPackageSource, signal: loadAbort.signal, onProgress: progress });
       },
-      async release() { await route?.release(); route = null; },
+      async release() {
+        if (route) await route.release();
+        else await releasePartial?.();
+        route = null;
+        releasePartial = null;
+      },
     },
     execute: async ({ getFrame, handedness = 'right', acquisition, ...input }, schedule) => {
       const frame = getFrame ? await getFrame({ signal: schedule?.signal }) : input;
@@ -69,7 +75,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   const loadWeights = runner.load;
   function snapshot() {
     const run = runner.snapshot();
-    return { api: 'kaminos.hand-mesh-app.v0', ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'), loaded: Boolean(route), destroyed,
+    return { api: 'kaminos.hand-mesh-app.v0', ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'), loaded: runner.loaded, destroyed,
       error: fatal?.message ?? null, routeId, admission: 'whole-operation-fifo', gpuBoundary: 'detector-and-reconstruction',
       ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } };
   }
@@ -90,7 +96,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   if (load) { try { await loadWeights(); } catch (error) {
     try { await destroy(); } catch (cleanup) {
       throw Object.assign(new AggregateError([error, cleanup], 'Hand setup cleanup failed'),
-        { gpuRouteHeld: cleanup.gpuRouteHeld, retryCleanup: destroy });
+        { gpuRouteHeld: error.gpuRouteHeld || cleanup.gpuRouteHeld, retryCleanup: destroy });
     }
     throw error;
   } }

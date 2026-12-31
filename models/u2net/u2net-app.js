@@ -72,7 +72,7 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
 
   const loadWeights = runner.load;
   function snapshot() { const run = runner.snapshot();
-    return { loaded: Boolean(adapter), destroyed, ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'),
+    return { loaded: runner.loaded, destroyed, ...run, phase: run.phase ?? (runner.loading ? 'loading' : 'idle'),
     error: fatal?.message ?? null, routeId,
     ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } }; }
   function destroy() {

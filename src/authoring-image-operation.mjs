@@ -196,6 +196,9 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
     },
     timing,
     busy:()=>active,
+    recoverHeld(){
+      if(heldError||retiring)return this.destroy();
+    },
     async destroy(){
       if(active)throw Error('Image generation is already running');
       return releasing??=releaseLoaded().finally(()=>{releasing=null;});
@@ -270,7 +273,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
           loaded.level=level;
           if(abort.signal.aborted)throw abort.signal.reason;
         }
-        const {core,foreground,pipeline,base,app,session,owner}=loaded;
+        const {core,foreground,pipeline,base,app,owner}=loaded;
         // The kiln of the scene loaded now; a reloaded scene has a new prototype and handoff.
         const current=context();handoff=current.handoff;const host=current.host;
         if(!app&&(!current.prototype?.foregroundGpuContext||!host||!handoff))throw Error('Image generation needs the Kaminos shared GPU device and its frame owner.');
@@ -303,8 +306,7 @@ export function createKleinAuthoringImageGeneration({context,deliver,weights,
         const image=await runAdmitted(loaded,{routeId,runId,label:'generation',direct:!app},async run=>{
           startGeneration();
           const {frames}=run;
-          run.modelRoute=await session.registerRoute({routeId,runtimeOptions:{runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities}});
-          abort.signal.throwIfAborted();
+          await run.register({runtimeLabel:`${model}-klein`,foregroundOpportunities:frames.foregroundOpportunities});
           run.control=core.createWebGpuInferenceControl({queue:owner.queue,signal:abort.signal,withForeground:frames.withForeground});
           const {runtime}=run.modelRoute;
           const execute=invocation=>generate(runtime,invocation,run.control,frames);

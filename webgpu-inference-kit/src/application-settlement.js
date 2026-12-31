@@ -21,10 +21,11 @@ function detach(session, route) {
 // obligations left by a failed run must survive until the last resource is gone.
 export function createApplicationLifetime({ session, device = session.device, foreground, onFatal, settle }) {
   const queue = device?.queue;
-  let flight, held, retirement, releaseAll;
+  let flight, held, retirement, releaseAll, loadFailure;
   function assertOpen() {
     if (releaseAll) throw Error('application is retiring');
     if (held) throw held.error;
+    if (loadFailure) throw loadFailure;
     if (!queue || session.device !== device || session.queue !== queue || device.queue !== queue
         || (foreground?.device && foreground.device !== device)
         || (foreground?.queue && foreground.queue !== queue)) {
@@ -33,17 +34,36 @@ export function createApplicationLifetime({ session, device = session.device, fo
   }
   assertOpen();
 
+  function checkRoute(route) {
+    if (route.runtime?.device !== device || route.runtime.queue !== queue) {
+      throw Error('registered runtime must use the application device and queue');
+    }
+  }
+
   function admit({ routeId, runId, signal, runtimeOptions, message, onQueued, onFinishing, direct = false }, execute) {
     assertOpen();
     if (flight) throw Error('a model operation is already admitted');
-    const run = { queuedModel: direct };
+    const run = {
+      queuedModel: direct,
+      async register(runtimeOptions) {
+        run.modelRoute = await session.registerRoute({ routeId, runtimeOptions });
+        checkRoute(run.modelRoute);
+        signal.throwIfAborted();
+        return run.modelRoute;
+      },
+    };
     const settlement = createRunSettlement({ session, queue, settle, message, onFatal });
     async function runModel() {
       let failure;
       try {
         signal.throwIfAborted();
         assertOpen();
-        run.frames = await foreground.beginRun(runId, { routeId });
+        // Remember the acquired handle even if a forwarding adapter loses it.
+        const frames = await foreground.beginRun(runId, { routeId, onAcquired: value => { run.frames = value; } });
+        if (!frames?.foregroundOpportunities || typeof frames.finish !== 'function' || typeof frames.withForeground !== 'function') {
+          throw Error('invalid foreground run handle');
+        }
+        run.frames = frames;
         signal.throwIfAborted();
         return await execute(run);
       } catch (error) { failure = error; throw error; }
@@ -57,10 +77,11 @@ export function createApplicationLifetime({ session, device = session.device, fo
       if (direct) return runModel();
       signal.throwIfAborted();
       const admission = await session.registerRoute({ routeId: `${routeId}:admission`, runtimeOptions });
-      let job;
+      let job, failure;
       const cancel = () => job?.cancel('model stopped');
       try {
         signal.throwIfAborted();
+        checkRoute(admission);
         onQueued?.();
         job = admission.enqueue({ jobId: runId, execute: runModel });
         signal.addEventListener('abort', cancel, { once: true });
@@ -68,14 +89,20 @@ export function createApplicationLifetime({ session, device = session.device, fo
         const result = await job.completion;
         if (settlement.error) throw settlement.error;
         if (result.status !== 'succeeded') {
+          if (signal.aborted && settlement.failure && settlement.failure !== signal.reason) {
+            throw new AggregateError([signal.reason, settlement.failure], 'model stopped with an execution failure');
+          }
           signal.throwIfAborted();
           throw settlement.failure ?? Object.assign(Error(result.failure?.message ?? result.status), {
             name: result.failure?.name ?? 'Error' });
         }
         return result.output;
+      } catch (error) {
+        failure = error;
+        throw error;
       } finally {
         signal.removeEventListener('abort', cancel);
-        await settlement.drain(admission);
+        await settlement.drain(admission, failure);
       }
     })().finally(() => {
       if (settlement.error) held = settlement;
@@ -86,33 +113,38 @@ export function createApplicationLifetime({ session, device = session.device, fo
 
   // Uploads use FIFO admission, but leave the renderer in idle service. Some
   // models borrow this route as their resident weights; others attach their own.
-  let loading, releaseWeights, detachUpload, loaded = false;
+  let loading, releaseWeights, detachUpload, releaseUpload, loaded = false;
   async function unload() {
     if (releaseWeights) await releaseWeights();
     releaseWeights = null;
     loaded = false;
     if (detachUpload) await detachUpload();
     detachUpload = null;
+    releaseUpload?.();
+    releaseUpload = null;
   }
 
-  function load({ signal, routeId, jobPrefix, resident, upload, release }, progress) {
+  function load({ signal, routeId, runtimeOptions, jobPrefix, resident, upload, release }, progress) {
     assertOpen();
     if (loading) return loading;
     if (loaded) return Promise.resolve();
     loading = (async () => {
       signal.throwIfAborted();
-      const route = await session.registerRoute({ routeId });
+      const jobId = `${jobPrefix}:${crypto.randomUUID()}`;
+      releaseUpload = foreground?.retainUpload?.(jobId);
+      const route = await session.registerRoute({ routeId, runtimeOptions });
       detachUpload = detach(session, route);
       let job, failure;
       const cancel = () => job?.cancel('load cancelled');
       try {
         signal.throwIfAborted();
-        job = route.enqueue({ jobId: `${jobPrefix}:${crypto.randomUUID()}`, execute: async () => {
+        checkRoute(route);
+        job = route.enqueue({ jobId, execute: async () => {
           signal.throwIfAborted();
           assertOpen();
           releaseWeights = release;
           try {
-            await upload(route, progress);
+            await upload(route, progress, checkRoute);
             await captureQueuePrefix(queue);
           } catch (error) {
             failure = error;
@@ -123,7 +155,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
                 await captureQueuePrefix(queue);
                 if (!releaseAll) { await releaseWeights(); releaseWeights = null; }
               } catch (cleanupError) {
-                failure = new AggregateError([error, cleanupError], 'load cleanup failed');
+                failure = loadFailure = Object.assign(new AggregateError([error, cleanupError], 'load cleanup failed'), { gpuRouteHeld: true });
                 onFatal(failure);
               }
             }
@@ -147,12 +179,19 @@ export function createApplicationLifetime({ session, device = session.device, fo
           try { await detachUpload(); detachUpload = null; }
           catch (error) {
             const cause = failure ? new AggregateError([failure, error], 'load route cleanup failed') : error;
-            onFatal(cause);
-            throw cause;
+            loadFailure = Object.assign(cause, { gpuRouteHeld: true });
+            onFatal(loadFailure);
+            throw loadFailure;
           }
         }
       }
-    })().finally(() => { loading = null; });
+    })().finally(() => {
+      loading = null;
+      if (!loadFailure && !releaseAll) {
+        releaseUpload?.();
+        releaseUpload = null;
+      }
+    });
     return loading;
   }
 
@@ -179,7 +218,7 @@ export function createApplicationLifetime({ session, device = session.device, fo
     return retirement;
   }
 
-  return { queue, assertOpen, admit, load, retire, get loading() { return loading; } };
+  return { queue, assertOpen, admit, load, retire, get loading() { return loading; }, get loaded() { return loaded && !loadFailure; } };
 }
 
 // The model settles inside the admitted job. The admission itself can only
@@ -251,7 +290,8 @@ function createRunSettlement({ session, queue, settle, message, onFatal }) {
     if (errors.length) await hold(run);
   }
 
-  async function drain(admission) {
+  async function drain(admission, failure) {
+    if (!heldError && failure) executionError = failure;
     pendingAdmission = detach(session, admission);
     try { await releaseAdmission(); }
     catch (error) { errors.push(error); await hold(); }

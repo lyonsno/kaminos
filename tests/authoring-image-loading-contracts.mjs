@@ -204,17 +204,18 @@ for(const result of [undefined,{then:false}])test(`authoring rejects a non-Promi
  assert.equal(h.app.unsettledRuns().length,1);
 });
 
-for(const mode of ['fence','throw','missing','malformed','unregister'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
+for(const mode of ['fence','throw','missing','malformed','unregister','spread'])test(`SuperMat seals a failed run while serving pending and later host draws: ${mode}`,async t=>{
  const h=await fixture(t);
  let checkDraws,releases=0,blocked=true;
  const session={...h.session,unregisterRoute(id){
   if(blocked&&mode==='unregister'&&id===materials.routeId)throw Error('model unregister failed');
   return h.session.unregisterRoute(id);
  }};
- const materials=await createSuperMatApp({session,foreground:h.app,Adapter:async()=>({release(){releases++;},run(){
+ const foreground=mode==='spread'?{...h.app,async beginRun(...args){return {...await h.app.beginRun(...args)};}}:h.app;
+ const materials=await createSuperMatApp({session,foreground,Adapter:async()=>({release(){releases++;},run(){
   h.app.queue.submit(['model']);
   checkDraws=pendingDraw(h.app);
-  if(mode==='fence')h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
+  if(mode==='fence'||mode==='spread')h.app.queue.onSubmittedWorkDone=()=>Promise.reject(Error('fence failed'));
   if(mode==='throw')h.app.queue.onSubmittedWorkDone=()=>{throw Error('fence threw');};
   if(mode==='missing')h.app.queue.onSubmittedWorkDone=()=>undefined;
   if(mode==='malformed')h.app.queue.onSubmittedWorkDone=()=>({then:1});

@@ -37,7 +37,14 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
       return session||=kit.createWebGpuInferenceSession({sessionId,adapter:sharedGpu.adapter,device,queue,
         adapterName:sharedGpu.adapter?.info?.description||sharedGpu.adapter?.info?.device||'kaminos-shared-device',deviceOwnership:'borrowed'});
     },
-    async beginRun(runId,{routeId}={}){
+    // Uploads may retain model buffers without ever starting a foreground run.
+    retainUpload(id){
+      requireOpen();
+      if(unsettled.has(id))throw Error('duplicate upload id');
+      unsettled.add(id);
+      return ()=>unsettled.delete(id);
+    },
+    async beginRun(runId,{routeId,onAcquired}={}){
       requireOpen();starting++;
       try{
       if(typeof routeId!=='string'||!routeId)throw Error('a model run needs its route id');
@@ -47,11 +54,13 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
       // A run is unsettled from its start until its finish resolves. A rejected finish leaves it latched with no
       // certified settlement, so it stays in the ledger: the GPU is not known free, and whoever holds it on the
       // page's behalf (a Greenroom lease) must not hand it back, however the error is later wrapped.
-      // (The kit's run is frozen: the tracked finish shadows it on a run that inherits everything else.)
+      // Keep window and quarantine capabilities enumerable across adapter spreads.
       unsettled.add(runId);
       const finish=(...args)=>run.finish(...args).then(receipt=>{unsettled.delete(runId);return receipt;},
         error=>{throw Object.assign(error instanceof Error?error:Error(String(error)),{gpuRouteHeld:true});});
-      return Object.freeze(Object.create(run,{finish:{value:finish,enumerable:true}}));
+      const tracked=Object.freeze({...run,finish});
+      onAcquired?.(tracked);
+      return tracked;
       }finally{starting--;}
     },
     async retire(){
@@ -67,7 +76,7 @@ export function createAppGpuHost({sharedGpu,host,kit,frameOwner,install=null,ses
       })();
       try{await retirement;}catch(error){retirement=null;throw error;}
     },
-    // Model runs whose settlement is unresolved (active, or a finish that rejected).
+    // Model runs and uploads whose settlement is unresolved.
     unsettledRuns:()=>[...unsettled],
     // A different owner took the frames (e.g. a producer that installs its own requester).
     released(){installedOn=null;},

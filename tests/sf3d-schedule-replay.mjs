@@ -136,15 +136,135 @@ function withDutyClocks(raw) {
     telemetry.queueFences.push({...id, startedAtMs: times[3], completedAtMs: times[4]});
     telemetry.browserYields.push({...id, startedAtMs: times[5], completedAtMs: times[6]});
   }
-  raw.coop = {routeId, invocationId: 'model', startedAtMs: 174300, endedAtMs: 180560,
+  const progress = {totalItems: 3, completedItems: 3, progress: 1, percent: 100};
+  const ranges = events.map((_, i) => ({rangeId: 'range-' + i, rangeIndex: i, itemStart: i, itemEnd: i + 1,
+    itemCount: 1, status: 'completed'}));
+  // As in SF3D, the invocation name is reused. The returned cooperative
+  // report carries neither the producer run ID nor the page time origin.
+  raw.coop = {schema: 'kaminos.webgpu-cooperative-execution-report.v0', manifestId: 'attention',
+    routeId, invocationId: 'model', startedAtMs: 174300, endedAtMs: 180560, durationMs: 6260,
+    schedulingMode: 'cooperative', queueCompletionAuthority: 'per-gpu-duty-prefix-fence', retention: 'uncapped',
+    unfencedSubmittedGpuDutyCount: 0, inFlightGpuDutyCount: 0, inFlightGpuDutyIds: [], gpuDuties: [],
+    issuedGpuDutyCount: 0, retiredGpuDutyCount: 0, maxObservedInFlightGpuDuties: 0,
+    progress: {...progress, schema: 'kaminos.webgpu-cooperative-progress.v0', status: 'succeeded',
+      routeId, invocationId: 'model', phases: [{...progress, phaseId: phase, status: 'complete'}]},
+    boundaries: [{...progress, phaseId: phase, boundaryId: 'attention', kind: 'gpu-command', status: 'complete',
+      rangeCount: 3, actualRangeCount: 3, rangeCountAuthority: 'actual', ranges}],
     submittedGpuDutyCount: 3, observedPrefixFenceCount: 3, completionPolicy: 'strict-prefix',
     status: 'succeeded', adapterTelemetry: telemetry};
   raw.stages = [{name: phase, start: 174300, end: 180560}];
 }
 
-test('clip actual model windows to the pending request, never join by service ordinal', async () => {
+function withCapture(raw) {
+  withDutyClocks(raw);
+  raw.clock = {clock: 'performance.now', timeOrigin: 123, connectedAtMs: 80};
+  raw.all = [{runId: null}, ...structuredClone(raw.frames)];
+  raw.inputs = [{seq: 1, delta: 20}];
+  raw.runTiming = {runId, identity: {...raw.summary.identity}, stageSpans: raw.stages,
+    cooperativeReports: {[phase]: raw.coop}, error: null};
+}
+
+function withBinding(raw) {
+  withCapture(raw);
+  raw.runTiming.backboneClock = {...raw.clock, source: 'producer.run', runId, routeId, invocationId: 'model',
+    callStartedAtMs: 172000, callFinishedAtMs: 180600, startedAtMs: 174300, endedAtMs: 180560};
+}
+
+test('unbound duty clocks preserve service measurements without assigning any wait to a fence', async () => {
+  for (const setup of [withDutyClocks, withCapture]) {
+    const {raw, arm} = await example();
+    setup(raw);
+    if (!raw.runTiming) raw.summary.identity.timeOrigin = 999;
+    const original = structuredClone(raw);
+    const result = replaySf3dSchedule(raw, arm);
+    assert.ok(Math.abs(result.worstGap.requestToStartMs - 4792.5) < 1e-6);
+    assert.equal(result.worstGap.waitOverlap, null);
+    assert.equal(result.backbone.waitOverlap, null);
+    assert.equal(result.backbone.clockBinding, 'unbound');
+    assert.deepEqual(raw, original);
+  }
+});
+
+test('a standalone legacy excerpt cannot identify a run, even when the windows line up', async () => {
   const {raw, arm} = await example();
   withDutyClocks(raw);
+  const {invocationId, startedAtMs, endedAtMs, submittedGpuDutyCount, observedPrefixFenceCount,
+    completionPolicy, status, adapterTelemetry} = raw.coop;
+  raw.coop = {routeId, invocationId, startedAtMs, endedAtMs, submittedGpuDutyCount,
+    observedPrefixFenceCount, completionPolicy, status, adapterTelemetry};
+  raw.summary.identity.timeOrigin = 999;
+  const result = replaySf3dSchedule(raw, arm);
+  assert.equal(result.services, 2);
+  assert.equal(result.backbone.waitOverlap, null);
+  assert.equal(result.worstGap.waitOverlap, null);
+  raw.coop.unfencedSubmittedGpuDutyCount = 1;
+  assert.throws(() => replaySf3dSchedule(raw, arm), /completion/);
+});
+
+test('replay the driver capture directly, including the earlier recording without a binding', async () => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  arm.probe = {start: 90, clock: {...raw.clock}};
+  arm.warm.end = 200;
+  delete raw.stages;
+  delete raw.coop;
+  const result = replaySf3dSchedule(raw, arm);
+  assert.ok(Math.abs(result.worstGap.waitOverlap?.fenceMs - 3352.3) < 1e-6);
+  assert.equal(result.backbone.clockBinding, 'producer.run');
+  assert.throws(() => replaySf3dSchedule(raw, {...arm, probe: {...arm.probe, clock: {...raw.clock, timeOrigin: 999}}}),
+    /foreground clock/);
+  assert.throws(() => replaySf3dSchedule(raw, {...arm, warm: {...arm.warm, end: 180000}}), /warm-up/);
+  const {clock, ...withoutClock} = raw;
+  assert.equal(replaySf3dSchedule(withoutClock, arm).backbone.waitOverlap, null);
+  assert.deepEqual(replaySf3dSchedule({...withoutClock, foregroundClock: clock}, arm), result);
+  delete raw.runTiming.backboneClock;
+  assert.equal(replaySf3dSchedule(raw, arm).backbone.waitOverlap, null);
+});
+
+test('a producer interval must fit the observed wall even when all callback counts agree', async () => {
+  const {raw, arm} = await example();
+  raw.callbacks.pop(); // no post-run callback to move inside the longer interval
+  raw.summary.identity.finishedAtMs += 500000;
+  raw.summary.identity.durationMs += 500000;
+  assert.throws(() => replaySf3dSchedule(raw, arm), /producer clock/);
+});
+
+test('reject conflicting clock copies, failed capture and false strict completion', async t => {
+  const {raw, arm} = await example();
+  withBinding(raw);
+  for (const change of [
+    r => { r.summary.identity.timeOrigin = 999; },
+    r => { r.clock.timeOrigin++; },
+    r => { r.foregroundClock = {...r.clock, timeOrigin: 999}; },
+    r => { r.clock.connectedAtMs = 180000; },
+    r => { r.runTiming.error = 'clock failure'; },
+    r => { r.runTiming.runId = 'old'; },
+    r => { r.runTiming.identity.finishedAtMs--; },
+    r => { r.runTiming.backboneClock.runId = 'old'; },
+    r => { r.runTiming.backboneClock.timeOrigin++; },
+    r => { r.runTiming.backboneClock.callStartedAtMs++; r.runTiming.backboneClock.callFinishedAtMs++; },
+    r => { r.runTiming.backboneClock.endedAtMs++; },
+    r => { r.runTiming.cooperativeReports[phase] = {...r.coop, runId: 'other'}; },
+    r => { r.coop = {...r.coop, endedAtMs: 180561, durationMs: 6261}; r.stages[0].end++; },
+    r => { r.stages = [{...r.stages[0], start: 174299}]; },
+    r => { r.stages.push({...r.stages[0]}); },
+    r => { r.all.pop(); },
+    r => { r.coop.clock = 'wall'; },
+    r => { r.coop.unfencedSubmittedGpuDutyCount = 1; },
+    r => { r.coop.queueCompletionAuthority = 'one-terminal-prefix-fence'; },
+    r => { r.coop.inFlightGpuDutyCount = 1; },
+    r => { r.coop.boundaries[0].ranges[0].status = 'pending'; },
+    r => { r.coop.durationMs++; },
+  ]) await t.test(String(change), () => {
+    const bad = structuredClone(raw);
+    change(bad);
+    assert.throws(() => replaySf3dSchedule(bad, arm), assert.AssertionError);
+  });
+});
+
+test('clip actual model windows to the pending request, never join by service ordinal', async () => {
+  const {raw, arm} = await example();
+  withBinding(raw);
   const report = replaySf3dSchedule(raw, arm);
   const overlap = report?.worstGap?.waitOverlap;
   assert.ok(overlap, 'missing overlap with recorded duty windows');
@@ -215,7 +335,27 @@ test('command preserves the failed source and reports failure before producing a
   assert.equal(replay.source.fire.raySteps, 8);
   assert.equal(replay.source.model.revision, 'test');
   assert.equal(replay.schedule.requests, 2);
+  withCapture(raw);
+  delete raw.stages;
+  delete raw.coop;
+  writeFileSync(file('registry.json'), JSON.stringify(raw));
+  const legacy = run('legacy.json', 0);
+  assert.equal(legacy.source.ok, false);
+  assert.equal(legacy.schedule.backbone.clockBinding, 'unbound');
+  raw.runTiming.error = 'clock failure';
+  writeFileSync(file('registry.json'), JSON.stringify(raw));
+  const invalid = run('invalid.json', 1);
+  assert.equal(invalid.phase, 'schedule');
+  assert.equal(invalid.source.ok, false);
+  assert.equal(invalid.source.phase, 'verification');
+  assert.match(invalid.error, /clock failure/);
+  assert.equal(invalid.schedule, undefined);
+  assert.deepEqual(JSON.parse(readFileSync(file('registry.json'))), raw);
   meta.bundle = 'different';
   writeFileSync(file('report.json'), JSON.stringify(meta));
-  assert.equal(run('stale.json', 1).phase, 'observer');
+  const stale = run('stale.json', 1);
+  assert.equal(stale.phase, 'observer');
+  assert.equal(stale.source?.ok, false);
+  assert.equal(stale.source?.phase, 'verification');
+  assert.equal(stale.schedule, undefined);
 });

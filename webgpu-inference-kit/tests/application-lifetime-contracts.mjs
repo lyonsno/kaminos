@@ -80,3 +80,64 @@ test('retirement seals new work and retries only unfinished steps on the first c
 test('the owner rejects another model device before any work', async t => {
   await assert.rejects(fixture(t, { device: { queue: { submit() {} } } }), /device and queue/);
 });
+
+for (const step of ['weights','invocation']) test('an inconsistent registration cannot submit during '+step, async t => {
+  const alien=await fixture(t);
+  let uploads=0;
+  const h=await fixture(t, step==='weights' ? { weights: {
+    signal:new AbortController().signal,routeId:'weights',jobPrefix:'load',resident:true,
+    upload(){uploads++;},release:assert.fail,
+  }} : {});
+  const local=h.host.registerRoute;
+  h.host.registerRoute=opts=>opts.routeId.endsWith(':admission')?local(opts):alien.host.registerRoute(opts);
+  const detach=h.host.unregisterRoute;
+  h.host.unregisterRoute=id=>id.endsWith(':admission')?detach(id):alien.host.unregisterRoute(id);
+  await assert.rejects(h.runner.run(), /device and queue/);
+  assert.equal(uploads,0);
+  assert.ok(!h.calls.includes('submit'));
+  assert.deepEqual(alien.host.snapshot().routes, []);
+  await h.runner.retire();
+});
+
+test('an empty foreground handle cannot skip settlement or strand the acquired run', async t => {
+  const h=await fixture(t);
+  const runner=createWebGpuApplicationRunner({
+    session:h.host,foreground:{async beginRun(...args){await h.foreground.beginRun(...args);}},
+    assertOpen(){},getError(){},onFatal(){},prepare:async()=>{},routeId:'empty',label:'test',runtimeLabel:'empty',
+    execute(){h.calls.push('submit');},
+  });
+  await assert.rejects(runner.run({cooperative:false}),/foreground run/);
+  assert.ok(!h.calls.includes('submit'));
+  assert.equal(h.foreground.snapshot().activeRun,null);
+  await runner.retire();
+});
+
+test('queued cancellation and failed unregister both survive retirement',async t=>{
+  const h=await fixture(t);
+  const admitted=Promise.withResolvers(),gate=Promise.withResolvers();
+  const other=await h.host.registerRoute({routeId:'other'});
+  const occupied=other.enqueue({jobId:'other-job',execute:async()=>{admitted.resolve();await gate.promise;}});
+  await admitted.promise;
+  const detach=h.host.unregisterRoute;
+  const failure=Error('failed admission cleanup');
+  h.host.unregisterRoute=()=>{throw failure;};
+  const pending=h.runner.run();
+  await new Promise(setImmediate);
+  h.runner.stop('stopped in queue');
+  const error=await pending.catch(e=>e);
+  gate.resolve();await occupied.completion;
+  h.host.unregisterRoute=detach;
+  await h.runner.retire();
+  await other.drain();detach('other');
+  assert.ok(error.gpuRouteHeld);
+  assert.deepEqual(error.errors.map(x=>x.message),['stopped in queue',failure.message]);
+});
+
+test('a model failure is not erased by a simultaneous stop',async t=>{
+  const failure=Error('model failed after stop');
+  const h=await fixture(t,{execute(){h.runner.stop('stopped in model');throw failure;}});
+  const error=await h.runner.run().catch(e=>e);
+  await h.runner.retire();
+  assert.ok(error.errors?.includes(failure));
+  assert.equal(error.errors.filter(x=>x.name==='AbortError').length,1);
+});

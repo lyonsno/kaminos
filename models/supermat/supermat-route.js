@@ -132,7 +132,7 @@ export async function createSuperMatAdapter(options = {}) {
     gemmKernel: ops.gemmKernel, gemmPrecision, activations, fuseNorm, targetDutyMs, profile, weightLoading: [...loadedVia].join('+'),
     provenance: weightPackage.provenance,
   });
-  let runs = 0, released = false, busy = false;
+  let runs = 0, retiring = false, busy = false, releasing = null;
   // Retired cooperative work per (size, attention), learned from completed runs.
   const totalFlopsBySize = new Map();
 
@@ -144,14 +144,17 @@ export async function createSuperMatAdapter(options = {}) {
   // onRunProgress receives { phase, phaseIndex, phaseCount, dutyLabel, duties, completedFlops,
   // totalFlops (null until one cooperative run at this size has completed), lastDutyMs }.
   async function run(options = {}) {
+    if (retiring) throw new Error('SuperMat adapter is released');
     if (busy) throw new Error('SuperMat adapter already has an active run');
     busy = true;
-    try { return await runImage(options); } finally { busy = false; }
+    try {
+      if (ops.discardPending) await ops.discard();
+      return await runImage(options);
+    } finally { busy = false; }
   }
 
   async function runImage({ image, schedule = null, size = SUPERMAT_IMAGE_SIZE, onRunProgress = null } = {}) {
     if (!Number.isSafeInteger(size) || size < 64 || size % 64) throw new Error('SuperMat size must be a positive multiple of 64');
-    if (released) throw new Error('SuperMat adapter is released');
     const timings = {};
     const phases = ['preprocess', 'encode', 'unet', 'decode-albedo', 'decode-orm', 'pack-maps'];
     const progress = { phase: 'preprocess', phaseIndex: 0, phaseCount: phases.length, dutyLabel: null, duties: 0,
@@ -183,7 +186,7 @@ export async function createSuperMatAdapter(options = {}) {
     timings.preprocessMs = performance.now() - t;
     device.pushErrorScope('validation');
     device.pushErrorScope('out-of-memory');
-    let error = null;
+    let failed = false;
     try {
       ops.setSchedule(schedule ? { dutyFlops: DEFAULT_DUTY_FLOPS, targetDutyMs, ...schedule, onDuty,
         waitWindow: schedule.withForeground ? work => schedule.withForeground('supermat-gpu-wait', work) : null } : null);
@@ -230,23 +233,37 @@ export async function createSuperMatAdapter(options = {}) {
         dutyCount: ops.stats.duties - dutiesBefore, duties, schedule: schedule ? ops.scheduleState() : null,
         profile: profile ? ops.stats.profile.slice(profileStart) : null, opStats: { ...ops.stats, dutyHistory: undefined, profile: undefined } };
     } catch (caught) {
-      error = caught;
-      await ops.discard();
+      failed = true;
+      try { await ops.discard(); }
+      catch (cleanup) {
+        if (cleanup === caught) throw caught;
+        throw new AggregateError([caught, cleanup], 'SuperMat execution and discard failed', { cause: caught });
+      }
       throw caught;
     } finally {
-      ops.setSchedule(null);
+      if (!failed) ops.setSchedule(null);
       const oom = await device.popErrorScope();
       const validation = await device.popErrorScope();
       const gpuError = oom ?? validation;
-      if (gpuError && !error) throw new Error(`SuperMat WebGPU ${oom ? 'out-of-memory' : 'validation'} error: ${gpuError.message}`);
+      if (gpuError && !failed) throw new Error(`SuperMat WebGPU ${oom ? 'out-of-memory' : 'validation'} error: ${gpuError.message}`);
     }
   }
 
   function release() {
-    if (released) return;
-    released = true;
-    ops.destroy();
-    for (const lease of leases) lease.release();
+    if (releasing) return releasing;
+    if (busy) throw new Error('cannot release a running SuperMat adapter');
+    // A partial teardown can be retried, but the model can no longer run.
+    retiring = true;
+    function finish() {
+      while (leases.length) {
+        leases[0].release();
+        leases.shift();
+      }
+    }
+    const pending = ops.destroy();
+    if (!pending) return finish();
+    releasing = pending.then(finish).finally(() => { releasing = null; });
+    return releasing;
   }
 
   return { identity, weightLoadMs, run, release };

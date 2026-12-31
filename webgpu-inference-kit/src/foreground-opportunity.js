@@ -609,8 +609,12 @@ export function createWebGpuForegroundService(input = {}) {
     });
     // Reservation occurs before awaiting idle work: newly arriving frames join
     // the new run instead of prolonging startup indefinitely.
-    return idleTail.then(() => Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
-      finish: () => seal(), [quarantineForegroundRun]: quarantine }));
+    return idleTail.then(() => {
+      const frames = Object.freeze({ runId, routeId, foregroundOpportunities, withForeground,
+        finish: () => seal(), [quarantineForegroundRun]: quarantine });
+      runOptions.onAcquired?.(frames);
+      return frames;
+    });
   }
 
   function snapshot() {

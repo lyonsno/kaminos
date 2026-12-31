@@ -1,23 +1,27 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { existsSync } from 'node:fs';
 import { createAppGpuHost } from '../../src/app-gpu-host.mjs';
 import { createWebGpuInferenceSession } from '../src/inference-session.js';
 import { createWebGpuForegroundService } from '../src/foreground-opportunity.js';
+import { createSam31ResidentModelResources } from '../src/sam31-resident-model-resources.js';
 const path = new URL('../src/sam31-video-tracker.js', import.meta.url);
 assert.ok(existsSync(path), 'live tracking needs an owned or borrowed resident session');
 const { createSam31VideoTrackerForTest } = await import(path);
 function fixture() {
-  const events = [], listeners = new Map();
-  let status = 'active', failSetup = false, failFrame = false, loseFrame = false, executeHook = null;
+  const events = [], listeners = new Map(), routes = new Set();
+  let status = 'active', failSetup = null, failFrame = false, loseFrame = false, executeHook = null;
   const device = { queue: { submit() {}, async onSubmittedWorkDone() { events.push('queue-drained'); } },
     addEventListener(name, fn) { listeners.set(name, fn); }, removeEventListener(name) { listeners.delete(name); } };
   const session = { sessionId: 'shared', adapter: { info: { description: 'mock' } }, device, queue: device.queue,
     snapshot: () => ({ status }), deviceLost: new Promise(() => {}),
     async registerRoute({ routeId, runtimeOptions }) {
       events.push('registered');
+      routes.add(routeId);
       return { routeId,
+        snapshot: () => ({ status: routes.has(routeId) ? 'registered' : 'detached' }),
         runtime: { device, queue: device.queue, routeId,
           runInvocation: ({ invocationId }, work) => work({ invocationId, routeId }),
           async prepareCommandDutyAtBoundary(input, invocation) {
@@ -33,7 +37,11 @@ function fixture() {
           return { completion, cancel() {} };
         }, async drain() { events.push('route-drained'); } };
     },
-    unregisterRoute() { events.push('detached'); return { status: 'detached' }; },
+    unregisterRoute(routeId) {
+      assert.ok(routes.delete(routeId), 'the route must still be attached');
+      events.push('detached');
+      return { status: 'detached' };
+    },
     close() { events.push('session-closed'); return { status: 'closed' }; } };
   const packageRuntime = { packageId: 'test-package', modelPackage: { components: { stream: { schema: 'kaminos.sam31-stream-model.v1' } } } };
   const deps = {
@@ -43,8 +51,8 @@ function fixture() {
       bind() { events.push('bound'); }, residentTensorResolver: () => null,
       release() { events.push('released'); return { status: 'released' }; } }),
     async createDriver({ packageRuntime: runtime }) {
-      if (failSetup) throw new Error('bad model tensor');
-      await runtime.loadFloat32({});
+      if (failSetup) throw failSetup;
+      await runtime.loadFloat32({ ...runtime.modelPackage.staticArtifacts?.[0], role: 'test-weight' });
       return { imageWidth: 2, imageHeight: 2,
         config: { frameTokenCount: 4, channels: 2, multiplexCount: 16, numMaskmem: 7, maxObjectPointerFrames: 16, maxConditioningFrames: 4 },
         async execute(input) {
@@ -59,7 +67,8 @@ function fixture() {
     },
   };
   return { events, listeners, session, packageRuntime, deps,
-    failSetup() { failSetup = true; }, failFrame(value) { failFrame = value; }, loseFrame() { loseFrame = true; },
+    failSetup(error = new Error('bad model tensor')) { failSetup = error; },
+    failFrame(value) { failFrame = value; }, loseFrame() { loseFrame = true; },
     onExecute(hook) { executeHook = hook; } };
 }
 const options = { modelPackageRoot: 'https://example.test/model.json', cache: {} };
@@ -234,7 +243,7 @@ test('a direct tracker cannot return its resources on a missing queue completion
   assert.deepEqual(await tracker.close(), borrowedClose);
 });
 
-async function sharedTracker() {
+async function sharedHost() {
   const f = fixture();
   const { device } = f.session;
   device.lost = new Promise(() => {});
@@ -247,10 +256,148 @@ async function sharedTracker() {
   const session = { ...await host.session() };
   const create = () => createSam31VideoTrackerForTest({ ...options, inferenceSession: session, foregroundService: host }, f.deps);
   f.onExecute(({ schedule }) => schedule.runtime.queue.submit(['frame']));
-  const tracker = await create();
-  await tracker.initialize(seed());
-  return { ...f, session, tracker, create, host };
+  return { ...f, session, create, host };
 }
+
+async function sharedTracker() {
+  const f = await sharedHost();
+  const tracker = await f.create();
+  await tracker.initialize(seed());
+  return { ...f, tracker };
+}
+
+function useResidentWeights({ packageRuntime, deps, session, events }) {
+  const sources = new Map();
+  packageRuntime.modelPackage.staticArtifacts = [1, 2].map(value => {
+    const bytes = new Uint8Array(new Float32Array([value]).buffer);
+    const file = `static/${value}.bin`;
+    sources.set(file, bytes);
+    return { file, byteLength: bytes.byteLength, aliases: [{ role: 'test-weight' }],
+      sha256: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
+  });
+  packageRuntime.loadUint8 = async entry => sources.get(entry.file).slice();
+  deps.createResources = createSam31ResidentModelResources;
+  session.device.createBuffer = () => ({ destroy() { events.push('buffer-destroyed'); } });
+  session.queue.writeBuffer = () => events.push('upload');
+}
+
+function containsError(error, wanted) {
+  return error === wanted || (error instanceof AggregateError && error.errors.some(cause => containsError(cause, wanted)));
+}
+
+test('SAM failed setup retains both uploads until the original queue recovers, then the host can track again', async () => {
+  const f = await sharedHost();
+  useResidentWeights(f);
+  const { session, events, listeners, create, host } = f;
+  const setup = new Error('driver failed after upload'), fence = new Error('upload fence rejected');
+  f.failSetup(setup);
+  let attempts = 0, otherFences = 0, held;
+  session.queue.onSubmittedWorkDone = async () => { attempts++; throw fence; };
+  await assert.rejects(create(), error => { held = error; return true; });
+  assert.equal(events.filter(event => event === 'upload').length, 2);
+  assert.equal(session.snapshot().residency.activeLeaseCount, 2);
+  assert.equal(session.snapshot().routes.length, 1);
+  assert.equal(listeners.size, 1);
+  assert.equal(host.unsettledRuns().length, 1, 'the application cannot release this upload');
+  assert.equal(host.foreground.snapshot().activeRun, null, 'uploads must not open a frame run');
+  assert.equal((await host.requester({requestId:'during-upload-hold',run(){}}).completion).status, 'completed');
+  assert.equal(typeof held.retryCleanup, 'function');
+  assert.equal(held.gpuRouteHeld, true);
+  assert.ok(containsError(held, setup) && containsError(held, fence));
+
+  const device = session.device;
+  session.device = { queue: { async onSubmittedWorkDone() { otherFences++; } } };
+  const beforeRetry = attempts;
+  await assert.rejects(held.retryCleanup(), { gpuRouteHeld: true });
+  assert.ok(attempts > beforeRetry);
+  assert.equal(session.snapshot().residency.activeLeaseCount, 2);
+  const recovery = Promise.withResolvers();
+  device.queue.onSubmittedWorkDone = () => recovery.promise;
+  const retry = held.retryCleanup();
+  assert.equal(held.retryCleanup(), retry, 'concurrent cleanup retries must join');
+  await new Promise(setImmediate);
+  assert.equal(session.snapshot().residency.activeLeaseCount, 2);
+  assert.equal(listeners.size, 1);
+  recovery.resolve();
+  assert.deepEqual(await retry, borrowedClose);
+  assert.deepEqual(await held.retryCleanup(), borrowedClose);
+  assert.equal(otherFences, 0);
+  assert.equal(listeners.size, 0);
+  assert.equal(session.snapshot().residency.activeLeaseCount, 0);
+  assert.deepEqual(session.snapshot().routes, []);
+  assert.equal(session.snapshot().status, 'active');
+  assert.ok(!events.includes('buffer-destroyed'), 'the borrowed session owns the cache');
+
+  session.device = device;
+  device.queue.onSubmittedWorkDone = async () => {};
+  f.failSetup(null);
+  const tracker = await create();
+  assert.equal((await tracker.initialize(seed())).frameIndex, 0);
+  assert.deepEqual(await tracker.close(), borrowedClose);
+  await host.retire();
+  assert.equal(session.snapshot().status, 'closed');
+  assert.equal(events.filter(event => event === 'buffer-destroyed').length, 2);
+});
+
+test('a host retirement blocked by failed SAM setup succeeds after the caller retries cleanup', async () => {
+  const f = await sharedHost();
+  useResidentWeights(f);
+  f.failSetup();
+  f.session.queue.onSubmittedWorkDone = async () => { throw new Error('unconfirmed uploads'); };
+  let held;
+  await assert.rejects(f.create(), error => { held = error; return true; });
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 2);
+  await assert.rejects(f.host.retire(), {gpuRouteHeld: true});
+  assert.equal(f.session.snapshot().status, 'active');
+  f.session.queue.onSubmittedWorkDone = async () => {};
+  await held.retryCleanup();
+  await f.host.retire();
+  assert.equal(f.session.snapshot().status, 'closed');
+  assert.equal(f.listeners.size, 0);
+});
+
+test('a constructed driver is not published or released without a covering upload fence', async () => {
+  const f = await sharedHost();
+  useResidentWeights(f);
+  f.session.queue.onSubmittedWorkDone = () => undefined;
+  let held;
+  await assert.rejects(f.create(), error => { held = error; return error.gpuRouteHeld === true; });
+  assert.equal(f.session.snapshot().residency.activeLeaseCount, 2);
+  assert.ok(!f.events.includes('driver-closed'));
+  f.session.queue.onSubmittedWorkDone = async () => {};
+  assert.deepEqual(await held.retryCleanup(), borrowedClose);
+  assert.equal(f.events.filter(event => event === 'driver-closed').length, 1);
+  assert.deepEqual(f.session.snapshot().routes, []);
+  await f.host.retire();
+});
+
+test('an owned SAM setup failure keeps its session reachable until a positive cleanup fence', async () => {
+  const f = fixture();
+  const { device } = f.session;
+  device.lost = new Promise(() => {});
+  device.destroy = () => f.events.push('device-destroyed');
+  const session = await createWebGpuInferenceSession({ sessionId: 'sam-owned', device,
+    adapterName: 'fixture', deviceOwnership: 'owned' });
+  f.deps.createInferenceSession = async () => session;
+  useResidentWeights({ ...f, session });
+  f.failSetup();
+  device.queue.onSubmittedWorkDone = () => undefined;
+  let held;
+  await assert.rejects(createSam31VideoTrackerForTest(options, f.deps), error => {
+    held = error;
+    return error.gpuRouteHeld === true;
+  });
+  assert.equal(session.snapshot().residency.activeLeaseCount, 2);
+  assert.ok(!f.events.includes('buffer-destroyed') && !f.events.includes('device-destroyed'));
+  device.queue.onSubmittedWorkDone = async () => {};
+  const closed = await held.retryCleanup();
+  assert.deepEqual(closed, { ...borrowedClose, sessionOwnership: 'owned', sessionClosed: true });
+  await held.retryCleanup();
+  assert.equal(session.snapshot().status, 'closed');
+  assert.equal(f.events.filter(event => event === 'buffer-destroyed').length, 2);
+  assert.equal(f.events.filter(event => event === 'device-destroyed').length, 1);
+  assert.equal(f.listeners.size, 0);
+});
 
 test('SAM preserves the borrowed host run capabilities during frame execution', async () => {
   const { tracker, host, onExecute } = await sharedTracker();

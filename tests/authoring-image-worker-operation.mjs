@@ -18,7 +18,7 @@ test('a worker executes preparation and repeated generation using only its injec
       const {createKleinAuthoringImageGeneration,readPngProvenance}=await import(${JSON.stringify(new URL('../src/authoring-image-operation.mjs',import.meta.url).href)});
       const log=[],device={features:new Set(['shader-f16']),queue:{onSubmittedWorkDone:async()=>{}}},png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64'));
       let loads=0,prepared=0;
-      const session={device,queue:device.queue,registerRoute:async({routeId})=>({routeId,runtime:{runInvocation:async(_options,work)=>work({})},
+      const session={device,queue:device.queue,registerRoute:async({routeId})=>({routeId,runtime:{device,queue:device.queue,runInvocation:async(_options,work)=>work({})},
         enqueue:({execute})=>({completion:Promise.resolve().then(()=>execute({})).then(output=>({status:'succeeded',output}))}),
         drain:async()=>log.push('drain')}),unregisterRoute:()=>log.push('unregister')};
       const app={queue:device.queue,session:()=>session,beginRun:async()=>({foregroundOpportunities:{},withForeground:async(_phase,work)=>work(),finish:async()=>log.push('finish')})};

@@ -73,7 +73,9 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
    return {...live,...extra,surfaces:{...live.surfaces,...extra.surfaces,
     volume:{...live.surfaces?.volume,...extra.surfaces?.volume,...surfaceState}}};
   }
+  const recoverHeldImage=()=>image?.recoverHeldImage?.();
   async function releaseHost(){
+   await recoverHeldImage();
    if(appHost?.unsettledRuns().length)throw Object.assign(Error('Scene worker still has unsettled inference runs'),{gpuRouteHeld:true});
    if(image){await image.retire();image=null;}
    if(mesh){await mesh.retire();mesh=null;}
@@ -116,6 +118,7 @@ export function createSceneWorkerRuntimeFactory({THREE,createSceneResources,imag
   }
   function current(){if(held)throw Error('GPU device lost; rendering is held');if(!frames)throw Error('scene worker runtime is not initialized');}
   return {
+   recoverHeldImage,
    get host(){return appHost;},get commands(){return commands;},get foregroundCommands(){return foregroundCommands;},
    async initialize(ctx){
     if(started)throw Error('scene worker runtime initialization already attempted');started=true;ctx.assertCurrent();

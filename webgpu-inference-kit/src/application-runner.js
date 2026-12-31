@@ -77,9 +77,7 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
         current.phase = phase;
         if (!cooperative) return execute(options, null);
         const { frames } = run;
-        run.modelRoute = await session.registerRoute({ routeId, runtimeOptions: {
-          runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities } });
-        abort.signal.throwIfAborted();
+        await run.register({ runtimeLabel, foregroundOpportunities: frames.foregroundOpportunities });
         // CPU preparation/reloads and a pause share one ordered window stream.
         let tail = Promise.resolve();
         const withForeground = (name, work) => {
@@ -109,6 +107,7 @@ export function createWebGpuApplicationRunner({ session, device, foreground, rou
 
   return Object.freeze({ run, warmup, retire, load,
     get loading() { return owner.loading; },
+    get loaded() { return owner.loaded; },
     settleUploads: () => captureQueuePrefix(owner.queue),
     pause: async () => active?.control ? active.control.pause() : null,
     resume: async () => active?.control ? active.control.resume() : null,
