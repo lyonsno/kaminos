@@ -12,7 +12,8 @@ are 3D grid sizes; exported textures default to 1024 × 1024.
 ## Requirements
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/) for the
-Python environment, Python 3.12, Node.js 22+, and a WebGPU-capable Chromium
+Python environment, a POSIX host (Linux or macOS) for the Python server,
+Python 3.12, Node.js 22+, and a WebGPU-capable Chromium
 browser with `shader-f16` and sufficient buffer limits/memory. Preparation is
 CPU-only and does not require MLX, a GPU, or a second repository. The package
 retains the verified deterministic mathematical tables used by this port;
@@ -21,8 +22,16 @@ those tables contain no learned weights.
 The exercised inference target is high-memory Apple Silicon. Other adapters
 are experimental until witnessed on physical hardware. This is not a memory-fit
 claim for 16–18 GB machines. The ordinary browser generation and finisher do
-not require an MLX process. For automation, use an independent current Chrome
-for Testing executable; the cold application exercise uses version152.0.7977.65.
+not require an MLX process. Native Windows server startup is not supported:
+`serve.py` and model registration currently use POSIX `fcntl`. This setup guide
+does not establish a Windows server or WSL configuration.
+
+To reproduce the observed first-run chain, use Chrome for Testing
+152.0.7977.65. Two attempts using Playwright Chromium build 1248 lost the page's
+GPU device before model execution; changing browser builds did not diagnose or
+repair that failure. The passing build also logged an initial history-view
+host warning without preventing generation and export. For automation, use an
+independent browser executable and a disposable profile.
 
 You obtain weights under their own terms: [Microsoft TRELLIS.2](https://huggingface.co/microsoft/TRELLIS.2-4B),
 [the TRELLIS occupancy decoder](https://huggingface.co/microsoft/TRELLIS-image-large),
@@ -160,6 +169,14 @@ WebGPU adapters are an experimental test target, not an established support
 claim. A package can be prepared from the recipient's authorized checkpoint downloads
 on the test machine itself, using CPU NumPy and Node. No Mac or transferred
 weight package is required. Keep the manifest and checkpoint provenance.
+
+The diagnostic's process-footprint collector uses Darwin `libproc`. On an
+experimental non-Darwin host without `--process-memory-budget-mib`, it records
+`memory.processes.status: unavailable`, no samples, and a null peak, then
+continues to browser/GPU observation. Its WebGPU buffer ledger remains active.
+A requested process allowance still refuses before browser launch when that
+measurement is unavailable; it is never silently ignored. The Apple-reference
+route and failed macOS probes retain their required observation contract.
 
 The ordinary application supplies the real shared-device consumer. For a
 controlled developer diagnostic, the generation witness additionally accepts
@@ -332,8 +349,8 @@ generated surface; simultaneous rendering also consumes GPU time.
 A recorded 512 sneaker run peaked at about 6.27 GiB of WebGPU buffers. The
 sampled sum of browser/runner process footprints reached about 16.4 GiB.
 Those counters measure different allocations and must not be added together;
-the process sum is not unique physical RAM usage. Measurements for smaller
-16–18 GB machines are still pending.
+the process sum is not unique physical RAM usage. This historical sample does
+not establish capacity for another device or the current first-run route.
 
 ### Setting a memory allowance
 

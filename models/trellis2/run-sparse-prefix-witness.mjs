@@ -263,12 +263,22 @@ try {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   report.requestedUrl = `http://127.0.0.1:${server.address().port}/`;
-  report.phase = 'browser-launch'; await persist();
   if(generationManifest){
+    report.phase='process-memory-admission';
     const memoryScript=path.join(root,'models/trellis2/process-memory.py'),python=values['memory-python']??'/usr/bin/python3';
     report.memory={requested:true,scope:'owned runner/browser descendants plus unique device-buffer ledger',
       python,script:memoryScript,scriptSha256:digest(await fs.readFile(memoryScript))};
-    processMemory=await startProcessMemory({python,script:memoryScript,rawPath:path.join(evidenceRoot,'process-memory.jsonl'),
+    if(process.platform!=='darwin'){
+      // This collector measures Darwin physical footprint. Do not substitute
+      // Linux RSS (or zero) under the same name. Experimental GPU observation
+      // can proceed without it only when the caller requested no process limit.
+      report.memory.processes={schema:'trellis2.process-memory.v0',status:'unavailable',platform:process.platform,
+        coverage:'none',sampleCount:0,sampledPeakAggregatePhysicalFootprintBytes:null,
+        error:'Darwin libproc route unavailable on '+process.platform};
+      if(processMemoryBudgetBytes!==undefined||report.requestedHardwarePolicy!=='experimental-native-webgpu')
+        throw Error('process-memory observation unavailable on '+process.platform+
+          '; a requested process limit and the Apple-reference route require observed process footprint');
+    }else processMemory=await startProcessMemory({python,script:memoryScript,rawPath:path.join(evidenceRoot,'process-memory.jsonl'),
       maxFootprintBytes:processMemoryBudgetBytes,
       async onUnsafe(safety){
         report.status='failed';report.memorySafety={...safety,ownedBrowserPid:child?.pid??null,action:'prevent-launch-or-stop-exact-owned-browser'};
@@ -282,6 +292,7 @@ try {
       }});
     await persist();
   }
+  report.phase = 'browser-launch'; await persist();
   profile = await fs.mkdtemp(path.join(os.tmpdir(), 'trellis-sparse-chrome-'));
   report.profilePath = profile;
   child = spawn(report.chrome, ['--headless=new', '--enable-unsafe-webgpu', '--remote-debugging-port=0',
