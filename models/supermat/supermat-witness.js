@@ -48,6 +48,39 @@ function squeezeBatch(shape) {
   return shape[0] === 1 ? shape.slice(1) : shape;
 }
 
+// The browser report crosses a by-value boundary. Keep the errors inside
+// execution/discard aggregates visible alongside any later teardown failure.
+export function witnessError(error) {
+  const text = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+  return error instanceof AggregateError ? `${text} (${error.errors.map(witnessError).join(', ')})` : text;
+}
+
+export async function retireSuperMatWitness(result, session, route, steps) {
+  if (route) steps.push(() => route.drain(), () => session.unregisterRoute(route.routeId));
+  if (session) steps.push(() => session.close());
+  async function retire() {
+    while (steps.length) {
+      await steps[0]();
+      steps.shift();
+    }
+  }
+  try { await retire(); }
+  catch (error) {
+    result.status = 'failed';
+    result.cleanupError = witnessError(error);
+    if (!result.error) {
+      result.phase = 'cleanup';
+      result.error = result.cleanupError;
+    }
+    // Only a caller in this realm can retry. Retain the unfinished steps
+    // without sending live handles through the serialized diagnostic.
+    let pending;
+    Object.defineProperty(result, 'retryCleanup', {
+      value: () => pending ??= retire().finally(() => { pending = null; }),
+    });
+  }
+}
+
 export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, opsOptions = {} }) {
   const result = { schema: 'supermat.stage-witness.browser.v0', stage, status: 'failed', phase: 'admission',
     fixtureSha256, weightsSha256, requestedOpsOptions: opsOptions, tolerances: STAGE_TOLERANCES[stage], comparisons: {}, timings: {} };
@@ -97,9 +130,9 @@ export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, 
         : ops.affine({ x: tensor, shape: [count], dtype: 'f32', name: `capture.${name}.f32` });
       const byteLength = count * 4;
       const copy = device.createBuffer({ label: `capture.${name}`, size: byteLength, usage: 0x0004 | 0x0008 | 0x0080 });
+      captures.set(name, { buffer: copy, byteLength });
       ops.copy(wide, { buffer: copy, offset: 0, byteLength }, { size: byteLength });
       if (wide !== tensor) ops.release(wide);
-      captures.set(name, { buffer: copy, byteLength });
     };
     const outputs = {};
     const runStart = performance.now();
@@ -181,13 +214,13 @@ export async function runSuperMatWitness({ stage, fixtureSha256, weightsSha256, 
     result.phase = 'complete';
     result.status = pass ? 'passed' : 'failed-tolerance';
   } catch (error) {
-    result.error = `${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`;
+    result.error = witnessError(error);
   } finally {
-    for (const { buffer } of captures.values()) buffer.destroy();
-    ops?.destroy();
-    for (const lease of leases) lease.release();
-    if (route) { await route.drain?.(); session?.unregisterRoute(route.routeId); }
-    await session?.close?.();
+    await retireSuperMatWitness(result, session, route, [
+      () => ops?.destroy(),
+      ...Array.from(captures.values(), ({ buffer }) => () => buffer.destroy()),
+      ...leases.map(lease => () => lease.release()),
+    ]);
   }
   return result;
 }
