@@ -1,5 +1,36 @@
 # Landing on main
 
+## Integrating the scene worker
+
+`src/scene-worker.entry.bundle.mjs` ships with the checkout so the worker editor can start without a build step. Its inputs include the controls in `index.html`. Git can merge the generated text cleanly and still leave an old control or module in the file.
+
+For a linear feature branch, start in the clean worktree with the lockfile dependencies available and run
+
+```sh
+git fetch origin main
+node tools/integrate-scene-worker.mjs --repo-root "$PWD" --rebase origin/main
+```
+
+This runs Git rebase, using the builder in the worktree being integrated. Use it with trusted code. Each time Git stops on the generated file, the helper builds a temporary worker from the combined source, stages the result and continues with the existing commit message. It also handles a modify/delete conflict at the former root path. Git may print conflict messages during the replay. The command checks the final tip even after a clean replay and makes a separate generated-only commit if its bytes need refreshing.
+
+If Git stops on **source**, resolve and stage those files. Leave the generated worker alone. Run
+
+```sh
+node tools/integrate-scene-worker.mjs --repo-root "$PWD" --continue
+```
+
+The same command works after a normal `git rebase origin/main` stops for a file conflict. A branch predating the helper can use the script from another current checkout with `--repo-root` pointing at the branch being integrated. Run `git status` to inspect a stop. During a rebase, Git's usual `git rebase --abort` remains available.
+
+For a stack with merges, preserve its history. Start the intended merge with `git merge --no-commit --no-ff <ref>`, stage any source resolutions and run
+
+```sh
+node tools/integrate-scene-worker.mjs --repo-root "$PWD" --stage
+```
+
+`--stage` also refreshes the worker after source edits or a completed plain rebase. It stages only generated output and leaves the commit to you. Stage your source first. A failed build leaves the previous output in place. Inspect the build report at `git rev-parse --git-path scene-worker-build.json` and rerun the appropriate command after repairs.
+
+Inspect `git status` and the resulting diff, then test and push the feature as usual. The helper never fetches or pushes. A build can only establish that the chosen sources compile. The feature's tests still need to exercise their behavior.
+
 ## Status
 
 Since 2026-10-14 main has no required check; force pushes and deletions are still refused. The `tests` workflow runs on pushes to main and, during the trial that began on 2026-10-17, to lane branches (`cc/**`), as advisory only (the suite runs at parallel 3 on the three-core runner; a branch run whose commit is no longer the branch tip when it starts skips the suite and posts `tests no result: superseded`): everything the runner would call a failure (a crash, new failures, stale or invalid quarantine, unclassified tests, browser launches, uncovered roots) and any runner warnings appear as warnings on the run and in its summary, through `tools/ci-advisory-warnings.mjs`; test results and setup failures never turn the run red. Every run posts one verdict notice: `tests clean` (a complete ok report, no new failures, nothing to warn about), `tests passed with warnings` (the same with warnings to read, which never block), `tests not clean` (the runner counted failures) or `tests no result` (nothing usable was checked). A failure to set up (checkout, toolchains, installs) is a warning too: the suite is skipped and the warning says nothing was checked. Each setup step and the suite have their own time limit, so a hang there ends that step as a warning; only something outside the steps, such as GitHub cancelling the job, can still end a run without success. No run is cancelled: runs have no concurrency group, so each push's run goes to the end (or, on a branch, skips as superseded). Because practically every run now concludes `success`, the tool below would read any run as green; it must read the advisory result before it can be used again. It no longer runs on `land/**` refs, so this tool cannot get a CI run and is not the landing route: land as `AGENTS.md` says. A CI gate comes back only after a pilot in which lanes land through it in their real work without added overhead. The rest of this page describes the tool for that pilot.
