@@ -370,6 +370,44 @@ assert.equal(modelB.release().status, 'released');
 assert.equal(residency.snapshot().activeLeaseCount, 0);
 assert.equal(residency.snapshot().evictionCandidates.length, 2);
 
+// A failed allocation remains live. Its siblings must not be released again,
+// even if the session is invalidated before the next attempt.
+for (const invalidate of [false, true]) {
+  const sessionId = 'retry-release';
+  const ledger = createWebGpuResourceResidency({ sessionId });
+  const route = routeFixture({ routeId: 'retry', runtime: runtimeFixture(), residency: ledger,
+    factory: createWebGpuResourceFactory({ sessionId, residency: ledger }) });
+  const acquire = route.residency.acquireOrCreate;
+  const calls = [];
+  let busy = true;
+  route.residency.acquireOrCreate = async input => {
+    const lease = await acquire(input);
+    return { ...lease, release() {
+      calls.push(lease.leaseId);
+      if (busy && input.metadata.allocationId === 'decoder') {
+        return { status: 'release-failed', failures: [{ message: 'busy' }] };
+      }
+      return lease.release();
+    } };
+  };
+  const model = await loadWebGpuModelResources({ manifest, bundle, route });
+  const [encoder, decoder] = model.allocations;
+  const failed = model.release();
+  assert.equal(failed.status, 'release-failed');
+  assert.equal(failed.releasedLeaseCount, 1);
+  assert.deepEqual(failed.failures, [{ resourceId: decoder.resourceId, message: 'busy' }]);
+  assert.equal(ledger.snapshot().activeLeaseCount, 1);
+  busy = false;
+  if (invalidate) ledger.invalidateAll({ reason: 'device-lost:test' });
+  const retry = model.release();
+  assert.equal(retry.status, invalidate ? 'invalidated' : 'released');
+  assert.equal(retry.invalidatedLeaseCount, invalidate ? 1 : 0);
+  assert.equal(retry.releasedLeaseCount, invalidate ? 0 : 1);
+  assert.equal(ledger.snapshot().activeLeaseCount, 0);
+  assert.equal(model.release().status, 'already-released');
+  assert.deepEqual(calls, [decoder.leaseId, encoder.leaseId, decoder.leaseId]);
+}
+
 const invalidatedModelResidency = createWebGpuResourceResidency({ sessionId: 'invalidated-model' });
 const invalidatedModelFactory = createWebGpuResourceFactory({
   sessionId: 'invalidated-model',

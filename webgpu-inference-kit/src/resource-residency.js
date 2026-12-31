@@ -274,13 +274,14 @@ export function createWebGpuResourceResidency(input = {}) {
           status: 'already-released',
         });
       }
+      const releasedAtMs = now();
       lease.released = true;
       state.leases.delete(leaseId);
       resource.leases.delete(leaseId);
       const routeLeaseCount = resource.routeLeaseCounts.get(lease.routeId) - 1;
       if (routeLeaseCount === 0) resource.routeLeaseCounts.delete(lease.routeId);
       else resource.routeLeaseCounts.set(lease.routeId, routeLeaseCount);
-      resource.lastReleasedAtMs = now();
+      resource.lastReleasedAtMs = releasedAtMs;
       return deepFreeze({
         schema: WEBGPU_RESOURCE_RESIDENCY_LEASE_SCHEMA,
         leaseId,

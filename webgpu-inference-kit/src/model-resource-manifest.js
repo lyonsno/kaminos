@@ -612,25 +612,25 @@ function assertRoute(route) {
   }
 }
 
-function releaseLeases(leases) {
+function releaseLeases(leases, retry) {
   const releases = [];
   const failures = [];
   for (const lease of [...leases].reverse()) {
     try {
       const release = lease.release();
       releases.push(release);
-      if (release?.status === 'release-failed') {
-        failures.push({
-          resourceId: lease.resourceId,
-          message: String(release.message || 'lease release failed'),
-        });
-      }
+      if (release?.status !== 'release-failed') continue;
+      failures.push({
+        resourceId: lease.resourceId,
+        message: String(release.message || release.failures?.map(row => row.message).join(', ') || 'lease release failed'),
+      });
     } catch (error) {
       failures.push({
         resourceId: lease.resourceId,
         message: String(error?.message || error),
       });
     }
+    retry?.push(lease);
   }
   const invalidatedLeaseCount = releases.filter(release => release?.status === 'invalidated').length;
   const releasedLeaseCount = releases.filter(release => (
@@ -724,7 +724,6 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
     }
   }
 
-  let released = false;
   return Object.freeze({
     schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
     identity: manifest.identity,
@@ -738,7 +737,7 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
     allocations: Object.freeze(allocations),
     tensors: Object.freeze(tensors),
     release() {
-      if (released) {
+      if (!leases.length) {
         return deepFreeze({
           schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
           identity: manifest.identity,
@@ -747,8 +746,10 @@ function createModelResourceLease({ manifest, route, verification, residentReuse
           releasedLeaseCount: 0,
         });
       }
-      released = true;
-      const cleanup = releaseLeases(leases);
+      // Only unsuccessful leases remain, in their original acquisition order.
+      const retry = [];
+      const cleanup = releaseLeases(leases, retry);
+      leases = retry.reverse();
       return deepFreeze({
         schema: WEBGPU_MODEL_RESOURCE_LEASE_SCHEMA,
         identity: manifest.identity,

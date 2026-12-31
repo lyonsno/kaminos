@@ -1,7 +1,8 @@
 // kaminos-test: node
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { openAsBlob, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createHandMeshApp } from '../models/mobrecon/hand-mesh-app.js';
@@ -25,10 +26,18 @@ function model(id) {
   const { tensors } = JSON.parse(readFileSync(new URL(`../models/${id}/fixtures/tensor-shapes.json`, import.meta.url)));
   return { source: { metadata, bundle: new Blob([bytes]) }, tensors };
 }
-const mesh = model('mobrecon'), detector = model('wilor-hand-detector');
+const mesh = model('mobrecon'), tinyDetector = model('wilor-hand-detector');
 
-async function fixture() {
+async function retryDetector() {
+  const root = process.env.KAMINOS_TEST_HAND_MODELS;
+  if (!root) return tinyDetector;
+  const metadata = JSON.parse(readFileSync(join(root, 'detector.package.json')));
+  return { source: { metadata, bundle: await openAsBlob(join(root, metadata.resources[0].file)) } };
+}
+
+async function fixture({ now, detector = tinyDetector } = {}) {
   const buffers = [], fault = {}, releases = [];
+  const weights = [mesh, detector].map(model => model.source.metadata.resources[0].manifest.modelId + '@');
   const device = {
     lost: new Promise(() => {}), destroy() { assert.fail('borrowed device destroyed'); },
     queue: { submit() {}, copyExternalImageToTexture() {}, writeBuffer() {},
@@ -44,7 +53,7 @@ async function fixture() {
       beginComputePass() { return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }; } }; },
     createBuffer({ label = 'staging', size }) {
       const record = { label, destroyed: 0 };
-      if (!label.includes('@fixture:')) buffers.push(record);
+      if (!weights.some(prefix => label.startsWith(prefix))) buffers.push(record);
       return { size, async mapAsync() { if (fault.map) throw fault.setup; record.mapped = true; }, unmap() {},
         getMappedRange() {
           return size === 1538 * 12 ? Uint32Array.from({ length: size / 4 }, (_, i) => i % 778).buffer : new ArrayBuffer(size);
@@ -55,7 +64,8 @@ async function fixture() {
         } };
     },
   };
-  const host = createAppGpuHost({ sharedGpu: { device }, kit,
+  const host = createAppGpuHost({ sharedGpu: { device },
+    kit: { ...kit, createWebGpuInferenceSession: options => kit.createWebGpuInferenceSession({ ...options, now }) },
     host: { setForegroundServiceActive() {}, runForegroundFrame: work => work() },
     frameOwner: () => ({ setForegroundOpportunityRequester() {} }) });
   const session = await host.session();
@@ -64,9 +74,9 @@ async function fixture() {
     return { ...route, async loadModelResourcesFromSource(input) {
       const lease = await route.loadModelResourcesFromSource(input);
       const model = route.routeId === 'hand:mobrecon' ? mesh : detector;
-      const tensors = Object.fromEntries(model.tensors.map(row => [row.name, {
+      const tensors = model.tensors ? Object.fromEntries(model.tensors.map(row => [row.name, {
         ...lease.tensors.sample, ...row, byteLength: row.shape.reduce((a, b) => a * b, 4),
-      }]));
+      }])) : lease.tensors;
       return { ...lease, tensors, release() {
         releases.push(route.routeId);
         if (route.routeId === fault.lease) return fault.pending.promise;
@@ -125,6 +135,39 @@ test('async MobRecon lease failure does not repeat completed child disposals', a
   assert.deepEqual(h.releases, ['hand:detector', 'hand:mobrecon', 'hand:mobrecon']);
   await h.replace();
 });
+
+for (const kind of ['fulfilled', 'residency']) {
+  test(`a ${kind} detector release-failed receipt keeps the lease retryable before first reuse`, async t => {
+    let busy = false;
+    const detector = await retryDetector();
+    const h = await fixture({ detector, now() {
+      if (busy) throw Error('busy');
+      return performance.now();
+    } });
+    const app = await h.open(true);
+    assert.equal(app.identity.detector.bundleSha256, detector.source.metadata.resources[0].manifest.bundle.sha256);
+    t.diagnostic(`detector: ${app.identity.detector.modelId} ${app.identity.detector.bundleSha256}`);
+    const receipt = { status: 'release-failed', failures: [{ message: 'busy' }] };
+    if (kind === 'fulfilled') {
+      h.fault.lease = 'hand:detector';
+      h.fault.pending = Promise.withResolvers();
+      h.fault.pending.resolve(receipt);
+    } else busy = true;
+    await assert.rejects(app.destroy(), error => {
+      assert.match(error.message, /busy/);
+      assert.equal(error.cause?.status, 'release-failed');
+      if (kind === 'fulfilled') assert.equal(error.cause, receipt);
+      return true;
+    });
+    busy = false;
+    assert.deepEqual(h.releases, ['hand:detector']);
+    assert.equal(h.leases(), 2);
+    delete h.fault.lease;
+    await app.destroy();
+    assert.deepEqual(h.releases, ['hand:detector', 'hand:detector', 'hand:mobrecon']);
+    await h.replace();
+  });
+}
 
 for (const [stage, leases] of [['mobrecon:', 1], ['topology', 1], ['hand-detector:', 2], ['hand-detector-letterbox', 2], ['mobrecon-crop', 2]]) {
   test(`held hand setup preserves allocations before ${stage} returns`, async () => {

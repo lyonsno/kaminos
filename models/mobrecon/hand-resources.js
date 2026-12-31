@@ -2,13 +2,20 @@
 // attempt, and preserve immediate teardown for synchronous device methods.
 function resumable(stack, dispose) {
   let pending;
+  function complete(receipt) {
+    if (receipt?.status === 'release-failed') {
+      const reason = receipt.failures?.map(row => row.message).join(', ') || receipt.message;
+      throw new Error(reason || 'Hand resource release failed', { cause: receipt });
+    }
+    stack.pop();
+  }
   function drain() {
     while (stack.length) {
       const result = dispose(stack.at(-1));
       if (typeof result?.then === 'function') {
-        return Promise.resolve(result).then(() => { stack.pop(); return drain(); });
+        return Promise.resolve(result).then(receipt => { complete(receipt); return drain(); });
       }
-      stack.pop();
+      complete(result);
     }
   }
   return () => pending ??= drain()?.finally(() => { pending = null; });
