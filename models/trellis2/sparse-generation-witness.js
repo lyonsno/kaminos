@@ -2,14 +2,15 @@ import {createWebGpuInferenceSession} from '../../webgpu-inference-kit/src/core.
 import {createTrellisImageGenerationAdapter} from './trellis-generation.js';
 import {loadGenerationInputs,validateGenerationInputs,generationPipelineType} from './generation-inputs.js';
 import {GENERATION_ROUTE,GENERATION_FIELDS,validateGenerationResult} from './sparse-generation-witness-checks.js';
-import {validateNativePrefixBackend,prefixAdapterName} from './sparse-prefix-witness-checks.js';
+import {prefixAdapterName} from './sparse-prefix-witness-checks.js';
+import {generationHardwarePolicy,observeGenerationHardware,admitGenerationHardware} from './generation-hardware.js';
 import {createTrellisAssetAdapter} from './trellis-material.js';
 import {observeDeviceMemory} from './device-memory.js';
 import {createTrellisSharedHost} from './shared-host.js';
 import {admitGenerationGpuBudget} from './generation-memory-policy.js';
 import {generationTensorStorage,readGenerationTensor} from './generation-storage.js';
 const hash=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
-export async function runGenerationWitness(expectedSha,{memoryMonitor=false,sharedComposition,assetMode='raw-glb',gpuBufferBudgetBytes,decoderActivationStorage}={}){
+export async function runGenerationWitness(expectedSha,{memoryMonitor=false,sharedComposition,assetMode='raw-glb',gpuBufferBudgetBytes,decoderActivationStorage,hardwarePolicy='apple-reference'}={}){
   const report={status:'failed',phase:'input-manifest',requestedRoute:GENERATION_ROUTE,numericalStatus:'not-compared',
     comparison:'actual WebGPU image generation with retained prepared pixels and browser noise; no matched MLX fidelity claim',outputs:{}},errors=[];
   let session,device,implementation,assetConsumer,runtime,scope=false,invocationOwner,serving=false,currentPhase='new',memory,bridge,sharedRun;
@@ -30,6 +31,7 @@ export async function runGenerationWitness(expectedSha,{memoryMonitor=false,shar
     await saved.text();
   };
   try{
+    generationHardwarePolicy(hardwarePolicy);
     if(typeof memoryMonitor!=='boolean')throw TypeError('explicit boolean memory-monitor selection required');
     if(!['raw-glb','retained-fields-only'].includes(assetMode))throw TypeError('explicit supported asset mode required');
     if(sharedComposition&&gpuBufferBudgetBytes!==undefined)
@@ -59,9 +61,8 @@ export async function runGenerationWitness(expectedSha,{memoryMonitor=false,shar
       report.verifiedTensorCount++;report.verifiedInputBytes+=storage.byteLength;report.verifiedDecodedBytes+=values.byteLength;return values;
     };
     setPhase('native-device');const adapter=sharedComposition?sharedComposition.sharedGpu?.adapter:await navigator.gpu?.requestAdapter();if(!adapter)throw Error('WebGPU unavailable');
-    report.backend={vendor:adapter.info.vendor,architecture:adapter.info.architecture,description:adapter.info.description,
-      device:adapter.info.device,isFallbackAdapter:adapter.info.isFallbackAdapter??adapter.isFallbackAdapter};validateNativePrefixBackend(report.backend);
-    if(report.backend.isFallbackAdapter!==false)throw Error('explicit nonfallback native adapter required');
+    Object.assign(report,observeGenerationHardware(adapter,hardwarePolicy));
+    admitGenerationHardware(report.backend,hardwarePolicy);
     const limits=sharedComposition?.sharedGpu?.device?.limits??adapter.limits;
     report.requiredLimits={maxStorageBufferBindingSize:limits.maxStorageBufferBindingSize,maxBufferSize:limits.maxBufferSize,
       maxComputeWorkgroupsPerDimension:limits.maxComputeWorkgroupsPerDimension};

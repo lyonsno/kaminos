@@ -14,13 +14,14 @@ import { validateOccupancyCoordinateFixture } from './occupancy-coordinate-witne
 import { validateSLatDecoderFixture, slatDecoderObservationShapes, validateSLatProjectionFixture, validateSLatProjectionResult, validateSLatConvolutionFixture, validateSLatConvolutionResult } from './slat-decoder-witness-checks.js';
 import {validateGenerationInputs} from './generation-inputs.js';
 import {generationFields,validateGenerationResult,persistGenerationPhase,persistGenerationAsset} from './sparse-generation-witness-checks.js';
+import {generationHardwarePolicy} from './generation-hardware.js';
 import {startProcessMemory} from './process-memory.mjs';
 import {memoryBudgetBytes,admitGenerationGpuBudget} from './generation-memory-policy.js';
 import {validateDecoderActivationStorage} from './slat-decoder-witness-checks.js';
 import {gitSourceIdentity} from './source-attestation.mjs';
 
 const { values } = parseArgs({ options: { ...Object.fromEntries(
-  ['repo-root', 'fixture', 'chrome', 'report', 'expected-commit', 'receiver', 'witness', 'prefix-fixture', 'next-block-fixture', 'sampler-fixture', 'trajectory-fixture', 'memory-python', 'gpu-buffer-budget-mib', 'process-memory-budget-mib','decoder-activation-storage'].map(name => [name, { type: 'string' }])),
+  ['repo-root', 'fixture', 'chrome', 'report', 'expected-commit', 'receiver', 'witness', 'prefix-fixture', 'next-block-fixture', 'sampler-fixture', 'trajectory-fixture', 'memory-python', 'gpu-buffer-budget-mib', 'process-memory-budget-mib','decoder-activation-storage','hardware-policy'].map(name => [name, { type: 'string' }])),
   'fields-only': { type: 'boolean', default: false },
   'mesh-output': { type: 'boolean', default: false } } });
 for (const name of ['repo-root', 'fixture', 'chrome', 'report', 'expected-commit', 'receiver']) {
@@ -90,6 +91,8 @@ try {
   report.phase = 'fixture-admission';
   fixture = await fs.realpath(values.fixture); report.fixtureRoot = fixture;
   report.phase = 'witness-admission'; report.witness = witness;
+  if(values['hardware-policy']&&witness!=='generation')throw Error('--hardware-policy is only for experimental generation; numerical reference witnesses retain their native Apple contract');
+  report.requestedHardwarePolicy=generationHardwarePolicy(values['hardware-policy']);
   if (!['prefix', 'block', 'flow', 'sampler', 'sampler-full', 'decoder', 'coordinates', 'slat', 'slat-decoder', 'slat-projection', 'slat-convolution','generation'].includes(witness)) throw new Error('--witness must be prefix, block, flow, sampler, sampler-full, decoder, coordinates, slat, slat-decoder, slat-projection, slat-convolution or generation');
   if (values['sampler-fixture'] && !isSampler) throw new Error('--sampler-fixture requires sampler witness');
   if (values['trajectory-fixture'] && witness !== 'sampler-full') throw new Error('--trajectory-fixture requires sampler-full witness');
@@ -304,7 +307,7 @@ try {
   report.phase = `native-${witness}-execution`; await persist();
   const result = await cdp.call('Runtime.evaluate', { expression: `(async () => {
     const { ${witness==='generation' ? 'runGenerationWitness' : isSampler ? 'runSparseSamplerWitness' : witness === 'slat-convolution' ? 'runSLatConvolutionWitness' : witness === 'slat-projection' ? 'runSLatProjectionWitness' : witness === 'slat-decoder' ? 'runSLatDecoderWitness' : witness === 'slat' ? 'runSparseSLatWitness' : witness === 'coordinates' ? 'runSparseCoordinatesWitness' : witness === 'decoder' ? 'runSparseDecoderWitness' : witness === 'flow' ? 'runSparseFlowWitness' : witness === 'block' ? 'runSparseBlockWitness' : 'runSparsePrefixWitness'} } = await import('/models/trellis2/sparse-${isSampler?'sampler':witness}-witness.js');
-    const result = await ${witness==='generation' ? 'runGenerationWitness' : isSampler ? 'runSparseSamplerWitness' : witness === 'slat-convolution' ? 'runSLatConvolutionWitness' : witness === 'slat-projection' ? 'runSLatProjectionWitness' : witness === 'slat-decoder' ? 'runSLatDecoderWitness' : witness === 'slat' ? 'runSparseSLatWitness' : witness === 'coordinates' ? 'runSparseCoordinatesWitness' : witness === 'decoder' ? 'runSparseDecoderWitness' : witness === 'flow' ? 'runSparseFlowWitness' : witness === 'block' ? 'runSparseBlockWitness' : 'runSparsePrefixWitness'}(${JSON.stringify(report.fixtureSha256)}${witness==='generation'?', '+JSON.stringify({memoryMonitor:true,assetMode:values['fields-only']?'retained-fields-only':'raw-glb',gpuBufferBudgetBytes,decoderActivationStorage:values['decoder-activation-storage']}):isSampler ? `, ${JSON.stringify(report.samplerFixtureSha256)}, ${JSON.stringify(report.trajectoryFixtureSha256)}` : witness === 'block' ? `, ${JSON.stringify(report.prefixFixtureSha256)}, ${JSON.stringify(report.nextBlockFixtureSha256)}` : witness === 'slat-decoder' ? ', '+JSON.stringify({meshOutput:values['mesh-output'],activationStorage:values['decoder-activation-storage']}) : ''});
+    const result = await ${witness==='generation' ? 'runGenerationWitness' : isSampler ? 'runSparseSamplerWitness' : witness === 'slat-convolution' ? 'runSLatConvolutionWitness' : witness === 'slat-projection' ? 'runSLatProjectionWitness' : witness === 'slat-decoder' ? 'runSLatDecoderWitness' : witness === 'slat' ? 'runSparseSLatWitness' : witness === 'coordinates' ? 'runSparseCoordinatesWitness' : witness === 'decoder' ? 'runSparseDecoderWitness' : witness === 'flow' ? 'runSparseFlowWitness' : witness === 'block' ? 'runSparseBlockWitness' : 'runSparsePrefixWitness'}(${JSON.stringify(report.fixtureSha256)}${witness==='generation'?', '+JSON.stringify({hardwarePolicy:values['hardware-policy'],memoryMonitor:true,assetMode:values['fields-only']?'retained-fields-only':'raw-glb',gpuBufferBudgetBytes,decoderActivationStorage:values['decoder-activation-storage']}):isSampler ? `, ${JSON.stringify(report.samplerFixtureSha256)}, ${JSON.stringify(report.trajectoryFixtureSha256)}` : witness === 'block' ? `, ${JSON.stringify(report.prefixFixtureSha256)}, ${JSON.stringify(report.nextBlockFixtureSha256)}` : witness === 'slat-decoder' ? ', '+JSON.stringify({meshOutput:values['mesh-output'],activationStorage:values['decoder-activation-storage']}) : ''});
     const saved = await fetch('/witness-result', { method: 'POST', body: JSON.stringify(result) });
     if (!saved.ok) throw new Error('browser result was not durably saved');
     return { url: location.href, receipt: await saved.json() };
@@ -324,9 +327,9 @@ try {
   if(generationManifest){
     if(value.result.assetMode!==(values['fields-only']?'retained-fields-only':'raw-glb'))
       throw Error('effective generation asset mode differs from requested mode');
-    validateGenerationResult(value.result,generationManifest);
+    validateGenerationResult(value.result,generationManifest,{hardwarePolicy:report.requestedHardwarePolicy});
     for(const name of ['models/trellis2/dinov3-serving.js','models/trellis2/trellis-generation.js','models/trellis2/generation-inputs.js','models/trellis2/generation-storage.js',
-      'models/trellis2/sparse-generation-witness.js','models/trellis2/sparse-flow.js','models/trellis2/slat-flow.js',
+      'models/trellis2/sparse-generation-witness.js','models/trellis2/generation-hardware.js','models/trellis2/sparse-flow.js','models/trellis2/slat-flow.js',
       'models/trellis2/slat-decoder.js','webgpu-inference-kit/src/inference-runtime.js'])
       if(!report.servedSources[name])throw Error('missing generation served-source attestation '+name);
     for(const name of requiredOutputs)if(report.rawOutputs?.[name]?.byteLength!==observedOutputs[name].byteLength||
