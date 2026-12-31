@@ -8,10 +8,30 @@ export function captureQueuePrefix(queue) {
   return Promise.resolve(fence);
 }
 
+// A bad sample is not a rejected fence. Keep the queue outcome available even
+// if the reporter throws, or does not need a timestamp in the first place.
+export function readQueueTime(now) {
+  if (now == null) return { time: null };
+  try {
+    const time = now();
+    if (!Number.isFinite(time)) throw new TypeError('queue clock returned a non-finite value');
+    return { time };
+  } catch (error) {
+    const timingError = error instanceof Error ? error : new Error('queue clock failed', { cause: error });
+    return { time: null, timingError };
+  }
+}
+
 export function observeQueuePrefix(queue, now) {
+  function complete(outcome) {
+    const { time, timingError } = readQueueTime(now);
+    outcome.completedAtMs = time;
+    if (timingError) outcome.timingError = timingError;
+    return outcome;
+  }
   return captureQueuePrefix(queue).then(
-    () => ({ ok: true, completedAtMs: now() }),
-    error => ({ ok: false, error, completedAtMs: now() }),
+    () => complete({ ok: true }),
+    error => complete({ ok: false, error }),
   );
 }
 
@@ -21,22 +41,23 @@ export function submitQueuePrefix(queue, commandBuffers, now) {
   } catch (error) {
     return { submitted: false, error };
   }
-  const submittedAtMs = now();
+  const prefix = { submitted: true };
   try {
-    const fenceOutcome = observeQueuePrefix(queue, now);
-    return { submitted: true, submittedAtMs, fenceOutcome };
+    prefix.fenceOutcome = observeQueuePrefix(queue, now);
   } catch (error) {
     // The queue owns the commands even though no completion was observed.
-    return { submitted: true, submittedAtMs, error };
+    prefix.error = error;
   }
+  const { time, timingError } = readQueueTime(now);
+  prefix.submittedAtMs = time;
+  if (timingError) prefix.timingError = timingError;
+  return prefix;
 }
 
 export async function retireOldestPrefix(inFlight) {
   const entry = inFlight[0];
-  try {
-    return await entry.fenceOutcome;
-  } finally {
-    if (inFlight[0] !== entry) throw new Error('queue prefix already retired');
-    inFlight.shift();
-  }
+  const outcome = await entry.fenceOutcome;
+  if (inFlight[0] !== entry) throw new Error('queue prefix already retired');
+  inFlight.shift();
+  return outcome;
 }
