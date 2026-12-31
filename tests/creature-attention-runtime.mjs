@@ -234,11 +234,16 @@ try{
   }finally{release();await amber.dispose();world.dispose();}
   // Exercise the shared actor and clock path. An exact step and a live
   // callback must begin with the same animals, independent of file order.
-  async function crossing({service,beforeSource,running=false,moving=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
+  async function crossing({service,beforeSource,running=false,moving=false,reverse=false,x=.35,z=-1.8,target=goal,across=false}={}){
    const places=[{zoneId:'field',enabled:true,preference:1}],creature=structuredClone(setup);
    Object.assign(creature.wander.motion.path,{goal:target,destination:target});
    const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:moving,places,
     creature:{blend_frames:0,action:'wander',transform:{position:[x,0,z],quaternion:[0,0,0,1],scale:[1,1,1]}}}];
+   if(across){
+    const journey=structuredClone(wander);
+    Object.assign(journey.motion.path,{direction:[1,0],goal:[5,0],destination:[5,0]});
+    actors[1].creature.wander=journey;
+   }
    const recipe={encounters:{response:'physical',avoidance:false},running,zones:[{id:'field',label:'Field',transform:wander.area}],actors:reverse?actors.reverse():actors};
    const sceneHost=service?{...host,scene:{...host.scene,open:async()=>({...session,onFrame:service.onFrame})}}:host;
    const loadSources=async input=>{await beforeSource?.();return dependencies.loadSources(input);};
@@ -381,6 +386,54 @@ try{
     }finally{await room.dispose();}
    }
   });
+  await test('sight ages when Amber sits out the crossing, not while the whole room is paused',async()=>{
+   for(const running of [false,true]){
+    const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+    const {room,tick,move,read}=await crossing({service,running,moving:true,x:.6,z:-2.5,target:[0,-5]});
+    try{
+     for(let i=0;i<30;i++)await tick();
+     const seen=observation(read());
+     assert.equal(seen.focus?.id,'creature:ochre');
+     assert.equal(seen.focus.remembered,false);
+     await room.operations.setRunning({running:false});
+     await room.operations.advance({seconds:0});
+     assert.deepEqual(observation(read()),seen);
+     await room.operations.setActive({id:'amber',active:false});
+     if(running)await room.operations.setRunning({running:true});
+     for(let i=0;i<90;i++)await tick();
+     move(10);
+     await room.operations.setActive({id:'amber',active:true});
+     const first=await tick();
+     assert.equal(first.attention.perceived.length,0);
+     assert.equal(first.action.engagement.watch,null);
+     assert.notEqual(first.attention.focus?.id,'creature:ochre','Expired peer still steers the head after three seconds away');
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a paused presentation cannot spend or shorten a peer sighting',async()=>{
+   const {room,tick,read}=await crossing({moving:true});
+   try{
+    for(let i=0;i<30;i++)await tick();
+    const seen=observation(read());assert.equal(seen.focus?.id,'creature:ochre');
+    await room.operations.actor({id:'amber',operation:'attention',input:{enabled:true}});
+    assert.deepEqual(observation(read()),seen);
+    const again=observation(await tick());
+    assert.equal(again.prediction.velocityKnown,true);
+    assert.equal(again.focus?.remembered,false);
+   }finally{await room.dispose();}
+  });
+  await test('changing pose rate cannot change the observed speed of a crossing',async()=>{
+   const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+   const {room,tick}=await crossing({service,running:true,moving:true});
+   try{
+    await room.operations.actor({id:'amber',operation:'rate',input:{rate:2}});
+    const before=observation(await tick()),after=observation(await tick());
+    const dt=after.prediction.observedAt-before.prediction.observedAt;
+    assert.equal(after.focus?.id,'creature:ochre');
+    assert.ok(dt>0);
+    assert.ok(Math.abs(after.focus.lastObservedAt-before.focus.lastObservedAt-dt)<1e-9,'Gaze and crossing age on different intervals');
+   }finally{await room.dispose();}
+  });
   await test('a moved or replaced actor starts fresh velocity evidence on both clocks',async()=>{
    for(const replacement of [false,true])for(const running of [false,true]){
     const {room,tick,move,read}=await crossing();
@@ -411,6 +464,52 @@ try{
     const again=await tick();
     assert.equal(again.attention.perceived[0].point[0],1.75);
     assert.equal(again.action.engagement.prediction.velocityKnown,false);
+   }finally{await room.dispose();}
+  });
+  await test('a familiar crossing cannot leave a second moving target after an edit',async()=>{
+   const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+   const {room,tick,read,move}=await crossing({service,across:true,moving:true,x:-.6,z:-2.2,target:[0,5]});
+   try{
+    for(let i=0;i<110;i++)await tick();
+    const seen=read().attention;
+    assert.ok(seen.familiarity['creature:ochre']>=.85);
+    assert.equal(seen.focus?.id,'creature:ochre');
+    assert.equal(seen.focus.remembered,false);
+    await room.operations.setActive({id:'ochre',active:false});
+    move(-.9);
+    const now=observation(await tick());
+    assert.equal(now.perceived[0]?.id,'creature:ochre');
+    const current=now.perceived[0].point;
+    assert.ok(Math.abs(current[0]-seen.focus.point[0])>.1);
+    assert.equal(now.prediction.velocityKnown,false);
+    for(const sample of [now,observation(await tick())]){
+     if(sample.focus?.id==='creature:ochre')assert.deepEqual(sample.focus.point,current);
+    }
+   }finally{await room.dispose();}
+  });
+  await test('preview starts at the last sighting even when the walker missed physical time',async()=>{
+   const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+   const {room,tick}=await crossing({service,moving:true});
+   try{
+    await tick();
+    await room.operations.setActive({id:'amber',active:false});
+    await room.operations.advance({seconds:.6});
+    await room.operations.setActive({id:'amber',active:true});
+    const fresh=observation(await tick());
+    assert.equal(fresh.focus?.id,'creature:ochre');
+    await room.operations.setPreview({id:'amber',preview:true});
+    await room.operations.actor({id:'amber',operation:'play'});
+    // A single 33 ms service interval still displays frame zero at 30 fps.
+    assert.deepEqual((await tick()).attention.perceived,[]);
+    const early=(await tick()).attention;
+    assert.equal(early.focus?.lastObservedAt,fresh.focus.lastObservedAt);
+    assert.ok(Math.abs(early.focus.confidence-(1-.066/(fresh.focus.expiresAt-fresh.focus.lastObservedAt)))<1e-9);
+    assert.equal(early.focus?.remembered,true);
+    assert.deepEqual(early.perceived,[]);
+    await room.operations.setPreview({id:'amber',preview:false});
+    const next=observation(await tick());
+    assert.equal(next.prediction.velocityKnown,false);
+    assert.equal(next.perceived[0]?.id,'creature:ochre');
    }finally{await room.dispose();}
   });
   await test('preview withdraws live sight and returns to the current world',async()=>{

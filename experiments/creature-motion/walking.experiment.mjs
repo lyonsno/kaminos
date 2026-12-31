@@ -311,7 +311,8 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
  const instruments=document.createElement('div');
  let releaseEncounter=()=>{},frameStamp=0;
- const poseOverlay=createPoseOverlay({THREE});let resolvedOverlay=null;
+ const poseOverlay=createPoseOverlay({THREE});let resolvedOverlay=null,lastPeerOverlay=null;
+ let lastSightTime=0,previewStartedAt=0;
  const composedPose=pose=>resolvedOverlay?resolvedOverlay(pose):pose;
  let readingZoneState=false;
  const unsubscribe=()=>{const previous=stop;stop=null;previous?.();runtime?.flesh.setRunning(false);};
@@ -370,6 +371,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(!transform){placement.updateMatrixWorld(true);runtime.group.updateMatrixWorld(true);const root=[...runtime.bones.values()].find(b=>!b.parent?.isBone),p=root.getWorldPosition(new THREE.Vector3());areaRoot.position.set(p.x,(floor?.position.y??runtime.mesh.geometry.boundingBox?.min.y??0)+.03,p.z);areaRoot.scale.set(inputs.radius??10,1,inputs.radius??10);}
   areaAsset=await session.attach(areaRoot,{owned:true,activate:!replacing,metadata:{fileName:'Wander area',source:null,label:'Wander area'}});relatedAssets.push(areaAsset);
  }
+ // A paused redraw can move the ground under the walker. Compose the
+ // previously resolved head on those feet without making an observation.
+ function redrawPose(){
+  const prior=resolvedOverlay;
+  resolvedOverlay=lastPeerOverlay??prior;
+  try{player.represent();}finally{resolvedOverlay=prior;}
+ }
  function syncArea(){
   if(chosenInputs.grounded_walk===true&&(wander||heldWander)){
    let height;
@@ -380,7 +388,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    // A paused room has no future tick to apply the translated foot targets.
    // Present exactly this step, without seeking or taking over the room clock.
    if(wander?.setGroundHeight(height)&&zoneProvider&&placement.parent&&!disposed){
-    player.represent();
+    redrawPose();
     refreshGuide();
    }
   }
@@ -405,7 +413,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   catch(error){actionError=error.message;unsubscribe();player.pause();refresh();return false;}
  }
  function suspendPeerSight(){
-  peerInterests=[];observedOrigins.clear();observedStep=null;
+  peerInterests=[];observedOrigins.clear();observedStep=null;lastPeerOverlay=null;
   engagement.reset();
   attention.setEngagement(null);
  }
@@ -437,10 +445,12 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
      if(missed||observedOrigins.has(id)&&observedOrigins.get(id)!==sight.origins.get(id))peer.motionGap=true;
     }
    }
-   try{resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));}
+   // Sight belongs to the start of the shared physical interval. The
+   // actor clock still drives the pose, including playback-rate changes.
+   try{resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,observationTime:sight?.elapsed,placement}));}
    finally{peerInterests=[];}
    if(sight){
-    observedStep=sight.step;observation=attention.read();
+    observedStep=sight.step;lastSightTime=sight.elapsed;observation=attention.read();
     observedOrigins=new Map(observation.perceived.filter(p=>p.kind==='creature').map(p=>[p.peerId,sight.origins.get(p.peerId)]));
    }
   }
@@ -465,7 +475,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     ]};
    }
    const intent=a.enabled?engagement.update({time:clock/1000,position,route,observed:a.perceived,focus:a.focus,alarm:a.startle,interrupted:Boolean(a.interruption),arrived:prior.phase==='approaching'&&path.status==='arrived'}):engagement.reset();
-   attention.setEngagement(intent.watch?.id??(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null));
+   attention.setEngagement(intent.watch?.id??(['approaching','inspecting','cautious'].includes(intent.phase)?intent.id:null),intent.watch);
    if(intent.preserveDestination){
     // Scale the proposed turn and advance together. Stage the entire
     // physical interval below, including residual travel and foot landings.
@@ -491,7 +501,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   if(encounterContext?.response==='physical')constraint={...constraint,gaitScale:wander.read().contactRate,awaitContact:physicalSeconds>0};
   const before=wander.snapshot();let state;
   try{state=wander.advance(moving,constraint);}catch(error){resolvedOverlay=null;wander=makeWander({snapshot:before});player.seek(wander.read().frame);throw error;}
-  const present=()=>{try{cycle=state.cycle;source.presentation.cycle=cycle;player.seek(state.frame);attention?.positionReticle(placement);if(playing)player.play();}finally{resolvedOverlay=null;}};
+  const present=()=>{try{cycle=state.cycle;source.presentation.cycle=cycle;player.seek(state.frame);if(sight)lastPeerOverlay=resolvedOverlay;attention?.positionReticle(placement);if(playing)player.play();}finally{resolvedOverlay=null;}};
   const after=()=>{stepFlesh(physicalSeconds);if(guideSegment!==state.path.segments||state.path.navigation)refreshGuide();refresh();};
   if(encounterContext?.response==='physical'&&physicalSeconds>0){
    const matrix=frame.matrixWorld.clone(),inverse=matrix.clone().invert(),from=readWanderPath(before.path),to=state.path;
@@ -553,7 +563,13 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   runtime.group.position.set(0,0,0);runtime.group.quaternion.identity();runtime.group.scale.set(1,1,1);
   const derivedAdapter={...adapter,frame:index=>composedPose(wander?wander.frame(index):walking.frame(index,{mode,cycle}))};
   return attachGivenPalettePlayback({THREE,runtime,adapter:derivedAdapter,source,document,mountRoot:instruments,mountControls:false,posePresentation:liveRoot,now:()=>motionClock,
-   poseModifier:attention?state=>{if(!resolvedOverlay)attention.modify({...state,time:clock/1000,placement});}:null,dirty:()=>session.redraw(),isMounted:()=>Boolean(placement.parent)});
+   poseModifier:attention?state=>{
+    if(resolvedOverlay)return;
+    // A private preview ages the last sighting from the room's time at
+    // entry. A paused pose refresh consumes no physical time.
+    const observationTime=watchPeers?lastSightTime+(wander?0:(clock-previewStartedAt)/1000):undefined;
+    attention.modify({...state,time:clock/1000,observationTime,placement});
+   }:null,dirty:()=>session.redraw(),isMounted:()=>Boolean(placement.parent)});
  }
  function hasContactBody(){
   return Boolean(placement.parent&&(inputs.flesh||runtime.bones.has('pelvis')&&runtime.bones.has('spine-chest')));
@@ -715,7 +731,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   }
   function previewMode(next){
    unsubscribe();player.pause();
-   if(wander)heldWander=wander;
+   if(wander){heldWander=wander;previewStartedAt=clock;}
    if(watchPeers)suspendPeerSight();
    wander=null;actionError=null;mode=next;cycle=0;
    Object.assign(source.presentation,{mode,action:'preview',cycle});
@@ -731,6 +747,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
     if(input.kind==='preview')return previewMode('source');
     unsubscribe();player.pause();
     await ensureArea(inputs.wander?.area??inputs.held_wander_area);active();
+    if(watchPeers&&!wander)attention.resumeObservations();
     if(heldWander){wander=heldWander;heldWander=null;}
     const frame=authoredPlacement(),area=wanderAreaInPlacement({THREE,areaRoot,placement:frame});
     if(!wander){
@@ -811,7 +828,8 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    attention:operation('attention',input=>{if(!attention)throw Error('This creature has no attention setup');if(typeof input?.enabled!=='boolean')throw Error('Attention enabled must be boolean');attention.setEnabled(input.enabled);if(!input.enabled){engagement.reset();if(!watchPeers)wander?.setDestination(null);}chosenInputs={...chosenInputs,attention:{...chosenInputs.attention,enabled:input.enabled}};
     // While not playing no frame will come to clear or apply the turn: show
     // the displayed source frame again without moving time.
-    if(player.read().status!=='playing'){player.represent();host.scene.refreshPresentation?.(asset);}
+    if(!input.enabled)lastPeerOverlay=null;
+    if(player.read().status!=='playing'){redrawPose();host.scene.refreshPresentation?.(asset);}
     return read();}),
    floor:operation('floor',input=>{if(!floor)throw Error('No walking reference floor is mounted');if(typeof input?.visible!=='boolean')throw Error('Reference floor visibility must be boolean');floor.visible=input.visible;session.redraw();return read();}),
   };
