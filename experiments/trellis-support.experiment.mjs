@@ -30,25 +30,55 @@ export default {
     const restoreLod=()=>lod.setSettings({enabled:previousLod.enabled});
     let asset,sourceMesh,source,candidate,group,patchMesh,patchTint,retainedMeshes=[],volumeMesh,wire,boundaryWire,resources=[],status,selector,disposed=false,pending=false,error=null,generation=0,loadGeneration=0,effective='source',projectedPixels=null,loadSession;
     let probeResult=null,probeLines,probeResources=[],probePending=false,probeVersion=0,sourceMaterial,lightingResult=null,lightingVersion=0,lightingPending=false;
-    const fields=new Map();let exampleSelector,comparisonChoices,checkpointChoices,outlineButton,comparison=null,comparisonVersion=0,comparisonPending=false,checkpointId=null,sourceDigest=null;
+    const fields=new Map();let sectionLabel,exampleSelector,comparisonChoices,checkpointChoices,outlineButton,comparison=null,comparisonVersion=0,comparisonPending=false,checkpointId=null,sourceDigest=null;
     let comparisonEntries=[],comparisonError=null,inspectionLight=null;const inspectionLights=new Set();
     const comparisonCatalog=inputs.comparisonCatalog??DEFAULT_COMPARISON_CATALOG;
     try{const response=await fetch(comparisonCatalog);if(!response.ok)throw Error(`Checkpoint catalog HTTP ${response.status}`);const catalog=await response.json();if(catalog.schema!=='kaminos.trellis-patch-comparison.v1'||!Array.isArray(catalog.checkpoints))throw Error('Unknown patch comparison catalog');comparisonEntries=catalog.checkpoints;}catch(e){comparisonError=e.message;}
     const clearProbe=(cancel=true)=>{lightingVersion++;lightingResult=null;lightingPending=false;if(cancel)probeVersion++;probeLines?.removeFromParent();for(const r of probeResources)r.dispose();probeResources=[];probeLines=null;probeResult=null;probePending=false;};
     const free=()=>{clearProbe();group?.removeFromParent();for(const r of resources)r.dispose();resources=[];group=null;};
-    const read=()=>({objectId:asset?.id,sourceUrl,source:asset?.source,backend:'WebGPU',mode,effective,threshold,projectedPixels,pending,error,region:structuredClone(recipe),candidate:candidate?summary(candidate):null,probe:probeResult?structuredClone(probeResult):null,probePending,lightingPending,lighting:lightingResult?structuredClone(lightingResult):null,sourceMaterial:sourceMaterial?.read(),
+    function sectionDescription(c){
+      if(comparisonPending)return 'Loading section checkpoint…';
+      if(!c)return comparisonError?'Section unavailable · '+comparisonError:'No section selected';
+      if(effective!=='comparison')return 'Section hidden · '+effective;
+      const source=c.sourceKind==='raw-fields'?'Raw TRELLIS fields':'Finished GLB / PBR';
+      const learner=c.checkpoint.coverage?'NeuMIP + coverage':'NeuMIP';
+      const name=c.checkpoint.label;
+      if(c.trainingPending)return source+' · training pending';
+      if(c.modelError)return source+' · '+name+' unavailable. '+c.modelError.split(': ')[0]+'. Click the checkpoint to retry.';
+      if(c.effective==='source-outside-trained-hemisphere')return source+' · outside the trained view for '+name;
+      if(c.effective==='source')return source+' · source for '+name;
+      return learner+' · '+name+' · '+c.checkpoint.resolution+'² · LOD '+c.lod;
+    }
+    const read=()=>{
+      const section=comparison?.read();
+      const label=sectionDescription(section);
+      return {objectId:asset?.id,sourceUrl,source:asset?.source,backend:'WebGPU',mode,effective,threshold,projectedPixels,pending,error,region:structuredClone(recipe),candidate:candidate?summary(candidate):null,probe:probeResult?structuredClone(probeResult):null,probePending,lightingPending,lighting:lightingResult?structuredClone(lightingResult):null,sourceMaterial:sourceMaterial?.read(),
       sourceRoute:{beautyLodEnabled:lod.read().enabled,previousBeautyLodEnabled:previousLod.enabled,scope:'page-local full-source inspection; restored when experiment closes'},
-      inspectionLight,sceneLights:host.scene.objects().filter(o=>o.type==='light').map(o=>({id:o.id,...o.light,position:o.object.position.toArray(),rotation:o.object.rotation.toArray().slice(0,3)})),comparison:{...(comparison?.read()??{available:false}),pending:comparisonPending,error:comparisonError,checkpoints:comparisonEntries.map(e=>({id:e.id,label:e.label})),view:session.readView()},learnedMaterial:comparison?(comparison.read().learnedAvailable?'trained checkpoint on its original section':'training pending; actual source section only'):'absent: solid support is a geometry diagnostic',continuation:'Reopen using shareInputs; source and fitted geometry are reconstructed. Native scene transforms apply to the loaded asset.',shareInputs:{sourceUrl,region:structuredClone(recipe),mode,threshold,comparisonCatalog,checkpoint:checkpointId,comparison:comparison?.read().requested??'source',outline:comparison?.read().outline??true}});
-    const publish=()=>updateInputs(read().shareInputs);
+      inspectionLight,sceneLights:host.scene.objects().filter(o=>o.type==='light').map(o=>({id:o.id,...o.light,position:o.object.position.toArray(),rotation:o.object.rotation.toArray().slice(0,3)})),comparison:{
+        ...(section??{available:false}),label,pending:comparisonPending,error:comparisonError??section?.modelError??null,
+        checkpoints:comparisonEntries.map(e=>({id:e.id,label:e.label})),view:session.readView()
+      },learnedMaterial:label,continuation:'shareInputs reconstructs the selected setup. Save the live camera, scene transforms and lights separately.',
+      shareInputs:{sourceUrl,region:structuredClone(recipe),mode,threshold,comparisonCatalog,checkpoint:checkpointId,
+        comparison:section?.requested??'source',outline:section?.outline??true,
+        ...(inputs.frame==='region'?{frame:'region'}:{}),...(inputs.inspectionLight===false?{inspectionLight:false}:{})}};
+    };
+    // A rebuild may be midway through installing a new checkpoint.
+    const publish=()=>{if(!comparisonPending)updateInputs(read().shareInputs);};
     const sync=()=>{
       if(selector)selector.value=mode;
       if(outlineButton){outlineButton.disabled=!comparison;outlineButton.setAttribute('aria-pressed',String(comparison?.read().outline??false));}
-      if(comparisonChoices){comparisonChoices.value=comparison?.read().requested??'source';comparisonChoices.disabled=!comparison||comparisonPending;comparisonChoices.setUnavailable('learned',!comparison?.read().learnedAvailable);}
+      if(sectionLabel)sectionLabel.textContent=sectionDescription(comparison?.read());
+      if(comparisonChoices){
+        const c=comparison?.read();
+        comparisonChoices.value=effective==='comparison'&&c?(c.effective==='learned'?'learned':'source'):'';
+        comparisonChoices.disabled=!comparison||comparisonPending;
+        comparisonChoices.setUnavailable('learned',!c?.learnedAvailable);
+      }
       if(checkpointChoices){checkpointChoices.value=checkpointId??'';checkpointChoices.disabled=comparisonPending;}
       if(exampleSelector){exampleSelector.disabled=sourceUrl!==DEFAULT_SOURCE;exampleSelector.value=sourceUrl===DEFAULT_SOURCE?(Object.entries(PLATE_REGIONS).find(([,r])=>Object.entries(r).every(([k,v])=>JSON.stringify(recipe[k])===JSON.stringify(v)))?.[0]??'custom'):'custom';}
       for(const[k,field]of fields){const v=k.startsWith('origin')?recipe.origin[Number(k.at(-1))]:k==='threshold'?threshold:recipe[k];if(field.ownerDocument.activeElement!==field)field.value=String(v);}
       if(status){status.dataset.trellisSupportStatus=JSON.stringify({origin:recipe.origin,pending,error,probePending,probeSamples:probeResult?.samples.length??0});status.textContent=pending?'Constructing support in WebGPU…':error?`Retaining previous candidate: ${error}`:candidate?`${candidate.patch.length} source fragments from ${new Set(candidate.patch.map(t=>t.sourceTriangle)).size} original triangles; 12 support triangles; ${candidate.boundarySegments.length} addressed boundary segments. ${effective==='support'?'Solid support diagnostic — no learned material.':'Original material maps preserved.'}\nProjected support box: ${projectedPixels===null?'not measured':Math.round(projectedPixels)+' pixels across'}. LOD is a footprint routing preview; no performance crossover measured.`:'No candidate';if(probePending)status.textContent+=' Tracing source probes…';else if(probeResult){const hits=probeResult.samples.filter(s=>s.hit),range=k=>`${Math.min(...hits.map(s=>s.material[k])).toFixed(3)}–${Math.max(...hits.map(s=>s.material[k])).toFixed(3)}`;status.textContent+=` Probes: ${hits.length} source hits, ${probeResult.samples.filter(s=>!s.hit&&s.intersectsSupport).length} volume exits.`;if(hits.length)status.textContent+=` Material samples: roughness ${range('roughness')}, metalness ${range('metalness')}.`;status.textContent+=' Source-map LOD 0.';if(lightingPending)status.textContent+=' Evaluating directional lighting…';else if(lightingResult)status.textContent+=` Textured directional lighting: ${lightingResult.radiance.length} rays, ${lightingResult.bounces} bounce(s), clipped region only; no footprint integral.`;}}
-      if(status){if(comparisonPending)status.textContent+=' Loading section checkpoint…';else if(comparisonError)status.textContent+=' Section comparison: '+comparisonError;else if(mode==='comparison'&&comparison){const c=comparison.read();status.textContent=c.trainingPending?`${c.checkpoint.label}: actual high-detail source section; training pending, no learned result yet. Surrounding finished PBR unchanged. Section uses direct lights only.`:`${c.checkpoint.label}: ${c.checkpoint.resolution}² fields, ${(c.checkpoint.bytes/1024).toFixed(1)} KiB, trained LOD 0. ${c.effective==='learned'?'Learned section':c.effective==='source'?'Source section':'Source shown outside the trained viewing hemisphere'}. Surrounding PBR unchanged. Section comparison uses direct lights only; no environment/indirect response. ${c.geometry}`;}}
+      if(status){if(comparisonPending)status.textContent+=' Loading section checkpoint…';else if(comparisonError)status.textContent+=' Section comparison: '+comparisonError;else if(mode==='comparison'&&comparison){const c=comparison.read();status.textContent=c.modelError?sectionDescription(c):c.trainingPending?`${c.checkpoint.label}: actual high-detail source section; training pending, no learned result yet. Surrounding finished PBR unchanged. Section uses direct lights only.`:`${c.checkpoint.label}: ${c.checkpoint.resolution}² fields, ${(c.checkpoint.bytes/1024).toFixed(1)} KiB, LOD 0. ${c.effective==='learned'?'Learned section':c.effective==='source'?'Source section':'Source shown outside the trained viewing hemisphere'}. Surrounding PBR unchanged. Section comparison uses direct lights only; no environment/indirect response. ${c.geometry}`;}}
     };
     function applyVisibility(){
       if(!candidate)return;
@@ -102,7 +132,11 @@ export default {
       const previousRegion=JSON.stringify(recipe),token=++comparisonVersion;comparisonPending=true;comparisonError=null;sync();let next;
       try{next=await createTrellisPatchComparison({device,source,sourceMesh,entry,contextSourceUrl:sourceUrl,contextHash:sourceDigest});if(disposed||token!==comparisonVersion){next.dispose();return read();}
         await rebuild(entry.region);if(disposed||token!==comparisonVersion){next.dispose();return read();}
-        const requested=next.read().learnedAvailable?(comparison?.read().requested??inputs.comparison??'source'):'source';comparison?.dispose();comparison=next;comparison.setOutline(inputs.outline??true);checkpointId=id;comparison.set(requested,new Vector3().fromArray(session.readView().position));mode='comparison';if(previousRegion!==JSON.stringify(recipe))frameRegion();applyVisibility();publish();record({kind:'trellis-support.checkpoint',phase:'applied',effective:read().comparison});return read();
+        const requested=!next.read().trainingPending?(comparison?.read().requested??inputs.comparison??'source'):'source';next.setOutline(comparison?.read().outline??inputs.outline??true);
+        next.set(requested,new Vector3().fromArray(session.readView().position));
+        comparison?.dispose();comparison=next;checkpointId=id;mode='comparison';comparisonPending=false;
+        if(previousRegion!==JSON.stringify(recipe))frameRegion();
+        applyVisibility();publish();record({kind:'trellis-support.checkpoint',phase:'applied',effective:read().comparison});return read();
       }catch(e){next?.dispose();if(token===comparisonVersion)comparisonError=e.message;throw e;}finally{if(token===comparisonVersion){comparisonPending=false;sync();}}
     }
     async function load(url){
@@ -163,7 +197,8 @@ export default {
         inspectCandidate(){sourceMesh.updateWorldMatrix(true,false);group.updateWorldMatrix(true,false);return {state:read(),patch:candidate.patch,retained:candidate.retained,boundarySegments:candidate.boundarySegments,untouched:Array.from(candidate.untouched),frame:candidate.frame,lo:candidate.lo,hi:candidate.hi,transforms:{sourceWorld:sourceMesh.matrixWorld.elements,partitionWorld:group.matrixWorld.elements,sourceParentVisible:sourceMesh.parent.visible,sourceVisible:sourceMesh.visible,partitionVisible:group.visible,patchVisible:patchMesh.visible,wireVisible:wire.visible,partitionParent:group.parent.name,sourceParent:sourceMesh.parent.name}};},
       },
       mount({root:panel,document,invoke}){
-        panel.dataset.trellisSupportControls='true';const description=document.createElement('p');description.textContent='Compare the learned square in its original place, with surrounding PBR unchanged. Checkpoints and section appearance are direct choices. Geometry diagnostics remain below.';panel.append(description);
+        panel.dataset.trellisSupportControls='true';sectionLabel=document.createElement('p');sectionLabel.setAttribute('role','status');sectionLabel.style.fontWeight='600';panel.append(sectionLabel);
+        const description=document.createElement('p');description.textContent='Direct light on the square. Surrounding PBR stays in place.';panel.append(description);
         const heading=text=>{const h=document.createElement('div');h.textContent=text;h.style.marginTop='10px';h.style.fontWeight='600';panel.append(h);};
         heading('Section checkpoint');checkpointChoices=createChoiceButtons(document,{label:'Section checkpoint',entries:comparisonEntries.map(e=>[e.id,e.label]),onChange:value=>invoke('setCheckpoint',value).catch(e=>{comparisonError=e.message;sync();})});panel.append(checkpointChoices);
         heading('Section appearance');comparisonChoices=createChoiceButtons(document,{label:'Section appearance',entries:[['source','Source section'],['learned','Learned section']],onChange:value=>invoke('setComparison',value).catch(e=>{comparisonError=e.message;sync();})});panel.append(comparisonChoices);outlineButton=document.createElement('button');outlineButton.textContent='Section outline';outlineButton.addEventListener('click',()=>invoke('setOutline',!comparison.read().outline).catch(e=>{comparisonError=e.message;sync();}));panel.append(outlineButton);const lightButton=document.createElement('button');lightButton.textContent='Add comparison light';lightButton.addEventListener('click',()=>invoke('addComparisonLight').catch(e=>{comparisonError=e.message;sync();}));panel.append(lightButton);

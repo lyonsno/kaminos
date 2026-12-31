@@ -37,9 +37,14 @@ export async function createTrellisPatchComparison({device,source,sourceMesh,ent
  if(entry.contextSource!==contextSourceUrl||entry.contextSha256!==contextHash)throw Error('Checkpoint context source does not match this mesh');
  const waiting=entry.trainingPending===true&&entry.model==null&&['raw-fields','glb'].includes(entry.teacher?.kind);
  if((!waiting&&!entry.model?.sha256)||!entry.region||!Number.isFinite(entry.samplingPlaneHeight)||!(entry.tileSize>0&&entry.tileSize<=2*entry.region.radius)||entry.lod!==0)throw Error('Checkpoint requires exact source, region, reference plane and trained LOD0');
- const owned=[];let root,model,sourcePatch,studentPatch,disposed=false;
+ const owned=[];let root,model,modelError=null,sourcePatch,studentPatch,disposed=false;
  try{
-  if(!waiting)model=await loadNeumipModel(entry.model.url,{sha256:entry.model.sha256});
+  // A failed weight check can still show the verified source at this exact cut.
+  // Errors in source verification, clipping or material construction stay fatal.
+  if(!waiting){
+   try{model=await loadNeumipModel(entry.model.url,{sha256:entry.model.sha256});}
+   catch(error){modelError=String(error.message||error);}
+  }
   const recipe={...entry.region,radius:entry.tileSize/2},prepared=prepareSupportVolume(source,recipe),candidate={...prepared,...await clipSupportVolume(device,prepared)};
   let rawSource;
   if(entry.teacher?.kind==='raw-fields'){
@@ -60,12 +65,15 @@ export async function createTrellisPatchComparison({device,source,sourceMesh,ent
   sourceMesh.parent.add(root);root.visible=false;
   let requested='source',effective='source';
   const set=(value,cameraPosition)=>{
-   if(disposed)throw Error('Patch comparison is disposed');if(!['source','learned'].includes(value))throw Error('Unknown section appearance');if(value==='learned'&&!model)throw Error('Training pending: no learned checkpoint exists for this source section');requested=value;
+   if(disposed)throw Error('Patch comparison is disposed');if(!['source','learned'].includes(value))throw Error('Unknown section appearance');if(value==='learned'&&waiting)throw Error('Training pending: no learned checkpoint exists for this source section');requested=value;
    const frame=supportFrame(entry.region),p=cameraPosition?.clone();if(p){sourceMesh.updateWorldMatrix(true,false);sourceMesh.worldToLocal(p);p.sub(new Vector3().fromArray(frame.origin)).normalize();}
-   const cosine=p?p.dot(new Vector3().fromArray(frame.n)):1;effective=value==='learned'&&cosine<.1?'source-outside-trained-hemisphere':value;
+   const cosine=p?p.dot(new Vector3().fromArray(frame.n)):1;
+   effective=value;
+   if(value==='learned'&&!model)effective='source-weights-unavailable';
+   else if(value==='learned'&&cosine<.1)effective='source-outside-trained-hemisphere';
    sourcePatch.visible=effective!=='learned';if(studentPatch)studentPatch.visible=effective==='learned';sourceMesh.updateMatrix();root.matrix.copy(sourceMesh.matrix);
   };
   set('source');
-  return {root,sourcePatch,studentPatch,set,setOutline(value){if(typeof value!=='boolean')throw Error('Section outline must be boolean');border.visible=value;},read:()=>({available:true,learnedAvailable:!!model,trainingPending:waiting,requested,effective,lod:0,outline:border.visible,checkpoint:{id:entry.id,label:entry.label,sha256:entry.model?.sha256??null,url:model?.source.url??null,bytes:model?.source.bytes??0,resolution:model?.mips[0].width??null,coverage:!!model?.coverage},sourceIdentity:entry.teacher?.sha256??contextHash,contextIdentity:contextHash,region:entry.region,tileSize:entry.tileSize,samplingPlaneHeight:entry.samplingPlaneHeight,lighting:'Source section and learner use native direct lights, no indirect/environment response; surrounding PBR unchanged',geometry:'Source section uses exact selected triangles; learner uses one planar tile with learned offset and optional coverage. No learned depth buffer or external shadow reconstruction.',worldCenter:sourceMesh.localToWorld(new Vector3().fromArray(entry.region.origin).addScaledVector(new Vector3().fromArray(supportFrame(entry.region).n),entry.samplingPlaneHeight)).toArray(),sourceTriangles:sourcePatch.geometry.attributes.position.count/3,renderState:[sourcePatch,studentPatch].filter(Boolean).map(m=>({visible:m.visible,parentVisible:m.parent.visible,type:m.material.type,lights:m.material.lights,opacity:m.material.opacity,side:m.material.side,depthTest:m.material.depthTest,positionCount:m.geometry.attributes.position.count,worldPosition:m.getWorldPosition(new Vector3()).toArray(),normal:Array.from(m.geometry.attributes.normal.array.slice(0,3)),emissive:m.material.emissive?.toArray(),ancestors:(()=>{const a=[];for(let o=m;o;o=o.parent)a.push({name:o.name,type:o.type,visible:o.visible});return a;})()}))}),dispose(){if(disposed)return;disposed=true;root.removeFromParent();for(const resource of owned)resource.dispose();}};
+  return {root,sourcePatch,studentPatch,set,setOutline(value){if(typeof value!=='boolean')throw Error('Section outline must be boolean');border.visible=value;},read:()=>({available:true,learnedAvailable:!!model,trainingPending:waiting,modelError,requested,effective,sourceKind:entry.teacher?.kind??'glb',lod:0,outline:border.visible,checkpoint:{id:entry.id,label:entry.label,expectedSha256:entry.model?.sha256??null,sha256:model?.source.sha256??null,url:model?.source.url??null,bytes:model?.source.bytes??0,resolution:model?.mips[0].width??null,coverage:!!model?.coverage},sourceIdentity:entry.teacher?.sha256??contextHash,contextIdentity:contextHash,region:entry.region,tileSize:entry.tileSize,samplingPlaneHeight:entry.samplingPlaneHeight,lighting:'Source section and learner use native direct lights, no indirect/environment response; surrounding PBR unchanged',geometry:'Source section uses exact selected triangles; learner uses one planar tile with learned offset and optional coverage. No learned depth buffer or external shadow reconstruction.',worldCenter:sourceMesh.localToWorld(new Vector3().fromArray(entry.region.origin).addScaledVector(new Vector3().fromArray(supportFrame(entry.region).n),entry.samplingPlaneHeight)).toArray(),sourceTriangles:sourcePatch.geometry.attributes.position.count/3,renderState:[sourcePatch,studentPatch].filter(Boolean).map(m=>({visible:m.visible,parentVisible:m.parent.visible,type:m.material.type,lights:m.material.lights,opacity:m.material.opacity,side:m.material.side,depthTest:m.material.depthTest,positionCount:m.geometry.attributes.position.count,worldPosition:m.getWorldPosition(new Vector3()).toArray(),normal:Array.from(m.geometry.attributes.normal.array.slice(0,3)),emissive:m.material.emissive?.toArray(),ancestors:(()=>{const a=[];for(let o=m;o;o=o.parent)a.push({name:o.name,type:o.type,visible:o.visible});return a;})()}))}),dispose(){if(disposed)return;disposed=true;root.removeFromParent();for(const resource of owned)resource.dispose();}};
  }catch(e){root?.removeFromParent();for(const resource of owned)resource.dispose();throw e;}
 }
