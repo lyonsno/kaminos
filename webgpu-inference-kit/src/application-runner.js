@@ -1,12 +1,12 @@
 import { createWebGpuInferenceControl } from './inference-control.js';
-import { createApplicationSettlement } from './application-settlement.js';
+import { createApplicationSettlement, settleForRelease } from './application-settlement.js';
 
 // Shared run lifetime used by the Klein and SuperMat application entry points.
 // Device creation, model loading/resources and final app destruction stay with the port.
 export function createWebGpuApplicationRunner({ session, foreground, routeId,
   label, phase, runtimeLabel, prepare, execute, scheduling = {},
   assertOpen, getError, onFatal, settle } = {}) {
-  let active = null;
+  let active = null, held = null, retirement = null;
   const stopped = signal => {
     if (!signal.aborted) return;
     const error = new Error(String(signal.reason?.message ?? signal.reason ?? `${label} stopped`));
@@ -88,12 +88,27 @@ export function createWebGpuApplicationRunner({ session, foreground, routeId,
         signal?.removeEventListener('abort', forward);
         abort.signal.removeEventListener('abort', cancel);
         try { if (admission) await settlement.drain(admission); }
-        finally { active = null; }
+        finally {
+          if (settlement.error) held = settlement;
+          active = null;
+        }
       }
     });
     return current.promise;
   }
-  return Object.freeze({ run,
+  // Ports stop admission synchronously. Concurrent callers share this attempt;
+  // a failed fence keeps the exact run and all model resources for a retry.
+  function retire(pending, release) {
+    if (retirement) return retirement;
+    retirement = (async () => {
+      await Promise.allSettled([active?.promise, pending]);
+      await settleForRelease(session, held);
+      held = null;
+      await release?.();
+    })().catch(error => { retirement = null; throw error; });
+    return retirement;
+  }
+  return Object.freeze({ run, retire,
     pause: async () => active?.control ? active.control.pause() : null,
     resume: async () => active?.control ? active.control.resume() : null,
     stop: (reason = 'stopped by user') => active?.abort.abort(reason),

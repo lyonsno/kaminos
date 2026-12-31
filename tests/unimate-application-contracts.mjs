@@ -171,7 +171,14 @@ try {
   await generator.destroy();
   await assert.rejects(generator.generate({ text: 'Walk.', seed: 11 }), /destroyed/);
   assert.equal(session.snapshot().status, 'active'); assert.equal(app.foreground.snapshot().disposed, false);
+  events.length = 0;
+  device.queue.onSubmittedWorkDone = () => ({ then: false });
+  await assert.rejects(second.destroy(), { gpuRouteHeld: true });
+  assert(!events.includes('den.destroy')); assert(!events.includes('t5.destroy'));
+  device.queue.onSubmittedWorkDone = async () => {};
   await second.destroy();
+  assert.equal(events.filter(e => e === 'den.destroy').length, 1);
+  assert.equal(events.filter(e => e === 't5.destroy').length, 1);
   console.log('UniMate admission, controls, reuse, settlement and borrowed-host survival: pass');
 } finally {
   gate?.resolve();

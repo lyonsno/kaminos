@@ -28,7 +28,7 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
   if (session && !foreground) throw Error('a shared U2Net session requires its host foreground service');
   if (session && device && device !== session.device) throw Error('U2Net session and device must match');
   device ??= session?.device;
-  let adapter = null, weightRoute = null, loading = null, runner = null, closing = null, destroyed = false, fatal = null;
+  let adapter = null, weightRoute = null, loading = null, runner = null, destroyed = false, fatal = null;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this U2Net app has been destroyed');
@@ -89,6 +89,7 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
         if (result.status !== 'succeeded') throw Object.assign(Error(result.failure?.message ?? result.status), { name: result.failure?.name ?? 'Error' });
         assertOpen();
       } catch (error) {
+        if (destroyed) throw error; // Retirement owns the pending uploads and weight route.
         try { await device.queue.onSubmittedWorkDone(); adapter?.dispose(); adapter = null;
           await route.drain(); session.unregisterRoute(route.routeId); weightRoute = null; }
         catch (cleanup) { fatal = new AggregateError([error, cleanup], 'U2Net load cleanup failed'); throw fatal; }
@@ -115,25 +116,25 @@ export async function createU2NetApp({ device, session, foreground, gpu = global
     error: fatal?.message ?? null, routeId,
     ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } }; }
   function destroy() {
-    if (closing) return closing;
-    destroyed = true; stop('U2Net app destroyed'); loadAbort.abort('U2Net app destroyed');
-    closing = (async () => {
-      await Promise.allSettled([runner.pending, loading]);
-      const errors = [];
-      try { await device.queue.onSubmittedWorkDone(); } catch (e) { errors.push(e); }
-      try { adapter?.dispose(); adapter = null; } catch (e) { errors.push(e); }
-      if (weightRoute) { try { await weightRoute.drain(); session.unregisterRoute(weightRoute.routeId); weightRoute = null; } catch (e) { errors.push(e); } }
-      if (ownsForeground) { try { await foreground.dispose(); } catch (e) { errors.push(e); } }
-      if (ownsSession) { try { session.close(); } catch (e) { errors.push(e); } }
+    if (!destroyed) {
+      destroyed = true; stop('U2Net app destroyed'); loadAbort.abort('U2Net app destroyed');
+    }
+    return runner.retire(loading, async () => {
+      adapter?.dispose(); adapter = null;
+      if (weightRoute) { await weightRoute.drain(); session.unregisterRoute(weightRoute.routeId); weightRoute = null; }
+      if (ownsForeground) await foreground.dispose();
+      if (ownsSession) session.close();
       device.removeEventListener?.('uncapturederror', onGpuError);
       if (ownsDevice) device.destroy();
-      if (errors.length) throw new AggregateError(errors, 'U2Net destruction failed');
-    })(); return closing;
+    });
   }
   const app = Object.freeze({ device, session, foreground, routeId, get model() { return adapter; },
     load: loadWeights, removeForeground, pause, resume, stop, snapshot, destroy });
   if (load) { try { await loadWeights(); } catch (error) {
-    try { await destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'U2Net setup cleanup failed'); }
+    try { await destroy(); } catch (cleanup) {
+      throw Object.assign(new AggregateError([error, cleanup], 'U2Net setup cleanup failed'),
+        { gpuRouteHeld: cleanup.gpuRouteHeld, retryCleanup: destroy });
+    }
     throw error;
   } }
   return app;

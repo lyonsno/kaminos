@@ -28,6 +28,21 @@ async function Adapter(options) {
     } };
   created.push(producer); return producer;
 }
+{
+  const dev = device(), gate = deferred(), entered = deferred();
+  const app = await createSuperMatApp({ device: dev, load: false, Adapter,
+    adapterOptions: { loading: async () => { dev.queue.submit(['upload']); entered.resolve(); await gate.promise; } } });
+  const aborted = assert.rejects(app.load(), { name: 'AbortError' });
+  await entered.promise;
+  dev.queue.onSubmittedWorkDone = () => undefined;
+  const held = assert.rejects(app.destroy(), { gpuRouteHeld: true });
+  gate.resolve(); await aborted; await held;
+  const model = created.at(-1);
+  assert.equal(model.released, 0, 'aborted load cannot release before destruction fences its upload');
+  assert.equal(app.session.snapshot().routes.length, 1);
+  dev.queue.onSubmittedWorkDone = async () => {};
+  await app.destroy(); assert.equal(model.released, 1);
+}
 async function frame(foreground, id) { assert.equal((await foreground.request({ requestId: id,
   run: opportunity => opportunity.submit([id]) }).completion).status, 'completed'); }
 const image = { width: 1, height: 1, data: new Uint8Array([1, 2, 3, 255]) };

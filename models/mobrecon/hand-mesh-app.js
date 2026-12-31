@@ -24,7 +24,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
   if (session && !foreground) throw Error('a shared hand session requires its host foreground service');
   if (session && device && session.device !== device) throw Error('hand session and device must match');
   device ??= session?.device;
-  let route = null, loading = null, closing = null, destroyed = false, fatal = null, runner;
+  let route = null, loading = null, destroyed = false, fatal = null, runner;
   const loadAbort = new AbortController();
   function assertOpen() {
     if (destroyed) throw Error('this hand app has been destroyed');
@@ -67,6 +67,7 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
             await device.queue.onSubmittedWorkDone();
             assertOpen(); stopped(loadAbort.signal);
           } catch (error) {
+            if (destroyed) throw error; // Retirement owns the pending uploads and route.
             // Keep admission until uploads/readbacks have retired, even after a failed load.
             try { await device.queue.onSubmittedWorkDone(); route?.release(); route = null; }
             catch (cleanup) { onFatal(new AggregateError([error, cleanup], 'Hand loading cleanup failed')); throw fatal; }
@@ -116,26 +117,25 @@ export async function createHandMeshApp({ device, session, foreground, gpu = glo
       ownership: { device: ownsDevice ? 'owned' : 'borrowed', session: ownsSession ? 'owned' : 'borrowed', foreground: ownsForeground ? 'owned' : 'borrowed' } };
   }
   function destroy() {
-    if (closing) return closing;
-    destroyed = true; runner.stop('Hand app destroyed'); loadAbort.abort('Hand app destroyed');
-    closing = (async () => {
-      await Promise.allSettled([runner.pending, loading]);
-      const errors = [];
-      try { await device.queue.onSubmittedWorkDone(); } catch (error) { errors.push(error); }
-      try { route?.release(); route = null; } catch (error) { errors.push(error); }
-      if (ownsForeground) { try { await foreground.dispose(); } catch (error) { errors.push(error); } }
-      if (ownsSession) { try { session.close(); } catch (error) { errors.push(error); } }
+    if (!destroyed) {
+      destroyed = true; runner.stop('Hand app destroyed'); loadAbort.abort('Hand app destroyed');
+    }
+    return runner.retire(loading, async () => {
+      route?.release(); route = null;
+      if (ownsForeground) await foreground.dispose();
+      if (ownsSession) session.close();
       device.removeEventListener?.('uncapturederror', onGpuError);
       if (ownsDevice) device.destroy();
-      if (errors.length) throw new AggregateError(errors, 'Hand app destruction failed');
-    })();
-    return closing;
+    });
   }
   const app = Object.freeze({ device, session, foreground, routeId, get route() { return route; },
     get identity() { return route?.identity ?? null; }, get faces() { return route?.faces ?? null; },
     load: loadWeights, infer, pause: runner.pause, resume: runner.resume, stop: runner.stop, snapshot, destroy });
   if (load) { try { await loadWeights(); } catch (error) {
-    try { await destroy(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Hand setup cleanup failed'); }
+    try { await destroy(); } catch (cleanup) {
+      throw Object.assign(new AggregateError([error, cleanup], 'Hand setup cleanup failed'),
+        { gpuRouteHeld: cleanup.gpuRouteHeld, retryCleanup: destroy });
+    }
     throw error;
   } }
   return app;
