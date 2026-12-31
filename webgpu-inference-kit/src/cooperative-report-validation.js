@@ -247,7 +247,7 @@ function validateBoundaries(errors, report) {
       }
       if (boundary.failure != null) errors.push(`${label}.failure must be null on success`);
     } else {
-      if (!new Set(['complete', 'failed', 'cancelled', 'pending']).has(boundary.status)) {
+      if (!new Set(['complete', 'failed', 'cancelled', 'interrupted', 'pending']).has(boundary.status)) {
         errors.push(`${label}.status must be terminal or untouched pending`);
       }
       if (boundary.status === 'failed' || boundary.status === 'cancelled') {
@@ -257,6 +257,9 @@ function validateBoundaries(errors, report) {
         }
       } else if (boundary.failure != null) {
         errors.push(`${label}.failure must be null unless the boundary failed or was cancelled`);
+      }
+      if (boundary.status === 'interrupted' && boundary.planner?.status !== 'interrupted') {
+        errors.push(`${label}.planner must agree with interrupted boundary`);
       }
       if (boundary.status === 'pending' && Array.isArray(boundary.ranges) && boundary.ranges.length) {
         errors.push(`${label}.pending boundary must not contain ranges`);

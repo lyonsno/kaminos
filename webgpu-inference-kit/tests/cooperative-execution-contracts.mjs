@@ -1614,6 +1614,16 @@ for (const destination of ['gpu', 'cpu']) {
   assert.equal(report.progress.phases[1].status, 'interrupted');
   assert.equal(report.progress.completedItems, 0);
   assert.deepEqual(report.gpuDuties.map(duty => duty.boundaryId), [a.boundaryId]);
+  const validate = value => validateWebGpuCooperativeExecutionReport(value, {
+    expectedStatus: 'failed', expectedGpuDutyCount: 1,
+  }).errors;
+  assert.deepEqual(validate(report), []);
+  const stale = structuredClone(report);
+  stale.boundaries[1].planner.pendingRangeCount = 1;
+  assert.ok(validate(stale).some(message => message.includes('must have no pending ranges')));
+  const active = structuredClone(report);
+  active.boundaries[1].planner.status = 'active';
+  assert.ok(validate(active).some(message => message.includes('interrupted')));
 }
 
 const oneDuty = defineWebGpuCooperativeBoundaryManifest({
