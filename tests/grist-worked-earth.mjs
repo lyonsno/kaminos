@@ -64,6 +64,81 @@ test('Earth bench links cannot silently replace a named setup or explicit restor
   for(const flag of ['true',1,false,null])await assert.rejects(open({earthBench:flag}),/earthBench must be true/);
 });
 
+test('Earth leaves distinguish deliberate work from a settling example, including after restart',async()=>{
+  const {earthVisit}=await import('../experiments/grist-bench.mjs');
+  const {Object3D}=await import('../lib/three.webgpu.js');
+  const tool=new Object3D(),writes=[];
+  const open=restored=>earthVisit({objects:{tool},restored,save:async replace=>{writes.push(replace);}});
+  const fresh=open(false);
+  fresh.observe();fresh.observe();
+  await fresh.leave();
+  assert.deepEqual(writes,[]);
+  tool.position.y-=1;
+  fresh.observe();
+  tool.position.y+=1; // a live stroke can end where it started
+  await fresh.leave();
+  assert.deepEqual(writes,[false]);
+  const saved=open(true);
+  saved.edit();
+  await saved.leave('discard');
+  assert.deepEqual(writes,[false]);
+  await saved.leave();
+  assert.deepEqual(writes,[false,true]);
+  const restarted=open(false);
+  restarted.observe();
+  await restarted.leave();
+  assert.deepEqual(writes,[false,true]);
+  restarted.edit();
+  await restarted.leave();
+  await open(false).leave('save');
+  assert.deepEqual(writes,[false,true,false,true]);
+});
+
+test('a failed first save leaves a comparison protected until explicitly replaced',async()=>{
+  const {earthVisit}=await import('../experiments/grist-bench.mjs');
+  const writes=[];
+  const visit=earthVisit({objects:{},save:async replace=>{
+    writes.push(replace);
+    if(!replace)throw Error('already saved');
+  }});
+  visit.edit();
+  await assert.rejects(visit.leave(),/already saved/);
+  await assert.rejects(visit.leave(),/already saved/);
+  await visit.leave('save');
+  await visit.leave();
+  assert.deepEqual(writes,[false,false,true,true]);
+});
+
+test('fresh Earth writes claim a slot and keep the original failure on an interrupted open',async t=>{
+  const {earthBench}=await import('../experiments/grist-bench.mjs');
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+  t.after(()=>{
+    if(descriptor)Object.defineProperty(globalThis,'indexedDB',descriptor);
+    else delete globalThis.indexedDB;
+  });
+  // Exercise local handling of an abort. The Workbench browser run covers IndexedDB itself.
+  let failure,stored;
+  const db={open(){
+    const request={result:{close(){},transaction(){
+      const tx={objectStore:()=>({
+        add(){tx.error={name:'ConstraintError'};queueMicrotask(()=>tx.onabort());},
+        put(value){stored=value;queueMicrotask(()=>tx.oncomplete());return {result:'earth'};},
+      })};
+      return tx;
+    }}};
+    queueMicrotask(()=>{if(failure){request.error=null;request.onerror();}else request.onsuccess();});
+    return request;
+  }};
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:db});
+  const bench=earthBench();
+  await assert.rejects(bench.write(123,{replace:false}),/already has a save/);
+  assert.equal(stored,undefined);
+  await bench.write(122);
+  assert.equal(stored,122);
+  failure=true;
+  await assert.rejects(bench.write(124,{replace:false}),/Could not open Earth storage/);
+});
+
 test('sparse camera coordinates cannot enter either saved view',async()=>{
   const {checkSavedEarth,checkContinuation}=await import('../experiments/grist-bench.mjs');
   for(const key of ['position','target','up']){

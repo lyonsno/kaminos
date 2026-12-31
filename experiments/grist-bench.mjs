@@ -42,7 +42,7 @@ export function earthBench(key='grist-mixing'){
    const request=indexedDB.open('kaminos-grist',1);
    request.onupgradeneeded=()=>request.result.createObjectStore('specimens');
    request.onsuccess=()=>resolve(request.result);
-   request.onerror=()=>reject(request.error);
+   request.onerror=()=>reject(request.error??Error('Could not open Earth storage'));
   });
   try{
    return await new Promise((resolve,reject)=>{
@@ -60,9 +60,33 @@ export function earthBench(key='grist-mixing'){
   write:async(value,{replace=true}={})=>{
    try{return await transact('readwrite',store=>replace?store.put(value,key):store.add(value,key));}
    catch(error){
-    if(!replace&&error.name==='ConstraintError')throw Error('Earth already has a save. Use Save & leave to replace it, or leave without saving.');
+    if(!replace&&error?.name==='ConstraintError')throw Error('Earth already has a save. Use Save & leave to replace it, or leave without saving.');
     throw error;
    }
+  },
+ };
+}
+
+// Automatic settling and camera changes are part of viewing an example.
+// Remember a gizmo stroke even when it ends back at its starting position.
+export function earthVisit({objects,restored=false,save}){
+ let ownsSlot=restored,edited=false;
+ const initial=Object.values(objects).flatMap(object=>
+  [object.position,object.quaternion,object.scale].map(value=>[value,value.clone()]));
+ function observe(){
+  if(!ownsSlot&&!edited)edited=initial.some(([live,start])=>!live.equals(start));
+ }
+ return {
+  observe,
+  edit(){edited=true;},
+  async leave(choice){
+   if(choice==='discard')return;
+   observe();
+   const replace=ownsSlot||choice==='save';
+   if(!replace&&!edited)return;
+   const result=await save(replace);
+   ownsSlot=true;
+   return result;
   },
  };
 }
