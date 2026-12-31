@@ -1,33 +1,15 @@
 import {Matrix4,Mesh,Plane,Raycaster,Vector2,Vector3} from '../lib/three.webgpu.js';
 import {invalidateNavigationGeometry} from '../scene-navigation.mjs';
 import {createSheet} from './coating-peel/hand-sheet.mjs';
+import {damage,restore} from './coating-peel/hand-state.mjs';
+import {detached} from './coating-peel/hand-release.mjs';
 import {createHandMesh} from './coating-peel/hand-mesh.mjs';
 import {createGripGuide} from './coating-peel/hand-grips.mjs';
 
 const id='enamel-hand-peel',title='Hand-peel weathered enamel';
 const gripPreference='kaminos.enamel-hand-peel.grips';
 const initialView={position:[.20,2.25,1.93],target:[0,.01,.04],fov:43};
-const hint=shown=>shown?'Hover along a gold edge to see your grip. Drag to peel. Free pieces come away on release.':'Drag a loose edge to peel. Free pieces come away on release.';
-const pack=flags=>btoa(String.fromCharCode(...flags.reduce((bytes,flag,i)=>{
-  if(flag)bytes[i>>3]|=1<<(i%8);return bytes;
-},new Uint8Array(Math.ceil(flags.length/8)))));
-function unpack(value,count){
-  const bytes=atob(value);
-  if(bytes.length!==Math.ceil(count/8))throw Error('This peel state has a different sheet topology');
-  return Array.from({length:count},(_,i)=>!!(bytes.charCodeAt(i>>3)&(1<<(i%8))));
-}
-function damage(sheet){
-  return {version:1,bonds:pack(sheet.cells.map(c=>c.bonded)),removed:pack(sheet.cells.map(c=>c.removed)),tears:pack(sheet.seams.map(e=>e.broken))};
-}
-function restore(state){
-  const s=createSheet();
-  if(!state)return s;
-  if(state.version!==1)throw Error('Unknown enamel peel state');
-  const bonds=unpack(state.bonds,s.cells.length),removed=unpack(state.removed,s.cells.length),tears=unpack(state.tears,s.seams.length);
-  for(const c of s.cells){c.bonded=bonds[c.id];c.removed=removed[c.id];}
-  s.seams.forEach((e,i)=>{e.broken=tears[i];});
-  s.unload();return s;
-}
+const hint=shown=>shown?'Hover over a gold edge to see your grip. Drag to peel. Let go to drop the paint.':'Drag a loose edge to peel. Let go to drop the paint.';
 
 export default {id,title,async create(options){
   const session=await options.host.scene.open();
@@ -40,16 +22,18 @@ export default {id,title,async create(options){
 }};
 
 async function createPanel({host,inputs={},record,updateInputs},session){
-  let sheet=restore(inputs.damage),gesture=null,path=[],lastTaken=0,status;
+  let sheet=restore(inputs.damage),gesture=null,path=[],lastTaken=0,lastReleased=0,status,clear,seat;
   const {camera,renderer,scene}=host.scene.rendering(),display=createHandMesh(sheet);
   const canvas=renderer.domElement,ray=new Raycaster(),abort=new AbortController();
   const asset=await session.attach(display.root,{owned:true,metadata:{label:display.root.name,source:'experiment:enamel-hand-peel'}});
   const guide=createGripGuide(sheet,display);
   await session.attach(guide.mesh,{owned:true,presentation:true});
-  let enabled=true,toggle,preferences,hovered=null,pointer=null;
+  let firstFrame=sheet.settling,enabled=true,toggle,preferences,hovered=null,pointer=null;
   const sync=()=>guide.sync(enabled&&sheet.held===null);
   session.setView(inputs.view??initialView);sync();
   const read=()=>({objectId:asset.id,held:sheet.held,grips:{enabled,visible:guide.mesh.visible,hovered,footprint:guide.footprint()},removed:sheet.cells.filter(c=>c.removed).length,lastTaken,
+    lastReleased,
+    detached:detached(sheet.cells).length,settling:sheet.settling,
     loose:sheet.cells.filter(c=>!c.bonded&&!c.removed).length,tears:sheet.seams.filter(e=>e.broken).length,view:session.readView()});
   const snapshotInputs=()=>{
     if(sheet.held!==null)throw Error('Release the enamel edge before switching panels.');
@@ -64,6 +48,10 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     if(toggle)toggle.textContent=enabled?'Hide grips':'Show grips';
     session.redraw();return enabled;
   }
+  function actions(){
+    if(clear)clear.disabled=sheet.held!==null||!detached(sheet.cells).length;
+    if(seat)seat.disabled=sheet.held!==null;
+  }
   function update(){
     display.update(sheet);
     if(sheet.held===null){guide.rebuild(sheet);sync();}
@@ -71,21 +59,40 @@ async function createPanel({host,inputs={},record,updateInputs},session){
   }
   function grab(i){
     if(!sheet.grab(i))return false;
-    clearHover();sync();session.redraw();
+    clearHover();sync();actions();session.redraw();
     path=[];if(status)status.textContent='Pull sideways or back across the sheet.';return true;
   }
   function pull(d){sheet.pull(d);path.push([...d]);update();}
+  function checkpoint(){
+    void invalidateNavigationGeometry(display.root);
+    updateInputs(snapshotInputs());actions();
+  }
+  function showRelease(){
+    if(status)status.textContent=sheet.settling?'Settling…':detached(sheet.cells).length?
+      'Catch a fallen piece or pull another edge.':'Still attached. Catch an edge and pull across it.';
+  }
   function release(){
     const start=sheet.held;if(start===null)return [];
-    const piece=sheet.release();lastTaken=piece.length;
-    update();void invalidateNavigationGeometry(display.root);updateInputs(snapshotInputs());record({kind:'enamel.pull',start,path,taken:piece});
-    if(status)status.textContent=piece.length?'Piece lifted. Catch another edge.':'Still attached. Catch the edge again and pull across it.';
+    const moving=sheet.settling;
+    const piece=sheet.release();lastTaken=0;lastReleased=piece.length;firstFrame=!moving&&sheet.settling;
+    update();checkpoint();record({kind:'enamel.pull',start,path,taken:[],released:piece});showRelease();
     return piece;
+  }
+  function clearLoose(){
+    const removed=sheet.clearLoose();lastTaken=removed.length;
+    clearHover();update();checkpoint();record({kind:'enamel.clearLoose',removed});
+    if(status)status.textContent=removed.length?'Cleared detached pieces.':'No detached pieces.';
+    return removed;
+  }
+  function reseat(){
+    sheet.reseat();firstFrame=sheet.settling;clearHover();update();checkpoint();record({kind:'enamel.reseat'});
+    if(status)status.textContent=sheet.settling?'Reseated. Loose paint is settling…':'Surviving paint reseated. Tears and broken bonds remain.';
+    return read();
   }
   function reset(){
     host.controls?.beforeFreshSpecimen?.(id);
     if(gesture)finishPointer();
-    clearHover();sheet=createSheet();path=[];lastTaken=0;update();void invalidateNavigationGeometry(display.root);updateInputs(snapshotInputs());
+    clearHover();sheet=createSheet();path=[];lastTaken=0;lastReleased=0;update();checkpoint();
     record({kind:'enamel.reset'});if(status)status.textContent=hint(enabled);return read();
   }
   function pick(event){
@@ -101,10 +108,10 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     // A frame callback can precede the renderer's descendant matrix update.
     display.root.updateWorldMatrix(true,true);
     const hits=[];
-    for(const m of [display.top,display.back,display.rim,display.oxide,display.steel]){
+    for(const m of [display.top,display.back,display.rim,display.oxide,display.steel,display.mat]){
       if(m.visible&&m.material.visible&&m.layers.test(camera.layers))Mesh.prototype.raycast.call(m,ray,hits);
     }
-    const h=hits.sort((a,b)=>a.distance-b.distance)[0];if(!h||h.object===display.oxide||h.object===display.steel)return null;
+    const h=hits.sort((a,b)=>a.distance-b.distance)[0];if(!h||h.object===display.oxide||h.object===display.steel||h.object===display.mat)return null;
     const id=(h.object===display.rim?display.rimIds:display.faceIds)[h.faceIndex];
     const lip=guide.pick(id,h.uv);
     return lip===null?null:{id:lip,point:h.point,distance:h.distance};
@@ -146,14 +153,21 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     guide.focus(h&&display.root.worldToLocal(h.point.clone()),hovered);
     canvas.style.cursor=h?'grab':oldCursor;session.redraw();
   }
-  session.onFrame?.(()=>{
-    sync();
+  session.onFrame?.(({deltaSeconds=0}={})=>{
+    // The interval before the first free frame includes time the hand
+    // was still pulling. Display the release pose before starting its clock.
+    const moved=sheet.advance(firstFrame?0:deltaSeconds);
+    firstFrame=false;
+    if(moved){
+      update();
+      if(!sheet.settling&&sheet.held===null){checkpoint();showRelease();}
+    }else sync();
     if(!pointer)return;
     const rect=canvas.getBoundingClientRect();
     camera.updateMatrixWorld(true);display.root.updateWorldMatrix(true,false);
     view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(display.root.matrixWorld);
     const visible=!!display.root.parent&&display.root.visible;
-    if(!view.equals(previous)||pointer.width!==rect.width||pointer.height!==rect.height||
+    if(moved||!view.equals(previous)||pointer.width!==rect.width||pointer.height!==rect.height||
        pointer.left!==rect.left||pointer.top!==rect.top||pointer.visible!==visible){
       previous.copy(view);
       Object.assign(pointer,{width:rect.width,height:rect.height,left:rect.left,top:rect.top,visible});
@@ -205,7 +219,7 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     display.root.localToWorld(p).project(camera);
     return {id:i,ndc:[p.x,p.y],material:[c.c.x,c.c.z]};
   }
-  return {read,snapshotInputs,operations:{grab,pull,release,reset,locate,showGrips},mount({root,document}){
+  return {read,snapshotInputs,operations:{grab,pull,release,clearLoose,reseat,reset,locate,showGrips},mount({root,document}){
     // A viewing choice stays in this tab across visits to the bench.
     try{
       preferences=document.defaultView?.sessionStorage;
@@ -218,8 +232,17 @@ async function createPanel({host,inputs={},record,updateInputs},session){
     toggle.onclick=()=>showGrips(!enabled);
     toggle.title='Gold marks a catch. The lit patch moves with your hand at first. Your pull shapes the tear.';
     toggle.style.marginRight='6px';
-    showGrips(enabled);
-    root.append(status,toggle,button);
+    function action(label,title,run){
+      const b=document.createElement('button');b.type='button';b.textContent=label;b.title=title;
+      b.onclick=()=>{try{run();}catch(error){status.textContent=error.message;}};
+      return b;
+    }
+    clear=action('Clear loose','Remove only pieces completely torn free.',clearLoose);
+    seat=action('Reseat','Return surviving paint to its original location and let it settle. Keep tears and broken bonds.',reseat);
+    clear.style.marginRight='6px';seat.style.marginRight='6px';
+    showGrips(enabled);actions();
+    if(sheet.settling||detached(sheet.cells).length)showRelease();
+    root.append(status,toggle,clear,seat,button);
     canvas.addEventListener('pointerleave',clearHover,{signal:abort.signal});
     document.addEventListener('keydown',e=>{if(modified(e))clearHover();},{signal:abort.signal});
     for(const [event,fn] of Object.entries({pointerdown:down,pointermove:move,pointerup:up,pointercancel:up,lostpointercapture:up})){
