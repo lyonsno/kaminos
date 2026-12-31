@@ -9,7 +9,7 @@ export function createEngagement(){
  function reset(){encounter.reset();current=null;caution=null;lastAlarm=null;cooldowns.clear();state={phase:'wandering',hold:false,destination:null};return read();}
  function update({time,position,observed=[],focus=null,alarm=null,interrupted=false,arrived=false,route=null}){
   if(!Number.isFinite(time)||!Array.isArray(position)||position.length!==3||!Array.from(position).every(Number.isFinite))throw Error('Engagement requires finite time and position');
-  const social=route?encounter.update({time,position,route,observed:observed.filter(x=>x.kind==='creature')}):null;
+  const social=route?encounter.update({time:route.time??time,position,route,observed:observed.filter(x=>x.kind==='creature')}):null;
   if(!route)encounter.reset();
   if(interrupted){encounter.reset();if(current)cooldowns.set(current.id,time+6);current=null;state={phase:'wandering',hold:false,destination:null};return read();}
   if(alarm&&alarm.since!==lastAlarm){lastAlarm=alarm.since;caution={id:alarm.id,since:time,until:time+1+3*alarm.strength,strength:alarm.strength};current=null;}

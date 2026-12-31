@@ -305,7 +305,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
  }):()=>{};
  const makeWander=options=>journey({adapter,walking,source},options);
  const engagement=createEngagement();
- let peerInterests=[],observedOrigins=new Map(),origin=null;
+ let peerInterests=[],observedOrigins=new Map(),origin=null,observedStep=null;
  let areaRoot=null,areaAsset=null,areaKey='',actionError=null,guideSegment=-1,motionClock=0;
  const relatedAssets=[];
  if(!Number.isFinite(rate)||rate<=0)throw Error('Playback rate must be finite and positive');
@@ -405,7 +405,7 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   catch(error){actionError=error.message;unsubscribe();player.pause();refresh();return false;}
  }
  function suspendPeerSight(){
-  peerInterests=[];observedOrigins.clear();
+  peerInterests=[];observedOrigins.clear();observedStep=null;
   engagement.reset();
   attention.setEngagement(null);
  }
@@ -416,33 +416,39 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
   // the room. Only a physical step supplies a shared observation.
   if(watchPeers&&physicalSeconds===0){
    if(playing&&player.read().status!=='playing'){
-    player.represent();player.play();
+    // An empty pose refresh would look like a lost observation to the
+    // pursuit tracker. Withdraw current peers without sampling the head.
+    attention.withdrawPeers();player.play();
    }
    return read();
   }
   const sight=watchPeers?encounterContext.sight(frameStamp):null;
   const frame=authoredPlacement();frame.updateMatrixWorld(true);
   const {path,travel,frame:index}=wander.read();
+  let observation;
   if(attention&&encounterContext){
-   if(sight)peerInterests=creatureInterests({selfId:sight.self.id,peers:sight.peers});
+   if(sight){
+    const missed=observedStep!==null&&sight.step!==observedStep+1;
+    peerInterests=creatureInterests({selfId:sight.self.id,peers:sight.peers});
+    // Give both consumers the same boundary before either differentiates
+    // positions. Only a visible observation can carry it into a track.
+    for(const peer of peerInterests){
+     const id=peer.peerId;
+     if(missed||observedOrigins.has(id)&&observedOrigins.get(id)!==sight.origins.get(id))peer.motionGap=true;
+    }
+   }
    try{resolvedOverlay=poseOverlay.resolve(wander.frame(index),frame.matrixWorld,state=>attention.modify({...state,time:clock/1000,placement}));}
    finally{peerInterests=[];}
+   if(sight){
+    observedStep=sight.step;observation=attention.read();
+    observedOrigins=new Map(observation.perceived.filter(p=>p.kind==='creature').map(p=>[p.peerId,sight.origins.get(p.peerId)]));
+   }
   }
   let moving=delta,constraint;
   const forward=new THREE.Vector3(path.direction[0],0,path.direction[1]).transformDirection(frame.matrixWorld);
   const direction=[forward.x,forward.z],speed=travel.unitsPerSecond*frame.getWorldScale(new THREE.Vector3()).x;
   if(attention&&chosenInputs.attention.engage===true){
-   const a=attention.read();
-   if(sight){
-    // An author can move or replace a peer between two physical steps.
-    // In that case there is no elapsed journey between the two samples.
-    // Merely pausing the room leaves the observation history intact.
-    const origins=new Map(a.perceived.filter(p=>p.kind==='creature').map(p=>[p.peerId,sight.origins.get(p.peerId)]));
-    for(const [id,key] of origins){
-     if(observedOrigins.has(id)&&observedOrigins.get(id)!==key){engagement.reset();break;}
-    }
-    observedOrigins=origins;
-   }
+   const a=observation??attention.read();
    const prior=engagement.read();
    // The observed body centre is offset from the motor pivot. Its
    // unbraked velocity includes the sweep of a turn, even at zero stride.
@@ -451,7 +457,9 @@ export async function createWalkingCreature({host,inputs={},record=()=>{}},{load
    let route=null;
    if(sight){
     const {walkingFraction,omega}=wander.steering(),approach=speed*walkingFraction;
-    route={radius:sight.self.radius,velocity:[
+    // Peer points are the start of a shared physical interval. An actor
+    // can sit out steps or change clip rate while the room keeps moving.
+    route={time:sight.elapsed,radius:sight.self.radius,velocity:[
      forward.x*approach-omega*(position[2]-pivot.z),
      forward.z*approach+omega*(position[0]-pivot.x)
     ]};

@@ -22,6 +22,9 @@ export function createEncounterEngagement({horizonSeconds=1.5,memorySeconds=.8,r
   for(const [id,track]of tracks)if(!ids.has(id))track.continuous=false;
   for(const peer of observed){
    const prior=tracks.get(peer.id),elapsed=prior?time-prior.time:0;
+   // The point is current. A missed step or edit invalidates the
+   // difference, independently of a still remembered obstruction.
+   if(prior&&peer.motionGap)prior.continuous=false;
    const velocity=prior?.continuous&&elapsed>0?[(peer.point[0]-prior.point[0])/elapsed,(peer.point[2]-prior.point[2])/elapsed]:elapsed===0&&prior?.continuous?prior.velocity:null;
    const velocityInterval=prior?.continuous&&elapsed>0?elapsed:elapsed===0&&prior?.continuous?prior.velocityInterval:1;
    tracks.set(peer.id,{id:peer.id,point:[...peer.point],radius:peer.radius,time,velocity,velocityInterval,continuous:true,obstruction:prior?.obstruction??false});

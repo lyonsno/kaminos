@@ -177,7 +177,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     const range=source.noticeRadius??o.noticeRadius;
     const gazeNow=gazeLocal?.clone().transformDirection(group.matrixWorld),towardNow=new THREE.Vector3(...source.point).sub(headAt);
     const perceivedNow=active&&!source.transient&&(sight(source.point,range).visible||Boolean(gazeNow&&towardNow.length()<range&&gazeNow.angleTo(towardNow)<o.fieldOfView*.5));
-    if(perceivedNow)perceived.push({id:source.id,point:[...source.point],approach:source.approach!==false,standOff:source.standOff??1,...(source.kind==='creature'?{kind:'creature',peerId:source.peerId,radius:source.radius}:{})});
+    if(perceivedNow)perceived.push({id:source.id,point:[...source.point],approach:source.approach!==false,standOff:source.standOff??1,...(source.kind==='creature'?{kind:'creature',peerId:source.peerId,radius:source.radius,...(source.motionGap?{motionGap:true}:{})}:{})});
     // Learn only a source state that can actually be observed. A failed read
     // or a source outside view is a gap, not an observed disappearance.
     if(source.restless!==undefined||source.active!==undefined){
@@ -214,7 +214,7 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
     const observed=perceivedNow&&plain.visible;
     let pursuing=false,observedMovement=0;
     if(observed){
-     const prior=m.track,elapsed=prior?time-prior.time:0;
+     const prior=source.motionGap?null:m.track,elapsed=prior?time-prior.time:0;
      if(prior?.continuous&&elapsed>0)observedMovement=Math.hypot(...source.point.map((v,i)=>v-prior.point[i]));
      const velocity=prior?.continuous&&elapsed>0?source.point.map((v,i)=>(v-prior.point[i])/elapsed):[0,0,0];
      // Observed world displacement relative to current distance includes radial
@@ -461,7 +461,8 @@ export function createCreatureAttention({THREE,rigFrame,profile,interests,option
  // A different cast on the same rig has its own muzzle; keep focus and memory.
  function setProfile(next){const replacement=lookFor(next);look=replacement;profile=next;gazeLocal=null;return read();}
  function dispose(){reticle.removeFromParent();reticle.traverse(node=>{node.geometry?.dispose();node.material?.map?.dispose();});ringMaterial.dispose();caption?.material.dispose();}
- return Object.freeze({modify,sense,read,motionSeconds,positionReticle,setEngagement:id=>{engagementId=id;},setEnabled,setProfile,reticle,dispose});
+ function withdrawPeers(){perceived=perceived.filter(p=>p.kind!=='creature');}
+ return Object.freeze({modify,sense,read,withdrawPeers,motionSeconds,positionReticle,setEngagement:id=>{engagementId=id;},setEnabled,setProfile,reticle,dispose});
 }
 
 // Authored interests attached to existing scene objects, resolved live so that

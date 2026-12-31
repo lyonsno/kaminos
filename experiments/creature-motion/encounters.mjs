@@ -105,7 +105,7 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
  const physics=response==='physical'?createPhysicalEncounterWorld(initialMotors):null;let staged=new Map();
  const actors=new Map();let stamp=null,snapshot=[],last=new Map(),committed=new Map();
  function observe(time){if(time!==stamp){snapshot=[...actors].map(([id,stack])=>({id,...stack.at(-1)()})).filter(a=>a.mounted);committed=new Map();staged=new Map();stamp=time;}return snapshot;}
- let frame=null;
+ let frame=null,step=0,elapsed=0;
  function finishStep(continuation=false){
   if(!physics)return;
   if(!continuation||!frame)frame={steps:0,contacts:[]};
@@ -113,6 +113,9 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
   const commands=[...staged.values()],seconds=commands[0].seconds;
   if(commands.some(c=>Math.abs(c.seconds-seconds)>1e-9))throw Error('Encounter actors must share physical elapsed time');
   const result=physics.solve(snapshot,commands,seconds);staged=new Map();
+  // Only a solved interval separates observations. A pause or a fresh
+  // presentation can take another snapshot without moving the world.
+  if(seconds>0){step++;elapsed+=seconds;}
   frame.steps+=result.steps;
   for(const contact of result.contacts)frame.contacts.push(contact);
   // Apply every root before any actor samples colliders or advances flesh.
@@ -146,7 +149,7 @@ export function createEncounterWorld({avoidance=true,response='admission'}={},in
     }
     // Origin tokens identify authored edits, separate from moving poses.
     // The observer only compares them for peers it actually perceives.
-    return {self,peers,origins:new Map(rows.map(row=>[row.id,row.origin]))};
+    return {self,peers,step,elapsed,origins:new Map(rows.map(row=>[row.id,row.origin]))};
    },
    steer({time,seconds,direction,speed}){const rows=observe(time),self=rows.find(r=>r.id===id);if(!self)return {direction,distanceScale:1};const result=encounterSteering({...self,direction,speed},rows,{seconds,avoidance});last.set(id,result);return result;},
    limit({time,body,motion,nextBody=null,turnOnly=false}){const rows=observe(time).map(r=>committed.get(r.id)??r),result=limitTorsoMotion({id,...body},rows,motion,nextBody),prior=last.get(id);last.set(id,{...prior,motion:{...prior?.motion,[turnOnly?'turn':'travel']:{...result,...motion,shape:body.movementCores?.length?'axial-inner-spheres':'torso-material-targets',proposedPose:Boolean(nextBody)}}});return result;},

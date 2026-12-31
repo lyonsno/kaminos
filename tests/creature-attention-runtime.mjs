@@ -234,10 +234,10 @@ try{
   }finally{release();await amber.dispose();world.dispose();}
   // Exercise the shared actor and clock path. An exact step and a live
   // callback must begin with the same animals, independent of file order.
-  async function crossing({service,beforeSource,running=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
+  async function crossing({service,beforeSource,running=false,moving=false,reverse=false,x=.35,z=-1.8,target=goal}={}){
    const places=[{zoneId:'field',enabled:true,preference:1}],creature=structuredClone(setup);
    Object.assign(creature.wander.motion.path,{goal:target,destination:target});
-   const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:false,places,
+   const actors=[{id:'amber',label:'Amber',places,creature},{id:'ochre',label:'Ochre',active:moving,places,
     creature:{blend_frames:0,action:'wander',transform:{position:[x,0,z],quaternion:[0,0,0,1],scale:[1,1,1]}}}];
    const recipe={encounters:{response:'physical',avoidance:false},running,zones:[{id:'field',label:'Field',transform:wander.area}],actors:reverse?actors.reverse():actors};
    const sceneHost=service?{...host,scene:{...host.scene,open:async()=>({...session,onFrame:service.onFrame})}}:host;
@@ -245,10 +245,13 @@ try{
    const room=await openLivingSetup({inputs:recipe,loadSources:dependencies.loadSources,entry:{
     open:(_,inputs)=>createLivingScene({host:sceneHost,inputs},{...dependencies,loadSources})}});
    const read=(id='amber')=>room.read().actors.find(row=>row.id===id).state;
+   let timestamp=0;
    const tick=async()=>{
     scene.updateMatrixWorld(true);
-    if(room.read().running||read().action.kind==='preview')callback({deltaSeconds:1/30});
-    else await room.operations.advance({seconds:1/30});
+    if(room.read().running||read().action.kind==='preview'){
+     if(service){service.tick(timestamp);timestamp+=33;service.tick(timestamp);}
+     else callback({deltaSeconds:1/30});
+    }else await room.operations.advance({seconds:service ? .033 : 1/30});
     return read();
    };
    const move=x=>{scene.getObjectByProperty('uuid',read('ochre').host.id).position.x=x;scene.updateMatrixWorld(true);};
@@ -309,6 +312,72 @@ try{
       sequence.push([action.engagement,action.motion.path]);
      }
      expected??=sequence;assert.deepEqual(sequence,expected);
+    }finally{await room.dispose();}
+   }
+  });
+  const observation=({action,attention})=>({
+   perceived:attention.perceived,focus:attention.focus,yaw:attention.gaze.appliedYaw,
+   prediction:action.engagement.prediction,pace:action.engagement.speedScale,position:action.motion.path.position
+  });
+  await test('Run cannot convert a placement edit or replacement into pursuit',async()=>{
+   let expected;
+   for(const replacement of [false,true])for(const mode of ['exact','resume','live']){
+    const service=createWorkbenchFrameService({onError:error=>{throw error;}});
+    const {room,tick,move,read}=await crossing({service,running:mode==='live'});
+    try{
+     for(let i=0;i<30;i++)await tick();
+     if(mode==='resume')await room.operations.setRunning({running:true});
+     if(replacement){
+      const creature=read('ochre').recipe;
+      creature.transform.position[0]=1.75;
+      await room.operations.replace({id:'ochre',creature});
+     }else move(1.75);
+     const first=observation(await tick());
+     move(-.5);
+     const next=observation(await tick()),last=observation(await tick());
+     assert.equal(first.prediction.velocityKnown,false);
+     assert.notEqual(first.focus.reason,'moved');
+     assert.equal(next.perceived[0]?.point[0],-.5);
+     assert.equal(next.focus.point[0],-.5);
+     assert.equal(next.pace,0);
+     assert.equal(last.prediction.velocityKnown,true);
+     expected??=[first,next,last];assert.deepEqual([first,next,last],expected);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('pausing a moving room leaves pursuit and travel continuous',async()=>{
+   let expected;
+   for(const restart of [false,true]){
+    const {room,tick}=await crossing({running:true,moving:true});
+    try{
+     for(let i=0;i<30;i++)await tick();
+     if(restart){await room.operations.setRunning({running:false});await room.operations.setRunning({running:true});}
+     const seq=[observation(await tick()),observation(await tick())];
+     assert.equal(seq[0].prediction.velocityKnown,true);
+     expected??=seq;assert.deepEqual(seq,expected);
+    }finally{await room.dispose();}
+   }
+  });
+  await test('a held observer cannot measure a missed journey as one step',async()=>{
+   let expected;
+   for(const running of [false,true]){
+    const {room,tick}=await crossing({running,moving:true});
+    try{
+     await tick();const before=observation(await tick());
+     assert.equal(before.pace,0);
+     await room.operations.setActive({id:'amber',active:false});
+     for(let i=0;i<30;i++)await tick();
+     await room.operations.setActive({id:'amber',active:true});
+     const first=observation(await tick()),next=observation(await tick());
+     assert.ok(first.perceived[0].point[0]>before.perceived[0].point[0]+.1);
+     assert.equal(first.prediction.velocityKnown,false);
+     assert.ok(Math.abs(first.prediction.observedAt-before.prediction.observedAt-31/30)<1e-9);
+     assert.equal(first.pace,0);
+     assert.deepEqual(first.position,before.position);
+     assert.equal(next.prediction.velocityKnown,true);
+     assert.ok(Math.hypot(...next.prediction.velocity)<1);
+     assert.equal(next.pace,0);
+     expected??=[first,next];assert.deepEqual([first,next],expected);
     }finally{await room.dispose();}
    }
   });
