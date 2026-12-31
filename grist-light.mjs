@@ -76,3 +76,14 @@ export function swatchGeometry(shape) {
   geometry.computeTangents();
   return geometry;
 }
+
+// Persist an orbit even when it is the last edit. Workbench alone forwards
+// the resulting inputs and view to the material library.
+export function connectGristShot(scene,settings,updateInputs){
+  let timer;
+  const unsubscribe=scene.onViewChange(()=>{
+    clearTimeout(timer);
+    timer=setTimeout(()=>updateInputs(settings()),150);
+  });
+  return {dispose(){unsubscribe();clearTimeout(timer);}};
+}

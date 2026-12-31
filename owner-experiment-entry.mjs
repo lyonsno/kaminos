@@ -14,6 +14,9 @@ export function readOwnerExperimentAddress({search='',hash=''}={}) {
 export function writeOwnerExperimentAddress(href,{id,inputs}) {
  const url=new URL(href),hash=new URLSearchParams(url.hash.slice(1));
  for(const key of ['experiment','experiment_inputs']){url.searchParams.delete(key);hash.delete(key);}
+ // Grist persists the settled camera with its inputs. A native link can
+ // still carry the library's older opening pose, applied after mount.
+ if(id==='grist-light'&&inputs?.camera)url.searchParams.delete('library_view');
  const target=url.searchParams.has('settings_preset')?hash:url.searchParams;
  if(id){target.set('experiment',id);target.set('experiment_inputs',JSON.stringify(inputs));}
  url.hash=hash.toString();return url.href;

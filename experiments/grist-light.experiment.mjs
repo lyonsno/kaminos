@@ -1,6 +1,6 @@
 import {Mesh,DirectionalLight} from '../lib/three.core.js';
 import {createNeuralAppearanceMaterial} from '../neural-appearance-material.mjs';
-import {lampVector,loadStudy,swatchGeometry} from '../grist-light.mjs';
+import {connectGristShot,lampVector,loadStudy,swatchGeometry} from '../grist-light.mjs';
 
 function amount(name,value){
  if(!Number.isFinite(value)||!Number.isFinite(Math.fround(value))||value<0||(name==='repeats'&&Math.fround(value)===0))throw Error('Invalid Grist '+name);
@@ -23,6 +23,7 @@ export default {
   const pair={a:inputs.a??study.a,b:inputs.b??study.b};
   let height=inputs.height??true,side=inputs.side??'b',angle=inputs.angle??0,shape=inputs.shape??'flat';
   let current,mesh,asset,sync=()=>{},pending=false,closed=false,stop=null,sign=1,issue='';
+  let shot;
   const fieldErrors=new Map();
   const errorMessage=()=>[issue,...fieldErrors.values()].filter(Boolean).join(' · ');
   function sample(id){
@@ -71,6 +72,7 @@ export default {
    return runtimes.get(key);
   }
   function release(){
+   shot?.dispose();
    stop?.();stop=null;
    for(const drag of drags)drag.dispose();
    for(const r of runtimes.values())if(r.material!==mesh?.material||!asset)r.dispose();
@@ -143,6 +145,7 @@ export default {
   };
   return {read,operations,
    mount({root,document,invoke}){
+    shot=connectGristShot(host.scene,settings,updateInputs);
     const el=(tag,parent,text,style)=>{
      const n=document.createElement(tag);if(text)n.textContent=text;
      if(style)n.style.cssText=style;parent.append(n);return n;
@@ -248,14 +251,15 @@ export default {
       });
      }
     }
-    el('small',wrap,'One white light · finest grid · no scene reflections. Orbit or zoom in the viewport. Switching samples keeps the view.');
+    el('small',wrap,'One white light · finest grid · no scene reflections. Pause the sweep to keep the light angle. Switch samples to compare the same view.');
     const status=el('div',wrap,'','color:#ffba8d');status.setAttribute('role','status');
     let prev='';
     sync=()=>{
      slider.value=String(angle);value.textContent=(angle>0?'+':'')+angle.toFixed(1)+'°';
      plot(shape==='flat'?mesh.material.userData.neuralAppearance.provenance.grain:null);
      const error=errorMessage();
-     const key=JSON.stringify([side,pair,pending,error,shape,height,repeats,mapping,relief,!!stop]);
+     const actual=read();
+     const key=JSON.stringify([side,pair,pending,error,shape,height,repeats,mapping,relief,!!stop,actual.active,actual.visible]);
      if(key===prev)return;prev=key;
      for(const [slot,{btn,sel}] of Object.entries(slots)){
       sel.value=pair[slot];sel.disabled=btn.disabled=pending;
@@ -274,7 +278,9 @@ export default {
      if(shape==='sphere'&&!Number.isInteger(repeats))hint.textContent+=' Use whole repeats to close the longitude seam.';
      surface.value=shape;play.textContent=stop?'Pause':'Sweep';
      swap.textContent=side==='a'?'Switch to B':'Switch to A';swap.disabled=pending;
-     description.textContent=side.toUpperCase()+' · '+sample(pair[side]).note;
+     description.textContent=actual.effective&&actual.visible
+      ?side.toUpperCase()+' · Showing '+sample(actual.active).label+' · '+actual.appliedRepeats+'×. '+sample(actual.active).note
+      :'No verified Grist response.';
      status.textContent=error|| (pending?'Loading selected checkpoint…':'');
     };
     sync();
